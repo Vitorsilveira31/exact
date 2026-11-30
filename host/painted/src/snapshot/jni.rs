@@ -71,7 +71,9 @@ macro_rules! widgets_jni {
 
             /// Render `kind` at each (width, height) pair of `sizes` (dp),
             /// at `now` (ms since the epoch), with `fontScale` the root font
-            /// size over 16 dp: `snapshot::render`'s JSON.
+            /// size over 16 dp: `snapshot::render`'s JSON. When `generation_dir`
+            /// names a complete delivered cohort, its plan and assets are used
+            /// together; otherwise the embedded cohort is used.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_widgets_Native_render(
                 env: *mut JNIEnv,
@@ -80,6 +82,7 @@ macro_rules! widgets_jni {
                 kind: jbyteArray,
                 props: jbyteArray,
                 configuration: jbyteArray,
+                generation_dir: jbyteArray,
                 sizes: jfloatArray,
                 now: jdouble,
                 font_scale: jfloat,
@@ -90,11 +93,23 @@ macro_rules! widgets_jni {
                 let kind = $crate::canvas::jni::utf8(env, kind);
                 let props = optional(env, props);
                 let configuration = optional(env, configuration);
+                let gen_path = optional(env, generation_dir)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::PathBuf::from);
+                let delivered = gen_path
+                    .as_deref()
+                    .and_then(|g| $crate::snapshot::load_delivered_cohort(g, &kind, $module));
                 let len = ((**env).GetArrayLength.expect("jni"))(env, sizes).max(0) as usize;
                 let mut flat = vec![0f32; len];
                 ((**env).GetFloatArrayRegion.expect("jni"))(env, sizes, 0, len as i32, flat.as_mut_ptr());
                 let sizes: Vec<(f32, f32)> = flat.chunks_exact(2).map(|p| (p[0], p[1])).collect();
-                let result = match plan(&kind) {
+                let embedded_assets = std::path::PathBuf::from(format!("{dir}/app"));
+                let (plan_bytes, assets_root) = match (&delivered, &gen_path) {
+                    (Some(cohort), Some(g)) => (Some(cohort.plan.as_slice()), g.as_path()),
+                    _ => (plan(&kind), embedded_assets.as_path()),
+                };
+                let result = match plan_bytes {
                     None => Err(format!("no widget `{kind}`")),
                     Some(plan) => $crate::snapshot::render(
                         $crate::snapshot::Entry {
@@ -104,7 +119,7 @@ macro_rules! widgets_jni {
                             configuration: configuration.as_deref(),
                         },
                         || (),
-                        std::path::Path::new(&format!("{dir}/app")),
+                        assets_root,
                         &sizes,
                         now,
                         font_scale,
@@ -113,14 +128,16 @@ macro_rules! widgets_jni {
                 answer(env, result)
             }
 
-            /// Run `kind`'s refresh at `now` within `budget` ms: its
-            /// timeline, JSON.
+            /// Run `kind`'s refresh at `now` with `configuration` within
+            /// `budget` ms: its timeline, JSON.
             #[no_mangle]
             pub unsafe extern "system" fn Java_dev_exact_widgets_Native_timeline(
                 env: *mut JNIEnv,
                 _class: jclass,
                 dir: jbyteArray,
                 kind: jbyteArray,
+                configuration: jbyteArray,
+                generation_dir: jbyteArray,
                 now: jdouble,
                 budget: jlong,
             ) -> jbyteArray {
@@ -128,14 +145,31 @@ macro_rules! widgets_jni {
                 environment(&dir);
                 $crate::canvas::secrets::attach(env);
                 let kind = $crate::canvas::jni::utf8(env, kind);
+                let configuration = optional(env, configuration);
+                let gen_path = optional(env, generation_dir)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .filter(|s| !s.is_empty())
+                    .map(std::path::PathBuf::from);
+                let delivered = gen_path
+                    .as_deref()
+                    .and_then(|g| $crate::snapshot::load_delivered_cohort(g, &kind, $module));
                 let deadline = std::time::Instant::now()
                     + std::time::Duration::from_millis(budget.max(0) as u64);
-                let result = match plan(&kind) {
+                let (plan_bytes, mod_ref) = match &delivered {
+                    Some(cohort) => (Some(cohort.plan.as_slice()), cohort.module()),
+                    None => (plan(&kind), module()),
+                };
+                let result = match plan_bytes {
                     None => Err(format!("no widget `{kind}`")),
                     Some(plan) => $crate::snapshot::timeline(
-                        $crate::snapshot::Entry { plan, kind: &kind, props: None, configuration: None },
+                        $crate::snapshot::Entry {
+                            plan,
+                            kind: &kind,
+                            props: None,
+                            configuration: configuration.as_deref(),
+                        },
                         $data,
-                        module(),
+                        mod_ref,
                         now,
                         deadline,
                     ),

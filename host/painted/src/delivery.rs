@@ -31,6 +31,7 @@ static READER_ROOT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mu
 
 /// The reader's asset directory is now `dir` (none: the embedded assets).
 pub fn set_reader_root(dir: Option<std::path::PathBuf>) {
+    crate::snapshot::publish_widget_generation(dir.as_deref());
     *READER_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = dir;
 }
 

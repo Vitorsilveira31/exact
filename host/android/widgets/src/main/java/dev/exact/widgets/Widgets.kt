@@ -75,7 +75,7 @@ internal object Widgets {
         if (refresh || timeline == null || store.due() <= now) {
             val budget = if (warm) WARM else COLD
             warm = true
-            val answer = Native.timeline(dir(context), kind.toByteArray(), now, budget).decodeToString()
+            val answer = Native.timeline(dir(context), kind.toByteArray(), null, null, now, budget).decodeToString()
             timeline = try {
                 Timeline.admit(answer).also { store.keep(it, it.refreshDue(now)) }
             } catch (e: IllegalArgumentException) {
@@ -117,7 +117,7 @@ internal object Widgets {
         val props = timeline?.current(now)?.props ?: row?.preview
         val configuration = Store.configuration(context, id) ?: row?.defaults()?.toString()
         val flat = FloatArray(sizes.size * 2) { i -> maxOf(0f, (if (i % 2 == 0) sizes[i / 2].width else sizes[i / 2].height) - 2 * INSET) }
-        val answer = JSONObject(Native.render(dir(context), kind.toByteArray(), props?.toByteArray(), configuration?.toByteArray(), flat,
+        val answer = JSONObject(Native.render(dir(context), kind.toByteArray(), props?.toByteArray(), configuration?.toByteArray(), null, flat,
             now, context.resources.configuration.fontScale).decodeToString())
         if (answer.has("error")) {
             Log.w(TAG, "widget $kind: render: ${answer.getString("error")}")

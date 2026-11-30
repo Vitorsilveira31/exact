@@ -1309,6 +1309,9 @@ impl<D: DataSource> Host<D> {
             self.runner.log(line);
         }
         let app_id = self.runner.data().app_id().to_string();
+        if self.runner.data().take_storage_changed() {
+            crate::snapshot::note_widget_store_write();
+        }
         for line in store_writer::submit(&app_id, writes) {
             self.runner.log(line);
         }

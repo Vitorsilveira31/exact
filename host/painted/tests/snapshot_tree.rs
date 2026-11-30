@@ -173,3 +173,67 @@ component Card
     assert_eq!(run["family"], "serif");
     assert_eq!(run["underline"], true);
 }
+
+#[test]
+fn delivered_cohort_loads_atomically_and_rejects_partial_or_traversal() {
+    let dir = std::env::temp_dir().join(format!("exact-widget-cohort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("plans")).unwrap();
+    std::fs::write(dir.join("plans/card.plan"), b"plan-bytes").unwrap();
+
+    // Rust-only entry (needs_module = false) succeeds with just the plan.
+    let rust_only = exact_painted::snapshot::load_delivered_cohort(&dir, "card", false).unwrap();
+    assert_eq!(rust_only.plan, b"plan-bytes");
+    assert!(rust_only.module().is_none());
+
+    // TypeScript entry refuses partial cohort when module pair is missing.
+    assert!(exact_painted::snapshot::load_delivered_cohort(&dir, "card", true).is_none());
+
+    // Path traversal kinds are always refused.
+    assert!(exact_painted::snapshot::load_delivered_cohort(&dir, "../card", false).is_none());
+
+    // Once both halves of the TypeScript module exist, the cohort loads whole.
+    std::fs::create_dir_all(dir.join("typescript")).unwrap();
+    std::fs::write(dir.join("typescript/app.module.json"), r#"{"id":"m"}"#).unwrap();
+    std::fs::write(dir.join("typescript/app.hbc"), b"hbc-bytes").unwrap();
+    let full = exact_painted::snapshot::load_delivered_cohort(&dir, "card", true).unwrap();
+    let module = full.module().unwrap();
+    assert_eq!(module.receipt, r#"{"id":"m"}"#);
+    assert_eq!(module.bytecode, b"hbc-bytes");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn widget_state_dir_records_store_revisions_and_generation_updates() {
+    let dir = std::env::temp_dir().join(format!("exact-widget-state-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::env::set_var("EXACT_WIDGET_STATE_DIR", &dir);
+    std::env::set_var("EXACT_WIDGET_APK_COHORT", "42-999");
+
+    exact_painted::snapshot::note_widget_store_write();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("store-generation")).unwrap(),
+        "1"
+    );
+    exact_painted::snapshot::note_widget_store_write();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("store-generation")).unwrap(),
+        "2"
+    );
+
+    let gen_dir = dir.join("gen-a");
+    exact_painted::snapshot::publish_widget_generation(Some(&gen_dir));
+    let published: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("generation.json")).unwrap())
+            .unwrap();
+    assert_eq!(published["dir"], gen_dir.to_string_lossy().as_ref());
+    assert_eq!(published["apk"], "42-999");
+
+    exact_painted::snapshot::publish_widget_generation(None);
+    assert!(!dir.join("generation.json").exists());
+
+    std::env::remove_var("EXACT_WIDGET_STATE_DIR");
+    std::env::remove_var("EXACT_WIDGET_APK_COHORT");
+    let _ = std::fs::remove_dir_all(&dir);
+}

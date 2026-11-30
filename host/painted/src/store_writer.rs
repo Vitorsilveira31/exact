@@ -92,8 +92,12 @@ fn write_all(writer: &'static Writer) {
         #[cfg(test)]
         tests::step();
         let store = stores.entry(commit.app.clone()).or_default();
+        let had_writes = !commit.writes.is_empty() || store.pending();
         let warnings = store.flush_to(&commit.roots, &commit.writes, &commit.stamps);
         let pending = store.pending();
+        if had_writes {
+            crate::snapshot::note_widget_store_write();
+        }
         #[cfg(test)]
         tests::finished();
         queue = writer.queue.lock().unwrap_or_else(|e| e.into_inner());
