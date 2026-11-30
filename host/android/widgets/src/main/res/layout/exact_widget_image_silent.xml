@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A decorative or hidden image or painted layer: omitted from TalkBack. -->
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/exact_widget_view"
+    android:layout_width="0dp"
+    android:layout_height="0dp"
+    android:clipToOutline="true"
+    android:importantForAccessibility="no"
+    android:scaleType="fitXY" />

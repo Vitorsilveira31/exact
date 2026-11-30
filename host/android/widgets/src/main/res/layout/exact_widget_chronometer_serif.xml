@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A serif ticking countdown or timer. -->
+<Chronometer xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/exact_widget_view"
+    android:layout_width="0dp"
+    android:layout_height="0dp"
+    android:fontFamily="serif"
+    android:fontFeatureSettings="tnum"
+    android:gravity="left|top"
+    android:includeFontPadding="false"
+    android:maxLines="1"
+    android:singleLine="true" />

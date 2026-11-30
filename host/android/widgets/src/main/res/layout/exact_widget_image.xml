@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- An `image` at its frame. -->
+<!-- An `image`, symbol, ring or painted layer at its exact frame. -->
 <ImageView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/exact_widget_view"
     android:layout_width="0dp"
-    android:layout_height="0dp" />
+    android:layout_height="0dp"
+    android:clipToOutline="true"
+    android:scaleType="fitXY" />
