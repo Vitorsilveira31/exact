@@ -29,6 +29,7 @@ class SearchIndexModule(context: ExtensionContext) : ExactExtension(context) {
         }
         if (refused != null) return reply(JSONObject().put("error", refused))
         context.changed("search-index.contentIndexEntries")
+        dev.exact.canvas.WidgetNotify.debounced(context.application)
         reply(JSONObject())
     }
 

@@ -53,6 +53,7 @@ open class ExactActivity : Activity() {
      * boot is good once the view draws it; a control's press waits for that frame too. */
     internal fun assetsMoved() {
         natives?.reroot()
+        WidgetNotify.now(this, refreshPreviews = true)
         if (!::view.isInitialized) return
         drawn = false
         // A frame of the previous generation, already queued, no longer counts.
@@ -875,27 +876,13 @@ open class ExactActivity : Activity() {
         // since the pause committed is on disk before Android may kill it.
         if (!Exact.drainStore()) android.util.Log.w("exact", "the store's writes did not finish before the stop")
         Partitions.flush(natives?.profiles().orEmpty())
-        if (reads() && !isChangingConfigurations) updateWidgets()
+        if (reads() && !isChangingConfigurations) WidgetNotify.now(this)
         stopContrastUpdates?.invoke()
         stopContrastUpdates = null
         contentResolver.unregisterContentObserver(settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.unregisterDisplayListener(displayChanges)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.removeTouchExplorationStateChangeListener(screenReaderChanged)
         super.onStop()
-    }
-
-    /** Ask the app's own home-screen widgets to refresh, now that what it wrote is on disk (LLP 1126.003 D5): an
-     * explicit update to each provider of this package, by name, so the reader links nothing of the widgets module. An
-     * app without widgets has no providers. */
-    private fun updateWidgets() {
-        if (Build.VERSION.SDK_INT < 31) return
-        val manager = getSystemService(android.appwidget.AppWidgetManager::class.java) ?: return
-        for (info in manager.getInstalledProvidersForPackage(packageName, null)) {
-            val ids = manager.getAppWidgetIds(info.provider)
-            if (ids.isEmpty()) continue
-            sendBroadcast(android.content.Intent(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_UPDATE).setComponent(info.provider)
-                .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
-        }
     }
 
     /** In front again: a share sheet that was up and chose nothing was dismissed ([Requests.resumed]); an extension

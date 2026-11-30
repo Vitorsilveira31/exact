@@ -93,6 +93,7 @@ internal object Setup {
         // A box's filter runs as a RenderEffect (LLP 1172.023.001 D1), which Android 12 brought; before it, exact2 runs
         // the chain on the CPU.
         if (android.os.Build.VERSION.SDK_INT < 31) android.system.Os.setenv("EXACT_FILTERS", "0", true)
+        WidgetNotify.configure(app)
     }
 
     /** Called once, after the launch extras and before the library's first host thread. */
