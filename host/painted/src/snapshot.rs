@@ -102,11 +102,16 @@ impl<D: DataSource> Session<D> {
 
     /// The laid-out entry as D2's snapshot tree, JSON.
     pub fn tree(&self) -> serde_json::Value {
-        tree::walk(self.runner.kernel(), &self.runner.roots(), &self.text)
+        tree::walk(
+            self.runner.kernel(),
+            self.runner.plan(),
+            &self.runner.roots(),
+            &self.text,
+        )
     }
 }
 
-/// Render `entry` at each of `sizes` at `now`: `{"sizes": [{"width",
+/// Render `entry` at each of `sizes` at `now`: `{"appId"?, "sizes": [{"width",
 /// "height", "root"}]}`.
 pub fn render<D: DataSource>(
     entry: Entry<'_>,
@@ -117,11 +122,20 @@ pub fn render<D: DataSource>(
     font_scale: f32,
 ) -> Result<String, String> {
     let mut out = Vec::with_capacity(sizes.len());
+    let mut app_id = String::new();
     for &(width, height) in sizes {
         let session = Session::boot(entry, data(), assets, (width, height), now, font_scale)?;
+        if app_id.is_empty() && !session.runner.plan().app_id.is_empty() {
+            app_id.clone_from(&session.runner.plan().app_id);
+        }
         out.push(serde_json::json!({ "width": width, "height": height, "root": session.tree() }));
     }
-    Ok(serde_json::json!({ "sizes": out }).to_string())
+    let mut envelope = serde_json::Map::new();
+    if !app_id.is_empty() {
+        envelope.insert("appId".into(), app_id.into());
+    }
+    envelope.insert("sizes".into(), serde_json::Value::Array(out));
+    Ok(serde_json::Value::Object(envelope).to_string())
 }
 
 /// A failure as the JSON a widget call answers: `{"error": "…"}`.

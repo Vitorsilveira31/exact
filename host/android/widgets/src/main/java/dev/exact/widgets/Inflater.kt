@@ -551,6 +551,7 @@ internal class Inflater(
         when (time.align) {
             "center" -> views.setInt(R.id.exact_widget_view, "setGravity", Gravity.CENTER_HORIZONTAL or Gravity.TOP)
             "right" -> views.setInt(R.id.exact_widget_view, "setGravity", Gravity.RIGHT or Gravity.TOP)
+            "end" -> views.setInt(R.id.exact_widget_view, "setGravity", Gravity.END or Gravity.TOP)
         }
         val c = run.color
         if (c != null) color(views, R.id.exact_widget_view, "setTextColor", c, alpha)
