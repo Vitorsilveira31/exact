@@ -1,10 +1,14 @@
 package dev.exact.widgets
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.util.SizeF
 import java.io.File
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
+@Config(sdk = [34])
 class WidgetsTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val storeDir = File(context.noBackupFilesDir, "exact-widgets")
@@ -83,5 +87,41 @@ class WidgetsTest {
         assertNull(Store.configuration(context, 3))
         assertEquals("""{"station":"Keep"}""", Store.configuration(context, 9))
         assertTrue(storeDir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+    }
+
+    @Test
+    fun changes_schedules_wakes_for_interval_progress() {
+        val node = Node.parse(JSONObject("""{"x":0,"y":0,"w":120,"h":12,"progress":{
+            "value":0,"max":1,"start":100000,"end":1100000,"color":{"m":0,"a":100}}}"""))
+        // Before start: wakes right at start.
+        assertEquals(100_000.0, Widgets.changes(node, 50_000.0)!!, 0.0)
+        // Mid-interval (1000s span => 50s step): wakes 50s ahead.
+        assertEquals(250_000.0, Widgets.changes(node, 200_000.0)!!, 0.0)
+        // Near end: clamps to exact end instant.
+        assertEquals(1_100_000.0, Widgets.changes(node, 1_080_000.0)!!, 0.0)
+        // Past end: no further alarms.
+        assertNull(Widgets.changes(node, 1_200_000.0))
+    }
+
+    @Test
+    fun inflate_within_budget_steps_down_bitmap_scale_when_parcel_exceeds_limit() {
+        val links = object : Links {
+            private fun intent(code: Int) = PendingIntent.getActivity(context, code, Intent(Intent.ACTION_MAIN), PendingIntent.FLAG_IMMUTABLE)
+            override fun open() = intent(0)
+            override fun link(href: String, index: Int) = intent(1 + index)
+        }
+        val grad = """{"kind":"linear","x0":0,"y0":0,"x1":200,"y1":200,"repeat":false,"stops":[
+            {"at":0,"color":{"l":-16776961,"d":-16776961}},{"at":1,"color":{"l":-65536,"d":-65536}}]}"""
+        val root = Node.parse(JSONObject("""{"x":0,"y":0,"w":200,"h":200,"gradients":[$grad]}"""))
+        val full = Inflater(context, links, 0.0, 0L, bitmapScale = 2f).widget(root, Widgets.INSET)
+        val fullBytes = Widgets.parcelBytes(full)
+        val small = Inflater(context, links, 0.0, 0L, bitmapScale = 0.5f).widget(root, Widgets.INSET)
+        val smallBytes = Widgets.parcelBytes(small)
+        assertTrue("smaller scale reduces parcel ($smallBytes < $fullBytes)", smallBytes < fullBytes)
+        val fitted = Widgets.inflateWithinBudget(
+            context, links, 0.0, 0L, null, listOf(SizeF(232f, 232f)), listOf(root), maxBytes = smallBytes + 128,
+        )
+        assertNotNull(fitted)
+        assertTrue(Widgets.parcelBytes(fitted!!) <= smallBytes + 128)
     }
 }

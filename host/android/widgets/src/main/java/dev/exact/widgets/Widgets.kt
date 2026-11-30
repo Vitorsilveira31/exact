@@ -115,35 +115,75 @@ internal object Widgets {
             return null
         }
         val rendered = answer.getJSONArray("sizes")
+        val appId = answer.optString("appId").ifEmpty { null }
         val elapsed = SystemClock.elapsedRealtime()
         val links = links(context, id)
-        var next: Double? = null
+        val roots = List(rendered.length()) { i -> Node.parse(rendered.getJSONObject(i).getJSONObject("root")) }
+        val next = roots.mapNotNull { changes(it, now) }.minOrNull()
         val views = try {
-            val variants = LinkedHashMap<SizeF, RemoteViews>()
-            for (i in 0 until rendered.length()) {
-                val root = Node.parse(rendered.getJSONObject(i).getJSONObject("root"))
-                next = listOfNotNull(next, changes(root, now)).minOrNull()
-                variants[sizes[i]] = Inflater(context, links, now, elapsed).widget(root, INSET)
-            }
-            if (variants.size == 1) variants.values.first() else RemoteViews(variants)
+            inflateWithinBudget(context, links, now, elapsed, appId, sizes, roots)
         } catch (e: Unsupported) {
             Log.w(TAG, "widget $kind: ${e.message}")
             return null
-        }
-        val bytes = Parcel.obtain().let { p -> views.writeToParcel(p, 0); p.dataSize().also { p.recycle() } }
-        if (bytes > MAX_BYTES) {
-            Log.w(TAG, "widget $kind: $bytes bytes of views, past $MAX_BYTES")
+        } ?: run {
+            Log.w(TAG, "widget $kind: views stayed past $MAX_BYTES bytes even at minimum bitmap scale")
             return null
         }
         manager.updateAppWidget(id, views)
         return next
     }
 
-    /** The earliest instant a countdown in [node] reaches, after which it shows the kernel's text (D6). */
-    private fun changes(node: Node, now: Double): Double? =
-        listOfNotNull(node.time?.datetime?.takeIf { node.time.format == "countdown" && it > now },
+    /** Inflate all size variants, stepping bitmap scale down if the combined parcel exceeds [MAX_BYTES]. */
+    internal fun inflateWithinBudget(
+        context: Context,
+        links: Links,
+        now: Double,
+        elapsed: Long,
+        appId: String?,
+        sizes: List<SizeF>,
+        roots: List<Node>,
+        maxBytes: Int = MAX_BYTES,
+    ): RemoteViews? {
+        val density = context.resources.displayMetrics.density
+        val start = density.coerceAtMost(3f)
+        val scales = buildList {
+            add(start)
+            for (step in floatArrayOf(2f, 1.5f, 1f, 0.75f, 0.5f)) {
+                if (step < start - 0.05f) add(step)
+            }
+        }
+        for (scale in scales) {
+            val variants = LinkedHashMap<SizeF, RemoteViews>()
+            for (i in roots.indices) {
+                variants[sizes[i]] = Inflater(context, links, now, elapsed, bitmapScale = scale, appId = appId).widget(roots[i], INSET)
+            }
+            val views = if (variants.size == 1) variants.values.first() else RemoteViews(variants)
+            val bytes = parcelBytes(views)
+            if (bytes <= maxBytes) return views
+        }
+        return null
+    }
+
+    internal fun parcelBytes(views: RemoteViews): Int =
+        Parcel.obtain().let { p -> views.writeToParcel(p, 0); p.dataSize().also { p.recycle() } }
+
+    /** The earliest instant a countdown, relative time, or interval progress in [node] changes by itself (D6). */
+    internal fun changes(node: Node, now: Double): Double? {
+        val intervalNext = node.progress?.let { p ->
+            val start = p.start
+            val end = p.end
+            if (start != null && end != null && end > start && end > now) {
+                if (now < start) start
+                else minOf(end, now + maxOf(30_000.0, (end - start) / 20.0))
+            } else null
+        }
+        return listOfNotNull(
+            node.time?.datetime?.takeIf { node.time.format == "countdown" && it > now },
             node.time?.takeIf { it.format == "relative" }?.let { now + 60_000.0 },
-            node.children.mapNotNull { changes(it, now) }.minOrNull()).minOrNull()
+            intervalNext,
+            node.children.mapNotNull { changes(it, now) }.minOrNull(),
+        ).minOrNull()
+    }
 
     /** The placement's sizes in dp (`OPTION_APPWIDGET_SIZES`, else the portrait and landscape sizes), at most 16. */
     private fun sizes(manager: AppWidgetManager, id: Int): List<SizeF> {
