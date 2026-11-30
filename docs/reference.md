@@ -881,11 +881,16 @@ On Android 12 and later a row with a `system*` family is a home-screen widget
 `systemLarge`, `systemExtraLarge` and `systemExtraLargePortrait` four square, and it resizes from there. The
 same component is laid out at the launcher's size in the system's colours, and
 the same `refresh` keeps its timeline. Accessory families have no Android
-counterpart. What the launcher's views cannot draw yet (a gradient, a rounded or
-styled border, `clip-path`, an `image`, letter spacing) fails
-the widget's render, which then shows its last good entry. A tap follows the
-entry's `link` (one at the root takes the whole widget), else opens the app, and
-the app asks its widgets to refresh whenever it leaves the foreground.
+counterpart. The Android renderer draws fills, linear/radial/conic gradients,
+uniform and per-side solid/dashed/dotted borders, elliptical corners and corner
+shapes, `clip-path`, `symbol:` icons, bundled and `app:/` raster images,
+linear/indeterminate/circular/interval progress views, serif/monospace/bundled
+fonts, underline/strikethrough, letter spacing, and overlapping opacity groups
+while preserving nested links and live light/dark Material You tinting. If a
+render still fails or exceeds the binder parcel budget, the widget keeps its
+last good entry. A tap follows the entry's `link` (one at the root takes the
+whole widget), else opens the app, and the app asks its widgets to refresh
+whenever it leaves the foreground.
 
 On iOS and macOS, an optional `configuration` lets the person choose in Edit Widget
 (LLP 1126; LLP 1133.023). The
