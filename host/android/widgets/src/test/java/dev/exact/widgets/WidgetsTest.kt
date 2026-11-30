@@ -132,4 +132,72 @@ class WidgetsTest {
         )
         assertNotNull(bounded)
     }
+
+    @Test
+    fun store_caches_timelines_per_config_evicts_past_eight_and_expires_on_store_write() {
+        val store = Store(context, "next-trains")
+        val genKey = Store.generationKey(null)
+        val t1 = Timeline.admit("""[{"date":1000,"props":{"s":"a"}}]""")
+        val t2 = Timeline.admit("""[{"date":2000,"props":{"s":"b"}}]""")
+
+        val k1 = Store.configKey("""{"station":"SF"}""")
+        val k2 = Store.configKey("""{"station":"SJ"}""")
+        store.keep(k1, genKey, 0L, t1, 10_000.0)
+        store.keep(k2, genKey, 0L, t2, 20_000.0)
+        assertEquals("a", JSONObject(store.timeline(k1, genKey, 0L)!!.current(1000.0).props).getString("s"))
+        assertEquals("b", JSONObject(store.timeline(k2, genKey, 0L)!!.current(2000.0).props).getString("s"))
+
+        // Advancing store-generation immediately expires and deletes older timelines.
+        File(storeDir, "store-generation").writeText("1")
+        assertEquals(1L, Store.storeGeneration(context))
+        assertNull(store.timeline(k1, genKey, 1L))
+        assertNull(store.timeline(k2, genKey, 1L))
+
+        // Corrupt store-generation returns null and refuses cached reuse.
+        store.keep(k1, genKey, 1L, t1, 10_000.0)
+        File(storeDir, "store-generation").writeText("corrupt")
+        assertNull(Store.storeGeneration(context))
+        assertNull(store.timeline(k1, genKey, null))
+
+        // Bounded LRU eviction: storing 10 distinct configs retains at most MAX_CONFIGS (8).
+        File(storeDir, "store-generation").writeText("2")
+        for (i in 0 until 10) {
+            val k = Store.configKey("""{"slot":$i}""")
+            store.keep(k, genKey, 2L, Timeline.admit("""[{"date":${1000 + i},"props":{"i":$i}}]"""), 50_000.0)
+            Thread.sleep(2)
+        }
+        val kept = (0 until 10).count { i -> store.timeline(Store.configKey("""{"slot":$i}"""), genKey, 2L) != null }
+        assertEquals(Store.MAX_CONFIGS, kept)
+        // Newest entry is always retained.
+        assertNotNull(store.timeline(Store.configKey("""{"slot":9}"""), genKey, 2L))
+    }
+
+    @Test
+    fun delivered_generation_requires_matching_apk_cohort_and_existing_directory() {
+        val genDir = File(context.cacheDir, "ota-gen-test").apply { mkdirs() }
+        try {
+            val genFile = File(storeDir, "generation.json").apply { parentFile?.mkdirs() }
+            genFile.writeText(JSONObject().put("dir", genDir.absolutePath).put("apk", "stale-apk").toString())
+            assertNull(Store.deliveredGeneration(context))
+
+            genFile.writeText(JSONObject().put("dir", genDir.absolutePath).put("apk", Store.cohort(context)).toString())
+            assertEquals(genDir.absolutePath, Store.deliveredGeneration(context)?.absolutePath)
+
+            genDir.deleteRecursively()
+            assertNull(Store.deliveredGeneration(context))
+        } finally {
+            genDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun links_assign_unique_identifiers_and_dispatch_refresh_and_configure_actions() {
+        val links = Widgets.links(context, "next-trains", "dev.exact.app.ExactWidget_78", 7)
+        val open = links.open()
+        val deep1 = links.link("/trains/1", 0)
+        val deep2 = links.link("/trains/2", 1)
+        val refresh = links.link("exact-widget:refresh", 2)
+        val configure = links.link("exact-widget:configure", 3)
+        assertEquals(5, setOf(open, deep1, deep2, refresh, configure).size)
+    }
 }

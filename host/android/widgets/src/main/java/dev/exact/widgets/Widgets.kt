@@ -4,11 +4,13 @@ import android.annotation.TargetApi
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -17,8 +19,10 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.SizeF
 import android.widget.RemoteViews
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -50,7 +54,35 @@ internal object Widgets {
     private var warm = false
 
     /** Refresh [kind] (when [refresh]) and render [ids] of it (every placement when null), then finish [pending]. */
-    fun request(context: Context, kind: String, refresh: Boolean, ids: IntArray?, pending: BroadcastReceiver.PendingResult?) {
+    fun request(
+        context: Context,
+        kind: String,
+        refresh: Boolean,
+        ids: IntArray?,
+        pending: BroadcastReceiver.PendingResult?,
+        publishPreview: Boolean = false,
+    ) {
+        enqueue(context, kind, pending) { app ->
+            if (publishPreview) updatePreview(app, kind)
+            run(app, kind, refresh, ids)
+        }
+    }
+
+    /** Publish an Android 15+ generated picker preview for [kind] (no-op below API 35 or when unchanged). */
+    fun publishPreview(context: Context, kind: String, pending: BroadcastReceiver.PendingResult?) {
+        if (Build.VERSION.SDK_INT < 35) {
+            pending?.finish()
+            return
+        }
+        enqueue(context, kind, pending) { app -> updatePreview(app, kind) }
+    }
+
+    private fun enqueue(
+        context: Context,
+        kind: String,
+        pending: BroadcastReceiver.PendingResult?,
+        work: (Context) -> Unit,
+    ) {
         val app = context.applicationContext
         val done = AtomicBoolean(false)
         val finish = Runnable { if (done.compareAndSet(false, true)) pending?.finish() }
@@ -58,7 +90,7 @@ internal object Widgets {
         val received = SystemClock.elapsedRealtime()
         worker.post {
             try {
-                if (SystemClock.elapsedRealtime() - received < DEADLINE) run(app, kind, refresh, ids)
+                if (SystemClock.elapsedRealtime() - received < DEADLINE) work(app)
             } catch (e: Throwable) {
                 Log.e(TAG, "widget $kind", e)
             } finally {
@@ -69,37 +101,185 @@ internal object Widgets {
     }
 
     private fun run(context: Context, kind: String, refresh: Boolean, ids: IntArray?) {
-        val store = Store(context, kind)
-        val now = System.currentTimeMillis().toDouble()
-        var timeline = store.timeline()
-        if (refresh || timeline == null || store.due() <= now) {
-            val budget = if (warm) WARM else COLD
-            warm = true
-            val answer = Native.timeline(dir(context), kind.toByteArray(), null, null, now, budget).decodeToString()
-            timeline = try {
-                Timeline.admit(answer).also { store.keep(it, it.refreshDue(now)) }
-            } catch (e: IllegalArgumentException) {
-                Log.w(TAG, "widget $kind: refresh: ${e.message}")
-                store.retry(now + Timeline.RETRY)
-                timeline
-            }
-        }
+        val provider = providerOf(context, kind) ?: return
         val manager = AppWidgetManager.getInstance(context)
-        val placed = ids ?: manager.getAppWidgetIds(ComponentName(context, providerOf(context, kind) ?: return))
-        var due = store.due()
-        timeline?.next(now)?.let { due = minOf(due, it) }
-        var instant = Double.POSITIVE_INFINITY
+        val allPlaced = manager.getAppWidgetIds(ComponentName(context, provider))
+        if (allPlaced.isEmpty()) {
+            cancelAlarm(context, kind)
+            return
+        }
+        val placed = ids?.filter { it in allPlaced }?.toIntArray() ?: allPlaced
+        if (placed.isEmpty()) return
+
+        val store = Store(context, kind)
+        val row = Row.of(context, kind)
+        val genDir = Store.deliveredGeneration(context)
+        val genKey = Store.generationKey(genDir)
+        val now = System.currentTimeMillis().toDouble()
+
+        // Group placements by canonical configuration JSON so identical configs share one refresh.
+        val groups = LinkedHashMap<String?, MutableList<Int>>()
+        for (id in placed) {
+            val saved = Store.configuration(context, id)?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val canonical = row?.canonicalize(saved)
+            groups.getOrPut(canonical) { ArrayList() }.add(id)
+        }
+
+        var earliestDue = Double.POSITIVE_INFINITY
+        var earliestInstant = Double.POSITIVE_INFINITY
+
         try {
-            for (id in placed) {
-                try {
-                    render(context, manager, kind, id, timeline, now)?.let { instant = minOf(instant, it) }
-                } catch (e: Exception) {
-                    Log.w(TAG, "widget $kind #$id: $e")
+            for ((canonical, groupIds) in groups) {
+                val configKey = Store.configKey(canonical)
+                val outcome = resolveTimeline(context, store, kind, canonical, configKey, genDir, genKey, refresh, now)
+                earliestDue = minOf(earliestDue, outcome.due)
+                outcome.timeline?.next(now)?.let { earliestDue = minOf(earliestDue, it) }
+
+                val showUnavailable = outcome.timeline == null &&
+                    (row?.requiresSecrets == true || outcome.storeGeneration == null || (outcome.storeGeneration > 0L && outcome.refreshFailed))
+                for (id in groupIds) {
+                    try {
+                        if (showUnavailable) {
+                            manager.updateAppWidget(id, Inflater.unavailable(context, links(context, kind, provider, id).open()))
+                        } else {
+                            render(context, manager, kind, provider, row, id, canonical, genDir, outcome.timeline, now)
+                                ?.let { earliestInstant = minOf(earliestInstant, it) }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "widget $kind #$id: $e")
+                    }
                 }
             }
         } finally {
-            alarm(context, kind, minOf(due, approach(instant, now)))
+            val wake = minOf(earliestDue, approach(earliestInstant, now))
+            alarm(context, kind, wake)
         }
+    }
+
+    private class TimelineOutcome(
+        val timeline: Timeline?,
+        val due: Double,
+        val storeGeneration: Long?,
+        val refreshFailed: Boolean,
+    )
+
+    private fun resolveTimeline(
+        context: Context,
+        store: Store,
+        kind: String,
+        canonicalConfig: String?,
+        configKey: String,
+        genDir: File?,
+        genKey: String,
+        refresh: Boolean,
+        now: Double,
+    ): TimelineOutcome {
+        var storeGen = Store.storeGeneration(context)
+        val cached = store.timeline(configKey, genKey, storeGen)
+        val cachedDue = store.due(configKey, genKey, storeGen)
+        if (!refresh && cached != null && cachedDue > now) {
+            return TimelineOutcome(cached, cachedDue, storeGen, refreshFailed = false)
+        }
+
+        val budget = if (warm) WARM else COLD
+        warm = true
+        val deadline = SystemClock.elapsedRealtime() + budget
+        var lastError: String? = null
+
+        // Retry once if the app wrote to its store while our refresh ran (matching WidgetTimelineCache.resolveAcrossWrites).
+        for (attempt in 0..1) {
+            val before = Store.storeGeneration(context)
+            val remaining = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(100L)
+            val answer = Native.timeline(
+                dir(context),
+                kind.toByteArray(),
+                canonicalConfig?.toByteArray(),
+                genDir?.absolutePath?.toByteArray(),
+                now,
+                remaining,
+            ).decodeToString()
+            val after = Store.storeGeneration(context)
+            storeGen = after
+            if (before != after) {
+                if (attempt == 0 && SystemClock.elapsedRealtime() < deadline) continue
+                lastError = "store changed during refresh"
+                break
+            }
+            try {
+                val admitted = Timeline.admit(answer)
+                val nextDue = admitted.refreshDue(now)
+                if (after != null) {
+                    store.keep(configKey, genKey, after, admitted, nextDue)
+                    if (Store.storeGeneration(context) != after) {
+                        if (attempt == 0 && SystemClock.elapsedRealtime() < deadline) continue
+                        lastError = "store changed after refresh"
+                        break
+                    }
+                }
+                return TimelineOutcome(admitted, nextDue, after, refreshFailed = false)
+            } catch (e: IllegalArgumentException) {
+                lastError = e.message ?: "invalid timeline"
+                break
+            }
+        }
+
+        if (lastError != null) Log.w(TAG, "widget $kind: refresh: $lastError")
+        val retryAt = now + Timeline.RETRY
+        store.retry(configKey, genKey, storeGen, retryAt)
+        val reusable = store.timeline(configKey, genKey, storeGen)
+        return TimelineOutcome(reusable, retryAt, storeGen, refreshFailed = true)
+    }
+
+    /** Publish an Android 15+ generated preview in the system widget picker, respecting rate limits via a persisted stamp. */
+    private fun updatePreview(context: Context, kind: String) {
+        if (Build.VERSION.SDK_INT < 35) return
+        val provider = providerOf(context, kind) ?: return
+        val row = Row.of(context, kind) ?: return
+        val genDir = Store.deliveredGeneration(context)
+        val genKey = Store.generationKey(genDir)
+        val locales = context.resources.configuration.locales.toLanguageTags()
+        val stamp = "${Store.cohort(context)}|$genKey|$locales|${row.preview.hashCode()}"
+        if (Store.previewStamp(context, kind) == stamp) return
+
+        val previewSize = SizeF(row.defaultWidthDp, row.defaultHeightDp)
+        val contentW = maxOf(1f, previewSize.width - 2 * INSET)
+        val contentH = maxOf(1f, previewSize.height - 2 * INSET)
+        val now = System.currentTimeMillis().toDouble()
+        val canonical = row.canonicalize(null)
+        val answer = JSONObject(
+            Native.render(
+                dir(context),
+                kind.toByteArray(),
+                row.preview.toByteArray(),
+                canonical?.toByteArray(),
+                genDir?.absolutePath?.toByteArray(),
+                floatArrayOf(contentW, contentH),
+                now,
+                context.resources.configuration.fontScale,
+            ).decodeToString(),
+        )
+        if (answer.has("error")) return
+        val rendered = answer.getJSONArray("sizes")
+        if (rendered.length() == 0) return
+        val appId = answer.optString("appId").ifEmpty { null }
+        val root = Node.parse(rendered.getJSONObject(0).getJSONObject("root"))
+        val assetRoots = genDir?.let { listOf(it) } ?: emptyList()
+        val views = try {
+            inflateWithinBudget(
+                context, links(context, kind, provider, 0), now, SystemClock.elapsedRealtime(),
+                appId, listOf(previewSize), listOf(root), assetRoots = assetRoots,
+            )
+        } catch (_: Unsupported) {
+            return
+        } ?: return
+        val published = runCatching {
+            AppWidgetManager.getInstance(context).setWidgetPreview(
+                ComponentName(context, provider),
+                AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN,
+                views,
+            )
+        }.getOrDefault(false)
+        if (published) Store.recordPreviewStamp(context, kind, stamp)
     }
 
     /** When to wake for a render due at [instant]. Android lets an inexact alarm run up to three quarters of its lead
@@ -111,14 +291,35 @@ internal object Widgets {
 
     /** Render placement [id] from [timeline]'s current entry (the preview without one); when the render next changes
      * by itself (a countdown's instant), or null. */
-    private fun render(context: Context, manager: AppWidgetManager, kind: String, id: Int, timeline: Timeline?, now: Double): Double? {
+    private fun render(
+        context: Context,
+        manager: AppWidgetManager,
+        kind: String,
+        provider: String,
+        row: Row?,
+        id: Int,
+        canonicalConfig: String?,
+        genDir: File?,
+        timeline: Timeline?,
+        now: Double,
+    ): Double? {
         val sizes = sizes(manager, id)
-        val row = Row.of(context, kind)
         val props = timeline?.current(now)?.props ?: row?.preview
-        val configuration = Store.configuration(context, id) ?: row?.defaults()?.toString()
-        val flat = FloatArray(sizes.size * 2) { i -> maxOf(0f, (if (i % 2 == 0) sizes[i / 2].width else sizes[i / 2].height) - 2 * INSET) }
-        val answer = JSONObject(Native.render(dir(context), kind.toByteArray(), props?.toByteArray(), configuration?.toByteArray(), null, flat,
-            now, context.resources.configuration.fontScale).decodeToString())
+        val flat = FloatArray(sizes.size * 2) { i ->
+            maxOf(0f, (if (i % 2 == 0) sizes[i / 2].width else sizes[i / 2].height) - 2 * INSET)
+        }
+        val answer = JSONObject(
+            Native.render(
+                dir(context),
+                kind.toByteArray(),
+                props?.toByteArray(),
+                canonicalConfig?.toByteArray(),
+                genDir?.absolutePath?.toByteArray(),
+                flat,
+                now,
+                context.resources.configuration.fontScale,
+            ).decodeToString(),
+        )
         if (answer.has("error")) {
             Log.w(TAG, "widget $kind: render: ${answer.getString("error")}")
             return null
@@ -126,11 +327,16 @@ internal object Widgets {
         val rendered = answer.getJSONArray("sizes")
         val appId = answer.optString("appId").ifEmpty { null }
         val elapsed = SystemClock.elapsedRealtime()
-        val links = links(context, id)
+        val links = links(context, kind, provider, id)
         val roots = List(rendered.length()) { i -> Node.parse(rendered.getJSONObject(i).getJSONObject("root")) }
         val next = roots.mapNotNull { changes(it, now) }.minOrNull()
+        val keyguard = isKeyguard(manager, id)
+        val assetRoots = genDir?.let { listOf(it) } ?: emptyList()
         val views = try {
-            inflateWithinBudget(context, links, now, elapsed, appId, sizes, roots)
+            inflateWithinBudget(
+                context, links, now, elapsed, appId, sizes, roots,
+                assetRoots = assetRoots, keyguard = keyguard,
+            )
         } catch (e: Unsupported) {
             Log.w(TAG, "widget $kind: ${e.message}")
             return null
@@ -165,6 +371,8 @@ internal object Widgets {
         roots: List<Node>,
         maxBytes: Int = MAX_BYTES,
         maxBitmapBytes: Long = maxBitmapMemoryBytes(context),
+        assetRoots: List<File> = emptyList(),
+        keyguard: Boolean = false,
     ): RemoteViews? {
         val density = context.resources.displayMetrics.density
         val start = density.coerceAtMost(3f)
@@ -180,7 +388,7 @@ internal object Widgets {
             for (i in roots.indices) {
                 variants[sizes[i]] = Inflater(
                     context, links, now, elapsed,
-                    bitmapScale = scale, appId = appId, bitmapBudget = budget,
+                    bitmapScale = scale, appId = appId, assetRoots = assetRoots, bitmapBudget = budget, keyguard = keyguard,
                 ).widget(roots[i], INSET)
             }
             val views = if (variants.size == 1) variants.values.first() else RemoteViews(variants)
@@ -211,6 +419,14 @@ internal object Widgets {
         ).minOrNull()
     }
 
+    private fun isKeyguard(manager: AppWidgetManager, id: Int): Boolean {
+        val category = manager.getAppWidgetOptions(id).getInt(
+            AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
+            AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN,
+        )
+        return category == AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD
+    }
+
     /** The placement's sizes in dp (`OPTION_APPWIDGET_SIZES`, else the portrait and landscape sizes), at most 16. */
     private fun sizes(manager: AppWidgetManager, id: Int): List<SizeF> {
         val options = manager.getAppWidgetOptions(id)
@@ -225,26 +441,62 @@ internal object Widgets {
         return listOf(SizeF(minW.toFloat(), maxH.toFloat()), SizeF(maxW.toFloat(), minH.toFloat())).distinct()
     }
 
-    /** A placement's taps (D6): a link opens the app's activity at its URL, anywhere else the app. */
-    private fun links(context: Context, id: Int): Links = object : Links {
-        private fun activity(data: Uri?, code: Int): PendingIntent {
-            val intent = Intent(Intent.ACTION_VIEW).setClassName(context, "dev.exact.app.MainActivity")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    /** A placement's taps (D6): built-in widget actions or app links, each uniquely identified so PendingIntents never collide. */
+    internal fun links(context: Context, kind: String, provider: String, id: Int): Links = object : Links {
+        private fun activity(data: Uri?, identifier: String): PendingIntent {
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setClassName(context, "dev.exact.app.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .setIdentifier(identifier)
             if (data != null) intent.data = data else intent.action = Intent.ACTION_MAIN
-            return PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
 
-        override fun open() = activity(null, id * 64)
-        override fun link(href: String, index: Int) = activity(Uri.parse(href), id * 64 + 1 + index)
+        override fun open() = activity(null, "exact-widget:$kind:$id:open")
+
+        override fun link(href: String, index: Int): PendingIntent = when (href) {
+            "exact-widget:refresh" -> {
+                val intent = Intent(Provider.ACTION_FORCE_REFRESH)
+                    .setClassName(context, provider)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(id))
+                    .setIdentifier("exact-widget:$kind:$id:$index:refresh")
+                PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            }
+            "exact-widget:configure" -> {
+                val intent = Intent(context, Configure::class.java)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .setIdentifier("exact-widget:$kind:$id:$index:configure")
+                PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            }
+            else -> activity(Uri.parse(href), "exact-widget:$kind:$id:$index:$href")
+        }
     }
 
-    /** One alarm per kind, at the earliest render or refresh due; inexact and not waking (D5). */
-    private fun alarm(context: Context, kind: String, at: Double) {
+    private fun alarmIntent(context: Context, kind: String, provider: String): PendingIntent {
+        val intent = Intent(Provider.ACTION_TICK)
+            .setClassName(context, provider)
+            .setData(Uri.parse("exact-widget:$kind"))
+        return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    /** One alarm per kind, at the earliest render or refresh due; cancels when no finite wake is needed. */
+    internal fun alarm(context: Context, kind: String, at: Double) {
         val provider = providerOf(context, kind) ?: return
-        val intent = Intent(Provider.ACTION_TICK).setClassName(context, provider).setData(Uri.parse("exact-widget:$kind"))
-        val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val alarms = context.getSystemService(AlarmManager::class.java)
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        val pending = alarmIntent(context, kind, provider)
+        if (!at.isFinite() || at <= 0.0) {
+            alarms.cancel(pending)
+            return
+        }
         alarms.set(AlarmManager.RTC, at.toLong(), pending)
+    }
+
+    /** Cancel any scheduled tick alarm for [kind]. */
+    fun cancelAlarm(context: Context, kind: String) {
+        val provider = providerOf(context, kind) ?: return
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        alarms.cancel(alarmIntent(context, kind, provider))
     }
 
     /** The provider class of [kind], as the app's manifest names it (`dev.exact.widget.kind` meta-data). */
@@ -265,34 +517,120 @@ internal object Widgets {
     private const val MIN_BITMAP_MEMORY_BYTES = 1024L * 1024L
 }
 
-/** A kind's kept timeline and when its next refresh is due, and each placement's chosen configuration, outside backup
- * (`noBackupFilesDir/exact-widgets`): a timeline can hold account content. The timeline is kept with the APK it was
- * made under, so an update of the APK discards it (D8). */
+/**
+ * Per-configuration timeline cache, store-revision tracker, delivered OTA generation pointer, preview rate-limit
+ * stamp, and placement configurations under `noBackupFilesDir/exact-widgets`.
+ *
+ * Each kind retains at most [MAX_CONFIGS] configuration timelines (matching Apple's `WidgetTimelineCache`), and
+ * immediately expires any timeline written before the latest store revision so account changes never linger.
+ */
 internal class Store(private val context: Context, private val kind: String) {
-    private val file = File(root(context), "$kind.json")
+    private val timelinesDir = File(root(context), "timelines/${hex(kind)}").apply { mkdirs() }
 
-    private fun read(): JSONObject? = runCatching { JSONObject(file.readText()) }.getOrNull()?.takeIf { it.optString("cohort") == cohort(context) }
+    private fun file(configKey: String) = File(timelinesDir, "$configKey.json")
 
-    fun timeline(): Timeline? = read()?.optJSONArray("timeline")?.let { runCatching { Timeline.admit(it.toString()) }.getOrNull() }
+    private fun read(configKey: String, expectedGenKey: String, storeGen: Long?): JSONObject? {
+        if (storeGen == null) return null
+        val target = file(configKey)
+        val obj = runCatching { JSONObject(target.readText()) }.getOrNull() ?: return null
+        if (obj.optString("cohort") != cohort(context) || obj.optString("generation") != expectedGenKey) {
+            target.delete()
+            return null
+        }
+        val savedStoreGen = obj.optLong("storeGeneration", -1L)
+        if (savedStoreGen < storeGen) {
+            target.delete()
+            return null
+        }
+        if (savedStoreGen != storeGen) return null
+        return obj
+    }
 
-    fun due(): Double = read()?.optDouble("due", 0.0) ?: 0.0
+    fun timeline(configKey: String, expectedGenKey: String, storeGen: Long?): Timeline? =
+        read(configKey, expectedGenKey, storeGen)
+            ?.optJSONArray("timeline")
+            ?.let { runCatching { Timeline.admit(it.toString()) }.getOrNull() }
 
-    fun keep(timeline: Timeline, due: Double) = write(JSONObject().put("cohort", cohort(context)).put("timeline", org.json.JSONArray(timeline.json())).put("due", due))
+    fun due(configKey: String, expectedGenKey: String, storeGen: Long?): Double =
+        read(configKey, expectedGenKey, storeGen)?.optDouble("due", 0.0) ?: 0.0
 
-    fun retry(due: Double) = write((read() ?: JSONObject().put("cohort", cohort(context))).put("due", due))
+    fun keep(configKey: String, expectedGenKey: String, storeGen: Long, timeline: Timeline, due: Double) {
+        val payload = JSONObject()
+            .put("cohort", cohort(context))
+            .put("generation", expectedGenKey)
+            .put("storeGeneration", storeGen)
+            .put("savedAt", System.currentTimeMillis())
+            .put("due", due)
+            .put("timeline", JSONArray(timeline.json()))
+        writeAtomic(file(configKey), payload.toString())
+        evictOldest(keepName = "$configKey.json")
+    }
 
-    private fun write(o: JSONObject) {
-        val temporary = File(file.parentFile, ".${file.name}.tmp")
-        temporary.writeText(o.toString())
-        temporary.renameTo(file)
+    fun retry(configKey: String, expectedGenKey: String, storeGen: Long?, due: Double) {
+        if (storeGen == null) return
+        val existing = read(configKey, expectedGenKey, storeGen)
+            ?: JSONObject()
+                .put("cohort", cohort(context))
+                .put("generation", expectedGenKey)
+                .put("storeGeneration", storeGen)
+        existing.put("savedAt", System.currentTimeMillis()).put("due", due)
+        writeAtomic(file(configKey), existing.toString())
+        evictOldest(keepName = "$configKey.json")
+    }
+
+    private fun evictOldest(keepName: String) {
+        val files = timelinesDir.listFiles { f -> f.isFile && f.name.endsWith(".json") && !f.name.startsWith(".") }
+            ?: return
+        if (files.size <= MAX_CONFIGS) return
+        val ordered = files.filter { it.name != keepName }.sortedBy { f ->
+            runCatching { JSONObject(f.readText()).optLong("savedAt", f.lastModified()) }.getOrDefault(f.lastModified())
+        }
+        for (old in ordered.take(files.size - MAX_CONFIGS)) old.delete()
     }
 
     companion object {
-        private fun root(context: Context) = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+        /** Maximum distinct configurations cached per widget kind (matching Apple's WidgetTimelineCache.kept). */
+        const val MAX_CONFIGS = 8
 
-        private fun cohort(context: Context): String {
+        internal fun root(context: Context) = File(context.noBackupFilesDir, "exact-widgets").apply { mkdirs() }
+
+        fun cohort(context: Context): String {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             return "${info.longVersionCode}-${info.lastUpdateTime}"
+        }
+
+        /** Current monotonic store revision written by the app; 0 if absent, null if corrupt/unreadable. */
+        fun storeGeneration(context: Context): Long? {
+            val file = File(root(context), "store-generation")
+            if (!file.exists()) return 0L
+            return runCatching { file.readText().trim().toLong() }.getOrNull()
+        }
+
+        /** Verified delivered OTA generation directory if published by this exact APK cohort, else null (embedded). */
+        fun deliveredGeneration(context: Context): File? {
+            val file = File(root(context), "generation.json")
+            if (!file.exists()) return null
+            val obj = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return null
+            if (obj.optString("apk") != cohort(context)) return null
+            val dir = obj.optString("dir").takeIf { it.isNotEmpty() }?.let(::File) ?: return null
+            return dir.takeIf { it.isDirectory }
+        }
+
+        fun generationKey(genDir: File?): String =
+            if (genDir == null) "embedded" else "gen-${sha256(genDir.absolutePath)}"
+
+        fun configKey(canonicalConfig: String?): String =
+            if (canonicalConfig == null) "default" else sha256(canonicalConfig)
+
+        fun previewStamp(context: Context, kind: String): String? =
+            runCatching { File(root(context), "preview-${hex(kind)}.txt").readText() }.getOrNull()
+
+        fun recordPreviewStamp(context: Context, kind: String, stamp: String) =
+            writeAtomic(File(root(context), "preview-${hex(kind)}.txt"), stamp)
+
+        fun clearKind(context: Context, kind: String) {
+            File(root(context), "timelines/${hex(kind)}").deleteRecursively()
+            File(root(context), "preview-${hex(kind)}.txt").delete()
         }
 
         private fun configurationFile(dir: File, id: Int) = File(dir, "configuration-$id.json")
@@ -301,7 +639,8 @@ internal class Store(private val context: Context, private val kind: String) {
 
         fun configuration(context: Context, id: Int): String? = runCatching { configurationFile(context, id).readText() }.getOrNull()
 
-        fun configure(context: Context, id: Int, choices: JSONObject) = configurationFile(context, id).writeText(choices.toString())
+        fun configure(context: Context, id: Int, choices: JSONObject) =
+            writeAtomic(configurationFile(context, id), choices.toString())
 
         fun forget(context: Context, id: Int) { configurationFile(context, id).delete() }
 
@@ -340,5 +679,22 @@ internal class Store(private val context: Context, private val kind: String) {
                 }
             }
         }
+
+        private fun writeAtomic(target: File, text: String) {
+            target.parentFile?.mkdirs()
+            val temp = File(target.parentFile, ".${target.name}.${System.nanoTime()}.tmp")
+            temp.writeText(text)
+            if (!temp.renameTo(target)) {
+                target.delete()
+                if (!temp.renameTo(target)) temp.delete()
+            }
+        }
+
+        private fun hex(text: String): String =
+            text.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+
+        private fun sha256(text: String): String =
+            MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
     }
 }

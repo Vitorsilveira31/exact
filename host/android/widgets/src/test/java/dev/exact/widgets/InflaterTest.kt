@@ -340,4 +340,22 @@ class InflaterTest {
             {"start":4,"end":8,"x":32,"width":32,"size":16,"color":{"m":5,"a":100}}]}"""
         assertEquals(listOf("red ", "blue"), texts(apply(root(box(0f, """"lines":[$spaced]""")))))
     }
+
+    @Test
+    fun keyguard_mode_redacts_private_nodes_and_preserves_public_subtrees() {
+        val privateText = """{"x":0,"y":0,"w":120,"h":20,"lines":[${line("Secret balance")}]}"""
+        val publicText = """{"x":0,"y":30,"w":120,"h":20,"privacy":"public","lines":[${line("Next train 4m")}]}"""
+        val node = root("$privateText,$publicText")
+        val rendered = Inflater(context, links, now, 0L, keyguard = true).widget(node, 16f).apply(context, FrameLayout(context))
+        assertEquals(listOf("Next train 4m"), texts(rendered))
+        assertEquals("Unlock to view", rendered.findViewById<View>(android.R.id.background).contentDescription)
+    }
+
+    @Test
+    fun unavailable_placeholder_shows_open_app_prompt_without_leaking_props() {
+        val rendered = Inflater.unavailable(context, links.open()).apply(context, FrameLayout(context))
+        val shown = texts(rendered)
+        assertEquals(1, shown.size)
+        assertTrue("shows Open <app>: ${shown[0]}", shown[0].startsWith("Open "))
+    }
 }

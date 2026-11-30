@@ -10,9 +10,11 @@ import android.text.style.AbsoluteSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.TextAppearanceSpan
 import android.text.style.UnderlineSpan
+import android.util.TypedValue
 import android.util.TypedValue.COMPLEX_UNIT_DIP
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.RemoteViews
 import java.io.File
 import kotlin.math.abs
@@ -46,11 +48,13 @@ internal class Inflater(
     appId: String? = null,
     assetRoots: List<File> = emptyList(),
     bitmapBudget: Painter.Budget = Painter.Budget(),
+    private val keyguard: Boolean = false,
 ) {
     private val pkg = context.packageName
     private val density = context.resources.displayMetrics.density
     private val painter = Painter(context, ROLES, bitmapScale, appId, assetRoots, bitmapBudget)
     private var linkIndex = 0
+    private var redactedAny = false
 
     /** The widget: [root] laid out at the launcher's size less [inset] a side, the system's content margin. */
     fun widget(root: Node, inset: Float): RemoteViews {
@@ -79,7 +83,11 @@ internal class Inflater(
         views.setOnClickPendingIntent(android.R.id.background, root.href?.let { links.link(it, linkIndex++) } ?: links.open())
         // The launcher reapplies an update to the views it has, where `addView` appends: the content starts empty.
         views.removeAllViews(R.id.exact_widget_content)
-        contents(views, R.id.exact_widget_content, root, inset, inset, 1, 1f, hidden = root.hidden, isRoot = true)
+        val rootPublic = root.privacy == "public"
+        contents(views, R.id.exact_widget_content, root, inset, inset, 1, 1f, hidden = root.hidden, isPublic = rootPublic, isRoot = true)
+        if (redactedAny) {
+            views.setContentDescription(android.R.id.background, "Unlock to view")
+        }
         return views
     }
 
@@ -92,6 +100,7 @@ internal class Inflater(
         depth: Int,
         opacity: Float,
         hidden: Boolean,
+        isPublic: Boolean = false,
         isRoot: Boolean = false,
     ) {
         node.picture.firstOrNull()?.let { throw Unsupported(it) }
@@ -100,8 +109,13 @@ internal class Inflater(
         val y = oy + node.y
         val isHidden = hidden || node.hidden
         val alpha = opacity * node.opacity
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> isPublic
+        }
 
-        if (!isRoot && shouldCompositeSubtree(node, depth)) {
+        if (!isRoot && (!keyguard || publicNode) && shouldCompositeSubtree(node, depth)) {
             compositeSubtree(parent, parentId, node, x, y, alpha, isHidden)
             return
         }
@@ -112,12 +126,12 @@ internal class Inflater(
             if (node.clip) box.setViewOutlinePreferredRadius(R.id.exact_widget_view, node.radius, COMPLEX_UNIT_DIP)
             node.href?.let { box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
             val containerLabeled = !isHidden && node.label != null && node.image == null && node.lines.isEmpty() && node.progress == null
-            if (containerLabeled) box.setContentDescription(R.id.exact_widget_view, node.label)
-            own(box, R.id.exact_widget_view, node, 0f, 0f, depth + 1, alpha, describe = !isHidden && !containerLabeled, hidden = isHidden)
+            if (containerLabeled && (!keyguard || publicNode)) box.setContentDescription(R.id.exact_widget_view, node.label)
+            own(box, R.id.exact_widget_view, node, 0f, 0f, depth + 1, alpha, describe = !isHidden && !containerLabeled, hidden = isHidden, isPublic = publicNode)
             parent.addView(parentId, box)
             return
         }
-        own(parent, parentId, node, x, y, depth, alpha, describe = !isRoot && !isHidden, hidden = isHidden, isRoot = isRoot)
+        own(parent, parentId, node, x, y, depth, alpha, describe = !isRoot && !isHidden, hidden = isHidden, isPublic = publicNode, isRoot = isRoot)
     }
 
     /** Whether [node] must render offscreen into one composited layer rather than separate child views. */
@@ -219,8 +233,10 @@ internal class Inflater(
         alpha: Float,
         describe: Boolean,
         hidden: Boolean,
+        isPublic: Boolean = false,
         isRoot: Boolean = false,
     ) {
+        val redacted = keyguard && !isPublic
         if (!isRoot) {
             if (node.gradients.isNotEmpty()) {
                 painter.renderBackground(
@@ -251,6 +267,28 @@ internal class Inflater(
             }
         }
         renderBorders(parent, parentId, node, x, y, alpha)
+
+        if (redacted) {
+            node.image?.let {
+                redactedAny = true
+                redactionPill(parent, parentId, x, y, node.width, node.height, minOf(node.width, node.height) / 4f, alpha)
+            }
+            for (line in node.lines) {
+                val first = line.runs.firstOrNull() ?: continue
+                val last = line.runs.last()
+                redactedAny = true
+                val pillH = (first.size * 0.85f).coerceAtLeast(6f)
+                val pillW = (last.x + last.width - first.x).coerceAtLeast(pillH)
+                val pillY = y + (line.baseline - pillH * 0.85f).coerceAtLeast(0f)
+                redactionPill(parent, parentId, x + first.x, pillY, pillW, pillH, pillH / 2f, alpha)
+            }
+            node.progress?.let {
+                redactedAny = true
+                redactionPill(parent, parentId, x, y, node.width, node.height, minOf(node.width, node.height) / 2f, alpha)
+            }
+            for (child in node.children) contents(parent, parentId, child, x, y, depth, alpha, hidden = true, isPublic = isPublic)
+            return
+        }
 
         var described = !describe || hidden
         val description = if (hidden) null else (node.label ?: node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null })
@@ -310,7 +348,16 @@ internal class Inflater(
         node.progress?.let { progress ->
             renderProgress(parent, parentId, node, progress, x, y, alpha, hidden, if (!described) node.label else null)
         }
-        for (child in node.children) contents(parent, parentId, child, x, y, depth, alpha, hidden)
+        for (child in node.children) contents(parent, parentId, child, x, y, depth, alpha, hidden, isPublic = isPublic)
+    }
+
+    private fun redactionPill(parent: RemoteViews, parentId: Int, x: Float, y: Float, w: Float, h: Float, radius: Float, alpha: Float) {
+        if (w <= 0f || h <= 0f) return
+        val pill = RemoteViews(pkg, R.layout.exact_widget_paint)
+        place(pill, R.id.exact_widget_view, x, y, w, h)
+        pill.setViewOutlinePreferredRadius(R.id.exact_widget_view, radius, COMPLEX_UNIT_DIP)
+        paint(pill, R.id.exact_widget_view, REDACTION_COLOR, alpha)
+        parent.addView(parentId, pill)
     }
 
     private fun renderBorders(parent: RemoteViews, parentId: Int, node: Node, x: Float, y: Float, alpha: Float) {
@@ -718,5 +765,32 @@ internal class Inflater(
             R.style.ExactWidgetText_Mono_W800, R.style.ExactWidgetText_Mono_W800_Tabular, R.style.ExactWidgetText_Mono_W800_Italic, R.style.ExactWidgetText_Mono_W800_Italic_Tabular,
             R.style.ExactWidgetText_Mono_W900, R.style.ExactWidgetText_Mono_W900_Tabular, R.style.ExactWidgetText_Mono_W900_Italic, R.style.ExactWidgetText_Mono_W900_Italic_Tabular,
         )
+
+        private val REDACTION_COLOR = Color(role = 5, alpha = 22, light = 0, dark = 0)
+
+        /** Privacy-safe fallback when account data cannot be refreshed or the store revision expired cached props. */
+        fun unavailable(context: Context, openIntent: PendingIntent): RemoteViews {
+            val pkg = context.packageName
+            val label = runCatching { context.applicationInfo.loadLabel(context.packageManager).toString() }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: "app"
+            val views = RemoteViews(pkg, R.layout.exact_widget_root)
+            views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
+            views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
+            views.setOnClickPendingIntent(android.R.id.background, openIntent)
+            views.removeAllViews(R.id.exact_widget_content)
+            val message = RemoteViews(pkg, R.layout.exact_widget_text)
+            message.setTextViewText(R.id.exact_widget_view, "Open $label")
+            message.setTextViewTextSize(R.id.exact_widget_view, COMPLEX_UNIT_DIP, 15f)
+            message.setColor(R.id.exact_widget_view, "setTextColor", R.color.exact_widget_role_4)
+            message.setInt(R.id.exact_widget_view, "setGravity", Gravity.CENTER)
+            message.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_LEFT, 16f, COMPLEX_UNIT_DIP)
+            message.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_TOP, 16f, COMPLEX_UNIT_DIP)
+            message.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_RIGHT, 16f, COMPLEX_UNIT_DIP)
+            message.setViewLayoutMargin(R.id.exact_widget_view, RemoteViews.MARGIN_BOTTOM, 16f, COMPLEX_UNIT_DIP)
+            message.setViewLayoutWidth(R.id.exact_widget_view, ViewGroup.LayoutParams.MATCH_PARENT.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+            message.setViewLayoutHeight(R.id.exact_widget_view, ViewGroup.LayoutParams.MATCH_PARENT.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+            views.addView(R.id.exact_widget_content, message)
+            return views
+        }
     }
 }
