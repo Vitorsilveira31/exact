@@ -17,8 +17,8 @@ internal class Row(
     val preview: String,
     val parameters: List<Parameter>,
     val requiresSecrets: Boolean = false,
-    val defaultWidthDp: Float = 110f,
-    val defaultHeightDp: Float = 110f,
+    val defaultWidthDp: Float = 168f,
+    val defaultHeightDp: Float = 180f,
 ) {
     sealed class Parameter(val name: String, val title: String) {
         class Enum(
@@ -120,8 +120,8 @@ internal class Row(
                 preview = o.optJSONObject("preview")?.toString() ?: "{}",
                 parameters = parsed,
                 requiresSecrets = o.optBoolean("requiresSecrets", false),
-                defaultWidthDp = o.optDouble("defaultWidthDp", 110.0).toFloat().coerceAtLeast(60f),
-                defaultHeightDp = o.optDouble("defaultHeightDp", 110.0).toFloat().coerceAtLeast(60f),
+                defaultWidthDp = o.optDouble("defaultWidthDp", 168.0).toFloat().coerceAtLeast(60f),
+                defaultHeightDp = o.optDouble("defaultHeightDp", 180.0).toFloat().coerceAtLeast(60f),
             )
         }
     }

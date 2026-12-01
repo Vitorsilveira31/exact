@@ -46,6 +46,20 @@ fn refused_scheme(url: &str) -> Option<String> {
     .then(|| scheme.to_ascii_lowercase())
 }
 
+/// Built-in `app-settings:` destinations accepted without a declared outgoing scheme.
+fn is_app_settings(raw: &str) -> bool {
+    if raw == "app-settings:" {
+        return true;
+    }
+    let Some(rest) = raw.strip_prefix("app-settings:pin-widget") else {
+        return false;
+    };
+    let kind = rest
+        .strip_prefix("?kind=")
+        .or_else(|| rest.strip_prefix('/'));
+    kind.is_some_and(|k| !k.is_empty() && !k.chars().any(|c| c.is_control() || c.is_whitespace()))
+}
+
 impl<D: DataSource> Presenter<D> {
     pub(in crate::presenter) fn open_url(&mut self, args: &[exact_plan::Value]) {
         let raw = args
@@ -57,7 +71,7 @@ impl<D: DataSource> Presenter<D> {
         if external(url) && self.hand_url(url, element) {
             return;
         }
-        let settings = raw == "app-settings:";
+        let settings = is_app_settings(raw);
         let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
         let declared = !settings
             && self.has_shell()

@@ -240,7 +240,9 @@ android {
             .filter { row -> (row["families"] as List<*>?).orEmpty().any { (it as String).startsWith("system") } }
             .map { row ->
                 val (w, h) = (row["families"] as List<*>).mapNotNull { cells[it as String] }.minBy { it.first * it.second }
-                val base = row + mapOf("defaultWidthDp" to (70 * w - 30), "defaultHeightDp" to (70 * h - 30))
+                val previewW = maxOf(w * 84, 150)
+                val previewH = maxOf(h * 90, 150)
+                val base = row + mapOf("defaultWidthDp" to previewW, "defaultHeightDp" to previewH)
                 val configuration = row["configuration"] as Map<*, *>? ?: return@map base
                 val params = (configuration["parameters"] as List<*>).mapNotNull { raw ->
                     val p = raw as Map<*, *>

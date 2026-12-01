@@ -68,21 +68,23 @@ class Configure : Activity() {
             setPadding(pad, pad, pad, pad)
         }
 
-        // Widget header: title + optional description.
-        content.addView(TextView(this).apply {
-            text = row.title
-            setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Large)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            isAccessibilityHeading = true
-        })
+        // Widget header: only show a body title when the activity theme has no action bar.
+        if (actionBar == null) {
+            content.addView(TextView(this).apply {
+                text = row.title
+                setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Large)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                isAccessibilityHeading = true
+            })
+        }
         if (row.description.isNotEmpty() && row.description != row.title) {
             content.addView(TextView(this).apply {
                 text = row.description
                 setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Small)
                 setTextColor(secondaryColor)
-                setPadding(0, (4 * dp).toInt(), 0, gap)
+                setPadding(0, if (actionBar == null) (4 * dp).toInt() else 0, 0, gap)
             })
-        } else {
+        } else if (actionBar == null) {
             content.addView(View(this), LinearLayout.LayoutParams(MATCH_PARENT, gap))
         }
 
