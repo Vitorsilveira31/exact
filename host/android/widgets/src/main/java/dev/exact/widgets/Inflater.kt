@@ -87,9 +87,7 @@ internal class Inflater(
         // The launcher reapplies an update to the views it has, where `addView` appends: the content starts empty.
         views.removeAllViews(R.id.exact_widget_content)
         contents(views, R.id.exact_widget_content, root, inset, inset, 1, 1f, hidden = root.hidden, isPublic = rootPublic, isRoot = true)
-        if (redactedAny) {
-            views.setContentDescription(android.R.id.background, "Unlock to view")
-        }
+        views.setContentDescription(android.R.id.background, if (redactedAny) "Unlock to view" else null)
         return views
     }
 

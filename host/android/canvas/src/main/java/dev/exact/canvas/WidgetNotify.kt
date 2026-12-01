@@ -73,10 +73,12 @@ object WidgetNotify {
         val watcher = object : FileObserver(dir, mask) {
             override fun onEvent(event: Int, path: String?) {
                 if ((event and (DELETE_SELF or MOVE_SELF or IN_IGNORED)) != 0) {
+                    val self = this
                     main.post {
+                        if (observer !== self) return@post
+                        self.stopWatching()
                         observer = null
-                        dir.mkdirs()
-                        watch(app, dir)
+                        if (dir.mkdirs() || dir.isDirectory) watch(app, dir)
                     }
                     return
                 }

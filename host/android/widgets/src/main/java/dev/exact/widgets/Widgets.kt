@@ -64,7 +64,7 @@ internal object Widgets {
         publishPreview: Boolean = false,
         cleanupLegacy: Boolean = false,
     ) {
-        enqueue(context, kind, pending) { app, deadline ->
+        enqueue(context, kind, pending, allowPastDeadline = true) { app, deadline ->
             if (cleanupLegacy) Store.cleanupLegacyKindFiles(app)
             if (publishPreview) updatePreview(app, kind)
             run(app, kind, refresh, ids, deadline)
@@ -82,7 +82,7 @@ internal object Widgets {
 
     /** Serialize `onDisabled` cleanup on the worker so it never races an in-flight refresh or alarm write. */
     fun disabled(context: Context, kind: String, pending: BroadcastReceiver.PendingResult?) {
-        enqueue(context, kind, pending) { app, _ ->
+        enqueue(context, kind, pending, allowPastDeadline = true) { app, _ ->
             val provider = providerOf(app, kind)
             val remaining = provider?.let {
                 AppWidgetManager.getInstance(app).getAppWidgetIds(ComponentName(app, it))
@@ -98,6 +98,7 @@ internal object Widgets {
         context: Context,
         kind: String,
         pending: BroadcastReceiver.PendingResult?,
+        allowPastDeadline: Boolean = false,
         work: (Context, Long) -> Unit,
     ) {
         val app = context.applicationContext
@@ -108,7 +109,7 @@ internal object Widgets {
         val workDeadline = received + DEADLINE - 500L
         worker.post {
             try {
-                if (SystemClock.elapsedRealtime() - received < DEADLINE) work(app, workDeadline)
+                if (allowPastDeadline || SystemClock.elapsedRealtime() - received < DEADLINE) work(app, workDeadline)
             } catch (e: Throwable) {
                 Log.e(TAG, "widget $kind", e)
             } finally {
@@ -535,7 +536,7 @@ internal object Widgets {
             AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
             AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN,
         )
-        return category == AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD
+        return (category and AppWidgetProviderInfo.WIDGET_CATEGORY_KEYGUARD) != 0
     }
 
     /** The placement's sizes in dp (`OPTION_APPWIDGET_SIZES`, else the portrait and landscape sizes), at most 16. */
