@@ -59,7 +59,7 @@ open class ExactActivity : Activity() {
         stops++
         view.blessNext()
         val start = stops
-        view.viewTreeObserver.registerFrameCommitCallback { if (start == stops) { drawn = true; Controls.ready(this) } }
+        view.viewTreeObserver.registerFrameCommitCallback { if (start == stops) { drawn = true; Controls.ready(this); AssetRoot.recordActiveRoot(this) } }
     }
     internal var moduleOwners: ModuleOwners? = null
         private set
@@ -546,6 +546,7 @@ open class ExactActivity : Activity() {
                 Activations.started()
                 channelLocales = resources.configuration.locales
                 Channels.made(this)
+                AssetRoot.recordActiveRoot(this)
             }
         }
         view = reader

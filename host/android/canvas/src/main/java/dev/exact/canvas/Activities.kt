@@ -93,6 +93,8 @@ object Activities {
     private const val ACTION_DISMISSED = "dev.exact.activity.DISMISSED"
     private const val ACTION_DISMISS = "dev.exact.activity.DISMISS"
     private const val EXTRA_ID = "dev.exact.activity.id"
+    /** Unique per-start token guarding against stale dismiss broadcasts across restarts or reused explicit IDs. */
+    private const val INSTANCE = "dev.exact.activity.instance"
 
     @Volatile var application: Context? = null
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -287,6 +289,8 @@ object Activities {
         data: Map<String, String>,
         parsedState: JSONObject?,
     ) {
+        val assetRoot = AssetRoot.resolveRoot(app, presenterLive = Exact.live)
+        if (assetRoot === AssetRoot.ResolvedRoot.Unknown) return
         val pushShape = data["shape"]?.takeIf { it.isNotEmpty() }
         when (command) {
             "start" -> {
@@ -296,28 +300,29 @@ object Activities {
                 if (!row.push) return
                 // Refuse to hijack or overwrite any existing or in-flight activity with the same tag.
                 if (pending.containsKey(id) || active(app, id) != null) return
-                val expectedShape = expectedShape(app, kind)
+                val expectedShape = expectedShape(app, kind, assetRoot)
                 if (expectedShape != null && pushShape != null && pushShape != expectedShape) return
-                if (!conformsActivitySchema(app, kind, state)) return
-                start(app, kind, state, explicitId = id, shape = expectedShape ?: pushShape)
+                if (!conformsActivitySchema(app, kind, state, assetRoot)) return
+                start(app, kind, state, explicitId = id, shape = expectedShape ?: pushShape, assetRoot = assetRoot)
             }
             "update" -> {
                 val state = parsedState ?: return
                 val (row, extras) = existing(app, id)
                 if (!row.push) return
-                val expectedShape = extras.getString(SHAPE) ?: expectedShape(app, row.kind)
+                val expectedShape = extras.getString(SHAPE) ?: expectedShape(app, row.kind, assetRoot)
                 if (expectedShape != null && pushShape != null && pushShape != expectedShape) return
-                if (!conformsActivitySchema(app, row.kind, state)) return
+                if (!conformsActivitySchema(app, row.kind, state, assetRoot)) return
                 val alert = data["alert"]?.takeIf { it.isNotEmpty() }
                 val stale = data["stale"]?.toLongOrNull()
-                update(app, id, state, alert, stale)
+                update(app, id, state, alert, stale, assetRoot)
             }
             "end" -> {
                 val (row, extras) = existing(app, id)
                 if (!row.push) return
                 val rawPolicy = data["policy"] ?: "default"
                 val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
-                if (parsedState == null && policy == "immediate") {
+                val immediateNow = policy == "immediate" || (policy is Number && policy.toLong() <= System.currentTimeMillis())
+                if (parsedState == null && immediateNow) {
                     pending[id] = Pending(System.nanoTime(), null)
                     cancel(app, id)
                     forget(app, id)
@@ -326,11 +331,11 @@ object Activities {
                         runCatching { JSONObject(it) }.getOrNull()
                     } ?: return
                     if (parsedState != null) {
-                        val expectedShape = extras.getString(SHAPE) ?: expectedShape(app, row.kind)
+                        val expectedShape = extras.getString(SHAPE) ?: expectedShape(app, row.kind, assetRoot)
                         if (expectedShape != null && pushShape != null && pushShape != expectedShape) return
-                        if (!conformsActivitySchema(app, row.kind, state)) return
+                        if (!conformsActivitySchema(app, row.kind, state, assetRoot)) return
                     }
-                    end(app, id, state, policy)
+                    end(app, id, state, policy, assetRoot)
                 }
             }
             else -> return
@@ -344,6 +349,12 @@ object Activities {
         override fun onReceive(context: Context, intent: Intent) {
             val id = intent.getStringExtra(EXTRA_ID) ?: return
             val app = context.applicationContext
+            val dismissedInstance = intent.getStringExtra(INSTANCE)
+            if (!dismissedInstance.isNullOrEmpty()) {
+                val liveInstance = pending[id]?.extras?.getString(INSTANCE)
+                    ?: active(app, id)?.notification?.extras?.getString(INSTANCE)
+                if (!liveInstance.isNullOrEmpty() && liveInstance != dismissedInstance) return
+            }
             when (intent.action) {
                 ACTION_DISMISS -> {
                     val mark = System.nanoTime()
@@ -452,6 +463,7 @@ object Activities {
         state: JSONObject,
         explicitId: String? = null,
         shape: String? = null,
+        assetRoot: AssetRoot.ResolvedRoot = AssetRoot.resolveRoot(context, presenterLive = true),
     ): String {
         val row = rows(context)[kind] ?: throw Refused("activity $kind has no android mapping in app.json's live_activities")
         check(row, state)
@@ -461,12 +473,20 @@ object Activities {
         if (manager.getNotificationChannel(row.channel)?.importance == NotificationManager.IMPORTANCE_NONE) throw Refused("the person turned off channel ${row.channel} in Settings")
         val id = explicitId ?: UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
-        val resolvedShape = shape ?: expectedShape(context, kind)
-        post(context, row, id, now, now, state, alert = null, ended = null, stale = null, first = true, shape = resolvedShape)
+        val instance = UUID.randomUUID().toString()
+        val resolvedShape = shape ?: expectedShape(context, kind, assetRoot)
+        post(context, row, id, now, now, instance, state, alert = null, ended = null, stale = null, first = true, shape = resolvedShape, assetRoot = assetRoot)
         return id
     }
 
-    private fun update(context: Context, id: String, state: JSONObject, alert: String?, stale: Long?): String {
+    private fun update(
+        context: Context,
+        id: String,
+        state: JSONObject,
+        alert: String?,
+        stale: Long?,
+        assetRoot: AssetRoot.ResolvedRoot = AssetRoot.resolveRoot(context, presenterLive = true),
+    ): String {
         val (row, extras) = existing(context, id)
         check(row, state)
         if (extras.getLong(ENDED, 0) != 0L) throw Refused("activity $id has ended")
@@ -476,17 +496,25 @@ object Activities {
             id,
             System.currentTimeMillis(),
             extras.getLong(STARTED),
+            extras.getString(INSTANCE),
             state,
             alert = alert,
             ended = null,
             stale = stale,
             first = false,
             shape = extras.getString(SHAPE),
+            assetRoot = assetRoot,
         )
         return id
     }
 
-    private fun end(context: Context, id: String, state: JSONObject, policy: Any?): String {
+    private fun end(
+        context: Context,
+        id: String,
+        state: JSONObject,
+        policy: Any?,
+        assetRoot: AssetRoot.ResolvedRoot = AssetRoot.resolveRoot(context, presenterLive = true),
+    ): String {
         val (row, extras) = existing(context, id)
         check(row, state)
         val now = System.currentTimeMillis()
@@ -503,12 +531,14 @@ object Activities {
                 id,
                 now,
                 extras.getLong(STARTED),
+                extras.getString(INSTANCE),
                 state,
                 alert = null,
                 ended = until,
                 stale = null,
                 first = false,
                 shape = extras.getString(SHAPE),
+                assetRoot = assetRoot,
             )
         } else {
             pending[id] = Pending(System.nanoTime(), null)
@@ -530,8 +560,8 @@ object Activities {
     }
 
     /** Read the active generation's baked shape digest for [kind] from `plans/activities.json` when available. */
-    private fun expectedShape(context: Context, kind: String): String? {
-        val file = AssetRoot.materialize(context, "plans/activities.json") ?: return null
+    private fun expectedShape(context: Context, kind: String, assetRoot: AssetRoot.ResolvedRoot): String? {
+        val file = AssetRoot.materializeFrom(context, assetRoot, "plans/activities.json") ?: return null
         val stamp = "${file.path}:${file.lastModified()}:${file.length()}"
         if (shapeCacheStamp != stamp) {
             shapeCacheStamp = stamp
@@ -551,15 +581,15 @@ object Activities {
     }
 
     /** Validate a pushed state against the active generation's `activities/<kind>.schema.json` when present. */
-    private fun conformsActivitySchema(context: Context, kind: String, state: JSONObject): Boolean {
-        val file = AssetRoot.materialize(context, "activities/$kind.schema.json") ?: return true
+    private fun conformsActivitySchema(context: Context, kind: String, state: JSONObject, assetRoot: AssetRoot.ResolvedRoot): Boolean {
+        val file = AssetRoot.materializeFrom(context, assetRoot, "activities/$kind.schema.json") ?: return true
         val stamp = "${file.path}:${file.lastModified()}:${file.length()}"
         val cached = schemaCache[kind]
         val schema = if (cached != null && cached.first == stamp) {
             cached.second
         } else {
             runCatching { JSONObject(file.readText()) }.getOrNull()?.also { schemaCache[kind] = stamp to it }
-        } ?: return true
+        } ?: return false
         return conformsSchema(state, schema)
     }
 
@@ -611,7 +641,7 @@ object Activities {
                 }
                 true
             }
-            else -> true
+            else -> false
         }
     }
 
@@ -656,12 +686,14 @@ object Activities {
         id: String,
         now: Long,
         started: Long,
+        instance: String?,
         state: JSONObject,
         alert: String?,
         ended: Long?,
         stale: Long?,
         first: Boolean,
         shape: String? = null,
+        assetRoot: AssetRoot.ResolvedRoot = AssetRoot.resolveRoot(context, presenterLive = true),
     ) {
         val text = { field: String? -> field?.let { state.optNullable(it) as? String } }
         val number = { field: String? -> field?.let { state.optNullable(it) as? Number }?.toDouble()?.takeIf { it.isFinite() } }
@@ -671,6 +703,7 @@ object Activities {
             putString(KIND, row.kind)
             if (!shape.isNullOrEmpty()) putString(SHAPE, shape)
             putLong(STARTED, started)
+            if (!instance.isNullOrEmpty()) putString(INSTANCE, instance)
             putLong(POST, mark)
             if (ended != null) putLong(ENDED, ended)
             if (stale != null) putLong(STALE, stale)
@@ -681,18 +714,19 @@ object Activities {
             .setSmallIcon(smallIcon)
             .setContentTitle(text(row.title))
             .setContentIntent(tapIntent(context, id, text(row.url)))
-            .setDeleteIntent(dismissBroadcast(context, id, ACTION_DISMISSED, "delete"))
+            .setDeleteIntent(dismissBroadcast(context, id, ACTION_DISMISSED, "delete", instance))
             .setOngoing(ended == null)
             .setOnlyAlertOnce(alert == null)
             .setVisibility(visibilityOf(row.visibility))
             .setGroup(id)
             .addExtras(extras)
         if (ended == null && Build.VERSION.SDK_INT >= 36) {
-            // Android 16.1+ formalizes promotion via setRequestPromotedOngoing; 16.0 uses EXTRA_REQUEST_PROMOTED_ONGOING.
+            // EXTRA_REQUEST_PROMOTED_ONGOING (inlined compile-time string) and setRequestPromotedOngoing are API 36.1+,
+            // and Android 16.0 SystemUI reads the extra directly.
             requestPromotedMethod?.let { runCatching { it.invoke(builder, true) } }
         }
         text(row.subText)?.let { builder.setSubText(it) }
-        text(row.largeIcon)?.takeIf { !it.startsWith("symbol:") }?.let { iconFromSpec(context, it, maxPx = 192)?.let(builder::setLargeIcon) }
+        text(row.largeIcon)?.takeIf { !it.startsWith("symbol:") }?.let { iconFromSpec(context, it, maxPx = 192, assetRoot = assetRoot)?.let(builder::setLargeIcon) }
 
         val body = text(row.text)
         val progress = number(row.progress)
@@ -729,7 +763,7 @@ object Activities {
         }
 
         if (hasProgress) {
-            applyProgress(context, builder, row, progress, isIndeterminate, segments, points)
+            applyProgress(context, builder, row, progress, isIndeterminate, segments, points, assetRoot)
         } else if (metrics.isNotEmpty()) {
             applyMetrics(builder, body, metrics)
         } else if (body != null) {
@@ -743,20 +777,20 @@ object Activities {
         // Up to 3 interactive action buttons (deep-link or immediate dismiss).
         for ((index, action) in row.actions.take(3).withIndex()) {
             val actionPending = if (action.dismiss) {
-                dismissBroadcast(context, id, ACTION_DISMISS, "action/$index")
+                dismissBroadcast(context, id, ACTION_DISMISS, "action/$index", instance)
             } else {
                 val targetUrl = action.url ?: text(action.urlField) ?: continue
                 if (!isSafeAppPath(targetUrl)) continue
                 tapIntent(context, id, targetUrl, "action/$index", requireUrl = true) ?: continue
             }
-            val actionIcon = action.icon?.takeIf { it.startsWith("symbol:") }?.let { iconFromSpec(context, it, maxPx = 48) }
+            val actionIcon = action.icon?.takeIf { it.startsWith("symbol:") }?.let { iconFromSpec(context, it, maxPx = 48, assetRoot = assetRoot) }
             builder.addAction(Notification.Action.Builder(actionIcon, action.title, actionPending).build())
         }
 
-        states(context).edit().putString(id, state.toString()).apply()
-        pending[id] = Pending(mark, extras)
         if (ended != null) summary(context, row.channel, id, smallIcon, text(row.title), ended, now)
         manager(context).notify(id, ID, builder.build())
+        states(context).edit().putString(id, state.toString()).apply()
+        pending[id] = Pending(mark, extras)
         if (first) summary(context, row.channel, id, smallIcon, text(row.title), null, now)
     }
 
@@ -768,6 +802,7 @@ object Activities {
         indeterminate: Boolean,
         segments: List<SegmentSpec>,
         points: List<PointSpec>,
+        assetRoot: AssetRoot.ResolvedRoot,
     ) {
         if (Build.VERSION.SDK_INT >= 36) {
             val style = Notification.ProgressStyle().setStyledByProgress(row.styledByProgress)
@@ -797,9 +832,9 @@ object Activities {
                 val fraction = (progress ?: 0.0).coerceIn(0.0, 1.0)
                 style.setProgress((fraction * max).roundToInt().coerceIn(0, max))
             }
-            row.trackerIcon?.let { iconFromSpec(context, it, maxPx = 96)?.let(style::setProgressTrackerIcon) }
-            row.startIcon?.let { iconFromSpec(context, it, maxPx = 96)?.let(style::setProgressStartIcon) }
-            row.endIcon?.let { iconFromSpec(context, it, maxPx = 96)?.let(style::setProgressEndIcon) }
+            row.trackerIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot)?.let(style::setProgressTrackerIcon) }
+            row.startIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot)?.let(style::setProgressStartIcon) }
+            row.endIcon?.let { iconFromSpec(context, it, maxPx = 96, assetRoot = assetRoot)?.let(style::setProgressEndIcon) }
             builder.setStyle(style)
         } else {
             if (indeterminate) {
@@ -907,11 +942,12 @@ object Activities {
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun dismissBroadcast(context: Context, id: String, action: String, suffix: String): PendingIntent {
+    private fun dismissBroadcast(context: Context, id: String, action: String, suffix: String, instance: String?): PendingIntent {
         val intent = Intent(context, DismissReceiver::class.java)
             .setAction(action)
             .putExtra(EXTRA_ID, id)
-            .setIdentifier("activity:$id/$suffix")
+            .apply { if (!instance.isNullOrEmpty()) putExtra(INSTANCE, instance) }
+            .setIdentifier("activity:$id/$suffix/${instance.orEmpty()}")
         return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
@@ -920,29 +956,30 @@ object Activities {
             ?: context.resources.getIdentifier("exact_notification", "drawable", context.packageName).takeIf { it != 0 }
             ?: context.applicationInfo.icon
 
-    private fun iconFromSpec(context: Context, spec: String, maxPx: Int): Icon? {
+    private fun iconFromSpec(context: Context, spec: String, maxPx: Int, assetRoot: AssetRoot.ResolvedRoot): Icon? {
         if (spec.startsWith("symbol:")) {
             val resId = symbolDrawable(context, spec) ?: return null
             return Icon.createWithResource(context, resId)
         }
         val clean = spec.removePrefix("/")
-        val cacheKey = if (clean.startsWith("assets/")) "${AssetRoot.of(context).path}|$clean|$maxPx" else null
+        val rootPath = AssetRoot.rootDir(context, assetRoot)?.path
+        val cacheKey = if (clean.startsWith("assets/") && rootPath != null) "$rootPath|$clean|$maxPx" else null
         if (cacheKey != null) iconCache[cacheKey]?.let { return it }
-        val bmp = decodeAssetOrAppImage(context, spec, maxPx) ?: return null
+        val bmp = decodeAssetOrAppImage(context, spec, maxPx, assetRoot) ?: return null
         val icon = Icon.createWithBitmap(bmp)
         if (cacheKey != null) iconCache[cacheKey] = icon
         return icon
     }
 
-    private fun decodeAssetOrAppImage(context: Context, spec: String, maxPx: Int): Bitmap? {
+    private fun decodeAssetOrAppImage(context: Context, spec: String, maxPx: Int, assetRoot: AssetRoot.ResolvedRoot): Bitmap? {
         if (spec.isEmpty() || '\u0000' in spec || '\\' in spec) return null
         val clean = spec.removePrefix("/")
         return runCatching {
             when {
                 clean.startsWith("assets/") -> {
                     if (clean.split('/').any { it.isEmpty() || it == ".." || it == "." }) return null
-                    // Always go through AssetRoot.materialize so signed OTA updates never fall back to APK assets.
-                    val file = AssetRoot.materialize(context, clean) ?: return null
+                    // Resolve strictly inside the active generation (never fall back to APK assets under OTA).
+                    val file = AssetRoot.materializeFrom(context, assetRoot, clean) ?: return null
                     if (!file.isFile || Files.isSymbolicLink(file.toPath())) return null
                     decodeScaled(ImageDecoder.createSource(file), maxPx)
                 }

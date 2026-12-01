@@ -432,4 +432,115 @@ class ActivitiesTest {
         )))
         assertTrue(posts("push-1").isEmpty())
     }
+
+    @Test fun coldFcmPushUsesBlessedOtaGenerationAndFailsClosedOnUnblessedOtaOrCorruptSchema() {
+        Activities.rows = mapOf(
+            "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
+        )
+        Exact.live = false
+        AssetRoot.prepare(context)
+        val apkRoot = AssetRoot.of(context)
+        File(apkRoot, "plans").mkdirs()
+        File(apkRoot, "activities").mkdirs()
+        val apkDigest = "1".repeat(64)
+        val otaDigest = "2".repeat(64)
+        File(apkRoot, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$apkDigest"}]""")
+        File(apkRoot, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"}},"required":["title","detail"],"additionalProperties":false}""",
+        )
+
+        val updateDir = File(context.noBackupFilesDir, "exact/demo/update")
+        val otaAssets = File(updateDir, "entries/ota_gen_1/assets")
+        File(otaAssets, "plans").mkdirs()
+        File(otaAssets, "activities").mkdirs()
+        File(otaAssets, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$otaDigest"}]""")
+        File(otaAssets, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"type":"string"},"gate":{"type":"string"}},"required":["title","detail","gate"],"additionalProperties":false}""",
+        )
+        File(updateDir, "record.json").writeText("""{"selected":"ota_gen_1"}""")
+
+        try {
+            // 1. Unblessed OTA selected on disk (recordActiveRoot not called yet): fails closed, never falls back to APK!
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "start",
+                "kind" to "remote",
+                "id" to "cold-unblessed",
+                "shape" to apkDigest,
+                "state" to """{"title":"Stale APK","detail":"Should fail"}""",
+            )))
+            assertTrue("unblessed OTA must fail closed", posts("cold-unblessed").isEmpty())
+
+            // 2. Once OTA generation is blessed, cold FCM push resolves OTA (not APK), accepting OTA schema & rejecting APK shape.
+            AssetRoot.recordActiveRoot(context, otaAssets.path)
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "start",
+                "kind" to "remote",
+                "id" to "cold-apk-shape",
+                "shape" to apkDigest,
+                "state" to """{"title":"Wrong","detail":"Old","gate":"A1"}""",
+            )))
+            assertTrue("old APK shape must be rejected under active OTA", posts("cold-apk-shape").isEmpty())
+
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "start",
+                "kind" to "remote",
+                "id" to "cold-ota-ok",
+                "shape" to otaDigest,
+                "state" to """{"title":"OTA Boarding","detail":"Now","gate":"C4"}""",
+            )))
+            assertEquals("OTA Boarding", posts("cold-ota-ok").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // 3. Corrupted schema JSON fails closed instead of bypassing validation.
+            File(otaAssets, "activities/remote.schema.json").writeText("{not-json")
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "start",
+                "kind" to "remote",
+                "id" to "cold-corrupt",
+                "shape" to otaDigest,
+                "state" to """{"title":"Should Fail","detail":"Now","gate":"C4"}""",
+            )))
+            assertTrue("corrupt schema must fail closed", posts("cold-corrupt").isEmpty())
+        } finally {
+            AssetRoot.recordActiveRoot(context, null)
+            File(context.noBackupFilesDir, "exact").deleteRecursively()
+            File(apkRoot, "plans/activities.json").delete()
+            File(apkRoot, "activities/remote.schema.json").delete()
+        }
+    }
+
+    @Test fun staleDismissedBroadcastDoesNotCorruptRestartedActivityWithSameId() {
+        Activities.rows = mapOf(
+            "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
+        )
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "remote",
+            "id" to "reuse-1",
+            "state" to """{"title":"First Run","detail":"A"}""",
+        )))
+        val oldDeleteIntent = android.content.Intent(shadowOf(posts("reuse-1").single { !it.summary() }.notification.deleteIntent).savedIntent)
+
+        // Simulate user swiping away (shade removes notification before deleteIntent broadcast arrives).
+        manager.cancelAll()
+        Thread.sleep(5)
+
+        // New FCM start reuses explicit id `reuse-1` with a newer STARTED timestamp.
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "remote",
+            "id" to "reuse-1",
+            "state" to """{"title":"Second Run","detail":"B"}""",
+        )))
+        assertEquals(2, posts("reuse-1").size)
+
+        // Delayed ACTION_DISMISSED from First Run arrives now — must NOT cancel Second Run's summary or erase its state.
+        Activities.DismissReceiver().onReceive(context, oldDeleteIntent)
+        shadowOf(Looper.getMainLooper()).idle()
+        val remaining = posts("reuse-1")
+        assertEquals("both child and summary must survive stale ACTION_DISMISSED", 2, remaining.size)
+        assertEquals("Second Run", remaining.single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+        val savedState = context.getSharedPreferences("exact.activities", android.content.Context.MODE_PRIVATE).getString("reuse-1", null)
+        assertNotNull("saved state must survive stale ACTION_DISMISSED", savedState)
+        assertTrue(savedState!!.contains("Second Run"))
+    }
 }

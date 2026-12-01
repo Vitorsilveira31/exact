@@ -1139,7 +1139,7 @@ fraction from 0 to 1), `styledByProgress`
 (boolean, default true), and `trackerIcon` / `startIcon` / `endIcon`
 (`symbol:<name>` or `assets/...` paths) for Android 16's `ProgressStyle`, with
 a standard progress bar on Android 12–15. When no progress is shown, `metrics`
-(list of `{label, value}` records) uses Android 17's `MetricStyle` and formats
+(list of `{label, value}` records; Android 17 displays up to 3) uses Android 17's `MetricStyle` and formats
 as key-value text on earlier releases. Optional `category`, `visibility`
 (`"public"`, `"private"`, `"secret"`), `icon` (`symbol:<name>`), and up to 3
 `actions` (`title`, optional `icon`, and one of `url`, `urlField`, or
@@ -1167,9 +1167,10 @@ available, falling back to the app's notification or details settings on
 Android, the app's Settings page on iOS and macOS, and refusing like
 `app-settings:` on the web. For `push: true` activities, data-only FCM messages
 carrying `exact_activity` (`"start"`, `"update"`, `"end"`), required `id`,
-`kind` (on `"start"`), `state` JSON up to 4 KB (optional on immediate `"end"`),
-and optional `shape`, `alert`, `stale`, and `policy` advance the Live Update
-directly even while the app is in the background. The activity's id is its
+`kind` (on `"start"`), `state` JSON up to 4 KB (optional on `"end"`, reusing
+persisted state when kept), and optional `shape`, `alert`, `stale`, and
+`policy` advance the Live Update directly even while the app is in the
+background. The activity's id is its
 notification's tag, so a relaunched process lists it again. If the person
 dismisses it, `deleteIntent` cleans up its summary and updates
 `exactActivities()` immediately, and a later send to it is refused. A send is
