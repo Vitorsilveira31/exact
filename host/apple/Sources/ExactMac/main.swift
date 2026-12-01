@@ -171,7 +171,7 @@ final class Adapter: ExactSessionDelegate {
         // The app's settings (LLP 1133.002 D11): macOS has no page per app, so
         // Privacy & Security's Location Services, the one permission a module
         // asks for today. Under the agent, journaled only.
-        if target == "app-settings:" {
+        if target == "app-settings:" || target == "app-settings:live-updates" {
             let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"
             session.log("openURL app-settings: opens \(pane)\(agentMode ? " (not under the agent)" : "")")
             guard let url = URL(string: pane) else { return answer(false) }

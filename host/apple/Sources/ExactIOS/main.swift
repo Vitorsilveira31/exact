@@ -63,7 +63,7 @@ final class Adapter: ExactSessionDelegate {
             scheme.set(args.first as? String)
         // The app's page in Settings (LLP 1133.002 D11); under the agent, journaled only.
         // `change` at the second argument's id hears whether it opened (OpenURL.swift `openURLAnswer`).
-        case "openURL" where args.first as? String == UIApplication.openSettingsURLString:
+        case "openURL" where args.first as? String == UIApplication.openSettingsURLString || args.first as? String == "app-settings:live-updates":
             let answer = session.openURLAnswer(args)
             session.log("openURL app-settings: opens the app's page in Settings\(agentMode ? " (not under the agent)" : "")")
             if agentMode { answer(true) } else if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url, options: [:], completionHandler: answer) }

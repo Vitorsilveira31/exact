@@ -179,7 +179,13 @@ pub(crate) fn derive(app_dir: &Path, manifest: &Value, compat: &mut Compat) -> R
                 .as_str()
                 .filter(|s| s.starts_with("assets/"))
             {
-                if path.split('/').any(|p| p == "..") || !app_dir.join(path).is_file() {
+                if path.contains('\\')
+                    || path.chars().any(|c| c.is_control())
+                    || path
+                        .split('/')
+                        .any(|p| p.is_empty() || p == "." || p == "..")
+                    || !app_dir.join(path).is_file()
+                {
                     errors.push(format!("android-activity-icon: live_activities \"{kind}\" names android.{icon_key} \"{path}\", which is not a file in the app's directory"));
                 }
             }
@@ -368,6 +374,10 @@ mod tests {
         assert!(err.starts_with("android-activity-icon:"), "{err}");
 
         std::fs::write(dir.0.join("assets/bike.png"), b"PNG").unwrap();
+        push_act["live_activities"][0]["android"]["trackerIcon"] = json!("assets/./bike.png");
+        let dot_err = derive(&dir.0, &push_act, &mut compat(GRANT)).unwrap_err();
+        assert!(dot_err.starts_with("android-activity-icon:"), "{dot_err}");
+
         push_act["live_activities"][0]["android"]["trackerIcon"] = json!("assets/bike.png");
         let mut c = compat(GRANT);
         derive(&dir.0, &push_act, &mut c).unwrap();

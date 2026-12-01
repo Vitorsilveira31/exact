@@ -560,6 +560,63 @@ fn android_mapping_refuses_unknown_keys_and_needs_a_title() {
             "android.channel must be a channel id",
         ),
         (json!("title"), "android must be an object"),
+        (
+            json!({"title":"title","category":"bogus"}),
+            "android.category must be one of",
+        ),
+        (
+            json!({"title":"title","chronometer":"ticks"}),
+            "android.chronometer must be one of",
+        ),
+        (
+            json!({"title":"title","visibility":"hidden"}),
+            "android.visibility must be one of",
+        ),
+        (
+            json!({"title":"title","icon":"assets/bike.png"}),
+            "android.icon must be `symbol:<name>`",
+        ),
+        (
+            json!({"title":"title","trackerIcon":"assets/./bike.png"}),
+            "android.trackerIcon must be `symbol:<name>` or an `assets/...` path",
+        ),
+        (
+            json!({"title":"title","actions":[
+                {"title":"A","dismiss":true},
+                {"title":"B","dismiss":true},
+                {"title":"C","dismiss":true},
+                {"title":"D","dismiss":true}
+            ]}),
+            "at most 3 notification actions",
+        ),
+        (
+            json!({"title":"title","actions":[{"title":"No mode"}]}),
+            "must set exactly one of `url`, `urlField`, or `dismiss: true`",
+        ),
+        (
+            json!({"title":"title","actions":[{"title":"Two modes","url":"/ok","dismiss":true}]}),
+            "must set exactly one of `url`, `urlField`, or `dismiss: true`",
+        ),
+        (
+            json!({"title":"title","actions":[{"title":"Extra","dismiss":true,"bogus":1}]}),
+            "actions[0].bogus is unknown",
+        ),
+        (
+            json!({"title":"title","actions":[{"title":"Bad icon","dismiss":true,"icon":"assets/x.png"}]}),
+            "actions[0].icon must be `symbol:<name>`",
+        ),
+        (
+            json!({"title":"title","actions":[{"title":"External","url":"https://example.com"}]}),
+            "must be an app path, starting with one /",
+        ),
+        (
+            json!({"title":"title","actions":[{"title":"Scheme-relative","url":"//evil"}]}),
+            "must be an app path, starting with one /",
+        ),
+        (
+            json!({"title":"title","actions":[{"title":"Blank","url":"   "}]}),
+            "non-empty string without control characters",
+        ),
     ] {
         let mut bad = m.clone();
         bad.json["live_activities"][0]["android"] = value;
@@ -633,7 +690,7 @@ component Activity
         "busy": false,
         "href": "/orders/42",
         "segs": [{"length": 50, "color": "#2563EB"}, {"length": 50, "color": null}],
-        "pts": [{"position": 50, "color": "#10B981"}],
+        "pts": [{"position": 0.5, "color": "#10B981"}],
         "metrics": [{"label": "ETA", "value": "4 min"}]
     });
     a.android = Some(crate::manifest::AndroidActivity {

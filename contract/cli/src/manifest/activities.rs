@@ -61,7 +61,7 @@ pub struct AndroidActivity {
     pub indeterminate: Option<String>,
     /// A list-of-records field (`{length, color?}`): Android 16 `ProgressStyle` segments.
     pub segments: Option<String>,
-    /// A list-of-records field (`{position, color?}`): Android 16 `ProgressStyle` milestone points.
+    /// A list-of-records field (`{position, color?}`, `position` from 0 to 1): Android 16 `ProgressStyle` milestone points.
     pub points: Option<String>,
     /// A list-of-records field (`{label, value}`): Android 17 `MetricStyle` (formatted fallback pre-37).
     pub metrics: Option<String>,
@@ -193,8 +193,11 @@ fn check_symbol_or_asset(at: &str, value: &Value, allow_asset: bool) -> Result<S
     }
     if allow_asset
         && raw.starts_with("assets/")
-        && !raw.split('/').any(|p| p == "..")
         && !raw.contains('\\')
+        && !raw.chars().any(|c| c.is_control())
+        && raw
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..")
     {
         return Ok(raw.to_owned());
     }
@@ -236,10 +239,13 @@ fn parse_actions(at: &str, value: &Value) -> Result<Vec<AndroidActivityAction>, 
             let url = obj
                 .get("url")
                 .map(|v| {
-                    v.as_str()
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                        .ok_or_else(|| format!("{loc}.url must be a non-empty URL or route path"))
+                    let s = check_label(&format!("{loc}.url"), v)?;
+                    if !s.starts_with('/') || s.starts_with("//") {
+                        return Err(format!(
+                            "{loc}.url {s} must be an app path, starting with one /"
+                        ));
+                    }
+                    Ok(s)
                 })
                 .transpose()?;
             let url_field = obj
