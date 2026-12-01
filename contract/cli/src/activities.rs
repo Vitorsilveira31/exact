@@ -2,6 +2,15 @@
 use super::BakeError;
 use exact_plan::{Plan, TypeKind, TypesId};
 
+pub(super) const FIELDS: &[&str] = &[
+    "activities",
+    "frequentPushesEnabled",
+    "canPostPromotedNotifications",
+    "linked",
+    "pushToStartToken",
+    "pushToStartActivities",
+];
+
 pub(super) fn shape(plan: &Plan) -> Result<(), BakeError> {
     for resource in plan
         .resources

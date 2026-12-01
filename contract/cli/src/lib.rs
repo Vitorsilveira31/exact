@@ -1300,14 +1300,7 @@ fn first_frame<D: DataSource>(
     fact_shape(
         plan,
         "exactActivities",
-        &[
-            "activities",
-            "frequentPushesEnabled",
-            "canPostPromotedNotifications",
-            "linked",
-            "pushToStartToken",
-            "pushToStartActivities",
-        ],
+        activities::FIELDS,
         "bake-activities-field",
     )?;
     activities::shape(plan)?;
