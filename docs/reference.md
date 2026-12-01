@@ -886,8 +886,10 @@ uniform and per-side solid/dashed/dotted borders, elliptical corners and corner
 shapes, `clip-path`, `symbol:` icons, bundled and `app:/` raster images,
 linear/indeterminate/circular/interval progress views, serif/monospace/bundled
 fonts, underline/strikethrough, letter spacing, and overlapping opacity groups
-while preserving nested links and live light/dark Material You tinting. If a
-render still fails or exceeds the binder parcel budget, the widget keeps its
+while preserving nested links, live light/dark switching, and live Material You
+tinting on single-colour masks (multi-colour bitmaps such as gradients and
+composited groups re-resolve dynamic roles on refresh). If a
+render still fails or exceeds the binder parcel or bitmap memory budget, the widget keeps its
 last good entry. A tap follows the entry's `link` (one at the root takes the
 whole widget), else opens the app, and the app asks its widgets to refresh
 whenever it leaves the foreground.

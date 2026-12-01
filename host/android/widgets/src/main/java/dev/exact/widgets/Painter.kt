@@ -398,7 +398,7 @@ internal class Painter(
         if (!applyClipPath(canvas, node.clipPath)) return@bitmap
         val white = Color(null, 100, android.graphics.Color.WHITE, android.graphics.Color.WHITE)
         val whiteSides = sides.map { if (it.visible()) it.copy(color = white) else it }
-        drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, whiteSides, 1f, dark = false)
+        drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, node.innerOutline, node.midOutline, whiteSides, 1f, dark = false)
     }
 
     /** Multi-colour border rendered into light & dark bitmaps with exact CSS corner-join quadrilaterals. */
@@ -406,7 +406,7 @@ internal class Painter(
         val schemeAware = sides.any { it.visible() && it.color.isSchemeAware() }
         return dual(node.width, node.height, schemeAware) { canvas, dark ->
             if (!applyClipPath(canvas, node.clipPath)) return@dual
-            drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, sides, alpha, dark)
+            drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, node.innerOutline, node.midOutline, sides, alpha, dark)
         }
     }
 
@@ -416,6 +416,8 @@ internal class Painter(
         height: Float,
         radii: List<Radius>,
         outline: List<PathCmd>?,
+        innerOutline: List<PathCmd>?,
+        midOutline: List<PathCmd>?,
         sides: List<Border>,
         alpha: Float,
         dark: Boolean,
@@ -440,7 +442,8 @@ internal class Painter(
         )
 
         val outerPath = shapePath(width, height, outerRadii, outline)
-        val innerPath = roundedRectPath(ix, iy, iw, ih, innerRadii)
+        val innerPath = if (!innerOutline.isNullOrEmpty()) buildPath(innerOutline)
+        else roundedRectPath(ix, iy, iw, ih, innerRadii)
         val ring = Path().apply {
             fillType = Path.FillType.EVEN_ODD
             addPath(outerPath)
@@ -449,7 +452,10 @@ internal class Painter(
 
         val visibleSolid = (0 until 4).filter { w[it] > 0f && sides[it].style == "solid" }
         val visiblePattern = (0 until 4).filter { w[it] > 0f && (sides[it].style == "dashed" || sides[it].style == "dotted") }
-        val quads = sideQuads(width, height, ix, iy, iw, ih)
+        val quads = sideQuads(width, height, ix, iy, iw, ih, innerRadii, extend = 1f)
+        // Always clip to outerPath so even concave corner-shape inner paths never leak outside the border box.
+        val outerSaved = canvas.save()
+        canvas.clipPath(outerPath)
 
         // Solid sides: if every visible side is solid and shares one resolved colour, fill the whole ring in one pass.
         if (visibleSolid.isNotEmpty()) {
@@ -497,7 +503,8 @@ internal class Painter(
                 List(4) { i -> Radius((outerRadii[i].rx + innerRadii[i].rx) / 2f, (outerRadii[i].ry + innerRadii[i].ry) / 2f) },
                 mw, mh,
             )
-            val midPath = roundedRectPath(mx, my, mw, mh, midRadii)
+            val midPath = if (!midOutline.isNullOrEmpty()) buildPath(midOutline)
+            else roundedRectPath(mx, my, mw, mh, midRadii)
 
             if (uniformPattern) {
                 val saved = canvas.save()
@@ -512,7 +519,7 @@ internal class Painter(
                     canvas.clipPath(quadClip)
                     val bw = w[side]
                     val paint = patternPaint(sides[side].style, bw, resolveColor(sides[side].color, dark, alpha))
-                    if (outerRadii.any { it.rx > 0f || it.ry > 0f }) {
+                    if (outerRadii.any { it.rx > 0f || it.ry > 0f } || !midOutline.isNullOrEmpty()) {
                         canvas.drawPath(midPath, paint)
                     } else {
                         val line = Path()
@@ -528,6 +535,7 @@ internal class Painter(
                 }
             }
         }
+        canvas.restoreToCount(outerSaved)
     }
 
     private fun patternPaint(style: String, width: Float, argb: Int): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -550,15 +558,59 @@ internal class Painter(
         }
     }
 
-    private fun sideQuads(w: Float, h: Float, ix: Float, iy: Float, iw: Float, ih: Float): Array<FloatArray> {
+    /** Chord-extended corner-join quadrilaterals matching `host/painted/src/paint/border.rs:side_quads`. */
+    private fun sideQuads(
+        w: Float,
+        h: Float,
+        ix: Float,
+        iy: Float,
+        iw: Float,
+        ih: Float,
+        innerRadii: List<Radius>,
+        extend: Float,
+    ): Array<FloatArray> {
         val ox = floatArrayOf(0f, w, w, 0f)
         val oy = floatArrayOf(0f, 0f, h, h)
         val nx = floatArrayOf(ix, ix + iw, ix + iw, ix)
         val ny = floatArrayOf(iy, iy, iy + ih, iy + ih)
+        val axDir = floatArrayOf(1f, -1f, -1f, 1f)
+        val byDir = floatArrayOf(1f, 1f, -1f, -1f)
+        val jOx = FloatArray(4); val jOy = FloatArray(4)
+        val jPx = FloatArray(4); val jPy = FloatArray(4)
+        for (c in 0 until 4) {
+            val oX = ox[c]; val oY = oy[c]
+            var pX = nx[c]; var pY = ny[c]
+            val r = innerRadii[c]
+            if (r.rx > 0f || r.ry > 0f) {
+                val aX = pX + axDir[c] * r.rx; val aY = pY
+                val bX = pX; val bY = pY + byDir[c] * r.ry
+                lineIntersection(oX, oY, pX, pY, aX, aY, bX, bY)?.let { (hx, hy) -> pX = hx; pY = hy }
+            }
+            val dx = pX - oX; val dy = pY - oY
+            val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            if (len > 0f && extend > 0f) {
+                val ux = dx / len * extend; val uy = dy / len * extend
+                jOx[c] = oX - ux; jOy[c] = oY - uy
+                jPx[c] = pX + ux; jPy[c] = pY + uy
+            } else {
+                jOx[c] = oX; jOy[c] = oY
+                jPx[c] = pX; jPy[c] = pY
+            }
+        }
         return Array(4) { side ->
             val next = (side + 1) % 4
-            floatArrayOf(ox[side], oy[side], nx[side], ny[side], nx[next], ny[next], ox[next], oy[next])
+            floatArrayOf(jOx[side], jOy[side], jPx[side], jPy[side], jPx[next], jPy[next], jOx[next], jOy[next])
         }
+    }
+
+    private fun lineIntersection(
+        x1: Float, y1: Float, x2: Float, y2: Float,
+        x3: Float, y3: Float, x4: Float, y4: Float,
+    ): Pair<Float, Float>? {
+        val denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+        if (kotlin.math.abs(denom) < 1e-6f) return null
+        val t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / denom
+        return (x1 + t * (x2 - x1)) to (y1 + t * (y2 - y1))
     }
 
     private fun addQuad(path: Path, q: FloatArray) {
@@ -632,31 +684,38 @@ internal class Painter(
         canvas.restoreToCount(saved)
     }
 
+    private class DecodedRaster(val bitmap: Bitmap, val naturalW: Float, val naturalH: Float)
+
     /** Decode and place a raster image (`app:/data|cache|tmp/...` or bundled `assets/...`). */
     fun renderRaster(node: Node, image: Image, asTemplateMask: Boolean = false): Bitmap? {
         val cb = image.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
         val cw = cb[2]; val ch = cb[3]
         if (cw <= 0f || ch <= 0f) return null
         val decoded = decodeRaster(image.src, cw * scale, ch * scale, image.fit) ?: return null
-        return bitmap(node.width, node.height) { canvas ->
-            if (!applyClipPath(canvas, node.clipPath)) return@bitmap
-            drawRaster(canvas, node, image, decoded, asTemplateMask)
+        return try {
+            bitmap(node.width, node.height) { canvas ->
+                if (!applyClipPath(canvas, node.clipPath)) return@bitmap
+                drawRaster(canvas, node, image, decoded, asTemplateMask)
+            }
+        } finally {
+            if (!decoded.bitmap.isRecycled) decoded.bitmap.recycle()
         }
     }
 
-    private fun drawRaster(canvas: Canvas, node: Node, image: Image, decoded: Bitmap, asTemplateMask: Boolean) {
+    private fun drawRaster(canvas: Canvas, node: Node, image: Image, decoded: DecodedRaster, asTemplateMask: Boolean) {
         val cb = image.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
         val cx = cb[0]; val cy = cb[1]; val cw = cb[2]; val ch = cb[3]
         if (cw <= 0f || ch <= 0f) return
-        val nw = decoded.width.toFloat()
-        val nh = decoded.height.toFloat()
+        val nw = decoded.naturalW
+        val nh = decoded.naturalH
         if (nw <= 0f || nh <= 0f) return
 
+        // CSS object-fit uses natural CSS px (1 image px == 1 dp here), independent of display density.
         val (dw, dh) = when (image.fit) {
             "contain" -> { val s = min(cw / nw, ch / nh); nw * s to nh * s }
             "cover" -> { val s = max(cw / nw, ch / nh); nw * s to nh * s }
-            "none" -> (nw / scale) to (nh / scale)
-            "scale-down" -> { val s = min(min(cw / nw, ch / nh), 1f / scale); nw * s to nh * s }
+            "none" -> nw to nh
+            "scale-down" -> { val s = min(min(cw / nw, ch / nh), 1f); nw * s to nh * s }
             else -> cw to ch
         }
         val pos = image.position
@@ -665,16 +724,19 @@ internal class Painter(
 
         val saved = canvas.save()
         val contentRadii = image.contentRadii ?: List(4) { Radius(0f, 0f) }
-        canvas.clipPath(roundedRectPath(cx, cy, cw, ch, contentRadii))
+        val clipShape = if (!node.innerOutline.isNullOrEmpty()) buildPath(node.innerOutline)
+        else if (!node.outline.isNullOrEmpty() && node.borderSides()?.any { it.visible() } != true) buildPath(node.outline)
+        else roundedRectPath(cx, cy, cw, ch, contentRadii)
+        canvas.clipPath(clipShape)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         if (asTemplateMask) {
             paint.colorFilter = PorterDuffColorFilter(android.graphics.Color.WHITE, PorterDuff.Mode.SRC_IN)
         }
-        canvas.drawBitmap(decoded, null, RectF(dx, dy, dx + dw, dy + dh), paint)
+        canvas.drawBitmap(decoded.bitmap, null, RectF(dx, dy, dx + dw, dy + dh), paint)
         canvas.restoreToCount(saved)
     }
 
-    private fun decodeRaster(src: String, targetW: Float, targetH: Float, fit: String): Bitmap? {
+    private fun decodeRaster(src: String, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
         if (src.isEmpty() || src.startsWith("symbol:")) return null
         val file = resolveConfinedFile(src)
         if (file != null) {
@@ -687,35 +749,46 @@ internal class Painter(
         return null
     }
 
-    private fun decodeFile(file: File, targetW: Float, targetH: Float, fit: String): Bitmap? = runCatching {
-        val source = ImageDecoder.createSource(file)
-        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            configureDecoder(decoder, info.size.width, info.size.height, targetW, targetH, fit)
+    private fun decodeFile(file: File, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
+        var natW = 0
+        var natH = 0
+        val bmp = runCatching {
+            val source = ImageDecoder.createSource(file)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                natW = info.size.width
+                natH = info.size.height
+                configureDecoder(decoder, natW, natH, targetW, targetH, fit)
+            }
+        }.getOrNull()
+        if (bmp != null) {
+            return DecodedRaster(bmp, if (natW > 0) natW.toFloat() else bmp.width.toFloat(), if (natH > 0) natH.toFloat() else bmp.height.toFloat())
         }
-    }.getOrElse {
-        runCatching { decodeStreamFallback(file.inputStream(), targetW, targetH) }.getOrNull()
+        return runCatching { decodeFileFallback(file, targetW, targetH, fit) }.getOrNull()
     }
 
-    private fun decodeAsset(assetPath: String, targetW: Float, targetH: Float, fit: String): Bitmap? {
+    private fun decodeAsset(assetPath: String, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
         val candidates = if (assetPath.startsWith("assets/")) {
             listOf("app/$assetPath", assetPath, assetPath.removePrefix("assets/"))
         } else {
             listOf("app/assets/$assetPath", "app/$assetPath", "assets/$assetPath", assetPath)
         }
-        for (candidate in candidates) {
-            val decoded = runCatching {
-                val source = ImageDecoder.createSource(context.assets, candidate)
-                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                    configureDecoder(decoder, info.size.width, info.size.height, targetW, targetH, fit)
-                }
-            }.getOrElse {
-                runCatching {
-                    context.assets.open(candidate).use { decodeStreamFallback(it, targetW, targetH) }
-                }.getOrNull()
+        val candidate = candidates.firstOrNull { path ->
+            runCatching { context.assets.open(path).close(); true }.getOrDefault(false)
+        } ?: return null
+        var natW = 0
+        var natH = 0
+        val bmp = runCatching {
+            val source = ImageDecoder.createSource(context.assets, candidate)
+            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                natW = info.size.width
+                natH = info.size.height
+                configureDecoder(decoder, natW, natH, targetW, targetH, fit)
             }
-            if (decoded != null) return decoded
+        }.getOrNull()
+        if (bmp != null) {
+            return DecodedRaster(bmp, if (natW > 0) natW.toFloat() else bmp.width.toFloat(), if (natH > 0) natH.toFloat() else bmp.height.toFloat())
         }
-        return null
+        return runCatching { decodeAssetFallback(candidate, targetW, targetH, fit) }.getOrNull()
     }
 
     private fun configureDecoder(decoder: ImageDecoder, natW: Int, natH: Int, targetW: Float, targetH: Float, fit: String) {
@@ -723,14 +796,21 @@ internal class Painter(
         if (natW <= 0 || natH <= 0) return
         var w: Float
         var h: Float
-        if (fit == "cover") {
-            val s = max(targetW / natW, targetH / natH)
-            w = natW * s; h = natH * s
-        } else if (fit == "fill") {
-            w = min(targetW, natW.toFloat()); h = min(targetH, natH.toFloat())
-        } else {
-            val s = min(min(targetW / natW, targetH / natH), 1f)
-            w = natW * s; h = natH * s
+        when (fit) {
+            "cover" -> {
+                val s = min(max(targetW / natW, targetH / natH), 1f)
+                w = natW * s; h = natH * s
+            }
+            "fill" -> {
+                w = min(targetW, natW.toFloat()); h = min(targetH, natH.toFloat())
+            }
+            "none" -> {
+                w = natW.toFloat(); h = natH.toFloat()
+            }
+            else -> {
+                val s = min(min(targetW / natW, targetH / natH), 1f)
+                w = natW * s; h = natH * s
+            }
         }
         val maxSide = MAX_DIM.toFloat()
         if (w > maxSide || h > maxSide) {
@@ -740,23 +820,43 @@ internal class Painter(
         decoder.setTargetSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
     }
 
-    private fun decodeStreamFallback(stream: java.io.InputStream, targetW: Float, targetH: Float): Bitmap? =
-        stream.use { input ->
-            val bytes = input.readBytes()
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
-            var sample = 1
-            val maxW = max(1, min(MAX_DIM, ceil(targetW).toInt()))
-            val maxH = max(1, min(MAX_DIM, ceil(targetH).toInt()))
-            while (bounds.outWidth / (sample * 2) >= maxW && bounds.outHeight / (sample * 2) >= maxH) {
-                sample *= 2
-            }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+    private fun decodeFileFallback(file: File, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = computeSampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH, fit)
+        val bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }) ?: return null
+        return DecodedRaster(bmp, bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
+    }
+
+    private fun decodeAssetFallback(candidate: String, targetW: Float, targetH: Float, fit: String): DecodedRaster? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.assets.open(candidate).use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val sample = computeSampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH, fit)
+        val bmp = context.assets.open(candidate).use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             })
+        } ?: return null
+        return DecodedRaster(bmp, bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
+    }
+
+    private fun computeSampleSize(natW: Int, natH: Int, targetW: Float, targetH: Float, fit: String): Int {
+        val maxW = if (fit == "none") min(natW, MAX_DIM) else max(1, min(MAX_DIM, ceil(targetW).toInt()))
+        val maxH = if (fit == "none") min(natH, MAX_DIM) else max(1, min(MAX_DIM, ceil(targetH).toInt()))
+        var sample = 1
+        while (natW / sample > MAX_DIM || natH / sample > MAX_DIM ||
+            (natW / (sample * 2) >= maxW && natH / (sample * 2) >= maxH)
+        ) {
+            sample *= 2
         }
+        return sample
+    }
 
     /** Confine `app:/data|cache|tmp/...` and asset files strictly inside their canonical root (refusing `..` & symlinks). */
     internal fun resolveConfinedFile(src: String): File? {
@@ -780,7 +880,7 @@ internal class Painter(
         for (root in roots) {
             walkConfined(root, relParts)?.let { return it }
             if (!relPath.startsWith("assets/")) {
-                walkConfined(File(root, "assets"), relParts)?.let { return it }
+                walkConfined(root, listOf("assets") + relParts)?.let { return it }
             }
         }
         return null
@@ -810,7 +910,8 @@ internal class Painter(
     }
 
     private fun isSafeAppId(id: String): Boolean =
-        id.isNotEmpty() && id.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' } && !id.contains("..")
+        id.isNotEmpty() && id != "." && id != ".." && !id.startsWith('.') && !id.contains("..") &&
+            id.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '.' || it == '-' || it == '_' }
 
     // -------------------------------------------------------------------------
     // Circular Progress Ring
@@ -1011,8 +1112,22 @@ internal class Painter(
 
     fun renderSubtree(node: Node, alpha: Float, nowMs: Double): DualBitmap? {
         val schemeAware = isSubtreeSchemeAware(node)
-        return dual(node.width, node.height, schemeAware) { canvas, dark ->
-            drawSubtreeNode(canvas, node, 0f, 0f, alpha, dark, nowMs, isRoot = true)
+        val decodedRasters = java.util.IdentityHashMap<Node, DecodedRaster>()
+        fun prefetch(n: Node) {
+            val img = n.image
+            if (img != null && img.symbol == null) {
+                val cb = img.contentBox ?: floatArrayOf(0f, 0f, n.width, n.height)
+                decodeRaster(img.src, cb[2] * scale, cb[3] * scale, img.fit)?.let { decodedRasters[n] = it }
+            }
+            for (c in n.children) prefetch(c)
+        }
+        prefetch(node)
+        return try {
+            dual(node.width, node.height, schemeAware) { canvas, dark ->
+                drawSubtreeNode(canvas, node, 0f, 0f, alpha, dark, nowMs, isRoot = true, rasters = decodedRasters)
+            }
+        } finally {
+            for (d in decodedRasters.values) if (!d.bitmap.isRecycled) d.bitmap.recycle()
         }
     }
 
@@ -1035,6 +1150,7 @@ internal class Painter(
         dark: Boolean,
         nowMs: Double,
         isRoot: Boolean,
+        rasters: Map<Node, DecodedRaster> = emptyMap(),
     ) {
         val x = if (isRoot) 0f else ox + node.x
         val y = if (isRoot) 0f else oy + node.y
@@ -1042,7 +1158,7 @@ internal class Painter(
         val saved = canvas.save()
         canvas.translate(x, y)
         if (ownAlpha < 1f) {
-            canvas.saveLayerAlpha(0f, 0f, node.width, node.height, (ownAlpha * 255f).roundToInt().coerceIn(0, 255))
+            canvas.saveLayerAlpha(null, (ownAlpha * 255f).roundToInt().coerceIn(0, 255))
         }
         if (!applyClipPath(canvas, node.clipPath)) {
             canvas.restoreToCount(saved)
@@ -1052,7 +1168,7 @@ internal class Painter(
             drawBackground(canvas, node.width, node.height, node.background, node.gradients, node.cornerRadii(), node.outline, null, 1f, dark)
         }
         node.borderSides()?.let { sides ->
-            drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, sides, 1f, dark)
+            drawBorders(canvas, node.width, node.height, node.cornerRadii(), node.outline, node.innerOutline, node.midOutline, sides, 1f, dark)
         }
         if (node.clip) {
             val sides = node.borderSides()
@@ -1071,23 +1187,25 @@ internal class Painter(
                 ),
                 iw, ih,
             )
-            canvas.clipPath(roundedRectPath(ix, iy, iw, ih, innerR))
+            val clipShape = if (!node.innerOutline.isNullOrEmpty()) buildPath(node.innerOutline)
+            else if (!node.outline.isNullOrEmpty() && bw.all { it <= 0f }) buildPath(node.outline)
+            else roundedRectPath(ix, iy, iw, ih, innerR)
+            canvas.clipPath(clipShape)
         }
         node.image?.let { img ->
             if (img.symbol != null) {
                 val argb = resolveColor(img.color ?: Color(4, 100, 0, 0), dark)
                 drawSymbol(canvas, node, img, img.symbol, argb)
             } else {
-                val cb = img.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
-                decodeRaster(img.src, cb[2] * scale, cb[3] * scale, img.fit)?.let { bmp ->
+                rasters[node]?.let { decoded ->
                     val tint = img.tint?.let { resolveColor(it, dark) }
                     if (tint != null) {
                         val savedImg = canvas.saveLayer(0f, 0f, node.width, node.height, null)
-                        drawRaster(canvas, node, img, bmp, asTemplateMask = true)
+                        drawRaster(canvas, node, img, decoded, asTemplateMask = true)
                         canvas.drawColor(tint, PorterDuff.Mode.SRC_IN)
                         canvas.restoreToCount(savedImg)
                     } else {
-                        drawRaster(canvas, node, img, bmp, asTemplateMask = false)
+                        drawRaster(canvas, node, img, decoded, asTemplateMask = false)
                     }
                 }
             }
@@ -1115,7 +1233,7 @@ internal class Painter(
             drawLineToCanvas(canvas, line, line.x, line.baseline, max(node.width, line.width) + 4f, 1f, dark, forceWhite = false)
         }
         for (child in node.children) {
-            drawSubtreeNode(canvas, child, 0f, 0f, 1f, dark, nowMs, isRoot = false)
+            drawSubtreeNode(canvas, child, 0f, 0f, 1f, dark, nowMs, isRoot = false, rasters = rasters)
         }
         canvas.restoreToCount(saved)
     }

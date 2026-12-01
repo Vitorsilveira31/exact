@@ -61,7 +61,7 @@ internal class Inflater(
             val fullH = root.height + 2f * inset
             val bg = painter.renderBackground(
                 fullW, fullH, root.background, root.gradients,
-                List(4) { Radius(0f, 0f) }, null, null, 1f, offsetX = inset, offsetY = inset,
+                List(4) { Radius(0f, 0f) }, null, null, root.opacity, offsetX = inset, offsetY = inset,
             )
             if (bg != null) {
                 views.setViewVisibility(R.id.exact_widget_fill, View.GONE)
@@ -71,7 +71,9 @@ internal class Inflater(
         } else {
             views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
             views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
-            root.background?.let { paint(views, R.id.exact_widget_fill, it, 1f) }
+            // Always reset tint and alpha on exact_widget_fill so reapply() never leaks a previous render's fill/alpha.
+            val bg = root.background ?: Color(3, 100, 0, 0)
+            color(views, R.id.exact_widget_fill, "setImageTintList", bg, root.opacity, forceAlpha = true)
         }
         // A link at the root takes the whole widget's tap, as `widgetURL` does on iOS.
         views.setOnClickPendingIntent(android.R.id.background, root.href?.let { links.link(it, linkIndex++) } ?: links.open())
@@ -104,12 +106,14 @@ internal class Inflater(
             return
         }
 
-        if (!isRoot && (node.clip || node.href != null)) {
+        if (!isRoot && (node.clip || node.href != null) && depth < MAX_DEPTH) {
             val box = RemoteViews(pkg, if (node.clip) R.layout.exact_widget_box else R.layout.exact_widget_link)
             place(box, R.id.exact_widget_view, x, y, node.width, node.height)
             if (node.clip) box.setViewOutlinePreferredRadius(R.id.exact_widget_view, node.radius, COMPLEX_UNIT_DIP)
             node.href?.let { box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
-            own(box, R.id.exact_widget_view, node, 0f, 0f, depth + 1, alpha, describe = !isHidden, hidden = isHidden)
+            val containerLabeled = !isHidden && node.label != null && node.image == null && node.lines.isEmpty() && node.progress == null
+            if (containerLabeled) box.setContentDescription(R.id.exact_widget_view, node.label)
+            own(box, R.id.exact_widget_view, node, 0f, 0f, depth + 1, alpha, describe = !isHidden && !containerLabeled, hidden = isHidden)
             parent.addView(parentId, box)
             return
         }
@@ -120,7 +124,7 @@ internal class Inflater(
     private fun shouldCompositeSubtree(node: Node, depth: Int): Boolean {
         if (hasLiveChronometer(node)) return false
         if (node.opacity < 1f && overlaps(node)) return true
-        val hasContent = node.children.isNotEmpty() || node.lines.isNotEmpty() || node.progress != null
+        val hasContent = node.children.isNotEmpty() || node.lines.isNotEmpty() || node.progress != null || node.image != null
         if (node.clipPath != null && hasContent) return true
         if (node.clip && !node.hasUniformRoundCorners() && hasContent) return true
         if (depth >= MAX_DEPTH && (node.clip || node.href != null)) return true
@@ -137,7 +141,8 @@ internal class Inflater(
 
     private fun compositeSubtree(parent: RemoteViews, parentId: Int, node: Node, x: Float, y: Float, alpha: Float, hidden: Boolean) {
         val rendered = painter.renderSubtree(node, alpha / node.opacity.coerceAtLeast(1e-6f), nowMs) ?: return
-        val desc = if (hidden) null else subtreeDescription(node)
+        // Exclude descendant link text from the parent image so TalkBack announces nested links once on their overlays.
+        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true)
         val layout = if (desc != null || node.href != null) R.layout.exact_widget_image else R.layout.exact_widget_image_silent
         val view = RemoteViews(pkg, layout)
         place(view, R.id.exact_widget_view, x, y, node.width, node.height)
@@ -145,32 +150,61 @@ internal class Inflater(
         if (desc != null) view.setContentDescription(R.id.exact_widget_view, desc)
         node.href?.let { view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
         parent.addView(parentId, view)
-        // Preserve descendant tap targets over the composited bitmap.
-        addLinkOverlays(parent, parentId, node, x, y, isRoot = true)
+        // Preserve descendant tap targets over the composited bitmap, clipped to ancestor overflow bounds.
+        val initialClip = if (node.clip) floatArrayOf(x, y, x + node.width, y + node.height) else null
+        addLinkOverlays(parent, parentId, node, x, y, isRoot = true, hidden = hidden, clipRect = initialClip)
     }
 
-    private fun addLinkOverlays(parent: RemoteViews, parentId: Int, node: Node, ox: Float, oy: Float, isRoot: Boolean) {
+    private fun addLinkOverlays(
+        parent: RemoteViews,
+        parentId: Int,
+        node: Node,
+        ox: Float,
+        oy: Float,
+        isRoot: Boolean,
+        hidden: Boolean,
+        clipRect: FloatArray?,
+    ) {
+        if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
         val y = if (isRoot) oy else oy + node.y
+        val isHidden = hidden || node.hidden
         if (!isRoot && node.href != null) {
-            val hit = RemoteViews(pkg, R.layout.exact_widget_link)
-            place(hit, R.id.exact_widget_view, x, y, node.width, node.height)
-            hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(node.href, linkIndex++))
-            subtreeDescription(node)?.let { hit.setContentDescription(R.id.exact_widget_view, it) }
-            parent.addView(parentId, hit)
+            var left = x
+            var top = y
+            var right = x + node.width
+            var bottom = y + node.height
+            if (clipRect != null) {
+                left = maxOf(left, clipRect[0])
+                top = maxOf(top, clipRect[1])
+                right = minOf(right, clipRect[2])
+                bottom = minOf(bottom, clipRect[3])
+            }
+            if (right > left && bottom > top) {
+                val hit = RemoteViews(pkg, R.layout.exact_widget_link)
+                place(hit, R.id.exact_widget_view, left, top, right - left, bottom - top)
+                hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(node.href, linkIndex++))
+                if (!isHidden) subtreeDescription(node)?.let { hit.setContentDescription(R.id.exact_widget_view, it) }
+                parent.addView(parentId, hit)
+            }
         }
-        for (child in node.children) addLinkOverlays(parent, parentId, child, x, y, isRoot = false)
+        val childClip = if (node.clip) {
+            if (clipRect == null) floatArrayOf(x, y, x + node.width, y + node.height)
+            else floatArrayOf(maxOf(clipRect[0], x), maxOf(clipRect[1], y), minOf(clipRect[2], x + node.width), minOf(clipRect[3], y + node.height))
+        } else clipRect
+        for (child in node.children) addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, clipRect = childClip)
     }
 
-    private fun subtreeDescription(node: Node): String? {
-        if (node.hidden) return null
+    private fun subtreeDescription(node: Node, skipChildLinks: Boolean = false, isRoot: Boolean = true): String? {
+        if (node.hidden || node.clipPath?.empty == true) return null
+        if (skipChildLinks && !isRoot && node.href != null) return null
         node.label?.let { return it }
         val parts = mutableListOf<String>()
         if (node.lines.isNotEmpty()) {
             val joined = node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
             if (joined.isNotEmpty()) parts.add(joined)
         }
-        for (child in node.children) subtreeDescription(child)?.let { parts.add(it) }
+        for (child in node.children) subtreeDescription(child, skipChildLinks, isRoot = false)?.let { parts.add(it) }
         return parts.joinToString(" ").ifEmpty { null }
     }
 
@@ -230,7 +264,7 @@ internal class Inflater(
         // draws a countdown only while its instant is ahead and the kernel's text after (LLP 1126.003 D6).
         val countdown = node.time?.takeIf(::isLiveTime)
         for ((i, line) in node.lines.withIndex()) {
-            if (countdown != null && i == 0) {
+            if (countdown != null && i == 0 && line.runs.isNotEmpty()) {
                 parent.addView(parentId, chronometer(line, countdown, x, y, alpha, hidden, if (!described) node.label else null))
                 described = true
                 continue
@@ -420,17 +454,21 @@ internal class Inflater(
     /** Whether any two of the boxes [node] paints overlap: its own background and each descendant's paint or text. */
     private fun overlaps(node: Node): Boolean {
         val boxes = mutableListOf<FloatArray>()
-        fun collect(n: Node, ox: Float, oy: Float) {
+        fun collect(n: Node, ox: Float, oy: Float): Boolean {
             val x = ox + n.x
             val y = oy + n.y
-            if (n.background != null || n.gradients.isNotEmpty() || n.borderSides()?.any { it.visible() } == true ||
-                n.lines.isNotEmpty() || n.progress != null || n.image != null
-            ) {
-                boxes.add(floatArrayOf(x, y, x + n.width, y + n.height))
-            }
-            n.children.forEach { collect(it, x, y) }
+            var layers = 0
+            if (n.background != null || n.gradients.isNotEmpty()) layers++
+            if (n.borderSides()?.any { it.visible() } == true) layers++
+            if (n.lines.isNotEmpty()) layers++
+            if (n.progress != null) layers++
+            if (n.image != null) layers++
+            if (layers >= 2) return true
+            if (layers == 1) boxes.add(floatArrayOf(x, y, x + n.width, y + n.height))
+            for (c in n.children) if (collect(c, x, y)) return true
+            return false
         }
-        collect(node, -node.x, -node.y)
+        if (collect(node, -node.x, -node.y)) return true
         for (i in boxes.indices) for (j in i + 1 until boxes.size) {
             val a = boxes[i]
             val b = boxes[j]
@@ -564,9 +602,15 @@ internal class Inflater(
         else if (alpha < 1f) views.setFloat(R.id.exact_widget_view, "setAlpha", alpha)
         if (!hidden && label != null) views.setContentDescription(R.id.exact_widget_view, label)
         // The kernel reserved the format's widest value (LLP 1126 D6): the view takes that box, and room for the minus
-        // sign a countdown shows past its instant until the next render.
+        // sign a countdown shows past its instant until the next render, anchored by its text-align.
         val drawn = measure(android.text.TextUtils.concat("\u2212", spanned(line, line.runs)), run.size, false, letterSpacingEm)
-        place(views, R.id.exact_widget_view, x + line.x, y + line.baseline - drawn.baseline, maxOf(line.width, drawn.width) + SLACK, drawn.height)
+        val boxW = maxOf(line.width, drawn.width) + SLACK
+        val px = when (time.align) {
+            "center" -> x + line.x + (line.width - boxW) / 2f
+            "right", "end" -> x + line.x + line.width - boxW
+            else -> x + line.x
+        }
+        place(views, R.id.exact_widget_view, px, y + line.baseline - drawn.baseline, boxW, drawn.height)
         return views
     }
 
@@ -585,12 +629,12 @@ internal class Inflater(
 
     private fun paint(views: RemoteViews, id: Int, c: Color, alpha: Float) = color(views, id, "setImageTintList", c, alpha)
 
-    private fun color(views: RemoteViews, id: Int, method: String, c: Color, alpha: Float = 1f) {
+    private fun color(views: RemoteViews, id: Int, method: String, c: Color, alpha: Float = 1f, forceAlpha: Boolean = false) {
         val role = c.role
         if (role != null && role in ROLES.indices) views.setColorStateList(id, method, ROLES[role])
         else views.setColorStateList(id, method, ColorStateList.valueOf(c.light), ColorStateList.valueOf(c.dark))
         val shown = alpha * (if (role != null) c.alpha / 100f else 1f)
-        if (shown < 1f) views.setFloat(id, "setAlpha", shown)
+        if (forceAlpha || shown < 1f) views.setFloat(id, "setAlpha", shown)
     }
 
     private fun place(views: RemoteViews, id: Int, x: Float, y: Float, width: Float, height: Float) {

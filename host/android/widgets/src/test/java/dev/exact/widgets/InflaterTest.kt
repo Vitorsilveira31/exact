@@ -19,6 +19,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -299,9 +300,11 @@ class InflaterTest {
         val content = view.findViewById<ViewGroup>(R.id.exact_widget_content)
         val images = all(content).filterIsInstance<ImageView>()
         assertEquals("two composited subtrees, empty clip omitted", 2, images.size)
-        assertEquals("Dimmed card", images[0].contentDescription)
+        // Nested link text is announced once on the clickable overlay, not duplicated on the parent composite image.
+        assertNull(images[0].contentDescription)
         val nestedClickable = all(content).filter { it.hasOnClickListeners() }
         assertEquals(1, nestedClickable.size)
+        assertEquals("Dimmed card", nestedClickable[0].contentDescription)
     }
 
     @Test
