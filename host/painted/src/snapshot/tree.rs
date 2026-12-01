@@ -65,7 +65,12 @@ fn node(
     match n.node_type {
         NodeType::Text => {
             if n.props.str(PropId::SemanticTag) == Some("time") {
-                if let Some(at) = n.props.get(PropId::Datetime).and_then(PropValue::as_float) {
+                if let Some(at) = n
+                    .props
+                    .get(PropId::Datetime)
+                    .and_then(PropValue::as_float)
+                    .filter(|v| v.is_finite())
+                {
                     let mut time = Map::new();
                     time.insert("datetime".into(), json!(at));
                     time.insert(
@@ -161,15 +166,6 @@ fn paint(
             ),
         );
     }
-    if !s.rare.corner_shape.is_round() && radii.iter().any(|&(h, v)| h > 0.0 && v > 0.0) {
-        let shape =
-            crate::paint::Shape::elliptical((0.0, 0.0, n.frame.width, n.frame.height), radii)
-                .with_corners(Some(s.rare.corner_shape));
-        let mut ops = Vec::new();
-        crate::paint::border::shape_path(&mut ops, &shape);
-        out.insert("outline".into(), path_ops_json(&ops));
-    }
-
     let styles = [
         s.border_style_top,
         s.border_style_right,
@@ -184,6 +180,52 @@ fn paint(
             raw_widths[i].max(0.0)
         }
     });
+    if !s.rare.corner_shape.is_round() && radii.iter().any(|&(h, v)| h > 0.0 && v > 0.0) {
+        let shape =
+            crate::paint::Shape::elliptical((0.0, 0.0, n.frame.width, n.frame.height), radii)
+                .with_corners(Some(s.rare.corner_shape));
+        let mut ops = Vec::new();
+        crate::paint::border::shape_path(&mut ops, &shape);
+        out.insert("outline".into(), path_ops_json(&ops));
+        if widths.iter().any(|w| *w > 0.0) {
+            let inset_outline = |scale: f32| {
+                let d = widths.map(|w| w * scale);
+                let rect = (
+                    d[3],
+                    d[0],
+                    (n.frame.width - d[3] - d[1]).max(0.0),
+                    (n.frame.height - d[0] - d[2]).max(0.0),
+                );
+                let less =
+                    |(a, b): (f32, f32), dx: f32, dy: f32| ((a - dx).max(0.0), (b - dy).max(0.0));
+                let ir = crate::paint::border::reduced(
+                    [
+                        less(radii[0], d[3], d[0]),
+                        less(radii[1], d[1], d[0]),
+                        less(radii[2], d[1], d[2]),
+                        less(radii[3], d[3], d[2]),
+                    ],
+                    rect.2,
+                    rect.3,
+                );
+                let mut inner_ops = Vec::new();
+                crate::paint::border::shaped_rect(
+                    &mut inner_ops,
+                    rect,
+                    ir,
+                    Some(&s.rare.corner_shape),
+                );
+                path_ops_json(&inner_ops)
+            };
+            out.insert("innerOutline".into(), inset_outline(1.0));
+            if styles
+                .iter()
+                .any(|st| matches!(st, BorderStyle::Dashed | BorderStyle::Dotted))
+            {
+                out.insert("midOutline".into(), inset_outline(0.5));
+            }
+        }
+    }
     if widths.iter().any(|w| *w > 0.0) {
         let current = n.computed_row(StyleId::TextColor, |st| st.text_color);
         let colors = s.border_colors(current);
@@ -300,8 +342,19 @@ fn gradient_json(g: &Gradient, (px, py, pw, ph): (f32, f32, f32, f32)) -> Value 
                 (rl, geom, true)
             }
             _ => {
-                let (ramp, geom) = g.placed(pw, ph, false);
-                (ramp, geom, false)
+                let (rl, geom) = g.placed(pw, ph, false);
+                let (rd, _) = g.placed(pw, ph, true);
+                let collapsed = rl.stops.len() == 2
+                    && g.stops.len() >= 2
+                    && rl.stops[0].color == rl.stops[1].color
+                    && rl.stops[0].color != g.stops[0].color;
+                if collapsed {
+                    return json!({
+                        "kind": "solid",
+                        "color": color_pair(rl.stops[0].color.resolve(false), rd.stops[0].color.resolve(true)),
+                    });
+                }
+                (rl, geom, false)
             }
         }
     } else if g.needs_box() {
@@ -503,8 +556,14 @@ fn progress_json(n: &NodeRef<'_>, s: &StyleProps, radii: [(f32, f32); 4]) -> Val
         s.accent_color.unwrap_or(default_accent)
     };
     let mut out = Map::new();
-    out.insert("value".into(), json!(p.value));
-    out.insert("max".into(), json!(p.max));
+    let value = if p.value.is_finite() { p.value } else { 0.0 };
+    let max = if p.max.is_finite() && p.max > 0.0 {
+        p.max
+    } else {
+        1.0
+    };
+    out.insert("value".into(), json!(value));
+    out.insert("max".into(), json!(max));
     out.insert("color".into(), color_json(color));
     if indeterminate {
         out.insert("indeterminate".into(), true.into());
@@ -513,7 +572,7 @@ fn progress_json(n: &NodeRef<'_>, s: &StyleProps, radii: [(f32, f32); 4]) -> Val
         out.insert("circular".into(), true.into());
     }
     if let (Some(a), Some(b)) = (start, end) {
-        if b > a {
+        if a.is_finite() && b.is_finite() && b > a {
             out.insert("start".into(), json!(a));
             out.insert("end".into(), json!(b));
             if let Some(fmt) = n.props.str(PropId::TimeFormat).filter(|f| !f.is_empty()) {
@@ -643,7 +702,10 @@ fn lines(
                 let to = glyphs()
                     .map(|g| g.x + g.w)
                     .fold(f32::NEG_INFINITY, f32::max);
-                let run_info = meta.get(run).copied();
+                let run_info = meta
+                    .get(run)
+                    .or_else(|| (meta.len() == 1).then(|| &meta[0]))
+                    .copied();
                 let color = run_info.map(|(c, _)| c);
                 let dec =
                     run_info.map_or(inherited_dec, |(_, d)| d) | (r.mark & (UNDERLINE | STRIKE));
@@ -653,11 +715,11 @@ fn lines(
                 item.insert("width".into(), num(to - from));
                 item.insert("start".into(), json!(units(a)));
                 item.insert("end".into(), json!(units(b) + usize::from(takes)));
-                item.insert("size".into(), json!(size));
+                item.insert("size".into(), num(size));
                 item.insert("weight".into(), json!(r.weight));
                 item.insert("italic".into(), json!(r.italic));
                 item.insert("tabular".into(), json!(r.font_variant_numeric & 1 != 0));
-                item.insert("letterSpacing".into(), json!(r.letter_spacing));
+                item.insert("letterSpacing".into(), num(r.letter_spacing));
                 item.insert("color".into(), color.map(color_json).unwrap_or(Value::Null));
                 if dec & UNDERLINE != 0 {
                     item.insert("underline".into(), true.into());
@@ -681,11 +743,11 @@ fn lines(
         };
         out.push(json!({
             "text": text,
-            "x": left + x,
-            "top": top + line.line_top,
-            "height": line.line_height,
-            "baseline": top + line.line_y,
-            "width": line.line_w,
+            "x": num(left + x),
+            "top": num(top + line.line_top),
+            "height": num(line.line_height),
+            "baseline": num(top + line.line_y),
+            "width": num(line.line_w),
             "rtl": line.rtl,
             "runs": runs,
         }));
@@ -848,6 +910,9 @@ fn color_json(c: ColorValue) -> Value {
 }
 
 fn num(v: f32) -> Value {
+    if !v.is_finite() {
+        return json!(0.0);
+    }
     // Hundredths of a point: more is noise, and the tree stays small.
     json!(((v as f64) * 100.0).round() / 100.0)
 }
