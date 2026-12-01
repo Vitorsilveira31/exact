@@ -10,7 +10,6 @@ use fontique::{
     SourceId, SourceInfo, SourceKind,
 };
 use parley::{FontContext, FontData, LayoutContext};
-use std::path::Path;
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform as ZenoTransform, Vector};
 
@@ -99,7 +98,7 @@ pub(super) struct Catalog {
     pub(super) fonts: FontContext,
     pub(super) layout: LayoutContext<u32>,
     /// Each file-backed blob's path (LLP 1076 §3.3).
-    pub(super) files: Arc<HashMap<u64, Arc<Path>>>,
+    pub(super) files: Arc<HashMap<u64, Arc<str>>>,
     pub(super) locale: String,
     #[cfg(target_os = "android")]
     pub(super) density: f32,
@@ -203,7 +202,7 @@ impl Catalog {
     /// families as the collection has them.
     pub(super) fn with_collection(
         mut collection: fontique::Collection,
-        files: Arc<HashMap<u64, Arc<Path>>>,
+        files: Arc<HashMap<u64, Arc<str>>>,
         locale: &str,
     ) -> Self {
         super::fallback::configure(&mut collection, locale);
@@ -224,7 +223,7 @@ impl Catalog {
     /// A catalog over faces already configured (another catalog's copy).
     pub(super) fn attach(
         fonts: FontContext,
-        files: Arc<HashMap<u64, Arc<Path>>>,
+        files: Arc<HashMap<u64, Arc<str>>>,
         locale: &str,
     ) -> Self {
         #[cfg(target_os = "android")]
@@ -284,7 +283,7 @@ impl Catalog {
     /// A catalog of exactly these font files, each face a lazily mapped
     /// blob as installed faces are (fixtures).
     #[cfg(test)]
-    pub(super) fn from_files(paths: &[&Path], sans: &str) -> Self {
+    pub(super) fn from_files(paths: &[&std::path::Path], sans: &str) -> Self {
         let mut registry = Registry::default();
         for path in paths {
             registry.add(super::font_cache::scan([path]).0);
@@ -812,7 +811,7 @@ impl Catalog {
     pub(super) fn file(&self, font: &FontData) -> Option<(Arc<str>, u32)> {
         self.files
             .get(&font.data.id())
-            .map(|p| (Arc::from(p.to_string_lossy().as_ref()), font.index))
+            .map(|p| (p.clone(), font.index))
     }
     /// Drop Parley's scratch after a giant paragraph: it keeps its high-water
     /// allocations (about 50 MiB after a 1 MiB paragraph; the storage

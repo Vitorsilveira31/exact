@@ -8,7 +8,6 @@ use jni::objects::{JCharArray, JClass, JFloatArray, JIntArray, JObject};
 use jni::refs::Global;
 use jni::{jni_sig, jni_str, EnvUnowned, JValue, JavaVM};
 use parley::{AdvanceRequest, GlyphAdvance, RunAdvances};
-use std::path::Path;
 use std::sync::OnceLock;
 
 struct Reader {
@@ -66,7 +65,7 @@ impl TextEngine {
 }
 
 pub(super) fn context(
-    files: &Arc<HashMap<u64, Arc<Path>>>,
+    files: &Arc<HashMap<u64, Arc<str>>>,
     density: f32,
     locale: &str,
 ) -> parley::LayoutContext<u32> {
@@ -74,7 +73,7 @@ pub(super) fn context(
     if let Some(reader) = READER.get() {
         let files = files.clone();
         layout.set_advance_measure(Some(Arc::new(move |run| {
-            let path = files.get(&run.font.blob.id()).and_then(|p| p.to_str());
+            let path = files.get(&run.font.blob.id()).map(|p| &**p);
             reader.measure(run, path, density)
         })));
     }

@@ -14,7 +14,7 @@
 //! their bytes nor paragraph size are bounded by the cold target.
 //! Paragraph costs include lazy CPU ink and stroke bands in O(1); diagnostics and
 //! maintenance run outside paint/build while its exclusive ink borrow is released.
-//! At most 256 payload-free stamp shortcuts refer to current canonical identities.
+//! At most 4096 payload-free stamp shortcuts refer to current canonical identities.
 //! They own neither text nor paragraph; revision replacement and cold eviction
 //! retire them. Their vector capacity is counted in key/owned diagnostics, not
 //! added to the existing cold-paragraph budget. Catalog replacement drops all.
@@ -30,6 +30,9 @@ use std::sync::Arc;
 pub(super) const COLD_BYTES: usize = 64 * 1024 * 1024;
 pub(super) const COLD_IDENTITIES: usize = 256;
 pub(super) const HANDOFF_IDENTITIES: usize = 64;
+/// Stamp shortcuts kept, one per owner: more than a screen's text nodes,
+/// since a frame that paints more owners than are kept finds none of them.
+pub(super) const SHORTCUTS: usize = 4096;
 
 /// Transient measured storage awaiting a paint attempt. Unique backings are
 /// counted once here, but can also belong to accepted owners/residency: do not
@@ -411,15 +414,12 @@ impl Cache {
         // alias: lookup above compares the complete metric proof. Correctness
         // falls back to exact content; this table is only a bounded accelerator.
         self.bindings.remove(&stamp.owner());
-        if self.bindings.len() == COLD_IDENTITIES {
-            let oldest = self
-                .bindings
-                .iter()
-                .min_by_key(|(_, b)| b.recency)
-                .map(|(owner, _)| *owner);
-            if let Some(owner) = oldest {
-                self.bindings.remove(&owner);
-            }
+        if self.bindings.len() == SHORTCUTS {
+            // The oldest quarter at once: a scan per bind would be quadratic
+            // in a frame's binds.
+            let mut ages: Vec<u64> = self.bindings.values().map(|b| b.recency).collect();
+            let cut = *ages.select_nth_unstable(SHORTCUTS / 4).1;
+            self.bindings.retain(|_, b| b.recency > cut);
         }
         self.push_binding(stamp, key);
     }

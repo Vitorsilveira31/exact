@@ -333,6 +333,8 @@ pub struct Recorder {
     planes: Vec<[f32; 9]>,
     /// Faces announced to the reader, by (file, index, weight, axes).
     fonts: HashMap<FontKey, u32>,
+    /// The face last looked up, which the next run mostly shares.
+    last_font: Option<(FontKey, u32)>,
     /// Files standing in for faces loaded from bytes, by blob id.
     face_files: HashMap<u64, Option<Arc<str>>>,
     /// Whether a face has an `opsz` axis, by blob id and index.
@@ -430,6 +432,7 @@ impl Recorder {
             matrix: None,
             planes: Vec::new(),
             fonts: HashMap::new(),
+            last_font: None,
             face_files: HashMap::new(),
             optical: HashMap::new(),
             images: HashMap::new(),

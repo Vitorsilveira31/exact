@@ -24,7 +24,7 @@ struct Family {
 /// Keep XML entries distinct even when their OpenType family names match.
 impl Families {
     #[cfg(target_os = "android")]
-    pub(super) fn system(collection: &mut Collection, files: &HashMap<u64, Arc<Path>>) -> Self {
+    pub(super) fn system(collection: &mut Collection, files: &HashMap<u64, Arc<str>>) -> Self {
         ["/system/etc/font_fallback.xml", "/system/etc/fonts.xml"]
             .iter()
             .find_map(|path| {
@@ -40,7 +40,7 @@ impl Families {
 
     pub(super) fn read(
         collection: &mut Collection,
-        files: &HashMap<u64, Arc<Path>>,
+        files: &HashMap<u64, Arc<str>>,
         directory: &Path,
         xml: &str,
     ) -> Option<Self> {
@@ -56,7 +56,7 @@ impl Families {
                 };
                 if let Some(path) = files
                     .get(&blob.id())
-                    .and_then(|path| path.strip_prefix(directory).ok())
+                    .and_then(|path| Path::new(&**path).strip_prefix(directory).ok())
                 {
                     listed.insert(
                         (path, font.index()),

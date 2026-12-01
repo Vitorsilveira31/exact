@@ -136,6 +136,10 @@ impl Painter {
                     if opacity < 1. {
                         painter.backend.push_opacity(opacity);
                     }
+                    // No run has one: nothing to paint, and the environment costs a walk.
+                    if backgrounds.iter().all(Option::is_none) {
+                        return;
+                    }
                     // A background belongs to its declaring box's group,
                     // including the parts under a more transparent child.
                     let backgrounds: Vec<_> = backgrounds

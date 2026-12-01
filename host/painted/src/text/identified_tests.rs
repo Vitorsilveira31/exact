@@ -325,27 +325,38 @@ fn evicted_identity_and_replaced_catalog_do_not_reuse_stale_bindings() {
 fn stamp_shortcuts_are_bounded_replace_revisions_and_do_not_pin_cold_storage() {
     let e = crate::text::fixtures::shared();
     let mut k = Kernel::with_monospace();
-    for id in 1..=300 {
-        apply(
-            &mut k,
-            &[
+    let last = cache::SHORTCUTS as u32 + 44;
+    let ops: Vec<_> = (1..=last)
+        .flat_map(|id| {
+            [
                 Op::CreateView {
                     id,
                     node_type: NodeType::Text,
                 },
                 prop(id, PropId::Text, "shared source"),
-            ],
-        );
+            ]
+        })
+        .collect();
+    apply(&mut k, &ops);
+    for id in 1..=cache::SHORTCUTS as u32 {
+        request(&k, e.clone(), id, AxisOffer::MaxContent);
+    }
+    assert_eq!(e.borrow().paragraphs.binding_count(), cache::SHORTCUTS);
+    // Past the bound, the oldest quarter goes at once.
+    for id in cache::SHORTCUTS as u32 + 1..=last {
         request(&k, e.clone(), id, AxisOffer::MaxContent);
     }
     assert_eq!(
         e.borrow().paragraphs.binding_count(),
-        cache::COLD_IDENTITIES
+        cache::SHORTCUTS - cache::SHORTCUTS / 4 + 43
     );
     for i in 0..300 {
-        apply(&mut k, &[prop(300, PropId::Text, &format!("revision {i}"))]);
-        request(&k, e.clone(), 300, AxisOffer::MaxContent);
-        assert!(e.borrow().paragraphs.binding_count() <= cache::COLD_IDENTITIES);
+        apply(
+            &mut k,
+            &[prop(last, PropId::Text, &format!("revision {i}"))],
+        );
+        request(&k, e.clone(), last, AxisOffer::MaxContent);
+        assert!(e.borrow().paragraphs.binding_count() <= cache::SHORTCUTS);
     }
     e.borrow_mut().paragraphs.clear();
     assert_eq!(e.borrow().paragraphs.binding_count(), 0);

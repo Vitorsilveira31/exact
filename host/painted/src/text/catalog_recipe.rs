@@ -14,7 +14,7 @@ static NEXT_CATALOG: AtomicU64 = AtomicU64::new(1);
 /// font reads, parsing or catalog construction.
 pub(crate) struct CatalogSnapshot {
     collection: fontique::Collection,
-    files: Arc<HashMap<u64, Arc<std::path::Path>>>,
+    files: Arc<HashMap<u64, Arc<str>>>,
     locale: String,
     #[cfg(target_os = "android")]
     density: f32,
@@ -35,7 +35,7 @@ pub(crate) struct CaptureCost {
 pub(super) struct Recipe {
     pub label: u64,
     collection: fontique::Collection,
-    files: Arc<HashMap<u64, Arc<std::path::Path>>>,
+    files: Arc<HashMap<u64, Arc<str>>>,
     locale: String,
     #[cfg(target_os = "android")]
     density: f32,

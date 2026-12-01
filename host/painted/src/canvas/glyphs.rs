@@ -36,7 +36,7 @@ impl Recorder {
             if run.paint.color[3] == 0 {
                 continue;
             }
-            let Some(file) = run.file.clone().or_else(|| self.face_file(&run.font)) else {
+            let Some(file) = run.file.or_else(|| self.face_file(&run.font)) else {
                 continue;
             };
             let mut glyphs = run.glyphs;
@@ -125,11 +125,18 @@ impl Recorder {
             set(*tag, *value);
         }
         let key = (file.0.clone(), file.1, weight, axes);
-        if let Some(k) = self.fonts.get(&key) {
-            return *k;
+        if let Some((last, k)) = &self.last_font {
+            if *last == key {
+                return *k;
+            }
+        }
+        if let Some(&k) = self.fonts.get(&key) {
+            self.last_font = Some((key, k));
+            return k;
         }
         let k = self.fonts.len() as u32 + 1;
-        self.fonts.insert(key, k);
+        self.fonts.insert(key.clone(), k);
+        self.last_font = Some((key, k));
         if n == 0 {
             self.ops.extend([FONT, k, file.1, u32::from(weight)]);
         } else {
