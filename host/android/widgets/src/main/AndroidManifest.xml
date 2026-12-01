@@ -7,6 +7,7 @@
             android:name="dev.exact.widgets.Configure"
             android:exported="true"
             android:process=":widgets"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.DeviceDefault.DayNight">
             <intent-filter>
