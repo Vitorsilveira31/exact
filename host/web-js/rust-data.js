@@ -10,6 +10,9 @@ import { heldReply } from './held.js';
 // synchronous call, as the runner's `DataSource::answer` is. Until then the
 // runtime shows its compiled value or placeholder and asks again at `ready`.
 const ABI = 12, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
+// shape.js's `FailureClass`, by its registered key, so this module imports nothing more.
+const FAILURE_CLASS = Symbol.for('exact.failure-class');
+const FAILURE_CLASSES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
 
 function writer() {
   let buf = new Uint8Array(256), at = 0;
@@ -135,6 +138,13 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     // A call the seam could not carry (`call` above) is the resource's
     // failure instead (LLP 1071 §7).
     if (tag >= 2 && tag <= 4) throw Object.assign(new Error(r.str()), { unknown: tag === 2, refuse: true });
+    // A coded failure (tag 18) fails its resource or send with its class and reason, as a TypeScript source's does
+    // (shape.js `failureCode`, `failureReason`).
+    if (tag === 18) {
+      const failure = r.str(), message = r.str(), reason = r.str();
+      if (!FAILURE_CLASSES.includes(failure)) throw new Error('invalid failure code');
+      throw Object.assign(new Error(message), { [FAILURE_CLASS]: failure, reason, coded: true });
+    }
     // A stream (9), a long poll (10, LLP 1016.000 D8), a two-way socket (11, LLP 1016.003).
     if (tag === 1 || tag === 6 || (tag >= 9 && tag <= 11)) {
       if (prefetch && tag !== 1) throw new Error('exactPrefetch requires a plain HTTP read');
@@ -294,7 +304,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     const { ops, overload } = socketOps(r);
     let out;
     try { out = result(r); } catch (error) {
-      threwRead = observed; threwWatches = topics.length ? new Set(topics) : null; if (error.refuse && !globalThis.__exactRender) for (const [k, v] of writes) store.set(k, v);
+      threwRead = observed; threwWatches = topics.length ? new Set(topics) : null; if ((error.refuse || error.coded) && !globalThis.__exactRender) for (const [k, v] of writes) store.set(k, v);
       if (turn?.mutation && error.refuse && !error.unknown) error.refuse = false;
       if (ops.length) said(turn, error.message);
       throw error;

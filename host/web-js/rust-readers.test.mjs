@@ -208,7 +208,7 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
   writeFileSync(resolve(dir, 'storage-request.js'), "export const createStorageRequests = () => ({ run: async () => { throw new Error('storage failed'); } });\n");
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let capture = false;
-  let output = new Uint8Array(), read = false, draws = 0, fails = false, unknown = false, socket = false, writes = false, cache, preload, prefetch = false, method = 'GET', abi = 12;
+  let output = new Uint8Array(), read = false, draws = 0, fails = false, coded = null, unknown = false, socket = false, writes = false, cache, preload, prefetch = false, method = 'GET', abi = 12;
   let held = false, heldTag;
   const scopes = [], targets = [];
   const response = fill => {
@@ -245,7 +245,7 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
           if (prefetch) w.u8(14);
           if (preload !== undefined) { w.u8(13); w.string(preload); }
           if (capture) { w.u8(16); w.string('ink'); w.string('app:/tmp/ink.png'); w.u8(1); w.string(''); }
-          else if (socket) { if (cache !== undefined) { w.u8(12); w.string(cache); } w.u8(11); w.u32(1 << 20); w.u8(0); w.string(''); w.string('GET'); w.string('wss://api.example/book'); w.u32(0); w.u32(0); w.u32(0); } else if (unknown) { w.u8(2); w.string('reader'); } else if (fails) { w.u8(3); w.string('nothing kept'); } else { if (cache !== undefined) { w.u8(12); w.string(cache); } w.u8(1); w.u8(0); w.string(''); w.string(method); w.string('https://api.example/me'); w.u32(0); w.u32(0); }
+          else if (socket) { if (cache !== undefined) { w.u8(12); w.string(cache); } w.u8(11); w.u32(1 << 20); w.u8(0); w.string(''); w.string('GET'); w.string('wss://api.example/book'); w.u32(0); w.u32(0); w.u32(0); } else if (unknown) { w.u8(2); w.string('reader'); } else if (coded) { w.u8(18); for (const part of coded) w.string(part); } else if (fails) { w.u8(3); w.string('nothing kept'); } else { if (cache !== undefined) { w.u8(12); w.string(cache); } w.u8(1); w.u8(0); w.string(''); w.string(method); w.string('https://api.example/me'); w.u32(0); w.u32(0); }
         });
       }
       else throw new Error(`unexpected logic call ${code}`);
@@ -359,6 +359,21 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
       expect(error.refuse).toBe(!mutation);
     }
     delete globalThis.__exactDrew; draws = 0;
+    // A coded failure (tag 18) fails with its class and reason, applying its writes as a refusal's are applied.
+    const { failureCode, failureReason } = await import(pathToFileURL(resolve(ROOT, 'host/web-js/shape.js')).href);
+    writes = true; kept.length = 0;
+    for (const [failure, reason] of [['error', 'MY_CODE'], ['storage', '']]) {
+      coded = [failure, 'x', reason];
+      for (const mutation of [false, true]) {
+        let error;
+        try { data.answer('reader', [], store, 'receipt', mutation); } catch (e) { error = e; }
+        expect([error?.message, failureCode(error), failureReason(error), !!error.refuse]).toEqual(['x', failure, reason, false]);
+      }
+    }
+    expect(kept).toEqual(Array(4).fill(['k', 'private']));
+    coded = ['nonsense', 'x', ''];
+    expect(() => data.answer('reader', [], store)).toThrow('invalid failure code');
+    writes = false; coded = null; kept.length = 0;
     [read, fails] = [true, false];
     expect(data.answer('reader', [], store).store).toBe(true);
     expect(data.parse('reader', [], failed, store).store).toBe(true);

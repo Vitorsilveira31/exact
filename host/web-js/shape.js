@@ -71,10 +71,13 @@ export function eq(a, b) {
  * runner/src/failure.rs read it: a fetch's rejection by its kind, a coded storage refusal, an answer ts-data.js
  * found outside its shape (`Shaped`), else the source's own error. */
 export const Shaped = Symbol("shape");
+/** The class a Rust module's coded failure names across the logic ABI (rust-data.js, result tag 18). */
+export const FailureClass = Symbol.for("exact.failure-class");
 const FETCH_FAILURE = { Network: "offline", Timeout: "timeout", Refused: "refused" };
 export function failureCode(e) {
   if (!e || typeof e !== "object") return "error";
   if (e[Shaped]) return "shape";
+  if (typeof e[FailureClass] === "string") return e[FailureClass];
   if (e.name === "FetchError") return Object.hasOwn(FETCH_FAILURE, e.kind) ? FETCH_FAILURE[e.kind] : "error";
   return e.kind === "Unavailable" && typeof e.code === "string" ? "storage" : "error";
 }
