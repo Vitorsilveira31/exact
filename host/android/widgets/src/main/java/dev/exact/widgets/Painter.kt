@@ -667,8 +667,11 @@ internal class Painter(
     }
 
     private fun decodeAsset(assetPath: String, targetW: Float, targetH: Float, fit: String): Bitmap? {
-        val candidates = if (assetPath.startsWith("assets/")) listOf(assetPath, assetPath.removePrefix("assets/"))
-        else listOf("assets/$assetPath", assetPath)
+        val candidates = if (assetPath.startsWith("assets/")) {
+            listOf("app/$assetPath", assetPath, assetPath.removePrefix("assets/"))
+        } else {
+            listOf("app/assets/$assetPath", "app/$assetPath", "assets/$assetPath", assetPath)
+        }
         for (candidate in candidates) {
             val decoded = runCatching {
                 val source = ImageDecoder.createSource(context.assets, candidate)
@@ -951,8 +954,11 @@ internal class Painter(
             runCatching { Typeface.createFromFile(file) }.getOrNull()
         } ?: run {
             val cleaned = sanitizeRelativeAsset(asset) ?: return@getOrPut null
-            val candidates = if (cleaned.startsWith("assets/")) listOf(cleaned, cleaned.removePrefix("assets/"))
-            else listOf("assets/$cleaned", cleaned)
+            val candidates = if (cleaned.startsWith("assets/")) {
+                listOf("app/$cleaned", cleaned, cleaned.removePrefix("assets/"))
+            } else {
+                listOf("app/assets/$cleaned", "app/$cleaned", "assets/$cleaned", cleaned)
+            }
             candidates.firstNotNullOfOrNull { path ->
                 runCatching { Typeface.createFromAsset(context.assets, path) }.getOrNull()
             }

@@ -311,6 +311,11 @@ class InflaterTest {
         assertEquals("First line Second line", first.contentDescription)
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, second.importantForAccessibility)
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, decorative.importantForAccessibility)
+
+        // Wrapped lines from the kernel often keep a trailing space; TalkBack must receive single spaces.
+        val wrapped = """"lines":[${line("On ", baseline = 14f)},${line("your ", baseline = 32f)},${line("shelf", baseline = 50f)}]"""
+        val wrappedViews = all(apply(root(box(0f, wrapped)))).filterIsInstance<TextView>()
+        assertEquals("On your shelf", wrappedViews.first().contentDescription)
     }
 
     @Test

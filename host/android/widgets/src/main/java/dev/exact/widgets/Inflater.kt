@@ -165,7 +165,10 @@ internal class Inflater(
         if (node.hidden) return null
         node.label?.let { return it }
         val parts = mutableListOf<String>()
-        if (node.lines.isNotEmpty()) parts.add(node.lines.joinToString(" ") { it.text })
+        if (node.lines.isNotEmpty()) {
+            val joined = node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+            if (joined.isNotEmpty()) parts.add(joined)
+        }
         for (child in node.children) subtreeDescription(child)?.let { parts.add(it) }
         return parts.joinToString(" ").ifEmpty { null }
     }
@@ -215,7 +218,7 @@ internal class Inflater(
         renderBorders(parent, parentId, node, x, y, alpha)
 
         var described = !describe || hidden
-        val description = if (hidden) null else (node.label ?: node.lines.joinToString(" ") { it.text }.ifEmpty { null })
+        val description = if (hidden) null else (node.label ?: node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { null })
 
         node.image?.let { img ->
             renderImage(parent, parentId, node, img, x, y, alpha, hidden, if (!described) node.label else null)
