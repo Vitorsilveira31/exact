@@ -91,9 +91,9 @@ object AssetRoot {
                     ?: return ResolvedRoot.Unknown
                 allowedOtaDirs.add(assetsDir)
             }
-            if (record.has("last_good") && !record.isNull("last_good")) {
+            if (record.has("lastGood") && !record.isNull("lastGood")) {
                 anyLastGood = true
-                val lastGood = record.optString("last_good", "")
+                val lastGood = record.optString("lastGood", "")
                 if (!isSafeEntryId(lastGood)) return ResolvedRoot.Unknown
                 val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), lastGood), "assets"))
                 if (assetsDir != null) allowedOtaDirs.add(assetsDir)

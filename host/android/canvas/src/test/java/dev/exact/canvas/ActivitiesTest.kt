@@ -490,10 +490,10 @@ class ActivitiesTest {
             )))
             assertEquals("OTA Boarding", posts("cold-ota-ok").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
-            // 3. Blessed A continues serving cold pushes while a newer OTA B waits for next launch (selected=B, last_good=A).
+            // 3. Blessed A continues serving cold pushes while a newer OTA B waits for next launch (selected=B, lastGood=A).
             val otaAssets2 = File(updateDir, "entries/ota_gen_2/assets")
             File(otaAssets2, "plans").mkdirs()
-            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","last_good":"ota_gen_1"}""")
+            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","lastGood":"ota_gen_1"}""")
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "update",
                 "id" to "cold-ota-ok",
@@ -511,9 +511,20 @@ class ActivitiesTest {
             )))
             assertTrue("stateless immediate end must cancel even when root is Unknown", posts("cold-ota-ok").isEmpty())
 
-            // 5. Blessed entry zero continues serving cold pushes while first OTA waits for next launch (selected=B, last_good=null).
+            // 5. Recorded entry zero fails closed when record.json has a non-null lastGood OTA.
             AssetRoot.recordActiveRoot(context, null)
-            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","last_good":null}""")
+            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","lastGood":"ota_gen_1"}""")
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "start",
+                "kind" to "remote",
+                "id" to "cold-apk-blocked-by-lastgood",
+                "shape" to apkDigest,
+                "state" to """{"title":"Should Fail","detail":"Blocked"}""",
+            )))
+            assertTrue("recorded null root must fail closed when lastGood is non-null", posts("cold-apk-blocked-by-lastgood").isEmpty())
+
+            // 6. Blessed entry zero continues serving cold pushes while first OTA waits for next launch (selected=B, lastGood=null).
+            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","lastGood":null}""")
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "start",
                 "kind" to "remote",
@@ -523,7 +534,7 @@ class ActivitiesTest {
             )))
             assertEquals("Entry Zero Live", posts("cold-apk-blessed").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
-            // 6. Corrupted schema JSON fails closed instead of bypassing validation.
+            // 7. Corrupted schema JSON fails closed instead of bypassing validation.
             AssetRoot.recordActiveRoot(context, otaAssets.path)
             File(updateDir, "record.json").writeText("""{"selected":"ota_gen_1"}""")
             File(otaAssets, "activities/remote.schema.json").writeText("{not-json")
