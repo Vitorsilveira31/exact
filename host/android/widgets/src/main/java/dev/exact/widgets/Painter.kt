@@ -748,7 +748,7 @@ internal class Painter(
         if (file != null) {
             return decodeFile(file, targetW, targetH, fit)
         }
-        if (!src.startsWith("app:/")) {
+        if (!src.startsWith("app:/") && assetRoots.isEmpty()) {
             val assetPath = sanitizeRelativeAsset(src) ?: return null
             return decodeAsset(assetPath, targetW, targetH, fit)
         }
@@ -882,7 +882,8 @@ internal class Painter(
         }
         val relPath = sanitizeRelativeAsset(src) ?: return null
         val relParts = relPath.split('/')
-        val roots = assetRoots + listOf(File(context.filesDir, "app"))
+        // Under a delivered OTA cohort (`assetRoots` non-empty), honour AssetSet tombstones and never fall through to APK assets.
+        val roots = if (assetRoots.isNotEmpty()) assetRoots else listOf(File(context.filesDir, "app"))
         for (root in roots) {
             walkConfined(root, relParts)?.let { return it }
             if (!relPath.startsWith("assets/")) {
@@ -1130,7 +1131,9 @@ internal class Painter(
     private fun loadBundledTypeface(asset: String): Typeface? = typefaces.getOrPut(asset) {
         resolveConfinedFile(asset)?.let { file ->
             runCatching { Typeface.createFromFile(file) }.getOrNull()
-        } ?: run {
+        } ?: if (assetRoots.isNotEmpty()) {
+            null
+        } else run {
             val cleaned = sanitizeRelativeAsset(asset) ?: return@getOrPut null
             val candidates = if (cleaned.startsWith("assets/")) {
                 listOf("app/$cleaned", cleaned, cleaned.removePrefix("assets/"))
@@ -1147,21 +1150,35 @@ internal class Painter(
     // Full Subtree Compositing (overlapping opacity, clip-path containers, deep trees)
     // -------------------------------------------------------------------------
 
-    fun renderSubtree(node: Node, alpha: Float, nowMs: Double): DualBitmap? {
-        val schemeAware = isSubtreeSchemeAware(node)
+    fun renderSubtree(
+        node: Node,
+        alpha: Float,
+        nowMs: Double,
+        keyguard: Boolean = false,
+        parentPublic: Boolean = false,
+    ): DualBitmap? {
+        val schemeAware = isSubtreeSchemeAware(node) || keyguard
         val decodedRasters = java.util.IdentityHashMap<Node, DecodedRaster>()
-        fun prefetch(n: Node) {
+        fun prefetch(n: Node, curPublic: Boolean) {
+            val nodePublic = when (n.privacy) {
+                "public" -> true
+                "private", "sensitive" -> false
+                else -> curPublic
+            }
             val img = n.image
-            if (img != null && img.symbol == null) {
+            if (img != null && img.symbol == null && (!keyguard || nodePublic)) {
                 val cb = img.contentBox ?: floatArrayOf(0f, 0f, n.width, n.height)
                 decodeRaster(img.src, cb[2] * scale, cb[3] * scale, img.fit)?.let { decodedRasters[n] = it }
             }
-            for (c in n.children) prefetch(c)
+            for (c in n.children) prefetch(c, nodePublic)
         }
-        prefetch(node)
+        prefetch(node, parentPublic)
         return try {
             dual(node.width, node.height, schemeAware) { canvas, dark ->
-                drawSubtreeNode(canvas, node, 0f, 0f, alpha, dark, nowMs, isRoot = true, rasters = decodedRasters)
+                drawSubtreeNode(
+                    canvas, node, 0f, 0f, alpha, dark, nowMs, isRoot = true,
+                    rasters = decodedRasters, keyguard = keyguard, parentPublic = parentPublic,
+                )
             }
         } finally {
             for (d in decodedRasters.values) if (!d.bitmap.isRecycled) d.bitmap.recycle()
@@ -1188,10 +1205,18 @@ internal class Painter(
         nowMs: Double,
         isRoot: Boolean,
         rasters: Map<Node, DecodedRaster> = emptyMap(),
+        keyguard: Boolean = false,
+        parentPublic: Boolean = false,
     ) {
         val x = if (isRoot) 0f else ox + node.x
         val y = if (isRoot) 0f else oy + node.y
         val ownAlpha = if (isRoot) parentAlpha * node.opacity else node.opacity
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> parentPublic
+        }
+        val redacted = keyguard && !publicNode
         val saved = canvas.save()
         canvas.translate(x, y)
         if (ownAlpha < 1f) {
@@ -1228,6 +1253,33 @@ internal class Painter(
             else if (!node.outline.isNullOrEmpty() && bw.all { it <= 0f }) buildPath(node.outline)
             else roundedRectPath(ix, iy, iw, ih, innerR)
             canvas.clipPath(clipShape)
+        }
+        if (redacted) {
+            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = resolveColor(Color(4, 18, 0, 0), dark)
+                style = Paint.Style.FILL
+            }
+            node.image?.let {
+                val r = min(node.width, node.height) / 4f
+                canvas.drawRoundRect(0f, 0f, node.width, node.height, r, r, pillPaint)
+            }
+            for (line in node.lines) {
+                val first = line.runs.firstOrNull() ?: continue
+                val last = line.runs.last()
+                val pillH = (first.size * 0.85f).coerceAtLeast(6f)
+                val pillW = (last.x + last.width - first.x).coerceAtLeast(pillH)
+                val pillY = (line.baseline - pillH * 0.85f).coerceAtLeast(0f)
+                canvas.drawRoundRect(first.x, pillY, first.x + pillW, pillY + pillH, pillH / 2f, pillH / 2f, pillPaint)
+            }
+            node.progress?.let {
+                val r = min(node.width, node.height) / 2f
+                canvas.drawRoundRect(0f, 0f, node.width, node.height, r, r, pillPaint)
+            }
+            for (child in node.children) {
+                drawSubtreeNode(canvas, child, 0f, 0f, 1f, dark, nowMs, isRoot = false, rasters = rasters, keyguard = keyguard, parentPublic = false)
+            }
+            canvas.restoreToCount(saved)
+            return
         }
         node.image?.let { img ->
             if (img.symbol != null) {
@@ -1270,7 +1322,7 @@ internal class Painter(
             drawLineToCanvas(canvas, line, line.x, line.baseline, max(node.width, line.width) + 4f, 1f, dark, forceWhite = false)
         }
         for (child in node.children) {
-            drawSubtreeNode(canvas, child, 0f, 0f, 1f, dark, nowMs, isRoot = false, rasters = rasters)
+            drawSubtreeNode(canvas, child, 0f, 0f, 1f, dark, nowMs, isRoot = false, rasters = rasters, keyguard = keyguard, parentPublic = publicNode)
         }
         canvas.restoreToCount(saved)
     }

@@ -343,11 +343,24 @@ class InflaterTest {
 
     @Test
     fun keyguard_mode_redacts_private_nodes_and_preserves_public_subtrees() {
-        val privateText = """{"x":0,"y":0,"w":120,"h":20,"lines":[${line("Secret balance")}]}"""
+        val privateText = """{"x":0,"y":0,"w":120,"h":20,"href":"exact-widget:refresh","lines":[${line("Secret balance")}]}"""
         val publicText = """{"x":0,"y":30,"w":120,"h":20,"privacy":"public","lines":[${line("Next train 4m")}]}"""
-        val node = root("$privateText,$publicText")
+        // Public composited opacity group containing a private child must still redact the private child & strip its href.
+        val composited = """{"x":0,"y":60,"w":120,"h":40,"privacy":"public","opacity":0.8,"background":{"m":7,"a":100},"children":[
+            {"x":4,"y":4,"w":110,"h":16,"privacy":"public","lines":[${line("Public header")}]},
+            {"x":4,"y":22,"w":110,"h":16,"privacy":"private","href":"exact-widget:refresh","lines":[${line("Hidden SSN")}]}]}"""
+        val node = Node.parse(JSONObject("""{"x":0,"y":0,"w":160,"h":120,"href":"exact-widget:refresh","children":[$privateText,$publicText,$composited]}"""))
         val rendered = Inflater(context, links, now, 0L, keyguard = true).widget(node, 16f).apply(context, FrameLayout(context))
         assertEquals(listOf("Next train 4m"), texts(rendered))
+        val publicTv = all(rendered).filterIsInstance<TextView>().single { it.text.toString() == "Next train 4m" }
+        assertEquals("Next train 4m", publicTv.contentDescription)
+        assertTrue(publicTv.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO)
+        // Redacted root & child refresh links must not be requested on keyguard.
+        assertEquals(emptyList<String>(), asked)
+        // Composited image exposes only public header to TalkBack, never "Hidden SSN".
+        val descs = all(rendered).mapNotNull { it.contentDescription?.toString() }
+        assertTrue("public header present in TalkBack: $descs", descs.any { it.contains("Public header") })
+        assertFalse("private descendant never leaks to TalkBack: $descs", descs.any { it.contains("Hidden SSN") || it.contains("Secret balance") })
         assertEquals("Unlock to view", rendered.findViewById<View>(android.R.id.background).contentDescription)
     }
 

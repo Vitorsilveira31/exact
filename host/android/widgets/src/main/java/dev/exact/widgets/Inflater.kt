@@ -79,11 +79,13 @@ internal class Inflater(
             val bg = root.background ?: Color(3, 100, 0, 0)
             color(views, R.id.exact_widget_fill, "setImageTintList", bg, root.opacity, forceAlpha = true)
         }
-        // A link at the root takes the whole widget's tap, as `widgetURL` does on iOS.
-        views.setOnClickPendingIntent(android.R.id.background, root.href?.let { links.link(it, linkIndex++) } ?: links.open())
+        val rootPublic = root.privacy == "public"
+        // On a locked keyguard, never attach a redacted root href (e.g. exact-widget:refresh); taps unlock & open the app.
+        val rootIntent = if (!keyguard || rootPublic) root.href?.let { links.link(it, linkIndex++) } ?: links.open()
+        else links.open()
+        views.setOnClickPendingIntent(android.R.id.background, rootIntent)
         // The launcher reapplies an update to the views it has, where `addView` appends: the content starts empty.
         views.removeAllViews(R.id.exact_widget_content)
-        val rootPublic = root.privacy == "public"
         contents(views, R.id.exact_widget_content, root, inset, inset, 1, 1f, hidden = root.hidden, isPublic = rootPublic, isRoot = true)
         if (redactedAny) {
             views.setContentDescription(android.R.id.background, "Unlock to view")
@@ -115,18 +117,20 @@ internal class Inflater(
             else -> isPublic
         }
 
-        if (!isRoot && (!keyguard || publicNode) && shouldCompositeSubtree(node, depth)) {
-            compositeSubtree(parent, parentId, node, x, y, alpha, isHidden)
+        if (!isRoot && shouldCompositeSubtree(node, depth)) {
+            compositeSubtree(parent, parentId, node, x, y, alpha, isHidden, publicNode)
             return
         }
 
-        if (!isRoot && (node.clip || node.href != null) && depth < MAX_DEPTH) {
+        val allowHref = !keyguard || publicNode
+        val hasActiveHref = allowHref && node.href != null
+        if (!isRoot && (node.clip || hasActiveHref) && depth < MAX_DEPTH) {
             val box = RemoteViews(pkg, if (node.clip) R.layout.exact_widget_box else R.layout.exact_widget_link)
             place(box, R.id.exact_widget_view, x, y, node.width, node.height)
             if (node.clip) box.setViewOutlinePreferredRadius(R.id.exact_widget_view, node.radius, COMPLEX_UNIT_DIP)
-            node.href?.let { box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
+            if (hasActiveHref) box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(node.href!!, linkIndex++))
             val containerLabeled = !isHidden && node.label != null && node.image == null && node.lines.isEmpty() && node.progress == null
-            if (containerLabeled && (!keyguard || publicNode)) box.setContentDescription(R.id.exact_widget_view, node.label)
+            if (containerLabeled && allowHref) box.setContentDescription(R.id.exact_widget_view, node.label)
             own(box, R.id.exact_widget_view, node, 0f, 0f, depth + 1, alpha, describe = !isHidden && !containerLabeled, hidden = isHidden, isPublic = publicNode)
             parent.addView(parentId, box)
             return
@@ -153,20 +157,46 @@ internal class Inflater(
     private fun isLiveTime(time: Time): Boolean =
         (time.format == "timer" || time.format == "countdown") && (time.format == "timer" || time.datetime > nowMs)
 
-    private fun compositeSubtree(parent: RemoteViews, parentId: Int, node: Node, x: Float, y: Float, alpha: Float, hidden: Boolean) {
-        val rendered = painter.renderSubtree(node, alpha / node.opacity.coerceAtLeast(1e-6f), nowMs) ?: return
+    private fun subtreeHasRedactedLeaf(node: Node, parentPublic: Boolean): Boolean {
+        if (node.clipPath?.empty == true) return false
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> parentPublic
+        }
+        if (!publicNode && (node.image != null || node.lines.isNotEmpty() || node.progress != null)) return true
+        return node.children.any { subtreeHasRedactedLeaf(it, publicNode) }
+    }
+
+    private fun compositeSubtree(
+        parent: RemoteViews,
+        parentId: Int,
+        node: Node,
+        x: Float,
+        y: Float,
+        alpha: Float,
+        hidden: Boolean,
+        publicNode: Boolean,
+    ) {
+        if (keyguard && subtreeHasRedactedLeaf(node, publicNode)) redactedAny = true
+        val rendered = painter.renderSubtree(
+            node, alpha / node.opacity.coerceAtLeast(1e-6f), nowMs,
+            keyguard = keyguard, parentPublic = publicNode,
+        ) ?: return
+        val allowHref = !keyguard || publicNode
+        val activeHref = if (allowHref) node.href else null
         // Exclude descendant link text from the parent image so TalkBack announces nested links once on their overlays.
-        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true)
-        val layout = if (desc != null || node.href != null) R.layout.exact_widget_image else R.layout.exact_widget_image_silent
+        val desc = if (hidden) null else subtreeDescription(node, skipChildLinks = true, parentPublic = publicNode)
+        val layout = if (desc != null || activeHref != null) R.layout.exact_widget_image else R.layout.exact_widget_image_silent
         val view = RemoteViews(pkg, layout)
         place(view, R.id.exact_widget_view, x, y, node.width, node.height)
         setDualBitmap(view, R.id.exact_widget_view, rendered)
         if (desc != null) view.setContentDescription(R.id.exact_widget_view, desc)
-        node.href?.let { view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
+        activeHref?.let { view.setOnClickPendingIntent(R.id.exact_widget_view, links.link(it, linkIndex++)) }
         parent.addView(parentId, view)
         // Preserve descendant tap targets over the composited bitmap, clipped to ancestor overflow bounds.
         val initialClip = if (node.clip) floatArrayOf(x, y, x + node.width, y + node.height) else null
-        addLinkOverlays(parent, parentId, node, x, y, isRoot = true, hidden = hidden, clipRect = initialClip)
+        addLinkOverlays(parent, parentId, node, x, y, isRoot = true, hidden = hidden, clipRect = initialClip, parentPublic = publicNode)
     }
 
     private fun addLinkOverlays(
@@ -178,12 +208,18 @@ internal class Inflater(
         isRoot: Boolean,
         hidden: Boolean,
         clipRect: FloatArray?,
+        parentPublic: Boolean = false,
     ) {
         if (node.clipPath?.empty == true) return
         val x = if (isRoot) ox else ox + node.x
         val y = if (isRoot) oy else oy + node.y
         val isHidden = hidden || node.hidden
-        if (!isRoot && node.href != null) {
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> parentPublic
+        }
+        if (!isRoot && node.href != null && (!keyguard || publicNode)) {
             var left = x
             var top = y
             var right = x + node.width
@@ -198,7 +234,7 @@ internal class Inflater(
                 val hit = RemoteViews(pkg, R.layout.exact_widget_link)
                 place(hit, R.id.exact_widget_view, left, top, right - left, bottom - top)
                 hit.setOnClickPendingIntent(R.id.exact_widget_view, links.link(node.href, linkIndex++))
-                if (!isHidden) subtreeDescription(node)?.let { hit.setContentDescription(R.id.exact_widget_view, it) }
+                if (!isHidden) subtreeDescription(node, parentPublic = publicNode)?.let { hit.setContentDescription(R.id.exact_widget_view, it) }
                 parent.addView(parentId, hit)
             }
         }
@@ -206,19 +242,31 @@ internal class Inflater(
             if (clipRect == null) floatArrayOf(x, y, x + node.width, y + node.height)
             else floatArrayOf(maxOf(clipRect[0], x), maxOf(clipRect[1], y), minOf(clipRect[2], x + node.width), minOf(clipRect[3], y + node.height))
         } else clipRect
-        for (child in node.children) addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, clipRect = childClip)
+        for (child in node.children) addLinkOverlays(parent, parentId, child, x, y, isRoot = false, hidden = isHidden, clipRect = childClip, parentPublic = publicNode)
     }
 
-    private fun subtreeDescription(node: Node, skipChildLinks: Boolean = false, isRoot: Boolean = true): String? {
+    private fun subtreeDescription(
+        node: Node,
+        skipChildLinks: Boolean = false,
+        isRoot: Boolean = true,
+        parentPublic: Boolean = false,
+    ): String? {
         if (node.hidden || node.clipPath?.empty == true) return null
-        if (skipChildLinks && !isRoot && node.href != null) return null
-        node.label?.let { return it }
-        val parts = mutableListOf<String>()
-        if (node.lines.isNotEmpty()) {
-            val joined = node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
-            if (joined.isNotEmpty()) parts.add(joined)
+        val publicNode = when (node.privacy) {
+            "public" -> true
+            "private", "sensitive" -> false
+            else -> parentPublic
         }
-        for (child in node.children) subtreeDescription(child, skipChildLinks, isRoot = false)?.let { parts.add(it) }
+        if (skipChildLinks && !isRoot && node.href != null && (!keyguard || publicNode)) return null
+        val parts = mutableListOf<String>()
+        if (!keyguard || publicNode) {
+            node.label?.let { return it }
+            if (node.lines.isNotEmpty()) {
+                val joined = node.lines.map { it.text.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+                if (joined.isNotEmpty()) parts.add(joined)
+            }
+        }
+        for (child in node.children) subtreeDescription(child, skipChildLinks, isRoot = false, parentPublic = publicNode)?.let { parts.add(it) }
         return parts.joinToString(" ").ifEmpty { null }
     }
 
@@ -286,7 +334,8 @@ internal class Inflater(
                 redactedAny = true
                 redactionPill(parent, parentId, x, y, node.width, node.height, minOf(node.width, node.height) / 2f, alpha)
             }
-            for (child in node.children) contents(parent, parentId, child, x, y, depth, alpha, hidden = true, isPublic = isPublic)
+            // Preserve ancestor `hidden` flag so `data-privacy="public"` descendants stay accessible to TalkBack.
+            for (child in node.children) contents(parent, parentId, child, x, y, depth, alpha, hidden = hidden, isPublic = isPublic)
             return
         }
 
