@@ -65,7 +65,9 @@ object AssetRoot {
         } else {
             return ResolvedRoot.Apk
         }
-        val selectedDirs = ArrayList<File>()
+        val allowedOtaDirs = ArrayList<File>()
+        var anySelected = false
+        var anyLastGood = false
         val children = exactDir.listFiles() ?: return ResolvedRoot.Unknown
         for (appDir in children) {
             val appPath = appDir.toPath()
@@ -81,19 +83,32 @@ object AssetRoot {
             if (!Files.regular(recordFile) || recordFile.length() > MAX_RECORD_BYTES) return ResolvedRoot.Unknown
             val record = runCatching { JSONObject(recordFile.readText(Charsets.UTF_8)) }.getOrNull()
                 ?: return ResolvedRoot.Unknown
-            if (!record.has("selected") || record.isNull("selected")) continue
-            val selected = record.optString("selected", "")
-            if (!isSafeEntryId(selected)) return ResolvedRoot.Unknown
-            val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), selected), "assets"))
-                ?: return ResolvedRoot.Unknown
-            selectedDirs.add(assetsDir)
+            if (record.has("selected") && !record.isNull("selected")) {
+                anySelected = true
+                val selected = record.optString("selected", "")
+                if (!isSafeEntryId(selected)) return ResolvedRoot.Unknown
+                val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), selected), "assets"))
+                    ?: return ResolvedRoot.Unknown
+                allowedOtaDirs.add(assetsDir)
+            }
+            if (record.has("last_good") && !record.isNull("last_good")) {
+                anyLastGood = true
+                val lastGood = record.optString("last_good", "")
+                if (!isSafeEntryId(lastGood)) return ResolvedRoot.Unknown
+                val assetsDir = verifiedOtaDir(app, File(File(File(updateDir, "entries"), lastGood), "assets"))
+                if (assetsDir != null) allowedOtaDirs.add(assetsDir)
+            }
         }
-        if (selectedDirs.isEmpty()) return ResolvedRoot.Apk
+        if (!anySelected) return ResolvedRoot.Apk
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getString(KEY_STAMP, null) != installStamp(app)) return ResolvedRoot.Unknown
-        val recorded = prefs.getString(KEY_ROOT, null)?.takeIf { it.isNotEmpty() } ?: return ResolvedRoot.Unknown
+        val recorded = prefs.getString(KEY_ROOT, null)?.takeIf { it.isNotEmpty() }
+        if (recorded == null) {
+            // Entry zero was explicitly blessed on this APK stamp while the first OTA waits for next launch.
+            return if (!anyLastGood) ResolvedRoot.Apk else ResolvedRoot.Unknown
+        }
         val persisted = verifiedOtaDir(app, File(recorded)) ?: return ResolvedRoot.Unknown
-        return if (selectedDirs.any { sameFile(it, persisted) }) ResolvedRoot.Ota(persisted) else ResolvedRoot.Unknown
+        return if (allowedOtaDirs.any { sameFile(it, persisted) }) ResolvedRoot.Ota(persisted) else ResolvedRoot.Unknown
     }
 
     /** Materialize [relativePath] strictly from [resolved], never touching the APK under [ResolvedRoot.Ota] or [ResolvedRoot.Unknown]. */

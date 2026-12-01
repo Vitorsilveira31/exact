@@ -535,7 +535,7 @@ open class ExactActivity : Activity() {
         if (!driven) { driven = true; driver = drive { dy -> view.scrollBy(dy) } }
         val start = stops
         reader = ExactView(this, live) {
-            if (start == stops) { drawn = true; Controls.ready(this) }
+            if (start == stops) { drawn = true; Controls.ready(this); AssetRoot.recordActiveRoot(this) }
             if (!ready) {
                 ready = true
                 // `start=N` for an app whose rows have one pitch: scrolled there before the driver starts.
@@ -546,7 +546,6 @@ open class ExactActivity : Activity() {
                 Activations.started()
                 channelLocales = resources.configuration.locales
                 Channels.made(this)
-                AssetRoot.recordActiveRoot(this)
             }
         }
         view = reader

@@ -289,7 +289,23 @@ object Activities {
         data: Map<String, String>,
         parsedState: JSONObject?,
     ) {
-        val assetRoot = AssetRoot.resolveRoot(app, presenterLive = Exact.live)
+        val rawPolicy = data["policy"] ?: "default"
+        val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
+        val immediateEndNow = command == "end" && parsedState == null &&
+            (policy == "immediate" || (policy is Number && policy.toLong() <= System.currentTimeMillis()))
+        // Stateless immediate end uses no assets or schemas; always allow cancelling a live notification.
+        if (immediateEndNow) {
+            val (row, _) = existing(app, id)
+            if (!row.push) return
+            val mark = System.nanoTime()
+            pending[id] = Pending(mark, null)
+            cancel(app, id)
+            forget(app, id)
+            settlePush(app, id, mark, SHOWN_TRIES)
+            return
+        }
+        val presenterLive = Exact.live && (Exact.owner?.booted != false)
+        val assetRoot = AssetRoot.resolveRoot(app, presenterLive = presenterLive)
         if (assetRoot === AssetRoot.ResolvedRoot.Unknown) return
         val pushShape = data["shape"]?.takeIf { it.isNotEmpty() }
         when (command) {
@@ -319,24 +335,15 @@ object Activities {
             "end" -> {
                 val (row, extras) = existing(app, id)
                 if (!row.push) return
-                val rawPolicy = data["policy"] ?: "default"
-                val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
-                val immediateNow = policy == "immediate" || (policy is Number && policy.toLong() <= System.currentTimeMillis())
-                if (parsedState == null && immediateNow) {
-                    pending[id] = Pending(System.nanoTime(), null)
-                    cancel(app, id)
-                    forget(app, id)
-                } else {
-                    val state = parsedState ?: states(app).getString(id, null)?.let {
-                        runCatching { JSONObject(it) }.getOrNull()
-                    } ?: return
-                    if (parsedState != null) {
-                        val expectedShape = extras.getString(SHAPE) ?: expectedShape(app, row.kind, assetRoot)
-                        if (expectedShape != null && pushShape != null && pushShape != expectedShape) return
-                        if (!conformsActivitySchema(app, row.kind, state, assetRoot)) return
-                    }
-                    end(app, id, state, policy, assetRoot)
+                val state = parsedState ?: states(app).getString(id, null)?.let {
+                    runCatching { JSONObject(it) }.getOrNull()
+                } ?: return
+                if (parsedState != null) {
+                    val expectedShape = extras.getString(SHAPE) ?: expectedShape(app, row.kind, assetRoot)
+                    if (expectedShape != null && pushShape != null && pushShape != expectedShape) return
+                    if (!conformsActivitySchema(app, row.kind, state, assetRoot)) return
                 }
+                end(app, id, state, policy, assetRoot)
             }
             else -> return
         }

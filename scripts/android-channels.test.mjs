@@ -59,16 +59,20 @@ test('app.schema.json validates live_activities[].android actions and icons with
   const androidNode = root.properties.live_activities.items.properties.android;
   const check = (value) => validate(value, androidNode, 'live_activities[0].android', root);
 
-  // Valid actions (url, urlField, dismiss: true, explicit dismiss: false with url) and valid icon paths pass.
+  // Valid actions (root route "/", url, urlField, dismiss: true, explicit dismiss: false with url) and valid icon paths pass.
   assert.deepEqual(check({
     title: 'title',
     icon: 'symbol:local-shipping',
     trackerIcon: 'assets/icons/bike.png',
     actions: [
+      { title: 'Home', url: '/' },
       { title: 'Open', url: '/orders/42', dismiss: false, icon: 'symbol:open-in-new' },
-      { title: 'Track', urlField: 'href' },
       { title: 'Dismiss', dismiss: true },
     ],
+  }), []);
+  assert.deepEqual(check({
+    title: 'title',
+    actions: [{ title: 'Track', urlField: 'href' }],
   }), []);
 
   // Invalid actions are refused by app.mjs validate().

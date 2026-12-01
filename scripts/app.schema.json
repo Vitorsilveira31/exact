@@ -409,7 +409,7 @@
                       "required": ["title", "url"],
                       "properties": {
                         "title": { "type": "string", "minLength": 1, "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
-                        "url": { "type": "string", "minLength": 1, "pattern": "^/(?!/)(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
+                        "url": { "type": "string", "minLength": 1, "pattern": "^/(?!/)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
                         "dismiss": { "type": "boolean", "enum": [false] },
                         "icon": { "type": "string", "minLength": 1, "pattern": "^symbol:[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$" }
                       }

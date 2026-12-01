@@ -490,7 +490,42 @@ class ActivitiesTest {
             )))
             assertEquals("OTA Boarding", posts("cold-ota-ok").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
 
-            // 3. Corrupted schema JSON fails closed instead of bypassing validation.
+            // 3. Blessed A continues serving cold pushes while a newer OTA B waits for next launch (selected=B, last_good=A).
+            val otaAssets2 = File(updateDir, "entries/ota_gen_2/assets")
+            File(otaAssets2, "plans").mkdirs()
+            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","last_good":"ota_gen_1"}""")
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "update",
+                "id" to "cold-ota-ok",
+                "shape" to otaDigest,
+                "state" to """{"title":"OTA Updated","detail":"Soon","gate":"C4"}""",
+            )))
+            assertEquals("OTA Updated", posts("cold-ota-ok").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // 4. Stateless immediate end succeeds even when root becomes Unknown (e.g. corrupt record.json).
+            File(updateDir, "record.json").writeText("{corrupt")
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "end",
+                "id" to "cold-ota-ok",
+                "policy" to "immediate",
+            )))
+            assertTrue("stateless immediate end must cancel even when root is Unknown", posts("cold-ota-ok").isEmpty())
+
+            // 5. Blessed entry zero continues serving cold pushes while first OTA waits for next launch (selected=B, last_good=null).
+            AssetRoot.recordActiveRoot(context, null)
+            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_2","last_good":null}""")
+            assertTrue(Activities.handlePush(context, mapOf(
+                "exact_activity" to "start",
+                "kind" to "remote",
+                "id" to "cold-apk-blessed",
+                "shape" to apkDigest,
+                "state" to """{"title":"Entry Zero Live","detail":"Active"}""",
+            )))
+            assertEquals("Entry Zero Live", posts("cold-apk-blessed").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+            // 6. Corrupted schema JSON fails closed instead of bypassing validation.
+            AssetRoot.recordActiveRoot(context, otaAssets.path)
+            File(updateDir, "record.json").writeText("""{"selected":"ota_gen_1"}""")
             File(otaAssets, "activities/remote.schema.json").writeText("{not-json")
             assertTrue(Activities.handlePush(context, mapOf(
                 "exact_activity" to "start",
@@ -501,7 +536,7 @@ class ActivitiesTest {
             )))
             assertTrue("corrupt schema must fail closed", posts("cold-corrupt").isEmpty())
         } finally {
-            AssetRoot.recordActiveRoot(context, null)
+            context.getSharedPreferences("exact.asset_root", android.content.Context.MODE_PRIVATE).edit().clear().apply()
             File(context.noBackupFilesDir, "exact").deleteRecursively()
             File(apkRoot, "plans/activities.json").delete()
             File(apkRoot, "activities/remote.schema.json").delete()
