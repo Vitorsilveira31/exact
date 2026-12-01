@@ -128,7 +128,8 @@ internal class Inflater(
             val box = RemoteViews(pkg, if (node.clip) R.layout.exact_widget_box else R.layout.exact_widget_link)
             place(box, R.id.exact_widget_view, x, y, node.width, node.height)
             if (node.clip) box.setViewOutlinePreferredRadius(R.id.exact_widget_view, node.radius, COMPLEX_UNIT_DIP)
-            if (hasActiveHref) box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(node.href!!, linkIndex++))
+            val activeHref = if (allowHref) node.href else null
+            if (activeHref != null) box.setOnClickPendingIntent(R.id.exact_widget_view, links.link(activeHref, linkIndex++))
             val containerLabeled = !isHidden && node.label != null && node.image == null && node.lines.isEmpty() && node.progress == null
             if (containerLabeled && allowHref) box.setContentDescription(R.id.exact_widget_view, node.label)
             own(box, R.id.exact_widget_view, node, 0f, 0f, depth + 1, alpha, describe = !isHidden && !containerLabeled, hidden = isHidden, isPublic = publicNode)

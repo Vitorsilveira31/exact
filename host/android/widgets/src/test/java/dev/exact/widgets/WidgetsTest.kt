@@ -168,24 +168,35 @@ class WidgetsTest {
         }
         val kept = (0 until 10).count { i -> store.timeline(Store.configKey("""{"slot":$i}"""), genKey, 2L) != null }
         assertEquals(Store.MAX_CONFIGS, kept)
-        // Newest entry is always retained.
+        // Failure-only retry stub does not evict existing valid cached configs.
+        store.retry(Store.configKey("""{"slot":99}"""), genKey, 2L, 60_000.0)
         assertNotNull(store.timeline(Store.configKey("""{"slot":9}"""), genKey, 2L))
+
+        // Counter reset below a saved generation deletes the mismatched entry so it cannot resurrect later.
+        assertNull(store.timeline(Store.configKey("""{"slot":9}"""), genKey, 1L))
+        assertNull(store.timeline(Store.configKey("""{"slot":9}"""), genKey, 2L))
     }
 
     @Test
-    fun delivered_generation_requires_matching_apk_cohort_and_existing_directory() {
-        val genDir = File(context.cacheDir, "ota-gen-test").apply { mkdirs() }
+    fun delivered_generation_requires_matching_apk_cohort_and_no_backup_confinement() {
+        val outsideDir = File(context.cacheDir, "ota-gen-outside").apply { mkdirs() }
+        val genDir = File(context.noBackupFilesDir, "updates/gen-test").apply { mkdirs() }
         try {
             val genFile = File(storeDir, "generation.json").apply { parentFile?.mkdirs() }
             genFile.writeText(JSONObject().put("dir", genDir.absolutePath).put("apk", "stale-apk").toString())
             assertNull(Store.deliveredGeneration(context))
 
+            // Directory outside noBackupFilesDir must be rejected even with matching cohort.
+            genFile.writeText(JSONObject().put("dir", outsideDir.absolutePath).put("apk", Store.cohort(context)).toString())
+            assertNull(Store.deliveredGeneration(context))
+
             genFile.writeText(JSONObject().put("dir", genDir.absolutePath).put("apk", Store.cohort(context)).toString())
-            assertEquals(genDir.absolutePath, Store.deliveredGeneration(context)?.absolutePath)
+            assertEquals(genDir.canonicalPath, Store.deliveredGeneration(context)?.canonicalPath)
 
             genDir.deleteRecursively()
             assertNull(Store.deliveredGeneration(context))
         } finally {
+            outsideDir.deleteRecursively()
             genDir.deleteRecursively()
         }
     }

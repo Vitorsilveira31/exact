@@ -32,9 +32,12 @@ open class Provider : AppWidgetProvider() {
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             -> {
-                val refreshPreview = intent.action == Intent.ACTION_LOCALE_CHANGED ||
-                    intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
-                Widgets.request(context, kind, refresh = true, ids = null, pending = goAsync(), publishPreview = refreshPreview)
+                val upgraded = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
+                val refreshPreview = intent.action == Intent.ACTION_LOCALE_CHANGED || upgraded
+                Widgets.request(
+                    context, kind, refresh = true, ids = null, pending = goAsync(),
+                    publishPreview = refreshPreview, cleanupLegacy = upgraded,
+                )
             }
             else -> super.onReceive(context, intent)
         }
@@ -47,7 +50,7 @@ open class Provider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         if (Build.VERSION.SDK_INT < 31) return
-        kind(context)?.let { Widgets.request(context, it, refresh = true, ids = ids, pending = goAsync(), publishPreview = true) }
+        kind(context)?.let { Widgets.request(context, it, refresh = true, ids = ids, pending = goAsync()) }
     }
 
     /** A resize or host-category change renders from the kept timeline, with no refresh (D4). */
@@ -62,9 +65,7 @@ open class Provider : AppWidgetProvider() {
 
     override fun onDisabled(context: Context) {
         if (Build.VERSION.SDK_INT < 31) return
-        val kind = kind(context) ?: return
-        Widgets.cancelAlarm(context, kind)
-        Store.clearKind(context, kind)
+        kind(context)?.let { Widgets.disabled(context, it, pending = goAsync()) }
     }
 
     override fun onRestored(context: Context, old: IntArray, new: IntArray) {
