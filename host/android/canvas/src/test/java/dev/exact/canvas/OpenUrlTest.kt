@@ -55,6 +55,8 @@ class OpenUrlTest {
         assertEquals(Intent.ACTION_SENDTO, activity.last?.action)
         requests.perform(open(6, "https://example.com"))
         assertEquals(true, activity.last?.hasCategory(Intent.CATEGORY_BROWSABLE))
-        assertEquals(listOf(1 to "opened", 2 to "failed", 3 to "failed", 4 to "failed", 5 to "opened", 6 to "opened"), Host.answers)
+        requests.perform(open(7, "app-settings:live-updates"))
+        assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, activity.last?.action)
+        assertEquals(listOf(1 to "opened", 2 to "failed", 3 to "failed", 4 to "failed", 5 to "opened", 6 to "opened", 7 to "opened"), Host.answers)
     }
 }

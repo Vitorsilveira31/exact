@@ -68,6 +68,8 @@
         <!-- Only adb shell selects a development loop for subsequent starts of this APK. -->
         <activity-alias android:name=".DevLoop" android:targetActivity=".MainActivity" android:enabled="${exactDevelopment}"
             android:exported="true" android:permission="android.permission.DUMP" />
+        <!-- Unexported receiver for Live Update swipe-away (`deleteIntent`) and explicit dismiss actions. -->
+        <receiver android:name="dev.exact.canvas.Activities$DismissReceiver" android:exported="false" />
         <!-- The app's files as content URIs an intent carries under a read grant (LLP 1133.024 D22 item 2): a mail's
              attachments. Unexported: only a URI the app granted opens. -->
         <provider android:name="dev.exact.canvas.Files" android:authorities="${applicationId}.exact.files"

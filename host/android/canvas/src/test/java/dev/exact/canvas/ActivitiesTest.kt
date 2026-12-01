@@ -122,4 +122,128 @@ class ActivitiesTest {
         assertTrue(posts(id).isEmpty())
         assertEquals(0, listed())
     }
+
+    @Test fun richLiveUpdateAppliesCountdownSubTextCategoryVisibilityActionsAndDeepLinks() {
+        Activities.rows = mapOf(
+            "delivery" to Activities.Row(
+                kind = "delivery",
+                channel = "trips",
+                title = "title",
+                text = "detail",
+                subText = "sub",
+                progress = "progress",
+                indeterminate = "busy",
+                time = "eta",
+                url = "href",
+                category = "transport",
+                chronometer = "auto",
+                visibility = "public",
+                actions = listOf(
+                    Activities.Action(title = "Track", urlField = "href"),
+                    Activities.Action(title = "Dismiss", dismiss = true),
+                ),
+            ),
+        )
+        val future = System.currentTimeMillis() + 300_000L
+        val payload = JSONObject()
+            .put("title", "Order #42")
+            .put("detail", "Arriving soon")
+            .put("sub", "Courier")
+            .put("progress", 0.6)
+            .put("busy", false)
+            .put("eta", future)
+            .put("href", "/orders/42")
+        val id = send("startActivity", "delivery", payload).getJSONObject("body").getString("id")
+        val child = posts(id).single { !it.summary() }.notification
+        assertEquals("Courier", child.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals(Notification.CATEGORY_TRANSPORT, child.category)
+        assertEquals(Notification.VISIBILITY_PUBLIC, child.visibility)
+        assertTrue(child.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        assertTrue(child.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+        assertNotNull(child.deleteIntent)
+        assertEquals(2, child.actions?.size)
+        assertEquals("Track", child.actions[0].title)
+        assertEquals("Dismiss", child.actions[1].title)
+
+        // Tap intent routes through Activations.ALIAS to the deep-link URL.
+        val tapIntent = shadowOf(child.contentIntent).savedIntent
+        assertEquals(Activations.ALIAS, tapIntent.component?.className)
+        assertEquals("/orders/42", tapIntent.dataString)
+
+        // Report includes canPostPromotedNotifications fact.
+        val lastReport = Host.reports.last { it.has("activities") }
+        assertTrue(lastReport.has("canPostPromotedNotifications"))
+    }
+
+    @Test fun metricsFallbackFormatsLabelValuePairsOnPre37AndDismissReceiverCleansUp() {
+        Activities.rows = mapOf(
+            "workout" to Activities.Row(
+                kind = "workout",
+                channel = "trips",
+                title = "title",
+                text = "detail",
+                metrics = "metrics",
+                category = "workout",
+            ),
+        )
+        val payload = JSONObject()
+            .put("title", "Morning Run")
+            .put("detail", "Outdoor")
+            .put("metrics", JSONArray()
+                .put(JSONObject().put("label", "Pace").put("value", "4:52/km"))
+                .put(JSONObject().put("label", "HR").put("value", "158 bpm")))
+        val id = send("startActivity", "workout", payload).getJSONObject("body").getString("id")
+        val child = posts(id).single { !it.summary() }.notification
+        val bigText = child.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertTrue("bigText contains metrics: $bigText", bigText.contains("Pace: 4:52/km · HR: 158 bpm"))
+
+        // Firing DismissReceiver with ACTION_DISMISS cancels both child and summary immediately.
+        val dismissIntent = shadowOf(child.deleteIntent).savedIntent
+        dismissIntent.action = "dev.exact.activity.DISMISS"
+        Activities.DismissReceiver().onReceive(context, dismissIntent)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(posts(id).isEmpty())
+    }
+
+    @Test fun fcmPushStartsUpdatesAndEndsPushEnabledActivitiesAndIgnoresNonPushOnes() {
+        Activities.rows = mapOf(
+            "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
+            "localOnly" to Activities.Row(kind = "localOnly", channel = "trips", title = "title", push = false),
+        )
+        // Non-activity FCM payload is not consumed.
+        assertFalse(Activities.handlePush(context, mapOf("foo" to "bar")))
+
+        // Non-push activity is consumed (no crash) but refused from posting.
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "localOnly",
+            "id" to "local-1",
+            "state" to """{"title":"Nope"}""",
+        )))
+        assertTrue(posts("local-1").isEmpty())
+
+        // Push-enabled activity starts, updates, and ends directly from FCM data map.
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "remote",
+            "id" to "push-1",
+            "state" to """{"title":"Flight Boarding","detail":"Gate B12"}""",
+        )))
+        assertEquals("Flight Boarding", posts("push-1").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "update",
+            "id" to "push-1",
+            "state" to """{"title":"Final Call","detail":"Gate B12"}""",
+        )))
+        assertEquals("Final Call", posts("push-1").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "end",
+            "id" to "push-1",
+            "policy" to "immediate",
+            "state" to """{"title":"Departed","detail":"Gate B12"}""",
+        )))
+        assertTrue(posts("push-1").isEmpty())
+    }
 }
