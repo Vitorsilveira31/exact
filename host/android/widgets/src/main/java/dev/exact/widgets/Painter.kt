@@ -71,6 +71,7 @@ internal class Painter(
     private val lightContext: Context by lazy { themed(false) }
     private val darkContext: Context by lazy { themed(true) }
     private val typefaces = HashMap<String, Typeface?>()
+    private var allocatedBytes = 0L
 
     private fun themed(dark: Boolean): Context {
         val cfg = Configuration(context.resources.configuration)
@@ -92,23 +93,30 @@ internal class Painter(
         return (base and 0x00FFFFFF) or (alpha shl 24)
     }
 
-    private fun bitmap(widthDp: Float, heightDp: Float, draw: (Canvas) -> Unit): Bitmap? {
+    private fun bitmap(widthDp: Float, heightDp: Float, maxScale: Float = scale, draw: (Canvas) -> Unit): Bitmap? {
         if (!widthDp.isFinite() || !heightDp.isFinite() || widthDp <= 0f || heightDp <= 0f) return null
-        val rawW = ceil(widthDp * scale).toInt().coerceAtLeast(1)
-        val rawH = ceil(heightDp * scale).toInt().coerceAtLeast(1)
-        val shrink = min(1f, min(MAX_DIM.toFloat() / rawW, MAX_DIM.toFloat() / rawH))
+        val effectiveScale = min(scale, maxScale).coerceAtLeast(0.5f)
+        val rawW = ceil(widthDp * effectiveScale).toInt().coerceAtLeast(1)
+        val rawH = ceil(heightDp * effectiveScale).toInt().coerceAtLeast(1)
+        var shrink = min(1f, min(MAX_DIM.toFloat() / rawW, MAX_DIM.toFloat() / rawH))
+        val remaining = (MAX_RENDER_BYTES - allocatedBytes).coerceAtLeast(MIN_BITMAP_BYTES)
+        val estBytes = (rawW * shrink).roundToInt().toLong() * (rawH * shrink).roundToInt().toLong() * 4L
+        if (estBytes > remaining && estBytes > 0L) {
+            shrink *= kotlin.math.sqrt(remaining.toDouble() / estBytes.toDouble()).toFloat()
+        }
         val w = (rawW * shrink).roundToInt().coerceAtLeast(1)
         val h = (rawH * shrink).roundToInt().coerceAtLeast(1)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        allocatedBytes += w.toLong() * h.toLong() * 4L
         val canvas = Canvas(bmp)
         canvas.scale(w / widthDp, h / heightDp)
         draw(canvas)
         return bmp
     }
 
-    private fun dual(widthDp: Float, heightDp: Float, schemeAware: Boolean, draw: (Canvas, Boolean) -> Unit): DualBitmap? {
-        val light = bitmap(widthDp, heightDp) { draw(it, false) } ?: return null
-        val dark = if (schemeAware) bitmap(widthDp, heightDp) { draw(it, true) } else null
+    private fun dual(widthDp: Float, heightDp: Float, schemeAware: Boolean, maxScale: Float = scale, draw: (Canvas, Boolean) -> Unit): DualBitmap? {
+        val light = bitmap(widthDp, heightDp, maxScale) { draw(it, false) } ?: return null
+        val dark = if (schemeAware) bitmap(widthDp, heightDp, maxScale) { draw(it, true) } else null
         return DualBitmap(light, dark)
     }
 
@@ -208,7 +216,9 @@ internal class Painter(
         offsetY: Float = 0f,
     ): DualBitmap? {
         val schemeAware = background?.isSchemeAware() == true || gradients.any { it.isSchemeAware() }
-        return dual(width, height, schemeAware) { canvas, dark ->
+        // Smooth gradients need less pixel density than crisp text/icons; capping keeps multi-size RemoteViews lean.
+        val fillScale = if (gradients.isNotEmpty() && clipPath == null && outline == null) GRADIENT_MAX_SCALE else scale
+        return dual(width, height, schemeAware, fillScale) { canvas, dark ->
             drawBackground(canvas, width, height, background, gradients, radii, outline, clipPath, alpha, dark, offsetX, offsetY)
         }
     }
@@ -1086,5 +1096,14 @@ internal class Painter(
 
         /** Maximum pixel dimension per bitmap so a single card cannot blow Binder's parcel cap. */
         private const val MAX_DIM = 1024
+
+        /** Smooth gradient fills cap at 1.5x density so full-card gradients stay well inside AppWidgetService limits. */
+        private const val GRADIENT_MAX_SCALE = 1.5f
+
+        /** Soft per-render bitmap memory budget (2 MB per RemoteViews size) before adaptive downscaling kicks in. */
+        private const val MAX_RENDER_BYTES = 2L * 1024L * 1024L
+
+        /** Floor allocation when adapting after budget exhaustion so small icons/rings remain legible. */
+        private const val MIN_BITMAP_BYTES = 16L * 1024L
     }
 }

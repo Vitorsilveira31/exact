@@ -492,8 +492,13 @@ fn progress_json(n: &NodeRef<'_>, s: &StyleProps, radii: [(f32, f32); 4]) -> Val
             s.accent_color.unwrap_or(default_accent)
         }
     } else if circular {
-        s.accent_color
-            .unwrap_or_else(|| n.computed_row(StyleId::TextColor, |st| st.text_color))
+        if let Some(accent) = s.accent_color {
+            accent
+        } else if s.mask.has(StyleId::TextColor) {
+            s.text_color
+        } else {
+            default_accent
+        }
     } else {
         s.accent_color.unwrap_or(default_accent)
     };
