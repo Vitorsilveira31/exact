@@ -1319,3 +1319,61 @@ fn an_ordered_stream_is_refused_at_the_module_seam() {
         end(&reader).unwrap();
     }
 }
+
+#[test]
+fn a_coded_failure_keeps_its_class_and_reason_across_the_seam() {
+    struct Failing(DataError);
+    impl DataSource for Failing {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(self.0.clone())
+        }
+    }
+    // A host's call into a module whose source fails, as every host makes it.
+    let round_trip = |e: DataError| {
+        let mut module = Session::new(Failing(e));
+        let mut store = Store::default();
+        module
+            .dispatch(&call_request(None, &store, "session", &[], None).unwrap())
+            .unwrap();
+        call_reply(module.output(), &mut store)
+    };
+    assert_eq!(
+        round_trip(DataError::Failed(
+            FailureCode::Error,
+            "x".into(),
+            "MY_CODE".into()
+        )),
+        Err(DataError::Failed(
+            FailureCode::Error,
+            "x".into(),
+            "MY_CODE".into()
+        ))
+    );
+    assert_eq!(
+        round_trip(DataError::Failed(
+            FailureCode::Storage,
+            "full".into(),
+            String::new()
+        )),
+        Err(DataError::Failed(
+            FailureCode::Storage,
+            "full".into(),
+            String::new()
+        ))
+    );
+    // Neither class nor reason: the tag an older host reads.
+    assert_eq!(
+        round_trip(DataError::Failed(
+            FailureCode::Error,
+            "x".into(),
+            String::new()
+        )),
+        Err(DataError::Unavailable("x".into()))
+    );
+    let mut unknown = Writer::default();
+    unknown.u8(18);
+    unknown.string("nonsense");
+    unknown.string("x");
+    unknown.string("");
+    assert!(read_result(&mut Reader::new(&unknown.into_vec())).is_err());
+}

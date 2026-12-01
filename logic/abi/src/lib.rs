@@ -5,6 +5,7 @@ use exact_plan::{
     bytes::{Reader, Writer},
     Plan, Value,
 };
+use exact_runner::failure::FailureCode;
 use exact_runner::{
     Answer, CacheMode, DataError, DataSource, FailureKind, HttpScheduling, LongPoll, Outcome,
     Overlaid, Redirect, Request, Response, Socket, SocketCall, SocketOp, Store, SurfaceOutcome,
@@ -696,12 +697,21 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 "request combines multiple host-work kinds".into(),
             )),
         ),
+        // A coded failure keeps its class and reason (LLP 1109 D3) as
+        // additive tag 18, which an older host refuses; one with neither is
+        // `Unavailable`, as the TypeScript seam reads it (`seam_error`).
+        Err(DataError::Failed(code, message, reason))
+            if code != FailureCode::Error || !reason.is_empty() =>
+        {
+            w.u8(18);
+            w.string(code.name());
+            w.string(&message);
+            w.string(&reason);
+        }
         Err(e) => {
             let (tag, message) = match e {
                 DataError::UnknownSource(s) => (2, s),
                 DataError::BadArguments(s) => (3, s),
-                // A coded failure's class is the TypeScript seam's and the
-                // runner's (LLP 1109 D3): a Rust source's own is `error`.
                 // (an overrun is exact-js's; a Rust module's seam never makes one)
                 DataError::Unavailable(s)
                 | DataError::Interface(s)
@@ -806,6 +816,12 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
         2 => Err(DataError::UnknownSource(r.string().map_err(error)?)),
         3 => Err(DataError::BadArguments(r.string().map_err(error)?)),
         4 => Err(DataError::Unavailable(r.string().map_err(error)?)),
+        18 => {
+            let code = FailureCode::from_name(&r.string().map_err(error)?)
+                .ok_or("invalid failure code")?;
+            let message = r.string().map_err(error)?;
+            Err(DataError::Failed(code, message, r.string().map_err(error)?))
+        }
         _ => return Err("invalid result tag".into()),
     };
     if let (Some(name), Ok(Answer::Later(request))) = (preload, &mut answer) {
