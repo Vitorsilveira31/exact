@@ -270,14 +270,19 @@ class InflaterTest {
         val rtlSplit = box(48f, """"lines":[{"text":"مرحبا بك","x":0,"top":0,"height":18,"baseline":14,"width":64,"rtl":true,"runs":[
             {"start":0,"end":5,"x":0,"width":32,"size":16,"color":{"m":4,"a":100}},
             {"start":5,"end":8,"x":32,"width":32,"size":16,"color":{"m":5,"a":100}}]}]""")
-        val rtlNative = box(72f, """"lines":[{"text":"مرحبا","x":0,"top":0,"height":18,"baseline":14,"width":48,"rtl":true,"runs":[
-            {"start":0,"end":5,"x":0,"width":48,"size":16,"color":{"m":4,"a":100}}]}]""")
+        val rtlNative = box(72f, """"lines":[{"text":"مرحبا بك","x":0,"top":0,"height":18,"baseline":14,"width":80,"rtl":true,"runs":[
+            {"start":0,"end":5,"x":40,"width":40,"size":16,"weight":700,"color":{"m":4,"a":100}},
+            {"start":5,"end":8,"x":0,"width":40,"size":16,"weight":400,"color":{"m":4,"a":100}}]}]""")
         val view = apply(root("$nativeStyled,$midWord,$rtlSplit,$rtlNative"))
         val tv = all(view).filterIsInstance<TextView>().single { it.text.toString() == "Tracked" }
         assertEquals(0.1f, tv.letterSpacing, 0.01f)
-        // Single-color RTL line inflates via XML RTL layout without calling non-remotable View.setTextDirection.
-        val rtlTv = all(view).filterIsInstance<TextView>().single { it.text.toString() == "مرحبا" }
-        assertEquals("مرحبا", rtlTv.contentDescription)
+        // Multi-run single-color RTL line anchors at visual left edge (x = 0, not logical run[0].x = 40) with full width.
+        val rtlTv = all(view).filterIsInstance<TextView>().single { it.text.toString() == "مرحبا بك" }
+        assertEquals("مرحبا بك", rtlTv.contentDescription)
+        val rtlParams = rtlTv.layoutParams as ViewGroup.MarginLayoutParams
+        val tvParams = tv.layoutParams as ViewGroup.MarginLayoutParams
+        assertEquals(tvParams.leftMargin, rtlParams.leftMargin)
+        assertTrue("RTL multi-run TextView width >= 80dp", rtlParams.width >= 80)
         val spanned = tv.text as Spanned
         assertEquals(1, spanned.getSpans(0, spanned.length, UnderlineSpan::class.java).size)
         assertEquals(1, spanned.getSpans(0, spanned.length, StrikethroughSpan::class.java).size)

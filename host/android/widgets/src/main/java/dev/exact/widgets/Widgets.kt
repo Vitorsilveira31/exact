@@ -89,14 +89,17 @@ internal object Widgets {
         var due = store.due()
         timeline?.next(now)?.let { due = minOf(due, it) }
         var instant = Double.POSITIVE_INFINITY
-        for (id in placed) {
-            try {
-                render(context, manager, kind, id, timeline, now)?.let { instant = minOf(instant, it) }
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "widget $kind #$id: $e")
+        try {
+            for (id in placed) {
+                try {
+                    render(context, manager, kind, id, timeline, now)?.let { instant = minOf(instant, it) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "widget $kind #$id: $e")
+                }
             }
+        } finally {
+            alarm(context, kind, minOf(due, approach(instant, now)))
         }
-        alarm(context, kind, minOf(due, approach(instant, now)))
     }
 
     /** When to wake for a render due at [instant]. Android lets an inexact alarm run up to three quarters of its lead
@@ -181,8 +184,7 @@ internal object Widgets {
                 ).widget(roots[i], INSET)
             }
             val views = if (variants.size == 1) variants.values.first() else RemoteViews(variants)
-            val bytes = parcelBytes(views)
-            if (bytes <= maxBytes && budget.totalBytes <= maxBitmapBytes) return views
+            if (budget.totalBytes <= maxBitmapBytes && parcelBytes(views) <= maxBytes) return views
             budget.recycleAll()
         }
         return null

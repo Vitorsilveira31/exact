@@ -56,18 +56,18 @@ internal class Inflater(
     fun widget(root: Node, inset: Float): RemoteViews {
         val views = RemoteViews(pkg, R.layout.exact_widget_root)
         // The entry's root background (solid or gradient) fills the widget edge-to-edge under its system clip.
-        if (root.gradients.isNotEmpty()) {
+        val rootGradient = if (root.gradients.isNotEmpty()) {
             val fullW = root.width + 2f * inset
             val fullH = root.height + 2f * inset
-            val bg = painter.renderBackground(
+            painter.renderBackground(
                 fullW, fullH, root.background, root.gradients,
                 List(4) { Radius(0f, 0f) }, null, null, root.opacity, offsetX = inset, offsetY = inset,
             )
-            if (bg != null) {
-                views.setViewVisibility(R.id.exact_widget_fill, View.GONE)
-                views.setViewVisibility(R.id.exact_widget_fill_picture, View.VISIBLE)
-                setDualBitmap(views, R.id.exact_widget_fill_picture, bg)
-            }
+        } else null
+        if (rootGradient != null) {
+            views.setViewVisibility(R.id.exact_widget_fill, View.GONE)
+            views.setViewVisibility(R.id.exact_widget_fill_picture, View.VISIBLE)
+            setDualBitmap(views, R.id.exact_widget_fill_picture, rootGradient)
         } else {
             views.setViewVisibility(R.id.exact_widget_fill, View.VISIBLE)
             views.setViewVisibility(R.id.exact_widget_fill_picture, View.GONE)
@@ -281,8 +281,9 @@ internal class Inflater(
                     }
                     if (speak) described = true
                     val drawn = measure(shown, first.size, line.rtl, letterSpacingEm)
-                    val width = group.last().x + group.last().width - first.x
-                    place(textView, R.id.exact_widget_view, x + first.x, y + line.baseline - drawn.baseline,
+                    val left = group.minOf { it.x }
+                    val width = group.maxOf { it.x + it.width } - left
+                    place(textView, R.id.exact_widget_view, x + left, y + line.baseline - drawn.baseline,
                         maxOf(width, drawn.width) + SLACK, drawn.height)
                     parent.addView(parentId, textView)
                 }
@@ -615,7 +616,7 @@ internal class Inflater(
     }
 
     private fun setBitmapIcon(views: RemoteViews, id: Int, bitmap: android.graphics.Bitmap) {
-        // Icon.createWithBitmap uses ashmem (asShared) on Android 12–16+, avoiding raw inline Binder pixel parcels on API 31.
+        // Icon.createWithBitmap uses ashmem (`asShared()` on API 33+; Parcel::writeBlob ashmem for >16 KB bitmaps on API 31–32).
         views.setImageViewIcon(id, Icon.createWithBitmap(bitmap))
     }
 

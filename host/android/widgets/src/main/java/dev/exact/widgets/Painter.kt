@@ -452,7 +452,9 @@ internal class Painter(
 
         val visibleSolid = (0 until 4).filter { w[it] > 0f && sides[it].style == "solid" }
         val visiblePattern = (0 until 4).filter { w[it] > 0f && (sides[it].style == "dashed" || sides[it].style == "dotted") }
-        val quads = sideQuads(width, height, ix, iy, iw, ih, innerRadii, extend = 1f)
+        val square = outerRadii.all { it.rx <= 0f && it.ry <= 0f } && outline.isNullOrEmpty()
+        val solidExtend = if (square && width >= w[1] + w[3] && height >= w[0] + w[2]) 0f else 1f
+        val solidQuads = sideQuads(width, height, ix, iy, iw, ih, innerRadii, extend = solidExtend)
         // Always clip to outerPath so even concave corner-shape inner paths never leak outside the border box.
         val outerSaved = canvas.save()
         canvas.clipPath(outerPath)
@@ -476,7 +478,7 @@ internal class Painter(
                 for ((argb, groupSides) in groups) {
                     val saved = canvas.save()
                     val clip = Path()
-                    for (side in groupSides) addQuad(clip, quads[side])
+                    for (side in groupSides) addQuad(clip, solidQuads[side])
                     canvas.clipPath(clip)
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = argb
@@ -490,6 +492,7 @@ internal class Painter(
 
         // Patterned (dashed / dotted) sides stroked along the inset centreline inside the border ring + side quad.
         if (visiblePattern.isNotEmpty()) {
+            val patternQuads = sideQuads(width, height, ix, iy, iw, ih, innerRadii, extend = 0f)
             val uniformPattern = visiblePattern.size == 4 &&
                 w.all { it == w[0] } &&
                 sides.all { it.style == sides[0].style } &&
@@ -515,7 +518,7 @@ internal class Painter(
                 for (side in visiblePattern) {
                     val saved = canvas.save()
                     canvas.clipPath(ring)
-                    val quadClip = Path().also { addQuad(it, quads[side]) }
+                    val quadClip = Path().also { addQuad(it, patternQuads[side]) }
                     canvas.clipPath(quadClip)
                     val bw = w[side]
                     val paint = patternPaint(sides[side].style, bw, resolveColor(sides[side].color, dark, alpha))
@@ -728,6 +731,9 @@ internal class Painter(
         else if (!node.outline.isNullOrEmpty() && node.borderSides()?.any { it.visible() } != true) buildPath(node.outline)
         else roundedRectPath(cx, cy, cw, ch, contentRadii)
         canvas.clipPath(clipShape)
+        if (!node.innerOutline.isNullOrEmpty() || !node.outline.isNullOrEmpty()) {
+            canvas.clipRect(cx, cy, cx + cw, cy + ch)
+        }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         if (asTemplateMask) {
             paint.colorFilter = PorterDuffColorFilter(android.graphics.Color.WHITE, PorterDuff.Mode.SRC_IN)
@@ -966,12 +972,14 @@ internal class Painter(
         val singleColor = distinctColors.size == 1 && distinctColors[0] != null
         val maxSize = line.runs.maxOf { it.size }.coerceAtLeast(1f)
         val pad = max(2f, maxSize * 0.2f)
-        val widthDp = max(line.width, line.runs.maxOf { it.x + it.width } - line.x) + pad * 2f
+        val kernelWidth = max(line.width, line.runs.maxOf { it.x + it.width } - line.x)
+        val desiredWidth = measureStaticLineWidth(line)
+        val widthDp = max(kernelWidth, desiredWidth) + pad * 2f
         val heightDp = max(line.height, maxSize * 1.4f) + pad * 2f
         if (widthDp <= 0f || heightDp <= 0f) return null
 
         val maskColor = if (singleColor) distinctColors[0] else null
-        val schemeAware = maskColor == null && line.runs.any { it.color?.isSchemeAware() == true }
+        val schemeAware = maskColor == null && line.runs.any { it.color == null || it.color.isSchemeAware() }
         val drawX = pad
         val baselineInBitmap = (line.baseline - line.top).coerceAtLeast(maxSize * 0.8f) + pad
         val topDp = line.baseline - baselineInBitmap
@@ -988,6 +996,52 @@ internal class Painter(
             } ?: return null
         }
         return RenderedLine(bitmaps, maskColor, leftDp, topDp, widthDp, heightDp)
+    }
+
+    /** Measure Skia's single-line width so StaticLayout never wraps and silently drops trailing words on device fonts. */
+    private fun measureStaticLineWidth(line: Line): Float {
+        val runs = line.runs
+        if (runs.isEmpty()) return 0f
+        val first = runs.first()
+        val firstEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = first.size
+            typeface = typefaceFor(first)
+            if (firstEm != 0f) letterSpacing = firstEm
+            if (first.tabular) fontFeatureSettings = "tnum"
+        }
+        val spannable = buildLineSpannable(line, first, 1f, dark = false, forceWhite = true)
+        return Layout.getDesiredWidth(spannable, paint)
+    }
+
+    private fun buildLineSpannable(
+        line: Line,
+        first: Run,
+        alpha: Float,
+        dark: Boolean,
+        forceWhite: Boolean,
+    ): SpannableString {
+        val defaultInk = Color(4, 100, 0, 0)
+        val spannable = SpannableString(line.text)
+        for (run in line.runs) {
+            val a = run.start.coerceIn(0, spannable.length)
+            val b = run.end.coerceIn(a, spannable.length)
+            if (a >= b) continue
+            if (run.fontAsset == null) {
+                spannable.setSpan(TextAppearanceSpan(context, Inflater.styleOf(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else {
+                spannable.setSpan(TypefaceSpan(typefaceFor(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (first.size > 0f && kotlin.math.abs(run.size - first.size) > 0.01f) {
+                spannable.setSpan(RelativeSizeSpan(run.size / first.size), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val argb = if (forceWhite) android.graphics.Color.WHITE
+            else resolveColor(run.color ?: defaultInk, dark, alpha)
+            spannable.setSpan(ForegroundColorSpan(argb), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (run.underline) spannable.setSpan(UnderlineSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (run.strike) spannable.setSpan(StrikethroughSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return spannable
     }
 
     private fun drawLineToCanvas(
@@ -1042,26 +1096,9 @@ internal class Painter(
         }
 
         // Single StaticLayout preserves Arabic/Hebrew bidi joining and mid-word kerning across colour boundaries.
-        val spannable = SpannableString(line.text)
-        for (run in runs) {
-            val a = run.start.coerceIn(0, spannable.length)
-            val b = run.end.coerceIn(a, spannable.length)
-            if (a >= b) continue
-            if (run.fontAsset == null) {
-                spannable.setSpan(TextAppearanceSpan(context, Inflater.styleOf(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            } else {
-                spannable.setSpan(TypefaceSpan(typefaceFor(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (first.size > 0f && kotlin.math.abs(run.size - first.size) > 0.01f) {
-                spannable.setSpan(RelativeSizeSpan(run.size / first.size), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            val argb = if (forceWhite) android.graphics.Color.WHITE
-            else resolveColor(run.color ?: defaultInk, dark, alpha)
-            spannable.setSpan(ForegroundColorSpan(argb), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (run.underline) spannable.setSpan(UnderlineSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (run.strike) spannable.setSpan(StrikethroughSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        val layoutWidth = ceil(maxWidth).toInt().coerceAtLeast(1)
+        val spannable = buildLineSpannable(line, first, alpha, dark, forceWhite)
+        val desired = Layout.getDesiredWidth(spannable, paint) + 2f
+        val layoutWidth = ceil(max(maxWidth, desired)).toInt().coerceAtLeast(1)
         val layout = StaticLayout.Builder.obtain(spannable, 0, spannable.length, paint, layoutWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setTextDirection(if (line.rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
@@ -1136,8 +1173,8 @@ internal class Painter(
         if (node.gradients.any { it.isSchemeAware() }) return true
         if (node.borderSides()?.any { it.visible() && it.color.isSchemeAware() } == true) return true
         if (node.progress?.color?.isSchemeAware() == true) return true
-        if (node.image?.color?.isSchemeAware() == true || node.image?.tint?.isSchemeAware() == true) return true
-        if (node.lines.any { l -> l.runs.any { it.color?.isSchemeAware() == true } }) return true
+        if (node.image?.let { (it.symbol != null && it.color == null) || it.color?.isSchemeAware() == true || it.tint?.isSchemeAware() == true } == true) return true
+        if (node.lines.any { l -> l.runs.any { it.color == null || it.color.isSchemeAware() } }) return true
         return node.children.any(::isSubtreeSchemeAware)
     }
 
