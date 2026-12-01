@@ -261,7 +261,12 @@ android {
         val strings = StringBuilder()
         rows.forEach { row ->
             val kind = row["kind"] as String
-            val slug = kind.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+            val kindBytes = kind.toByteArray(Charsets.UTF_8)
+            val slug = if (kindBytes.size <= 48) {
+                kindBytes.joinToString("") { "%02x".format(it) }
+            } else {
+                java.security.MessageDigest.getInstance("SHA-256").digest(kindBytes).take(16).joinToString("") { "%02x".format(it) }
+            }
             val providerName = "ExactWidget_$slug"
             val title = (row["title"] as String?) ?: kind
             val description = (row["description"] as String?) ?: title
@@ -299,7 +304,6 @@ android {
                     "android.intent.action.TIME_SET",
                     "android.intent.action.TIMEZONE_CHANGED",
                     "android.intent.action.MY_PACKAGE_REPLACED",
-                    "dev.exact.widgets.REFRESH_PREVIEWS",
                 )
                     .joinToString("") { "                <action android:name=\"$it\" />\n" } +
                 "            </intent-filter>\n" +

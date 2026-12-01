@@ -53,7 +53,6 @@ open class ExactActivity : Activity() {
      * boot is good once the view draws it; a control's press waits for that frame too. */
     internal fun assetsMoved() {
         natives?.reroot()
-        WidgetNotify.now(this, refreshPreviews = true)
         if (!::view.isInitialized) return
         drawn = false
         // A frame of the previous generation, already queued, no longer counts.

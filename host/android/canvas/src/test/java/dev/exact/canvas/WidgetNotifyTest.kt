@@ -26,6 +26,7 @@ class WidgetNotifyTest {
 
     @Test
     fun widgetless_app_reports_no_widgets_and_creates_no_state_directory() {
+        WidgetNotify.resetForTests()
         val dir = File(context.noBackupFilesDir, "exact-widgets")
         dir.deleteRecursively()
         assertFalse(WidgetNotify.hasWidgets(context))
@@ -39,6 +40,7 @@ class WidgetNotifyTest {
 
     @Test
     fun debounced_coalesces_bursts_and_now_flushes_immediately_for_placed_widgets() {
+        WidgetNotify.resetForTests()
         val manager = AppWidgetManager.getInstance(context)
         val shadowManager = Shadows.shadowOf(manager)
         val provider = ComponentName(context.packageName, "dev.exact.app.ExactWidget_74657374")

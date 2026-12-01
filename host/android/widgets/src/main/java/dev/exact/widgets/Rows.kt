@@ -132,23 +132,30 @@ internal class Row(
  * so widget configuration offers the app's own entities without starting the app process.
  */
 internal object ContentEntities {
+    private const val MAX_INDEX_BYTES = 10L * 1024L * 1024L
+
     data class Entry(val id: String, val title: String, val description: String)
 
-    fun read(context: Context, entityKind: String): List<Entry> {
+    /** Parse `exact-content-index.json` once (bounded at 10 MiB) and group entries by entity kind. */
+    fun readAll(context: Context): Map<String, List<Entry>> {
         val file = File(context.filesDir, "exact-content-index.json")
+        if (!file.isFile || file.length() > MAX_INDEX_BYTES) return emptyMap()
         val entries = runCatching { JSONObject(file.readText()).optJSONArray("entries") }.getOrNull()
-            ?: return emptyList()
-        return buildList {
-            for (i in 0 until entries.length()) {
-                val e = entries.optJSONObject(i) ?: continue
-                if (e.optString("kind") != entityKind) continue
-                val id = e.optString("id")
-                val title = e.optString("title")
-                if (id.isEmpty() || title.isEmpty()) continue
-                add(Entry(id = id, title = title, description = e.optString("description", "")))
-            }
+            ?: return emptyMap()
+        val grouped = LinkedHashMap<String, MutableList<Entry>>()
+        for (i in 0 until entries.length()) {
+            val e = entries.optJSONObject(i) ?: continue
+            val kind = e.optString("kind")
+            val id = e.optString("id")
+            val title = e.optString("title")
+            if (kind.isEmpty() || id.isEmpty() || title.isEmpty()) continue
+            grouped.getOrPut(kind) { ArrayList() }
+                .add(Entry(id = id, title = title, description = e.optString("description", "")))
         }
+        return grouped
     }
+
+    fun read(context: Context, entityKind: String): List<Entry> = readAll(context)[entityKind].orEmpty()
 
     fun filter(entries: List<Entry>, query: String): List<Entry> {
         val needle = query.trim()

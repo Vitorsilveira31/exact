@@ -212,11 +212,15 @@ internal class Requests(private val activity: ExactActivity) {
             "tel" -> Intent(Intent.ACTION_DIAL, uri)
             // The app's page in Settings (LLP 1133.002 D11), or an in-app widget pin request (`app-settings:pin-widget?kind=…`).
             "app-settings" -> {
-                val part = uri.schemeSpecificPart.orEmpty()
+                val part = uri.encodedSchemeSpecificPart.orEmpty()
                 if (part.startsWith("pin-widget")) {
-                    val kind = Uri.parse("exact://$part").getQueryParameter("kind")
-                        ?: part.removePrefix("pin-widget/").takeIf { it != part && it.isNotEmpty() }
-                        ?: ""
+                    val rest = part.removePrefix("pin-widget")
+                    val rawKind = when {
+                        rest.startsWith("?kind=") -> rest.removePrefix("?kind=")
+                        rest.startsWith("/") -> rest.removePrefix("/")
+                        else -> ""
+                    }
+                    val kind = if (rawKind.none { it == '&' || it == '#' || it == '?' || it == '/' || it == '%' }) rawKind else ""
                     WidgetNotify.pin(activity, kind)
                     return
                 }

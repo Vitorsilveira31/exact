@@ -7,6 +7,8 @@ import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -40,13 +42,18 @@ class Configure : Activity() {
     private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
     private var widgetKind: String? = null
     private lateinit var draft: JSONObject
+    private val queries = HashMap<String, String>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val entityBinders = ArrayList<(Map<String, List<ContentEntities.Entry>>) -> Unit>()
+    private var destroyed = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         widgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
         val info = AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId)
-        val kind = info?.provider?.className?.let { Provider.kindOf(this, it) }
+        if (info == null || info.provider.packageName != packageName) return finish()
+        val kind = Provider.kindOf(this, info.provider.className)
         val row = kind?.let { Row.of(this, it) }
         if (kind == null || row == null || row.parameters.isEmpty()) return finish()
         widgetKind = kind
@@ -55,6 +62,9 @@ class Configure : Activity() {
         val initial = state?.getString(STATE_DRAFT)?.let { runCatching { JSONObject(it) }.getOrNull() }
             ?: Store.configuration(this, widgetId)?.let { runCatching { JSONObject(it) }.getOrNull() }
         draft = JSONObject(row.canonicalize(initial) ?: "{}")
+        state?.getBundle(STATE_QUERIES)?.let { bundle ->
+            for (k in bundle.keySet()) bundle.getString(k)?.let { queries[k] = it }
+        }
 
         val dp = resources.displayMetrics.density
         val pad = (16 * dp).toInt()
@@ -129,7 +139,12 @@ class Configure : Activity() {
                 Store.configure(this@Configure, widgetId, canonical)
                 setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
                 if (Build.VERSION.SDK_INT >= 31) {
-                    Widgets.request(this@Configure, kind, refresh = true, intArrayOf(widgetId), null)
+                    // Explicit broadcast grants Provider a goAsync() lease so App Freezer cannot stall refresh after finish().
+                    sendBroadcast(
+                        Intent(Provider.ACTION_FORCE_REFRESH)
+                            .setComponent(info.provider)
+                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, intArrayOf(widgetId)),
+                    )
                 }
                 finish()
             }
@@ -156,11 +171,33 @@ class Configure : Activity() {
             val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
         }
+        if (entityBinders.isNotEmpty()) {
+            val app = applicationContext
+            Thread({
+                val index = ContentEntities.readAll(app)
+                mainHandler.post {
+                    if (!destroyed && !isFinishing) {
+                        for (bind in entityBinders) bind(index)
+                    }
+                }
+            }, "exact-widget-entities").start()
+        }
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (::draft.isInitialized) outState.putString(STATE_DRAFT, draft.toString())
+        if (queries.isNotEmpty()) {
+            val bundle = Bundle()
+            for ((k, v) in queries) bundle.putString(k, v)
+            outState.putBundle(STATE_QUERIES, bundle)
+        }
     }
 
     private fun buildEnumSection(container: LinearLayout, parameter: Row.Parameter.Enum, dp: Float) {
@@ -186,20 +223,26 @@ class Configure : Activity() {
         dp: Float,
         secondaryColor: Int,
     ) {
-        val published = ContentEntities.read(this, parameter.entity)
+        var published: List<ContentEntities.Entry> = emptyList()
+        var loaded = false
         val group = RadioGroup(this)
         val emptyView = TextView(this).apply {
             setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Small)
             setTextColor(secondaryColor)
             setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt())
-            visibility = View.GONE
+            text = "Loading ${parameter.entityTitle.lowercase()}..."
+            visibility = View.VISIBLE
         }
+        val initialQuery = queries[parameter.name].orEmpty()
         val search = EditText(this).apply {
             hint = "Search ${parameter.entityTitle}"
             isSingleLine = true
             tag = "search:${parameter.name}"
+            if (initialQuery.isNotEmpty()) setText(initialQuery)
+            visibility = View.GONE
         }
         val vPad = (8 * dp).toInt()
+        var pendingFilter: Runnable? = null
 
         fun currentSelection(): String? =
             draft.takeIf { it.has(parameter.name) && !it.isNull(parameter.name) }
@@ -207,6 +250,7 @@ class Configure : Activity() {
                 ?.takeIf { it.isNotEmpty() }
 
         fun populate(query: String) {
+            group.clearCheck()
             group.removeAllViews()
             val selected = currentSelection()
             val filtered = ContentEntities.filter(published, query)
@@ -225,7 +269,7 @@ class Configure : Activity() {
             }
 
             // Preserve a saved entity ID that disappeared from the published content index.
-            if (selected != null && published.none { it.id == selected } && query.isBlank()) {
+            if (selected != null && loaded && published.none { it.id == selected } && query.isBlank()) {
                 val preserved = RadioButton(this).apply {
                     id = View.generateViewId()
                     text = formatEntityLabel("Saved ${parameter.entityTitle}", "Currently unavailable", secondaryColor)
@@ -237,7 +281,15 @@ class Configure : Activity() {
                 preserved.setOnClickListener { draft.put(parameter.name, selected) }
             }
 
-            for (entry in filtered) {
+            // Cap rendered RadioButton rows so 5,000-entry indexes never freeze the UI thread.
+            val visible = if (filtered.size > MAX_VISIBLE_ENTITIES) {
+                val head = filtered.take(MAX_VISIBLE_ENTITIES)
+                val selectedEntry = selected?.let { id -> filtered.firstOrNull { it.id == id } }
+                if (selectedEntry != null && head.none { it.id == selectedEntry.id }) listOf(selectedEntry) + head.dropLast(1)
+                else head
+            } else filtered
+
+            for (entry in visible) {
                 val button = RadioButton(this).apply {
                     id = View.generateViewId()
                     text = formatEntityLabel(entry.title, entry.description, secondaryColor)
@@ -250,24 +302,36 @@ class Configure : Activity() {
             }
 
             emptyView.text = when {
+                !loaded -> "Loading ${parameter.entityTitle.lowercase()}..."
                 published.isEmpty() -> "No ${parameter.entityTitle.lowercase()} items published yet. Open the app first."
                 filtered.isEmpty() -> "No matches for \"$query\"."
+                filtered.size > visible.size -> "Showing ${visible.size} of ${filtered.size} matches. Type to narrow."
                 else -> ""
             }
             emptyView.visibility = if (emptyView.text.isNotEmpty()) View.VISIBLE else View.GONE
         }
 
-        if (published.isNotEmpty()) {
-            search.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: Editable?) = populate(s?.toString() ?: "")
-            })
-            container.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString() ?: ""
+                queries[parameter.name] = q
+                pendingFilter?.let { mainHandler.removeCallbacks(it) }
+                val task = Runnable { populate(q) }
+                pendingFilter = task
+                mainHandler.postDelayed(task, FILTER_DEBOUNCE_MS)
+            }
+        })
+        container.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         container.addView(emptyView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         container.addView(group, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        populate("")
+        entityBinders.add { all ->
+            published = all[parameter.entity].orEmpty()
+            loaded = true
+            search.visibility = if (published.isNotEmpty()) View.VISIBLE else View.GONE
+            populate(queries[parameter.name].orEmpty())
+        }
     }
 
     private fun formatEntityLabel(title: String, description: String, secondaryColor: Int): CharSequence {
@@ -291,5 +355,8 @@ class Configure : Activity() {
 
     private companion object {
         const val STATE_DRAFT = "exact.widget.draft"
+        const val STATE_QUERIES = "exact.widget.queries"
+        const val MAX_VISIBLE_ENTITIES = 100
+        const val FILTER_DEBOUNCE_MS = 150L
     }
 }

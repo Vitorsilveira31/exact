@@ -464,7 +464,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["title", "parameters"],
-            "description": "The person's choices in the Edit Widget sheet: WidgetKit's AppIntentConfiguration, its intent one parameter per row. A component reads the chosen values through `inject` with `snapshot_configuration: <shape>`, the shape one field per parameter (`string` or an enum of exactly its values; `option<string>` for an entity parameter), at render as it reads the family's size. The refresh receives them as its second argument, a record of the same fields; on Android it receives the defaults and no entity choice. Generated Swift, so a change needs a new binary.",
+            "description": "The person's choices when configuring a widget: WidgetKit's AppIntentConfiguration on Apple and Material Configure activity on Android, one parameter per row. A component reads the chosen values through `inject` with `snapshot_configuration: <shape>`, the shape one field per parameter (`string` or an enum of exactly its values; `option<string>` for an entity parameter), at render as it reads the family's size. The refresh receives them as its second argument, a record of the same fields. Generated Swift on Apple and provider metadata on Android, so a change needs a new binary.",
             "properties": {
               "title": { "type": "string", "description": "The intent's title (the Edit Widget sheet is headed by the widget's own title and description)." },
               "description": { "type": "string", "description": "The intent's description; defaults to the title." },
@@ -506,7 +506,7 @@
                       "properties": {
                         "name": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$", "description": "The configuration shape's `option<string>` field: the chosen entry's id, and none until the person chooses." },
                         "title": { "type": "string", "description": "The row's label." },
-                        "type": { "type": "string", "enum": ["entity"], "description": "The entries of one content-index kind, as the app last published them with `setContentIndex` (`@exact/search-index`). Edit Widget on iOS and macOS lists them with no app code running. watchOS and Android offer no choice, so the field is none there." },
+                        "type": { "type": "string", "enum": ["entity"], "description": "The entries of one content-index kind, as the app last published them with `setContentIndex` (`@exact/search-index`). Edit Widget on iOS, macOS, and Android lists them with no app code running. watchOS offers no choice, so the field is none there." },
                         "entity": { "type": "string", "description": "The kind: a key of `intents.entities`, whose title names the type in the sheet." }
                       }
                     }
