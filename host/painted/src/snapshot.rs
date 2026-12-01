@@ -333,28 +333,91 @@ impl DeliveredCohort {
     }
 }
 
+fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_dir())
+        .unwrap_or(false)
+}
+
+fn open_regular_nofollow(path: &Path) -> Option<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    meta.is_file().then_some(file)
+}
+
+fn verify_bounded_regular(path: &Path, limit: u64) -> bool {
+    let Some(file) = open_regular_nofollow(path) else {
+        return false;
+    };
+    file.metadata().map(|m| m.len() <= limit).unwrap_or(false)
+}
+
 fn read_bounded_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.file_type().is_file() || meta.len() > limit {
+    use std::io::Read;
+    let file = open_regular_nofollow(path)?;
+    let meta = file.metadata().ok()?;
+    if meta.len() > limit {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(limit as usize));
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= limit).then_some(bytes)
+}
+
+/// Load a widget's plan from a verified delivered generation directory for
+/// rendering, validating that any paired TypeScript module exists as bounded
+/// non-symlink regular files without loading 32 MiB of bytecode into RAM.
+pub fn load_delivered_plan(dir: &Path, kind: &str, needs_module: bool) -> Option<Vec<u8>> {
+    if !exact_plan::entry_identifier(kind) || !is_real_dir(dir) {
+        return None;
+    }
+    let plans_dir = dir.join("plans");
+    if !is_real_dir(&plans_dir) {
+        return None;
+    }
+    // Never pair a delivered plan with the embedded Rust `$data` when the update carries a Rust module.
+    if !needs_module && std::fs::symlink_metadata(dir.join("rust")).is_ok() {
+        return None;
+    }
+    let plan = read_bounded_regular(&plans_dir.join(format!("{kind}.plan")), 32 << 20)?;
+    if needs_module {
+        let ts_dir = dir.join("typescript");
+        if !is_real_dir(&ts_dir)
+            || !verify_bounded_regular(&ts_dir.join("app.module.json"), 1 << 20)
+            || !verify_bounded_regular(&ts_dir.join("app.hbc"), 32 << 20)
+        {
+            return None;
+        }
+    }
+    Some(plan)
 }
 
 /// Load a widget's plan (and paired TypeScript module when `needs_module`) from
 /// a verified delivered generation directory. Returns `None` if any required
-/// file is missing, oversized, or not a regular file so callers fall back
-/// atomically to the embedded APK cohort.
+/// file or parent directory is missing, oversized, or a symlink.
 pub fn load_delivered_cohort(
     dir: &Path,
     kind: &str,
     needs_module: bool,
 ) -> Option<DeliveredCohort> {
-    if !exact_plan::entry_identifier(kind) {
+    if !exact_plan::entry_identifier(kind) || !is_real_dir(dir) {
         return None;
     }
-    let plan = read_bounded_regular(&dir.join("plans").join(format!("{kind}.plan")), 32 << 20)?;
+    let plans_dir = dir.join("plans");
+    if !is_real_dir(&plans_dir) {
+        return None;
+    }
+    if !needs_module && std::fs::symlink_metadata(dir.join("rust")).is_ok() {
+        return None;
+    }
+    let plan = read_bounded_regular(&plans_dir.join(format!("{kind}.plan")), 32 << 20)?;
     if !needs_module {
         return Some(DeliveredCohort {
             plan,
@@ -362,9 +425,13 @@ pub fn load_delivered_cohort(
             bytecode: None,
         });
     }
-    let receipt_bytes = read_bounded_regular(&dir.join("typescript/app.module.json"), 1 << 20)?;
+    let ts_dir = dir.join("typescript");
+    if !is_real_dir(&ts_dir) {
+        return None;
+    }
+    let receipt_bytes = read_bounded_regular(&ts_dir.join("app.module.json"), 1 << 20)?;
     let receipt = String::from_utf8(receipt_bytes).ok()?;
-    let bytecode = read_bounded_regular(&dir.join("typescript/app.hbc"), 32 << 20)?;
+    let bytecode = read_bounded_regular(&ts_dir.join("app.hbc"), 32 << 20)?;
     Some(DeliveredCohort {
         plan,
         receipt: Some(receipt),
@@ -383,26 +450,29 @@ fn widget_state_dir() -> Option<std::path::PathBuf> {
 }
 
 fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) {
+    use std::io::Write;
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
     let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    if std::fs::write(&tmp, bytes).is_ok() {
-        if std::fs::rename(&tmp, dir.join(name)).is_err() {
-            let _ = std::fs::remove_file(&tmp);
+    for attempt in 0..2 {
+        let wrote = std::fs::File::create(&tmp).and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        });
+        if wrote.is_ok() && std::fs::rename(&tmp, dir.join(name)).is_ok() {
+            return;
         }
-    } else {
         let _ = std::fs::remove_file(&tmp);
+        if attempt == 1 {
+            eprintln!("exact: failed to write widget state file {name}");
+        }
     }
 }
 
-/// Record that the app persisted a store or `storage.fs` mutation readable by
-/// widget refreshes: advances `store-generation` atomically so `:widgets`
-/// expires cached timelines from older revisions and observes the update.
-pub fn note_widget_store_write() {
-    let Some(dir) = widget_state_dir() else {
-        return;
-    };
+/// Record a store/storage/secret persistence event in `dir`: advances
+/// `store-generation` atomically so `:widgets` expires older cached timelines.
+pub fn note_widget_store_write_in(dir: &Path) {
     let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = dir.join("store-generation");
     let next = std::fs::read_to_string(&path)
@@ -410,28 +480,48 @@ pub fn note_widget_store_write() {
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(0)
         .saturating_add(1);
-    write_atomic(&dir, "store-generation", next.to_string().as_bytes());
+    write_atomic(dir, "store-generation", next.to_string().as_bytes());
 }
 
-/// Publish the verified delivered generation directory to `:widgets`, or clear
-/// it when rolling back to the embedded APK cohort.
-pub fn publish_widget_generation(generation_dir: Option<&Path>) {
-    let Some(dir) = widget_state_dir() else {
-        return;
-    };
+/// Record that the app persisted a store, secret, or `storage.fs` mutation
+/// readable by widget refreshes.
+pub fn note_widget_store_write() {
+    if let Some(dir) = widget_state_dir() {
+        note_widget_store_write_in(&dir);
+    }
+}
+
+/// Publish the verified delivered generation directory to `dir/generation.json`
+/// (skipping rewrites when unchanged), or remove it when reverting to embedded.
+pub fn publish_widget_generation_in(dir: &Path, generation_dir: Option<&Path>, apk: &str) {
     let _guard = WIDGET_STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let target = dir.join("generation.json");
     match generation_dir {
         Some(gen_dir) => {
-            let apk = std::env::var("EXACT_WIDGET_APK_COHORT").unwrap_or_default();
             let payload = serde_json::json!({
                 "dir": gen_dir.to_string_lossy(),
                 "apk": apk,
             })
             .to_string();
-            write_atomic(&dir, "generation.json", payload.as_bytes());
+            if std::fs::read_to_string(&target).ok().as_deref() == Some(payload.as_str()) {
+                return;
+            }
+            write_atomic(dir, "generation.json", payload.as_bytes());
         }
         None => {
-            let _ = std::fs::remove_file(dir.join("generation.json"));
+            if target.exists() {
+                let _ = std::fs::remove_file(&target);
+            }
         }
     }
+}
+
+/// Publish the blessed delivered generation directory to `:widgets`, or clear
+/// it when rolling back to the embedded APK cohort.
+pub fn publish_widget_generation(generation_dir: Option<&Path>) {
+    let Some(dir) = widget_state_dir() else {
+        return;
+    };
+    let apk = std::env::var("EXACT_WIDGET_APK_COHORT").unwrap_or_default();
+    publish_widget_generation_in(&dir, generation_dir, &apk);
 }

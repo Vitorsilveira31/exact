@@ -95,7 +95,7 @@ fn write_all(writer: &'static Writer) {
         let had_writes = !commit.writes.is_empty() || store.pending();
         let warnings = store.flush_to(&commit.roots, &commit.writes, &commit.stamps);
         let pending = store.pending();
-        if had_writes {
+        if had_writes && warnings.is_empty() && !pending {
             crate::snapshot::note_widget_store_write();
         }
         #[cfg(test)]

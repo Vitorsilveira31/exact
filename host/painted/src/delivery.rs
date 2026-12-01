@@ -30,8 +30,12 @@ pub struct Selection {
 static READER_ROOT: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
 
 /// The reader's asset directory is now `dir` (none: the embedded assets).
+/// Clearing to `None` clears any published widget generation immediately; a new
+/// delivered directory is published to widgets only once boot is blessed.
 pub fn set_reader_root(dir: Option<std::path::PathBuf>) {
-    crate::snapshot::publish_widget_generation(dir.as_deref());
+    if dir.is_none() {
+        crate::snapshot::publish_widget_generation(None);
+    }
     *READER_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = dir;
 }
 

@@ -97,16 +97,20 @@ macro_rules! widgets_jni {
                     .and_then(|b| String::from_utf8(b).ok())
                     .filter(|s| !s.is_empty())
                     .map(std::path::PathBuf::from);
-                let delivered = gen_path
-                    .as_deref()
-                    .and_then(|g| $crate::snapshot::load_delivered_cohort(g, &kind, $module));
+                let delivered_plan = match gen_path.as_deref() {
+                    Some(g) => match $crate::snapshot::load_delivered_plan(g, &kind, $module) {
+                        Some(p) => Some(p),
+                        None => return answer(env, Err("delivered cohort unavailable".into())),
+                    },
+                    None => None,
+                };
                 let len = ((**env).GetArrayLength.expect("jni"))(env, sizes).max(0) as usize;
                 let mut flat = vec![0f32; len];
                 ((**env).GetFloatArrayRegion.expect("jni"))(env, sizes, 0, len as i32, flat.as_mut_ptr());
                 let sizes: Vec<(f32, f32)> = flat.chunks_exact(2).map(|p| (p[0], p[1])).collect();
                 let embedded_assets = std::path::PathBuf::from(format!("{dir}/app"));
-                let (plan_bytes, assets_root) = match (&delivered, &gen_path) {
-                    (Some(cohort), Some(g)) => (Some(cohort.plan.as_slice()), g.as_path()),
+                let (plan_bytes, assets_root) = match (&delivered_plan, &gen_path) {
+                    (Some(p), Some(g)) => (Some(p.as_slice()), g.as_path()),
                     _ => (plan(&kind), embedded_assets.as_path()),
                 };
                 let result = match plan_bytes {
@@ -150,9 +154,13 @@ macro_rules! widgets_jni {
                     .and_then(|b| String::from_utf8(b).ok())
                     .filter(|s| !s.is_empty())
                     .map(std::path::PathBuf::from);
-                let delivered = gen_path
-                    .as_deref()
-                    .and_then(|g| $crate::snapshot::load_delivered_cohort(g, &kind, $module));
+                let delivered = match gen_path.as_deref() {
+                    Some(g) => match $crate::snapshot::load_delivered_cohort(g, &kind, $module) {
+                        Some(cohort) => Some(cohort),
+                        None => return answer(env, Err("delivered cohort unavailable".into())),
+                    },
+                    None => None,
+                };
                 let deadline = std::time::Instant::now()
                     + std::time::Duration::from_millis(budget.max(0) as u64);
                 let (plan_bytes, mod_ref) = match &delivered {

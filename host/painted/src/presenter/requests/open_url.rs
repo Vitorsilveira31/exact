@@ -47,17 +47,18 @@ fn refused_scheme(url: &str) -> Option<String> {
 }
 
 /// Built-in `app-settings:` destinations accepted without a declared outgoing scheme.
-fn is_app_settings(raw: &str) -> bool {
-    if raw == "app-settings:" {
-        return true;
-    }
+fn is_pin_widget(raw: &str) -> bool {
     let Some(rest) = raw.strip_prefix("app-settings:pin-widget") else {
         return false;
     };
     let kind = rest
         .strip_prefix("?kind=")
         .or_else(|| rest.strip_prefix('/'));
-    kind.is_some_and(|k| !k.is_empty() && !k.chars().any(|c| c.is_control() || c.is_whitespace()))
+    kind.is_some_and(exact_plan::entry_identifier)
+}
+
+fn is_app_settings(raw: &str) -> bool {
+    raw == "app-settings:" || is_pin_widget(raw)
 }
 
 impl<D: DataSource> Presenter<D> {
@@ -85,6 +86,8 @@ impl<D: DataSource> Presenter<D> {
             let agent = self.agent || std::env::var("EXACT_AGENT").as_deref() == Ok("1");
             let action = if agent {
                 "journaled under the agent"
+            } else if is_pin_widget(raw) {
+                "requests pinning a home-screen widget"
             } else if settings {
                 "opens the app's page in Settings"
             } else {

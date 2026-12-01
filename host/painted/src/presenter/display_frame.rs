@@ -757,6 +757,9 @@ impl<D: DataSource> Presenter<D> {
         if !self.reader_blesses {
             if let Some(u) = self.updates.as_mut() {
                 u.boot_succeeded();
+                crate::snapshot::publish_widget_generation(
+                    crate::delivery::reader_root().as_deref(),
+                );
             }
         }
         self.sync_delivery();

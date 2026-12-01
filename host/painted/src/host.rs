@@ -1309,11 +1309,14 @@ impl<D: DataSource> Host<D> {
             self.runner.log(line);
         }
         let app_id = self.runner.data().app_id().to_string();
-        if self.runner.data().take_storage_changed() {
-            crate::snapshot::note_widget_store_write();
-        }
+        let storage_changed = self.runner.data().take_storage_changed();
+        let has_store_writes = !writes.is_empty();
         for line in store_writer::submit(&app_id, writes) {
             self.runner.log(line);
+        }
+        // Only bump directly when no async store_writer flush is queued (avoids bumping ahead of a secret deletion).
+        if storage_changed && !has_store_writes {
+            crate::snapshot::note_widget_store_write();
         }
         paint |= self.project_navigation();
         // A commit that removes, hides or disables a pressed node ends its

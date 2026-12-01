@@ -166,7 +166,9 @@ impl exact_data::secrets::Backend for SecretFiles {
             None => ibex2::secrets::SecretStore::forget(&self.0, name),
         }
         .map_err(|error| error.to_string())?;
-        exact_data::secrets::sync_directory_chain(&self.1)
+        exact_data::secrets::sync_directory_chain(&self.1)?;
+        crate::snapshot::note_widget_store_write();
+        Ok(())
     }
 }
 

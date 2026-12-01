@@ -87,7 +87,7 @@ impl Backend for EncryptedFiles {
     }
 
     fn write(&self, name: &str, value: Option<&str>) -> Result<(), String> {
-        self.locked(|sealed| {
+        let res = self.locked(|sealed| {
             if let Some(value) = value {
                 self.seal(sealed, name, value)
             } else {
@@ -98,7 +98,11 @@ impl Backend for EncryptedFiles {
                 }
                 Ok(())
             }
-        })
+        });
+        if res.is_ok() {
+            crate::snapshot::note_widget_store_write();
+        }
+        res
     }
 }
 
