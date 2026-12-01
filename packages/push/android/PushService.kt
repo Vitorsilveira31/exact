@@ -41,6 +41,7 @@ class PushService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val shown = message.notification ?: run {
+            if (dev.exact.canvas.Activities.handlePush(applicationContext, message.data)) return
             val ended = CountDownLatch(1)
             val delivery = PushMessage(applicationContext, message.data) { ended.countDown() }
             delivery.start()
