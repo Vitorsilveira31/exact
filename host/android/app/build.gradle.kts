@@ -6,6 +6,7 @@
 import com.android.build.api.artifact.ScopedArtifact
 import com.android.build.api.variant.ScopedArtifacts
 import java.net.URLClassLoader
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import org.objectweb.asm.ClassReader
@@ -265,7 +266,7 @@ android {
             val slug = if (kindBytes.size <= 48) {
                 kindBytes.joinToString("") { "%02x".format(it) }
             } else {
-                java.security.MessageDigest.getInstance("SHA-256").digest(kindBytes).take(16).joinToString("") { "%02x".format(it) }
+                "h" + MessageDigest.getInstance("SHA-256").digest(kindBytes).take(16).joinToString("") { "%02x".format(it) }
             }
             val providerName = "ExactWidget_$slug"
             val title = (row["title"] as String?) ?: kind
