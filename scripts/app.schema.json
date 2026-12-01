@@ -394,29 +394,48 @@
               "chronometer": { "type": "string", "enum": ["auto", "countdown", "elapsed", "none"], "default": "auto" },
               "visibility": { "type": "string", "enum": ["public", "private", "secret"], "default": "private" },
               "styledByProgress": { "type": "boolean", "default": true },
-              "icon": { "type": "string", "minLength": 1, "pattern": "^symbol:[^\\s\\u0000-\\u001f]+$", "description": "Monochrome `symbol:<name>` small status-bar icon." },
-              "trackerIcon": { "type": "string", "minLength": 1, "pattern": "^(symbol:[^\\s\\u0000-\\u001f]+|assets/[^\\\\\\u0000-\\u001f]+)$", "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle tracker." },
-              "startIcon": { "type": "string", "minLength": 1, "pattern": "^(symbol:[^\\s\\u0000-\\u001f]+|assets/[^\\\\\\u0000-\\u001f]+)$", "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle start." },
-              "endIcon": { "type": "string", "minLength": 1, "pattern": "^(symbol:[^\\s\\u0000-\\u001f]+|assets/[^\\\\\\u0000-\\u001f]+)$", "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle end." },
+              "icon": { "type": "string", "minLength": 1, "pattern": "^symbol:[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$", "description": "Monochrome `symbol:<name>` small status-bar icon." },
+              "trackerIcon": { "type": "string", "minLength": 1, "pattern": "^(symbol:[^\\s\\u0000-\\u001f\\u007f-\\u009f]+|assets/(?:(?!\\.(?:\\.?)?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)(?:/(?!\\.(?:\\.?)?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)*)$", "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle tracker." },
+              "startIcon": { "type": "string", "minLength": 1, "pattern": "^(symbol:[^\\s\\u0000-\\u001f\\u007f-\\u009f]+|assets/(?:(?!\\.(?:\\.?)?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)(?:/(?!\\.(?:\\.?)?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)*)$", "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle start." },
+              "endIcon": { "type": "string", "minLength": 1, "pattern": "^(symbol:[^\\s\\u0000-\\u001f\\u007f-\\u009f]+|assets/(?:(?!\\.(?:\\.?)?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)(?:/(?!\\.(?:\\.?)?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]+)*)$", "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle end." },
               "actions": {
                 "type": "array",
                 "maxItems": 3,
                 "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": ["title"],
                   "oneOf": [
-                    { "required": ["url"], "not": { "anyOf": [{ "required": ["urlField"] }, { "required": ["dismiss"], "properties": { "dismiss": { "const": true } } }] } },
-                    { "required": ["urlField"], "not": { "anyOf": [{ "required": ["url"] }, { "required": ["dismiss"], "properties": { "dismiss": { "const": true } } }] } },
-                    { "required": ["dismiss"], "properties": { "dismiss": { "const": true } }, "not": { "anyOf": [{ "required": ["url"] }, { "required": ["urlField"] }] } }
-                  ],
-                  "properties": {
-                    "title": { "type": "string", "minLength": 1, "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
-                    "url": { "type": "string", "minLength": 1, "pattern": "^/(?!/)(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
-                    "urlField": { "type": "string", "minLength": 1 },
-                    "dismiss": { "type": "boolean" },
-                    "icon": { "type": "string", "minLength": 1, "pattern": "^symbol:[^\\s\\u0000-\\u001f]+$" }
-                  }
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["title", "url"],
+                      "properties": {
+                        "title": { "type": "string", "minLength": 1, "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
+                        "url": { "type": "string", "minLength": 1, "pattern": "^/(?!/)(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
+                        "dismiss": { "type": "boolean", "enum": [false] },
+                        "icon": { "type": "string", "minLength": 1, "pattern": "^symbol:[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$" }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["title", "urlField"],
+                      "properties": {
+                        "title": { "type": "string", "minLength": 1, "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
+                        "urlField": { "type": "string", "minLength": 1 },
+                        "dismiss": { "type": "boolean", "enum": [false] },
+                        "icon": { "type": "string", "minLength": 1, "pattern": "^symbol:[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$" }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["title", "dismiss"],
+                      "properties": {
+                        "title": { "type": "string", "minLength": 1, "pattern": "^(?=.*\\S)[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$" },
+                        "dismiss": { "type": "boolean", "enum": [true] },
+                        "icon": { "type": "string", "minLength": 1, "pattern": "^symbol:[^\\s\\u0000-\\u001f\\u007f-\\u009f]+$" }
+                      }
+                    }
+                  ]
                 }
               }
             }

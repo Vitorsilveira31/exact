@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { androidNotificationResources, googleServices, resourceText, valuesDirectory } from './android-channels.mjs';
+import { validate } from './app.mjs';
 import { readPng } from './app-icons.mjs';
 import { encodePng } from './png.mjs';
 
@@ -52,6 +53,47 @@ test('the mapped live activities ride as a raw list the reader reads, and none w
   androidNotificationResources({}, dir, res, { channels: [], base: 'en' });
   assert.ok(!existsSync(resolve(res, 'raw/exact_activities.json')));
 }));
+
+test('app.schema.json validates live_activities[].android actions and icons with app.mjs validate()', () => {
+  const root = JSON.parse(readFileSync(resolve(import.meta.dirname, 'app.schema.json'), 'utf8'));
+  const androidNode = root.properties.live_activities.items.properties.android;
+  const check = (value) => validate(value, androidNode, 'live_activities[0].android', root);
+
+  // Valid actions (url, urlField, dismiss: true, explicit dismiss: false with url) and valid icon paths pass.
+  assert.deepEqual(check({
+    title: 'title',
+    icon: 'symbol:local-shipping',
+    trackerIcon: 'assets/icons/bike.png',
+    actions: [
+      { title: 'Open', url: '/orders/42', dismiss: false, icon: 'symbol:open-in-new' },
+      { title: 'Track', urlField: 'href' },
+      { title: 'Dismiss', dismiss: true },
+    ],
+  }), []);
+
+  // Invalid actions are refused by app.mjs validate().
+  for (const badAction of [
+    { url: 'https://evil.com', bogus: 123 },
+    { title: 'Nope', dismiss: false },
+    { title: 'Open', url: '/ok', icon: 'not-a-symbol' },
+    { title: '   ', url: '/ok' },
+    { title: 'Both', url: '/ok', dismiss: true },
+    { title: 'External', url: 'https://example.com' },
+    { title: 'SchemeRel', url: '//evil' },
+  ]) {
+    assert.ok(check({ title: 'title', actions: [badAction] }).length > 0, `expected failure for ${JSON.stringify(badAction)}`);
+  }
+
+  // Dot/empty segments in asset icons and non-symbol small icons are refused.
+  for (const badAndroid of [
+    { title: 'title', trackerIcon: 'assets/./bike.png' },
+    { title: 'title', trackerIcon: 'assets/../bike.png' },
+    { title: 'title', trackerIcon: 'assets//bike.png' },
+    { title: 'title', icon: 'assets/bike.png' },
+  ]) {
+    assert.ok(check(badAndroid).length > 0, `expected failure for ${JSON.stringify(badAndroid)}`);
+  }
+});
 
 test('the small icon is the monochrome glyph trimmed into 22 of 24 dp per density, drawn white by its alpha', () => inDir((dir) => {
   // A 432 px glyph whose opaque part is a 100 × 50 bar off centre, half transparent at its right end.
