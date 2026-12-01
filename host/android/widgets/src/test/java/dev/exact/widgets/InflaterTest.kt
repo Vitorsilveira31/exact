@@ -269,9 +269,14 @@ class InflaterTest {
         val rtlSplit = box(48f, """"lines":[{"text":"مرحبا بك","x":0,"top":0,"height":18,"baseline":14,"width":64,"rtl":true,"runs":[
             {"start":0,"end":5,"x":0,"width":32,"size":16,"color":{"m":4,"a":100}},
             {"start":5,"end":8,"x":32,"width":32,"size":16,"color":{"m":5,"a":100}}]}]""")
-        val view = apply(root("$nativeStyled,$midWord,$rtlSplit"))
+        val rtlNative = box(72f, """"lines":[{"text":"مرحبا","x":0,"top":0,"height":18,"baseline":14,"width":48,"rtl":true,"runs":[
+            {"start":0,"end":5,"x":0,"width":48,"size":16,"color":{"m":4,"a":100}}]}]""")
+        val view = apply(root("$nativeStyled,$midWord,$rtlSplit,$rtlNative"))
         val tv = all(view).filterIsInstance<TextView>().single { it.text.toString() == "Tracked" }
         assertEquals(0.1f, tv.letterSpacing, 0.01f)
+        // Single-color RTL line inflates via XML RTL layout without calling non-remotable View.setTextDirection.
+        val rtlTv = all(view).filterIsInstance<TextView>().single { it.text.toString() == "مرحبا" }
+        assertEquals("مرحبا", rtlTv.contentDescription)
         val spanned = tv.text as Spanned
         assertEquals(1, spanned.getSpans(0, spanned.length, UnderlineSpan::class.java).size)
         assertEquals(1, spanned.getSpans(0, spanned.length, StrikethroughSpan::class.java).size)

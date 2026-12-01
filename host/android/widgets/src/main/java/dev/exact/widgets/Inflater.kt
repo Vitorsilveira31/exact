@@ -492,15 +492,17 @@ internal class Inflater(
         letterSpacingEm: Float,
     ): RemoteViews {
         val layout = when {
+            silent && rtl -> R.layout.exact_widget_text_rtl_silent
             silent -> R.layout.exact_widget_text_silent
+            heading && rtl -> R.layout.exact_widget_heading_rtl
             heading -> R.layout.exact_widget_heading
+            rtl -> R.layout.exact_widget_text_rtl
             else -> R.layout.exact_widget_text
         }
         val views = RemoteViews(pkg, layout)
         views.setTextViewTextSize(R.id.exact_widget_view, COMPLEX_UNIT_DIP, group.first().size)
         if (letterSpacingEm != 0f) views.setFloat(R.id.exact_widget_view, "setLetterSpacing", letterSpacingEm)
         views.setTextViewText(R.id.exact_widget_view, shown)
-        if (rtl) views.setInt(R.id.exact_widget_view, "setTextDirection", View.TEXT_DIRECTION_RTL)
         val c = group.first().color
         if (c != null) color(views, R.id.exact_widget_view, "setTextColor", c, alpha)
         else if (alpha < 1f) views.setFloat(R.id.exact_widget_view, "setAlpha", alpha)

@@ -29,6 +29,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.TextAppearanceSpan
+import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import java.io.File
 import java.nio.file.Files
@@ -881,22 +882,29 @@ internal class Painter(
     ) {
         val runs = line.runs
         if (runs.isEmpty()) return
+        val defaultInk = Color(4, 100, 0, 0)
         val first = runs.first()
+        val firstEm = if (first.size > 0f) first.letterSpacing / first.size else 0f
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = first.size
             typeface = typefaceFor(first)
-            if (first.letterSpacing != 0f && first.size > 0f) letterSpacing = first.letterSpacing / first.size
+            if (firstEm != 0f) letterSpacing = firstEm
             if (first.tabular) fontFeatureSettings = "tnum"
             color = if (forceWhite) android.graphics.Color.WHITE
-            else first.color?.let { resolveColor(it, dark, alpha) } ?: android.graphics.Color.BLACK
+            else resolveColor(first.color ?: defaultInk, dark, alpha)
         }
 
-        val uniformLetterSpacing = runs.all { it.letterSpacing == first.letterSpacing }
+        val uniformLetterSpacing = runs.all { r ->
+            val em = if (r.size > 0f) r.letterSpacing / r.size else 0f
+            kotlin.math.abs(em - firstEm) <= 1e-4f
+        }
         val uniformFont = runs.all { it.fontAsset == first.fontAsset && it.family == first.family }
         if (!line.rtl && (!uniformLetterSpacing || !uniformFont)) {
             // Draw each run at its exact kernel x offset with its own Typeface & letter-spacing.
             for (run in runs) {
-                val sub = line.text.substring(run.start.coerceIn(0, line.text.length), run.end.coerceIn(0, line.text.length))
+                val a = run.start.coerceIn(0, line.text.length)
+                val b = run.end.coerceIn(a, line.text.length)
+                val sub = line.text.substring(a, b)
                 if (sub.isEmpty()) continue
                 val rp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     textSize = run.size
@@ -906,7 +914,7 @@ internal class Painter(
                     isUnderlineText = run.underline
                     isStrikeThruText = run.strike
                     color = if (forceWhite) android.graphics.Color.WHITE
-                    else run.color?.let { resolveColor(it, dark, alpha) } ?: android.graphics.Color.BLACK
+                    else resolveColor(run.color ?: defaultInk, dark, alpha)
                 }
                 canvas.drawText(sub, originX + (run.x - line.x), baselineY, rp)
             }
@@ -921,12 +929,14 @@ internal class Painter(
             if (a >= b) continue
             if (run.fontAsset == null) {
                 spannable.setSpan(TextAppearanceSpan(context, Inflater.styleOf(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            } else {
+                spannable.setSpan(TypefaceSpan(typefaceFor(run)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             if (first.size > 0f && kotlin.math.abs(run.size - first.size) > 0.01f) {
                 spannable.setSpan(RelativeSizeSpan(run.size / first.size), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val argb = if (forceWhite) android.graphics.Color.WHITE
-            else run.color?.let { resolveColor(it, dark, alpha) } ?: android.graphics.Color.BLACK
+            else resolveColor(run.color ?: defaultInk, dark, alpha)
             spannable.setSpan(ForegroundColorSpan(argb), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (run.underline) spannable.setSpan(UnderlineSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (run.strike) spannable.setSpan(StrikethroughSpan(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -934,13 +944,14 @@ internal class Painter(
         val layoutWidth = ceil(maxWidth).toInt().coerceAtLeast(1)
         val layout = StaticLayout.Builder.obtain(spannable, 0, spannable.length, paint, layoutWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setTextDirection(if (line.rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setTextDirection(if (line.rtl) TextDirectionHeuristics.RTL else TextDirectionHeuristics.LTR)
             .setIncludePad(false)
             .setMaxLines(1)
             .build()
         val top = baselineY - layout.getLineBaseline(0)
+        // ALIGN_NORMAL right-aligns RTL paragraphs inside layoutWidth; compensate with getLineLeft(0) so glyphs anchor at originX.
         canvas.save()
-        canvas.translate(originX, top)
+        canvas.translate(originX - layout.getLineLeft(0), top)
         layout.draw(canvas)
         canvas.restore()
     }
@@ -1045,7 +1056,7 @@ internal class Painter(
         }
         node.image?.let { img ->
             if (img.symbol != null) {
-                val argb = img.color?.let { resolveColor(it, dark) } ?: android.graphics.Color.BLACK
+                val argb = resolveColor(img.color ?: Color(4, 100, 0, 0), dark)
                 drawSymbol(canvas, node, img, img.symbol, argb)
             } else {
                 val cb = img.contentBox ?: floatArrayOf(0f, 0f, node.width, node.height)
