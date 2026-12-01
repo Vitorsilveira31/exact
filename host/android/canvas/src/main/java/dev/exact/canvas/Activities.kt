@@ -14,13 +14,18 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 /**
@@ -32,6 +37,28 @@ import kotlin.math.roundToInt
  * (with formatted fallback pre-37), status-bar chip, countdown/elapsed chronometer, deep-link tap URL, up to 3
  * interactive actions, category, lock-screen visibility, small/large icons, immediate dismissal tracking, and optional
  * direct FCM push handling (`push: true`).
+ *
+ * The host's sends come as requests (kind 24, [Requests]) on the main thread, `{"ticket", "command", "args"}` as the
+ * runner wrote them, or `{"enumerate": true}`. Each send is answered by its ticket, `{"ticket", "status", "body": {"id"}}`
+ * or `{"ticket", "status": 400, "error"}`, and then the activities the shade shows are listed, as Apple's arm answers
+ * and lists (`host/apple/activityarm/ActivityArm.swift`).
+ *
+ * The activity's id is its notification's tag, so the list is read again from
+ * [NotificationManager.getActiveNotifications] after the process is made again, and an activity the person dismissed
+ * is gone from it: a later send to it is refused, so it is never posted again. Its kind rides in the notification's
+ * extras; its state, which may hold fields the mapping does not show, is kept in the app's private preferences, since
+ * a notification listener reads every extra.
+ *
+ * Each activity is an app group of its own, keyed by its id, with a summary, so the system does not bundle several
+ * activities into one notification whose collapsed rows drop their progress and time: AOSP bundles an app's
+ * notifications outside an app group once two are shown, and from Android 16 a group without its summary as well.
+ * AOSP's shade shows a group of one child as that child and dismisses the summary with a dismissed child; a Live
+ * Update may be a group child, though never a summary (LLP 1126 D13).
+ *
+ * `notify` and `cancel` reach the shade a few main-thread turns later. A send is answered once the shade shows what it
+ * did, and until then the send's own post is the activity's, so a send that follows at once neither misses a start
+ * nor revives an end. Direct FCM pushes (`handlePush`) hand off to the main thread so all `pending` and shade
+ * transitions stay serialized on one thread and settle cleanly.
  */
 object Activities {
     private const val TAG = "ExactActivities"
@@ -40,6 +67,7 @@ object Activities {
     /** Every activity's group summary's id, tagged as its activity is. */
     private const val SUMMARY = ID + 1
     private const val KIND = "dev.exact.activity.kind"
+    private const val SHAPE = "dev.exact.activity.shape"
     private const val ENDED = "dev.exact.activity.ended"
     private const val STALE = "dev.exact.activity.stale"
     /** When the activity started, which orders the list as ActivityKit's is: an update moves a notification's post time. */
@@ -53,15 +81,23 @@ object Activities {
     private const val SHOWN_TRIES = 40
     /** How long an activity ended with the `default` policy stays, as iOS keeps one on the Lock Screen. */
     private const val KEPT_MS = 4 * 60 * 60 * 1000L
+    /** Maximum UTF-8 byte length of a pushed activity state JSON payload (matches bake's 4 KB envelope cap). */
+    private const val MAX_PUSH_STATE_BYTES = 4096
+    /** Maximum UTF-8 byte length decoded when reading an `app:/` image into memory for `ImageDecoder`. */
+    private const val MAX_ICON_BYTES = 8 * 1024 * 1024
+    /** Maximum number of segments accepted for a single `ProgressStyle` bar. */
+    private const val MAX_SEGMENTS = 64
+    private const val MAX_SEGMENT_LENGTH = 1_000_000.0
+    private const val PUSH_HANDOFF_SECONDS = 8L
 
     private const val ACTION_DISMISSED = "dev.exact.activity.DISMISSED"
     private const val ACTION_DISMISS = "dev.exact.activity.DISMISS"
     private const val EXTRA_ID = "dev.exact.activity.id"
 
-    var application: Context? = null
+    @Volatile var application: Context? = null
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
-    /** A send's post, or its cancel when [extras] is null, that the shade may not show yet. */
+    /** A send's post, or its cancel when [extras] is null, that the shade may not show yet. Main thread only. */
     private class Pending(val mark: Long, val extras: Bundle?)
     private val pending = HashMap<String, Pending>()
 
@@ -69,7 +105,19 @@ object Activities {
     private val deadline = Runnable { application?.let { report(it) } }
 
     /** Cached `symbol -> drawable resId` map loaded once from `res/xml/exact_shortcut_symbols.xml`. */
-    private var symbolCache: Map<String, Int>? = null
+    @Volatile private var symbolCache: Map<String, Int>? = null
+
+    /** Bounded main-thread cache for static manifest `assets/...` and `symbol:` icons, keyed by active asset root. */
+    private val iconCache = object : LinkedHashMap<String, Icon>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Icon>?): Boolean = size > 32
+    }
+
+    /** Cached active generation's `kind -> shape` map from `plans/activities.json`, keyed by active asset root. */
+    private var shapeCacheRoot: String? = null
+    private var shapeCache: Map<String, String> = emptyMap()
+
+    /** Cached active generation's `activities/<kind>.schema.json`, keyed by active asset root + kind. */
+    private val schemaCache = HashMap<String, JSONObject?>()
 
     /** Cached reflection handle for Android 16.1+ `Notification.Builder.setRequestPromotedOngoing(boolean)`. */
     private val requestPromotedMethod by lazy {
@@ -113,7 +161,7 @@ object Activities {
         val push: Boolean = false,
     )
 
-    internal var rows: Map<String, Row>? = null
+    @Volatile internal var rows: Map<String, Row>? = null
 
     private fun rows(context: Context): Map<String, Row> = rows ?: run {
         val id = context.resources.getIdentifier("exact_activities", "raw", context.packageName)
@@ -122,22 +170,22 @@ object Activities {
         (0 until list.length()).associate { i ->
             val row = list.getJSONObject(i)
             val android = row.getJSONObject("android")
-            val field = { key: String -> android.optString(key).takeIf { it.isNotEmpty() } }
+            val field = { key: String -> android.optNonEmptyString(key) }
             val kind = row.getString("kind")
             val actionsArray = android.optJSONArray("actions")
             val actions = if (actionsArray == null) emptyList() else List(minOf(3, actionsArray.length())) { j ->
                 val a = actionsArray.getJSONObject(j)
                 Action(
                     title = a.getString("title"),
-                    url = a.optString("url").takeIf { it.isNotEmpty() },
-                    urlField = a.optString("urlField").takeIf { it.isNotEmpty() },
+                    url = a.optNonEmptyString("url"),
+                    urlField = a.optNonEmptyString("urlField"),
                     dismiss = a.optBoolean("dismiss", false),
-                    icon = a.optString("icon").takeIf { it.isNotEmpty() },
+                    icon = a.optNonEmptyString("icon"),
                 )
             }
             kind to Row(
                 kind = kind,
-                channel = android.optString("channel", Channels.DEFAULT),
+                channel = android.optNonEmptyString("channel") ?: Channels.DEFAULT,
                 title = android.getString("title"),
                 text = field("text"),
                 progress = field("progress"),
@@ -151,8 +199,8 @@ object Activities {
                 url = field("url"),
                 largeIcon = field("largeIcon"),
                 category = field("category"),
-                chronometer = android.optString("chronometer", "auto").ifEmpty { "auto" },
-                visibility = android.optString("visibility", "private").ifEmpty { "private" },
+                chronometer = android.optNonEmptyString("chronometer") ?: "auto",
+                visibility = android.optNonEmptyString("visibility") ?: "private",
                 styledByProgress = android.optBoolean("styledByProgress", true),
                 icon = field("icon"),
                 trackerIcon = field("trackerIcon"),
@@ -190,43 +238,105 @@ object Activities {
 
     /**
      * Handle a direct FCM data-only push message targeting an Android Live Update (`exact_activity`: `start`, `update`,
-     * or `end`). Only activities declared with `"push": true` are admitted. Returns true when consumed.
+     * or `end`). Only activities declared with `"push": true` are admitted. Parses and bounds-checks the payload on the
+     * caller thread, then executes state mutations and shade settling strictly on the main thread. Returns true when
+     * consumed.
      */
     fun handlePush(context: Context, data: Map<String, String>): Boolean {
         val command = data["exact_activity"]?.takeIf { it.isNotEmpty() } ?: return false
+        if (command != "start" && command != "update" && command != "end") return true
+        val id = data["id"]?.takeIf(::isSafeActivityId) ?: return true
+        val rawState = data["state"]
+        val parsedState = if (rawState != null) {
+            if (rawState.toByteArray(Charsets.UTF_8).size > MAX_PUSH_STATE_BYTES) return true
+            runCatching { JSONObject(rawState) }.getOrNull() ?: return true
+        } else {
+            if (command != "end") return true
+            null
+        }
         val app = context.applicationContext
-        val state = runCatching { JSONObject(data["state"] ?: return true) }.getOrNull() ?: return true
-        runCatching {
-            when (command) {
-                "start" -> {
-                    val kind = data["kind"] ?: return true
-                    val row = rows(app)[kind] ?: return true
-                    if (!row.push) return true
-                    val explicitId = data["id"]?.takeIf { it.isNotEmpty() }
-                    start(app, kind, state, explicitId)
-                }
-                "update" -> {
-                    val id = data["id"] ?: return true
-                    val (row, _) = existing(app, id)
-                    if (!row.push) return true
-                    val alert = data["alert"]?.takeIf { it.isNotEmpty() }
-                    val stale = data["stale"]?.toLongOrNull()
-                    update(app, id, state, alert, stale)
-                }
-                "end" -> {
-                    val id = data["id"] ?: return true
-                    val (row, _) = existing(app, id)
-                    if (!row.push) return true
-                    val rawPolicy = data["policy"] ?: "default"
-                    val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
-                    end(app, id, state, policy)
+        val work = Runnable {
+            runCatching { executePushOnMain(app, command, id, data, parsedState) }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            work.run()
+        } else {
+            val done = CountDownLatch(1)
+            val posted = main.post {
+                try {
+                    work.run()
+                } finally {
+                    done.countDown()
                 }
             }
-            if (application != null && Exact.live) {
-                main.post { report(app) }
+            if (posted) {
+                try {
+                    done.await(PUSH_HANDOFF_SECONDS, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
             }
         }
         return true
+    }
+
+    private fun executePushOnMain(
+        app: Context,
+        command: String,
+        id: String,
+        data: Map<String, String>,
+        parsedState: JSONObject?,
+    ) {
+        val pushShape = data["shape"]?.takeIf { it.isNotEmpty() }
+        when (command) {
+            "start" -> {
+                val state = parsedState ?: return
+                val kind = data["kind"]?.takeIf { it.isNotEmpty() } ?: return
+                val row = rows(app)[kind] ?: return
+                if (!row.push) return
+                // Refuse to hijack or overwrite any existing or in-flight activity with the same tag.
+                if (pending.containsKey(id) || active(app, id) != null) return
+                val expectedShape = expectedShape(app, kind)
+                if (expectedShape != null && pushShape != null && pushShape != expectedShape) return
+                if (!conformsActivitySchema(app, kind, state)) return
+                start(app, kind, state, explicitId = id, shape = expectedShape ?: pushShape)
+            }
+            "update" -> {
+                val state = parsedState ?: return
+                val (row, extras) = existing(app, id)
+                if (!row.push) return
+                val expectedShape = extras.getString(SHAPE) ?: expectedShape(app, row.kind)
+                if (expectedShape != null && pushShape != null && pushShape != expectedShape) return
+                if (!conformsActivitySchema(app, row.kind, state)) return
+                val alert = data["alert"]?.takeIf { it.isNotEmpty() }
+                val stale = data["stale"]?.toLongOrNull()
+                update(app, id, state, alert, stale)
+            }
+            "end" -> {
+                val (row, extras) = existing(app, id)
+                if (!row.push) return
+                val rawPolicy = data["policy"] ?: "default"
+                val policy: Any = rawPolicy.toLongOrNull() ?: rawPolicy
+                if (parsedState == null && policy == "immediate") {
+                    pending[id] = Pending(System.nanoTime(), null)
+                    cancel(app, id)
+                    forget(app, id)
+                } else {
+                    val state = parsedState ?: states(app).getString(id, null)?.let {
+                        runCatching { JSONObject(it) }.getOrNull()
+                    } ?: return
+                    if (parsedState != null) {
+                        val expectedShape = extras.getString(SHAPE) ?: expectedShape(app, row.kind)
+                        if (expectedShape != null && pushShape != null && pushShape != expectedShape) return
+                        if (!conformsActivitySchema(app, row.kind, state)) return
+                    }
+                    end(app, id, state, policy)
+                }
+            }
+            else -> return
+        }
+        val mark = pending[id]?.mark ?: return
+        settlePush(app, id, mark, SHOWN_TRIES)
     }
 
     /** Receives swipe-away (`deleteIntent`) and explicit dismiss action buttons to clean up immediately. */
@@ -236,16 +346,18 @@ object Activities {
             val app = context.applicationContext
             when (intent.action) {
                 ACTION_DISMISS -> {
-                    pending.remove(id)
+                    val mark = System.nanoTime()
+                    pending[id] = Pending(mark, null)
                     cancel(app, id)
                     forget(app, id)
-                    if (application != null && Exact.live) main.post { report(app) }
+                    settlePush(app, id, mark, SHOWN_TRIES)
                 }
                 ACTION_DISMISSED -> {
-                    pending.remove(id)
+                    val mark = System.nanoTime()
+                    pending[id] = Pending(mark, null)
                     manager(app).cancel(id, SUMMARY)
                     forget(app, id)
-                    if (application != null && Exact.live) main.post { report(app) }
+                    settlePush(app, id, mark, SHOWN_TRIES)
                 }
             }
         }
@@ -278,6 +390,25 @@ object Activities {
         report(context)
     }
 
+    /** Ticket-less settle pass for FCM push updates and dismiss actions so `pending` never leaks. Main thread only. */
+    private fun settlePush(context: Context, id: String, mark: Long, tries: Int) {
+        val own = pending[id]?.takeIf { it.mark == mark }
+        val posted = active(context, id)
+        val shown = own == null || if (own.extras == null) posted == null else posted?.notification?.extras?.getLong(POST) == mark
+        if (!shown && tries > 0) {
+            main.postDelayed({ settlePush(context, id, mark, tries - 1) }, SHOWN_MS)
+            return
+        }
+        if (own != null) {
+            pending.remove(id)
+            if (!shown && own.extras != null && posted == null) {
+                cancel(context, id)
+                forget(context, id)
+            }
+        }
+        if (application != null && Exact.live) report(context)
+    }
+
     /** In front again, or the shade closed over the app: the person may have dismissed an activity or changed what
      * Settings allows. */
     fun resumed() {
@@ -288,6 +419,18 @@ object Activities {
     private fun JSONArray.optNullable(i: Int): Any? = if (i >= length() || isNull(i)) null else get(i)
 
     private fun JSONObject.optNullable(key: String): Any? = if (!has(key) || isNull(key)) null else get(key)
+
+    private fun JSONObject.optNonEmptyString(key: String): String? =
+        (optNullable(key) as? String)?.takeIf { it.isNotEmpty() }
+
+    private fun isSafeActivityId(id: String): Boolean =
+        id.isNotEmpty() && id.length <= 128 && id.all {
+            it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' || it == ':' || it == '-'
+        }
+
+    private fun isSafeAppPath(url: String): Boolean =
+        url.startsWith("/") && !url.startsWith("//") && url.any { !it.isWhitespace() } &&
+            url.none { it.isISOControl() || it == '\u2028' || it == '\u2029' }
 
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)!!
 
@@ -303,7 +446,13 @@ object Activities {
         cancel(id, ID)
     }
 
-    private fun start(context: Context, kind: String, state: JSONObject, explicitId: String? = null): String {
+    private fun start(
+        context: Context,
+        kind: String,
+        state: JSONObject,
+        explicitId: String? = null,
+        shape: String? = null,
+    ): String {
         val row = rows(context)[kind] ?: throw Refused("activity $kind has no android mapping in app.json's live_activities")
         check(row, state)
         val manager = manager(context)
@@ -312,7 +461,8 @@ object Activities {
         if (manager.getNotificationChannel(row.channel)?.importance == NotificationManager.IMPORTANCE_NONE) throw Refused("the person turned off channel ${row.channel} in Settings")
         val id = explicitId ?: UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
-        post(context, row, id, now, now, state, alert = null, ended = null, stale = null, first = true)
+        val resolvedShape = shape ?: expectedShape(context, kind)
+        post(context, row, id, now, now, state, alert = null, ended = null, stale = null, first = true, shape = resolvedShape)
         return id
     }
 
@@ -320,7 +470,19 @@ object Activities {
         val (row, extras) = existing(context, id)
         check(row, state)
         if (extras.getLong(ENDED, 0) != 0L) throw Refused("activity $id has ended")
-        post(context, row, id, System.currentTimeMillis(), extras.getLong(STARTED), state, alert = alert, ended = null, stale = stale, first = false)
+        post(
+            context,
+            row,
+            id,
+            System.currentTimeMillis(),
+            extras.getLong(STARTED),
+            state,
+            alert = alert,
+            ended = null,
+            stale = stale,
+            first = false,
+            shape = extras.getString(SHAPE),
+        )
         return id
     }
 
@@ -334,8 +496,21 @@ object Activities {
             policy is Number -> policy.toLong()
             else -> throw Refused("dismissal policy is immediate, default, or Unix milliseconds")
         }
-        if (until > now) post(context, row, id, now, extras.getLong(STARTED), state, alert = null, ended = until, stale = null, first = false)
-        else {
+        if (until > now) {
+            post(
+                context,
+                row,
+                id,
+                now,
+                extras.getLong(STARTED),
+                state,
+                alert = null,
+                ended = until,
+                stale = null,
+                first = false,
+                shape = extras.getString(SHAPE),
+            )
+        } else {
             pending[id] = Pending(System.nanoTime(), null)
             cancel(context, id)
             forget(context, id)
@@ -352,6 +527,93 @@ object Activities {
         val kind = extras.getString(KIND)
         val row = rows(context)[kind] ?: throw Refused("activity $id's kind $kind has no android mapping")
         return row to extras
+    }
+
+    /** Read the active generation's baked shape digest for [kind] from `plans/activities.json` when available. */
+    private fun expectedShape(context: Context, kind: String): String? {
+        val rootPath = AssetRoot.of(context).path
+        if (shapeCacheRoot != rootPath) {
+            shapeCacheRoot = rootPath
+            schemaCache.clear()
+            shapeCache = runCatching {
+                val file = AssetRoot.materialize(context, "plans/activities.json") ?: return@runCatching emptyMap()
+                val arr = JSONArray(file.readText())
+                buildMap {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val k = obj.optNonEmptyString("kind") ?: continue
+                        val s = obj.optNonEmptyString("shape") ?: continue
+                        put(k, s)
+                    }
+                }
+            }.getOrDefault(emptyMap())
+        }
+        return shapeCache[kind]
+    }
+
+    /** Validate a pushed state against the active generation's `activities/<kind>.schema.json` when present. */
+    private fun conformsActivitySchema(context: Context, kind: String, state: JSONObject): Boolean {
+        val rootPath = AssetRoot.of(context).path
+        if (shapeCacheRoot != rootPath) expectedShape(context, kind)
+        val schema = schemaCache.getOrPut(kind) {
+            runCatching {
+                val file = AssetRoot.materialize(context, "activities/$kind.schema.json") ?: return@runCatching null
+                JSONObject(file.readText())
+            }.getOrNull()
+        } ?: return true
+        return conformsSchema(state, schema)
+    }
+
+    private fun conformsSchema(value: Any?, schema: JSONObject): Boolean {
+        val anyOf = schema.optJSONArray("anyOf")
+        if (anyOf != null) {
+            return (0 until anyOf.length()).any { i ->
+                anyOf.optJSONObject(i)?.let { conformsSchema(value, it) } == true
+            }
+        }
+        return when (schema.optNonEmptyString("type")) {
+            "null" -> value == null || value === JSONObject.NULL
+            "boolean" -> value is Boolean
+            "number" -> value is Number && value.toDouble().isFinite()
+            "string" -> {
+                if (value !is String) return false
+                val enumValues = schema.optJSONArray("enum") ?: return true
+                (0 until enumValues.length()).any { enumValues.optString(it) == value }
+            }
+            "array" -> {
+                if (value !is JSONArray) return false
+                val itemSchema = schema.optJSONObject("items") ?: return true
+                (0 until value.length()).all { i ->
+                    val elem = if (value.isNull(i)) null else value.get(i)
+                    conformsSchema(elem, itemSchema)
+                }
+            }
+            "object" -> {
+                if (value !is JSONObject) return false
+                val props = schema.optJSONObject("properties") ?: JSONObject()
+                val req = schema.optJSONArray("required")
+                if (req != null) {
+                    for (i in 0 until req.length()) {
+                        val key = req.optString(i)
+                        if (!value.has(key)) return false
+                    }
+                }
+                val allowExtra = schema.optBoolean("additionalProperties", true)
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val propSchema = props.optJSONObject(key)
+                    if (propSchema == null) {
+                        if (!allowExtra) return false
+                        continue
+                    }
+                    val propVal = if (value.isNull(key)) null else value.get(key)
+                    if (!conformsSchema(propVal, propSchema)) return false
+                }
+                true
+            }
+            else -> true
+        }
     }
 
     /** The state has each field [row] shows, of the type the bake checked against the declared shape. */
@@ -389,13 +651,26 @@ object Activities {
      * out once it has [ended]. Its first post alerts as its channel does, and an update only with an [alert], as
      * ActivityKit's. Its group's [summary] follows its [first] post and precedes its end.
      */
-    private fun post(context: Context, row: Row, id: String, now: Long, started: Long, state: JSONObject, alert: String?, ended: Long?, stale: Long?, first: Boolean) {
+    private fun post(
+        context: Context,
+        row: Row,
+        id: String,
+        now: Long,
+        started: Long,
+        state: JSONObject,
+        alert: String?,
+        ended: Long?,
+        stale: Long?,
+        first: Boolean,
+        shape: String? = null,
+    ) {
         val text = { field: String? -> field?.let { state.optNullable(it) as? String } }
         val number = { field: String? -> field?.let { state.optNullable(it) as? Number }?.toDouble()?.takeIf { it.isFinite() } }
         val bool = { field: String? -> field?.let { state.optNullable(it) as? Boolean } }
         val mark = System.nanoTime()
         val extras = Bundle().apply {
             putString(KIND, row.kind)
+            if (!shape.isNullOrEmpty()) putString(SHAPE, shape)
             putLong(STARTED, started)
             putLong(POST, mark)
             if (ended != null) putLong(ENDED, ended)
@@ -418,7 +693,7 @@ object Activities {
             requestPromotedMethod?.let { runCatching { it.invoke(builder, true) } }
         }
         text(row.subText)?.let { builder.setSubText(it) }
-        text(row.largeIcon)?.let { decodeLargeIcon(context, it)?.let { bmp -> builder.setLargeIcon(bmp) } }
+        text(row.largeIcon)?.takeIf { !it.startsWith("symbol:") }?.let { iconFromSpec(context, it, maxPx = 192)?.let(builder::setLargeIcon) }
 
         val body = text(row.text)
         val progress = number(row.progress)
@@ -436,18 +711,21 @@ object Activities {
         if (ended != null) builder.setTimeoutAfter(ended - now)
 
         // Chronometer / countdown time display.
-        number(row.time)?.toLong()?.let { at ->
-            when (row.chronometer) {
-                "none" -> builder.setShowWhen(false)
-                "countdown" -> builder.setWhen(at).setShowWhen(true)
-                    .setUsesChronometer(ended == null && at > now)
-                    .setChronometerCountDown(true)
-                "elapsed" -> builder.setWhen(at).setShowWhen(true)
-                    .setUsesChronometer(ended == null && at <= now)
-                    .setChronometerCountDown(false)
-                else -> builder.setWhen(at).setShowWhen(true)
-                    .setUsesChronometer(ended == null)
-                    .setChronometerCountDown(at > now)
+        if (row.chronometer == "none") {
+            builder.setShowWhen(false)
+        } else {
+            number(row.time)?.toLong()?.let { at ->
+                when (row.chronometer) {
+                    "countdown" -> builder.setWhen(at).setShowWhen(true)
+                        .setUsesChronometer(ended == null && at > now)
+                        .setChronometerCountDown(true)
+                    "elapsed" -> builder.setWhen(at).setShowWhen(true)
+                        .setUsesChronometer(ended == null && at <= now)
+                        .setChronometerCountDown(false)
+                    else -> builder.setWhen(at).setShowWhen(true)
+                        .setUsesChronometer(ended == null)
+                        .setChronometerCountDown(at > now)
+                }
             }
         }
 
@@ -469,10 +747,10 @@ object Activities {
                 dismissBroadcast(context, id, ACTION_DISMISS, "action/$index")
             } else {
                 val targetUrl = action.url ?: text(action.urlField) ?: continue
-                if (targetUrl.isEmpty()) continue
-                tapIntent(context, id, targetUrl, "action/$index") ?: continue
+                if (!isSafeAppPath(targetUrl)) continue
+                tapIntent(context, id, targetUrl, "action/$index", requireUrl = true) ?: continue
             }
-            val actionIcon = action.icon?.let { iconFromSpec(context, it, maxPx = 48) }
+            val actionIcon = action.icon?.takeIf { it.startsWith("symbol:") }?.let { iconFromSpec(context, it, maxPx = 48) }
             builder.addAction(Notification.Action.Builder(actionIcon, action.title, actionPending).build())
         }
 
@@ -497,7 +775,11 @@ object Activities {
             if (indeterminate) {
                 style.setProgressIndeterminate(true)
             } else {
-                val max = if (segments.isNotEmpty()) segments.sumOf { it.length }.coerceAtLeast(1) else 100
+                val max = if (segments.isNotEmpty()) {
+                    segments.sumOf { it.length.toLong() }.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                } else {
+                    100
+                }
                 if (segments.isNotEmpty()) {
                     style.setProgressSegments(segments.map { seg ->
                         Notification.ProgressStyle.Segment(seg.length).apply {
@@ -507,8 +789,8 @@ object Activities {
                 }
                 if (points.isNotEmpty()) {
                     style.setProgressPoints(points.map { pt ->
-                        val rawPos = if (segments.isEmpty() && pt.position in 0.0..1.0) pt.position * max else pt.position
-                        Notification.ProgressStyle.Point(rawPos.roundToInt().coerceIn(0, max)).apply {
+                        val pos = (pt.position.coerceIn(0.0, 1.0) * max).roundToInt().coerceIn(0, max)
+                        Notification.ProgressStyle.Point(pos).apply {
                             pt.color?.let { setColor(it) }
                         }
                     })
@@ -533,19 +815,12 @@ object Activities {
     /** Android 17 `Notification.MetricStyle` when available on API 37+, falling back to formatted text on API 31–36. */
     private fun applyMetrics(builder: Notification.Builder, body: String?, metrics: List<MetricSpec>) {
         if (Build.VERSION.SDK_INT >= 37) {
-            val applied = runCatching {
-                val styleClass = Class.forName("android.app.Notification\$MetricStyle")
-                val metricClass = Class.forName("android.app.Notification\$MetricStyle\$Metric")
-                val style = styleClass.getDeclaredConstructor().newInstance() as Notification.Style
-                val addMetric = styleClass.getMethod("addMetric", metricClass)
-                val metricCtor = metricClass.getConstructor(CharSequence::class.java, CharSequence::class.java)
-                for (m in metrics) {
-                    addMetric.invoke(style, metricCtor.newInstance(m.label, m.value))
-                }
-                builder.setStyle(style)
-                true
-            }.getOrDefault(false)
-            if (applied) return
+            val style = Notification.MetricStyle()
+            for (m in metrics.take(3)) {
+                style.addMetric(Notification.Metric(Notification.Metric.FixedText(m.value), m.label))
+            }
+            builder.setStyle(style)
+            return
         }
         val formatted = metrics.joinToString(" · ") { "${it.label}: ${it.value}" }
         val combined = if (body.isNullOrEmpty()) formatted else "$body\n$formatted"
@@ -557,11 +832,12 @@ object Activities {
         if (array == null) return emptyList()
         return buildList {
             for (i in 0 until array.length()) {
+                if (size >= MAX_SEGMENTS) break
                 val obj = array.optJSONObject(i) ?: continue
                 val len = obj.optDouble("length", 0.0)
                 if (!len.isFinite() || len <= 0.0) continue
-                val color = obj.optString("color").takeIf { it.isNotEmpty() }?.let { parseColor(it) }
-                add(SegmentSpec(len.roundToInt().coerceAtLeast(1), color))
+                val color = obj.optNonEmptyString("color")?.let(::parseColor)
+                add(SegmentSpec(len.coerceAtMost(MAX_SEGMENT_LENGTH).roundToInt().coerceAtLeast(1), color))
             }
         }
     }
@@ -573,7 +849,7 @@ object Activities {
                 val obj = array.optJSONObject(i) ?: continue
                 val pos = obj.optDouble("position", Double.NaN)
                 if (!pos.isFinite() || pos < 0.0) continue
-                val color = obj.optString("color").takeIf { it.isNotEmpty() }?.let { parseColor(it) }
+                val color = obj.optNonEmptyString("color")?.let(::parseColor)
                 add(PointSpec(pos, color))
             }
         }
@@ -584,9 +860,8 @@ object Activities {
         return buildList {
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
-                val label = obj.optString("label")
-                val value = obj.optString("value")
-                if (label.isEmpty() || value.isEmpty()) continue
+                val label = obj.optNonEmptyString("label") ?: continue
+                val value = obj.optNonEmptyString("value") ?: continue
                 add(MetricSpec(label, value))
             }
         }
@@ -605,9 +880,9 @@ object Activities {
         "navigation" -> Notification.CATEGORY_NAVIGATION
         "status" -> Notification.CATEGORY_STATUS
         "transport" -> Notification.CATEGORY_TRANSPORT
-        "workout" -> if (Build.VERSION.SDK_INT >= 33) Notification.CATEGORY_WORKOUT else Notification.CATEGORY_STATUS
-        "stopwatch" -> if (Build.VERSION.SDK_INT >= 33) Notification.CATEGORY_STOPWATCH else Notification.CATEGORY_STATUS
-        "location_sharing" -> if (Build.VERSION.SDK_INT >= 33) Notification.CATEGORY_LOCATION_SHARING else Notification.CATEGORY_STATUS
+        "workout" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_WORKOUT else Notification.CATEGORY_STATUS
+        "stopwatch" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_STOPWATCH else Notification.CATEGORY_STATUS
+        "location_sharing" -> if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_LOCATION_SHARING else Notification.CATEGORY_STATUS
         "call" -> Notification.CATEGORY_CALL
         "event" -> Notification.CATEGORY_EVENT
         "reminder" -> Notification.CATEGORY_REMINDER
@@ -615,9 +890,17 @@ object Activities {
         else -> null
     }
 
-    private fun tapIntent(context: Context, id: String, url: String?, suffix: String = "tap"): PendingIntent? {
-        val intent = if (!url.isNullOrEmpty()) {
+    private fun tapIntent(
+        context: Context,
+        id: String,
+        url: String?,
+        suffix: String = "tap",
+        requireUrl: Boolean = false,
+    ): PendingIntent? {
+        val intent = if (!url.isNullOrEmpty() && isSafeAppPath(url)) {
             Activations.intent(context, "activities", "navigate", JSONArray(), url)
+        } else if (requireUrl) {
+            return null
         } else {
             context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
         }
@@ -643,64 +926,63 @@ object Activities {
             val resId = symbolDrawable(context, spec) ?: return null
             return Icon.createWithResource(context, resId)
         }
+        val clean = spec.removePrefix("/")
+        val cacheKey = if (clean.startsWith("assets/")) "${AssetRoot.of(context).path}|$clean|$maxPx" else null
+        if (cacheKey != null) iconCache[cacheKey]?.let { return it }
         val bmp = decodeAssetOrAppImage(context, spec, maxPx) ?: return null
-        return Icon.createWithBitmap(bmp)
+        val icon = Icon.createWithBitmap(bmp)
+        if (cacheKey != null) iconCache[cacheKey] = icon
+        return icon
     }
 
-    private fun decodeLargeIcon(context: Context, spec: String): Bitmap? =
-        decodeAssetOrAppImage(context, spec, maxPx = 192)
-
     private fun decodeAssetOrAppImage(context: Context, spec: String, maxPx: Int): Bitmap? {
+        if (spec.isEmpty() || '\u0000' in spec || '\\' in spec) return null
         val clean = spec.removePrefix("/")
-        if (clean.isEmpty() || clean.contains('\\') || clean.split('/').any { it == ".." || it == "." }) return null
         return runCatching {
-            val source = when {
-                spec.startsWith("assets/") -> {
-                    val file = AssetRoot.materialize(context, clean)
-                    if (file != null && file.isFile && !Files.isSymbolicLink(file.toPath())) {
-                        ImageDecoder.createSource(file)
-                    } else {
-                        val candidate = listOf("app/$clean", clean).firstOrNull { path ->
-                            runCatching { context.assets.open(path).close(); true }.getOrDefault(false)
-                        } ?: return null
-                        ImageDecoder.createSource(context.assets, candidate)
-                    }
+            when {
+                clean.startsWith("assets/") -> {
+                    if (clean.split('/').any { it.isEmpty() || it == ".." || it == "." }) return null
+                    // Always go through AssetRoot.materialize so signed OTA updates never fall back to APK assets.
+                    val file = AssetRoot.materialize(context, clean) ?: return null
+                    if (!file.isFile || Files.isSymbolicLink(file.toPath())) return null
+                    decodeScaled(ImageDecoder.createSource(file), maxPx)
                 }
                 spec.startsWith("app:/") -> {
-                    val rest = spec.removePrefix("app:/")
-                    val slash = rest.indexOf('/')
-                    if (slash <= 0) return null
-                    val space = rest.substring(0, slash)
-                    val rel = rest.substring(slash + 1)
-                    if (rel.isEmpty() || rel.split('/').any { it == ".." || it == "." }) return null
-                    val base = when (space) {
-                        "data" -> File(context.filesDir, "data/exact")
-                        "cache" -> File(context.cacheDir, "exact")
-                        "tmp" -> File(context.cacheDir, "exact")
-                        else -> return null
-                    }
-                    // Resolve inside the app's own data/cache/temporary tree without following symlinks.
-                    val sub = if (space == "tmp") "temporary" else space
-                    val candidates = base.listFiles()?.map { File(File(it, sub), rel) }.orEmpty()
-                    val target = candidates.firstOrNull { f ->
-                        f.isFile && !Files.isSymbolicLink(f.toPath()) &&
-                            f.canonicalPath.startsWith(base.canonicalPath + File.separator)
-                    } ?: return null
-                    ImageDecoder.createSource(target)
+                    // Use the app's confined Rust reader (O_NOFOLLOW, active appId, and agent scratch isolation).
+                    val pfd = try { Native.openApp(spec) } catch (_: LinkageError) { null } ?: return null
+                    val bytes = readBoundedBytes(pfd, MAX_ICON_BYTES) ?: return null
+                    decodeScaled(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), maxPx)
                 }
-                else -> return null
-            }
-            ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val w = info.size.width
-                val h = info.size.height
-                if (w > maxPx || h > maxPx) {
-                    val scale = minOf(maxPx.toFloat() / w, maxPx.toFloat() / h)
-                    decoder.setTargetSize((w * scale).roundToInt().coerceAtLeast(1), (h * scale).roundToInt().coerceAtLeast(1))
-                }
+                else -> null
             }
         }.getOrNull()
     }
+
+    private fun readBoundedBytes(pfd: ParcelFileDescriptor, maxBytes: Int): ByteArray? =
+        ParcelFileDescriptor.AutoCloseInputStream(pfd).use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        }
+
+    private fun decodeScaled(source: ImageDecoder.Source, maxPx: Int): Bitmap =
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val w = info.size.width
+            val h = info.size.height
+            if (w > maxPx || h > maxPx) {
+                val scale = minOf(maxPx.toFloat() / w, maxPx.toFloat() / h)
+                decoder.setTargetSize((w * scale).roundToInt().coerceAtLeast(1), (h * scale).roundToInt().coerceAtLeast(1))
+            }
+        }
 
     /** Resolve `symbol:<name>` against the APK's generated `xml/exact_shortcut_symbols` lookup table. */
     private fun symbolDrawable(context: Context, spec: String): Int? {
@@ -716,16 +998,19 @@ object Activities {
         val out = HashMap<String, Int>()
         runCatching {
             val parser = context.resources.getXml(xmlId)
-            var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT) {
-                if (event == XmlPullParser.START_TAG && parser.name == "symbol") {
-                    val name = parser.getAttributeValue(null, "name")
-                    val drawable = parser.getAttributeResourceValue(null, "drawable", 0)
-                    if (!name.isNullOrEmpty() && drawable != 0) out[name] = drawable
+            try {
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    if (event == XmlPullParser.START_TAG && parser.name == "symbol") {
+                        val name = parser.getAttributeValue(null, "name")
+                        val drawable = parser.getAttributeResourceValue(null, "drawable", 0)
+                        if (!name.isNullOrEmpty() && drawable != 0) out[name] = drawable
+                    }
+                    event = parser.next()
                 }
-                event = parser.next()
+            } finally {
+                parser.close()
             }
-            parser.close()
         }
         return out
     }
@@ -761,7 +1046,10 @@ object Activities {
         val list = JSONArray()
         var next = Long.MAX_VALUE
         val active = manager(context).activeNotifications
-        val shown = active.filter { it.id == ID && it.tag != null }
+        val shown = active.filter { posted ->
+            val tag = posted.tag
+            posted.id == ID && tag != null && (pending[tag] == null || pending[tag]?.extras != null)
+        }
         shown.sortedBy { it.notification.extras.getLong(STARTED) }.forEach { posted ->
             val extras = posted.notification.extras
             val kind = extras.getString(KIND) ?: return@forEach
@@ -777,7 +1065,7 @@ object Activities {
             // An end's summary update the system shed, which a completed progress is not, would outlive the activity.
             val head = active.firstOrNull { it.id == SUMMARY && it.tag == posted.tag }?.notification
             if (ended > now && head != null && head.flags and Notification.FLAG_ONGOING_EVENT != 0)
-                summary(context, posted.notification.channelId, posted.tag, icon(context), extras.getCharSequence(Notification.EXTRA_TITLE), ended, now)
+                summary(context, posted.notification.channelId, posted.tag, icon(context, rows(context)[kind]?.icon), extras.getCharSequence(Notification.EXTRA_TITLE), ended, now)
             list.put(JSONObject().put("id", posted.tag).put("kind", kind).put("state", states.getString(posted.tag, null) ?: "null")
                 .put("activityState", state).put("token", JSONObject.NULL).put("promoted", promoted))
         }

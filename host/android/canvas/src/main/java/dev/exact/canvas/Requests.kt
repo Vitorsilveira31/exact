@@ -213,7 +213,8 @@ internal class Requests(private val activity: ExactActivity) {
             // The app's page in Settings (LLP 1133.002 D11), or Live Updates promotion settings (`app-settings:live-updates`).
             "app-settings" -> {
                 if (uri.schemeSpecificPart == "live-updates") {
-                    liveUpdatesSettingsIntent()
+                    openLiveUpdatesSettings()
+                    return
                 } else {
                     Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
                 }
@@ -224,18 +225,41 @@ internal class Requests(private val activity: ExactActivity) {
         activity.startActivity(intent)
     }
 
-    /** Open Android 16.1+ Live Updates promotion settings when resolved, falling back to notification or app settings. */
-    private fun liveUpdatesSettingsIntent(): Intent {
+    /** Open Android 16+ Live Updates promotion settings when available, falling back cleanly on OEM errors. */
+    private fun openLiveUpdatesSettings() {
         val pm = activity.packageManager
-        if (Build.VERSION.SDK_INT >= 36) {
-            val promotion = Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS")
-                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName)
-            if (promotion.resolveActivity(pm) != null) return promotion
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= 36) {
+                add(
+                    Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName),
+                )
+            }
+            add(
+                Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName),
+            )
+            add(
+                Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", activity.packageName, null),
+                ),
+            )
         }
-        val notifications = Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, activity.packageName)
-        if (notifications.resolveActivity(pm) != null) return notifications
-        return Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+        var lastError: RuntimeException? = null
+        for ((index, candidate) in candidates.withIndex()) {
+            val isFallback = index == candidates.lastIndex
+            if (!isFallback && candidate.resolveActivity(pm) == null) continue
+            try {
+                activity.startActivity(candidate)
+                return
+            } catch (e: android.content.ActivityNotFoundException) {
+                lastError = e
+            } catch (e: SecurityException) {
+                lastError = e
+            }
+        }
+        throw lastError ?: android.content.ActivityNotFoundException("No settings activity available")
     }
 
     /**
