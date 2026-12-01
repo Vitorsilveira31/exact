@@ -55,7 +55,27 @@ internal class Painter(
     val scale: Float,
     private val appId: String? = null,
     private val assetRoots: List<File> = emptyList(),
+    private val budget: Budget = Budget(),
 ) {
+    /** Shared bitmap memory accumulator across all size variants of one widget update pass. */
+    internal class Budget(val maxBytes: Long = MAX_RENDER_BYTES) {
+        var totalBytes: Long = 0L
+            private set
+        private val created = ArrayList<Bitmap>()
+
+        fun record(bmp: Bitmap) {
+            totalBytes += bmp.allocationByteCount.toLong()
+            created.add(bmp)
+        }
+
+        fun remaining(): Long = (maxBytes - totalBytes).coerceAtLeast(MIN_BITMAP_BYTES)
+
+        fun recycleAll() {
+            for (bmp in created) if (!bmp.isRecycled) bmp.recycle()
+            created.clear()
+        }
+    }
+
     /** One bitmap when light and dark match, or a light/dark pair for `RemoteViews.setIcon`. */
     internal class DualBitmap(val light: Bitmap, val dark: Bitmap?)
 
@@ -72,7 +92,6 @@ internal class Painter(
     private val lightContext: Context by lazy { themed(false) }
     private val darkContext: Context by lazy { themed(true) }
     private val typefaces = HashMap<String, Typeface?>()
-    private var allocatedBytes = 0L
 
     private fun themed(dark: Boolean): Context {
         val cfg = Configuration(context.resources.configuration)
@@ -100,7 +119,7 @@ internal class Painter(
         val rawW = ceil(widthDp * effectiveScale).toInt().coerceAtLeast(1)
         val rawH = ceil(heightDp * effectiveScale).toInt().coerceAtLeast(1)
         var shrink = min(1f, min(MAX_DIM.toFloat() / rawW, MAX_DIM.toFloat() / rawH))
-        val remaining = (MAX_RENDER_BYTES - allocatedBytes).coerceAtLeast(MIN_BITMAP_BYTES)
+        val remaining = budget.remaining()
         val estBytes = (rawW * shrink).roundToInt().toLong() * (rawH * shrink).roundToInt().toLong() * 4L
         if (estBytes > remaining && estBytes > 0L) {
             shrink *= kotlin.math.sqrt(remaining.toDouble() / estBytes.toDouble()).toFloat()
@@ -108,7 +127,7 @@ internal class Painter(
         val w = (rawW * shrink).roundToInt().coerceAtLeast(1)
         val h = (rawH * shrink).roundToInt().coerceAtLeast(1)
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        allocatedBytes += w.toLong() * h.toLong() * 4L
+        budget.record(bmp)
         val canvas = Canvas(bmp)
         canvas.scale(w / widthDp, h / heightDp)
         draw(canvas)

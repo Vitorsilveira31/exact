@@ -123,5 +123,13 @@ class WidgetsTest {
         )
         assertNotNull(fitted)
         assertTrue(Widgets.parcelBytes(fitted!!) <= smallBytes + 128)
+
+        // Multi-size bitmap budget shares one byte cap across all variants even when parcel bytes are huge-limit.
+        val multiSizes = listOf(SizeF(232f, 232f), SizeF(332f, 232f), SizeF(232f, 332f))
+        val multiRoots = List(3) { root }
+        val bounded = Widgets.inflateWithinBudget(
+            context, links, 0.0, 0L, null, multiSizes, multiRoots, maxBytes = Int.MAX_VALUE, maxBitmapBytes = 160_000L,
+        )
+        assertNotNull(bounded)
     }
 }

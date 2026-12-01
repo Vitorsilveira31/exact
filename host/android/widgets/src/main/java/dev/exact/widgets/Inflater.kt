@@ -45,10 +45,11 @@ internal class Inflater(
     bitmapScale: Float = context.resources.displayMetrics.density.coerceAtMost(3f),
     appId: String? = null,
     assetRoots: List<File> = emptyList(),
+    bitmapBudget: Painter.Budget = Painter.Budget(),
 ) {
     private val pkg = context.packageName
     private val density = context.resources.displayMetrics.density
-    private val painter = Painter(context, ROLES, bitmapScale, appId, assetRoots)
+    private val painter = Painter(context, ROLES, bitmapScale, appId, assetRoots, bitmapBudget)
     private var linkIndex = 0
 
     /** The widget: [root] laid out at the launcher's size less [inset] a side, the system's content margin. */
@@ -208,7 +209,7 @@ internal class Inflater(
                     painter.renderSolidMask(node)?.let { mask ->
                         val fill = RemoteViews(pkg, R.layout.exact_widget_image_silent)
                         place(fill, R.id.exact_widget_view, x, y, node.width, node.height)
-                        fill.setImageViewBitmap(R.id.exact_widget_view, mask)
+                        setBitmapIcon(fill, R.id.exact_widget_view, mask)
                         paint(fill, R.id.exact_widget_view, background, alpha)
                         parent.addView(parentId, fill)
                     }
@@ -257,7 +258,7 @@ internal class Inflater(
                     val view = RemoteViews(pkg, if (speak) R.layout.exact_widget_image else R.layout.exact_widget_image_silent)
                     place(view, R.id.exact_widget_view, x + rendered.x, y + rendered.y, rendered.width, rendered.height)
                     if (rendered.maskColor != null) {
-                        view.setImageViewBitmap(R.id.exact_widget_view, rendered.bitmaps.light)
+                        setBitmapIcon(view, R.id.exact_widget_view, rendered.bitmaps.light)
                         paint(view, R.id.exact_widget_view, rendered.maskColor, alpha)
                     } else {
                         setDualBitmap(view, R.id.exact_widget_view, rendered.bitmaps)
@@ -321,7 +322,7 @@ internal class Inflater(
             painter.renderBorderMask(node, sides)?.let { mask ->
                 val view = RemoteViews(pkg, R.layout.exact_widget_image_silent)
                 place(view, R.id.exact_widget_view, x, y, node.width, node.height)
-                view.setImageViewBitmap(R.id.exact_widget_view, mask)
+                setBitmapIcon(view, R.id.exact_widget_view, mask)
                 paint(view, R.id.exact_widget_view, distinctColors[0], alpha)
                 parent.addView(parentId, view)
             }
@@ -352,7 +353,7 @@ internal class Inflater(
             val mask = painter.renderSymbolMask(node, img, img.symbol) ?: return
             val view = RemoteViews(pkg, layout)
             place(view, R.id.exact_widget_view, x, y, node.width, node.height)
-            view.setImageViewBitmap(R.id.exact_widget_view, mask)
+            setBitmapIcon(view, R.id.exact_widget_view, mask)
             val tint = img.color ?: Color(4, 100, 0, 0)
             paint(view, R.id.exact_widget_view, tint, alpha)
             if (speak) view.setContentDescription(R.id.exact_widget_view, label)
@@ -364,7 +365,7 @@ internal class Inflater(
         val bmp = painter.renderRaster(node, img, asTemplateMask = tint != null) ?: return
         val view = RemoteViews(pkg, layout)
         place(view, R.id.exact_widget_view, x, y, node.width, node.height)
-        view.setImageViewBitmap(R.id.exact_widget_view, bmp)
+        setBitmapIcon(view, R.id.exact_widget_view, bmp)
         if (tint != null) paint(view, R.id.exact_widget_view, tint, alpha)
         else if (alpha < 1f) view.setFloat(R.id.exact_widget_view, "setAlpha", alpha)
         if (speak) view.setContentDescription(R.id.exact_widget_view, label)
@@ -397,7 +398,7 @@ internal class Inflater(
             val speak = !hidden && label != null
             val view = RemoteViews(pkg, if (speak) R.layout.exact_widget_image else R.layout.exact_widget_image_silent)
             place(view, R.id.exact_widget_view, x, y, node.width, node.height)
-            view.setImageViewBitmap(R.id.exact_widget_view, mask)
+            setBitmapIcon(view, R.id.exact_widget_view, mask)
             paint(view, R.id.exact_widget_view, progress.color, alpha)
             if (speak) view.setContentDescription(R.id.exact_widget_view, label)
             parent.addView(parentId, view)
@@ -569,11 +570,16 @@ internal class Inflater(
         return views
     }
 
+    private fun setBitmapIcon(views: RemoteViews, id: Int, bitmap: android.graphics.Bitmap) {
+        // Icon.createWithBitmap uses ashmem (asShared) on Android 12–16+, avoiding raw inline Binder pixel parcels on API 31.
+        views.setImageViewIcon(id, Icon.createWithBitmap(bitmap))
+    }
+
     private fun setDualBitmap(views: RemoteViews, id: Int, dual: Painter.DualBitmap) {
         if (dual.dark != null) {
             views.setIcon(id, "setImageIcon", Icon.createWithBitmap(dual.light), Icon.createWithBitmap(dual.dark))
         } else {
-            views.setImageViewBitmap(id, dual.light)
+            setBitmapIcon(views, id, dual.light)
         }
     }
 

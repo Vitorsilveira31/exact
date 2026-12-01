@@ -89,7 +89,13 @@ internal object Widgets {
         var due = store.due()
         timeline?.next(now)?.let { due = minOf(due, it) }
         var instant = Double.POSITIVE_INFINITY
-        for (id in placed) render(context, manager, kind, id, timeline, now)?.let { instant = minOf(instant, it) }
+        for (id in placed) {
+            try {
+                render(context, manager, kind, id, timeline, now)?.let { instant = minOf(instant, it) }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "widget $kind #$id: $e")
+            }
+        }
         alarm(context, kind, minOf(due, approach(instant, now)))
     }
 
@@ -129,11 +135,23 @@ internal object Widgets {
             Log.w(TAG, "widget $kind: views stayed past $MAX_BYTES bytes even at minimum bitmap scale")
             return null
         }
-        manager.updateAppWidget(id, views)
+        try {
+            manager.updateAppWidget(id, views)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "widget $kind #$id: updateAppWidget: $e")
+            return null
+        }
         return next
     }
 
-    /** Inflate all size variants, stepping bitmap scale down if the combined parcel exceeds [MAX_BYTES]. */
+    /** Conservative bitmap memory ceiling across all size variants in one update (below AppWidgetService's 6*W*H cap). */
+    internal fun maxBitmapMemoryBytes(context: Context): Long {
+        val dm = context.resources.displayMetrics
+        val displayCap = 4L * dm.widthPixels.toLong() * dm.heightPixels.toLong()
+        return minOf(displayCap, MAX_BITMAP_MEMORY_BYTES).coerceAtLeast(MIN_BITMAP_MEMORY_BYTES)
+    }
+
+    /** Inflate all size variants, stepping bitmap scale down if the combined parcel or total bitmap memory exceeds limits. */
     internal fun inflateWithinBudget(
         context: Context,
         links: Links,
@@ -143,6 +161,7 @@ internal object Widgets {
         sizes: List<SizeF>,
         roots: List<Node>,
         maxBytes: Int = MAX_BYTES,
+        maxBitmapBytes: Long = maxBitmapMemoryBytes(context),
     ): RemoteViews? {
         val density = context.resources.displayMetrics.density
         val start = density.coerceAtMost(3f)
@@ -153,13 +172,18 @@ internal object Widgets {
             }
         }
         for (scale in scales) {
+            val budget = Painter.Budget(maxBitmapBytes)
             val variants = LinkedHashMap<SizeF, RemoteViews>()
             for (i in roots.indices) {
-                variants[sizes[i]] = Inflater(context, links, now, elapsed, bitmapScale = scale, appId = appId).widget(roots[i], INSET)
+                variants[sizes[i]] = Inflater(
+                    context, links, now, elapsed,
+                    bitmapScale = scale, appId = appId, bitmapBudget = budget,
+                ).widget(roots[i], INSET)
             }
             val views = if (variants.size == 1) variants.values.first() else RemoteViews(variants)
             val bytes = parcelBytes(views)
-            if (bytes <= maxBytes) return views
+            if (bytes <= maxBytes && budget.totalBytes <= maxBitmapBytes) return views
+            budget.recycleAll()
         }
         return null
     }
@@ -235,6 +259,8 @@ internal object Widgets {
 
     /** Half the binder's 1 MB transaction (D2). */
     private const val MAX_BYTES = 500_000
+    private const val MAX_BITMAP_MEMORY_BYTES = 6L * 1024L * 1024L
+    private const val MIN_BITMAP_MEMORY_BYTES = 1024L * 1024L
 }
 
 /** A kind's kept timeline and when its next refresh is due, and each placement's chosen configuration, outside backup
