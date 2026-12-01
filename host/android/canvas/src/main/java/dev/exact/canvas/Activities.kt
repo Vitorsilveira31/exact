@@ -112,12 +112,12 @@ object Activities {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Icon>?): Boolean = size > 32
     }
 
-    /** Cached active generation's `kind -> shape` map from `plans/activities.json`, keyed by active asset root. */
-    private var shapeCacheRoot: String? = null
+    /** Cached active generation's `kind -> shape` map from `plans/activities.json`, keyed by file stamp. */
+    private var shapeCacheStamp: String? = null
     private var shapeCache: Map<String, String> = emptyMap()
 
-    /** Cached active generation's `activities/<kind>.schema.json`, keyed by active asset root + kind. */
-    private val schemaCache = HashMap<String, JSONObject?>()
+    /** Cached active generation's `activities/<kind>.schema.json`, keyed by file stamp. */
+    private val schemaCache = HashMap<String, Pair<String, JSONObject>>()
 
     /** Cached reflection handle for Android 16.1+ `Notification.Builder.setRequestPromotedOngoing(boolean)`. */
     private val requestPromotedMethod by lazy {
@@ -531,12 +531,11 @@ object Activities {
 
     /** Read the active generation's baked shape digest for [kind] from `plans/activities.json` when available. */
     private fun expectedShape(context: Context, kind: String): String? {
-        val rootPath = AssetRoot.of(context).path
-        if (shapeCacheRoot != rootPath) {
-            shapeCacheRoot = rootPath
-            schemaCache.clear()
+        val file = AssetRoot.materialize(context, "plans/activities.json") ?: return null
+        val stamp = "${file.path}:${file.lastModified()}:${file.length()}"
+        if (shapeCacheStamp != stamp) {
+            shapeCacheStamp = stamp
             shapeCache = runCatching {
-                val file = AssetRoot.materialize(context, "plans/activities.json") ?: return@runCatching emptyMap()
                 val arr = JSONArray(file.readText())
                 buildMap {
                     for (i in 0 until arr.length()) {
@@ -553,13 +552,13 @@ object Activities {
 
     /** Validate a pushed state against the active generation's `activities/<kind>.schema.json` when present. */
     private fun conformsActivitySchema(context: Context, kind: String, state: JSONObject): Boolean {
-        val rootPath = AssetRoot.of(context).path
-        if (shapeCacheRoot != rootPath) expectedShape(context, kind)
-        val schema = schemaCache.getOrPut(kind) {
-            runCatching {
-                val file = AssetRoot.materialize(context, "activities/$kind.schema.json") ?: return@runCatching null
-                JSONObject(file.readText())
-            }.getOrNull()
+        val file = AssetRoot.materialize(context, "activities/$kind.schema.json") ?: return true
+        val stamp = "${file.path}:${file.lastModified()}:${file.length()}"
+        val cached = schemaCache[kind]
+        val schema = if (cached != null && cached.first == stamp) {
+            cached.second
+        } else {
+            runCatching { JSONObject(file.readText()) }.getOrNull()?.also { schemaCache[kind] = stamp to it }
         } ?: return true
         return conformsSchema(state, schema)
     }

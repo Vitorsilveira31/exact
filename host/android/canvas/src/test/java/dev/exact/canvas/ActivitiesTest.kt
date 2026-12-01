@@ -3,10 +3,12 @@ package dev.exact.canvas
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.os.Build
 import android.os.Looper
 import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -17,8 +19,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
-/** What a live activity posts (LLP 1126 D13) on Android 14 and 15, where the system bundles notifications outside an app group. */
+/** What a live activity posts (LLP 1126 D13) on Android 14 and 15, including rich fields, dismissal, and FCM pushes. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34, 35], manifest = Config.NONE, shadows = [ActivitiesTest.Host::class])
 class ActivitiesTest {
@@ -28,6 +33,7 @@ class ActivitiesTest {
             val reports = ArrayList<JSONObject>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun activities(report: String) { reports += JSONObject(report) }
+            @JvmStatic @Implementation fun assetRoot(): String? = null
         }
     }
 
@@ -37,9 +43,17 @@ class ActivitiesTest {
 
     @Before fun setUp() {
         Host.reports.clear()
+        Exact.live = false
+        manager.cancelAll()
         manager.createNotificationChannel(NotificationChannel("trips", "Trips", NotificationManager.IMPORTANCE_DEFAULT))
         Activities.application = context
         Activities.rows = mapOf("departure" to Activities.Row("departure", "trips", "label", "detail", "done", null, "at"))
+    }
+
+    @After fun tearDown() {
+        Exact.live = false
+        manager.cancelAll()
+        Activities.rows = null
     }
 
     private fun state(label: String, done: Double) = JSONObject().put("label", label).put("detail", "Platform 2").put("done", done).put("at", System.currentTimeMillis() + 600_000)
@@ -197,12 +211,184 @@ class ActivitiesTest {
         val bigText = child.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
         assertTrue("bigText contains metrics: $bigText", bigText.contains("Pace: 4:52/km · HR: 158 bpm"))
 
-        // Firing DismissReceiver with ACTION_DISMISS cancels both child and summary immediately.
+        // Firing DismissReceiver with ACTION_DISMISS cancels both child and summary and reports clean foreground state.
+        Exact.live = true
+        Host.reports.clear()
         val dismissIntent = shadowOf(child.deleteIntent).savedIntent
         dismissIntent.action = "dev.exact.activity.DISMISS"
         Activities.DismissReceiver().onReceive(context, dismissIntent)
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(posts(id).isEmpty())
+        assertEquals(0, listed())
+    }
+
+    @Test fun chronometerNoneWithoutWhenAndNullMetricFieldsAndProgressStyleClamping() {
+        Activities.rows = mapOf(
+            "metricsKind" to Activities.Row(
+                kind = "metricsKind",
+                channel = "trips",
+                title = "title",
+                metrics = "metrics",
+                chronometer = "none",
+            ),
+            "progressKind" to Activities.Row(
+                kind = "progressKind",
+                channel = "trips",
+                title = "title",
+                progress = "progress",
+                segments = "segments",
+                points = "points",
+                chip = "chip",
+            ),
+        )
+        val metricsPayload = JSONObject()
+            .put("title", "Stats")
+            .put(
+                "metrics",
+                JSONArray()
+                    .put(JSONObject().put("label", "Pace").put("value", "5:00/km"))
+                    .put(JSONObject().put("label", "HR").put("value", JSONObject.NULL)),
+            )
+        val mId = send("startActivity", "metricsKind", metricsPayload).getJSONObject("body").getString("id")
+        val mChild = posts(mId).single { !it.summary() }.notification
+        assertFalse("chronometer=none hides timestamp even without when", mChild.extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true))
+        val mText = mChild.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertEquals("Pace: 5:00/km", mText)
+
+        // Segments with huge values clamp safely without Int overflow, and points use 0..1 fraction.
+        val progressPayload = JSONObject()
+            .put("title", "Delivery")
+            .put("progress", 0.5)
+            .put("chip", "4 min")
+            .put(
+                "segments",
+                JSONArray()
+                    .put(JSONObject().put("length", 2_000_000_000.0).put("color", "#2563EB"))
+                    .put(JSONObject().put("length", 2_000_000_000.0).put("color", JSONObject.NULL)),
+            )
+            .put(
+                "points",
+                JSONArray()
+                    .put(JSONObject().put("position", 0.5).put("color", "#10B981"))
+                    .put(JSONObject().put("position", 1.0).put("color", JSONObject.NULL)),
+            )
+        val pId = send("startActivity", "progressKind", progressPayload).getJSONObject("body").getString("id")
+        val pChild = posts(pId).single { !it.summary() }.notification
+        assertEquals("Delivery", pChild.extras.getString(Notification.EXTRA_TITLE))
+        if (Build.VERSION.SDK_INT >= 36) {
+            assertEquals("4 min", pChild.shortCriticalText)
+        }
+    }
+
+    @Test fun fcmPushRunsSafelyFromBackgroundThreadBlocksHijackAndValidatesShapeAndSchema() {
+        Activities.rows = mapOf(
+            "remote" to Activities.Row(kind = "remote", channel = "trips", title = "title", text = "detail", push = true),
+            "localOnly" to Activities.Row(kind = "localOnly", channel = "trips", title = "title", push = false),
+        )
+        // Start a non-push activity locally and verify FCM cannot hijack its ID.
+        val localId = send("startActivity", "localOnly", JSONObject().put("title", "Private Local")).getJSONObject("body").getString("id")
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "remote",
+            "id" to localId,
+            "state" to """{"title":"Hijacked","detail":"Bad"}""",
+        )))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Private Local", posts(localId).single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+
+        // Materialize shape registry + state schema into AssetRoot and verify shape & schema validation.
+        AssetRoot.prepare(context)
+        val root = AssetRoot.of(context)
+        File(root, "plans").mkdirs()
+        File(root, "activities").mkdirs()
+        val digest = "a".repeat(64)
+        File(root, "plans/activities.json").writeText("""[{"kind":"remote","shape":"$digest"}]""")
+        File(root, "activities/remote.schema.json").writeText(
+            """{"type":"object","properties":{"title":{"type":"string"},"detail":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["title","detail"],"additionalProperties":false}""",
+        )
+
+        // Wrong shape digest is refused.
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "remote",
+            "id" to "shape-bad",
+            "shape" to "b".repeat(64),
+            "state" to """{"title":"Old","detail":null}""",
+        )))
+        assertTrue(posts("shape-bad").isEmpty())
+
+        // Extra undeclared field is refused by schema.
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "remote",
+            "id" to "schema-bad",
+            "shape" to digest,
+            "state" to """{"title":"Bad","detail":null,"extra":1}""",
+        )))
+        assertTrue(posts("schema-bad").isEmpty())
+
+        // Oversized (>4096 bytes) state and bad IDs are refused.
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "remote",
+            "id" to "bad id with spaces",
+            "state" to """{"title":"Bad","detail":null}""",
+        )))
+        assertTrue(posts("bad id with spaces").isEmpty())
+        val huge = "x".repeat(4100)
+        assertTrue(Activities.handlePush(context, mapOf(
+            "exact_activity" to "start",
+            "kind" to "remote",
+            "id" to "huge-state",
+            "state" to """{"title":"$huge","detail":null}""",
+        )))
+        assertTrue(posts("huge-state").isEmpty())
+
+        // Background-thread FCM delivery hands off to main thread, settles pending, and reports live.
+        Exact.live = true
+        Host.reports.clear()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit<Boolean> {
+                Activities.handlePush(context, mapOf(
+                    "exact_activity" to "start",
+                    "kind" to "remote",
+                    "id" to "bg-push-1",
+                    "shape" to digest,
+                    "state" to """{"title":"Gate Open","detail":"B12"}""",
+                ))
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!future.isDone && System.nanoTime() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertTrue(future.get(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Gate Open", posts("bg-push-1").single { !it.summary() }.notification.extras.getString(Notification.EXTRA_TITLE))
+            assertTrue("foreground report emitted after background push settled", Host.reports.any { it.has("activities") })
+
+            // Stateless immediate end cancels without requiring `state`.
+            val endFuture = executor.submit<Boolean> {
+                Activities.handlePush(context, mapOf(
+                    "exact_activity" to "end",
+                    "id" to "bg-push-1",
+                    "policy" to "immediate",
+                ))
+            }
+            val endDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!endFuture.isDone && System.nanoTime() < endDeadline) {
+                shadowOf(Looper.getMainLooper()).idle()
+                Thread.sleep(10)
+            }
+            assertTrue(endFuture.get(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(posts("bg-push-1").isEmpty())
+        } finally {
+            executor.shutdownNow()
+            File(root, "plans/activities.json").delete()
+            File(root, "activities/remote.schema.json").delete()
+        }
     }
 
     @Test fun fcmPushStartsUpdatesAndEndsPushEnabledActivitiesAndIgnoresNonPushOnes() {

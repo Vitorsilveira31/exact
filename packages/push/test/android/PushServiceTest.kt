@@ -179,4 +179,47 @@ class PushServiceTest {
         assertEquals(0, Session.boots)
         assertTrue(Session.wakes.isEmpty())
     }
+
+    @Test fun anExactActivityDataMessageShortCircuitsWithoutBootingHeadlessSession() {
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        manager.createNotificationChannel(
+            android.app.NotificationChannel("trips", "Trips", android.app.NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        dev.exact.canvas.Activities.rows = mapOf(
+            "delivery" to dev.exact.canvas.Activities.Row(
+                kind = "delivery",
+                channel = "trips",
+                title = "title",
+                push = true,
+            ),
+        )
+        try {
+            val service = Robolectric.buildService(PushService::class.java).get()
+            val message = RemoteMessage.Builder("sender")
+                .setMessageId("live-update-42")
+                .addData("exact_activity", "start")
+                .addData("kind", "delivery")
+                .addData("id", "order-42")
+                .addData("state", """{"title":"Driver nearby"}""")
+                .build()
+            val delivery = worker.submit { service.onMessageReceived(message) }
+            val limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!delivery.isDone && System.nanoTime() < limit) {
+                main.idle()
+                Thread.sleep(10)
+            }
+            delivery.get(5, TimeUnit.SECONDS)
+            main.idle()
+            assertEquals("exact_activity push must not boot headless session", 0, Session.boots)
+            assertTrue("exact_activity push must not raise generic push wake", Session.wakes.isEmpty())
+            val posted = manager.activeNotifications.firstOrNull {
+                it.tag == "order-42" && it.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY == 0
+            }
+            assertNotNull("Live Update notification must be posted directly", posted)
+            assertEquals("Driver nearby", posted!!.notification.extras.getString(android.app.Notification.EXTRA_TITLE))
+        } finally {
+            manager.cancelAll()
+            dev.exact.canvas.Activities.rows = null
+        }
+    }
 }

@@ -1134,7 +1134,8 @@ milliseconds, controlled by optional `chronometer` (`"auto"`, `"countdown"`,
 (`setChronometerCountDown(true)`) and past ones count up. `progress` names a
 `number` (or `option<number>`) field from 0 to 1, optionally paired with
 `indeterminate` (`bool | option<bool>`), `segments` (list of `{length, color?}`
-records), `points` (list of `{position, color?}` records), `styledByProgress`
+records), `points` (list of `{position, color?}` records, where `position` is a
+fraction from 0 to 1), `styledByProgress`
 (boolean, default true), and `trackerIcon` / `startIcon` / `endIcon`
 (`symbol:<name>` or `assets/...` paths) for Android 16's `ProgressStyle`, with
 a standard progress bar on Android 12–15. When no progress is shown, `metrics`
@@ -1160,14 +1161,19 @@ the app; otherwise it stays an ordinary ongoing notification. `exactActivities()
 exposes `canPostPromotedNotifications: bool` (the platform's
 `NotificationManager.canPostPromotedNotifications()` on Android 16+, false
 elsewhere) and per-activity `promoted: bool` (`FLAG_PROMOTED_ONGOING`).
-`openURL("app-settings:live-updates")` opens Android 16.1+'s Live Updates
-promotion settings when available, falling back to the app's notification or
-details settings. For `push: true` activities, data-only FCM messages carrying
-`exact_activity` (`"start"`, `"update"`, `"end"`) advance the Live Update
+`openURL("app-settings:live-updates")` opens Android 16+'s Live Updates
+promotion settings (`ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS`) when
+available, falling back to the app's notification or details settings on
+Android, the app's Settings page on iOS and macOS, and refusing like
+`app-settings:` on the web. For `push: true` activities, data-only FCM messages
+carrying `exact_activity` (`"start"`, `"update"`, `"end"`), required `id`,
+`kind` (on `"start"`), `state` JSON up to 4 KB (optional on immediate `"end"`),
+and optional `shape`, `alert`, `stale`, and `policy` advance the Live Update
 directly even while the app is in the background. The activity's id is its
 notification's tag, so a relaunched process lists it again. If the person
-dismisses it, `deleteIntent` cleans up its summary and updates `exactActivities()`
-immediately, and a later send to it is refused. A send is answered once the system shows its notification.
+dismisses it, `deleteIntent` cleans up its summary and updates
+`exactActivities()` immediately, and a later send to it is refused. A send is
+answered once the system shows its notification.
 Several activities stay separate notifications where Android would bundle an
 app's notifications into one whose collapsed rows show only titles: each is a
 notification group of its own (LLP 1126 D13). Android 16 still bundles six or

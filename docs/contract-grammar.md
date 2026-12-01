@@ -581,6 +581,8 @@ compatibility-changing binary update follows LLP 1126.001 §5 Q6’s device gate
 
 `resource activities = exactActivities() as shape Activities` reads a record
 whose fields are `activities: Activity[]`, `frequentPushesEnabled: bool`,
+`canPostPromotedNotifications: bool` (Android 16+'s
+`NotificationManager.canPostPromotedNotifications()`; false elsewhere),
 `linked: bool` (the host packaged its arm), `pushToStartToken:
 option<string>` and `pushToStartActivities: PushStartActivity[]`.
 An activity has `id`, `kind`, `state` (a JSON string), `activityState`
