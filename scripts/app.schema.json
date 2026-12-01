@@ -375,14 +375,45 @@
             "type": "object",
             "additionalProperties": false,
             "required": ["title"],
-            "description": "Android's ongoing notification for this activity, which asks to be promoted to a Live Update. Each field but channel names a field of the state shape.",
+            "description": "Android's ongoing notification for this activity, which asks to be promoted to a Live Update.",
             "properties": {
               "channel": { "type": "string", "minLength": 1, "default": "default", "description": "A channel host.android.notificationChannels declares, or \"default\"; not one of importance \"min\"." },
               "title": { "type": "string", "minLength": 1, "description": "A string field: the notification's title." },
               "text": { "type": "string", "minLength": 1, "description": "A string field: the notification's text." },
+              "subText": { "type": "string", "minLength": 1, "description": "A string field: header subtext (`setSubText`)." },
               "progress": { "type": "string", "minLength": 1, "description": "A number field, 0 to 1: the progress bar." },
+              "indeterminate": { "type": "string", "minLength": 1, "description": "A bool field: indeterminate progress mode." },
+              "segments": { "type": "string", "minLength": 1, "description": "A list field of `{length, color?}` records for Android 16 ProgressStyle segments." },
+              "points": { "type": "string", "minLength": 1, "description": "A list field of `{position, color?}` records for Android 16 ProgressStyle milestone points." },
+              "metrics": { "type": "string", "minLength": 1, "description": "A list field of `{label, value}` records for Android 17 MetricStyle (formatted fallback pre-37)." },
               "chip": { "type": "string", "minLength": 1, "description": "A string field: the status-bar chip's text, whole under 7 characters." },
-              "when": { "type": "string", "minLength": 1, "description": "A number field of Unix milliseconds: counted down in the chip while ahead, up once past." }
+              "when": { "type": "string", "minLength": 1, "description": "A number field of Unix milliseconds: counted down while ahead, up once past." },
+              "url": { "type": "string", "minLength": 1, "description": "A string field: deep-link URL opened on notification tap." },
+              "largeIcon": { "type": "string", "minLength": 1, "description": "A string field (`assets/...` or `app:/...`): optional large icon." },
+              "category": { "type": "string", "enum": ["progress", "navigation", "status", "transport", "workout", "stopwatch", "location_sharing", "call", "event", "reminder", "service"] },
+              "chronometer": { "type": "string", "enum": ["auto", "countdown", "elapsed", "none"], "default": "auto" },
+              "visibility": { "type": "string", "enum": ["public", "private", "secret"], "default": "private" },
+              "styledByProgress": { "type": "boolean", "default": true },
+              "icon": { "type": "string", "minLength": 1, "description": "Monochrome `symbol:<name>` small status-bar icon." },
+              "trackerIcon": { "type": "string", "minLength": 1, "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle tracker." },
+              "startIcon": { "type": "string", "minLength": 1, "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle start." },
+              "endIcon": { "type": "string", "minLength": 1, "description": "`symbol:<name>` or `assets/...` icon for ProgressStyle end." },
+              "actions": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["title"],
+                  "properties": {
+                    "title": { "type": "string", "minLength": 1 },
+                    "url": { "type": "string", "minLength": 1 },
+                    "urlField": { "type": "string", "minLength": 1 },
+                    "dismiss": { "type": "boolean" },
+                    "icon": { "type": "string", "minLength": 1 }
+                  }
+                }
+              }
             }
           }
         }

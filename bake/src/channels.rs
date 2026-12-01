@@ -174,8 +174,22 @@ pub(crate) fn derive(app_dir: &Path, manifest: &Value, compat: &mut Compat) -> R
             errors.push(format!("android-activity-channel: live_activities \"{kind}\" posts on \"{channel}\", whose importance is \"min\", which Android never promotes or shows in the status bar; give it \"low\" or higher, or post on another channel"));
         }
         let mut android = row["android"].clone();
+        for icon_key in ["trackerIcon", "startIcon", "endIcon"] {
+            if let Some(path) = android[icon_key]
+                .as_str()
+                .filter(|s| s.starts_with("assets/"))
+            {
+                if path.split('/').any(|p| p == "..") || !app_dir.join(path).is_file() {
+                    errors.push(format!("android-activity-icon: live_activities \"{kind}\" names android.{icon_key} \"{path}\", which is not a file in the app's directory"));
+                }
+            }
+        }
         android["channel"] = Value::String(channel.to_owned());
-        rows.push(json!({ "kind": kind, "android": android }));
+        let mut entry = json!({ "kind": kind, "android": android });
+        if row["push"].as_bool() == Some(true) {
+            entry["push"] = Value::Bool(true);
+        }
+        rows.push(entry);
     }
     if !errors.is_empty() {
         return Err(errors.join("\n"));
@@ -344,6 +358,20 @@ mod tests {
             c.reach["androidActivities"][0]["android"]["channel"],
             "default"
         );
+        // Push-enabled activities carry `"push": true` and reject missing asset icons.
+        let mut push_act = with_activity(
+            json!({}),
+            json!({ "title": "title", "trackerIcon": "assets/missing.png" }),
+        );
+        push_act["live_activities"][0]["push"] = json!(true);
+        let err = derive(&dir.0, &push_act, &mut compat(GRANT)).unwrap_err();
+        assert!(err.starts_with("android-activity-icon:"), "{err}");
+
+        std::fs::write(dir.0.join("assets/bike.png"), b"PNG").unwrap();
+        push_act["live_activities"][0]["android"]["trackerIcon"] = json!("assets/bike.png");
+        let mut c = compat(GRANT);
+        derive(&dir.0, &push_act, &mut c).unwrap();
+        assert_eq!(c.reach["androidActivities"][0]["push"], json!(true));
     }
 
     #[test]

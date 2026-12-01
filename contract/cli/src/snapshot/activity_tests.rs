@@ -507,8 +507,7 @@ fn android_mapping_names_state_fields_of_the_kind_shown() {
             title: title.into(),
             text: text.map(Into::into),
             progress: progress.map(Into::into),
-            chip: None,
-            when: None,
+            ..Default::default()
         }
     };
     a.android = Some(android("title", Some("eta"), Some("late")));
@@ -552,7 +551,7 @@ fn android_mapping_refuses_unknown_keys_and_needs_a_title() {
     for (value, edit) in [
         (
             json!({"title":"title","subtitle":"x"}),
-            "android.subtitle is unknown; use channel, title, text, progress, chip, when",
+            "android.subtitle is unknown; use channel, title, text,",
         ),
         (json!({"text":"title"}), "android.title is required"),
         (json!({"title":""}), "android.title must name a field"),
@@ -567,4 +566,116 @@ fn android_mapping_refuses_unknown_keys_and_needs_a_title() {
         let error = bad.live_activities().unwrap_err();
         assert!(error.contains(edit), "{error}");
     }
+}
+
+#[test]
+fn android_live_update_rich_fields_and_actions_validate_against_state_shape() {
+    let src = r#"shape Segment
+  length: number
+  color: option<string>
+shape Point
+  position: number
+  color: option<string>
+shape Metric
+  label: string
+  value: string
+shape State
+  title: string
+  detail: option<string>
+  sub: option<string>
+  busy: option<bool>
+  href: option<string>
+  segs: Segment[]
+  pts: Point[]
+  metrics: Metric[]
+shape Size
+  width: number
+  height: number
+component App
+  view
+    text "app"
+component Activity
+  props
+    title: string
+    detail: option<string>
+    sub: option<string>
+    busy: option<bool>
+    href: option<string>
+    segs: Segment[]
+    pts: Point[]
+    metrics: Metric[]
+  inject
+    snapshot_viewport: Size
+  view
+    view slot="lockScreen"
+      text title
+    view slot="compactLeading"
+      text title
+    view slot="compactTrailing"
+      text title
+    view slot="minimal"
+      text title
+    view slot="expanded"
+      view slot="leading"
+        text title
+      view slot="trailing"
+        text title
+      view slot="center"
+        text title
+      view slot="bottom"
+        text snapshot_viewport.width.toString()
+"#;
+    let mut a = activity();
+    a.preview = json!({
+        "title": "En route",
+        "detail": "2 stops away",
+        "sub": "Courier",
+        "busy": false,
+        "href": "/orders/42",
+        "segs": [{"length": 50, "color": "#2563EB"}, {"length": 50, "color": null}],
+        "pts": [{"position": 50, "color": "#10B981"}],
+        "metrics": [{"label": "ETA", "value": "4 min"}]
+    });
+    a.android = Some(crate::manifest::AndroidActivity {
+        channel: "default".into(),
+        title: "title".into(),
+        text: Some("detail".into()),
+        sub_text: Some("sub".into()),
+        indeterminate: Some("busy".into()),
+        url: Some("href".into()),
+        segments: Some("segs".into()),
+        points: Some("pts".into()),
+        metrics: Some("metrics".into()),
+        category: Some("progress".into()),
+        chronometer: Some("countdown".into()),
+        visibility: Some("public".into()),
+        styled_by_progress: Some(true),
+        icon: Some("symbol:local-shipping".into()),
+        tracker_icon: Some("symbol:directions-bike".into()),
+        actions: vec![
+            crate::manifest::AndroidActivityAction {
+                title: "Open".into(),
+                url_field: Some("href".into()),
+                ..Default::default()
+            },
+            crate::manifest::AndroidActivityAction {
+                title: "Dismiss".into(),
+                dismiss: true,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    });
+    compile_activity(src, &a).unwrap();
+
+    // Bad segment shape (pointing segments at metrics) must be refused cleanly.
+    let mut bad = a.clone();
+    bad.android.as_mut().unwrap().segments = Some("metrics".into());
+    let errors = compile_activity(src, &bad).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "snapshot-activity-android" && e.message.contains("android.segments")),
+        "{errors:?}"
+    );
 }

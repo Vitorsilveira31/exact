@@ -93,7 +93,10 @@ pub use logic::{
     apple_linked, linux_entry, native_storage_constructor, rust_entry, rust_entry_composed,
     rust_entry_naming, web_linked, web_rust_mode,
 };
-pub use manifest::{Activity, Choices, Configuration, Manifest, Parameter, RustData, Widget};
+pub use manifest::{
+    Activity, AndroidActivity, AndroidActivityAction, Choices, Configuration, Manifest, Parameter,
+    RustData, Widget,
+};
 pub use manifest::{Control, ControlAction};
 pub use map::{compile_for_comparison, plan_digest, ComparisonInput, SourceMap};
 pub use module_rust::{build_module_rust, module_rust, module_rust_path};

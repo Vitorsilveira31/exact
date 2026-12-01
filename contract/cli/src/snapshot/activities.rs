@@ -231,9 +231,9 @@ pub(super) fn placements(plan: &mut Plan) -> Result<(), Vec<CompileError>> {
 }
 
 /// Each field an `android` row names is a field of the state shape, of the
-/// type the notification shows: a string, or a number for progress and the
-/// time. Every field but the title may be an option, which shows nothing
-/// while it is none (LLP 1126 D13).
+/// type the notification shows: a string, number, bool, or typed list of
+/// segment/point/metric records. Every field but the title may be an option,
+/// which shows nothing while it is none (LLP 1126 D13).
 fn android_fields(
     plan: &Plan,
     kind: &str,
@@ -241,43 +241,26 @@ fn android_fields(
 ) -> Result<(), Vec<CompileError>> {
     let state = plan.type_(state_type(plan));
     let fields: Vec<_> = state.fields.iter().map(|i| plan.field(i)).collect();
+    let names_list = || {
+        fields
+            .iter()
+            .map(|f| plan.str(f.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let mut errors = Vec::new();
-    for (key, name, want, wanted) in [
-        ("title", Some(&android.title), TypeKind::String, "a string"),
-        (
-            "text",
-            android.text.as_ref(),
-            TypeKind::String,
-            "a string or option<string>",
-        ),
-        (
-            "chip",
-            android.chip.as_ref(),
-            TypeKind::String,
-            "a string or option<string>",
-        ),
-        (
-            "progress",
-            android.progress.as_ref(),
-            TypeKind::Number,
-            "a number from 0 to 1, or option<number>",
-        ),
-        (
-            "when",
-            android.when.as_ref(),
-            TypeKind::Number,
-            "a number of Unix milliseconds, or option<number>",
-        ),
-    ] {
-        let Some(name) = name else { continue };
+    let mut check_scalar = |key: &str, name: Option<&String>, want: TypeKind, wanted: &str| {
+        let Some(name) = name else { return };
         let Some(field) = fields.iter().find(|f| plan.str(f.name) == name) else {
-            let names: Vec<_> = fields.iter().map(|f| plan.str(f.name)).collect();
             errors.push(refusal(
                 "snapshot-activity-android",
-                format!("activity {kind}: android.{key} names `{name}`, which the state shape does not declare; use one of {}", names.join(", ")),
+                format!(
+                    "activity {kind}: android.{key} names `{name}`, which the state shape does not declare; use one of {}",
+                    names_list()
+                ),
                 Span::default(),
             ));
-            continue;
+            return;
         };
         let mut ty = plan.type_(field.ty);
         if ty.kind == TypeKind::Option && key != "title" {
@@ -290,7 +273,147 @@ fn android_fields(
                 Span::default(),
             ));
         }
+    };
+
+    check_scalar("title", Some(&android.title), TypeKind::String, "a string");
+    check_scalar(
+        "text",
+        android.text.as_ref(),
+        TypeKind::String,
+        "a string or option<string>",
+    );
+    check_scalar(
+        "subText",
+        android.sub_text.as_ref(),
+        TypeKind::String,
+        "a string or option<string>",
+    );
+    check_scalar(
+        "chip",
+        android.chip.as_ref(),
+        TypeKind::String,
+        "a string or option<string>",
+    );
+    check_scalar(
+        "url",
+        android.url.as_ref(),
+        TypeKind::String,
+        "a string or option<string>",
+    );
+    check_scalar(
+        "largeIcon",
+        android.large_icon.as_ref(),
+        TypeKind::String,
+        "a string or option<string>",
+    );
+    check_scalar(
+        "progress",
+        android.progress.as_ref(),
+        TypeKind::Number,
+        "a number from 0 to 1, or option<number>",
+    );
+    check_scalar(
+        "indeterminate",
+        android.indeterminate.as_ref(),
+        TypeKind::Bool,
+        "a bool or option<bool>",
+    );
+    check_scalar(
+        "when",
+        android.when.as_ref(),
+        TypeKind::Number,
+        "a number of Unix milliseconds, or option<number>",
+    );
+
+    for (idx, action) in android.actions.iter().enumerate() {
+        check_scalar(
+            &format!("actions[{idx}].urlField"),
+            action.url_field.as_ref(),
+            TypeKind::String,
+            "a string or option<string>",
+        );
     }
+
+    let mut check_record_list = |key: &str,
+                                 name: Option<&String>,
+                                 required: &[(&str, TypeKind)],
+                                 optional: &[(&str, TypeKind)],
+                                 desc: &str| {
+        let Some(name) = name else { return };
+        let Some(field) = fields.iter().find(|f| plan.str(f.name) == name) else {
+            errors.push(refusal(
+                "snapshot-activity-android",
+                format!(
+                    "activity {kind}: android.{key} names `{name}`, which the state shape does not declare; use one of {}",
+                    names_list()
+                ),
+                Span::default(),
+            ));
+            return;
+        };
+        let mut ty = plan.type_(field.ty);
+        if ty.kind == TypeKind::Option {
+            ty = plan.type_(ty.elem.expect("option element"));
+        }
+        let valid = if ty.kind == TypeKind::List {
+            let elem = plan.type_(ty.elem.expect("list element"));
+            if elem.kind == TypeKind::Record {
+                let rec_fields: Vec<_> = elem.fields.iter().map(|i| plan.field(i)).collect();
+                let req_ok = required.iter().all(|&(fname, fkind)| {
+                    rec_fields
+                        .iter()
+                        .any(|f| plan.str(f.name) == fname && plan.type_(f.ty).kind == fkind)
+                });
+                let opt_ok = optional.iter().all(|&(fname, fkind)| {
+                    rec_fields
+                        .iter()
+                        .find(|f| plan.str(f.name) == fname)
+                        .is_none_or(|f| {
+                            let mut ft = plan.type_(f.ty);
+                            if ft.kind == TypeKind::Option {
+                                ft = plan.type_(ft.elem.expect("option element"));
+                            }
+                            ft.kind == fkind
+                        })
+                });
+                req_ok && opt_ok
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !valid {
+            errors.push(refusal(
+                "snapshot-activity-android",
+                format!("activity {kind}: android.{key} names `{name}`, which is not {desc}"),
+                Span::default(),
+            ));
+        }
+    };
+
+    check_record_list(
+        "segments",
+        android.segments.as_ref(),
+        &[("length", TypeKind::Number)],
+        &[("color", TypeKind::String)],
+        "a list (or option<list>) of records with length: number and optional color: string",
+    );
+    check_record_list(
+        "points",
+        android.points.as_ref(),
+        &[("position", TypeKind::Number)],
+        &[("color", TypeKind::String)],
+        "a list (or option<list>) of records with position: number and optional color: string",
+    );
+    check_record_list(
+        "metrics",
+        android.metrics.as_ref(),
+        &[("label", TypeKind::String), ("value", TypeKind::String)],
+        &[],
+        "a list (or option<list>) of records with label: string and value: string",
+    );
+
     if errors.is_empty() {
         Ok(())
     } else {
