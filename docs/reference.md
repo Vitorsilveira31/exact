@@ -1123,15 +1123,26 @@ row with one is shown (Android refuses the sends of the others):
 "android":{"channel":"patrol","title":"headline","text":"detail","chip":"short","when":"at","progress":"done"}
 ```
 
-`title` (required) names a `string` field. `text` and `chip` name `string` or
-`option<string>` fields; `chip` is the chip's text (`setShortCriticalText`),
-which Android shows whole only under seven characters, and which takes the chip
-from the time. `when` names a `number` (or `option<number>`) field of Unix
-milliseconds, the notification's time: one at least two minutes ahead when it is
-posted, the chip counts down to ("5min"); one already past, the notification
-counts up from as a chronometer, in the chip too. `progress` names a `number` (or
-`option<number>`) field from 0 to 1, as HTML's `progress` without `max`: Android
-16's `ProgressStyle`, a plain progress bar before it. An option that is none
+`title` (required) names a `string` field. `text`, `subText`, `chip`, `url`,
+and `largeIcon` name `string` or `option<string>` fields; `chip` is the chip's
+text (`setShortCriticalText`), which Android shows whole only under seven
+characters, and which takes the chip from the time; `url` is the deep link
+opened on notification tap; `largeIcon` loads a bounded `assets/...` or
+`app:/...` image. `when` names a `number` (or `option<number>`) field of Unix
+milliseconds, controlled by optional `chronometer` (`"auto"`, `"countdown"`,
+`"elapsed"`, or `"none"`): under `"auto"`, future timestamps count down live
+(`setChronometerCountDown(true)`) and past ones count up. `progress` names a
+`number` (or `option<number>`) field from 0 to 1, optionally paired with
+`indeterminate` (`bool | option<bool>`), `segments` (list of `{length, color?}`
+records), `points` (list of `{position, color?}` records), `styledByProgress`
+(boolean, default true), and `trackerIcon` / `startIcon` / `endIcon`
+(`symbol:<name>` or `assets/...` paths) for Android 16's `ProgressStyle`, with
+a standard progress bar on Android 12–15. When no progress is shown, `metrics`
+(list of `{label, value}` records) uses Android 17's `MetricStyle` and formats
+as key-value text on earlier releases. Optional `category`, `visibility`
+(`"public"`, `"private"`, `"secret"`), `icon` (`symbol:<name>`), and up to 3
+`actions` (`title`, optional `icon`, and one of `url`, `urlField`, or
+`dismiss: true`) configure the notification template. An option that is none
 shows nothing. Each send's state must have the mapped fields with those types,
 or it is refused; the rest of it stays in the app's private storage, not in the
 notification, which other apps with notification access can read. `channel` is a channel
@@ -1145,14 +1156,18 @@ Starting one needs the notification permission, which the app asks for first
 (`requestNotificationPermission()`, [Notifications](#notifications)); without it, or on a
 channel the person turned off, `startActivity` is refused. The system promotes
 the notification where it supports Live Updates and the person allows them for
-the app; otherwise it stays an ordinary ongoing notification. Each activity in
-`exactActivities()` says which with `promoted: bool`, the system's
-`FLAG_PROMOTED_ONGOING` (false on iOS); `openURL("app-settings:")` opens the app's
-Settings page, where the person allows them. The activity's id is its notification's
-tag, so a relaunched process lists it again. If the person dismisses it (Android
-14 and later let them swipe away an ongoing notification the system has not
-promoted), it leaves the list when the app is next in front, and a later send to
-it is refused. A send is answered once the system shows its notification.
+the app; otherwise it stays an ordinary ongoing notification. `exactActivities()`
+exposes `canPostPromotedNotifications: bool` (the platform's
+`NotificationManager.canPostPromotedNotifications()` on Android 16+, false
+elsewhere) and per-activity `promoted: bool` (`FLAG_PROMOTED_ONGOING`).
+`openURL("app-settings:live-updates")` opens Android 16.1+'s Live Updates
+promotion settings when available, falling back to the app's notification or
+details settings. For `push: true` activities, data-only FCM messages carrying
+`exact_activity` (`"start"`, `"update"`, `"end"`) advance the Live Update
+directly even while the app is in the background. The activity's id is its
+notification's tag, so a relaunched process lists it again. If the person
+dismisses it, `deleteIntent` cleans up its summary and updates `exactActivities()`
+immediately, and a later send to it is refused. A send is answered once the system shows its notification.
 Several activities stay separate notifications where Android would bundle an
 app's notifications into one whose collapsed rows show only titles: each is a
 notification group of its own (LLP 1126 D13). Android 16 still bundles six or
