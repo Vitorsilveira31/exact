@@ -656,11 +656,14 @@ object Activities {
         return runCatching {
             val source = when {
                 spec.startsWith("assets/") -> {
-                    val file = File(File(context.filesDir, "app"), clean)
-                    if (file.isFile && !Files.isSymbolicLink(file.toPath())) {
+                    val file = AssetRoot.materialize(context, clean)
+                    if (file != null && file.isFile && !Files.isSymbolicLink(file.toPath())) {
                         ImageDecoder.createSource(file)
                     } else {
-                        ImageDecoder.createSource(context.assets, clean)
+                        val candidate = listOf("app/$clean", clean).firstOrNull { path ->
+                            runCatching { context.assets.open(path).close(); true }.getOrDefault(false)
+                        } ?: return null
+                        ImageDecoder.createSource(context.assets, candidate)
                     }
                 }
                 spec.startsWith("app:/") -> {

@@ -57,7 +57,7 @@ impl<D: DataSource> Presenter<D> {
         if external(url) && self.hand_url(url, element) {
             return;
         }
-        let settings = raw == "app-settings:";
+        let settings = raw == "app-settings:" || raw == "app-settings:live-updates";
         let scheme = url.split_once(':').map_or("", |(scheme, _)| scheme);
         let declared = !settings
             && self.has_shell()
