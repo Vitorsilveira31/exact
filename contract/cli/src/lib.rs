@@ -1303,6 +1303,7 @@ fn first_frame<D: DataSource>(
         &[
             "activities",
             "frequentPushesEnabled",
+            "canPostPromotedNotifications",
             "linked",
             "pushToStartToken",
             "pushToStartActivities",

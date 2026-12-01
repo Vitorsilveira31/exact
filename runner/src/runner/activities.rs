@@ -16,7 +16,7 @@ pub(super) struct Activities {
 impl Default for Activities {
     fn default() -> Self {
         Self {
-            snapshot: json!({"activities":[],"frequentPushesEnabled":false,"linked":false,"pushToStartToken":null,"pushToStartActivities":[]}),
+            snapshot: json!({"activities":[],"frequentPushesEnabled":false,"canPostPromotedNotifications":false,"linked":false,"pushToStartToken":null,"pushToStartActivities":[]}),
             demanded: false,
             started: false,
             loading: false,
@@ -84,7 +84,7 @@ impl<D: DataSource> Runner<D> {
                 "exactActivities takes no arguments".into(),
             ));
         }
-        let value = decode(&self.plan, row.ty, &self.activities.snapshot).ok_or_else(|| DataError::BadArguments("exactActivities answers {linked: bool, activities: Activity[], frequentPushesEnabled: bool, pushToStartToken: option<string>, pushToStartActivities: PushStartActivity[]}; Activity has id, kind, state (JSON string), activityState, token (option<string>), promoted (bool)".into()))?;
+        let value = decode(&self.plan, row.ty, &self.activities.snapshot).ok_or_else(|| DataError::BadArguments("exactActivities answers {linked: bool, activities: Activity[], frequentPushesEnabled: bool, canPostPromotedNotifications: bool, pushToStartToken: option<string>, pushToStartActivities: PushStartActivity[]}; Activity has id, kind, state (JSON string), activityState, token (option<string>), promoted (bool)".into()))?;
         if self.activities.linked && !self.activities.started && !self.activities.loading {
             self.activities.demanded = true;
             self.activities.loading = true;
@@ -101,6 +101,9 @@ impl<D: DataSource> Runner<D> {
             error: DataError::BadArguments(e.to_string()),
         })?;
         snapshot["linked"] = Json::Bool(self.activities.linked);
+        if snapshot.get("canPostPromotedNotifications").is_none() {
+            snapshot["canPostPromotedNotifications"] = Json::Bool(false);
+        }
         if snapshot.get("pushToStartToken").is_none() {
             snapshot["pushToStartToken"] = Json::Null;
         }
@@ -322,9 +325,46 @@ component App
         let apple = r#"{"activities":[{"id":"a","kind":"train","state":"{}","activityState":"active","token":null}],"frequentPushesEnabled":false}"#;
         r.set_activities(apple).unwrap();
         assert_eq!(promoted(&r), json!(false));
-        let android = r#"{"activities":[{"id":"a","kind":"train","state":"{}","activityState":"active","token":null,"promoted":true}],"frequentPushesEnabled":false}"#;
+        let android = r#"{"activities":[{"id":"a","kind":"train","state":"{}","activityState":"active","token":null,"promoted":true}],"frequentPushesEnabled":false,"canPostPromotedNotifications":true}"#;
         r.set_activities(android).unwrap();
         assert_eq!(promoted(&r), json!(true));
+    }
+
+    #[test]
+    fn can_post_promoted_notifications_defaults_false_and_reflects_android() {
+        let source = SOURCE.replacen(
+            "  frequentPushesEnabled: bool\n",
+            "  frequentPushesEnabled: bool\n  canPostPromotedNotifications: bool\n",
+            1,
+        );
+        let mut r = Runner::boot(
+            contract::compile(&source).unwrap(),
+            NoData,
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        r.link_activities().unwrap();
+        let read = |r: &Runner<NoData>| {
+            let mut state = String::new();
+            crate::json::typed_json(
+                r.plan(),
+                r.plan().resources[0].ty,
+                r.resource("activities").unwrap(),
+                &mut state,
+            );
+            serde_json::from_str::<Json>(&state).unwrap()["canPostPromotedNotifications"].clone()
+        };
+        assert_eq!(read(&r), json!(false));
+        r.set_activities(r#"{"activities":[],"frequentPushesEnabled":false}"#)
+            .unwrap();
+        assert_eq!(read(&r), json!(false));
+        r.set_activities(
+            r#"{"activities":[],"frequentPushesEnabled":false,"canPostPromotedNotifications":true}"#,
+        )
+        .unwrap();
+        assert_eq!(read(&r), json!(true));
     }
     #[test]
     fn typed_sends_land_ids_and_rotating_tokens_reanswer_the_source() {
