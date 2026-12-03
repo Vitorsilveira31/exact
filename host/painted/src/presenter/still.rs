@@ -75,7 +75,7 @@ impl<D: DataSource> Presenter<D> {
             menu: (self.menu).map(|id| (id, self.menu_row, self.menu_scroll.to_bits())),
             page: bits(self.page),
             viewport: bits(self.viewport),
-            safe: [env.top, env.right, env.bottom, env.left],
+            safe: crate::host::bars::covered_safe_area(env),
             dark: self.brush.dark,
             controls: self.controls.clone(),
             feedback: self.brush.feedback,

@@ -8282,9 +8282,9 @@ order is `clamp(MIN, VAL, MAX)`, not React Native's `clamp(value, min, max)`.
 Native hosts resolve percentages during layout and update calculations when
 insets or viewport dimensions change. The web uses CSS functions directly.
 The insets are the document's: on the web the browser's, and on a native host the
-device's under `viewport-fit="cover"` and 0 under `auto`, even on iOS when a root
-`tablist` or navigation stack takes the whole screen; there a box at the root that
-pads with them stays under the status bar
+device's under `viewport-fit="cover"` and 0 under `auto`, even when a root
+`tablist` or navigation stack takes the whole screen (iOS; Android for a root with
+`navigationBack`); there a box at the root that pads with them stays under the status bar
 ([pitfall](agent-pitfalls.md#native-presentation-and-navigation-ios)).
 `var(--exact-safe-area-inset-top|right|bottom|left)` is the safe area where the box
 is, a term in the same places as `env()` (LLP 1123 D9). Inside a route, a tab, a
@@ -8292,7 +8292,8 @@ sheet or an arranged pane it is that container's own, as UIKit's `safeAreaInsets
 it: the status bar, the navigation bar and a large title, the tab bar, the home
 indicator, a sheet's edges. Outside every route it is what the page itself reaches under: on
 iOS the status bar and the home indicator whenever a root stack or `tablist` takes
-the whole screen, even where `env()` is 0. On the web and a host that draws no bars
+the whole screen, and on Android the status bar, the navigation bar and the cutout
+under a navigation root (`navigationBack`), even where `env()` is 0. On the web and a host that draws no bars
 it is `env()`'s, and a web sheet's top is 0. It takes no fallback, and it follows
 the bars as the host lays them out (a rotation, a bar shown or hidden). Any box may
 set it for its subtree, spelled as it is read:

@@ -243,3 +243,155 @@ component App
     let button = p.rect_of(id(&p, "bottom-home")).unwrap();
     assert_eq!(button.1 + button.3, 916. - 24.);
 }
+
+const STACK: &str = r#"routes nav
+  home "/"
+    page "/page"
+
+component App
+  action open
+    nav = push(nav, path("page"))
+  action back
+    nav = back(nav)
+  view
+    main FIT navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%" position="relative"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` EXTRA position="absolute" inset=0 display="flex" flex-direction="column" testId=`route-${e.name}`
+          column flex=1 testId=`body-${e.name}`
+            text e.name
+          button press=open height=48 testId=`bottom-${e.name}`
+            text "Action"
+"#;
+
+fn stack(fit: &str, extra: &str) -> Presenter<Nothing> {
+    let source = STACK.replace("FIT", fit).replace("EXTRA", extra);
+    barred(&source).0
+}
+
+/// The top of `name`'s box and its end, in the window.
+fn span(p: &mut Presenter<Nothing>, name: &str) -> (f32, f32) {
+    let target = id(p, name);
+    let (_, y, _, height) = p.rect_of(target).unwrap();
+    (y, y + height)
+}
+
+#[test]
+fn under_auto_a_navigation_root_covers_the_window_and_its_routes_clear_the_bars() {
+    let mut p = stack("", r#"navigationBar="none""#);
+    assert_eq!(p.chrome().frame, [0., 0., 412., 916.]);
+    let env = p.host().kernel().env();
+    assert_eq!(
+        [env.top, env.right, env.bottom, env.left],
+        [0.; 4],
+        "env() stays 0"
+    );
+    assert_eq!(env.root_local, Some([52., 0., 24., 0.]));
+    assert_eq!(
+        span(&mut p, "route-home"),
+        (0., 916.),
+        "the route reaches both bars"
+    );
+    assert_eq!(span(&mut p, "body-home").0, 52.);
+    assert_eq!(span(&mut p, "bottom-home").1, 916. - 24.);
+}
+
+#[test]
+fn both_fits_clear_a_route_alike() {
+    for extra in [
+        "",
+        r#"navigationBar="none""#,
+        r#"navigationBar="transparent""#,
+        r#"navigationBar="none" padding-top="var(--exact-safe-area-inset-top)""#,
+        r#"navigationBar="none" -exact-safe-area="top bottom""#,
+        r#"navigationBar="none" -exact-safe-area="none""#,
+    ] {
+        let mut auto = stack("", extra);
+        let mut cover = stack(r#"viewport-fit="cover""#, extra);
+        for name in ["route-home", "body-home", "bottom-home"] {
+            assert_eq!(
+                span(&mut auto, name),
+                span(&mut cover, name),
+                "{extra}: {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn under_auto_a_route_opts_edges_out_of_its_clearance() {
+    let mut p = stack("", r#"navigationBar="none" -exact-safe-area="top bottom""#);
+    assert_eq!(
+        span(&mut p, "body-home").0,
+        0.,
+        "the route runs under the status bar"
+    );
+    assert_eq!(
+        span(&mut p, "bottom-home").1,
+        916.,
+        "and under the navigation bar"
+    );
+    let mut p = stack("", r#"navigationBar="none" -exact-safe-area="bottom""#);
+    assert_eq!(span(&mut p, "body-home").0, 52.);
+    assert_eq!(span(&mut p, "bottom-home").1, 916.);
+}
+
+#[test]
+fn under_auto_a_pushed_route_clears_the_bars_and_a_keyboard_ends_it() {
+    let mut p = stack("", r#"navigationBar="none""#);
+    tap(&mut p, "bottom-home").unwrap();
+    p.tick(p.host().now() + 1000.);
+    assert_eq!(span(&mut p, "body-page").0, 52.);
+    assert_eq!(span(&mut p, "bottom-page").1, 916. - 24.);
+    assert_eq!(
+        p.set_window(Window {
+            keyboard: [0., 0., 300., 0.],
+            ..WINDOW
+        }),
+        None
+    );
+    assert_eq!(span(&mut p, "bottom-page").1, 916. - 300.);
+    assert_eq!(p.host().kernel().env().root_local, Some([52., 0., 0., 0.]));
+}
+
+#[test]
+fn under_auto_content_beside_the_routes_keeps_clear_of_the_bars() {
+    // A bar the app draws at the root's foot and a banner at its top, outside
+    // every route: their backgrounds reach the window's edges and their rows
+    // stay where the inset document had them.
+    let overlays = r#"      row position="absolute" left=0 right=0 top=0 testId="banner"
+        text "Banner" testId="banner-text"
+      row position="absolute" left=0 right=0 bottom=0 PAD testId="foot"
+        button height=48 testId="foot-button"
+          text "Tab"
+"#;
+    for pad in [
+        "",
+        r#"padding-bottom="var(--exact-safe-area-inset-bottom)""#,
+    ] {
+        let source = format!("{STACK}{}", overlays.replace("PAD", pad))
+            .replace("FIT", "")
+            .replace("EXTRA", r#"navigationBar="none""#);
+        let (mut p, _) = barred(&source);
+        assert_eq!(span(&mut p, "banner").0, 0., "{pad}");
+        assert_eq!(span(&mut p, "banner-text").0, 52., "{pad}");
+        assert_eq!(span(&mut p, "foot").1, 916., "{pad}");
+        assert_eq!(
+            span(&mut p, "foot-button").1,
+            916. - 24.,
+            "{pad}: cleared once"
+        );
+    }
+}
+
+#[test]
+fn a_page_with_no_navigation_root_stays_inside_the_bars_under_auto() {
+    let source = r#"component App
+  view
+    main width="100%" height="100%"
+      column testId="page" height="100%"
+        text "Hi"
+"#;
+    let (p, _) = barred(source);
+    assert_eq!(p.chrome().frame, [0., 52., 412., 840.]);
+    assert_eq!(p.host().kernel().env().root_local, None);
+}

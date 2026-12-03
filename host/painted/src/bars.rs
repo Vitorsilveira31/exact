@@ -85,6 +85,15 @@ fn covered(kernel: &Kernel, node: ViewId, kept: &[ViewId]) -> Vec<ViewId> {
     out
 }
 
+/// The safe area of the window the page covers, top right bottom left:
+/// `env()`'s under `viewport-fit="cover"`, and the root's local insets where
+/// the page covers the window while `env()` is 0 (a navigation root under
+/// `auto`, `Presenter::fit_window`; LLP 1123 D1).
+pub(crate) fn covered_safe_area(env: &exact_kernel::Env) -> [f32; 4] {
+    env.root_local
+        .unwrap_or([env.top, env.right, env.bottom, env.left])
+}
+
 impl<D: DataSource> Host<D> {
     /// What the shell's bars are made from, as of the last commit.
     pub fn bars(&self) -> &crate::navigation::Projection {
@@ -182,22 +191,28 @@ impl<D: DataSource> Host<D> {
         self.layout().map(|_| ())
     }
 
+    /// The page's navigation root: the first node, in preorder, that names
+    /// its Back control.
+    pub(crate) fn navigation_root(&self) -> Option<ViewId> {
+        let kernel = self.runner.kernel();
+        if !kernel.has_prop(PropId::NavigationBack) {
+            return None;
+        }
+        kernel
+            .preorder_where(&self.runner.roots(), |_, props| {
+                props.str(PropId::NavigationBack).is_some()
+            })
+            .into_iter()
+            .next()
+    }
+
     /// Read the navigation root's bars from the tree as it now stands and
     /// tell the kernel what they cover; whether that changed (a layout is
     /// then owed, which a commit's own follows with).
     pub(crate) fn project_bars(&mut self) -> bool {
         let kernel = self.runner.kernel();
         let room = self.navigation.bars.room;
-        let root = room
-            .filter(|_| kernel.has_prop(PropId::NavigationBack))
-            .and_then(|_| {
-                kernel
-                    .preorder_where(&self.runner.roots(), |_, props| {
-                        props.str(PropId::NavigationBack).is_some()
-                    })
-                    .into_iter()
-                    .next()
-            });
+        let root = room.and_then(|_| self.navigation_root());
         let mut wanted: BTreeMap<ViewId, HostCover> = BTreeMap::new();
         // Where a shell shows the top layer in windows of its own (D10), a
         // popover is never the page's: it takes no room there, as the web
@@ -255,19 +270,20 @@ impl<D: DataSource> Host<D> {
                 }
             }
             let env = kernel.arena().env();
+            let [safe_top, safe_right, safe_bottom, safe_left] = covered_safe_area(env);
             let (width, height) = self.viewport();
             let (sheet_margin, _) = crate::presenter::sheet_span(width);
             let split = self.navigation.split.active.as_ref();
             let sides = |x: f32, end: f32| {
                 (
-                    (env.left - x.max(0.)).max(0.),
-                    (env.right - (width - end).max(0.)).max(0.),
+                    (safe_left - x.max(0.)).max(0.),
+                    (safe_right - (width - end).max(0.)).max(0.),
                 )
             };
             let vertical = |y: f32, end: f32| {
                 (
-                    (env.top - y.max(0.)).max(0.),
-                    (env.bottom - (height - end).max(0.)).max(0.),
+                    (safe_top - y.max(0.)).max(0.),
+                    (safe_bottom - (height - end).max(0.)).max(0.),
                 )
             };
             if let Some((s, id)) = split.and_then(|s| Some((s, s.placeholder?))) {
@@ -329,9 +345,9 @@ impl<D: DataSource> Host<D> {
                             .unwrap_or(0.0);
                         let cover = [
                             top_inset + crate::presenter::sheet_handle(&modal) + bar_top,
-                            (env.right - sheet_margin).max(0.0),
+                            (safe_right - sheet_margin).max(0.0),
                             foot,
-                            (env.left - sheet_margin).max(0.0),
+                            (safe_left - sheet_margin).max(0.0),
                         ];
                         locals.insert(*route, cover);
                         bands.insert(*route, cover);
@@ -388,12 +404,36 @@ impl<D: DataSource> Host<D> {
                     // The page supplies the local sides used to position a route.
                     // Feeding its resulting overlap back into those lengths can
                     // move the route straight back under the cutout.
-                    let band_top = if transparent { 0.0 } else { top.max(env.top) };
-                    let band = [band_top, env.right, below.max(env.bottom), env.left];
+                    let band_top = if transparent { 0.0 } else { top.max(safe_top) };
+                    let band = [band_top, safe_right, below.max(safe_bottom), safe_left];
                     bands.insert(*route, band);
                     chrome.insert(*route, [top, 0.0, below, 0.0]);
                     if top > 0.0 || below > 0.0 {
                         locals.insert(*route, band);
+                    }
+                }
+            }
+            // Under `auto` what the root shows beside its routes (an authored
+            // tab bar, a banner) clears the unsafe edges it reaches, its
+            // background still reaching the window's, as iOS clears page
+            // content outside the routes (LLP 1123 D1).
+            if env.root_local.is_some() {
+                let mut holds = std::collections::BTreeSet::new();
+                for route in all.iter().flatten() {
+                    let mut at = Some(*route);
+                    while let Some(id) = at.filter(|id| holds.insert(*id)) {
+                        at = kernel.node(id).and_then(|n| n.parent);
+                    }
+                }
+                let beside = kernel.node(root).map_or(Vec::new(), |n| n.children());
+                for id in beside.into_iter().filter(|id| !holds.contains(id)) {
+                    let Some(n) = kernel.node(id) else { continue };
+                    let f = n.frame;
+                    let (left, right) = sides(f.x, f.x + f.width);
+                    let (top, bottom) = vertical(f.y, f.y + f.height);
+                    let cover = [top, right, bottom, left];
+                    if cover != [0.0; 4] {
+                        wanted.entry(id).or_insert(HostCover::Edges(cover));
                     }
                 }
             }

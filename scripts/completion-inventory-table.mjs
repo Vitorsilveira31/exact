@@ -40,7 +40,7 @@ export const classifications = [
       "exact_set_page exact_set_place exact_set_preferences exact_set_root_font_size exact_set_segmented_measure exact_set_symbol_measure exact_set_time exact_set_time_format exact_set_wake " +
       "exact_surface_record exact_text_scale_changed exact_timeline_scrolled exact_top_layer exact_transform_motion"],
     ["painted:host/painted/src/agent.rs", "prefer prefer_fold retell_offset"],
-    ["painted:host/painted/src/bars.rs", "Host::bars Host::project_bars Host::set_bar_room Host::set_bar_rooms"],
+    ["painted:host/painted/src/bars.rs", "Host::bars Host::navigation_root Host::project_bars Host::set_bar_room Host::set_bar_rooms"],
     ["painted:host/painted/src/canvas.rs", "CanvasHost::roles_here CanvasHost::set_borrowed"],
     ["painted:host/painted/src/canvas/colors.rs", "CanvasHost::set_colors"],
     ["painted:host/painted/src/canvas/device.rs", "CanvasHost::chrome CanvasHost::configure CanvasHost::set_keyboard_progress CanvasHost::set_window"],

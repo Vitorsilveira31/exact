@@ -897,10 +897,11 @@ fn a_refusal_names_the_edges_outside_the_column() {
     );
 }
 
-/// In a page fitted inside the window's safe area, a split's blocks take no
-/// band from the cutouts it is fitted away from, on their edges or the others.
+/// Under `auto` a navigation root takes the whole window (LLP 1123 D1): a
+/// split's placeholder clears the top cutout its pane meets, and none of the
+/// left one, which its column is away from.
 #[test]
-fn under_the_owner_layout_a_fitted_pages_split_takes_no_band_from_its_cutouts() {
+fn under_the_owner_layout_an_auto_pages_split_clears_only_the_cutout_its_pane_meets() {
     let mut p = owners(boot(1200., ""));
     p.serve_windows(Box::new(SplitSurface));
     assert_eq!(p.serve_bars(Box::new(SplitSurface)), None);
@@ -914,7 +915,12 @@ fn under_the_owner_layout_a_fitted_pages_split_takes_no_band_from_its_cutouts() 
     assert!(!state(&mut p).is_null());
     let pane = split(&p).pane();
     let empty = p.box_of(id(&p, "empty")).unwrap().rect;
-    assert_eq!((empty.2, empty.3), (pane.2, pane.3), "{empty:?} {pane:?}");
+    assert_eq!(pane.1, 0.0, "{pane:?}");
+    assert_eq!(
+        (empty.0, empty.1, empty.2, empty.3),
+        (pane.0, 52., pane.2, pane.3 - 52.),
+        "{empty:?} {pane:?}"
+    );
 }
 
 /// A list that fits its column only by the band of a cutout its column meets

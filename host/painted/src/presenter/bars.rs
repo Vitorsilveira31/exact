@@ -165,7 +165,12 @@ impl<D: DataSource> Presenter<D> {
     /// painting both in the page.
     pub fn serve_bars(&mut self, painter: Box<dyn SurfacePainter>) -> Option<String> {
         self.bars.painter = Some(painter);
-        self.fit_bars()
+        // A navigation root takes the whole window once a shell draws its
+        // bars (`fit_window`), which then fits the bars.
+        match self.window() {
+            Some(_) => self.fit_window(),
+            None => self.fit_bars(),
+        }
     }
 
     /// Whether a shell shows bars.

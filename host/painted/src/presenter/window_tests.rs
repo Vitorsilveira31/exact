@@ -719,7 +719,7 @@ component App
     };
     assert!(p
         .host
-        .set_window_view(None, Some([11.; 4]), None, Some((invalid, vec![])))
+        .set_window_view(None, Some(([11.; 4], None)), None, Some((invalid, vec![])))
         .is_err());
     assert_eq!(p.host.kernel().env(), before);
 

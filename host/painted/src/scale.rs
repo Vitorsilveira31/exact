@@ -90,22 +90,27 @@ impl<D: DataSource> Host<D> {
         insets: Option<[f32; 4]>,
         keyboard: Option<f32>,
     ) -> Result<bool, String> {
-        self.set_window_view(size, insets, keyboard, None)
+        let root_local = self.runner.kernel().env().root_local;
+        self.set_window_view(size, insets.map(|i| (i, root_local)), keyboard, None)
     }
 
     pub(crate) fn set_window_view(
         &mut self,
         size: Option<(f32, f32)>,
-        insets: Option<[f32; 4]>,
+        insets: Option<([f32; 4], Option<[f32; 4]>)>,
         keyboard: Option<f32>,
         segments: Option<(exact_runner::Fold, Vec<exact_kernel::Rect>)>,
     ) -> Result<bool, String> {
         let before = self.runner.kernel().env();
         let mut restyled = false;
-        if let Some([top, right, bottom, left]) = insets {
+        // `env()`'s insets, and the root's local ones where the page covers
+        // a window whose `env()` is 0 (`Presenter::fit_window`).
+        if let Some(([top, right, bottom, left], root_local)) = insets {
             let env = before.with_insets(top, right, bottom, left);
             restyled =
                 (self.runner.kernel_mut().set_env(env)).map_err(|e| format!("safe area: {e:?}"))?;
+            restyled |= (self.runner.kernel_mut().set_root_local_insets(root_local))
+                .map_err(|e| format!("safe area: {e:?}"))?;
         }
         let fold = segments.as_ref().map(|(fold, _)| *fold);
         if let Some((fold, rects)) = segments {
@@ -126,7 +131,9 @@ impl<D: DataSource> Host<D> {
             match updated {
                 Ok(changed) => restyled |= changed,
                 Err(error) => {
-                    self.runner.kernel_mut().set_env(before).ok();
+                    let kernel = self.runner.kernel_mut();
+                    kernel.set_root_local_insets(before.root_local).ok();
+                    kernel.set_env(before).ok();
                     return Err(error);
                 }
             }
@@ -135,6 +142,7 @@ impl<D: DataSource> Host<D> {
         let receipt = match self.runner.set_view(told, keyboard.map(f64::from), fold) {
             Ok(receipt) => receipt,
             Err(e) => {
+                let _ = (self.runner.kernel_mut()).set_root_local_insets(before.root_local);
                 let _ = self.runner.kernel_mut().set_env(before.clone());
                 let _ = self.runner.kernel_mut().set_segments(
                     before.cols,
@@ -160,8 +168,9 @@ impl<D: DataSource> Host<D> {
         // or producing a commit. A centered sheet's overlap also follows its width.
         if self.navigation.bars.room.is_some()
             && (size.is_some()
-                || insets.is_some_and(|edges| {
+                || insets.is_some_and(|(edges, root_local)| {
                     edges != [before.top, before.right, before.bottom, before.left]
+                        || root_local != before.root_local
                 }))
         {
             restyled |= self.project_bars();

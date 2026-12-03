@@ -480,9 +480,9 @@ fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
     tap(&mut p, "open-detail").unwrap();
     let detail = id(&p, "route-detail");
 
-    // Baseline 1x: both Home and Detail are 64 dp.
+    // Baseline 1x: both Home and Detail are 64 dp, under the 52 of the status bar.
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 64.0);
-    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 64.0);
+    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 52.0 + 64.0);
     let config_1x = owner_config(&mut p, detail);
 
     // Threshold just above 64/44 (~1.455): 1.5x grows Detail to 66 dp while Home stays 64 dp.
@@ -490,18 +490,30 @@ fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
     assert_eq!(top_content_height(1.5, true), 66.0);
     assert_eq!(p.set_device(&device_at(1.5)), None);
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 66.0);
-    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 66.0);
-    assert_eq!(p.host().kernel().local_insets(home).unwrap()[0], 64.0);
-    assert_eq!(p.host().kernel().local_insets(detail).unwrap()[0], 66.0);
+    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 52.0 + 66.0);
+    assert_eq!(
+        p.host().kernel().local_insets(home).unwrap()[0],
+        52.0 + 64.0
+    );
+    assert_eq!(
+        p.host().kernel().local_insets(detail).unwrap()[0],
+        52.0 + 66.0
+    );
     let config_15 = owner_config(&mut p, detail);
     assert_ne!(config_15, config_1x);
 
     // Live set_text_scale to 2.0x on active subtitled route: Detail grows to 88 dp, Home stays 64 dp.
     assert_eq!(p.set_text_scale(2.0), None);
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 88.0);
-    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 88.0);
-    assert_eq!(p.host().kernel().local_insets(home).unwrap()[0], 64.0);
-    assert_eq!(p.host().kernel().local_insets(detail).unwrap()[0], 88.0);
+    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 52.0 + 88.0);
+    assert_eq!(
+        p.host().kernel().local_insets(home).unwrap()[0],
+        52.0 + 64.0
+    );
+    assert_eq!(
+        p.host().kernel().local_insets(detail).unwrap()[0],
+        52.0 + 88.0
+    );
     let config_2x = owner_config(&mut p, detail);
     assert_ne!(config_2x, config_15);
 
@@ -510,13 +522,19 @@ fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
     assert_eq!(top_content_height(2.5, true), 110.0);
     assert_eq!(p.set_device(&device_at(2.5)), None);
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 110.0);
-    assert_eq!(p.host().kernel().local_insets(home).unwrap()[0], 70.0);
-    assert_eq!(p.host().kernel().local_insets(detail).unwrap()[0], 110.0);
+    assert_eq!(
+        p.host().kernel().local_insets(home).unwrap()[0],
+        52.0 + 70.0
+    );
+    assert_eq!(
+        p.host().kernel().local_insets(detail).unwrap()[0],
+        52.0 + 110.0
+    );
 
     // Shrinking back to 1.0x via set_text_scale restores 64 dp live.
     assert_eq!(p.set_text_scale(1.0), None);
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 64.0);
-    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 64.0);
+    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 52.0 + 64.0);
     assert_eq!(owner_config(&mut p, detail), config_1x);
 
     // Live font_scale change while a partial modal sheet is open updates Detail's underlying bar & inset.
@@ -525,10 +543,16 @@ fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
     p.tick(open_ms);
     assert_eq!(p.set_text_scale(2.0), None);
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 88.0);
-    assert_eq!(p.host().kernel().local_insets(detail).unwrap()[0], 88.0);
+    assert_eq!(
+        p.host().kernel().local_insets(detail).unwrap()[0],
+        52.0 + 88.0
+    );
     assert_eq!(p.set_device(&device_at(1.0)), None);
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 64.0);
-    assert_eq!(p.host().kernel().local_insets(detail).unwrap()[0], 64.0);
+    assert_eq!(
+        p.host().kernel().local_insets(detail).unwrap()[0],
+        52.0 + 64.0
+    );
 
     // Back to Detail at 2.0x: clearing the conditional subtitle shrinks Detail back to 64 dp in the same commit.
     let now = p.host().now();
@@ -540,7 +564,7 @@ fn subtitle_font_scale_grows_live_across_thresholds_and_behind_sheet() {
     let config_sub_2x = owner_config(&mut p, detail);
     tap(&mut p, "clear-sub").unwrap();
     assert_eq!(p.bars().0.unwrap().frame[3], 52.0 + 64.0);
-    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 64.0);
+    assert_eq!(p.rect_of(id(&p, "detail-body")).unwrap().1, 52.0 + 64.0);
     assert_ne!(owner_config(&mut p, detail), config_sub_2x);
 }
 
@@ -625,8 +649,8 @@ fn subtitle_uses_authored_bar_ink_and_appears_under_partial_modal_sheet() {
 
     let x0 = (sub_rect.0 as u32).max(1);
     let x1 = ((sub_rect.0 + sub_rect.2).ceil() as u32).min(411);
-    let y0 = (sub_rect.1 - 52.0).max(0.0) as u32;
-    let y1 = ((sub_rect.1 - 52.0 + sub_rect.3).ceil() as u32).min(64);
+    let y0 = sub_rect.1 as u32;
+    let y1 = ((sub_rect.1 + sub_rect.3).ceil() as u32).min(52 + 64);
     let mut diffs = 0usize;
     for y in y0..y1 {
         for x in x0..x1 {

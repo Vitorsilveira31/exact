@@ -1408,7 +1408,11 @@ The cut was the smallest one. Left in the reader:
   - *Edge to edge* (D3.3, D3.4, D3.6). The reader tells exact2 the window's size, the display's density and the
     system's raw insets (bars, cutout, keyboard, gestures; `Native.window`) and pads nothing. exact2 says where the
     page is, what colour is behind it and each bar's icon appearance (`Native.chrome`); the reader puts the view
-    there and makes that colour the window's background. `status-bar-style="light-content"` requests light status
+    there and makes that colour the window's background. Under `viewport-fit="auto"` the page is inside the system
+    bars and the cutout, except under a navigation root (`navigationBack`), which takes the whole window as
+    UIKit's containers do on iOS (LLP 1123 D1): `env()` stays 0, each route is cleared of the bars by its band and
+    `-exact-safe-area` opts edges out of it, and a child of the root beside the routes clears the edges it reaches.
+    Under `cover` the routes are cleared the same way. `status-bar-style="light-content"` requests light status
     bar icons, `"dark-content"` dark icons, and `"auto"` the scheme where the winning declaration sits (LLP 1105 D7).
     An invalid bound value counts as unset. The independent `navigation-bar-style` request uses the same rules.
     Without a request, each bar follows its projected element’s ink, then the page’s scheme. The sixth chrome word packs light navigation icons in bit 0

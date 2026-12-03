@@ -495,7 +495,10 @@ impl<D: DataSource> Presenter<D> {
             .unwrap_or((env.viewport_width, env.viewport_height));
         let basis = Basis {
             viewport,
-            sides: (env.left, env.right),
+            sides: {
+                let safe = crate::host::bars::covered_safe_area(env);
+                (safe[3], safe[1])
+            },
         };
         // Under the owner layout a refusal is read where the list is weighed, against the update it would have
         if !kernel.owner_layout()

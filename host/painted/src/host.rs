@@ -30,7 +30,7 @@ mod arrange;
 #[path = "back.rs"]
 mod back;
 #[path = "bars.rs"]
-mod bars;
+pub(crate) mod bars;
 #[path = "content_region/host.rs"]
 mod content;
 #[path = "host_dispatch.rs"]

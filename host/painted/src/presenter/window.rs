@@ -7,7 +7,11 @@
 //!   page is laid out in the whole window and `env(safe-area-inset-*)`
 //!   answers the system bars and the display cutout. Without it the page is
 //!   laid out inside them and the four are zero, as a browser lays out a page
-//!   that did not ask for the edges.
+//!   that did not ask for the edges. A navigation root whose bars the shell
+//!   draws is the exception, as UIKit's containers are on iOS (LLP 1123 D1):
+//!   under `auto` it too is laid out in the whole window with `env()` zero,
+//!   its routes cleared of the system bars and the cutout by their bands,
+//!   and `var(--exact-safe-area-inset-*)` outside them the window's.
 //! - **The keyboard.** A software keyboard ends the layout viewport at its
 //!   top (`interactive-widget="resizes-content"`, the default on a phone as
 //!   LLP 1116 D2 has it on iOS), where the bottom inset is the keyboard's and
@@ -190,8 +194,12 @@ impl<D: DataSource> Presenter<D> {
         let overscan = self.tv_margin(window.size);
         let safe: [f32; 4] =
             std::array::from_fn(|i| window.bars[i].max(window.cutout[i]).max(overscan[i]));
-        let (mut frame, mut env) = match cover {
-            true => ([0.0, 0.0, window.size.0, window.size.1], safe),
+        let whole = !cover && self.has_bars() && self.host.navigation_root().is_some();
+        let (mut frame, mut env) = match cover || whole {
+            true => (
+                [0.0, 0.0, window.size.0, window.size.1],
+                if cover { safe } else { [0.0; 4] },
+            ),
             false => (
                 [
                     safe[3],
@@ -210,14 +218,18 @@ impl<D: DataSource> Presenter<D> {
             false => 0.0,
         };
         let unobscured_frame = frame;
+        let mut root_local = whole.then_some(safe);
         if keyboard > 0.0 && policy != Keyboard::Overlays {
             frame[3] = (frame[3] - keyboard).max(1.0);
             // The keyboard's edge has no inset of its own (the web's reading).
             env[2] = 0.0;
+            if let Some(local) = &mut root_local {
+                local[2] = 0.0;
+            }
         }
         // The bands an edge box's background reaches into (D3.7): none under
         // `cover`, and none at a keyboard's edge.
-        let bands = match cover {
+        let bands = match cover || whole {
             true => [0.0; 4],
             false => [
                 safe[0],
@@ -253,7 +265,7 @@ impl<D: DataSource> Presenter<D> {
                 })
                 .unwrap_or_default()
         });
-        let mut error = self.fit_view(size, env, moved.then_some(keyboard), segments);
+        let mut error = self.fit_view(size, env, root_local, moved.then_some(keyboard), segments);
         // The shell's bars take their room of the page as it is now placed.
         error = error.or(self.fit_bars());
         // The field being edited stays above the keyboard, or the frame
@@ -281,11 +293,13 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         size: Option<(f32, f32)>,
         insets: [f32; 4],
+        root_local: Option<[f32; 4]>,
         keyboard: Option<f32>,
         segments: Option<folding::Segments>,
     ) -> Option<String> {
         let env = self.host.kernel().env();
-        let insets_moved = [env.top, env.right, env.bottom, env.left] != insets;
+        let insets_moved =
+            [env.top, env.right, env.bottom, env.left] != insets || env.root_local != root_local;
         let segments = segments.filter(|s| {
             s.fold != self.host.runner().viewport().fold
                 || s.rects.as_ref().map_or(&[][..], |r| &r[..]) != env.segments
@@ -296,7 +310,7 @@ impl<D: DataSource> Presenter<D> {
         let segments = segments.map(|s| (s.fold, s.rects.map(Vec::from).unwrap_or_default()));
         match self
             .host
-            .set_window_view(size, Some(insets), keyboard, segments)
+            .set_window_view(size, Some((insets, root_local)), keyboard, segments)
         {
             Ok(false) => return None,
             Ok(true) => {}
