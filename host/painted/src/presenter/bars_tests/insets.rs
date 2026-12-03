@@ -384,6 +384,40 @@ fn under_auto_content_beside_the_routes_keeps_clear_of_the_bars() {
 }
 
 #[test]
+fn under_auto_a_banner_beside_the_tab_panels_clears_the_status_bar() {
+    // The panels' column holds the routes and a banner of its own, which is
+    // outside every route.
+    let source = r#"routes nav
+  tab home "/"
+  tab other "/other"
+
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="" width="100%" height="100%" position="relative"
+      column position="absolute" inset=0 testId="panels"
+        row position="absolute" left=0 right=0 top=0 testId="banner"
+          text "Banner" testId="banner-text"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0
+                column flex=1 testId=`body-${e.name}`
+                  text e.name
+      row role="tablist" position="absolute" left=0 right=0 bottom=0
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name)
+            text t.name
+"#;
+    let (mut p, _) = barred(source);
+    assert_eq!(span(&mut p, "panels"), (0., 916.));
+    assert_eq!(span(&mut p, "banner").0, 0.);
+    assert_eq!(span(&mut p, "banner-text").0, 52.);
+    assert_eq!(span(&mut p, "body-home").0, 52.);
+}
+
+#[test]
 fn a_page_with_no_navigation_root_stays_inside_the_bars_under_auto() {
     let source = r#"component App
   view

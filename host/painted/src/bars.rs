@@ -413,27 +413,44 @@ impl<D: DataSource> Host<D> {
                     }
                 }
             }
-            // Under `auto` what the root shows beside its routes (an authored
-            // tab bar, a banner) clears the unsafe edges it reaches, its
-            // background still reaching the window's, as iOS clears page
-            // content outside the routes (LLP 1123 D1).
+            // Under `auto` what the page shows beside its routes (an authored
+            // tab bar, a banner), at the root or in a box that also holds
+            // routes, clears the unsafe edges it reaches, its background
+            // still reaching the window's, as iOS clears page content outside
+            // the routes (LLP 1123 D1). A route clears its own content.
             if env.root_local.is_some() {
+                let routes: std::collections::BTreeSet<ViewId> =
+                    all.iter().flatten().copied().collect();
                 let mut holds = std::collections::BTreeSet::new();
-                for route in all.iter().flatten() {
+                for route in &routes {
                     let mut at = Some(*route);
                     while let Some(id) = at.filter(|id| holds.insert(*id)) {
                         at = kernel.node(id).and_then(|n| n.parent);
                     }
                 }
-                let beside = kernel.node(root).map_or(Vec::new(), |n| n.children());
-                for id in beside.into_iter().filter(|id| !holds.contains(id)) {
-                    let Some(n) = kernel.node(id) else { continue };
-                    let f = n.frame;
-                    let (left, right) = sides(f.x, f.x + f.width);
-                    let (top, bottom) = vertical(f.y, f.y + f.height);
-                    let cover = [top, right, bottom, left];
-                    if cover != [0.0; 4] {
-                        wanted.entry(id).or_insert(HostCover::Edges(cover));
+                let mut open = vec![root];
+                while let Some(holder) = open.pop() {
+                    for id in kernel.node(holder).map_or(Vec::new(), |n| n.children()) {
+                        if routes.contains(&id) {
+                            continue;
+                        }
+                        if holds.contains(&id) {
+                            open.push(id);
+                            continue;
+                        }
+                        let Some(f) = kernel.node(id).map(|n| n.frame) else {
+                            continue;
+                        };
+                        // An empty box reaches no edge.
+                        if f.width <= 0.0 || f.height <= 0.0 {
+                            continue;
+                        }
+                        let (left, right) = sides(f.x, f.x + f.width);
+                        let (top, bottom) = vertical(f.y, f.y + f.height);
+                        let cover = [top, right, bottom, left];
+                        if cover != [0.0; 4] {
+                            wanted.entry(id).or_insert(HostCover::Edges(cover));
+                        }
                     }
                 }
             }
