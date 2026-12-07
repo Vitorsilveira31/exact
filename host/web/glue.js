@@ -239,7 +239,7 @@ export function loadAfterPaint(file, exported) {
     document.head.append(script);
   }) : Promise.resolve(globalThis.exact[exported]);
 }
-export const pageFile = (name) => (path, grants) => (globalThis.exact[name] ? Promise.resolve(globalThis.exact[name]) : loadAfterPaint("./storage-request.js", name)).then((f) => f(globalThis.exact.compat.inputs.app, grants, path));
+export const pageFile = (name) => (path, grants, range) => (globalThis.exact[name] ? Promise.resolve(globalThis.exact[name]) : loadAfterPaint("./storage-request.js", name)).then((f) => f(globalThis.exact.compat.inputs.app, grants, path, range));
 // @ref LLP 1043.000 §3 D7/D8 — optional executor, absent from ordinary boots.
 host.textflow = null;
 host.flowLoading = null;

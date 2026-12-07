@@ -214,7 +214,7 @@ function captured(options, kept) {
 }
 // What a file's fetch reads of its options when it is called (`fetchOf`), read now: its own fields stay own and
 // the inherited ones inherited, as the check of a file's request tells them apart.
-const INHERITED = ['exactBodyFrom', 'exactBodyTo', 'exactIndependentHttp', 'method', 'body', 'exactStream', 'signal', 'exactTimeout', 'cache', 'keepalive'];
+const INHERITED = ['exactBodyFrom', 'exactBodyRange', 'exactBodyTo', 'exactIndependentHttp', 'method', 'body', 'exactStream', 'signal', 'exactTimeout', 'cache', 'keepalive'];
 function held(options, kept) {
   const own = ownWithout(options, kept !== undefined ? ['keepalive'] : []), inherited = {};
   for (const key of [...INHERITED, 'redirect']) {
@@ -239,6 +239,7 @@ export const fetchOrigin = () => {
   return activeCall()?.origin ?? 'app';
 };
 function fetchOf(input, options, call, protocols, wait, seq = 0, kept = undefined) {
+  if (options?.exactBodyRange !== undefined && options?.exactBodyFrom === undefined) return Promise.reject(new TypeError('exactBodyRange: a range is of an exactBodyFrom file'));
   if (options?.exactStream === undefined && options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined) return fetchWith(tsGrantSet, input, options, null, undefined, undefined, fetchOrigin(), false, !!activeCall()?.forced, wait, seq, kept);
   if (options.exactStream !== undefined && options.exactBodyTo !== undefined) return Promise.reject(new TypeError("exactBodyTo: a stream's body is its messages, not a file"));
   let redirect;

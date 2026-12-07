@@ -5,7 +5,7 @@ import { streamed } from './http-body.js';
 import { answering, answers, isSignal, letGo, ownSignal, SOCKET_AND_FETCH } from './ts-fetch.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them: rt-link.js)
 import { failureCode, failureReason } from './shape.js';
-import { bodyFromRefusal, methodOf, readBodyFile } from './ts-body-from.js';
+import { bodyFromRefusal, bodyRangeOf, methodOf, readBodyFile } from './ts-body-from.js';
 import { refuseStreamBody } from './uploads.js';
 
 // The runner's journal line (rt.js `say`).
@@ -19,8 +19,9 @@ function request(input, init, redirect, protocols) {
   if (independent !== undefined && (!Number.isInteger(independent) || independent <= 0 || independent > 67108864))
     throw new TypeError('exactIndependentHttp.maxResponseBytes must be an integer from 1 to 67108864');
   // `exactBodyFrom` (LLP 1108 D6 R2): read as the stream opens (http-body.js).
-  const bodyFrom = init.exactBodyFrom === undefined ? undefined : init.exactBodyFrom, refusal = bodyFrom === undefined ? null : bodyFromRefusal(input, init);
+  const bodyFrom = init.exactBodyFrom === undefined ? undefined : init.exactBodyFrom, refusal = bodyFrom === undefined && init.exactBodyRange === undefined ? null : bodyFromRefusal(input, init);
   if (refusal) throw new TypeError(refusal);
+  const bodyRange = bodyRangeOf(init);
   // The transport takes a complete body, as Hermes's does.
   const body = init.body;
   refuseStreamBody(body);
@@ -47,7 +48,7 @@ function request(input, init, redirect, protocols) {
   const streamOpen = init.exactStreamOpen; // LLP 1016.000 D12
   if (streamOpen !== undefined && streamOpen !== true && streamOpen !== false) throw new TypeError('exactStreamOpen is true or false');
   if (streamOpen && (upload || init.exactLongPoll !== undefined || (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)))) throw new TypeError('exactStreamOpen: only an HTTP event or byte stream takes exactStreamOpen');
-  return { method, url, signal, headers: [...new Headers(init.headers ?? request?.headers ?? [])], raw, bodyFrom, credentials: init.credentials ?? request?.credentials, cache: init.cache ?? request?.cache, mode: init.mode ?? request?.mode, redirect, maxResponseBytes: independent ?? 1048576, longPoll: longPollOf(init.exactLongPoll, method, url), upload, streamOpen: streamOpen === true, timeoutMs, idleTimeoutMs: idle, protocols };
+  return { method, url, signal, headers: [...new Headers(init.headers ?? request?.headers ?? [])], raw, bodyFrom, bodyRange, credentials: init.credentials ?? request?.credentials, cache: init.cache ?? request?.cache, mode: init.mode ?? request?.mode, redirect, maxResponseBytes: independent ?? 1048576, longPoll: longPollOf(init.exactLongPoll, method, url), upload, streamOpen: streamOpen === true, timeoutMs, idleTimeoutMs: idle, protocols };
 }
 // `exactUploadProgress` (LLP 1016.000 D10), as js/src/binary.js `uploadOf` checks it.
 function uploadOf(init, method, url, redirect) {
@@ -385,7 +386,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
     if (!r || typeof r.then !== 'function') outerFinish(r);
     else controller.asyncMapper?.(r.then(v => outerFinish(v), e => outerFinish(failed(e))));
   };
-  return streamed(req, grantSet, timed, controller, (path, set) => readBodyFile(path, set, controller), protocol)
+  return streamed(req, grantSet, timed, controller, (path, set, range) => readBodyFile(path, set, controller, range), protocol)
     .then(o => finishEnd(o))
     .finally(() => heard?.removeEventListener('abort', abort));
 }

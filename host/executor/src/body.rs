@@ -127,11 +127,14 @@ pub(super) fn resolve(
         return Err(refused(why.to_string()));
     }
     request.body_from = None;
+    let range = request.body_range.take();
     let (roots, grants, scope) = (roots.cloned(), grants.to_string(), request.grants.clone());
     let open = move |_: &AtomicBool, place: &Place| {
-        let (file, len) = open_file(roots.as_ref(), &grants, scope.as_deref(), &path)?;
+        let (file, size) = open_file(roots.as_ref(), &grants, scope.as_deref(), &path)?;
+        let (start, len) = within(range, size, &path)?;
         let opened = Opened {
             file: Arc::new(file),
+            start,
             len,
             path,
             signal,
@@ -168,6 +171,24 @@ fn open_file(
     Ok((file, meta.len()))
 }
 
+/// The part of a file of `size` bytes a body sends, `(start, length)`: the
+/// whole file, or `range` when it ends within it. A range past the file's
+/// end refuses the request, naming both, before anything is sent.
+pub(super) fn within(
+    range: Option<(u64, u64)>,
+    size: u64,
+    path: &str,
+) -> Result<(u64, u64), Outcome> {
+    match range {
+        None => Ok((0, size)),
+        Some((offset, length)) if offset.saturating_add(length) <= size => Ok((offset, length)),
+        Some((offset, length)) => Err(refused(format!(
+            "exactBodyFrom {path}: the range ends at byte {}, past the file's {size}",
+            offset.saturating_add(length)
+        ))),
+    }
+}
+
 /// What one step of a read takes, and what one reader hands over at a time.
 pub(super) const CHUNK: usize = 256 << 10;
 /// What a file body holds at most: the chunk its reader fills, the one the
@@ -175,10 +196,12 @@ pub(super) const CHUNK: usize = 256 << 10;
 /// (ibex2's `darwin_http.mm`).
 pub(super) const READ_BOUND: usize = 2 * CHUNK + (128 << 10);
 
-/// A file body opened for a request: each attempt's reader reads `file`
-/// from its first byte to `len`.
+/// A file body opened for a request: each attempt's reader reads `len`
+/// bytes of `file` from `start` (its first byte, unless the request names a
+/// range).
 struct Opened {
     file: Arc<std::fs::File>,
+    start: u64,
     len: u64,
     path: String,
     signal: AbortSignal,
@@ -191,8 +214,9 @@ impl ibex2::stdlib::fetch::FileBody for Opened {
     fn reader(&self) -> std::io::Result<Box<dyn std::io::Read + Send>> {
         let (give, chunks) = std::sync::mpsc::sync_channel(0);
         let cancel = Arc::new(AtomicBool::new(false));
-        let (file, len, path, told, place) = (
+        let (file, start, len, path, told, place) = (
             self.file.clone(),
+            self.start,
             self.len,
             self.path.clone(),
             cancel.clone(),
@@ -202,7 +226,7 @@ impl ibex2::stdlib::fetch::FileBody for Opened {
             .name("exact-body-from".into())
             .spawn(move || {
                 let _place = place;
-                pump(&file, len, &path, &told, &give);
+                pump(&file, start, len, &path, &told, &give);
             })?;
         Ok(Box::new(Pumped {
             chunks,
@@ -215,11 +239,13 @@ impl ibex2::stdlib::fetch::FileBody for Opened {
     }
 }
 
-/// Read `file` by position into chunks, each handed over once taken, until
-/// `len`, `cancel`, or the reader's end; a read that fails, or a file that
-/// ends before `len`, is handed over as the reader's error.
+/// Read `len` bytes of `file` from `start` by position into chunks, each
+/// handed over once taken, until `len`, `cancel`, or the reader's end; a read
+/// that fails, or a file that ends before `start + len`, is handed over as the
+/// reader's error.
 fn pump(
     file: &std::fs::File,
+    start: u64,
     len: u64,
     path: &str,
     cancel: &AtomicBool,
@@ -234,7 +260,7 @@ fn pump(
             if filled == chunk.len() {
                 break Ok(());
             }
-            match read_at(file, &mut chunk[filled..], at + filled as u64) {
+            match read_at(file, &mut chunk[filled..], start + at + filled as u64) {
                 Ok(0) => {
                     break Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -637,6 +663,9 @@ pub(super) fn size(
 /// when the file holds more than `cap` (it grew, or was replaced). `exact`:
 /// `cap` is the stat's size, which the async core charged (LLP 1120 D5), and
 /// the buffer is allocated once at that size and one byte, never more.
+/// `from`: a range's offset; then the read is exactly `cap` bytes from there,
+/// the file going on past them, and a file that ends before them is refused.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn read_at_most(
     roots: Roots<'_>,
     grants: &str,
@@ -644,15 +673,20 @@ pub(super) fn read_at_most(
     path: &str,
     cap: u64,
     exact: bool,
+    from: Option<u64>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<Vec<u8>, Option<Outcome>> {
     let (grants, directories) = open_for(roots, grants, scope, path).map_err(Some)?;
     let bytes = {
-        use std::io::Read;
+        use std::io::{Read, Seek};
         let mut file = directories
             .open_file(&grants, path)
-            .map_err(|e| Some(named(path, e)))?
-            .take(cap + 1);
+            .map_err(|e| Some(named(path, e)))?;
+        if let Some(offset) = from {
+            file.seek(std::io::SeekFrom::Start(offset))
+                .map_err(|e| Some(refused(format!("exactBodyFrom {path}: filesystem: {e}"))))?;
+        }
+        let mut file = file.take(if from.is_some() { cap } else { cap + 1 });
         let mut bytes = if exact {
             Vec::with_capacity(cap as usize + 1)
         } else {
@@ -688,6 +722,11 @@ pub(super) fn read_at_most(
             }
         }
     };
+    if from.is_some() && (bytes.len() as u64) < cap {
+        return Err(Some(refused(format!(
+            "exactBodyFrom {path}: the file shrank while it was sent"
+        ))));
+    }
     if bytes.len() as u64 > cap {
         return Err(None);
     }

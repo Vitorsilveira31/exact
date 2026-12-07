@@ -286,6 +286,79 @@ fn a_body_from_an_app_file_reaches_the_transport_byte_for_byte() {
     }
 }
 
+/// A range (`exactBodyRange`) sends that part of the file and no more: a
+/// multipart upload's parts, each a request of its own, add up to the file.
+/// One that ends past the file is refused unsent, naming both ends; one
+/// without a file, or past JavaScript's safe integers, at admission.
+#[test]
+fn a_body_range_sends_that_part_of_the_file_and_one_past_its_end_is_refused_unsent() {
+    let _turn = one_at_a_time();
+    let files = Files::new();
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i * 7 + i / 255) as u8).collect();
+    std::fs::write(files.0.join("tmp/video.mp4"), &bytes).unwrap();
+    let (core, sent, woke) = recording(GRANTS);
+    core.set_app_roots(files.roots());
+    let parts = [(0, 131_072), (131_072, 131_072), (262_144, 37_856)];
+    for (ticket, (offset, length)) in (1..).zip(parts) {
+        let part = upload("app:/tmp/video.mp4").body_range(offset, length);
+        core.run(job(ticket, part), None).unwrap();
+    }
+    for (ticket, outcome) in collect(&core, &woke, 3) {
+        assert!(
+            matches!(&outcome, Outcome::Response(r) if r.body == b"sent"),
+            "{ticket}: {outcome:?}"
+        );
+    }
+    let mut bodies: Vec<_> = sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(b, _)| b.clone())
+        .collect();
+    bodies.sort_by_key(|b| b.len() != 131_072 || b[..] != bytes[..131_072]);
+    assert_eq!(bodies.concat().len(), bytes.len());
+    for (offset, length) in parts {
+        let (offset, length) = (offset as usize, length as usize);
+        assert!(
+            bodies
+                .iter()
+                .any(|b| b[..] == bytes[offset..offset + length]),
+            "no part {offset}+{length}"
+        );
+    }
+    sent.lock().unwrap().clear();
+    core.run(
+        job(4, upload("app:/tmp/video.mp4").body_range(262_144, 37_857)),
+        None,
+    )
+    .unwrap();
+    match &collect(&core, &woke, 1)[0].1 {
+        Outcome::Failed { kind, message } => {
+            assert_eq!(*kind, FailureKind::Refused, "{message}");
+            assert_eq!(
+                message,
+                "exactBodyFrom app:/tmp/video.mp4: the range ends at byte 300001, past the file's 300000"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut alone = upload("app:/tmp/video.mp4").body_range(0, 1);
+    alone.body_from = None;
+    assert_eq!(
+        core.run(job(5, alone), None),
+        Err("exactBodyRange: a range is of an exactBodyFrom file".into())
+    );
+    // Past JavaScript's safe integers: the same refusal, as admission asks it.
+    assert_eq!(
+        upload("app:/tmp/video.mp4")
+            .body_range(1 << 52, 1 << 52)
+            .body_from_refusal(),
+        Some("exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991")
+    );
+
+    assert!(sent.lock().unwrap().is_empty(), "a refused range was sent");
+}
+
 #[test]
 fn a_body_from_a_file_is_refused_unsent_past_its_grant_scope_or_with_another_body() {
     let _turn = one_at_a_time();

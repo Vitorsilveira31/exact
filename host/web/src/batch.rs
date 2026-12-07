@@ -910,6 +910,10 @@ impl Batch {
             s.push_str(",\"bodyFrom\":");
             quote(path, &mut s);
         }
+        // `exactBodyRange`: the part of that file the page sends.
+        if let Some((offset, length)) = r.request.body_range {
+            push_text!(&mut s, ",\"bodyRange\":[{},{}]", offset, length);
+        }
         // `exactBodyTo`: the page writes a 2xx body to the app file.
         if let Some(path) = &r.request.body_to {
             s.push_str(",\"bodyTo\":");

@@ -1021,6 +1021,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
         idle_timeout_ms: None,
         protocols: Vec::new(),
         body_from: None,
+        body_range: None,
         body_to: None,
         redirect: Redirect::Follow,
         cache: Default::default(),

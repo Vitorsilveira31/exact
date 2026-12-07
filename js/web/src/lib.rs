@@ -513,6 +513,12 @@ impl Module {
                 Json::String(path) => request.body_from = Some(path.clone()),
                 _ => return Err(unavailable("exactBodyFrom must be an app:/ path")),
             }
+            // `exactBodyRange`: the part of that file the page sends, `[offset, length]`.
+            let pair = r["body_range"].as_array().filter(|p| p.len() == 2);
+            request.body_range = pair.and_then(|p| p[0].as_u64().zip(p[1].as_u64()));
+            if request.body_range.is_none() && !r["body_range"].is_null() {
+                return Err(unavailable("exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991"));
+            }
             // `exactBodyTo`: the page writes a 2xx body to the file, at most
             // the ceiling the fetch names (else 1 GiB).
             match &r["body_to"] {
@@ -1289,53 +1295,6 @@ mod tests {
     }
 
     /// LLP 1016.000: a turn that ends at a stream's `fetch` answers a stream
-    /// A fetch's `redirect`, `cache` and `exactLongPoll` reach the request
-    /// the page runs (`host/web/src/batch.rs`); a value no host runs is
-    /// refused, not dropped.
-    #[test]
-    fn a_fetch_keeps_its_redirect_cache_and_long_poll() {
-        let mut module = Module::new("test", "", "revision");
-        module.ready = true;
-        module
-            .signatures
-            .insert("feed".into(), (vec![], Shape::String));
-        let mut store = Store::new("", []);
-        let key = || call_key(&target_json(Some(Target::Resource(0))), "feed", &[]);
-        let turn =
-            |request: &str| format!(r#"{{"tag":1,"call":3,"ticket":1,"request":{request}}}"#);
-        let plain = turn(
-            r#"{"method":"GET","url":"https://example.test/r","headers":[],"body":"","redirect":"manual","cache":"no-store"}"#,
-        );
-        let Ok(Answer::Later(request)) = module.step(&mut store, "feed", key(), plain.as_bytes())
-        else {
-            panic!("a request")
-        };
-        assert_eq!(request.redirect, exact_runner::Redirect::Manual);
-        assert_eq!(request.cache, exact_runner::CacheMode::NoStore);
-        let poll = turn(
-            r#"{"method":"GET","url":"https://example.test/p","headers":[],"body":"","stream":true,"long_poll":{"cursor":"since","from":"seq","same_cursor_event":true}}"#,
-        );
-        let Ok(Answer::Later(request)) = module.step(&mut store, "feed", key(), poll.as_bytes())
-        else {
-            panic!("a long poll")
-        };
-        let terms = request.long_poll.as_deref().expect("its terms");
-        assert_eq!(
-            (
-                terms.cursor.as_str(),
-                terms.from.as_str(),
-                terms.same_cursor_event
-            ),
-            ("since", "seq", true)
-        );
-        let wrong = turn(
-            r#"{"method":"GET","url":"https://example.test/r","headers":[],"body":"","redirect":"sideways"}"#,
-        );
-        assert!(module
-            .step(&mut store, "feed", key(), wrong.as_bytes())
-            .is_err());
-    }
-
     /// request; its messages go to the realm's mapper, never back as turns.
     #[test]
     fn a_stream_answer_maps_its_messages_in_the_realm_until_it_ends() {
@@ -1498,3 +1457,7 @@ mod overlay_probe_tests {
 #[cfg(test)]
 #[path = "read_tests.rs"]
 mod read_tests;
+
+#[cfg(test)]
+#[path = "request_tests.rs"]
+mod request_tests;

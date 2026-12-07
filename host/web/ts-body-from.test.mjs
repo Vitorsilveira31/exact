@@ -42,6 +42,31 @@ test('an exactBodyFrom fetch captures its options before loading the file-body m
   } finally { delete globalThis.uploads; rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('an exactBodyRange fetch hands its range to the file store, and one without a file or out of bounds is a TypeError', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-ts-fetch-range-'));
+  for (const name of ['ts-fetch.js', 'ts-body-from.js']) writeFileSync(resolve(dir, name), runtimeSource(name));
+  writeFileSync(resolve(dir, 'admission.js'), `${realHelpers}export class FetchError extends Error { constructor(kind, message) { super(message); this.kind = kind; } } export const coversPath = () => true; export const fetchWith = async (set, input, init) => { globalThis.uploads.push([init.method, await init.body.text(), init.exactBodyRange]); return new Response(); }; export const overlaying = { on: false }; export const inOverlay = api => new Error(api);\n`);
+  writeFileSync(resolve(dir, 'admission-data.js'), 'export const tsGrantSet = {};\n');
+  writeFileSync(resolve(dir, 'storage-fs.js'), 'export const requestBody = async (app, grants, path, range) => { const file = new Blob(["0123456789"]); return range ? file.slice(range[0], range[0] + range[1]) : file; }; export const bodyTarget = async () => ({ close() {} });\n');
+  globalThis.uploads = [];
+  try {
+    const { fetch: appFetch } = await import(pathToFileURL(resolve(dir, 'ts-fetch.js')).href);
+    await appFetch('https://x.test/part', { method: 'PUT', exactBodyFrom: 'app:/data/a', exactBodyRange: { offset: 2, length: 3 } });
+    await appFetch('https://x.test/part', { method: 'PUT', exactBodyFrom: 'app:/data/a' });
+    // The option reaches no transport: the body is the slice already
+    expect(globalThis.uploads).toEqual([['PUT', '234', undefined], ['PUT', '0123456789', undefined]]);
+    const refused = await Promise.all([
+      { method: 'PUT', exactBodyRange: { offset: 0, length: 1 } },
+      { method: 'PUT', exactBodyFrom: 'app:/data/a', exactBodyRange: { offset: -1, length: 1 } },
+      { method: 'PUT', exactBodyFrom: 'app:/data/a', exactBodyRange: { offset: 2 ** 52, length: 2 ** 52 } },
+      { method: 'PUT', exactBodyFrom: 'app:/data/a', exactBodyRange: [0, 1] },
+    ].map(init => appFetch('https://x.test/part', init).then(() => 'sent', e => `${e.name}: ${e.message}`)));
+    const shape = 'TypeError: exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991';
+    expect(refused).toEqual(['TypeError: exactBodyRange: a range is of an exactBodyFrom file', shape, shape, shape]);
+    expect(globalThis.uploads.length).toBe(2);
+  } finally { delete globalThis.uploads; rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('an exactBodyFrom fetch times out and aborts while its module is loading', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-ts-fetch-load-'));
   writeFileSync(resolve(dir, 'ts-fetch.js'), runtimeSource('ts-fetch.js'));

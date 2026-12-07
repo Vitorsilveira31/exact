@@ -274,3 +274,86 @@ fn the_host_refuses_a_file_it_may_not_or_cannot_send_before_sending() {
         "a refused body reached the server"
     );
 }
+
+/// `exactBodyRange`: the prelude sends the path and the range alone, and the
+/// host sends that part of the file, `length` its `Content-Length`; three
+/// parts add up to the file, and a range past its end is refused unsent.
+#[test]
+fn a_body_range_sends_that_part_of_the_file_and_only_its_path_and_range_cross() {
+    let root = Root::new();
+    let mut m = root.module();
+    m.activate().unwrap();
+    let mut s = Store::new(super::storage::GRANTS, Vec::<(String, Vec<u8>)>::new());
+    let bytes = photo();
+    std::fs::write(root.0.join("data/photo.jpg"), &bytes).unwrap();
+    let server = Server::start();
+    let mut parts = Vec::new();
+    for (offset, length) in [(0, 786_432), (786_432, 786_432), (1_572_864, 427_136)] {
+        let a = args(
+            "upload-part",
+            &format!("app:/data/photo.jpg {offset} {length}"),
+        );
+        let Answer::Later(request) = m.answer(&mut s, "work", &a).unwrap() else {
+            panic!("the part is a request")
+        };
+        assert_eq!(request.body_from.as_deref(), Some("app:/data/photo.jpg"));
+        assert_eq!(request.body_range, Some((offset, length)));
+        assert!(request.body.is_empty());
+        let outcome = run(&executor(&server, Some(&root)), &server, request);
+        let (head, body) = server
+            .received
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap();
+        assert!(head.starts_with("PUT /upload "), "{head}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains(&format!("content-length: {length}\r\n")),
+            "{head}"
+        );
+        parts.push(body);
+        let Answer::Now(value) = m.parse(&mut s, "work", &a, outcome).unwrap() else {
+            panic!("the reply answers")
+        };
+        assert_eq!(text(value), "200 received");
+    }
+    assert!(parts.concat() == bytes, "the parts differ from the file");
+    let a = args("upload-part", "app:/data/photo.jpg 1572864 427137");
+    let Answer::Later(request) = m.answer(&mut s, "work", &a).unwrap() else {
+        panic!("the part is a request")
+    };
+    let outcome = run(&executor(&server, Some(&root)), &server, request);
+    let Answer::Now(value) = m.parse(&mut s, "work", &a, outcome).unwrap() else {
+        panic!("the refusal answers")
+    };
+    assert_eq!(
+        text(value),
+        "FetchError Refused exactBodyFrom app:/data/photo.jpg: the range ends at byte 2000001, past the file's 2000000"
+    );
+    assert!(
+        server.received.try_recv().is_err(),
+        "a refused range reached the server"
+    );
+}
+
+/// What `fetch` refuses of a range itself, before any request: each a TypeError.
+#[test]
+fn a_body_range_fetch_refuses_is_a_type_error_before_any_request() {
+    let root = Root::new();
+    let mut m = root.module();
+    m.activate().unwrap();
+    let mut s = Store::new(super::storage::GRANTS, Vec::<(String, Vec<u8>)>::new());
+    let refused = super::storage::call(&mut m, &mut s, "upload-range-refusals", "");
+    let shape = "TypeError: exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991";
+    assert_eq!(
+        refused.lines().collect::<Vec<_>>(),
+        [
+            "TypeError: exactBodyRange: a range is of an exactBodyFrom file",
+            shape,
+            shape,
+            shape,
+            shape,
+        ],
+        "{refused}"
+    );
+    assert_eq!(m.in_flight(), 0);
+}

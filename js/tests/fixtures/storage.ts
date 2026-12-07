@@ -685,6 +685,29 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
       return {text: r.status + " " + await r.text()};
     } catch (e:any) { return {text: e.name + " " + e.kind + " " + e.message}; }
   }
+  // `exactBodyRange`: one part of the file, `value` being `path offset length`.
+  if (op === "upload-part") {
+    const [path, offset, length] = value.split(" ");
+    try {
+      const r = await fetch("https://example.test/upload", { method: "PUT", exactBodyFrom: path, exactBodyRange: { offset: Number(offset), length: Number(length) } } as any);
+      return {text: r.status + " " + await r.text()};
+    } catch (e:any) { return {text: e.name + " " + e.kind + " " + e.message}; }
+  }
+  // What `fetch` itself refuses of a range, before any request: each a TypeError.
+  if (op === "upload-range-refusals") {
+    const url = "https://example.test/upload", data = storage.fs.directories.data, out: string[] = [];
+    const inits: any[] = [
+      { method: "PUT", exactBodyRange: { offset: 0, length: 1 } },
+      { method: "PUT", exactBodyFrom: data + "/photo.jpg", exactBodyRange: { offset: -1, length: 1 } },
+      { method: "PUT", exactBodyFrom: data + "/photo.jpg", exactBodyRange: { offset: 0, length: 1.5 } },
+      { method: "PUT", exactBodyFrom: data + "/photo.jpg", exactBodyRange: { offset: 2 ** 52, length: 2 ** 52 } },
+      { method: "PUT", exactBodyFrom: data + "/photo.jpg", exactBodyRange: [0, 1] },
+    ];
+    for (const init of inits) {
+      try { await fetch(url, init); out.push("sent"); } catch (e:any) { out.push(e.name + ": " + e.message); }
+    }
+    return {text: out.join("\n")};
+  }
   // What `fetch` itself refuses, before any request: each a TypeError.
   if (op === "upload-refusals") {
     const url = "https://example.test/upload", data = storage.fs.directories.data, out: string[] = [];

@@ -771,10 +771,12 @@ const imagePaths = (from, to, open) => typeof from === 'string' && typeof to ===
  * sliced with no type so the browser adds no Content-Type (the author's header
  * is the only one). A byte entry, a file the app wrote, is the record
  * IndexedDB already read whole, wrapped, so it keeps a bound of 64 MiB (LLP
- * 1133.008.000 D4). Every refusal names the path and why, as the native
- * executor's does. Trusted host only. */
+ * 1133.008.000 D4). `range`, `[offset, length]` (`exactBodyRange`), sends
+ * only that part, a slice of the same Blob; one that ends past the file is
+ * refused. Every refusal names the path and why, as the native executor's
+ * does. Trusted host only. */
 export const MAX_WRITTEN_BODY_BYTES = 64 * 1024 * 1024;
-export async function requestBody(appId, grants, path) {
+export async function requestBody(appId, grants, path, range) {
   const named = (why, code) => Object.assign(new Error(`exactBodyFrom ${path}: ${why}`), { kind: 'Unavailable', code });
   if (typeof path !== 'string' || !path.startsWith('app:/')) throw named('exactBodyFrom needs an app:/ path');
   let normalized;
@@ -792,6 +794,11 @@ export async function requestBody(appId, grants, path) {
         : String(error.message).replace(/^filesystem: (exactBodyFrom: )?/, '');
       throw named(why, error.code);
     });
+    if (range) {
+      const [offset, length] = range;
+      if (offset + length > blob.size) throw named(`the range ends at byte ${offset + length}, past the file's ${blob.size}`, 'range');
+      return blob.slice(offset, offset + length, '');
+    }
     return blob.type ? blob.slice(0, blob.size, '') : blob;
   } finally { store.close(); }
 }

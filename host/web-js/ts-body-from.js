@@ -16,7 +16,22 @@ const pathRefusal = (name, path) => {
   if (/(^|\/)\.\.?(\/|$)|\0/.test(path.slice(5))) return `${name}: an app:/ path has no . or .. segment`;
   return null;
 };
+// `exactBodyRange: {offset, length}`, as js/src/binary.js `bodyRange` reads it:
+// `[offset, length]`, undefined when not given, or the refusal's words.
+const rangeOf = init => {
+  const range = init.exactBodyRange;
+  if (range === undefined) return undefined;
+  if (init.exactBodyFrom === undefined) return 'exactBodyRange: a range is of an exactBodyFrom file';
+  const { offset, length } = range !== null && typeof range === 'object' ? range : {};
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0 || !Number.isSafeInteger(offset + length))
+    return 'exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991';
+  return [offset, length];
+};
+/** The `[offset, length]` a fetch's `exactBodyRange` names, once `bodyFromRefusal` has passed it. */
+export const bodyRangeOf = init => { const range = rangeOf(init); return Array.isArray(range) ? range : undefined; };
 export function bodyFromRefusal(input, init) {
+  const range = rangeOf(init);
+  if (typeof range === 'string') return range;
   const path = init.exactBodyFrom, method = methodOf(input, init), refused = pathRefusal('exactBodyFrom', path);
   if (refused) return refused;
   if (method === 'GET' || method === 'HEAD') return `fetch: a ${method} request cannot have a body`;
@@ -38,10 +53,10 @@ function bodyToRefusal(input, init) {
 // A page rendered on the server has no storage: its refusal (ts-data.js `refuseInRender`) never answers.
 const storageFs = (api, owner) => globalThis.__exactRender ? answering.refuseStorage(api, owner) : import(new URL('./storage-fs.js', import.meta.url).href);
 const storageFailure = error => Object.assign(new FetchError(error?.code === 'agent' ? 'Unsupported' : 'Refused', error?.message ?? error), { code: error?.code });
-export function readBodyFile(path, grantSet, owner) {
+export function readBodyFile(path, grantSet, owner, range) {
   // Refused before the storage adapters load, which an app without file grants does not ship.
   if (!coversPath(grantSet, 'fs.read', path)) return Promise.reject(Object.assign(new FetchError('Refused', `exactBodyFrom ${path}: denied: fs.read ${path}: no grant covers it; grant \`fs.read ${path}\``), { code: 'denied' }));
-  return storageFs(`exactBodyFrom ${path}`, owner).then(m => m.requestBody(files.appId, grantSet, path)).catch(error => { throw storageFailure(error); });
+  return storageFs(`exactBodyFrom ${path}`, owner).then(m => m.requestBody(files.appId, grantSet, path, range)).catch(error => { throw storageFailure(error); });
 }
 function openBodyTarget(path, grantSet, owner) {
   if (!coversPath(grantSet, 'fs.write', path)) return Promise.reject(Object.assign(new FetchError('Refused', `exactBodyTo ${path}: denied: fs.write ${path}: no grant covers it; grant \`fs.write ${path}\``), { code: 'denied' }));
@@ -49,16 +64,16 @@ function openBodyTarget(path, grantSet, owner) {
 }
 /** In a render: the device's checks of a file body, then the refusal, which never answers (ts-data.js `refuseInRender`). */
 export function refusedFile(input, init, owner) {
-  const from = init.exactBodyFrom !== undefined;
+  const from = init.exactBodyFrom !== undefined || init.exactBodyRange !== undefined;
   const refusal = (from ? bodyFromRefusal(input, init) : null) ?? (init.exactBodyTo !== undefined ? bodyToRefusal(input, init) : null);
   if (refusal) return Promise.reject(new TypeError(refusal));
-  return from ? readBodyFile(init.exactBodyFrom, tsGrantSet, owner) : openBodyTarget(init.exactBodyTo, tsGrantSet, owner);
+  return from ? readBodyFile(init.exactBodyFrom, tsGrantSet, owner, bodyRangeOf(init)) : openBodyTarget(init.exactBodyTo, tsGrantSet, owner);
 }
 export async function fromFile(input, init, redirect, started, origin = 'app', armed, forced, wait, seq = 0) {
-  const from = init.exactBodyFrom !== undefined, to = init.exactBodyTo !== undefined;
+  const from = init.exactBodyFrom !== undefined || init.exactBodyRange !== undefined, to = init.exactBodyTo !== undefined;
   const refusal = (from ? bodyFromRefusal(input, init) : null) ?? (to ? bodyToRefusal(input, init) : null);
   if (refusal) throw new TypeError(refusal);
-  const ms = init.exactTimeout, rawKeepalive = init.keepalive, rest = ownWithout(init, ['exactBodyFrom', 'exactBodyTo', 'redirect', 'keepalive', ...(to ? ['exactIndependentHttp'] : [])]);
+  const ms = init.exactTimeout, rawKeepalive = init.keepalive, rest = ownWithout(init, ['exactBodyFrom', 'exactBodyRange', 'exactBodyTo', 'redirect', 'keepalive', ...(to ? ['exactIndependentHttp'] : [])]);
   if (ms !== undefined && (!Number.isInteger(ms) || ms < 1 || ms > 3600000)) throw new TypeError('exactTimeout must be an integer number of milliseconds from 1 to 3600000');
   // The file work counts against the deadline and yields to the caller's
   // abort, as the exchange does: nothing is sent once either has ended it.
@@ -84,7 +99,7 @@ export async function fromFile(input, init, redirect, started, origin = 'app', a
   const raced = work => { work.catch(() => {}); return Promise.race([work, ended]); };
   let body, target, opening;
   try {
-    if (from) body = await raced(readBodyFile(init.exactBodyFrom, tsGrantSet));
+    if (from) body = await raced(readBodyFile(init.exactBodyFrom, tsGrantSet, undefined, bodyRangeOf(init)));
     if (to) target = await raced(opening = openBodyTarget(init.exactBodyTo, tsGrantSet));
   } catch (error) { opening?.then(t => t.close(), () => {}); throw error; }
   finally { stop(); }

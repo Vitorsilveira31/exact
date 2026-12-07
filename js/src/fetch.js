@@ -29,6 +29,7 @@
     var toBase64 = binary.toBase64,
       longPollOf = binary.longPollOf,
       fileRefusal = binary.fileRefusal,
+      bodyRangeOf = binary.bodyRange,
       uploadOf = binary.uploadOf;
     var idleRefusal = binary.idleRefusal,
       streamOpenOf = binary.streamOpenOf,
@@ -213,7 +214,7 @@
     var REPORTS = 16,
       reporting = 0;
     var NOT_PLAIN = ["exactStream", "exactStreamOpen", "exactLongPoll", "exactHeld", "exactUploadProgress", "exactBodyFrom",
-      "exactBodyTo", "exactPreload", "exactPrefetch"];
+      "exactBodyRange", "exactBodyTo", "exactPreload", "exactPrefetch"];
     // What a plain request reads of its options: each read once, into the copy the request is made from.
     var PLAIN = ["method", "headers", "body", "signal", "redirect", "cache", "keepalive", "exactTimeout", "exactIdleTimeout",
       "exactIndependentHttp", "exactProtocols"];
@@ -572,6 +573,8 @@
         timeout_ms: timeout,
         idle_timeout_ms: idle,
         body_from: bodyFrom,
+        // `exactBodyRange`, checked by `fileRefusal`: `[offset, length]` of that file.
+        body_range: bodyRangeOf(init),
         body_to: bodyTo,
         redirect: redirect,
         cache: cache,

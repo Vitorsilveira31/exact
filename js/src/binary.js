@@ -267,10 +267,25 @@
     if (utf8Length(path) > 4096) return name + ": a path is at most 4096 bytes";
     if (/(^|\/)\.\.?(\/|$)|\0/.test(path.slice(5))) return name + ": an app:/ path has no . or .. segment";
   }
+  // `exactBodyRange: {offset, length}`: the part of the `exactBodyFrom` file
+  // the body is, as `[offset, length]`; undefined when not given; a string
+  // when refused. Both are integers from 0 whose sum JavaScript holds exactly.
+  function bodyRange(init) {
+    var range = init ? init.exactBodyRange : undefined;
+    if (range === undefined) return undefined;
+    if (init.exactBodyFrom === undefined) return "exactBodyRange: a range is of an exactBodyFrom file";
+    var plain = range !== null && typeof range === "object", offset = plain ? range.offset : undefined, length = plain ? range.length : undefined;
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0 ||
+      !Number.isSafeInteger(offset + length))
+      return "exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991";
+    return [offset, length];
+  }
   function fileRefusal(init, method, url, raw) {
     var from = init ? init.exactBodyFrom : undefined,
       to = init ? init.exactBodyTo : undefined,
+      range = bodyRange(init),
       why;
+    if (typeof range === "string") return range;
     if (from !== undefined) {
       if ((why = filePath("exactBodyFrom", from))) return why;
       if (method === "GET" || method === "HEAD") return "fetch: a " + method + " request cannot have a body";
@@ -1410,6 +1425,7 @@
     bytesFromHost: bytesFromHost,
     copyBytes: copyBytes,
     fileRefusal: fileRefusal,
+    bodyRange: bodyRange,
     cacheMode: cacheMode,
     prefetch: function (init, read) {
       var value = init ? init.exactPrefetch : undefined;
