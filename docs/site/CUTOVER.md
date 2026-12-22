@@ -47,7 +47,7 @@ Check for route collisions, invalid redirect sources and targets, and broken lin
 
 - Verify that the switcher label, accessible name, menu options and archive banner link name the current release. The generator derives the label from `CURRENT_DOCS_VERSION`. The switcher appears when `archivedVersions` has entries.
 - Keep the archived page groups in `tools/gen.ts` aligned with the lookups in `app.contract`. Check the `docsExact2Learn`, `docsExact2Recipes`, `exact2Recipe` and `docsExact2Reference` prefixes and the fallback for other archives. Load a page from each group to catch an empty article.
-- Update `ARCHIVED_VERSIONS` in `assets/webmcp.source.js` and check the archive notice returned by `get_page_markdown`. Match the feedback command in `agentInstructions()` in `tools/postbuild.ts` and its check in `tools/markdown-check.ts` to each version. Exact 2 uses `bun exact.mjs feedback` and Exact 3 uses `exact feedback`.
+- Check that `get_page_markdown` returns the archive notice from `constants/versions.ts` through both MCP and WebMCP. Match the feedback command in `agentInstructions()` in `tools/postbuild.ts` and its check in `tools/markdown-check.ts` to each version. Exact 2 uses `bun exact.mjs feedback` and Exact 3 uses `exact feedback`.
 - Check representative queries in `tools/postbuild.ts` for `/.well-known/ard.json` and `/.well-known/ai-catalog.json`. Refresh `INSTRUCTIONS`, example paths and error messages in `worker/mcp.ts`.
 - Update [AGENTS.md](AGENTS.md) and the affected tests. Check that `tests/versioning.mjs` and `tests/pages.test.ts` exercise each archive. Review `tests/browser.test.mjs` and the last Home page's navigation in `tests/article-layout.mjs`.
 

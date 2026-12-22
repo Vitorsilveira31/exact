@@ -7,6 +7,8 @@ action, as in the [number field](number-field.md) recipe.
 Here Return adds a guest and leaves the field ready for another name. The **Done**
 button in the header dismisses the keyboard.
 
+**Targets** iOS, Android
+
 ```contract
 routes nav
   home "/"

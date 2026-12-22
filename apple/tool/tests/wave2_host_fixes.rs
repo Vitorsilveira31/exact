@@ -1103,6 +1103,15 @@ extension SessionView {{
             && String::from_utf8_lossy(&out.stdout).contains("Search replacement passed"),
         "{out:?}"
     );
+    let check_seed = |field: &Path, from: &str, failure: &str| {
+        compile_swift(&[&seed, field, &margins, &probe], &[], &bin);
+        let result = run_on_sim(&sim, &bin);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && error.contains(failure),
+            "search seed {from:?} should fail at {failure}: {error}"
+        );
+    };
     let defaults = fs::read_to_string(&header).unwrap();
     let changed = tmp.path().join("HeaderSearch.swift");
     for (from, to, failure) in [
@@ -1134,16 +1143,8 @@ extension SessionView {{
     ] {
         assert_eq!(defaults.matches(from).count(), 1);
         fs::write(&changed, defaults.replace(from, to)).unwrap();
-        let mutant = tmp.path().join("forced_defaults");
-        compile_swift(&[&seed, &changed, &margins, &probe], &[], &mutant);
-        let result = run_on_sim(&sim, &mutant);
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            !result.status.success() && error.contains(failure),
-            "{error}"
-        );
+        check_seed(&changed, from, failure);
     }
-    let attached = "bar.window != nil";
     for (from, to, failure) in [
         (
             "self.mounted(host, self.root) === self.view",
@@ -1245,9 +1246,19 @@ extension SessionView {{
             "if (!modals.resizingSheet && p.opacity != l.opacity) ||",
             "sheet resize released an outgoing item",
         ),
-        (attached, "true", "detached bar held publication"),
         (
-            attached,
+            "if top != 0, base == top,",
+            "if false,",
+            "early fold restored the covered selection",
+        ),
+        (
+            "if search.isBeingDismissed { return }",
+            "",
+            "dismissal restored the covered page before UIKit finished",
+        ),
+        ("bar.window != nil", "true", "detached bar held publication"),
+        (
+            "bar.window != nil",
             "bar.window == nil",
             "visible bar released publication",
         ),
@@ -1259,14 +1270,7 @@ extension SessionView {{
     ] {
         assert_eq!(text.matches(from).count(), 1, "{from}");
         fs::write(&seed, text.replace(from, to)).unwrap();
-        let mutant = tmp.path().join("mutant");
-        compile_swift(&[&seed, &header, &margins, &probe], &[], &mutant);
-        let result = run_on_sim(&sim, &mutant);
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            !result.status.success() && error.contains(failure),
-            "search seed {from:?} should fail at {failure}: {error}"
-        );
+        check_seed(&header, from, failure);
     }
 }
 

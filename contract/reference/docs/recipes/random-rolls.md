@@ -9,6 +9,8 @@ draw of the stream `seed` names. Copy its three `fn`s. They use only integer `*`
 semantics roll the same. A `sin` hash would not: the web's `Math.sin` need not match the
 runner's bits. The state is a counter, so the same seed and count roll the same again.
 
+**Targets** Web
+
 ```contract
 type Time = {
   seed: number,

@@ -4,6 +4,8 @@ Keep money as a whole number of cents, and format it at the edge with
 `formatNumber(dollars, "currency", "USD")`: `$1,481.47`, `-$5.00`, grouped and rounded to
 the cent as `Intl.NumberFormat("en-US", {style: "currency", currency: "USD"})` prints it.
 
+**Targets** iOS, Android
+
 ```contract
 fn money(cents: number) -> string = formatNumber(cents / 100, "currency", "USD")
 

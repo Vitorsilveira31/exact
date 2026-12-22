@@ -5,6 +5,8 @@ call. To keep a small value across launches, mark root state with `persist`
 and pass the value to the function. On iOS and Android, set `app.id` in
 `app.json` and keep each encoded value within 256 KiB.
 
+**Targets** iOS, Android
+
 ```contract
 component Journal:
   state draft = "" persist

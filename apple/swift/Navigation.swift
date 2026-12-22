@@ -36,6 +36,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         groups[outlet, default: []].append(entry)
       }
     }
+    for (outlet, group) in groups where group.count > 1 && group.last?.column == 0 {
+      if searchCoversSelection(self, group) { groups[outlet] = [group[group.count - 1]] }
+    }
     return groups
   }
   typealias ModalGroup = (
@@ -1422,6 +1425,7 @@ private func syncInspector(_: some UIView, _: [ExactSceneEntry]) -> UInt64? { ni
 }
 
 private func usesOwnerViewport(_: some UIView) -> Bool { false }
+private func searchCoversSelection(_: some UIView, _: [ExactSceneEntry]) -> Bool { false }
 func searchDetailBase(_: (some UIViewController)?) -> UInt64? { nil }
 @MainActor private func makeSystemBarStack<T: UIView>(_: T, _: UInt32) -> UINavigationController? {
   nil

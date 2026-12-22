@@ -1,3 +1,6 @@
+import { archivedNotice, resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
+import { pageDetails, sectionsOf } from '../markdown-sections.ts';
+
 (() => {
   const mc = document.modelContext;
   if (!mc || typeof mc.registerTool !== 'function') return;
@@ -7,7 +10,6 @@
   const SEARCH_KEY = '52773430b6f61a807e7704bda6f3829b';
   const SEARCH_INDEX = 'exact_docs';
   const LEVELS = ['lvl0', 'lvl1', 'lvl2', 'lvl3', 'lvl4', 'lvl5', 'lvl6'];
-  const ARCHIVED_VERSIONS = [{ id: 'exact2', label: 'Exact 2', prefix: '/docs/exact2' }];
 
   let siteDataPromise = null;
   const loadSiteData = () => (siteDataPromise ??= fetch('/assets/content/site-data.json').then(r => {
@@ -18,19 +20,6 @@
   const cleaned = url => {
     const path = url.split(/[?#]/)[0].replace(/^\/+/, '/').replace(/\/index\.html$/, '/').replace(/\.(html|md)$/, '');
     return path.length > 1 ? path.replace(/\/+$/, '') : path;
-  };
-
-  const resolveLatestAlias = path => {
-    if (path === '/docs/latest') return '/docs';
-    if (path.startsWith('/docs/latest/')) return `/docs/${path.slice('/docs/latest/'.length)}`;
-    return null;
-  };
-
-  const resolveArchivedIndexAlias = path => {
-    for (const v of ARCHIVED_VERSIONS) {
-      if (path === v.prefix) return `${v.prefix}/start`;
-    }
-    return null;
   };
 
   async function textAt(url, cache) {
@@ -51,31 +40,6 @@
     const page = data.pages.find(p => p.path === path);
     if (!page) throw new Error(`No page is at ${clean}. search_docs and list_sections return the paths of the pages.`);
     return { ...page, location: `${path}${url.search}${url.hash}` };
-  }
-
-  const plain = heading => heading.replaceAll('`', '').replace(/\s+/g, ' ').trim().toLowerCase();
-
-  function sectionsOf(markdown, headings, section, path) {
-    const found = headings.flatMap((heading, index) => {
-      if (plain(heading.text) !== plain(section)) return [];
-      const parents = [];
-      let level = heading.level;
-      for (const earlier of headings.slice(0, index).reverse()) {
-        if (earlier.level < level) {
-          parents.unshift(markdown.slice(earlier.start, earlier.headingEnd).trimEnd());
-          level = earlier.level;
-        }
-      }
-      return [[...parents, markdown.slice(heading.start, heading.end)].join('\n').trimEnd()];
-    });
-    if (!found.length) throw new Error(`No heading on ${path} is "${section}". get_page_info returns the headings of a page.`);
-    return found.join('\n\n');
-  }
-
-  function archivedBannerMarkdown(path, origin) {
-    const archived = ARCHIVED_VERSIONS.find(v => path === v.prefix || path.startsWith(`${v.prefix}/`));
-    if (!archived) return '';
-    return `> ## Archived documentation\n> You are reading archived ${archived.label} documentation. For the latest documentation, fetch: ${origin}/llms.txt\n> Fetch the archived ${archived.label} index at: ${origin}${archived.prefix}/llms.txt\n\n`;
   }
 
   async function searchDocs(query, limit) {
@@ -105,14 +69,17 @@
   async function getPageMarkdown(path, section) {
     const page = await pageAt(path || '');
     const data = await loadSiteData();
-    const banner = archivedBannerMarkdown(page.path, data.origin || location.origin);
+    const banner = archivedNotice(page.path, data.origin || location.origin);
     if (!section) return banner + (await textAt(`/assets/markdown/${page.route}.md`));
     for (const cache of ['default', 'reload']) {
       const info = JSON.parse(await textAt(`/assets/markdown/tools/${page.route}.json`, cache));
       const markdown = await textAt(`/assets/markdown/${page.route}.md`, cache);
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(markdown));
       const hex = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
-      if (hex === info.digest) return banner + sectionsOf(markdown, info.headings, section, page.path);
+      if (hex !== info.digest) continue;
+      const found = sectionsOf(markdown, info.headings, section);
+      if (!found) throw new Error(`No heading on ${page.path} is "${section}". get_page_info returns the headings of a page.`);
+      return banner + found;
     }
     throw new Error(`The Markdown for ${page.path} changed while it was being read. Try again.`);
   }
@@ -120,13 +87,7 @@
   async function getPageInfo(path) {
     const page = await pageAt(path || '');
     const info = JSON.parse(await textAt(`/assets/markdown/tools/${page.route}.json`));
-    return JSON.stringify({
-      path: info.path,
-      title: info.title,
-      description: info.description,
-      modificationDate: info.modificationDate,
-      headings: info.headings.map(({ level, text }) => ({ level, text })),
-    });
+    return pageDetails(info);
   }
 
   async function getSiteOverview() {
@@ -198,7 +159,7 @@
         type: 'object',
         properties: {
           path: { type: 'string', title: 'Path', description: 'A path that starts with "/", such as /docs/start, or a URL of these docs. Empty for the current page.' },
-          section: { type: 'string', title: 'Section', description: 'A heading that get_page_info returns. The match ignores case and backticks. Empty for the whole page.' },
+          section: { type: 'string', title: 'Section', description: 'A section slug or heading from get_page_info. Heading text ignores case and backticks. Empty for the whole page.' },
         },
         required: ['path', 'section'],
       },
@@ -212,7 +173,7 @@
     mc.registerTool({
       name: 'get_page_info',
       title: 'Get Exact docs page details',
-      description: 'Returns the path, the title, the description, the date of the last change and the headings of a page of the Exact docs as JSON, without the page\'s text. Use it to find a section before reading the page with get_page_markdown.',
+      description: 'Returns the path, the title, the description, the date of the last change and the headings of a page of the Exact docs as JSON, without the page\'s text. Pass a heading’s section slug to get_page_markdown to read that section.',
       inputSchema: {
         type: 'object',
         properties: {

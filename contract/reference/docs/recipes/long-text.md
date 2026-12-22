@@ -4,6 +4,8 @@ A document longer than a screen (an article, a help page, a Markdown note, a
 transcript) is one `text` per block: a paragraph, a heading, a whole list, a
 whole code block, a quote. The blocks sit in a `column` in the `scroll`, keyed:
 
+**Targets** iOS
+
 ```contract
 type Block = {
   id: number,
@@ -39,18 +41,15 @@ already marks:
   with footnotes in one text.
 
 ```ts
-import type { Answer, Sources } from './app.contract.d.ts';
-export const grants = '';
-const blocks = [
-  '# Folding phones',
-  'A paragraph is one text, however long it is.',
-  '- A list is one block\n- with all of its items',
-  '```\nlet code = "one block, blank lines and all"\n\nlet more = code\n```',
-];
-const sources: Sources = {
-  loadArticle: () => ({ blocks: blocks.map((text, id) => ({ id, text })) }),
-};
-export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
+export function loadArticle() {
+  const blocks = [
+    '# Folding phones',
+    'A paragraph is one text, however long it is.',
+    '- A list is one block\n- with all of its items',
+    '```\nlet code = "one block, blank lines and all"\n\nlet more = code\n```',
+  ];
+  return { blocks: blocks.map((text, id) => ({ id, text })) };
+}
 ```
 
 Why not one text for the whole document:

@@ -19,6 +19,8 @@ theme
     when dark-style=dim: light-dark(#0f1419, #f7f9f9)
 ```
 
+**Targets** Web
+
 ```contract
 component App
   action dim

@@ -2,6 +2,8 @@
 
 Filter options while the field keeps focus.
 
+**Targets** Web, Android
+
 ```contract
 component Combobox
   state query = ""

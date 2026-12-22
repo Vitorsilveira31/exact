@@ -3,8 +3,10 @@
 A `link` whose `target` names a window opens that window at the link's route,
 as HTML's does (LLP 1030.004). On the Mac it is its own session, rooted at the
 route (that screen alone, no sidebar), sharing the app's store. The next press
-brings it forward, at the link's route. On the web it is the browser window or
-tab of that name. Other hosts navigate in place.
+brings it forward, at the link's route. On iOS and Android the link navigates in place.
+The web publisher refuses the `name` field of `exactPage()` used here.
+
+**Targets** iOS, Android, macOS
 
 ```contract
 routes nav
@@ -67,7 +69,7 @@ What to know:
   saving a root `persist` state wakes the other windows. Each reads the latest
   saved value before its next action. If two windows append to the draft in
   turn, both edits survive. Concurrent replacements keep the last save.
-  Web tabs share settings unless scoped to the window. UIKit scenes and
+  UIKit scenes and
   Android activities read the saved value only when they open.
 - **Closing.** Closing a window ends its session. `main` holds the app: under
   `keepRunning` or with a status item placed, closing it hides it, and a Dock

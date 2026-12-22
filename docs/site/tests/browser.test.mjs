@@ -891,10 +891,14 @@ test("a page offers its tools to a browser's agent, and each tool answers a call
   expect(await call('search_docs', { query: 'routes with parameters', limit: 3 })).toMatchObject({
     outcome: 'ok', value: searchAnswer });
   expect((await call('get_page_markdown', { path: '', section: '' })).value).toStartWith('# Run your first Exact app');
-  expect((await call('get_page_markdown', { path: `${site.origin || origin}/docs/start-site.md`, section: 'routes with parameters' })).value).toStartWith('# Build a website\n## Routes with parameters');
+  const byText = await call('get_page_markdown', { path: `${site.origin || origin}/docs/start-site.md`, section: 'routes with parameters' });
+  expect(byText.value).toStartWith('# Build a website\n## Routes with parameters');
+  const bySlug = await call('get_page_markdown', { path: '/docs/start-site', section: 'routes-with-parameters' });
+  expect(bySlug.outcome).toBe('ok');
+  expect(bySlug.value).toBe(byText.value);
   expect(JSON.parse((await call('get_page_info', { path: '/docs/start-site/' })).value)).toMatchObject({
     path: '/docs/start-site', title: 'Build a website', modificationDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-    headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters' }]) });
+    headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters', section: 'routes-with-parameters' }]) });
   expect((await call('get_site_overview', {})).value).toBe(readFileSync(resolve(dist, 'llms.txt'), 'utf8'));
   expect(JSON.parse((await call('list_sections', { area: '', section: '' })).value)).toEqual([
     { area: 'home', sections: ['Get started', 'For AI agents'] },
@@ -958,7 +962,7 @@ test('WebMCP reads headings after an inline code span that starts with three bac
   const call = await visitWithTools(page, path);
   const info = await call('get_page_info', { path });
   const section = await call('get_page_markdown', { path, section: 'What a data module can use' });
-  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'What a data module can use' });
+  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'What a data module can use', section: 'what-a-data-module-can-use' });
   expect(section).toMatchObject({ outcome: 'ok', value: expect.stringContaining('\n## What a data module can use\n') });
   await page.getByRole('heading', { level: 2, name: 'What a data module can use', exact: true }).waitFor();
   expect(await page.getByTestId('toc').getByRole('link', { name: 'What a data module can use', exact: true }).getAttribute('href')).toBe(`${path}#what-a-data-module-can-use`);
@@ -977,7 +981,7 @@ test('WebMCP page info uses metadata and headings from one build', () => withPag
   expect(result.outcome).toBe('ok');
   expect(JSON.parse(result.value)).toMatchObject({
     title, description, modificationDate: updated,
-    headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters' }]),
+    headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters', section: 'routes-with-parameters' }]),
   });
 }));
 

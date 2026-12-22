@@ -130,6 +130,7 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['diagnostics', 'sessionno-target', '/sessions'],
       ['compiler-diagnostics', 'type-unknown-name', '/types'],
       ['cli', 'build-for-the-web', ''],
+      ['web', 'box-shadows', '/lengths-and-paint'],
     ]) {
       const path = `/docs/reference/${guide}`;
       const suffix = `?source=bookmark#${anchor}`;
@@ -137,6 +138,19 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       const { pathname, search, hash } = new URL(page.url());
       expect(pathname + search + hash).toBe(path + group + suffix);
       await headingInView(page, `h-${anchor}`);
+    }
+  }));
+
+  test('a bookmark to a section that became a page opens that page and keeps the query', () => withPage({}, async page => {
+    for (const [guide, anchor, section] of [
+      ['learn/games', '14-a-page', 'a-page'],
+      ['learn/games-3d', 'light-a-native-view', 'light-a-native-view'],
+      ['modules', 'build-a-widget', 'build-a-widget'],
+      ['reference/web', 'refusals', 'refusals'],
+    ]) {
+      await visit(page, `/docs/${guide}?source=bookmark#${anchor}`);
+      await page.waitForURL(`**/docs/${guide}/${section}?source=bookmark`);
+      expect(new URL(page.url()).hash).toBe('');
     }
   }));
 
