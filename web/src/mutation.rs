@@ -613,10 +613,11 @@ pub(crate) fn script(
         let rows = crate::viewport_list::adopt_rows(plan, development, startup);
         let window = pick(page.window_baked, "&&row.windowPitch===undefined");
         // A different arm can have the same row count. Only extend the baked site's
-        // key with its instance path. Leave other sites to the keyed patch.
+        // key with its instance path, which never starts with a digit. Leave other
+        // sites to the keyed patch.
         let site = pick(
             variable_address,
-            "const key=node.dataset.k;if(key!==row.key&&!row.key.startsWith(key+'['))return;",
+            r"const key=node.dataset.k;if(!row.key.startsWith(key)||/\d/.test(row.key[key.length]))return;",
         );
         format!("function adopt(parent,rows){{{head}{rows}{site}node.dataset.k=row.key;{adopt_site}if(row.children{window})adopt(node,row.children);}});}}")
     };

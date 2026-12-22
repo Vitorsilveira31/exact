@@ -64,7 +64,14 @@ ${fill('Item')}
         else:
           text "No results"
         text fragment(top(nav)) testId="section"
+        Field(name="First")
+        Field(name="Last")
 ${fill('Search')}
+component Field(name: string):
+  view:
+    column:
+      text name
+      input aria-label=name
 `;
     const {result, out} = build('split-address', source, false);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
@@ -81,8 +88,16 @@ ${fill('Search')}
         expect(await page.locator('a[href="/item/7"]').allTextContents()).toEqual(['Shoes']);
         expect(await page.locator('body').innerText()).not.toContain('No results');
       };
+      // A browser can fill a field before the page's script runs.
+      await page.addInitScript(() => new MutationObserver((_, seen) => {
+        const field = document.querySelector('input');
+        if (!field) return;
+        seen.disconnect();
+        field.value = 'filled';
+      }).observe(document, {childList: true, subtree: true}));
       await page.goto(new URL(search, url).href);
       await checkSearch();
+      expect(await page.getByRole('textbox', {name: 'First'}).inputValue()).toBe('filled');
       await page.reload();
       await checkSearch();
       await page.goto(url.href);
