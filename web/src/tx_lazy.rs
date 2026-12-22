@@ -380,7 +380,7 @@ fn build_wrap_payload(
         );
         let settle_hook = format!(
             "r._eac?.abort();const eq=r._eq?.splice(0)||[];delete r._eq;delete r._eac;\
-const ed=r._ed;delete r._ed;if(ed)for(const n of ed)dirty.add(n);\
+const ed=r._ed;delete r._ed;if(ed)for(const[n,k]of ed)dirty.set(n,k);\
 for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wake();{on_settle}{resume}"
         );
         let ext_body = build_lazy_door_body(
@@ -419,11 +419,11 @@ fn apply_external_wrap(
     nav_init: Option<&str>,
 ) -> String {
     let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
-const q=r._eq=[],d=r._ed=new Set(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
+const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
 r.addEventListener('click',e=>{const t=e.target?.closest?.('button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]');\
 if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);},sig);\
 r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
-const mk=e=>{if(e.target?.matches?.('input,textarea,select'))d.add(e.target);};\
+const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
 r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     use std::fmt::Write;
     let removed = cand.script_end - cand.script_start;
@@ -436,7 +436,7 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
     } else {
         out.push_str(head);
     }
-    out.push_str(capture_door);
+    out.push_str(&capture_door.replace("/*note*/", crate::tx_wake::NOTE_EDIT));
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]
@@ -539,24 +539,23 @@ fn build_lazy_door_body(
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
+    use crate::tx_wake::{HELD_EDITS, NOTE_EDIT, REPLAY_EDITS};
     let tail = format!(
-        "}}let api,aw=0;const dirty=new Set(),q=[],ac=new AbortController(),sig={{capture:1,signal:ac.signal}},\
+        "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),sig={{capture:1,signal:ac.signal}},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
 function wake(){{if(aw)return api;aw=1;ac.abort();\
-const vs=[...dirty].map(n=>[n,n.type==='checkbox'||n.type==='radio'?n.checked:n.value]);dirty.clear();\
+{HELD_EDITS}\
 api=_boot(1,iu);\
-for(const[n,v]of vs){{if(!r.contains(n))continue;\
-if(n.type==='checkbox'||n.type==='radio'){{if(n.checked!==v)n.checked=v;if(n.model!==v)ev(n,'change');}}\
-else{{if(n.value!==v)n.value=v;if(n.model!==v)ev(n,n.localName==='select'?'change':'input');}}}}\
+{REPLAY_EDITS}\
 for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
 if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t.{click};}}\
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 {keydown}\
-const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{dirty.add(t);wake();}}}};\
+const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}wake();}}}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
 on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
