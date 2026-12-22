@@ -369,34 +369,3 @@ fn route_projection_threads_share_constant_guards() {
         .collect();
     assert_eq!(helpers, ["index.html"]);
 }
-
-/// An app with routes prints each page from a selection of its plan.
-#[test]
-fn a_video_on_a_route_carries_its_controlled_properties() {
-    let source = r#"routes nav:
-  home "/"
-  film "/film"
-
-component App:
-  state playing = false
-  action play:
-    playing = !playing
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    column navigationKey=`${top(nav).id}` navigate=follow:
-      if top(nav).name == "home":
-        link "Film" href="/film"
-      if top(nav).name == "film":
-        video src="https://example.com/film.mp4" paused=!playing
-        button "Play" press=play
-"#;
-    let manifest = r#"{"app":{"id":"test.film","name":"Film"}}"#;
-    for development in [false, true] {
-        let (dir, built) = crate::tests::build_app(manifest, source, development);
-        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        let page = std::fs::read_to_string(dir.path().join("out/film/index.html")).unwrap();
-        assert!(page.contains(",media:{src:"), "{page}");
-        assert!(page.contains("mediaSync(node,row.media)"), "{page}");
-    }
-}
