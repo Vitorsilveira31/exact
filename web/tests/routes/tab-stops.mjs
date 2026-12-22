@@ -109,6 +109,23 @@ const recovery = {
     assert.equal(await active(p),'after');
     await stop(p,'tablist','one');
   },
+  async 'Tab leaves a menu popover in both directions'(p) {
+    const menu="document.querySelector('[role=menu]')";
+    await p.evaluate(`${menu}.popover='auto';${node('before')}.popoverTargetElement=${menu}`);
+    for(const [modifiers,destination] of [[0,'Bold'],[8,'before']]) {
+      await click(p,'before');
+      await focus(p,'open');
+      await key(p,'ArrowDown','save');
+      await p.evaluate("window.addEventListener('keydown',e=>e.preventDefault(),{once:true})");
+      await key(p,'Tab','save',modifiers);
+      await settle(p);
+      assert.equal(await p.evaluate(`${menu}.matches(':popover-open')`),true);
+      await key(p,'Tab',destination,modifiers);
+      await settle(p);
+      assert.equal(await active(p),destination);
+      assert.equal(await p.evaluate(`${menu}.matches(':popover-open')`),false);
+    }
+  },
   async 'radio arrows press and menu arrows only focus'(p) {
     await focus(p,'red');
     assert.equal(await canceled(p,'ArrowRight','blue'),true);
