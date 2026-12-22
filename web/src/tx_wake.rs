@@ -79,7 +79,13 @@ return verifiedRegion(path,i);}};"
     boot_body.replace_range(end - loader.len()..end, &load_region_merkle);
     boot_body.push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange};");
     // This page's markup lacks most static keys. The router finds focus and scroll boxes by them.
-    boot_body.patch("false;node._k=", "false;node.dataset.k=node._k=")?;
+    let key = "fresh=false;node._k=row.key;";
+    let repeated = format!("{key}if(row.key.includes('['))");
+    if boot_body.contains(&repeated) {
+        boot_body.patch(&repeated, key)?;
+    } else {
+        boot_body.after(key, "node.dataset.k=row.key;")?;
+    }
     let boot_src = format!("export default function(r,verifiedRegion,initUrl){{{boot_body}}}");
     let boot_path = regions::chunk(files, boot_src);
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);

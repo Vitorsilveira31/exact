@@ -473,7 +473,9 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         // static block wakes as one row, so both scroll boxes and their three parents keep theirs.
         let keys = page.matches(" data-k=\"n").count();
         assert_eq!(keys, if boxes { 5 } else { 0 });
-        assert!(chunks.concat().contains("node.dataset.k=node._k=row.key;"));
+        assert!(chunks
+            .concat()
+            .contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
         // With a password, the router keeps private rows out of history by rules of its own.
         assert_eq!(router[0].contains("entryPaths="), boxes);
         // Another link can come before the page wakes, so the sleeping page notes the entry too.

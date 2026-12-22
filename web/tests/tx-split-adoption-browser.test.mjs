@@ -723,24 +723,37 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // 4. A script follows the first link before any pointer or key event. It adds one entry, and
-    // one Back finds the scroll box where it was. Then the page loads again, and its entry holds
-    // the first place. This time a second link comes before the page has woken.
+    // A second click on the same URL can replace the first entry. Use two destinations
+    // so Back has to show the interrupted route before restoring the source.
     currentRoot = join(dir, 'boxes');
     for (const [from, box, to] of [['/', 'home', '/secret'], ['/secret', 'b', '/']]) {
       const {targetId, evaluate} = await openPage(from);
       try {
         const node = `document.querySelector('[data-testid="${box}"]')`;
-        const press = search => `link.search = '${search}'; link.click();`;
-        for (const [top, links] of [[600, ['']], [300, ['', '?again']]]) {
+        for (const [top, links] of [[600, 1], [300, 2]]) {
           const index = await evaluate('navigation.currentEntry.index');
-          await evaluate(`${node}.scrollTop = ${top}; { const link = document.querySelector('a'); ${links.map(press).join(' ')} }`);
+          // On the second visit to the form, wake the page before the router arrives.
+          if (links === 2 && from === '/secret') {
+            await evaluate("document.querySelector('input').dispatchEvent(new Event('input', {bubbles: true}))");
+            await fixtureReady({evaluate}, 'Form activation', `${node}.dataset.k`);
+          }
+          await evaluate(`window.sameDocument = true; ${node}.scrollTop = ${top};
+            if (${links} === 2) document.querySelector('a[href="/other"]').click();
+            document.querySelector('a').click()`);
           await fixtureReady({evaluate}, `${from} to ${to}`, `location.pathname === '${to}' && !${node}`);
-          expect(await evaluate('navigation.currentEntry.index'), from).toBe(index + links.length);
-          await evaluate(`history.go(-${links.length})`);
+          expect(await evaluate('navigation.currentEntry.index'), from).toBe(index + links);
+          if (links === 2) {
+            await evaluate('history.back()');
+            await fixtureReady({evaluate}, 'Interrupted link', "location.pathname === '/other' && document.getElementById('other')");
+          }
+          await evaluate('history.back()');
           await fixtureReady({evaluate}, `Back to ${from}`, `location.pathname === '${from}' && ${node}?.scrollTop === ${top}`);
-          await evaluate('window.__OLD = 1; location.reload()');
-          await fixtureReady({evaluate}, `${from} again`, `!window.__OLD && document.readyState === 'complete'`);
+          expect(await evaluate('!!window.sameDocument')).toBe(true);
+          expect(await evaluate('navigation.currentEntry.getState().scroll.nodes.length')).toBe(from === '/' ? 1 : 0);
+          if (links === 1) {
+            await evaluate('location.reload()');
+            await fixtureReady({evaluate}, `${from} again`, `!window.sameDocument && document.readyState === 'complete'`);
+          }
         }
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});

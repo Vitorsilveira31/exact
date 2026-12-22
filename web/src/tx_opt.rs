@@ -504,30 +504,26 @@ pub(crate) fn defer_nav_eligible(
         })
 }
 
-/// Extract the exact `const scopeKey="...";` literal from the canonical `routes::session`.
-fn extract_scope_key(full_session: &str) -> Result<&str, String> {
-    let start = full_session
-        .find("const scopeKey=")
+/// The cold session owns the key. The deferred router needs the privacy rules after it.
+fn split_scope(session: &str) -> Result<(&str, &str), String> {
+    let (_, scope) = session
+        .split_once("const scopeKey=")
         .ok_or("defer_nav: missing scopeKey")?;
-    let end = full_session[start..]
-        .find(';')
-        .map(|off| start + off + 1)
-        .ok_or("defer_nav: unterminated scopeKey")?;
-    Ok(&full_session[start..end])
+    scope
+        .split_once(';')
+        .ok_or_else(|| "defer_nav: unterminated scopeKey".into())
 }
 
 /// Emit the minimal inline cold route-session core (~1.1 KB raw / ~530 B br) that preserves
 /// startup history restoration, `routeScope`, `routeTop()`, and cold `routeCommit()` while
 /// deferring `routeURL`, `routeMove`, `route-scroll`, and `route-focus` to `regions/nav-<hash>.js`.
 pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, String> {
-    let scope_key = extract_scope_key(full_session)?;
+    let (scope_key, _) = split_scope(full_session)?;
     let external = crate::routes::external_return(plan).unwrap_or_default();
     // Timers read this binding before navigation loads. The module increments it
     // through the same session context as the router.
-    let revision = pick(
-        full_session.contains(",routeRevision=0"),
-        ",routeRevision=0",
-    );
+    let revision = ",routeRevision=0";
+    let revision = pick(full_session.contains(revision), revision);
     let paint = pick(plan.facts.route_blur.get(), "routePaint();");
     let expanded = crate::routes::expanded(plan);
     let tabs_helpers = if expanded {
@@ -548,17 +544,13 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
         String::new()
     };
     let restore_router = choose(expanded, "routeShape(start.router)", "start.router");
-    let url_encode = if plan
+    let path_params = plan
         .routes
         .iter()
-        .any(|r| plan.str(r.pattern).contains(':'))
-    {
-        include_str!("route-url-encode.js").trim()
-    } else {
-        ""
-    };
+        .any(|r| plan.str(r.pattern).contains(':'));
+    let url_encode = pick(path_params, include_str!("route-url-encode.js").trim());
     Ok(format!(
-        "{scope_key}{url_encode}{tabs_helpers}\
+        "const scopeKey={scope_key};{url_encode}{tabs_helpers}\
 const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
 const historyEntry=()=>navigation.currentEntry;\
 let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn,routeScrollRestore;\
@@ -610,11 +602,12 @@ pub(crate) fn cold_nav_init(
     let param_names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();
     let empty_params = serde_json::to_string(&vec![""; param_names.len()]).unwrap();
     let target_params = cold_visit_params(plan, url, &param_names);
-    let first_root = plan
+    let tabs = plan
         .routes
         .iter()
-        .position(|r| !r.notfound && r.parent.is_none())
-        .ok_or("defer_nav: missing root route")?;
+        .enumerate()
+        .filter(|(_, r)| !r.notfound && r.parent.is_none());
+    let (first_root, _) = tabs.clone().next().ok_or("defer_nav: missing root route")?;
     let mut chain = vec![target_idx];
     let mut cur = &plan.routes[target_idx];
     if cur.notfound {
@@ -648,11 +641,6 @@ pub(crate) fn cold_nav_init(
     let mut js = String::new();
     if boot.wrapped_shape {
         // Root visits own the first IDs, before the selected tab's descendants.
-        let tabs = plan
-            .routes
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| !r.notfound && r.parent.is_none());
         let mut next = tabs.clone().count();
         js.push_str("routeShape({tabs:[");
         for (id, (idx, row)) in tabs.enumerate() {
@@ -697,10 +685,17 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let leave = route_scroll::leave(plan);
+    // Only the accepted link owns the turn and its scroll reset. A superseded handler can
+    // finish while the next link is loading, or after Back has restored the source.
+    // A traversal can target an interrupted link whose template never loaded.
     Ok(format!(
-        "function routeInput(raw,owner){{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}\
-function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;routeScrollRestore?.(false);}}}})();}}\
-function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
+        "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;routeScrollRestore?.(false);}}}}\
+async function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
+try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq===regionNavSeq)await nm.handleLink(event,url,owner,seq);}}\
+catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}}}\
+function regionEntryChange(e){{const travel=e.navigationType==='traverse',seq=travel&&++regionNavSeq,guess=travel&&regionUrlMap[location.pathname];\
+if(navMod&&(!guess||regionViews.has(guess)))return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(!travel)return;\
+Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
@@ -739,7 +734,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         crate::routes::prelude(plan, true, false) + take(&["const scopeKey="], "scopeKey")?;
     // In an app with a password, the rules that keep private rows out of history come next.
     let scope_part = take(&["function routeShape(", "const routeRoot="], "routeRoot")?;
-    let (_, private_rules) = scope_part.split_once(';').unwrap_or_default();
+    let (_, private_rules) = split_scope(scope_part)?;
     take(&["function routeMove("], "routeMove")?;
     let move_part =
         take(&["let nav="], "let nav")?.replacen("function routeMove(", "function _routeMove(", 1);
