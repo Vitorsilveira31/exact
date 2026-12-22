@@ -597,12 +597,7 @@ impl Census {
     pub fn plan(&mut self, plan: &Plan) {
         for node in plan.nodes.iter() {
             let dead = !crate::regions::emitted_node(plan, &node);
-            for key in node
-                .handlers
-                .iter()
-                .map(|id| format!("handler {}", id.0))
-                .chain(node.bindings.iter().map(|id| format!("binding {}", id.0)))
-            {
+            for key in sites(&node) {
                 if dead && !self.drops(&key) {
                     self.record(key.clone(), "build");
                 }
@@ -611,6 +606,14 @@ impl Census {
         }
         for (id, _) in plan.resources.iter().enumerate() {
             self.want(format!("resource {id}"));
+        }
+    }
+    /// Settles the sites of a node that no route of a split shows.
+    pub(crate) fn unshown(&mut self, node: &exact_plan::NodesRow) {
+        for key in sites(node) {
+            if !self.emitted.contains_key(&key) && !self.drops(&key) {
+                self.record(key, "build");
+            }
         }
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
@@ -645,6 +648,11 @@ impl Census {
         )
         .into())
     }
+}
+
+fn sites(node: &exact_plan::NodesRow) -> impl Iterator<Item = String> + '_ {
+    let handlers = node.handlers.iter().map(|id| format!("handler {}", id.0));
+    handlers.chain(node.bindings.iter().map(|id| format!("binding {}", id.0)))
 }
 
 #[cfg(test)]

@@ -462,6 +462,10 @@ pub(crate) fn split_tx(
     let mut any_dynamic_validators = false;
     let mut artwork = BTreeSet::new();
     let mut raw_templates = BTreeMap::new();
+    let every_route = samples.iter().all(Option::is_some);
+    // A resource that only one route starts is never `Idle` on that route, and no other
+    // route shows its view.
+    let mut unshown: Vec<_> = plan.nodes.iter().collect();
     for (route_row, sample) in plan.routes.iter().zip(samples) {
         let name = plan.str(route_row.name).to_string();
         let Some((sample_url, _)) = sample else {
@@ -551,10 +555,14 @@ pub(crate) fn split_tx(
             Ok(format!("(()=>{{{css_install}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
+        unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
         for (key, classes) in local.emitted {
             census.emitted.entry(key).or_default().extend(classes);
         }
         raw_templates.insert(name, emitted?);
+    }
+    if every_route {
+        unshown.iter().for_each(|node| census.unshown(node));
     }
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";

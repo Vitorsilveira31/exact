@@ -534,6 +534,57 @@ fn seeded_tx_request_resource_tx_split_splits_routes() {
     );
 }
 
+/// A resource that one route starts is never idle on that route, and no other route shows its
+/// view. The arm its `match` still needs has nothing to publish.
+#[test]
+fn a_split_publishes_a_resource_that_one_route_starts() {
+    let paragraphs = |page: &str| -> String {
+        (0..45)
+            .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+            .collect()
+    };
+    let source = [
+        "type Item = {\n  name: string,\n}\n",
+        "source fetchItem(id: string) -> Item:\n",
+        "  url \"https://shop.example/items/{id}\"\n",
+        "routes nav:\n",
+        "  home \"/\"\n",
+        "  item \"/item\"\n",
+        "component App:\n",
+        "  derive page = top(nav).name\n",
+        "  resource item = fetchItem(\"7\") when page == \"item\"\n",
+        "  action follow(url: string):\n",
+        "    nav = go(nav, url)\n",
+        "  view:\n",
+        "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+        "      if page == \"home\":\n",
+        "        link \"Item\" href=\"/item\"\n",
+        &paragraphs("Home"),
+        "      if page == \"item\":\n",
+        "        match item:\n",
+        "          Idle:\n",
+        "            text \"Not asked yet\" testId=\"idle\"\n",
+        "          Pending:\n",
+        "            text \"Loading\"\n",
+        "          Failed(e):\n",
+        "            text \"Failed\"\n",
+        "          Ok(x):\n",
+        "            text x.name\n",
+        &paragraphs("Item"),
+    ]
+    .concat();
+    let manifest =
+        r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
+    let (dir, built) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    assert!(
+        built.result.get("regions").is_some(),
+        "each route has its own file"
+    );
+    let item = std::fs::read_to_string(dir.path().join("out/item/index.html")).unwrap();
+    assert!(item.contains("Loading") && !item.contains("Not asked yet"));
+}
+
 #[test]
 fn folded_strings_use_inline_script_escaping() {
     for text in ["plain", "-->", "</script>", "a\u{2028}b", "\"\\"] {
