@@ -315,11 +315,10 @@ pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -
     // A parameter shell or a path shared by several queries can open
     // with different row values from the ones in its static markup.
     let reads_url = !census.literal_regions
-        && plan
-            .facts
-            .cold_region
-            .as_ref()
-            .is_some_and(|cold| cold.has_url);
+        && plan.facts.cold_region.as_ref().map_or_else(
+            || census.pattern_shell || crate::url_inputs::in_view(plan),
+            |cold| cold.has_url,
+        );
     scope_ok
         && !reads_url
         && !crate::projection::nodes::scoped_ids(plan)

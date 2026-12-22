@@ -108,6 +108,7 @@ pub(crate) fn project(
         census.mode_css.clone_from(shared.control_mode_css);
         let pattern_shell = shared.shells.contains(file) || file == "404.html";
         census.defer_route_links = pattern_shell && census.shared_region_url;
+        census.pattern_shell = shared.shells.contains(file);
         census.pattern_cover = pattern_shell || !plan.query_params.is_empty() && !url.contains('?');
         census.defer_cover = !shared.routed
             || shared.request_regions && (!shared.baked_stack || census.pattern_cover);
