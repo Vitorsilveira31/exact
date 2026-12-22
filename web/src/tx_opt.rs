@@ -158,6 +158,7 @@ pub(crate) fn prune_dead_mutation_runtime(
         (",ended=new Set()", ""),
         ("ended=new Set();", ""),
         ("for(const m of ended)reconcile(m);", ""),
+        ("if(mutation.active.length)ended.add(index);", ""),
         ("if(!success)reconcile(entry.mutation);", ""),
         (
             "if(success){for(const r of mutation.refresh)forced.add(r);}",

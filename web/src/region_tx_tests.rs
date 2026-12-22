@@ -583,13 +583,14 @@ fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
 /// The names that a script reads and that neither it nor the browser defines. A read behind
 /// `typeof` is safe.
 fn undefined_names(script: &str) -> Vec<String> {
-    const BROWSER: &str = "AbortController Array Blob Boolean CSS Date Element Error Event Infinity \
-        JSON Map Math MouseEvent MutationObserver NaN Node Number Object Promise Request ResizeObserver \
-        Set String Symbol URL URLSearchParams WeakMap WeakSet addEventListener cancelAnimationFrame \
-        clearTimeout console crypto decodeURIComponent document encodeURIComponent fetch \
-        getComputedStyle globalThis history innerHeight innerWidth isFinite location matchMedia \
-        navigation navigator parseInt performance queueMicrotask removeEventListener \
-        requestAnimationFrame scrollTo scrollX scrollY self setTimeout structuredClone undefined window";
+    const BROWSER: &str = "AbortController Array Blob Boolean CSS Date Element Error Event \
+        Infinity JSON Map Math MouseEvent MutationObserver NaN Node Number Object Promise Request \
+        ResizeObserver Set String Symbol TextDecoder URL URLSearchParams WeakMap WeakSet \
+        addEventListener cancelAnimationFrame clearTimeout console crypto decodeURIComponent \
+        document encodeURIComponent fetch getComputedStyle globalThis history innerHeight \
+        innerWidth isFinite location matchMedia navigation navigator parseInt performance \
+        queueMicrotask removeEventListener requestAnimationFrame scrollTo scrollX scrollY self \
+        setTimeout structuredClone undefined window";
     let allocator = oxc_allocator::Allocator::default();
     let parsed = oxc_parser::Parser::new(&allocator, script, oxc_span::SourceType::mjs()).parse();
     let built = oxc_semantic::SemanticBuilder::new().build(&parsed.program);
