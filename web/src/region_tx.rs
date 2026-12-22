@@ -373,7 +373,7 @@ fn push_js_value(v: &Value, out: &mut String) -> bool {
 
 /// Build shared SRI-verified sibling route template ES modules and patch every
 /// single-session transactional cold document with its import map & lazy loader.
-pub(crate) fn split_tx(
+fn split_tx(
     plan: &Plan,
     documents: &[(String, String)],
     tx_docs: &[TxDoc],
@@ -383,9 +383,6 @@ pub(crate) fn split_tx(
     all_tabs: &tab_keys::Selection,
 ) -> Result<SplitOutcome, String> {
     let mut outcome = SplitOutcome::default();
-    if tx_docs.is_empty() {
-        return Ok(outcome);
-    }
 
     // 1. Collect one concrete sample URL per declared route.
     let samples = regions::samples(plan, documents);
@@ -462,13 +459,17 @@ pub(crate) fn split_tx(
     let mut any_dynamic_validators = false;
     let mut artwork = BTreeSet::new();
     let mut raw_templates = BTreeMap::new();
-    let every_route = samples.iter().all(Option::is_some);
-    // A resource that only one route starts is never `Idle` on that route, and no other
-    // route shows its view.
-    let mut unshown: Vec<_> = plan.nodes.iter().collect();
+    // Check only nodes with a binding or handler missing from the initial documents.
+    let mut unshown: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter(|node| crate::census::sites(node).any(|key| !census.emitted.contains_key(&key)))
+        .collect();
     for (route_row, sample) in plan.routes.iter().zip(samples) {
         let name = plan.str(route_row.name).to_string();
         let Some((sample_url, _)) = sample else {
+            // A route without a sample could select any remaining site.
+            unshown.clear();
             continue;
         };
         let runner = plan.boot(sample_url).map_err(|d| d.message)?;
@@ -561,8 +562,8 @@ pub(crate) fn split_tx(
         }
         raw_templates.insert(name, emitted?);
     }
-    if every_route {
-        unshown.iter().for_each(|node| census.unshown(node));
+    for node in unshown {
+        census.unshown(&node);
     }
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";

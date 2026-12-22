@@ -555,6 +555,8 @@ fn a_split_publishes_a_resource_that_one_route_starts() {
         "  resource item = fetchItem(\"7\") when page == \"item\"\n",
         "  action follow(url: string):\n",
         "    nav = go(nav, url)\n",
+        "  action retry:\n",
+        "    refresh item\n",
         "  view:\n",
         "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
         "      if page == \"home\":\n",
@@ -564,6 +566,7 @@ fn a_split_publishes_a_resource_that_one_route_starts() {
         "        match item:\n",
         "          Idle:\n",
         "            text \"Not asked yet\" testId=\"idle\"\n",
+        "            button \"Retry\" press=retry\n",
         "          Pending:\n",
         "            text \"Loading\"\n",
         "          Failed(e):\n",
@@ -577,12 +580,25 @@ fn a_split_publishes_a_resource_that_one_route_starts() {
         r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
     let (dir, built) = crate::tests::build_app(manifest, &source, false);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    assert!(
-        built.result.get("regions").is_some(),
-        "each route has its own file"
-    );
+    let regions = &built.result["regions"];
+    assert_eq!(regions["single_session"], true);
+    let template = |name: &str| regions["templates"][name].as_str().unwrap();
+    assert_ne!(template("home"), template("item"));
     let item = std::fs::read_to_string(dir.path().join("out/item/index.html")).unwrap();
     assert!(item.contains("Loading") && !item.contains("Not asked yet"));
+
+    // With no sample for one route, the build cannot rule out the missing sites.
+    let incomplete = source.replace(
+        "component App:",
+        "  empty \"/empty/:slug\" render=build pages=[]\ncomponent App:",
+    );
+    let (_, refused) = crate::tests::build_app(manifest, &incomplete, false);
+    assert_ne!(refused.exit_code, 0);
+    let reason = &refused.findings[0].message;
+    assert!(
+        reason.starts_with("Unaccounted plan items") && reason.contains("handler "),
+        "{reason}"
+    );
 }
 
 #[test]
