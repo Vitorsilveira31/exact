@@ -727,7 +727,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     let codec_part =
         crate::routes::prelude(plan, true, false) + take(&["const scopeKey="], "scopeKey")?;
     // In an app with a password, the rules that keep private rows out of history come next.
-    let scope_part = take(&["function routeShape(", "const routeRoot="], "routeRoot")?;
+    let scope_part = take(&["function routeShape(", "const routeTop="], "routeTop")?;
     let (_, private_rules) = split_scope(scope_part)?;
     take(&["function routeMove("], "routeMove")?;
     let move_part =
@@ -782,7 +782,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         let saved = format!("saved=restore&&(from===historyEntry()&&(from={save}(left)),1)&&");
         tail_part.patch("saved=restore&&", &saved)?;
         // Back can recreate a visit with a new ID. Its frame identifies which key to update.
-        let frames = tail_part.contains("function routeOwner(");
+        let frames = tail_part.contains("routeOwner(n)");
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
         let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
