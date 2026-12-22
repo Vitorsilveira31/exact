@@ -658,6 +658,10 @@ both infinities. A raw arithmetic value converted to text can print `Infinity`,
 A refused resource reply keeps its old rows, finishes pending and reports
 failure. A refused continuation is spent, and its delivery returns `CommitRefused`.
 
+A refused turn leaves the page as it was. In a development build it also prints
+`exact: refused turn, changes undone.` in the browser's console, with the error.
+For example, `path("item", id)` refuses its turn when `id` is empty.
+
 ## Viewport
 
 A standalone document can read `width`, `height`, `pointer`, `devicePosture`,

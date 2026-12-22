@@ -1,21 +1,25 @@
-//! Development counters; no release publication links this instrument.
+//! Development instruments; no release publication links them.
+use crate::active::events::replace_once;
+
+/// Count each turn, and print why one was refused: the page shows no change then.
+/// A refused length reports itself.
 pub(crate) fn instrument(runtime: &str) -> Result<String, String> {
-    crate::active::events::replace_once(
-        runtime,
-        "function turn(body){",
-        "function turn(body){$work.turns++;",
-    )
+    let counted = "function turn(body){$work.turns++;";
+    let runtime = replace_once(runtime, "function turn(body){", counted)?;
+    let told = "if(!error?.handleLength)console.error('exact: refused turn, changes undone.',error);turn.error=error;";
+    replace_once(&runtime, "turn.error=error;", told)
 }
 #[test]
-fn seeded_turn_counter_requires_one_hook() {
-    for source in ["absent", "function turn(body){function turn(body){"] {
+fn seeded_turn_instruments_require_one_hook_each() {
+    let turn = "function turn(body){turn.error=error;";
+    for source in ["absent", "function turn(body){", &turn.repeat(2)] {
         assert!(instrument(source).is_err());
     }
-    assert!(instrument("function turn(body){").is_ok());
+    assert!(instrument(turn).is_ok());
 }
 
 pub(crate) fn number(source: &str) -> Result<String, String> {
-    crate::active::events::replace_once(source, "$num=s=>{", "$num=s=>{$work.parses++;")
+    replace_once(source, "$num=s=>{", "$num=s=>{$work.parses++;")
 }
 #[test]
 fn seeded_number_counter_requires_one_hook() {
@@ -27,11 +31,8 @@ fn seeded_number_counter_requires_one_hook() {
 }
 
 pub(crate) fn rows(source: &str) -> Result<String, String> {
-    crate::active::events::replace_once(
-        source,
-        "rows.flatMap(v=>{",
-        "rows.flatMap(v=>{$work.rowVisits++;",
-    )
+    let counted = "rows.flatMap(v=>{$work.rowVisits++;";
+    replace_once(source, "rows.flatMap(v=>{", counted)
 }
 #[test]
 fn seeded_row_counter_requires_one_hook() {

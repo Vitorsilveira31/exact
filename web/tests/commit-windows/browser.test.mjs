@@ -1091,7 +1091,8 @@ for (const fixture of ['delivery', 'scalar-delivery']) {
       verdict: probe.deliveryVerdict,
       exposedVerdict: document.body.exact?.verdict ?? null,
     }));
-    expect(outcome.errors).toEqual(['RangeCount']);
+    const refused = mode === 'development' ? ['exact: refused turn, changes undone.'] : [];
+    expect(outcome.errors).toEqual([...refused, 'RangeCount']);
     expect(['CommitRefused', 'Accepted']).toContain(outcome.verdict);
     developmentVerdict(mode, outcome.exposedVerdict, outcome.verdict);
     const after = await page.evaluate(() => probe.snapshot());
