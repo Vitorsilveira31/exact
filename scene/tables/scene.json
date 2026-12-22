@@ -5688,8 +5688,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 299,
-  "admission_version": 300,
+  "native_version": 303,
+  "admission_version": 304,
   "field_traits": {
     "content": [
       [
@@ -6351,8 +6351,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 301,
-  "admission_vector_version": 302,
+  "native_vector_version": 305,
+  "admission_vector_version": 306,
   "vector_kinds": [
     {
       "name": "Svg",
