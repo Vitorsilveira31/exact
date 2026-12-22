@@ -27,6 +27,8 @@ final class SceneVideoView: UIView {
   private var volume: Float = 1
   private var rate: Float = 1
   private var position: Float = -1
+  /// A video that had ended was moved. As in HTML, it waits there for the next Play.
+  private var waitsForPlay = false
   /// The playhead for the next current item. A looper fills its queue later.
   private var resumeAt: CMTime?
   private var fit: UInt32 = 0
@@ -137,19 +139,20 @@ final class SceneVideoView: UIView {
         player.defaultRate = rate
         if player.rate != 0 { player.rate = rate }
       }
-      if seeks { seek(player, to: requested) }
+      if seeks {
+        waitsForPlay = player.rate == 0 && (waitsForPlay || isAtEnd)
+        seek(player, to: requested)
+      }
       if pausedChanged {
+        waitsForPlay = false
         if paused {
           player.pause()
         } else {
-          if explicitResume && !loop && !seeks, let item = player.currentItem {
-            let dur = item.duration
-            let cur = item.currentTime()
-            if dur.isValid && dur.isNumeric && dur.seconds > 0 && cur.isValid && cur.isNumeric
-              && cur.seconds >= dur.seconds - 0.05
-            {
-              player.seek(to: .zero)
-            }
+          // A requested frame just before the end is where Play starts.
+          if explicitResume && !loop && !seeks && isAtEnd, let item = player.currentItem,
+            item.currentTime() != requested || requested >= item.duration
+          {
+            player.seek(to: .zero)
           }
           player.play()
         }
@@ -218,6 +221,7 @@ final class SceneVideoView: UIView {
     looper?.disableLooping()
     looper = nil
     resumeAt = nil
+    waitsForPlay = false
     player?.removeAllItems()
     player = nil
     playerLayer.player = nil
@@ -367,7 +371,9 @@ final class SceneVideoView: UIView {
     ) { [weak self] _ in
       // AVKit owns transport state while its controls are active. The authored default
       // does not track a pause made with the system controls.
-      guard let self, self.controls == nil, !self.isPaused, let player = self.player else { return }
+      guard let self, self.controls == nil, !self.isPaused, !self.waitsForPlay,
+        let player = self.player
+      else { return }
       player.play()
     }
   }
@@ -376,6 +382,12 @@ final class SceneVideoView: UIView {
     stop()
     guard let url = resolveURL() else { return }
     installPlayer(url, seekTo: seekTo)
+  }
+
+  /// An unknown duration compares as not a number.
+  private var isAtEnd: Bool {
+    guard let item = player?.currentItem else { return false }
+    return item.duration.seconds > 0 && item.currentTime().seconds >= item.duration.seconds - 0.05
   }
 
   private func seek(_ player: AVQueuePlayer, to time: CMTime) {

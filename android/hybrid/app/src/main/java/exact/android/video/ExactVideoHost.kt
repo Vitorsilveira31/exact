@@ -75,6 +75,8 @@ internal class ExactVideoHost(
         var appliedRate: Float = 1f
         /** The host asked for playback. On a stream `isPlaying` can lag behind a pause. */
         var started: Boolean = false
+        /** Playback reached the end. A seek leaves the end, and the video still waits for Play. */
+        var ended: Boolean = false
         var appliedPaused: Boolean = true
         var appliedLifecyclePaused: Boolean = false
         var hasAppliedPlayback: Boolean = false
@@ -649,6 +651,7 @@ internal class ExactVideoHost(
     private fun start(binding: VideoBinding, mp: MediaPlayer) {
         mp.start()
         binding.started = true
+        binding.ended = false
         applyRate(binding, mp)
     }
 
@@ -669,7 +672,7 @@ internal class ExactVideoHost(
                     onTogglePlayPause = { handleControlTogglePlayPause(binding) },
                     onSeekTo = { targetMs -> handleControlSeekTo(binding, targetMs) },
                     onToggleMute = { handleControlToggleMute(binding) },
-                    readPlaying = { withPreparedPlayer<Boolean?>(binding, null) { it.isPlaying } },
+                    readPlaying = { withPreparedPlayer<Boolean?>(binding, null) { binding.started } },
                     readMuted = { effectiveMuted(binding) },
                     readCompleted = { binding.completed },
                     readPositionMs = { withPreparedPlayer(binding, 0) { it.currentPosition.coerceAtLeast(0) } },
@@ -734,7 +737,10 @@ internal class ExactVideoHost(
             if (loopChanged) {
                 mp.isLooping = spec.loop
                 binding.appliedLoop = spec.loop
-                if (spec.loop) binding.completed = false
+                if (spec.loop) {
+                    binding.completed = false
+                    binding.ended = false
+                }
             }
             if (volumeChanged) {
                 applyVolume(binding, mp)
@@ -762,7 +768,7 @@ internal class ExactVideoHost(
         try {
             if (pausedByLifecycle || effectivePaused(binding)) {
                 if (binding.started) pause(binding)
-            } else if (!binding.completed || binding.spec.loop || explicitResume) {
+            } else if (!binding.ended || explicitResume) {
                 if (binding.completed) {
                     binding.completed = false
                     mp.seekTo(0)
@@ -779,6 +785,7 @@ internal class ExactVideoHost(
         val mp = binding.player
         val posMs: Int
         val completed: Boolean
+        var ended = binding.ended
         if (mp != null && binding.prepared) {
             posMs = try {
                 val position = mp.currentPosition.coerceAtLeast(0)
@@ -795,6 +802,7 @@ internal class ExactVideoHost(
             val existing = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
             posMs = existing?.positionMs ?: spec.positionMs ?: 0
             completed = existing?.completed ?: binding.completed
+            ended = existing?.ended ?: ended
         } else {
             return
         }
@@ -806,6 +814,7 @@ internal class ExactVideoHost(
                 bundled = spec.bundled,
                 positionMs = posMs,
                 completed = completed,
+                ended = ended,
                 authoredPosition = spec.position,
                 current = specs[binding.nodeId],
             )
@@ -818,6 +827,7 @@ internal class ExactVideoHost(
             bundled = spec.bundled,
             positionMs = posMs,
             completed = completed,
+            ended = ended,
             controls = spec.controls,
             userPausedOverride = if (spec.controls) binding.userPausedOverride else null,
             userMutedOverride = if (spec.controls) binding.userMutedOverride else null,
@@ -872,6 +882,7 @@ internal class ExactVideoHost(
                 if (binding.player !== player || destroyed) return@setOnCompletionListener
                 if (!binding.spec.loop) {
                     binding.completed = true
+                    binding.ended = true
                     binding.started = false
                     binding.userPausedOverride = null
                     binding.controls?.onPlaybackCompleted()
@@ -896,7 +907,7 @@ internal class ExactVideoHost(
                         paused = pausedByLifecycle || effectivePaused(binding),
                         loop = cur.loop,
                         savedPositionMs = saved?.positionMs ?: cur.positionMs,
-                        savedCompleted = saved?.completed ?: false,
+                        savedCompleted = saved?.ended ?: false,
                         durationMs = durationMs,
                     )
                     player.isLooping = cur.loop
@@ -906,7 +917,8 @@ internal class ExactVideoHost(
                     binding.appliedPaused = cur.paused
                     binding.appliedLifecyclePaused = pausedByLifecycle
                     binding.hasAppliedPlayback = true
-                    binding.completed = plan.completed
+                    binding.ended = plan.completed
+                    binding.completed = plan.completed && saved?.completed == true
                     if (plan.seekToMs != null) {
                         player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
                     }
@@ -993,6 +1005,7 @@ internal class ExactVideoHost(
     private fun releasePlayer(binding: VideoBinding) {
         binding.prepared = false
         binding.completed = false
+        binding.ended = false
         binding.hasAppliedPlayback = false
         binding.appliedRate = 1f
         binding.started = false
@@ -1035,6 +1048,7 @@ internal class ExactVideoHost(
         val bundled: Boolean,
         var positionMs: Int,
         var completed: Boolean,
+        val ended: Boolean,
         var userPausedOverride: Boolean? = null,
         var userMutedOverride: Boolean? = null,
         var authoredPaused: Boolean = true,
@@ -1052,6 +1066,7 @@ internal class ExactVideoHost(
             bundled: Boolean,
             positionMs: Int,
             completed: Boolean,
+            ended: Boolean = completed,
             controls: Boolean = false,
             userPausedOverride: Boolean? = null,
             userMutedOverride: Boolean? = null,
@@ -1072,6 +1087,7 @@ internal class ExactVideoHost(
                 bundled = bundled,
                 positionMs = positionMs.coerceAtLeast(0),
                 completed = completed,
+                ended = ended,
                 userPausedOverride = if (keep && paused == authoredPaused) userPausedOverride else null,
                 userMutedOverride = if (keep && muted == authoredMuted) userMutedOverride else null,
                 authoredPaused = paused,

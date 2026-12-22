@@ -1,9 +1,11 @@
 package exact.android
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.view.TextureView
+import android.view.View
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -12,14 +14,16 @@ import java.nio.ByteOrder
 internal object VideoPlaybackTest {
     private const val PAUSED = 1
     private const val PLAYING = 0
+    private const val CONTROLS = 1 shl 5
 
     private class Clip {
         private val scene = SceneState()
         private val context = Context().apply { resources.displayMetrics.density = 1f }
-        private val layout = FrameLayout(context)
+        val layout = FrameLayout(context)
         private val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
         val host = ExactVideoHost(context, layout, scene, canvas) { it }
-        val player: MediaPlayer
+        var player: MediaPlayer
+            private set
 
         init {
             layout.addView(canvas)
@@ -30,9 +34,23 @@ internal object VideoPlaybackTest {
             }
             scene.roots = intArrayOf(1)
             row(PAUSED)
+            player = attach()
+        }
+
+        private fun attach(): MediaPlayer {
             val view = layout.getChildAt(0) as TextureView
             view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
-            player = MediaPlayer.latest
+            return MediaPlayer.latest
+        }
+
+        /** Takes the video off screen and back, which gives it another player. */
+        fun leaveAndReturn() {
+            scene.roots = intArrayOf()
+            host.sync()
+            scene.roots = intArrayOf(1)
+            host.sync()
+            player = attach()
+            player.prepare()
         }
 
         fun row(flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f) {
@@ -56,7 +74,9 @@ internal object VideoPlaybackTest {
     fun main(args: Array<String>) {
         whilePaused()
         whilePlaying()
+        afterTheEnd()
         beforePreparation()
+        fromTheControls()
         println("VideoPlaybackTest passed")
     }
 
@@ -76,8 +96,14 @@ internal object VideoPlaybackTest {
     private fun whilePlaying() {
         val clip = Clip()
         clip.player.prepare()
-        clip.row(PLAYING)
         clip.player.take()
+        // The player has not reported either start yet.
+        clip.row(PLAYING)
+        clip.row(PAUSED)
+        clip.row(PLAYING)
+        clip.host.onPause()
+        clip.host.onResume()
+        clip.told("start pause start pause start", "a pause before the player reports its start")
         clip.player.playing = true
         clip.row(PLAYING, rate = 0.5f)
         clip.told("speed 0.5", "a new speed during playback")
@@ -87,12 +113,25 @@ internal object VideoPlaybackTest {
         clip.told("pause", "a new speed after a pause")
         clip.row(PLAYING, rate = 2f)
         clip.told("start speed 2.0", "resume before the player reports the pause")
+    }
+
+    /** As in HTML, a video that reached its end stays stopped after a seek until the next Play. */
+    private fun afterTheEnd() {
+        val clip = Clip()
+        clip.player.prepare()
+        clip.row(PLAYING)
+        clip.player.take()
+        clip.player.complete()
+        clip.row(PLAYING, position = 3f)
         clip.host.onPause()
         clip.host.onResume()
-        clip.told("pause start", "a trip to the background")
-        clip.player.complete()
-        clip.row(PLAYING, rate = 1f, position = 3f)
         clip.told("seek 3000 closest", "a new time after the end")
+        clip.player.position = 3000
+        clip.leaveAndReturn()
+        clip.told("volume 1.0,1.0 seek 3000 closest", "back on screen")
+        clip.row(PAUSED, position = 3f)
+        clip.row(PLAYING, position = 3f)
+        clip.told("start", "the next Play")
     }
 
     private fun beforePreparation() {
@@ -101,5 +140,56 @@ internal object VideoPlaybackTest {
         clip.told("", "a player that is not ready")
         clip.player.prepare()
         clip.told("volume 0.5,0.5 seek 7000 closest start speed 4.0", "ready")
+    }
+
+    private fun fromTheControls() {
+        val clip = Clip()
+        clip.player.prepare()
+        clip.row(PLAYING or CONTROLS)
+        clip.player.take()
+        val controls = ExactVideoControls.latest
+        check(controls.readPlaying() == true) { "the controls offer Play during playback" }
+        clip.player.playing = true
+        controls.onTogglePlayPause()
+        clip.told("pause", "Pause in the controls")
+        check(controls.readPlaying() == false) { "the controls offer Pause after a pause" }
+        controls.onTogglePlayPause()
+        clip.told("start", "Play in the controls")
+    }
+}
+
+/** Stands in for the control bar and keeps what the host gave it. */
+internal class ExactVideoControls(
+    context: Context,
+    rootLayout: FrameLayout,
+    scene: SceneState,
+    nodeId: Int,
+    canvasView: ExactCanvasView,
+    val onTogglePlayPause: () -> Unit,
+    onSeekTo: (Int) -> Unit,
+    onToggleMute: () -> Unit,
+    val readPlaying: () -> Boolean?,
+    readMuted: () -> Boolean,
+    readCompleted: () -> Boolean,
+    readPositionMs: () -> Int,
+    readDurationMs: () -> Int,
+) : VideoTouch {
+    init {
+        latest = this
+    }
+
+    override fun hitsBar(fromBottomDp: Float) = false
+    override fun tap() {}
+    fun syncGeometry(video: View, clip: Rect?) {}
+    fun syncState() {}
+    fun setInteractive(interactive: Boolean) {}
+    fun onPlaybackCompleted() {}
+    fun onLifecyclePause() {}
+    fun onLifecycleResume() {}
+    fun detach() {}
+
+    companion object {
+        const val ENABLED = true
+        lateinit var latest: ExactVideoControls
     }
 }

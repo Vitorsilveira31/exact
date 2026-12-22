@@ -1222,7 +1222,6 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             // The real video host replaces the production stub on the class path below.
             .arg(root.join("app/src/main/java/exact/android/video/ExactVideoHost.kt"))
             .arg(root.join("app/src/main/java/exact/android/video/VideoGeometry.kt"))
-            .arg(root.join("app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"))
             .arg(root.join("tests/jvm/VideoPlaybackTest.kt"))
             .output()
             .expect("invoke kotlinc for JVM tests");
@@ -1316,7 +1315,8 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .output()
             .expect("invoke java");
         assert!(
-            tools::diagnostic(&video.stdout).contains("VideoPlaybackTest passed"),
+            video.status.success()
+                && tools::diagnostic(&video.stdout).contains("VideoPlaybackTest passed"),
             "{}",
             tools::diagnostic(&video.stderr)
         );
