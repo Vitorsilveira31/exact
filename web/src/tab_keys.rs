@@ -1,6 +1,6 @@
 //! Build-time selection of the optional browser role keys (LLP 1172.011 E6).
 use crate::events::Template;
-use crate::{expr, plan::Plan, projection::props};
+use crate::{expr, plan::Plan, projection::props, routes::select_template};
 use exact_kernel_style::{NodeType, PropId, RoleAxis, ROLE_KEYS};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -176,14 +176,9 @@ fn install(script: Script, fragment: bool) -> String {
         out = format!("(()=>{{const root={root},rules={};", rules());
         out.extend(include_str!("tab-recovery.js").lines().map(str::trim));
     }
-    let mut keys = include_str!("tab-keys.js").to_owned();
-    for (part, selected) in [
-        ("fragment", fragment),
-        ("guarded", script != Script::Tabs),
-        ("roving", roving),
-    ] {
-        keys = crate::routes::select_template(&keys, part, selected);
-    }
+    let keys = select_template(include_str!("tab-keys.js"), "fragment", fragment);
+    let keys = select_template(&keys, "guarded", script != Script::Tabs);
+    let keys = select_template(&keys, "roving", roving);
     out.extend(keys.lines().map(str::trim));
     out.push_if(roving, "})();");
     out
