@@ -1,5 +1,18 @@
 use super::*;
 
+fn plain_field(value: &str) -> Field {
+    Field {
+        run: NodeId(7),
+        session: None,
+        value: value.to_owned(),
+        starts: unplaced(value)
+            .into_iter()
+            .map(|(i, _)| i)
+            .chain([value.len()])
+            .collect(),
+    }
+}
+
 #[test]
 fn seeded_scroll_updates_never_postpone_the_last_viewport() {
     let mut updates = ScrollUpdates::default();
@@ -26,7 +39,7 @@ fn seeded_assistive_offsets_refuse_stale_and_partial_ranges() {
         character_index: n,
     };
     let offsets =
-        |anchor, focus| selected_bytes("aé😀c", NodeId(7), TextSelection { anchor, focus });
+        |anchor, focus| plain_field("aé😀c").selected_bytes(TextSelection { anchor, focus });
     assert_eq!(offsets(position(7, 3), position(7, 1)), Some((7, 1)));
     assert_eq!(offsets(position(7, 0), position(7, 4)), Some((0, 8)));
     assert_eq!(offsets(position(7, 2), position(7, 2)), Some((3, 3)));
@@ -38,14 +51,10 @@ fn seeded_assistive_offsets_refuse_stale_and_partial_ranges() {
 #[test]
 fn seeded_reading_words_uses_character_offsets_without_wrapping() {
     let starts = |s: &str| {
-        let field = Field {
-            run: NodeId(7),
-            value: s.to_owned(),
-            session: None,
-        };
+        let field = plain_field(s);
         let mut node = Node::new(Role::TextInput);
         let mut runs = Vec::new();
-        field.expose(&mut node, None, &mut runs);
+        field.expose(&mut node, None, unplaced(&field.value), &mut runs);
         let text = &runs[0].1;
         assert_eq!(text.character_lengths().len(), s.chars().count());
         text.word_starts().to_vec()
@@ -99,14 +108,10 @@ fn seeded_first_field_focus_is_distinct_from_window_updates() {
 
 #[test]
 fn seeded_long_words_keep_offsets_across_accessible_runs() {
-    let field = Field {
-        run: NodeId(7),
-        value: "Ideas ".repeat(64),
-        session: None,
-    };
+    let field = plain_field(&"Ideas ".repeat(64));
     let mut node = Node::new(Role::TextInput);
     let mut runs = Vec::new();
-    field.expose(&mut node, None, &mut runs);
+    field.expose(&mut node, None, unplaced(&field.value), &mut runs);
     assert_eq!(node.children(), [NodeId(7), NodeId(8)]);
     assert_eq!(runs[0].1.next_on_line(), Some(NodeId(8)));
     assert_eq!(runs[1].1.previous_on_line(), Some(NodeId(7)));
@@ -116,8 +121,7 @@ fn seeded_long_words_keep_offsets_across_accessible_runs() {
         node: NodeId(id),
         character_index: n,
     };
-    let offsets =
-        |anchor, focus| selected_bytes(&field.value, field.run, TextSelection { anchor, focus });
+    let offsets = |anchor, focus| field.selected_bytes(TextSelection { anchor, focus });
     assert_eq!(offsets(at(7, 252), at(8, 3)), Some((252, 258)));
     assert_eq!(offsets(at(7, 256), at(8, 0)), None);
     assert_eq!(offsets(at(7, 1), at(9, 0)), None);
@@ -125,9 +129,42 @@ fn seeded_long_words_keep_offsets_across_accessible_runs() {
         anchor: at(7, 255),
         focus: at(8, 0),
     };
-    assert_eq!(selected_bytes(&"é".repeat(255), field.run, end), None);
+    assert_eq!(plain_field(&"é".repeat(255)).selected_bytes(end), None);
     assert_eq!(
-        selected_bytes(&"é".repeat(256), field.run, end),
+        plain_field(&"é".repeat(256)).selected_bytes(end),
         Some((510, 510))
     );
+}
+
+#[test]
+fn seeded_mixed_selection_respects_each_run_and_its_neighbors() {
+    let mut field = plain_field("abcאב");
+    field.starts = vec![0, 3, 7];
+    let span = |a, b| TextSelection {
+        anchor: TextPosition {
+            node: NodeId(8),
+            character_index: a,
+        },
+        focus: TextPosition {
+            node: NodeId(7),
+            character_index: b,
+        },
+    };
+    assert_eq!(field.selected_bytes(span(1, 1)), Some((5, 1)));
+    assert_eq!(field.selected_bytes(span(0, 3)), Some((3, 3)));
+    assert_eq!(field.selected_bytes(span(3, 1)), None);
+    assert_eq!(field.selected_bytes(span(1, 4)), None);
+}
+
+#[test]
+fn seeded_links_support_assistive_activation() {
+    let link = pressable(exact_scene::Role::Link, "Read article");
+    assert_eq!(link.role(), Role::Link);
+    assert_eq!(
+        pressable(exact_scene::Role::Button, "Open").role(),
+        Role::Button
+    );
+    assert_eq!(link.label(), Some("Read article"));
+    assert!(link.supports_action(Request::Focus));
+    assert!(link.supports_action(Request::Click));
 }

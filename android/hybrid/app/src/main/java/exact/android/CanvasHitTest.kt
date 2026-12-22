@@ -197,17 +197,17 @@ private fun hitTestNode(
         if (!inside && (node.isScrollable || node.clipEnabled || node.id !in scene.gestureAncestors)) return false
     }
     if (column != null && (nx > column.colW || (EXACT_NATIVE_VIEWS_ENABLED && (nx < 0f || ny < 0f)))) return false
-
+    if (INLINE_CONTROLS && inside && out.pressInline(scene, node, sx, sy, nx, ny)) return true
     val childX = if (node.isScrollable) nx + node.scrollX else nx
     val scrollY = if (node.isScrollable) scene.shownScrollY(node) else 0f
     val childY = ny + scrollY
     val childSx = if (node.isScrollable) sx - node.scrollX else sx
     val childSy = sy - scrollY
-    // Children outside a clipping container's rect are not drawn, so they are not hit.
-    val clipped = node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
+    val clipped = ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, effH) ||
+        node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
         (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
     for (i in node.children.size - 1 downTo 0) {
-        if (clipped) break
+        if (clipped || INLINE_CONTROLS && node.kind == KIND_TEXT) break
         val child = scene.nodes[node.children[i]] ?: continue
         if (hitTestNode(
                 scene,

@@ -1,6 +1,6 @@
 use super::*;
 
-use exact_core_plan::lists::program::{Program, RowKey, Snapshot};
+use exact_core_plan::lists::program::{RowKey, Snapshot, Visit};
 
 pub(in crate::desktop) struct Port {
     pub extent: (i32, i32),
@@ -13,8 +13,15 @@ pub(in crate::desktop) struct Port {
 }
 
 #[derive(Default)]
+pub(in crate::desktop) struct Interactions {
+    pub(in crate::desktop) routed: bool,
+    pub(in crate::desktop) reorder: bool,
+    pub(in crate::desktop) first: Option<Action>,
+}
+
+#[derive(Default)]
 pub(super) struct Visits {
-    program: std::cell::OnceCell<Option<Program>>,
+    pub(super) rows: Visit,
     serial: u64,
     pub(super) page: u64,
     pub(super) active: u64,
@@ -28,12 +35,7 @@ impl Visits {
         engine: &exact_core_engine::CoreEngine,
         mut action: Action,
     ) -> Action {
-        let current = |data: &Snapshot| {
-            self.program
-                .get()?
-                .as_ref()?
-                .current(data, |name| engine.slot_by_name(name))
-        };
+        let current = |data: &Snapshot| self.rows.current(data, |name| engine.slot_by_name(name));
         match &mut action {
             Action::Jump(request) => {
                 request.key = current(&request.data)
@@ -45,26 +47,11 @@ impl Visits {
         action
     }
 
-    pub(super) fn program(
-        &self,
-        engine: &exact_core_engine::CoreEngine,
-        list: Option<exact_core_plan::ListRows>,
-        extent: i32,
-    ) -> Option<Snapshot> {
-        let list = list.filter(|list| list.end_slack == 0.)?;
-        let plan = self
-            .program
-            .get_or_init(|| Program::compile(engine.plan()))
-            .as_ref()?;
-        let snapshot = plan.snapshot(|name| engine.slot_by_name(name))?;
-        (snapshot.rows.len() == list.count
-            && list.count.checked_mul(snapshot.height as usize)? == extent as usize)
-            .then_some(snapshot)
-    }
-
     pub(super) fn change(&mut self, new_page: bool, modal: bool) {
         if new_page {
-            self.program.take();
+            if self.page != 0 {
+                self.rows = Visit::default();
+            }
             self.serial += 1;
             self.page = self.serial;
         }
@@ -254,7 +241,12 @@ impl Pickers {
     }
 }
 
-pub(super) fn intercept_press(surface: &Surface<'_>, t: Target, _host: &impl Backend) -> bool {
+pub(super) fn intercept_press(
+    surface: &Surface<'_>,
+    t: Target,
+    _host: &impl Backend,
+    open_web: &dyn Fn(String),
+) -> bool {
     let Some(meta) = surface.view.companion.nodes.get(&t.node) else {
         return false;
     };
@@ -279,7 +271,6 @@ pub(super) fn intercept_press(surface: &Surface<'_>, t: Target, _host: &impl Bac
     if _host.provider().regions().is_some() {
         return true;
     }
-    let url = url.to_owned();
-    glib::idle_add_once(move || entry::launch(&url, None));
+    open_web(url.to_owned());
     true
 }

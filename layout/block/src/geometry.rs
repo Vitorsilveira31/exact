@@ -180,6 +180,11 @@ impl Metrics {
         }
     }
     fn fill_available_inline(&mut self, space: &ConstraintSpace) {
+        // An orthogonal offer limits the content fit. Only a fixed
+        // assignment can stretch the box before measuring its content.
+        if space.orthogonal_flow {
+            return;
+        }
         if let (None, Available::Definite(width)) = (self.size[0], space.available[0]) {
             self.size[0] = Some(self.clamp(0, width));
             self.definite[0] = true;
@@ -357,7 +362,7 @@ impl Metrics {
         calc: &CalcTable,
         intrinsic: MinMaxSizes,
     ) -> Result<(U, bool), UnitDiagnostic> {
-        if !style.uses_intrinsic_keyword(0) {
+        if !space.orthogonal_flow && !style.uses_intrinsic_keyword(0) {
             let w = if space.available[0] == Available::MinContent {
                 intrinsic.min_content
             } else {

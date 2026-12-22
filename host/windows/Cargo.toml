@@ -71,6 +71,11 @@ fields = [
     "windows/Win32_UI_TextServices",
     "windows/Win32_UI_WindowsAndMessaging",
 ]
+field-drop = [
+    "fields",
+    "windows/Win32_System_Com_StructuredStorage",
+    "windows/Win32_System_SystemServices",
+]
 field-markdown = ["fields", "exact-windows-editor/markdown"]
 new-document = ["file-picker", "dep:windows-core"]
 file-picker = [
@@ -115,6 +120,15 @@ player = [
 ]
 clipboard-write = ["windows/Win32_System_DataExchange", "windows/Win32_System_Memory", "windows/Win32_System_Ole"]
 clipboard-paste = ["clipboard-write"]
+text-drag = [
+    "copy-text",
+    "display/drag-source",
+    "dep:windows-core",
+    "windows/Win32_Graphics_Gdi",
+    "windows/Win32_System_Com_StructuredStorage",
+    "windows/Win32_System_SystemServices",
+    "windows/Win32_UI_Shell",
+]
 copy-text = ["clipboard-write", "display/copy-output", "dep:serde_json"]
 script = ["display/script-worker"]
 text-export = [
@@ -152,6 +166,7 @@ script-file = [
 folder-drop = ["windows/Win32_UI_Shell", "windows/Win32_UI_WindowsAndMessaging"]
 paired-arrows = ["display/paired-arrows"]
 files = [
+    "text-drag",
     "button-access",
     "file-picker",
     "paired-arrows",
@@ -246,6 +261,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_StationsAndDesktops",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls_RichEdit",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_TextServices",

@@ -96,8 +96,10 @@ final class GestureShadow: CALayer {
     let bridge = include_str!("../../../swift/GestureBridge.swift");
     let section =
         |start: &str, end: &str| &bridge[bridge.find(start).unwrap()..bridge.find(end).unwrap()];
-    let transaction = section("  fileprivate func noAnim(", "  func rejectReorderHold(");
-    let overlay = section("  func reorderImage(", "  func close()");
+    let transaction = section("  fileprivate func noAnim(", "  func resetRecycledRow(");
+    let reorder = include_str!("../../../motion/ReorderGesture.swift");
+    let overlay = &reorder[reorder.find("  func reorderImage(").unwrap()..];
+    let overlay = overlay.split_once("\n}").unwrap().0;
     let presenter = section(
         "  private func setVisual(",
         "  private func ancestorHitChain(",

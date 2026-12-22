@@ -216,6 +216,12 @@ object PlainStubParityTest {
         check(!EXACT_WALL_CLOCK) { "stub build must compile with EXACT_WALL_CLOCK=false" }
         check(!SCROLL_SNAP)
         check(!LIST_REVEALS && !FIELD_COMMANDS)
+        val measurer = TextMeasurer(1f)
+        val price = SceneNode(1).apply { kind = KIND_TEXT }
+        val plain = measurer.drawPaintFor(price, -1)
+        price.textFlags = 12
+        check(measurer.drawPaintFor(price, -1) === plain)
+        check(!plain.isStrikeThruText && !plain.isUnderlineText)
         val s = SceneState()
         val empty = java.nio.ByteBuffer.allocate(45).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         check(s.applyDelta(empty.putLong(1L).putInt(1).put(1.toByte()).array()) == null)
@@ -352,16 +358,19 @@ object PlainStubParityTest {
     fs::remove_file(stub_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
+    fs::remove_file(stub_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     for class in ["PlacementStubKt", "PlacementStub", "PlacementNative"] {
         fs::remove_file(stub_classes.join(format!("exact/android/{class}.class"))).unwrap();
     }
     fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
+    fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
+    fs::remove_file(android.join("TextDecorationStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
     // D8 keeps unused methods and the callbacks Kotlin generates for them.
     let mut keyboard_callers = Vec::new();
@@ -380,6 +389,10 @@ object PlainStubParityTest {
                 "ExactGradientsStubKt",
                 "FieldCommandsStubKt",
                 "ListRevealsStubKt",
+                "RoundedClipsStubKt",
+                "outsideRoundedClip",
+                "clipRadii",
+                "exact/android/SceneNodes",
                 "TRACK_OVERFLOW",
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",
@@ -397,6 +410,7 @@ object PlainStubParityTest {
     for (classes, selected) in [(&full_classes, true), (&stub_classes, false)] {
         let host = classes.join("exact/android");
         for name in [
+            "ChildOrder.class",
             "GrowingEditText.class",
             "OpenUrlNative.class",
             "PageNative.class",
@@ -424,6 +438,8 @@ object PlainStubParityTest {
     }
     for facade in [
         "exact/android/ExactNativeViewHostStubKt.class",
+        "exact/android/InlineControlsStubKt.class",
+        "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
@@ -534,6 +550,7 @@ object PlainStubParityTest {
     fs::remove_file(stub_video_classes.join("exact/android/ExactPickerHostStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ListRevealsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneOverflowStubKt.class")).unwrap();
+    fs::remove_file(stub_video_classes.join("exact/android/ChildOrderStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/SceneCommandsKt.class")).unwrap();
     fs::remove_file(stub_video_classes.join("exact/android/ScrollSnapStubKt.class")).unwrap();

@@ -371,6 +371,19 @@ pub(super) fn root_text(plan: &Plan) -> bool {
         && matches!(eligible(plan, 0), Some((_, Rows::Text(_))))
 }
 
+/// Whether this page can print a range that has its own patch. Such a patch reads every row in
+/// full. `view_arms` prints these ranges when each row names its route.
+pub(crate) fn own_patch(plan: &Plan) -> bool {
+    crate::routes::joined(plan)
+        && plan.regions.iter().enumerate().any(|(id, region)| {
+            crate::regions::included(plan, region.parent, region.arm)
+                && matches!(
+                    eligible(plan, id),
+                    Some((_, Rows::Selection(_) | Rows::Text(_) | Rows::Filtered))
+                )
+        })
+}
+
 pub(crate) fn root_cache(plan: &Plan) -> bool {
     // Qualified DOM keys still name the rows. If every cache entry belongs
     // to the root, the turn has no per-instance state to snapshot or retire.

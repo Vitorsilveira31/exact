@@ -171,9 +171,37 @@ pub enum LayoutRefusalKey {
     /// A font size outside its range, or an `em` length past the coordinates.
     FontRange,
     ReverseScroll,
+    #[cfg(exact_layout_diagnostics)]
+    UnstableInsets,
 }
 impl LayoutRefusalKey {
-    const KEYS: [(Self, &'static str); 15] = [
+    // Mobile release builds keep the same rollback without linking the diagnostic.
+    #[cfg(exact_layout_diagnostics)]
+    pub const UNSTABLE_INSETS: CoreFault = CoreFault::LayoutRefused(Self::UnstableInsets);
+    #[cfg(not(exact_layout_diagnostics))]
+    pub const UNSTABLE_INSETS: CoreFault = CoreFault::InvalidPlan;
+
+    /// What the author does about the refusal.
+    pub fn fix(self) -> &'static str {
+        match self {
+            Self::GridTrackLimit => "limit the grid to 4,096 tracks per axis",
+            Self::ReverseScroll => "put the reversed row or column inside the scroll container",
+            #[cfg(exact_layout_diagnostics)]
+            Self::UnstableInsets => "Layout did not settle. If a local inset moves the box that reads it, use the inset as padding on a stationary parent.",
+            Self::FontRange => "keep each font size at or under 3,355,443 points",
+            _ => "repair the plan or launch URL, or regenerate its evaluator links",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        Self::KEYS[self as usize].1
+    }
+    /// The refusal a key names.
+    pub fn named(key: &str) -> Option<Self> {
+        Self::KEYS.iter().find(|&&(_, s)| s == key).map(|&(k, _)| k)
+    }
+
+    const KEYS: &'static [(Self, &'static str)] = &[
         (Self::GridTrackLimit, "layout.grid-track-limit"),
         (Self::WritingMode, "layout.writing-mode"),
         (
@@ -192,23 +220,9 @@ impl LayoutRefusalKey {
         (Self::Node, "layout.node"),
         (Self::FontRange, "layout.font-range"),
         (Self::ReverseScroll, "layout.reverse-scroll"),
+        #[cfg(exact_layout_diagnostics)]
+        (Self::UnstableInsets, "layout.unstable-insets"),
     ];
-    pub fn key(self) -> &'static str {
-        Self::KEYS[self as usize].1
-    }
-    /// What the author does about the refusal.
-    pub fn fix(self) -> &'static str {
-        match self {
-            Self::GridTrackLimit => "limit the grid to 4,096 tracks per axis",
-            Self::ReverseScroll => "put the reversed row or column inside the scroll container",
-            Self::FontRange => "keep each font size at or under 3,355,443 points",
-            _ => "repair the plan or launch URL, or regenerate its evaluator links",
-        }
-    }
-    /// The refusal a key names.
-    pub fn named(key: &str) -> Option<Self> {
-        Self::KEYS.iter().find(|&&(_, s)| s == key).map(|&(k, _)| k)
-    }
 }
 
 /// Scrollport and scrollable extent in 1/64 px units from the solver's `ScrollGeometry`.
@@ -226,22 +240,26 @@ pub struct ScrollBounds {
 }
 
 impl super::LayoutRow {
-    pub(super) fn scroll_flags(&self) -> u8 {
+    pub(super) fn edge_flags(&self, style: &ComputedStyle) -> u8 {
+        use crate::style_ir::{StylePropId, StyleValue};
         let present = matches!(
             self.interior.as_deref(),
             Some([super::LayoutInterior::Scroll(_)])
         );
         let mut flags = u8::from(present) << 1;
         if self.kind == LayoutKind::Scroll {
-            use crate::style_ir::{StylePropId, StyleValue};
-            if self.style.get().horizontal_scroll() {
+            if style.horizontal_scroll() {
                 flags |= super::HORIZONTAL_SCROLL;
             }
-            if let Some(StyleValue::Keyword(width)) =
-                self.style.get().extension(StylePropId::SCROLLBAR_WIDTH)
+            if let Some(StyleValue::Keyword(width)) = style.extension(StylePropId::SCROLLBAR_WIDTH)
             {
                 flags |= (width as u8) << 4;
             }
+        }
+        #[cfg(exact_native)]
+        if matches!(style.extension(StylePropId::SAFE_AREA), Some(StyleValue::Keyword(bits)) if bits & 4 != 0)
+        {
+            flags |= super::IGNORES_BOTTOM;
         }
         flags
     }
@@ -250,7 +268,7 @@ impl super::LayoutRow {
 impl super::Extended {
     /// A box without its own scroll geometry is its own port.
     pub fn scroll(&self) -> Option<ScrollBounds> {
-        (self.scroll_flags & 2 != 0).then_some(self.bounds)
+        (self.edge_flags & 2 != 0).then_some(self.bounds)
     }
 
     pub(super) fn field_margin_units(&self) -> [i32; 2] {
@@ -271,17 +289,17 @@ impl super::Extended {
     }
 
     pub fn scrollbar_width(&self) -> u8 {
-        (self.scroll_flags >> 4) & 3
+        (self.edge_flags >> 4) & 3
     }
 
     pub fn horizontal_scroll(&self) -> bool {
-        self.scroll_flags & super::HORIZONTAL_SCROLL != 0
+        self.edge_flags & super::HORIZONTAL_SCROLL != 0
     }
 
     #[cfg(test)]
     pub(crate) fn clear_scroll(&mut self) {
         if self.scroll().is_some() {
-            self.scroll_flags &= !2;
+            self.edge_flags &= !2;
             self.bounds = ScrollBounds::default();
         }
     }
@@ -346,6 +364,9 @@ pub trait LayoutDriver: core::any::Any {
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.
     fn set_text_source(&mut self, source: &TextSource);
+    /// Record what a first layout left out, between turns (LLP 1186.006 D3). The
+    /// session calls it when the host acknowledges a revision.
+    fn settle(&mut self) {}
     fn begin(&mut self);
     #[must_use]
     fn commit(&mut self) -> bool;

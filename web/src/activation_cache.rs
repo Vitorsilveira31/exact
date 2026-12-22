@@ -27,7 +27,7 @@ pub(crate) struct ActivationInput {
     unreachable_destructive: BTreeSet<u32>,
     viewport_bake_keys: Vec<(u32, bool)>,
     tx_constant_derives_hash: [u8; 32],
-    flags: [bool; 19],
+    flags: [bool; 20],
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
@@ -137,6 +137,7 @@ impl ActivationCache {
             tx_constant_derives_hash: plan.facts.tx_constant_derives.hash(),
             flags: [
                 census.pattern_cover,
+                plan.facts.variable_address,
                 census.defer_cover,
                 census.defer_route_links,
                 census.development,

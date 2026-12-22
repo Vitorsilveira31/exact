@@ -336,7 +336,7 @@ fn seeded_append_extends_the_table_once_and_reopens_with_the_new_dimensions() {
 #[test]
 fn seeded_append_reveals_the_far_edge_and_stops_at_each_limit() {
     for (source, button, cell) in [
-        ("7\n".repeat(1023), "add-row", "A1024"),
+        ("7\n".repeat(4095), "add-row", "A4096"),
         ("7\t".repeat(24) + "7", "add-column", "Z1"),
     ] {
         let (mut app, rx) = open_with_wake(&source);
@@ -349,7 +349,7 @@ fn seeded_append_reveals_the_far_edge_and_stops_at_each_limit() {
         at(&app, cell, "Values");
         assert!(app.host.find(button).is_none());
         let saved = export(&mut app);
-        assert_eq!(saved, source + if cell == "A1024" { "\n" } else { "\t" });
+        assert_eq!(saved, source + if cell == "A4096" { "\n" } else { "\t" });
         assert!(open(&saved).host.find(button).is_none());
     }
     let full = open(&("7\t".repeat(11) + "7\n").repeat(512));
@@ -379,7 +379,7 @@ fn seeded_append_never_redirects_a_press_or_a_draft() {
 #[test]
 fn seeded_total_reveals_an_added_edge_and_respects_all_three_limits() {
     for (data, header, target, sum) in [
-        ("2\n".repeat(1023), "column-A", "A1024", "2046"),
+        ("2\n".repeat(4095), "column-A", "A4096", "8190"),
         ("2\t".repeat(24) + "2", "row-1", "Z1", "50"),
     ] {
         let (mut app, rx) = open_with_wake(&data);
@@ -396,7 +396,7 @@ fn seeded_total_reveals_an_added_edge_and_respects_all_three_limits() {
     }
 
     for (data, header) in [
-        ("2\n".repeat(1024), "column-A"),
+        ("2\n".repeat(4096), "column-A"),
         ("2\t".repeat(25) + "2", "row-1"),
         (("2\t".repeat(11) + "2\n").repeat(512), "column-A"),
     ] {
@@ -735,4 +735,77 @@ fn seeded_headings_follow_the_first_row_past_the_viewport() {
     assert_eq!(app.host.text("label-A").as_deref(), Some("A · Date"));
     click(&mut app, "headings");
     assert_eq!(app.host.text("label-A").as_deref(), Some("A"));
+}
+
+#[test]
+fn seeded_six_rows_fit_without_scrolling_or_reducing_hit_targets() {
+    let mut app = open(include_str!("../../../../apps/sheet/Expenses.tsv"));
+    let show = |f, _| Ok(f);
+    for dpi in [96, 120, 144, 192] {
+        let scale = |n| n * dpi as i32 / 96;
+        app.dispatch(Input::Resize((640 * dpi / 96, 480 * dpi / 96), dpi), show)
+            .unwrap();
+        let y = |app: &Display<Table>, id| {
+            let node = app.host.find(id).expect(id);
+            let frame = app.host.presented().unwrap();
+            let rect = frame.controls.iter().find(|b| b.node == node).unwrap().rect;
+            assert!(rect.h >= 34);
+            rect.y
+        };
+        let top = y(&app, "A1");
+        app.dispatch(Input::Stroke("End", Held::default(), false), show)
+            .unwrap();
+        assert_eq!(app.host.text("address").as_deref(), Some("F6"));
+        assert_eq!(y(&app, "A1"), top, "the first row moved at {dpi} DPI");
+        let x = scale(80);
+        let bottom = scale(y(&app, "A6") + 31);
+        for event in [Input::Down(x, bottom), Input::Up(x, bottom)] {
+            app.dispatch(event, show).unwrap();
+        }
+        assert_eq!(app.host.text("address").as_deref(), Some("A6"));
+        app.dispatch(Input::Stroke("Home", Held::default(), false), show)
+            .unwrap();
+    }
+}
+
+#[test]
+fn seeded_grid_tracks_logical_width_and_keeps_the_active_column() {
+    let row = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t=K1+1";
+    let mut app = open(&vec![row; 512].join("\n"));
+    let resize = |app: &mut Display<Table>, width: u32, dpi: u32| {
+        let size = (width * dpi / 96, 480 * dpi / 96);
+        app.dispatch(Input::Resize(size, dpi), |f, _| Ok(f))
+            .unwrap();
+        assert_eq!(app.host.unanswered(), 0);
+    };
+    key(&mut app, "End", true);
+    assert_eq!(app.host.text("columns").as_deref(), Some("G–L"));
+    for dpi in [96, 120, 144, 192] {
+        resize(&mut app, 1200, dpi);
+        assert!(
+            app.host.find("columns").is_none(),
+            "all 12 fit at {dpi} DPI"
+        );
+        for id in ["column-A", "column-L", "A512", "L512"] {
+            app.host.find(id).expect(id);
+        }
+        assert_eq!(app.host.text("value-L512").as_deref(), Some("12"));
+        assert!(app.host.find("A1").is_none());
+        resize(&mut app, 640, dpi);
+        assert_eq!(app.host.text("columns").as_deref(), Some("G–L"));
+        assert_eq!(app.host.text("range").as_deref(), Some("A1:L512"));
+    }
+    resize(&mut app, 1200, 96);
+    click(&mut app, "width");
+    assert_eq!(app.host.text("columns").as_deref(), Some("G–L"));
+    resize(&mut app, 640, 96);
+    assert_eq!(app.host.text("columns").as_deref(), Some("J–L"));
+    click(&mut app, "width");
+    resize(&mut app, 1200, 96);
+    click(&mut app, "J512");
+    resize(&mut app, 640, 96);
+    assert!(app.host.find("J512").is_some());
+    assert_eq!(app.host.text("address").as_deref(), Some("J512"));
+    key(&mut app, "ArrowRight", false);
+    assert_eq!(app.host.text("address").as_deref(), Some("K512"));
 }

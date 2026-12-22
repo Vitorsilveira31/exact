@@ -662,8 +662,8 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         ] else "@inline(__always) func bindDragLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
         hooks.menu_interactions && !drag => ["@inline(__always) func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIPreviewParameters? { nil }\n"];
         hooks.hrefs && hooks.local_drops => [
-            include_str!("../../../swift/LocalDrop.swift"),
-            include_str!("../../../swift/DropLinks.swift")
+            include_str!("../../../motion/LocalDrop.swift"),
+            include_str!("../../../motion/DropLinks.swift")
         ] else "@inline(__always) func bindLinkDestination(_ host: SessionView, _ view: UIView) {}\n";
         hooks.hrefs && hooks.spring_links => [include_str!("../../../swift/SpringLinks.swift")]
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
@@ -824,6 +824,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         };
         if hooks.appearance {
             let fitted = fits("host");
+            let paint = hooks.paint_layer();
             let traits = if hooks.colour_scopes {
                 "content.traitCollection"
             } else {
@@ -838,7 +839,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let content = host.controllers[entry.visit]?.viewIfLoaded,
     let frame = host.snapshot?.node(id)?.frame
   else {{ return }}
-  applyFitSheetGround(content, frame, host.layers[id] ?? host.views[id]?.layer, traits: {traits})
+  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits})
 }}"#
             );
         }
@@ -857,9 +858,12 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
   else {{ return }}
   sheet.invalidateDetents()
 }}
-@MainActor func refreshFitDetents(_ view: SessionView, _ geometry: [UInt32]) {{
-  guard !view.modals.navigation.isEmpty else {{ return }}
-  for id in geometry {{ refreshFitOwner(view, id) }}
+@MainActor func refreshFitDetents(_ view: SessionView, _ frames: Set<UInt32>, _ touched: Set<UInt32>) {{
+  for nav in view.modals.navigation.values {{
+    guard let tag = nav.viewControllers.first?.viewIfLoaded?.tag, let id = UInt32(exactly: tag),
+      frames.contains(id) || touched.contains(id) else {{ continue }}
+    refreshFitOwner(view, id)
+  }}
 }}"#
         );
     }
@@ -1069,8 +1073,8 @@ public func exactUIKitGroupedInsets(
         }
         if self.field && self.scroll {
             out.push_str(
-                r#"@MainActor func revealEditor(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) {
-  KeyboardHost.revealCaret(in: scroll, owner: owner, previous: previous, clearance: clearance)
+                r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
+  KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
 }
 "#,
             );

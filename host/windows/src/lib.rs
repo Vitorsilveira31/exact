@@ -7,7 +7,7 @@ pub use display::{AudioEvent, AudioTrack};
 /// An off-thread interpreter for packaged TypeScript functions.
 #[cfg(feature = "script")]
 pub type Script = display::worker::Worker<false>;
-use exact_core_plan::{vocab::NodeType, Links, StyleColumn};
+use exact_core_plan::{app_source_names, vocab::NodeType, Links, StyleColumn};
 use exact_plan::Plan;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
@@ -254,6 +254,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// With COMMAND_BUTTONS, include visible buttons inside scroll areas.
     #[cfg(feature = "button-access")]
     const SCROLL_BUTTONS: bool = false;
+    /// Include named, visible sliders in the command snapshot.
+    #[cfg(all(feature = "button-access", feature = "slider"))]
+    const RANGE_CONTROLS: bool = false;
     /// One permanent root owns plain arrows, including consecutive steps
     /// through the same data. No step may replace the navigation scope.
     #[cfg(feature = "paired-arrows")]
@@ -344,6 +347,9 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     fn playlist_names(&self) -> Option<&PlaylistNames> {
         None
     }
+    /// Allow dragging plain text from a packaged link with a clipboard grant.
+    #[cfg(feature = "text-drag")]
+    const DRAG_TEXT: bool = false;
     /// The packaged application's app.json, supplied by the embedding.
     #[cfg(feature = "copy-text")]
     const MANIFEST: Option<&'static str> = None;
@@ -685,12 +691,14 @@ impl Program {
                 None => return Err("unknown node type".into()),
             }
         }
-        if let Some(name) =
-            exact_core_plan::app_source_names(&plan).find(|name| !C::NAMES.contains(name))
-        {
-            return Err(format!(
-                "Windows preview has no application function for {name}"
-            ));
+        if let Some(name) = app_source_names(&plan).find(|name| !C::NAMES.contains(name)) {
+            return Err(format!("Missing Windows application function `{name}`"));
+        }
+        if exact_core_plan::native_tables::plan_uses_transfers(&plan) {
+            #[cfg(feature = "text-drag")]
+            viewport::admit_drag::<C>(&plan, writer)?;
+            #[cfg(not(feature = "text-drag"))]
+            return Err("Windows preview does not support Contract drag and drop".into());
         }
         if !plan.modules.is_empty() {
             return Err("Windows preview cannot load native modules".into());
@@ -799,6 +807,8 @@ pub struct Targets {
 }
 
 pub struct Message {
+    #[cfg(all(windows, feature = "text-drag"))]
+    lift: Option<Arc<win32::lift::Ticket>>,
     #[cfg(feature = "button-access")]
     button: Option<buttons::Request>,
     input: Input,
@@ -822,38 +832,6 @@ pub struct Message {
 
 #[cfg(feature = "picker-result")]
 mod picker;
-
-impl Targets {
-    pub fn capture(&self, input: Input) -> Message {
-        Message {
-            #[cfg(feature = "button-access")]
-            button: None,
-            input,
-            #[cfg(all(windows, feature = "slider"))]
-            drag: None,
-            #[cfg(all(windows, feature = "post-attention"))]
-            minimized_at: if matches!(input, Input::Size(0, 0)) {
-                self.attention
-                    .as_ref()
-                    .map_or(0, |s| s.lock().unwrap().epoch())
-            } else {
-                0
-            },
-            #[cfg(all(windows, feature = "player"))]
-            navigation: None,
-            #[cfg(feature = "fields")]
-            field: None,
-            #[cfg(all(windows, feature = "copy-text"))]
-            press: None,
-            #[cfg(all(windows, feature = "text-export"))]
-            save: None,
-            #[cfg(all(windows, feature = "shortcut-menu"))]
-            choice: None,
-            window: self.clone(),
-            version: self.version.load(Ordering::Acquire),
-        }
-    }
-}
 
 struct Viewport {
     #[cfg(feature = "fields")]

@@ -29,8 +29,8 @@ pub fn build_target_world_archive_with_options(
 ) -> Result<Option<(PathBuf, BTreeMap<String, String>)>> {
     let manifest_path = app_dir.join("app.json");
     return_if!(!manifest_path.is_file() => Ok(None));
-    let text = fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-    let val: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let text = fs::read_to_string(&manifest_path)?;
+    let val: serde_json::Value = serde_json::from_str(&text)?;
     let_or_return!(Some(obj) = val.get("worlds").and_then(|w| w.as_object()) => Ok(None));
     let mut worlds = BTreeMap::new();
     for (k, v) in obj {

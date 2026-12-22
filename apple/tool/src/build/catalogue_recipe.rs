@@ -68,6 +68,59 @@ pub(super) fn frame(hash: &mut sha2::Sha256, value: &[u8]) {
     hash.update(value);
 }
 
+pub(super) fn source_args<'a>(
+    workspace: &Path,
+    roots: impl IntoIterator<Item = &'a Path>,
+) -> Vec<String> {
+    let mut args = strings(&[
+        "-C",
+        &workspace.to_string_lossy(),
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        "--",
+    ]);
+    args.extend(roots.into_iter().map(|p| p.display().to_string()));
+    args
+}
+
+pub(super) fn hash_cargo_config(
+    hash: &mut sha2::Sha256,
+    workspace: &Path,
+    cargo_home: Option<&Path>,
+    read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+    allow_non_directory: bool,
+    mut inspect: impl FnMut(&[u8]),
+) -> Result<()> {
+    for (depth, dir) in workspace
+        .ancestors()
+        .enumerate()
+        .map(|(d, p)| (Some(d), p.join(".cargo")))
+        .filter(|(_, p)| Some(p.as_path()) != cargo_home)
+        .chain(cargo_home.map(|p| (None, p.to_path_buf())))
+    {
+        for file in ["config", "config.toml"] {
+            match read(&dir.join(file)) {
+                Ok(bytes) => {
+                    match depth {
+                        Some(d) => frame(hash, &(d as u64).to_le_bytes()),
+                        None => frame(hash, b"user"),
+                    }
+                    frame(hash, file.as_bytes());
+                    frame(hash, &bytes);
+                    inspect(&bytes);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) if allow_non_directory && e.kind() == std::io::ErrorKind::NotADirectory => {}
+                Err(e) => return Err(format!("read Cargo configuration: {e}").into()),
+            }
+        }
+    }
+    Ok(())
+}
+
 /// What `input-check` reads, where Cargo's records of the host recipes put it.
 #[derive(Debug, PartialEq)]
 pub struct HostInputs {

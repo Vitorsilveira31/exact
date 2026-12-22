@@ -7,8 +7,10 @@ use crate::*;
 use alloc::collections::BinaryHeap;
 
 mod children;
+mod deferred;
 pub(crate) use children::Bookmarks;
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
+pub(crate) use deferred::Deferred;
 mod observe;
 pub(crate) use observe::{parent_summary_eq, IntrinsicAnswer, ObservedEntry, ObservedNode};
 mod revalidate;
@@ -566,6 +568,7 @@ impl LayoutJob {
     pub fn begin_txn(&mut self) {
         finished!(self, "begin_txn", "layout");
         self.cancel();
+        self.settle();
         self.state.txn.active = true;
         self.state.txn.turn_begun = false;
         self.state.txn.flushed_since_turn = false;
@@ -1031,7 +1034,15 @@ impl LayoutJob {
         self.state.last_root_run_serial = 0;
         let mut work = self.state.work();
         work.preserve_layout_root = true;
-        work.record_observations = true;
+        // A root's first layout records nothing below it, nor does any layout of it
+        // until it settles (LLP 1186.006 D2).
+        let deferred = self.state.deferred.roots.contains(&node);
+        work.record_observations = !deferred
+            && (self.state.accepted_roots.contains_key(&node)
+                || self.state.caches.observation(&node).is_some());
+        if !work.record_observations && !deferred {
+            self.state.deferred.roots.push(node);
+        }
         let root_q = Question { solver, node, kind };
         if self.state.bookmarks.get(&node).is_some()
             && !self.tree.style(node).display.is_grid_lanes()
@@ -1191,7 +1202,7 @@ impl LayoutJob {
                         }
                         _ => panic!("solver answered a different question"),
                     }
-                    if !w.stack.is_empty() {
+                    if w.record_observations && !w.stack.is_empty() {
                         self.record_observation(
                             frame.caller,
                             frame.node,
@@ -1270,9 +1281,46 @@ impl LayoutJob {
     /// Read the currently accepted fragment for `node` (works for both layout roots and
     /// short-circuited subtrees). Public for tests.
     pub fn accepted_fragment(&self, node: NodeKey) -> Option<FragmentId> {
-        self.state
-            .caches
-            .observation(&node)
-            .and_then(|o| o.accepted())
+        let recorded = |key: &NodeKey| {
+            self.state
+                .caches
+                .observation(key)
+                .and_then(|o| o.accepted())
+        };
+        if let Some(fragment) = recorded(&node) {
+            return Some(fragment);
+        }
+        if !self.tree.contains(node) {
+            return None;
+        }
+        // A first layout records no observation below its root (LLP 1186.006 D1). The box is
+        // found in the layout of its nearest ancestor that has one: from there, down the
+        // child lists to the fragment that names it. A positioned box is placed by its
+        // containing block, which can be above its parent, so each child list is searched
+        // for the deepest box still on the path.
+        let mut path = alloc::vec![node];
+        let mut fragment = loop {
+            let parent = self.tree.parent(*path.last()?)?;
+            if let Some(fragment) = recorded(&parent) {
+                break fragment;
+            }
+            path.push(parent);
+        };
+        let arena = self.arena();
+        while !path.is_empty() {
+            let (at, child) = arena.with(fragment, |f| {
+                f.children
+                    .iter()
+                    .filter_map(|placed| {
+                        let child = self.published_child(placed.fragment);
+                        let named = arena.with(child, |c| c.node);
+                        path.iter().position(|&n| n == named).map(|at| (at, child))
+                    })
+                    .min_by_key(|&(at, _)| at)
+            })?;
+            path.truncate(at);
+            fragment = child;
+        }
+        Some(fragment)
     }
 }

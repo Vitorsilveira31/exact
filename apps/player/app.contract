@@ -9,6 +9,14 @@ type Order = {
   tracks: Track[],
 }
 
+type Step = {
+  name: string,
+  target: number,
+}
+
+fn steps(index: number, last: number) -> Step[]:
+  [Step(name="First", target=0), Step(name="Up", target=max(0, index - 1)), Step(name="Down", target=min(last, index + 1)), Step(name="Last", target=last)]
+
 type Cue = {
   id: string,
   seconds: number,
@@ -38,12 +46,14 @@ component Player:
   state earlier: Order[] = []
   state later: Order[] = []
   state orderVersion = 0
+  state moving = ""
   state marks: Cue[] = []
   state shuffles = 0
   state position = 0
   state mode = "off"
   state expanded = false
   state playback = 0
+  state seekSession = 0
   state paused = true
   state level = 100
   state muted = false
@@ -79,7 +89,11 @@ component Player:
     adjustSpeed(speed == 1 ? 1.25 : speed == 1.25 ? 1.5 : speed == 1.5 ? 2 : speed == 2 ? 0.75 : 1)
   action acceptSpeed:
     confirmed = speed
-  action restoreSpeed:
+  action resetTrack:
+    resetSeek()
+    seekSession = seekSession + 1
+    elapsed = 0
+    duration = 0
     confirmed = 1
     speed = preferred
     limited = false
@@ -114,10 +128,7 @@ component Player:
       jump(marked)
   action prepare(index: number):
     if index != position || notice == "Finished":
-      restoreSpeed()
-      resetSeek()
-      elapsed = 0
-      duration = 0
+      resetTrack()
   action toggle:
     prepare(position)
     notice = "Paused"
@@ -142,6 +153,10 @@ component Player:
           adjustSpeed(1)
         else:
           cycleSpeed()
+      preventDefault()
+    elif key == "Escape" && moving != "" && !expanded:
+      focus(`grip-${moving}`)
+      moving = ""
       preventDefault()
     elif key == "Escape" && expanded:
       togglePicture()
@@ -192,6 +207,11 @@ component Player:
       let following = unchanged ? rest.slice(1).concat(rest.slice(0, 1)) : mixed
       shuffles = (shuffles + 1) % 65536
       arrange([track].concat(following), track.id)
+  action toggleMove(id: string):
+    moving = moving == id ? "" : id
+  action shiftTrack(item: Track, target: number):
+    if moving == item.id && trackAt(tracks, target).id != item.id:
+      place(item, tracks.filter(song => song.id != item.id), target)
   action playNext(index: number):
     if index != position && index != position + 1:
       let picked = trackAt(tracks, index)
@@ -219,17 +239,15 @@ component Player:
   action changeRepeat:
     mode = mode == "off" ? "all" : mode == "all" ? "one" : "off"
   action finish:
-    resetSeek()
     if mode == "one" || (mode == "all" && tracks.length == 1):
-      restoreSpeed()
-      elapsed = 0
-      duration = 0
+      resetTrack()
       playback = playback + 1
     elif mode == "all":
       next()
     elif position + 1 < tracks.length:
       moveTo(position + 1)
     else:
+      resetSeek()
       if duration > 0:
         elapsed = duration
       paused = true
@@ -239,10 +257,7 @@ component Player:
       limited = true
       speed = confirmed
     else:
-      restoreSpeed()
-      resetSeek()
-      elapsed = 0
-      duration = 0
+      resetTrack()
       paused = true
       notice = "Cannot play this track"
   view:
@@ -279,7 +294,8 @@ component Player:
                 text `${track.format}    /    Track ${position + 1} of ${tracks.length}` color="#c2d8d3" font-size=14 flex=1 min-width=0
                 text time color="#ffffff" font-size=15 font-weight=600 testId="time"
         row align-items="center" gap=8 height=28 flex-shrink=0:
-          input type="range" min=0 max=max(1, duration) step=1 value=cursor change=jump disabled=(!seekable) aria-label="Playback position in seconds" testId="timeline" flex=1 min-width=0 height=28
+          for session in [seekSession] key=session:
+            input type="range" min=0 max=max(1, duration) step=1 value=cursor change=jump disabled=(!seekable) aria-label="Playback position in seconds" testId="timeline" flex=1 min-width=0 height=28
           button (limited ? `Kept ${speed}×` : `Speed ${speed}×`) press=cycleSpeed aria-label=(limited ? `Speed unavailable. Kept ${pace}. Change speed` : `Change speed. ${pace}`) testId="speed" width=110 height=28 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=6 color="light-dark(#193e39, #cdf7ea)" background-color="light-dark(#e1ebe7, #29433f)"
           button (muted ? "Unmute" : "Mute") press=toggleMute aria-keyshortcuts="Control+M" testId="mute" width=74 height=28 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=6 color=(muted ? "light-dark(#ffffff, #132e29)" : "light-dark(#193e39, #cdf7ea)") background-color=(muted ? "light-dark(#066755, #8ce2c7)" : "light-dark(#e1ebe7, #29433f)")
           input type="range" min=0 max=100 step=1 value=level change=setLevel aria-label="Volume percent" testId="volume" width=104 height=28
@@ -320,10 +336,12 @@ component Player:
                     text `${i + 1}` width=24 font-size=14 color="light-dark(#4d605f, #b1bebb)"
                     text item.title flex=1 min-width=0 font-size=15 font-weight=600 color="light-dark(#193731, #e7f4f2)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
                     text item.format color="light-dark(#4d605f, #b1bebb)" font-size=13
-                if i == position || i == position + 1 || (mode == "all" && i == 0 && position + 1 == tracks.length):
+                if moving == item.id:
+                  for step in steps(i, tracks.length - 1) key=step.name:
+                    button step.name press=shiftTrack(item, step.target) testId=`${step.name.toLowerCase()}-${i}` aria-label=`${step.name} · Move ${item.title} · ${item.format} from ${i + 1} to ${step.target + 1}` disabled=(step.target == i) width=54 height=30 appearance="none" font-size=14 font-weight=600 display="flex" align-items="center" justify-content="center" border-radius=5 background-color="light-dark(#e0eeec, #34494b)" color=(step.target == i ? "light-dark(#596967, #a1afa9)" : "light-dark(#1a554c, #bce6dc)")
+                elif i == position || i == position + 1 || (mode == "all" && i == 0 && position + 1 == tracks.length):
                   text (mode == "one" ? (i == position ? "Repeating" : "") : i == position ? "Current" : "Up next") width=88 text-align="center" font-size=14 font-weight=600 color="light-dark(#146558, #a7e3d2)"
                 else:
                   button "Play next" press=playNext(i) testId=`queue-${i}` aria-label=`Play ${item.title} · ${item.format} next` width=88 height=30 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=5 color="light-dark(#193e39, #cdf7ea)" background-color="light-dark(#e1ebe7, #29433f)"
                 if tracks.length > 1:
-                  box reorderFor="tracks" tabindex=0 testId=`move-${i}` aria-label=`Move ${item.title} · ${item.format} with Ctrl and Up or Down` touch-action="none" width=82 height=30 display="flex" justify-content="center" align-items="center" border-radius=5 background-color="light-dark(#edf3f1, #34494b)":
-                    text "Ctrl + ↑ ↓" font-size=14 font-weight=600 color="light-dark(#1a554c, #bce6dc)"
+                  button (moving == item.id ? "Done" : "Move") press=toggleMove(item.id) id=`grip-${item.id}` reorderFor="tracks" tabindex=0 testId=`move-${i}` aria-label=(moving == item.id ? `Done moving ${item.title} · ${item.format}` : `Move ${item.title} · ${item.format} with Ctrl and Up or Down`) touch-action="none" width=82 height=30 appearance="none" font-size=14 font-weight=600 display="flex" justify-content="center" align-items="center" border-radius=5 background-color=(moving == item.id ? "light-dark(#066755, #8ce2c7)" : "light-dark(#edf3f1, #34494b)") color=(moving == item.id ? "light-dark(#ffffff, #163832)" : "light-dark(#1a554c, #bce6dc)")

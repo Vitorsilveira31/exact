@@ -237,9 +237,7 @@ pub fn decode_utf16_strict(units: &[u16]) -> Option<String> {
     String::from_utf16(units).ok()
 }
 
-/// Reference E9 focused-field reconciliation state machine mirrored verbatim in `ExactFieldHost.kt`.
-/// Kept in Rust so hostless gate tests verify delayed-echo, held-text superseding, and
-/// composition-end transitions directly (`LLP 1246.000` D4).
+/// Hostless model of a field with both a value and an input action (LLP 1246.000 D4).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldReconcileState {
     pub live_text: String,
@@ -269,12 +267,8 @@ impl FieldReconcileState {
             self.pending_engine_text = None;
             return false;
         }
-        if self.pending_text_posts == 0 && !self.composing && !self.engine_edit_queued {
-            self.apply_engine(engine_text);
-            return true;
-        }
         self.pending_engine_text = Some(engine_text.to_owned());
-        false
+        self.maybe_release_held()
     }
 
     pub fn on_post_complete(&mut self, engine_edit_queued: bool) -> bool {
@@ -292,21 +286,15 @@ impl FieldReconcileState {
         if self.pending_text_posts > 0 || self.composing || self.engine_edit_queued {
             return false;
         }
-        let Some(held) = self.pending_engine_text.take() else {
-            return false;
+        let value = match self.pending_engine_text.take() {
+            Some(held) => held,
+            None if self.last_dispatched_text == self.last_applied_engine_text => return false,
+            None => self.last_applied_engine_text.clone(),
         };
-        if held == self.last_applied_engine_text {
-            return false;
-        }
-        self.apply_engine(&held);
+        self.live_text.clone_from(&value);
+        self.last_dispatched_text.clone_from(&value);
+        self.last_applied_engine_text = value;
         true
-    }
-
-    fn apply_engine(&mut self, value: &str) {
-        self.live_text = value.to_owned();
-        self.last_dispatched_text = value.to_owned();
-        self.last_applied_engine_text = value.to_owned();
-        self.pending_engine_text = None;
     }
 }
 
@@ -426,6 +414,8 @@ mod field_unit_tests {
         assert_eq!(exact_scene::field_content("url").unwrap(), 38);
         assert_eq!(exact_scene::flag::FIELDSUBMIT, 1 << 16);
         assert_eq!(exact_scene::flag::FIELDPOLICY, 1 << 5);
+        assert_eq!(exact_scene::flag::FIELDLITERAL, 1 << 6);
+        assert_eq!(exact_scene::flag::FIELDCOMPUTED, 1 << 7);
         assert_eq!(exact_scene::flag::FIELDREADONLY, 1 << 9);
         assert_eq!(exact_scene::flag::FIELDINPUT, 1 << 10);
         assert_eq!(exact_scene::flag::FIELDCHANGE, 1 << 11);

@@ -7,6 +7,7 @@ import { extname, resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 import { serveStatic } from '../../../web/serve/serve.mjs';
+import { sections } from '../constants/navigation.ts';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
 import { registerFragmentLinkTests } from './fragment-links.mjs';
@@ -891,14 +892,22 @@ test("a page offers its tools to a browser's agent, and each tool answers a call
   expect(await call('search_docs', { query: 'routes with parameters', limit: 3 })).toMatchObject({
     outcome: 'ok', value: searchAnswer });
   expect((await call('get_page_markdown', { path: '', section: '' })).value).toStartWith('# Run your first Exact app');
-  expect((await call('get_page_markdown', { path: `${site.origin || origin}/docs/start-site.md`, section: 'routes with parameters' })).value).toStartWith('# Build a website\n## Routes with parameters');
+  const byText = await call('get_page_markdown', { path: `${site.origin || origin}/docs/start-site.md`, section: 'routes with parameters' });
+  expect(byText.value).toStartWith('# Build a website\n## Routes with parameters');
+  const bySlug = await call('get_page_markdown', { path: '/docs/start-site', section: ' #routes-with-parameters ' });
+  expect(bySlug.outcome).toBe('ok');
+  expect(bySlug.value).toBe(byText.value);
+  const movedChapter = await call('get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' });
+  expect(movedChapter).toMatchObject({ outcome: 'ok', value: expect.stringMatching(/^# A page\n/) });
+  const movedSubheading = await call('get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' });
+  expect(movedSubheading).toMatchObject({ outcome: 'ok', value: expect.stringMatching(/^# Lengths and paint\n## Box shadows\n/) });
   expect(JSON.parse((await call('get_page_info', { path: '/docs/start-site/' })).value)).toMatchObject({
     path: '/docs/start-site', title: 'Build a website', modificationDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
-    headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters' }]) });
+    headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters', section: 'routes-with-parameters' }]) });
   expect((await call('get_site_overview', {})).value).toBe(readFileSync(resolve(dist, 'llms.txt'), 'utf8'));
   expect(JSON.parse((await call('list_sections', { area: '', section: '' })).value)).toEqual([
     { area: 'home', sections: ['Get started', 'For AI agents'] },
-    { area: 'learn', sections: ['Core', 'Platforms', 'Modules', 'Games', 'Examples', 'Delivery'] },
+    { area: 'learn', sections: sections.filter(group => group.tab === 'learn').map(group => group.title) },
     { area: 'reference', sections: ['CLI & config', 'Language & UI', 'Web & games'] },
   ]);
   expect(JSON.parse((await call('list_sections', { area: 'home', section: 'Get started' })).value)[0]).toEqual({
@@ -951,6 +960,7 @@ test('WebMCP search and section tools explain invalid inputs', () => withPage({}
   expect(await call('search_docs', { query: 'tabs', limit: 21 })).toMatchObject({ outcome: 'failed', message: 'limit must be a whole number from 1 to 20.' });
   expect(await call('list_sections', { area: 'unknown', section: '' })).toMatchObject({ outcome: 'failed', message: expect.stringContaining('No area is "unknown".') });
   expect(await call('list_sections', { area: 'home', section: 'unknown' })).toMatchObject({ outcome: 'failed', message: expect.stringContaining('No section of home is "unknown".') });
+  expect(await call('list_sections', { area: '', section: 'Games' })).toMatchObject({ outcome: 'failed', message: expect.stringContaining('section needs an area.') });
 }));
 
 test('WebMCP reads headings after an inline code span that starts with three backticks', () => withPage({}, async page => {
@@ -958,7 +968,7 @@ test('WebMCP reads headings after an inline code span that starts with three bac
   const call = await visitWithTools(page, path);
   const info = await call('get_page_info', { path });
   const section = await call('get_page_markdown', { path, section: 'What a data module can use' });
-  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'What a data module can use' });
+  expect(JSON.parse(info.value).headings).toContainEqual({ level: 2, text: 'What a data module can use', section: 'what-a-data-module-can-use' });
   expect(section).toMatchObject({ outcome: 'ok', value: expect.stringContaining('\n## What a data module can use\n') });
   await page.getByRole('heading', { level: 2, name: 'What a data module can use', exact: true }).waitFor();
   expect(await page.getByTestId('toc').getByRole('link', { name: 'What a data module can use', exact: true }).getAttribute('href')).toBe(`${path}#what-a-data-module-can-use`);
@@ -977,7 +987,7 @@ test('WebMCP page info uses metadata and headings from one build', () => withPag
   expect(result.outcome).toBe('ok');
   expect(JSON.parse(result.value)).toMatchObject({
     title, description, modificationDate: updated,
-    headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters' }]),
+    headings: expect.arrayContaining([{ level: 2, text: 'Routes with parameters', section: 'routes-with-parameters' }]),
   });
 }));
 

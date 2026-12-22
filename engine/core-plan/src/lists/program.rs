@@ -7,19 +7,65 @@ use exact_plan::{
     TypesId, Value,
 };
 use exact_schema::{NodeType, PropId, StyleId};
-use std::cell::RefCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::Arc;
 
-pub struct Row {
-    pub caption: String,
+pub struct Row<'a> {
+    pub caption: &'a str,
     pub basic_latin: bool,
-    original: Option<Box<str>>,
+    original: &'a str,
     pub fill: u32,
 }
 
-impl Row {
-    pub fn name(&self) -> &str {
-        self.original.as_deref().unwrap_or(&self.caption)
+impl<'a> Row<'a> {
+    pub fn name(&self) -> &'a str {
+        self.original
+    }
+}
+
+// The name budget is four MiB. A normalized caption is at most as
+// long as its name, so all three byte offsets fit in u32.
+struct Entry {
+    page: u16,
+    name: u32,
+    caption: u32,
+    end: u32,
+    fill: u32,
+    basic_latin: bool,
+}
+
+pub struct Rows {
+    index: Vec<Entry>,
+    pages: Vec<String>,
+}
+
+impl Rows {
+    pub fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+
+    pub fn at(&self, i: usize) -> Row<'_> {
+        self.get(i).expect("row outside projected list")
+    }
+
+    pub fn get(&self, i: usize) -> Option<Row<'_>> {
+        let e = self.index.get(i)?;
+        let text = &self.pages[e.page as usize];
+        let name_end = if e.name == e.caption {
+            e.end
+        } else {
+            e.caption
+        };
+        Some(Row {
+            caption: &text[e.caption as usize..e.end as usize],
+            original: &text[e.name as usize..name_end as usize],
+            basic_latin: e.basic_latin,
+            fill: e.fill,
+        })
     }
 }
 
@@ -32,8 +78,9 @@ pub struct Program {
 #[derive(Clone)]
 pub struct Snapshot {
     pub live: bool,
+    opening: bool,
     pub height: i32,
-    pub rows: Arc<[Row]>,
+    pub rows: Arc<Rows>,
     selected: Option<(usize, u32)>,
     key: Column,
 }
@@ -67,7 +114,7 @@ impl Snapshot {
     pub fn fill(&self, index: usize) -> u32 {
         match self.selected {
             Some((at, fill)) if at == index => fill,
-            _ => self.rows[index].fill,
+            _ => self.rows.index[index].fill,
         }
     }
 }
@@ -92,10 +139,70 @@ pub struct Opening {
     pub table: Snapshot,
     pub size: u32,
     pub ink: u32,
+    handoff: Option<Handoff>,
 }
+
+pub struct Handoff(Arc<Rows>);
+
+/// One plan visit owns both the first projection and the rows used to
+/// validate actions. Drop the visit when the page changes.
+#[derive(Default)]
+pub struct Visit {
+    opening: Cell<Option<Handoff>>,
+    program: OnceCell<Option<Program>>,
+}
+
+impl Visit {
+    pub fn new(opening: Option<Handoff>) -> Self {
+        Self {
+            opening: Cell::new(opening),
+            ..Self::default()
+        }
+    }
+
+    pub fn project<'a>(
+        &self,
+        p: &Plan,
+        read: impl Fn(&str) -> Option<&'a Value>,
+        list: Option<crate::ListRows>,
+        extent: i32,
+    ) -> Option<Snapshot> {
+        let list = list.filter(|list| list.end_slack == 0.)?;
+        let program = self
+            .program
+            .get_or_init(|| {
+                let program = Program::compile(p)?;
+                if let Some(hint) = self.opening.take() {
+                    let _ = program.adopt(p, hint, &read);
+                }
+                Some(program)
+            })
+            .as_ref()?;
+        let snapshot = program.snapshot(read)?;
+        (snapshot.rows.len() == list.count
+            && list.count.checked_mul(snapshot.height as usize)? == extent as usize)
+            .then_some(snapshot)
+    }
+
+    pub fn current<'a>(
+        &self,
+        seen: &Snapshot,
+        read: impl Fn(&str) -> Option<&'a Value>,
+    ) -> Option<&'a [Value]> {
+        self.program.get()?.as_ref()?.current(seen, read)
+    }
+}
+
 impl Opening {
+    pub fn take_handoff(&mut self) -> Option<Handoff> {
+        self.handoff.take()
+    }
+
     pub fn lower(p: &Plan) -> Option<Self> {
-        if p.slots.len() != 1
+        if p.slots.len() > 2
+            || p.slots.iter().enumerate().any(|(i, s)| {
+                s.owner.is_some() || crate::code::external_slot(p, exact_plan::SlotsId(i as u32))
+            })
             || p.actions.len() != 1
             || p.handlers.len() != 1
             || !p.timers.is_empty()
@@ -106,89 +213,81 @@ impl Opening {
         {
             return None;
         }
-        let slot = &p.slots[0];
-        if slot.owner.is_some()
-            || slot.late
-            || slot.persist
-            || p.type_(slot.ty).kind != exact_plan::TypeKind::Number
-        {
-            return None;
-        }
+        // Number, optional Neg, Return.
+        let slot = p
+            .slots
+            .iter()
+            .find(|s| s.init.len <= 11 && p.type_(s.ty).kind == TypeKind::Number)?;
         let mut init = instructions_of(p.code_at(slot.init));
         let v = init.next()?.ok()?;
-        if v.op != Opcode::Number || !v.number.is_finite() {
-            return None;
-        }
-        let mut op = init.next()?.ok()?.op;
-        let mut n = v.number;
-        if op == Opcode::Neg {
-            n = -n;
-            op = init.next()?.ok()?.op;
-        }
-        if op != Opcode::Return || init.next().is_some() {
+        let n = match init.next()?.ok()?.op {
+            Opcode::Neg if init.next()?.ok()?.op == Opcode::Return => -v.number,
+            Opcode::Return => v.number,
+            _ => return None,
+        };
+        if v.op != Opcode::Number || !n.is_finite() || init.next().is_some() {
             return None;
         }
         let initial = Value::Number(n);
         let program = Program::compile(p)?;
         let (size, ink) = opening_style(p)?;
-        let table = program.snapshot(|name| (p.str(slot.name) == name).then_some(&initial))?;
-        (!table.live && !table.rows.is_empty()).then_some(Self { table, size, ink })
+        let selected = |name: &str| (name == p.str(slot.name)).then_some(&initial);
+        let table = program.table(&selected, Some(p))?;
+        (table.live == (p.slots.len() == 2) && (!table.live || program.selection.is_some())).then(
+            || Self {
+                handoff: table.live.then(|| Handoff(table.rows.clone())),
+                table,
+                size,
+                ink,
+            },
+        )
     }
 }
 fn opening_style(p: &Plan) -> Option<(u32, u32)> {
-    use exact_plan::BindingKind::{Prop, Style};
     use exact_schema::{PropId as P, StyleId as S};
     let mut size = None;
     let mut ink = None;
     let mut present = 0_u32;
     for (i, n) in p.nodes.iter().enumerate() {
-        for id in n.bindings.iter() {
-            let b = p.binding(id);
-            let prop = |v: P| b.kind == Prop && b.id == v as u16;
-            let style = |v: S| b.kind == Style && b.id == v as u16;
-            // Program::compile has already validated the four non-literals below.
-            let bit = if i == 0 && prop(P::EstimatedItemHeight) {
-                0
-            } else if i == 1 && style(S::Height) {
-                1
-            } else if i == 1 && style(S::BackgroundColor) {
-                2
-            } else if i == 2 && prop(P::Text) {
-                3
-            } else {
-                let v = literal(p, b.expr)?;
-                let text = string(p, v);
-                let eq = |s| text == Some(s);
-                match i {
-                    0 if prop(P::AccessibilityRole) && eq("list") => 4,
-                    0 if prop(P::Virtualized) && v.op == Opcode::Bool && v.args[0] == 1 => 5,
-                    0 if style(S::Width) && eq("100%") => 6,
-                    0 if style(S::Height) && eq("100%") => 7,
-                    0 if style(S::Appearance) && eq("none") => 8,
-                    0 if style(S::PositionType) && eq("relative") => 9,
-                    1 if prop(P::AccessibilityRole) && eq("button") => 10,
-                    1 if style(S::TextAlign) && eq("center") => 11,
-                    1 if style(S::Display) && eq("flex") => 12,
-                    1 if style(S::Width) && eq("100%") => 13,
-                    1 if style(S::FlexShrink) && v.op == Opcode::Number && v.number == 0. => 14,
-                    1 if style(S::Appearance) && eq("none") => 15,
-                    1 if style(S::AlignItems) && eq("center") => 16,
-                    1 if style(S::JustifyContent) && eq("center") => 17,
-                    2 if style(S::TextAlign) && eq("center") => 18,
-                    2 if style(S::TextColor) => {
-                        ink = Some(color(text?)?);
-                        19
-                    }
-                    2 if style(S::FontSize)
-                        && v.op == Opcode::Number
-                        && v.number.fract() == 0.
-                        && (12.0..=24.0).contains(&v.number) =>
-                    {
-                        size = Some(v.number as u32);
-                        20
-                    }
-                    _ => return None,
+        for b in node_bindings(p, &n) {
+            let value = literal(p, b.expr);
+            let text = value.and_then(|op| string(p, op));
+            let number = value.filter(|v| v.op == Opcode::Number).map(|v| v.number);
+            let enabled = value.is_some_and(|v| v.op == Opcode::Bool && v.args[0] == 1);
+            let eq = |s| text == Some(s);
+            let bit = match i {
+                0 if b.is_prop(P::EstimatedItemHeight) => 0,
+                1 if b.is_style(S::Height) => 1,
+                1 if b.is_style(S::BackgroundColor) => 2,
+                2 if b.is_prop(P::Text) => 3,
+                0 if b.is_prop(P::AccessibilityRole) && eq("list") => 4,
+                0 if b.is_prop(P::Virtualized) && enabled => 5,
+                0 if b.is_style(S::Width) && eq("100%") => 6,
+                0 if b.is_style(S::Height) && eq("100%") => 7,
+                0 if b.is_style(S::Appearance) && eq("none") => 8,
+                0 if b.is_style(S::PositionType) && eq("relative") => 9,
+                1 if b.is_prop(P::AccessibilityRole) && eq("button") => 10,
+                1 if b.is_style(S::TextAlign) && eq("center") => 11,
+                1 if b.is_style(S::Display) && eq("flex") => 12,
+                1 if b.is_style(S::Width) && eq("100%") => 13,
+                1 if b.is_style(S::FlexShrink) && number == Some(0.) => 14,
+                1 if b.is_style(S::Appearance) && eq("none") => 15,
+                1 if b.is_style(S::AlignItems) && eq("center") => 16,
+                1 if b.is_style(S::JustifyContent) && eq("center") => 17,
+                2 if b.is_style(S::TextAlign) && eq("center") => 18,
+                2 if b.is_style(S::TextColor) => {
+                    ink = Some(color(text?)?);
+                    19
                 }
+                2 if b.is_style(S::FontSize) => {
+                    let n = number?;
+                    if n.fract() != 0. || !(12.0..=24.0).contains(&n) {
+                        return None;
+                    }
+                    size = Some(n as u32);
+                    20
+                }
+                _ => return None,
             };
             if present & (1 << bit) != 0 {
                 return None;
@@ -213,6 +312,7 @@ impl RowKey {
 #[derive(Clone, Copy)]
 enum Input<'a> {
     Literal(&'a str),
+    Fields(&'a [&'a str]),
     Live(&'a Value),
 }
 
@@ -227,6 +327,7 @@ impl Column {
         match (self, item) {
             (Self::Item, Input::Literal(s)) => Some(s),
             (Self::Item, Input::Live(value)) => value.as_str(),
+            (Self::Field(i), Input::Fields(fields)) => fields.get(i).copied(),
             (Self::Field(i), Input::Live(Value::Record(fields))) => fields.get(i)?.as_str(),
             _ => None,
         }
@@ -465,26 +566,9 @@ impl Program {
             if key.op != Opcode::LoadIndex || key.args[0] != 0 {
                 return None;
             }
-            let mut items = Vec::new();
-            let mut code = instructions_of(p.code_at(region.subject));
-            loop {
-                let op = code.next()?.ok()?;
-                if op.op == Opcode::List {
-                    if op.args[0] != items.len() as u64
-                        || items.is_empty()
-                        || code.next()?.ok()?.op != Opcode::Return
-                        || code.next().is_some()
-                    {
-                        return None;
-                    }
-                    break;
-                }
-                if items.len() >= 65536 {
-                    return None;
-                }
-                items.push(Some(Input::Literal(string(p, op)?)));
-            }
-            Source::Literal(expand(&template, fill, items.into_iter())?)
+            let fields = literal_rows(p, region.subject, None, None)?;
+            let mut items = fields.into_iter().map(|s| Some(Input::Literal(s)));
+            Source::Literal(project_rows(&template, fill, &mut items, None)?)
         };
         Some(Self {
             source,
@@ -494,9 +578,18 @@ impl Program {
     }
 
     pub fn snapshot<'a>(&self, read: impl Fn(&str) -> Option<&'a Value>) -> Option<Snapshot> {
-        let (rows, key) = match &self.source {
-            Source::Literal(rows) => (rows.clone(), Column::Item),
-            Source::Slot(slot) => (slot.rows(read(&slot.name)?)?, slot.key),
+        self.table(&read, None)
+    }
+
+    fn table<'a>(
+        &self,
+        read: &dyn Fn(&str) -> Option<&'a Value>,
+        opening: Option<&Plan>,
+    ) -> Option<Snapshot> {
+        let (rows, key) = match (&self.source, opening) {
+            (Source::Literal(rows), _) => (rows.clone(), Column::Item),
+            (Source::Slot(s), Some(p)) => (s.opening(p)?, s.key),
+            (Source::Slot(s), None) => (s.rows(read(&s.name)?)?, s.key),
         };
         let selected = if let Some((name, color)) = &self.selection {
             let n = read(name)?.as_number()?;
@@ -506,11 +599,40 @@ impl Program {
         };
         Some(Snapshot {
             live: matches!(self.source, Source::Slot(_)),
+            opening: opening.is_some(),
             rows,
             key,
             height: self.height,
             selected,
         })
+    }
+
+    fn committed<'a>(
+        &self,
+        read: impl Fn(&str) -> Option<&'a Value>,
+    ) -> Option<(&Bound, &'a Items)> {
+        let Source::Slot(slot) = &self.source else {
+            return None;
+        };
+        match read(&slot.name)? {
+            Value::List(items) => Some((slot, items)),
+            _ => None,
+        }
+    }
+    /// Only the first worker visit may adopt the opening's pixels.
+    /// The committed input still owns every action.
+    fn adopt<'a>(
+        &self,
+        p: &Plan,
+        hint: Handoff,
+        read: impl Fn(&str) -> Option<&'a Value>,
+    ) -> Option<()> {
+        let (slot, items) = self.committed(read)?;
+        (slot.cached.borrow().is_none() && items.len() == hint.0.len()).then_some(())?;
+        slot.fields(p, Some(items))?;
+        let rows = slot.project(items.iter().map(Input::Live), Some(&hint.0))?;
+        *slot.cached.borrow_mut() = Some((items.clone(), Some(rows)));
+        Some(())
     }
 
     /// Validate the committed input and the exact rendering before resolving an action.
@@ -519,21 +641,16 @@ impl Program {
         seen: &Snapshot,
         read: impl Fn(&str) -> Option<&'a Value>,
     ) -> Option<&'a [Value]> {
-        let Source::Slot(slot) = &self.source else {
-            return None;
-        };
-        let Value::List(current) = read(&slot.name)? else {
-            return None;
-        };
+        let (slot, current) = self.committed(read)?;
         let cache = slot.cached.borrow();
         let (items, rows) = cache.as_ref()?;
-        (Items::ptr_eq(items, current) && Arc::ptr_eq(rows.as_ref()?, &seen.rows))
+        (!seen.opening && Items::ptr_eq(items, current) && Arc::ptr_eq(rows.as_ref()?, &seen.rows))
             .then_some(current.as_slice())
     }
 }
 
 enum Source {
-    Literal(Arc<[Row]>),
+    Literal(Arc<Rows>),
     Slot(Bound),
 }
 
@@ -544,10 +661,81 @@ struct Bound {
     template: Vec<Part>,
     // Retain the immutable backing list on the worker. Its address alone
     // can be reused after a deletion. Only derived rows leave this thread.
-    cached: RefCell<Option<(Items, Option<Arc<[Row]>>)>>,
+    cached: RefCell<Option<(Items, Option<Arc<Rows>>)>>,
 }
+// Both closed list forms end in an exact count and an unconditional return.
+fn literal_rows<'a>(
+    p: &'a Plan,
+    code: Code,
+    record: Option<TypesId>,
+    check: Option<&Items>,
+) -> Option<Vec<&'a str>> {
+    let mut width = 1;
+    let mut budget = usize::MAX;
+    if let Some(id) = record {
+        let ty = p.type_(id);
+        width = ty.fields.len as usize;
+        budget = 4 << 20;
+        let non_string = |i| p.type_(p.field(i).ty).kind != TypeKind::String;
+        if code.len > 1 << 16
+            || ty.kind != TypeKind::Record
+            || width == 0
+            || ty.fields.iter().any(non_string)
+        {
+            return None;
+        }
+    }
+    let mut fields = Vec::new();
+    let mut count = 0;
+    let mut ops = instructions_of(p.code_at(code)).peekable();
+    while ops.peek()?.as_ref().ok()?.op == Opcode::Str {
+        (count < 65536 / width).then_some(())?;
+        let columns = match check {
+            None => None,
+            Some(items) => match items.get(count)? {
+                Value::Record(row) if row.len() == width => Some(row),
+                _ => return None,
+            },
+        };
+        count += 1;
+        for i in 0..width {
+            let text = string(p, ops.next()?.ok()?)?;
+            budget = budget.checked_sub(text.len())?;
+            match columns {
+                Some(actual) => (actual[i].as_str() == Some(text)).then_some(())?,
+                None => fields.push(text),
+            }
+        }
+        if let Some(id) = record {
+            let end = ops.next()?.ok()?;
+            (end.op == Opcode::Record && end.args[0] == u64::from(id.0)).then_some(())?;
+        }
+    }
+    let list = ops.next()?.ok()?;
+    (list.op == Opcode::List
+        && count != 0
+        && check.is_none_or(|items| items.len() == count)
+        && list.args[0] == count as u64
+        && ops.next()?.ok()?.op == Opcode::Return
+        && ops.next().is_none())
+    .then_some(fields)
+}
+
 impl Bound {
-    fn rows(&self, value: &Value) -> Option<Arc<[Row]>> {
+    // Only the worker builds values. Here the record cells borrow the plan strings.
+    fn fields<'a>(&self, p: &'a Plan, check: Option<&Items>) -> Option<(Vec<&'a str>, usize)> {
+        let slot = p.slots.iter().find(|s| p.str(s.name) == self.name)?;
+        let elem = p.type_(slot.ty).elem?;
+        let fields = literal_rows(p, slot.init, Some(elem), check)?;
+        let width = p.type_(elem).fields.len as usize;
+        Some((fields, width))
+    }
+    fn opening(&self, p: &Plan) -> Option<Arc<Rows>> {
+        let (fields, width) = self.fields(p, None)?;
+        self.project(fields.chunks_exact(width).map(Input::Fields), None)
+    }
+
+    fn rows(&self, value: &Value) -> Option<Arc<Rows>> {
         let Value::List(items) = value else {
             return None;
         };
@@ -558,33 +746,45 @@ impl Bound {
             }
         }
         cache.take();
-        if items.is_empty() || items.len() > 65536 {
+        let table = self.project(items.iter().map(Input::Live), None);
+        *cache = Some((items.clone(), table.clone()));
+        table
+    }
+
+    fn project<'a>(
+        &self,
+        items: impl ExactSizeIterator<Item = Input<'a>>,
+        prior: Option<&Arc<Rows>>,
+    ) -> Option<Arc<Rows>> {
+        if !(1..=65536).contains(&items.len()) {
             return None;
         }
         let mut seen = std::collections::HashSet::with_capacity(items.len());
         let mut budget = 4usize << 20;
-        let inputs = items.iter().map(|value| {
-            let input = Input::Live(value);
+        let mut inputs = items.map(|input| {
             let key = self.key.read(input)?;
             budget = budget.checked_sub(key.len())?;
             seen.insert(key).then_some(input)
         });
-        let table = expand(&self.template, self.fill, inputs);
-        *cache = Some((items.clone(), table.clone()));
-        table
+        project_rows(&self.template, self.fill, &mut inputs, prior)
     }
 }
 
-fn expand<'a>(
+fn project_rows<'a>(
     template: &[Part],
     fill: Fill,
-    items: impl ExactSizeIterator<Item = Option<Input<'a>>>,
-) -> Option<Arc<[Row]>> {
-    let mut rows = Vec::with_capacity(items.len());
+    items: &mut dyn ExactSizeIterator<Item = Option<Input<'a>>>,
+    prior: Option<&Arc<Rows>>,
+) -> Option<Arc<Rows>> {
+    let mut rows = Vec::with_capacity(if prior.is_some() { 0 } else { items.len() });
     let mut bytes = 4usize << 20;
     let mut colors = 4usize << 20;
     let mut name = String::new();
-    for item in items {
+    let mut normalized = String::new();
+    let count = items.len();
+    let mut pages = Vec::<String>::new();
+    let mut active = 0usize;
+    for (index, item) in items.enumerate() {
         let item = item?;
         name.clear();
         for part in template {
@@ -594,7 +794,7 @@ fn expand<'a>(
                 Part::Index(offset) => {
                     use std::fmt::Write;
                     let start = name.len();
-                    write!(name, "{}", rows.len() as i64 + i64::from(*offset)).ok()?;
+                    write!(name, "{}", index as i64 + i64::from(*offset)).ok()?;
                     bytes = bytes.checked_sub(name.len() - start)?;
                     continue;
                 }
@@ -602,50 +802,87 @@ fn expand<'a>(
             bytes = bytes.checked_sub(text.len())?;
             name.push_str(text);
         }
+        let rgba = match fill {
+            Fill::Constant(rgba) => rgba,
+            Fill::Column(column) => {
+                let text = column.read(item)?;
+                colors = colors.checked_sub(text.len())?;
+                color(text)?
+            }
+        };
+        if let Some(rows) = prior {
+            let row = rows.get(index)?;
+            (row.fill == rgba && row.name() == name).then_some(())?;
+            continue;
+        }
         let basic = |s: &str| {
             s.len() <= 256
                 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ')
                 && s.bytes().any(|b| b.is_ascii_alphabetic())
         };
         // A plain caption with single interior spaces is already normalized.
-        let (caption, original, basic_latin) = if !name.starts_with(' ')
+        let (extra, basic_latin) = if !name.starts_with(' ')
             && !name.ends_with(' ')
             && basic(&name)
             && !name.contains("  ")
         {
-            (name.clone(), None, true)
+            ("", true)
         } else {
-            let mut text = String::with_capacity(name.len());
-            crate::presentation::append_caption(&mut text, &name, 0);
-            text.truncate(text.trim_end_matches(' ').len());
-            if text.is_empty() || text.contains(['\0', '\n', '\r', '\u{2028}', '\u{2029}']) {
+            normalized.clear();
+            normalized.reserve(name.len());
+            crate::presentation::append_caption(&mut normalized, &name, 0);
+            let caption = normalized.trim_end_matches(' ');
+            if caption.is_empty() || caption.contains(['\0', '\n', '\r', '\u{2028}', '\u{2029}']) {
                 return None;
             }
-            // Reuse only a short buffer. A long accessible name can take its storage.
-            let original = if name.capacity() > 256 {
-                let raw = std::mem::take(&mut name);
-                (raw != text).then(|| raw.into_boxed_str())
-            } else {
-                (name != text).then(|| Box::from(name.as_str()))
-            };
-            let latin = basic(&text);
-            (text, original, latin)
+            (if caption == name { "" } else { caption }, basic(caption))
         };
-        rows.push(Row {
-            basic_latin,
-            original,
-            caption,
-            fill: match fill {
-                Fill::Constant(rgba) => rgba,
-                Fill::Column(column) => {
-                    let text = column.read(item)?;
-                    colors = colors.checked_sub(text.len())?;
-                    color(text)?
+        let split = if extra.is_empty() { 0 } else { name.len() };
+        let width = name.len() + extra.len();
+        // Move large names into their own storage. They neither displace
+        // short captions nor leave a large scratch buffer behind.
+        let (page, start) = if width > 4096 {
+            name.reserve_exact(extra.len());
+            name.push_str(extra);
+            name.shrink_to_fit();
+            normalized = String::new();
+            pages.push(std::mem::take(&mut name));
+            (pages.len() - 1, 0)
+        } else {
+            if pages
+                .get(active)
+                .is_none_or(|s| s.capacity() - s.len() < width)
+            {
+                if let Some(text) = pages.get_mut(active) {
+                    text.shrink_to_fit();
                 }
-            },
+                let reserve = ((count - index) * width.clamp(32, 128)).min(32 * 1024);
+                active = pages.len();
+                pages.push(String::with_capacity(width.max(reserve)));
+            }
+            let text = &mut pages[active];
+            let start = text.len();
+            text.push_str(&name);
+            text.push_str(extra);
+            (active, start)
+        };
+        rows.push(Entry {
+            page: u16::try_from(page).ok()?,
+            name: start as u32,
+            caption: (start + split) as u32,
+            end: (start + width) as u32,
+            basic_latin,
+            fill: rgba,
         });
     }
-    Some(rows.into())
+    if let Some(text) = pages.get_mut(active) {
+        text.shrink_to_fit();
+    }
+    Some(
+        prior
+            .cloned()
+            .unwrap_or_else(|| Arc::new(Rows { index: rows, pages })),
+    )
 }
 
 #[cfg(test)]

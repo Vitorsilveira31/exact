@@ -6,6 +6,13 @@ import UIKit
   host.reportedColumns
 }
 
+// Model the visit covered by the mounted result controller.
+private final class ResultsOverSelection: UIViewController {}
+
+@MainActor func searchDetailBase(_ controller: UIViewController?) -> UInt64? {
+  controller is ResultsOverSelection ? 2 : nil
+}
+
 // Ending a search edit can lay out the split during the move.
 final class ReenteringSidebar: UINavigationController {
   var onRemoval: (() -> Void)?
@@ -237,6 +244,25 @@ extension SessionView {
     check(sidebar.splitViewController === shared, "expansion replaced the search split")
     select([home, detail])
     check(shared?.viewController(for: .compact) === empty, "selection lost its compact stack")
+    let results = ResultsOverSelection()
+    empty?.setViewControllers([results], animated: false)
+    columns.layoutColumns(self, outlet: 100)
+    check(shared?.viewController(for: .compact) == nil, "covered selection displaced search")
+    reportedColumns = []
+    parent.traitOverrides.horizontalSizeClass = .compact
+    parent.view.layoutIfNeeded()
+    select([home])
+    check(
+      sidebar.splitViewController === shared && columns.nav(outlet: 100, column: 1) === empty,
+      "collapse discarded the secondary owned by the split")
+    parent.traitOverrides.horizontalSizeClass = .regular
+    parent.view.layoutIfNeeded()
+    reportedColumns = [leading, trailing]
+    select([home, detail])
+    empty?.setViewControllers([results, selected], animated: false)
+    columns.layoutColumns(self, outlet: 100)
+    check(shared?.viewController(for: .compact) === empty, "results covered the pushed detail")
+    empty?.setViewControllers([selected], animated: false)
     search.isActive = false
     primaryPage.navigationItem.searchController = nil
     check(
@@ -262,6 +288,29 @@ extension SessionView {
       columns.columnCount(outlet: 100) == 0 && sidebar.parent === parent
         && sidebar.viewControllers == [primaryPage] && posts == 0,
       "empty detail changed route on fold")
+    reportedColumns = [leading, trailing]
+    select([home, detail])
+    let lastSplit = sidebar.splitViewController
+    primaryPage.navigationItem.searchController = search
+    search.isActive = true
+    columns.nav(outlet: 100, column: 1)?.setViewControllers([results], animated: false)
+    columns.layoutColumns(self, outlet: 100)
+    parent.traitOverrides.horizontalSizeClass = .compact
+    parent.view.layoutIfNeeded()
+    reportedColumns = []
+    select([home])
+    search.isActive = false
+    var folded = detail
+    folded.column = 0
+    select([home, folded])
+    check(
+      sidebar.splitViewController === lastSplit && lastSplit?.parent === parent,
+      "compact navigation removed its primary")
+    columns.teardownSecondaryColumns(outlet: 100)
+    check(
+      lastSplit?.parent == nil && sidebar.parent === parent,
+      "compact dismissal left a split over the selection")
+    primaryPage.navigationItem.searchController = nil
     splitSpecs = [:]
     parent.traitOverrides.remove(UITraitHorizontalSizeClass.self)
   }
@@ -350,17 +399,27 @@ extension SessionView {
     check(shown, "missing compact inspector sheet")
     check(await wait { field.refreshedInSheet }, "inspector keyboard stayed suspended")
     checkEdit()
+    let outgoing = modals.navigation[2]?.presentationController?.containerView
+    check(outgoing?.window != nil && outgoing?.isHidden == false, "missing sheet surface")
     compact.presentation = ScenePresentation.inspector.rawValue
     snapshot?.entries = entries.map { $0.visit == info.visit ? compact : $0 }
     entryByNode[info.node] = compact
     owner.traitOverrides.horizontalSizeClass = .regular
     owner.view.layoutIfNeeded()
+    let transferred = await wait {
+      self.modals.navigation[2] == nil
+        && controller.navigationController === inspectorChrome(self)?.0
+    }
+    check(
+      transferred && (outgoing?.window == nil || outgoing?.isHidden == true),
+      "empty sheet covered the expanded inspector")
     let reopened = await wait {
       !owner.isCollapsed && owner.transitionCoordinator == nil
         && mountedInspector(self) == info.visit
         && self.modals.navigation[2] == nil && controller.view.window === self.window
     }
     check(reopened, "missing expanded inspector")
+    check(await wait { outgoing?.window == nil }, "inspector sheet stayed attached")
     snapshot?.entries = entries
     entryByNode[info.node] = info
     checkEdit()

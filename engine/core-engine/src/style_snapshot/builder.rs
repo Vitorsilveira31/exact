@@ -19,6 +19,7 @@ pub(super) struct Builder<'a> {
     pub(super) eval: &'a EvalState,
     pub(super) ops: Vec<Op>,
     pub(super) next_id: ViewId,
+    pub(super) row_ordinals: bool,
     /// Dense table indexed by `(view_id - 1) as usize`.
     pub(super) sites: Vec<(NodesId, SharedFrames)>,
     pub(super) tokens: HashMap<(ViewId, StyleId), SharedToken>,
@@ -88,6 +89,7 @@ impl<'a> Builder<'a> {
             eval,
             ops: Vec::with_capacity(est * 3),
             next_id: 1,
+            row_ordinals: false,
             sites: Vec::with_capacity(est),
             tokens: HashMap::new(),
             tuples: HashMap::new(),
@@ -166,6 +168,7 @@ impl<'a> Builder<'a> {
                     let slot_arm = self.plan.use_frame(cid).and_then(|uf| uf.slot_arm);
                     let caller_frames = slot_arm.map(|_| self.frames.clone()).unwrap_or_default();
                     self.push_frame(FrameKind::ComponentUse {
+                        id: cid,
                         carrier_region,
                         props: props.into_boxed_slice(),
                     });
@@ -217,7 +220,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn push_row_frame(&mut self, region_id: RegionsId, key_code: Code, item: &Value, index: usize) {
+    fn push_row_frame(
+        &mut self,
+        region_id: RegionsId,
+        key_code: Code,
+        item: &Value,
+        index: usize,
+        counts: &mut Option<HashMap<String, usize>>,
+    ) {
         self.push_frame(FrameKind::Row {
             region: region_id.0,
             item: item.clone(),
@@ -225,6 +235,7 @@ impl<'a> Builder<'a> {
             key: (key_code.len == 0)
                 .then(|| index.to_string())
                 .unwrap_or_default(),
+            ordinal: 0,
             key_value: Value::Number(index as f64),
         });
         if key_code.len == 0 {
@@ -242,11 +253,22 @@ impl<'a> Builder<'a> {
                 },
             );
         if let Some(DevFrame {
-            kind: FrameKind::Row { key, key_value, .. },
+            kind:
+                FrameKind::Row {
+                    key,
+                    key_value,
+                    ordinal,
+                    ..
+                },
             ..
         }) = self.frames.last_mut().and_then(Rc::get_mut)
         {
             (*key, *key_value) = next;
+            if let Some(counts) = counts {
+                let count = counts.entry(key.clone()).or_default();
+                *ordinal = *count;
+                *count += 1;
+            }
         }
     }
 
@@ -294,8 +316,9 @@ impl<'a> Builder<'a> {
                     self.active_regions.insert((region_id, 0, use_id));
                     out.reserve(items.len());
                 }
+                let mut counts = self.row_ordinals.then(HashMap::new);
                 for (index, item) in items.iter().enumerate() {
-                    self.push_row_frame(region_id, r.key, item, index);
+                    self.push_row_frame(region_id, r.key, item, index, &mut counts);
                     self.init_arm_slots(arm);
                     self.collect_children_into(None, Some(arm), tuple, use_id, out);
                     self.pop_frame();
@@ -523,8 +546,9 @@ impl<'a> Builder<'a> {
                 let cap = items.len().min(32);
                 rows.reserve(cap);
                 children.reserve(cap);
+                let mut counts = self.row_ordinals.then(HashMap::new);
                 for (index, item) in items.iter().take(cap).enumerate() {
-                    self.push_row_frame(region_id, r.key, item, index);
+                    self.push_row_frame(region_id, r.key, item, index, &mut counts);
                     self.init_arm_slots(row_arm);
                     let before = children.len();
                     self.collect_children_into(None, Some(row_arm), tuple, use_id, children);

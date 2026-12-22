@@ -54,6 +54,8 @@ pub(in crate::desktop) fn channels(
     let (frames, pages) = unbounded();
     let (input, events) = mpsc::channel();
     let channels = worker::Channels {
+        opening: None,
+        open_web: Box::new(|_| panic!("unexpected web link")),
         scale: 1,
         drain_on_close: true,
         system: Default::default(),

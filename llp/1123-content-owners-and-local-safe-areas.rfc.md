@@ -78,6 +78,15 @@ logical edges in the reader's direction. The controller decides where
 its view extends under bars and which side carries a vertical bar.
 Taking a region changes neither that decision nor a sibling’s allocation.
 
+A route with intrinsic height can take the bottom edge without moving
+its root. Include the container bottom choice in native change detection
+and in the route’s `ControllerMargins` row. A missing row restores the
+default. A keyboard-only choice or an edge taken by a child leaves the
+route’s clearance alone. Toggle the edge on a stationary route with
+minimum margins disabled in `controller_bottom_policy_survives_a_stationary_route_and_keeps_minimum_margins`.
+Require the minimum setting to stay at 2 while the bottom flag reads
+0, 1 and 0.
+
 ### D5 — Lengths
 
 Use `max(16px, var(--exact-safe-area-inset-left, 0px))` on a box taking
@@ -105,6 +114,20 @@ the system has already enlarged or moved the sheet, clear only the
 remaining overlap. A 34-point bottom band inside 200 points of docked
 overlap requires 200 points in total. An undocked keyboard is an
 occluding rectangle for reveal. It cannot reserve an entire edge.
+
+During an interactive Back transition the docked guide can move to the
+side with the outgoing controller. When an editor in the same window has
+focus and the reported keyboard still spans that window, use the live
+guide’s vertical extent. Release the space when focus leaves the session
+or the notification moves offscreen. The viewport, fold and local guide
+readers use the same rectangle (LLP 1263.002 D2).
+
+In Duo Lab, an explicit return request transfers first responder with
+UIKit’s transition coordinator. Only the returning field can claim
+focus from the editor on the outgoing page. Its ancestors stay covered
+until Back commits. On cancellation restore the cover and the editor.
+Plain Back and explicit dismissal request no transfer. Check which
+field receives the next character in `duo_keyboard_handoff`.
 
 ### D8 — Margins and readable content
 
@@ -165,6 +188,14 @@ adjustment. Compare it with the obstruction at the final port and
 credit matching padding once. Preserve refresh space, the current
 reader position and the host’s edge effects. Do not copy content
 padding into the indicator tracks.
+
+A window can narrow before its content owner during a fold. For each
+overhanging side, limit the automatic indicator contribution from the
+owner’s native band to the current window band at the scroll view. Deduct
+the part UIKit clears. Keep the content and accessibility clearance,
+independent reservations and authored track margins. Fixed tracks retain
+their own values. Resume using the owner’s full band as soon as it fits.
+Check `foldingIndicators` in `s1_fold_host`.
 
 LLP 1263.000 D5.1 specifies the five independent inputs on `scroll`
 and `list`. The `-exact-scroll-` prefix takes `inset-adjustment`,

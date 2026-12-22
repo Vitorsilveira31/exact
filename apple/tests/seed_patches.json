@@ -1886,8 +1886,8 @@
         "appends-unbound-tab"
       ],
       "infrastructure": false,
-      "find": "        groups[outlet, default: []].append(entry)\n      }\n    }\n    return groups\n",
-      "replace": "        groups[outlet, default: []].append(entry)\n      }\n    }\n    #if NATIVE_HINTS && DEVELOPMENT\n      if seeded(\"appends-unbound-tab\"),\n        let outlet = snapshot?.all.first(where: { groups[$0] != nil })\n      {\n        groups[outlet]! += (snapshot?.entries ?? []).filter { $0.node == 0 && $0.outlet == 0 }\n      }\n    #endif\n    return groups\n"
+      "find": "    return groups\n",
+      "replace": "    #if NATIVE_HINTS && DEVELOPMENT\n      if seeded(\"appends-unbound-tab\"),\n        let outlet = snapshot?.all.first(where: { groups[$0] != nil })\n      {\n        groups[outlet]! += (snapshot?.entries ?? []).filter { $0.node == 0 && $0.outlet == 0 }\n      }\n    #endif\n    return groups\n"
     },
     {
       "file": "Navigation.swift",
@@ -2114,8 +2114,8 @@
         "leaves-loose-paint-behind"
       ],
       "infrastructure": false,
-      "find": "          #if APPEARANCE\n            if let layer = layers[id] {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n",
-      "replace": "          #if APPEARANCE\n            if let layer = layers[id], !seeded(\"leaves-loose-paint-behind\") {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n"
+      "find": "          #if APPEARANCE\n            if let layer = layers[id], !groupedPaint(self, id) {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n",
+      "replace": "          #if APPEARANCE\n            if let layer = layers[id], !groupedPaint(self, id), !seeded(\"leaves-loose-paint-behind\") {\n              view.layer.superlayer?.insertSublayer(layer, below: view.layer)\n"
     },
     {
       "file": "Navigation.swift",

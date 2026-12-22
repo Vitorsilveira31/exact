@@ -3,7 +3,7 @@
 //! `< 1 ms` `dry_run_widget()` verifier (`LLP 1219.000` D4, `P13`, `P15`).
 
 use crate::diagram::{layout_diagram, DiagramEdge, DiagramKind, DiagramNode, DiagramSpec};
-use crate::expr_parser::{parse_formula, ParseCtx};
+use crate::expr_parser::{checked_formula, FormulaError, ParseCtx, ParseError};
 use crate::jsonl::JsonlCompiler;
 use exact_engine_wire::DecodeBudget;
 use exact_sdui_wire::{
@@ -955,17 +955,7 @@ pub(crate) fn json_to_expr(
     } else if let Some(b) = v.as_bool() {
         Ok(FormulaExpr::Lit(ScalarValue::Bool(b)))
     } else if let Some(s) = v.as_str() {
-        parse_formula(s, ctx).map_err(|e| {
-            let fix = suggest_formula_fix(&e.0, ctx);
-            JsonlDiagnostic::new(
-                line_no,
-                op,
-                field,
-                "UNKNOWN_REF",
-                format!("invalid formula in '{field}': {e:?}"),
-                fix,
-            )
-        })
+        checked_formula(s, ctx).map_err(|e| e.diagnostic(line_no, op, field, ctx))
     } else {
         Err(JsonlDiagnostic::new(
             line_no,
@@ -975,6 +965,29 @@ pub(crate) fn json_to_expr(
             format!("field '{field}' must be a number, bool, or formula string"),
             None,
         ))
+    }
+}
+
+impl FormulaError {
+    pub(crate) fn diagnostic(
+        self,
+        line: usize,
+        op: &str,
+        field: impl Into<String>,
+        ctx: &ParseCtx<'_>,
+    ) -> JsonlDiagnostic {
+        let (code, fix) = match &self {
+            Self::Syntax(e) => ("UNKNOWN_REF", suggest_formula_fix(&e.0, ctx)),
+            Self::Depth => (
+                "BUDGET_EXCEEDED",
+                Some("split the formula into earlier calcs".into()),
+            ),
+            Self::Nesting => (
+                "BUDGET_EXCEEDED",
+                Some("reduce nested calls or parentheses".into()),
+            ),
+        };
+        JsonlDiagnostic::new(line, op, field, code, ParseError::from(self).0, fix)
     }
 }
 

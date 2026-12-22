@@ -1,5 +1,5 @@
 //! Observation recording and chunk-shared incremental patching for `simple_inline` flex.
-use super::solve_child_container;
+use super::solve_simple_flex;
 use super::support::{
     all_zero_edges, needs_general_sizing, prebuilt_info, resolve_border_axis, ContainerMetrics,
     PrebuiltGuard, SimpleItem,
@@ -12,6 +12,7 @@ use exact_layout::*;
 
 /// Resolve a nested container flex item: try `prev` verbatim reuse, then `TX` cache lookup,
 /// then synchronous cold-inline solve. Updates `it.obs_serial` and `it.obs_reused_prev`.
+/// `again` is the item's fragment from earlier in this run.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_flex_child_container(
@@ -20,6 +21,7 @@ pub(super) fn resolve_flex_child_container(
     child_space: &ConstraintSpace,
     provisional: Option<EstimateRevision>,
     prev: Option<FragmentId>,
+    again: Option<FragmentId>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -61,9 +63,12 @@ pub(super) fn resolve_flex_child_container(
             return Some(cached);
         }
     }
-    let child_prev = prev
-        .and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
-        .map(|(id, _)| id);
+    // Laid out again in a run that records nothing, the item reuses what its layout
+    // earlier in the run can.
+    let child_prev = again.filter(|_| !cold.recording_obs()).or_else(|| {
+        prev.and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
+            .map(|(id, _)| id)
+    });
     let id = solve_child_container(
         ch,
         it.child_display,
@@ -232,6 +237,8 @@ pub(super) fn record_flex_child_obs(
 
 /// Compute automatic minimum main size when `flex-basis` is definite (`opt_base`) and
 /// the item has children or a measured leaf, returning `None` when `FlexJob` is needed.
+/// A container's minimum is not measured: it is zero, with an upper bound when the
+/// bound exceeds the base size, which the line then checks its targets against.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn auto_min_for_opt_base(
@@ -243,92 +250,30 @@ pub(super) fn auto_min_for_opt_base(
     max: [Option<U>; 2],
     cross_known: Option<U>,
     leaf_src: Option<&dyn MeasureLeaf>,
-    tree: &dyn LayoutTree,
     env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
     depth: u8,
-) -> Option<U> {
+) -> Option<(U, Option<U>)> {
     if a == 1 {
         return None;
     }
     if let Some(src) = leaf_src {
         let known_b = cross_known.map(|v| (v - edges[1]).max(ZERO));
-        let (min_w, _, _, _) = measure_leaf_cached(tree, ch, src, env, [None, known_b], memos)?;
+        let (min_w, _, _, _) =
+            measure_leaf_cached(ctx.tree, ch, src, env, [None, known_b], cold.leaf_memos)?;
         let sugg = (min_w + edges[0])
             .min(size[0].unwrap_or(U::MAX))
             .min(max[0].unwrap_or(U::MAX));
-        return Some((sugg - edges[0]).max(ZERO));
+        return Some(((sugg - edges[0]).max(ZERO), None));
     }
-    let min_w = simple_min_content_width(tree, ch, env, memos, depth)?;
+    let min_w = crate::intrinsic::simple_min_content_width(ch, env, ctx, cold, budget, depth)?;
     let sugg = min_w
         .min(size[0].unwrap_or(U::MAX))
         .min(max[0].unwrap_or(U::MAX));
-    if (sugg - edges[0]).max(ZERO) > base {
-        return None;
-    }
-    Some(ZERO)
-}
-
-/// Simple upper bound on a flex item's min-content inline width when it is a plain
-/// vertical flex/block container holding empty boxes or measured leaves.
-fn simple_min_content_width(
-    tree: &dyn LayoutTree,
-    node: NodeKey,
-    env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
-    depth: u8,
-) -> Option<U> {
-    if depth == 0 {
-        return None;
-    }
-    let info = tree.node_info(node);
-    let s = info.style;
-    if s.min_size[0] != LengthValue::Auto && !s.min_size[0].is_zero_px() {
-        return None;
-    }
-    let calc = tree.calc_table();
-    let pad = if all_zero_edges(&s.padding) {
-        [ZERO; 4]
-    } else {
-        resolve_nonneg_edges(&s.padding, None, calc).ok()?
-    };
-    let edges_x = pad[3] + pad[1] + s.border.left + s.border.right;
-    if let Some(w) = (s.size[0] != LengthValue::Auto)
-        .then(|| resolve_border_axis(s.size[0], None, s.box_sizing, edges_x, calc))
-        .flatten()
-        .flatten()
-    {
-        return Some(w);
-    }
-    if info.children.is_empty() {
-        if info.has_leaf {
-            let src = tree.leaf_source(node).flatten()?;
-            let (min_w, _, _, _) =
-                measure_leaf_cached(tree, node, src.as_ref(), env, [None, None], memos)?;
-            return Some(min_w + edges_x);
-        }
-        return Some(edges_x);
-    }
-    if s.display == Display::Block
-        || (s.display == Display::Flex && s.flex_direction == FlexDirection::Column)
-    {
-        let mut max_child = ZERO;
-        for &ch in info.children {
-            let cs = tree.style(ch);
-            if cs.display == Display::None || cs.position == Position::Absolute {
-                continue;
-            }
-            if cs.margin.iter().any(|m| *m == LengthValue::Auto) {
-                return None;
-            }
-            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
-            let mx = cm[3].unwrap_or(ZERO) + cm[1].unwrap_or(ZERO);
-            let cw = simple_min_content_width(tree, ch, env, memos, depth - 1)?;
-            max_child = max_child.max(cw + mx);
-        }
-        return Some(max_child + edges_x);
-    }
-    None
+    let bound = (sugg - edges[0]).max(ZERO);
+    Some((ZERO, (bound > base).then_some(bound)))
 }
 
 #[inline]
@@ -995,7 +940,8 @@ fn patch_row_wrap_flex(
             return None;
         }
         if cs.automatic_content_minimum(0) {
-            let min_w = simple_min_content_width(tree, ch, space.env, cold.leaf_memos, 4)?;
+            let min_w =
+                crate::intrinsic::simple_min_content_width(ch, space.env, ctx, cold, budget, 4)?;
             if min_w > fb_w {
                 return None;
             }
@@ -1371,4 +1317,78 @@ fn patch_row_wrap_flex(
         cold.set_last_serial(pser);
     }
     Some(id)
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn solve_child_container(
+    child: NodeKey,
+    display: Display,
+    child_space: &ConstraintSpace,
+    provisional: Option<EstimateRevision>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    child_prev: Option<FragmentId>,
+    budget: &mut Budget,
+    depth: u8,
+    validated: bool,
+) -> Option<FragmentId> {
+    if display == Display::Flex {
+        if cold.is_declined(child) {
+            return None;
+        }
+        let saved = core::mem::replace(&mut cold.prev, child_prev);
+        let obs_mark = cold.obs_mark();
+        let res = solve_simple_flex(
+            child,
+            child_space,
+            None,
+            provisional,
+            ctx,
+            cold,
+            budget,
+            depth - 1,
+            validated,
+        );
+        cold.prev = saved;
+        if res.is_none() {
+            cold.truncate_obs(obs_mark);
+        }
+        let transient = cold.take_transient_decline();
+        if res.is_none()
+            && !transient
+            && depth > 1
+            && child_space.available[0] != Available::MinContent
+            && child_space.available[1] != Available::MinContent
+        {
+            cold.mark_declined(child);
+        }
+        if transient {
+            cold.mark_transient_decline();
+        }
+        res
+    } else {
+        let solver = match display {
+            Display::Block => Solver::Block,
+            Display::Grid | Display::GridLanes => Solver::Grid,
+            _ => return None,
+        };
+        let child_ctx = StepContext {
+            prior: None,
+            tree: ctx.tree,
+            arena: ctx.arena,
+            node: child,
+            key: None,
+            child: None,
+            child_proof: None,
+            provisional,
+            shaping: &[],
+            inline_cache: None,
+        };
+        let qk = QuestionKind::Layout(*child_space);
+        match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
+            Ok(FrameAnswer::Layout(id)) => Some(id),
+            _ => None,
+        }
+    }
 }

@@ -68,6 +68,7 @@ fn reclaimed(job: &mut LayoutSession) {
 
 pub fn committed(job: &mut LayoutSession, units: u32) {
     while !job.commit_txn(&mut Budget::new(units)) {}
+    job.settle();
     reclaimed(job);
 }
 

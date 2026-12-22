@@ -41,9 +41,7 @@ pub(crate) fn plan(app_dir: &Path) -> Result<Resources, String> {
     if rows.is_empty() {
         return Ok(Resources::default());
     }
-    let app = app_dir
-        .canonicalize()
-        .map_err(|e| format!("resolve {}: {e}", app_dir.display()))?;
+    let app = crate::build::resolve(app_dir)?;
     let mut planned = Vec::with_capacity(rows.len());
     let mut destinations = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {

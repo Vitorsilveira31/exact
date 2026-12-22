@@ -640,6 +640,8 @@ fn worker_frames(
         input.send(action).unwrap();
     }
     run(Channels {
+        opening: None,
+        open_web: Box::new(|_| panic!("unexpected web link")),
         scale: 1,
         drain_on_close: options.drain_on_close,
         system: Default::default(),
