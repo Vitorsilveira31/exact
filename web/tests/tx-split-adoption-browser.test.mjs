@@ -456,7 +456,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       hostname: '127.0.0.1',
       port: 0,
       fetch(req) {
-        const pathname = new URL(req.url).pathname;
+        const pathname = decodeURI(new URL(req.url).pathname);
         let fp = join(currentRoot, pathname === '/' ? 'index.html' : pathname.slice(1));
         if (existsSync(fp) && statSync(fp).isDirectory()) fp = join(fp, 'index.html');
         if (!existsSync(fp) && currentRoot === shopDir) {
@@ -724,9 +724,10 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     }
 
     // Skipping Home on Back creates a new visit for A. Its box has a new row key.
+    // From /%61, Back also writes the address again, as /a.
     currentRoot = join(dir, 'visits');
-    {
-      const {targetId, evaluate} = await openPage('/a');
+    for (const address of ['/a', '/%61']) {
+      const {targetId, evaluate} = await openPage(address);
       try {
         const box = `document.querySelector('[data-testid="box-a"]')`;
         for (const top of [600, 477]) {
