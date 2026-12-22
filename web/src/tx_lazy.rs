@@ -539,9 +539,11 @@ fn build_lazy_door_body(
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
+    // The door forwards the first navigation itself. Listen in the same phase as the
+    // session so the listener installed by wake cannot receive that event a second time.
     let tail = format!(
-        "}}let api,aw=0;const dirty=new Set(),q=[],ac=new AbortController(),sig={{capture:1,signal:ac.signal}},\
-on=(t,e,f)=>t.addEventListener(e,f,sig),\
+        "}}let api,aw=0;const dirty=new Set(),q=[],ac=new AbortController(),nv=globalThis.navigation,\
+on=(t,e,f)=>t.addEventListener(e,f,{{capture:t!==nv,signal:ac.signal}}),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
 function wake(){{if(aw)return api;aw=1;ac.abort();\
@@ -560,7 +562,6 @@ const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{dirty.add(t);wake();}}}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
 on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
-const nv=globalThis.navigation;\
 if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
@@ -594,6 +595,7 @@ mod tests {
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         // The browser puts the page that a first link opens at its top.
         assert!(wrapped.contains("on(r,'pointerdown'") && !wrapped.contains("scroll:'manual'"));
+        assert!(wrapped.contains("capture:t!==nv"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
 
         // Startup route-request documents extract to SRI-verified external `<script defer>`.

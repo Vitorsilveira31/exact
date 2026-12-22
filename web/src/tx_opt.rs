@@ -697,10 +697,17 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let leave = route_scroll::leave(plan);
+    // Only the accepted link owns the turn and its scroll reset. A superseded handler can
+    // finish while the next link is loading, or after Back has restored the source.
+    // A traversal can target an interrupted link whose template never loaded.
     Ok(format!(
-        "function routeInput(raw,owner){{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}\
-function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;routeScrollRestore?.(false);}}}})();}}\
-function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
+        "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;routeScrollRestore?.(false);}}}}\
+async function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
+try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq===regionNavSeq)await nm.handleLink(event,url,owner,seq);}}\
+catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}}}\
+function regionEntryChange(e){{const travel=e.navigationType==='traverse',seq=travel&&++regionNavSeq,guess=travel&&regionUrlMap[location.pathname];\
+if(navMod&&(!guess||regionViews.has(guess)))return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(!travel)return;\
+Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\

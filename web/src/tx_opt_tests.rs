@@ -469,7 +469,9 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         assert_eq!(router.len(), 1);
         // The page is published without its keys. The router needs them once it has woken.
         assert!(!page.contains("data-k=\"n"));
-        assert!(chunks.concat().contains("node.dataset.k=node._k=row.key;"));
+        assert!(chunks
+            .concat()
+            .contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
         // With a password, the router keeps private rows out of history by rules of its own.
         assert_eq!(router[0].contains("entryPaths="), boxes);
         // Another link can come before the page wakes, so the sleeping page notes the entry too.
