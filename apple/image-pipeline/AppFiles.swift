@@ -67,4 +67,17 @@ struct AppFiles {
   func url(_ name: String) -> URL? {
     (try? open(name)).map { URL(fileURLWithPath: $0.path) }
   }
+
+  static func bundledMedia(_ name: String, in bundle: URL) -> URL? {
+    let path = name.hasPrefix("assets/") ? String(name.dropFirst(7)) : name
+    let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+    guard !path.isEmpty, !path.contains("%"), !path.contains("\\"),
+      !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") })
+    else { return nil }
+    let root = bundle.appendingPathComponent("assets").resolvingSymlinksInPath()
+    let file = root.appendingPathComponent(path).resolvingSymlinksInPath()
+    guard file.path.hasPrefix(root.path + "/"), FileManager.default.fileExists(atPath: file.path)
+    else { return nil }
+    return file
+  }
 }

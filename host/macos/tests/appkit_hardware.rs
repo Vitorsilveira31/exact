@@ -1163,7 +1163,16 @@ fn build_window_fixture(
     let executable = contents.join("MacOS").join(name);
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     let shipped = product.bundle.join("Contents");
-    package::window_plist(&shipped, &contents, &root, name, mode);
+    let bundle_id = package::window_plist(&shipped, &contents, &root, name, mode);
+    if name == "ListVideo" {
+        // Offscreen windows can mount the first row before exerciseWindow runs.
+        let data = root
+            .join("Library/Application Support")
+            .join(bundle_id)
+            .join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::copy(app.join("assets/clip.mp4"), data.join("saved.mp4")).unwrap();
+    }
     assert!(Command::new("/bin/cp")
         .arg("-R")
         .arg(shipped.join("Resources"))
@@ -1300,10 +1309,12 @@ fn build_window_fixture(
         compile.args(["-D", "TEST_WORKER_ENGINE"]);
         compile.arg(ws.join("apple/worker/CoreTextMeasure.swift"));
     }
+    if selected.archive_plan.images || selected.video {
+        compile.arg(ws.join("apple/image-pipeline/AppFiles.swift"));
+    }
     if selected.video {
         compile
             .arg(host.join("VideoView.swift"))
-            .arg(ws.join("apple/image-pipeline/AppFiles.swift"))
             .args(["-framework", "AVFoundation"]);
     }
     if name == "ProcessIdentity" {

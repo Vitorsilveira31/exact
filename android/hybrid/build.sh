@@ -931,13 +931,12 @@ if [ "$has_page" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/page/ExactPage.kt"
 fi
 if [ "$has_video" = "1" ]; then
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"
-    set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
-    [ "$has_images" = 1 ] || set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/images/AppFiles.kt"
+    set -- "$@" "$host_dir/video/VideoGeometry.kt" "$host_dir/video/ExactVideoHost.kt"
+    [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
     if [ "$has_video_controls" = "1" ]; then
-        set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoControls.kt"
+        set -- "$@" "$host_dir/video/ExactVideoControls.kt"
     else
-        set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"
+        set -- "$@" "$host_dir/video/ExactVideoControlsStub.kt"
     fi
 fi
 if [ "$has_ibc" = "1" ]; then

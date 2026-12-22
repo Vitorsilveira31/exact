@@ -1,6 +1,6 @@
 extension SceneAudioView {
   fileprivate func checkPlayback(_ bundle: URL) throws {
-    let source = "app:/assets/quiet.wav"
+    let bundled = "app:/assets/quiet.wav"
     let file = bundle.appendingPathComponent("assets/quiet.wav")
     let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
     let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2000)!
@@ -9,7 +9,7 @@ extension SceneAudioView {
     let output = AVAudioFormat(
       commonFormat: .pcmFormatInt16, sampleRate: 8000, channels: 1, interleaved: true)!
     try AVAudioFile(forWriting: file, settings: output.settings).write(from: buffer)
-    precondition(Self.url(source, bundle: bundle) == file.resolvingSymlinksInPath())
+    precondition(Self.url(bundled, bundle: bundle) == file.resolvingSymlinksInPath())
     precondition(Self.url("app:/../quiet.wav", bundle: bundle) == nil)
     // A file the app keeps comes before a bundled one with the same name.
     let folder = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
@@ -17,8 +17,13 @@ extension SceneAudioView {
     let kept = folder.appendingPathComponent("\(UUID().uuidString).wav")
     defer { try? FileManager.default.removeItem(at: kept) }
     try FileManager.default.copyItem(at: file, to: kept)
-    let name = "app:/tmp/\(kept.lastPathComponent)"
-    precondition(Self.url(name, bundle: bundle)?.lastPathComponent == kept.lastPathComponent)
+    let duplicate = bundle.appendingPathComponent("assets/tmp")
+    try FileManager.default.createDirectory(at: duplicate, withIntermediateDirectories: true)
+    precondition(Self.url("app:/assets/tmp/../quiet.wav", bundle: bundle) == nil)
+    try FileManager.default.copyItem(
+      at: file, to: duplicate.appendingPathComponent(kept.lastPathComponent))
+    let source = "app:/tmp/\(kept.lastPathComponent)"
+    precondition(Self.url(source, bundle: bundle) == kept.resolvingSymlinksInPath())
     precondition(Self.url("app:/tmp/../\(kept.lastPathComponent)", bundle: bundle) == nil)
     precondition(Self.url("https://example.org/song.mp3")?.scheme == "https")
     resume()
@@ -57,7 +62,7 @@ extension SceneAudioView {
     waitForEnds(4)
     configure(source: "", flags: 1, volume: 1, rate: 1)
     precondition(player.currentItem == nil && player.rate == 0)
-    configure(source: source, flags: 6, volume: 1, rate: 1, bundle: bundle)
+    configure(source: bundled, flags: 6, volume: 1, rate: 1, bundle: bundle)
     guard let replacement = self.player, replacement !== player else {
       fatalError("no replacement")
     }

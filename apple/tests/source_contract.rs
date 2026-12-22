@@ -757,12 +757,12 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
             .and_then(|rest| rest.split("    private static func decodeExls(").next())
             .expect("Carrier.swift must define isAllowedExlsURL before decodeExls");
         let exls_src = format!("import Foundation\nfunc isAllowedExlsURL({exls_helper}");
-        // Keep only the platform-agnostic parts of ImageDiskCache (above decodeImage which imports UIKit)
+        // Keep only the platform-agnostic parts of ImageDiskCache (above decodeAsset, which uses UIKit)
         // and ImageDecodeScheduler (above extension ImageLoader.Flight) so it compiles cleanly on macOS.
         let disk_core = disk
             .replace("import UIKit\n", "")
             .replace("private static func encodeExic", "static func encodeExic")
-            .split("  static func decodeImage(")
+            .split("  static func decodeAsset(")
             .next()
             .unwrap()
             .to_owned()
@@ -1021,13 +1021,11 @@ print("OK_1240_005")
         fs::write(out_dir.join("Exls.swift"), exls_src).unwrap();
         fs::write(&harness, main_src).unwrap();
         let compile = Command::new("xcrun")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args([
                 "swiftc",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/image-pipeline/AppFiles.swift"),
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/image-pipeline/ImagePixels.swift"
-                ),
+                "image-pipeline/AppFiles.swift",
+                "image-pipeline/ImagePixels.swift",
                 out_dir.join("Disk.swift").to_str().unwrap(),
                 out_dir.join("Sched.swift").to_str().unwrap(),
                 out_dir.join("Exls.swift").to_str().unwrap(),
