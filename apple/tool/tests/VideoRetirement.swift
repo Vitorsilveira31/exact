@@ -18,6 +18,33 @@ extension SceneVideoView {
         && statusObserver == nil, "outgoing video still observes changes")
   }
 
+  fileprivate func checkPlayback(_ url: URL) {
+    installPlayer(url, seekTo: nil)
+    guard let player else { fatalError("missing player") }
+    waitFor("the clip did not load") { player.currentItem?.status == .readyToPlay }
+    func author(_ flags: UInt32, _ volume: Float, _ rate: Float, _ position: Float) {
+      configure(
+        source: source, flags: flags, fit: 0, label: "", volume: volume, rate: rate,
+        position: position)
+    }
+    author(1 | 4, 0.5, 2, 4)
+    precondition(player.volume == 0.5 && player.rate == 0, "a new speed started a paused video")
+    waitFor("a paused video did not seek") { abs(player.currentTime().seconds - 4) < 0.05 }
+    author(4, 0.5, 2, 4)
+    precondition(player.rate == 2, "the video did not start at its speed")
+    author(4, 0.5, 0.5, 1)
+    precondition(player.rate == 0.5, "the speed did not change during playback")
+    waitFor("a playing video did not seek") { player.currentTime().seconds < 3 }
+    resetRecycledVideo()
+    // The looper adds its first item after this call returns.
+    isLooping = true
+    installPlayer(url, seekTo: CMTime(seconds: 4, preferredTimescale: 600))
+    waitFor("a looping video lost its first position") {
+      self.player?.currentTime().seconds ?? 0 > 3.9
+    }
+    resetRecycledVideo()
+  }
+
   fileprivate func checkRetirement(_ url: URL) -> AVQueuePlayer {
     installPlayer(url, seekTo: nil)
     precondition(player?.currentItem != nil && currentItemObserver != nil)
@@ -79,6 +106,7 @@ struct VideoRetirement {
         window.isHidden = true
       }
       retired = view
+      view.checkPlayback(clip)
       return view.checkRetirement(clip)
     }
     precondition(retired == nil && queue.currentItem == nil, "dismissal did not release the video")

@@ -10,16 +10,18 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const VIDEO_TAIL_MAGIC: u32 = 0x4558_5644;
 
 /// Decoded video row emitted over the `EXVD` delta tail.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VideoTailRow {
     pub node: u32,
     pub flags: u32,
     pub fit: u8,
+    /// `VideoMedia`'s volume, rate and position.
+    pub playback: [f32; 3],
     pub src: String,
 }
 
 /// Decoded `EXVD` delta tail payload.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VideoTail {
     pub whole: bool,
     pub upserts: Vec<VideoTailRow>,
@@ -90,6 +92,9 @@ pub(crate) fn encode_video_tail(
         // Wire fit matches `SceneVideoMedia.fit`: 0 = default (contain),
         // 1 = fill, 2 = contain, 3 = cover, 4 = none, 5 = scale-down.
         buf.push(row.fit as u8);
+        for value in [row.volume, row.rate, row.position] {
+            buf.extend_from_slice(&value.to_le_bytes());
+        }
         buf.extend_from_slice(&(src.len() as u32).to_le_bytes());
         buf.extend_from_slice(src.as_bytes());
     }
@@ -116,12 +121,15 @@ pub fn decode_video_tail(slice: &[u8]) -> Option<VideoTail> {
         let node = r.u32().ok()?;
         let flags = r.u32().ok()?;
         let fit = r.u8().ok()?;
+        let mut value = || r.u32().ok().map(f32::from_bits);
+        let playback = [value()?, value()?, value()?];
         let len = r.u32().ok()? as usize;
         let src = std::str::from_utf8(r.bytes(len).ok()?).ok()?.to_owned();
         upserts.push(VideoTailRow {
             node,
             flags,
             fit,
+            playback,
             src,
         });
     }

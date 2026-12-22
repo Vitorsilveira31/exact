@@ -438,6 +438,15 @@ object VideoCanvasTest {
         requireTrue(!donePlan.shouldStart) { "completed non-looping video must not restart on scroll-back" }
         requireTrue(donePlan.completed) { "completed flag preserved" }
 
+        // A new `currentTime` replaces the saved position, and a video without one keeps it.
+        requireEquals(null, ExactVideoHost.VideoSpec(0, 0, srcA).positionMs, "no currentTime")
+        val asked = ExactVideoHost.VideoSpec(0, 0, srcA, position = 12.5f).positionMs!!
+        store.save(nodeId, gen, srcA, bundled = true, positionMs = 30_000, completed = true)
+        store.moveTo(nodeId, asked)
+        val moved = store.consume(nodeId, gen, srcA, bundled = true)!!
+        requireEquals(12_500, moved.positionMs, "the new currentTime replaces the saved position")
+        requireTrue(!moved.completed) { "a new currentTime leaves the end" }
+
         // 5. Changing src or generation discards saved position.
         store.save(nodeId, gen, srcA, bundled = true, positionMs = 12_000, completed = false)
         requireEquals(null, store.consume(nodeId, gen, srcB, bundled = true), "src change must invalidate saved position")

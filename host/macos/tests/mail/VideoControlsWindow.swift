@@ -278,6 +278,12 @@ extension ExactMacAppDelegate {
     until("authored pause and mute, \(live())") { survives(.advance, rate: 0, muted: false) }
     changeLoop(1 | 16, 1 | 16 | 2)
     until("loop off and on, \(live())") { survives(.advance, rate: 0, muted: false) }
+    bound.configure(
+      source: bound.source, flags: 1 | 16 | 2, fit: 3, label: "", volume: 0.5, rate: 2, position: 2)
+    until("authored volume, speed and time, \(live())") {
+      player.volume == 0.5 && player.defaultRate == 2 && player.rate == 0
+        && abs(player.currentTime().seconds - 2) < 0.1
+    }
 
     // A retiring session releases a transport that is still showing.
     press("toggle")

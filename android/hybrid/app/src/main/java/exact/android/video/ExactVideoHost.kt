@@ -42,7 +42,12 @@ internal class ExactVideoHost(
         val flags: Int,
         val fit: Int,
         val src: String,
+        val volume: Float = 1f,
+        val rate: Float = 1f,
+        /** The second to seek to, or -1 without a `currentTime`. */
+        val position: Float = -1f,
     ) {
+        val positionMs: Int? get() = if (position >= 0f) (position * 1000.0).toInt() else null
         val paused: Boolean get() = (flags and (1 shl 0)) != 0
         val loop: Boolean get() = (flags and (1 shl 1)) != 0
         val muted: Boolean get() = (flags and (1 shl 2)) != 0
@@ -67,6 +72,7 @@ internal class ExactVideoHost(
         var spec: VideoSpec = VideoSpec(1, 0, "")
         var appliedLoop: Boolean = false
         var appliedMuted: Boolean = false
+        var appliedRate: Float = 1f
         var appliedPaused: Boolean = true
         var appliedLifecyclePaused: Boolean = false
         var hasAppliedPlayback: Boolean = false
@@ -194,17 +200,22 @@ internal class ExactVideoHost(
         val upsertCount = buf.int
         check(upsertCount >= 0) { "invalid EXVD upsert count $upsertCount" }
         for (i in 0 until upsertCount) {
-            check(buf.remaining() >= 13) { "truncated EXVD video row header" }
+            check(buf.remaining() >= 25) { "truncated EXVD video row header" }
             val nodeId = buf.int
             val flags = buf.int
             val fit = buf.get().toInt() and 0xFF
+            val volume = buf.float
+            val rate = buf.float
+            val position = buf.float
             val slen = buf.int
             check(slen >= 0 && slen <= buf.remaining()) { "invalid EXVD src length $slen" }
             val raw = ByteArray(slen)
             buf.get(raw)
-            val nextSpec = VideoSpec(flags, fit, String(raw, StandardCharsets.UTF_8))
+            val src = String(raw, StandardCharsets.UTF_8)
+            val nextSpec = VideoSpec(flags, fit, src, volume, rate, position)
             val prevSpec = specs.put(nodeId, nextSpec)
             if (prevSpec == null) membershipChanged = true
+            else if (prevSpec.position != position) nextSpec.positionMs?.let { savedPositions.moveTo(nodeId, it) }
             if (EXACT_VIDEO_CONTROLS_ENABLED) savedPositions.reconcileSpec(
                 nodeId = nodeId,
                 src = nextSpec.src,
@@ -597,7 +608,7 @@ internal class ExactVideoHost(
                     binding.completed = false
                     mp.seekTo(0)
                 }
-                if (!pausedByLifecycle) mp.start()
+                if (!pausedByLifecycle) start(binding, mp)
             }
         } catch (_: Throwable) {
         }
@@ -617,10 +628,25 @@ internal class ExactVideoHost(
         if (destroyed || bindings[binding.nodeId] !== binding) return
         val nextMuted = !effectiveMuted(binding)
         binding.userMutedOverride = nextMuted
-        withPreparedPlayer(binding, Unit) { mp ->
-            val vol = if (nextMuted) 0f else 1f
-            mp.setVolume(vol, vol)
-        }
+        withPreparedPlayer(binding, Unit) { mp -> applyVolume(binding, mp) }
+    }
+
+    private fun applyVolume(binding: VideoBinding, mp: MediaPlayer) {
+        val volume = if (effectiveMuted(binding)) 0f else binding.spec.volume
+        mp.setVolume(volume, volume)
+    }
+
+    /** MediaPlayer starts a paused video when it gets a speed, so a paused one waits for [start]. */
+    private fun applyRate(binding: VideoBinding, mp: MediaPlayer) {
+        val rate = binding.spec.rate
+        if (binding.appliedRate == rate || !mp.isPlaying) return
+        mp.playbackParams = mp.playbackParams.setSpeed(rate)
+        binding.appliedRate = rate
+    }
+
+    private fun start(binding: VideoBinding, mp: MediaPlayer) {
+        mp.start()
+        applyRate(binding, mp)
     }
 
     private fun syncControlsAttachment(binding: VideoBinding, spec: VideoSpec) {
@@ -657,6 +683,7 @@ internal class ExactVideoHost(
         // A new binding has an empty source even when the same video is returning from offscreen.
         val srcChanged = !forceRebuild && (prev.src != spec.src || prev.bundled != spec.bundled)
         val explicitResume = prev.paused && !spec.paused
+        val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
         binding.spec = spec
         if (srcChanged) savedPositions.remove(binding.nodeId)
         if (EXACT_VIDEO_CONTROLS_ENABLED && prev !== spec) {
@@ -688,11 +715,12 @@ internal class ExactVideoHost(
         }
         val mp = binding.player ?: return
         val loopChanged = !binding.hasAppliedPlayback || binding.appliedLoop != spec.loop
-        val mutedChanged = !binding.hasAppliedPlayback || binding.appliedMuted != spec.muted
+        val volumeChanged = !binding.hasAppliedPlayback || binding.appliedMuted != spec.muted ||
+            prev.volume != spec.volume
         val pausedChanged = !binding.hasAppliedPlayback ||
             binding.appliedPaused != spec.paused ||
             binding.appliedLifecyclePaused != pausedByLifecycle
-        if (!loopChanged && !mutedChanged && !pausedChanged) return
+        if (!loopChanged && !volumeChanged && !pausedChanged && seekToMs == null && prev.rate == spec.rate) return
 
         try {
             if (loopChanged) {
@@ -700,10 +728,13 @@ internal class ExactVideoHost(
                 binding.appliedLoop = spec.loop
                 if (spec.loop) binding.completed = false
             }
-            if (mutedChanged) {
-                val vol = if (effectiveMuted(binding)) 0f else 1f
-                mp.setVolume(vol, vol)
+            if (volumeChanged) {
+                applyVolume(binding, mp)
                 binding.appliedMuted = spec.muted
+            }
+            if (seekToMs != null) {
+                binding.completed = false
+                mp.seekTo(seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
             }
             if (pausedChanged || (loopChanged && spec.loop)) {
                 binding.appliedPaused = spec.paused
@@ -712,6 +743,7 @@ internal class ExactVideoHost(
             }
             binding.hasAppliedPlayback = true
             binding.controls?.syncState()
+            applyRate(binding, mp)
         } catch (_: Throwable) {
         }
     }
@@ -727,7 +759,7 @@ internal class ExactVideoHost(
                     binding.completed = false
                     mp.seekTo(0)
                 }
-                if (!mp.isPlaying) mp.start()
+                if (!mp.isPlaying) start(binding, mp)
             }
         } catch (_: Throwable) {
         }
@@ -844,13 +876,12 @@ internal class ExactVideoHost(
                     val plan = planPreparedPlayback(
                         paused = pausedByLifecycle || effectivePaused(binding),
                         loop = cur.loop,
-                        savedPositionMs = saved?.positionMs,
+                        savedPositionMs = saved?.positionMs ?: cur.positionMs,
                         savedCompleted = saved?.completed ?: false,
                         durationMs = durationMs,
                     )
                     player.isLooping = cur.loop
-                    val vol = if (effectiveMuted(binding)) 0f else 1f
-                    player.setVolume(vol, vol)
+                    applyVolume(binding, player)
                     binding.appliedLoop = cur.loop
                     binding.appliedMuted = cur.muted
                     binding.appliedPaused = cur.paused
@@ -858,10 +889,10 @@ internal class ExactVideoHost(
                     binding.hasAppliedPlayback = true
                     binding.completed = plan.completed
                     if (plan.seekToMs != null) {
-                        player.seekTo(plan.seekToMs)
+                        player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
                     }
                     if (plan.shouldStart && !player.isPlaying) {
-                        player.start()
+                        start(binding, player)
                     }
                     binding.controls?.syncState()
                 } catch (_: Throwable) {
@@ -944,6 +975,7 @@ internal class ExactVideoHost(
         binding.prepared = false
         binding.completed = false
         binding.hasAppliedPlayback = false
+        binding.appliedRate = 1f
         val mp = binding.player ?: return
         binding.player = null
         try {
@@ -981,8 +1013,8 @@ internal class ExactVideoHost(
         val generation: Int,
         val src: String,
         val bundled: Boolean,
-        val positionMs: Int,
-        val completed: Boolean,
+        var positionMs: Int,
+        var completed: Boolean,
         var userPausedOverride: Boolean? = null,
         var userMutedOverride: Boolean? = null,
         var authoredPaused: Boolean = true,
@@ -1051,6 +1083,13 @@ internal class ExactVideoHost(
             if (!controls || saved.authoredMuted != authoredMuted) saved.userMutedOverride = null
             saved.authoredPaused = authoredPaused
             saved.authoredMuted = authoredMuted
+        }
+
+        /** A new `currentTime` replaces the playhead kept while the video was off screen. */
+        fun moveTo(nodeId: Int, positionMs: Int) {
+            val saved = positions[nodeId] ?: return
+            saved.positionMs = positionMs
+            saved.completed = false
         }
 
         fun consume(nodeId: Int, generation: Int, src: String, bundled: Boolean): SavedPlaybackPosition? {

@@ -6,9 +6,9 @@ import UIKit
 /// Hosts an `AVPlayerLayer` sublayer clipped to the view's bounds so `object-fit` modes
 /// (`fill`, `contain`, `cover`, `none`, `scale-down`) size and clip the video accurately using
 /// the current item's `presentationSize`, supports seamless looping via `AVQueuePlayer` +
-/// `AVPlayerLooper`, dynamic `src` switching, dynamic `paused` / `muted` / `loop` / `object-fit`
-/// updates, rounded-corner clipping from the painted layer, foreground resume, and clean teardown
-/// on retirement/disposal.
+/// `AVPlayerLooper`, dynamic `src` switching, dynamic `paused` / `muted` / `loop` / `object-fit` /
+/// `volume` / `playbackRate` / `currentTime` updates, rounded-corner clipping from the painted
+/// layer, foreground resume, and clean teardown on retirement/disposal.
 final class SceneVideoView: UIView {
   private let playerLayer = AVPlayerLayer()
   private var player: AVQueuePlayer?
@@ -24,6 +24,11 @@ final class SceneVideoView: UIView {
   private var isPaused = true
   private var isLooping = false
   private var isMuted = true
+  private var volume: Float = 1
+  private var rate: Float = 1
+  private var position: Float = -1
+  /// The playhead for the next current item. A looper fills its queue later.
+  private var resumeAt: CMTime?
   private var fit: UInt32 = 0
   private var hasCornerClip = false
   private var audioSessionActivated = false
@@ -80,7 +85,11 @@ final class SceneVideoView: UIView {
     !isPaused && !isMuted && player != nil
   }
 
-  func configure(source: String, flags: UInt32, fit: UInt32, label: String) {
+  /// A new `position` seeks to that second. -1 leaves the playhead alone.
+  func configure(
+    source: String, flags: UInt32, fit: UInt32, label: String, volume: Float = 1, rate: Float = 1,
+    position: Float = -1
+  ) {
     let paused = (flags & (1 << 0)) != 0
     let loop = (flags & (1 << 1)) != 0
     let muted = (flags & (1 << 2)) != 0
@@ -98,7 +107,12 @@ final class SceneVideoView: UIView {
     let pausedChanged = self.isPaused != paused
     let mutedChanged = self.isMuted != muted
     let explicitResume = self.isPaused && !paused
+    let volumeChanged = self.volume != volume
+    let rateChanged = self.rate != rate
+    let requested = CMTime(seconds: Double(position), preferredTimescale: 600)
+    let seeks = position >= 0 && self.position != position
 
+    (self.volume, self.rate, self.position) = (volume, rate, position)
     self.isPaused = paused
     self.isLooping = loop
     self.isMuted = muted
@@ -106,22 +120,28 @@ final class SceneVideoView: UIView {
     if sourceChanged {
       self.source = source
       self.isBundled = bundled
-      rebuildPlayer(seekTo: nil)
+      rebuildPlayer(seekTo: position > 0 ? requested : nil)
     } else if loopChanged && !source.isEmpty {
       let current = player?.currentTime()
       let validTime =
         (current != nil && current!.isValid && current!.isNumeric) ? current : nil
-      rebuildPlayer(seekTo: validTime)
+      rebuildPlayer(seekTo: seeks ? requested : validTime)
     } else if let player {
       if layoutChanged { updateVideoLayout() }
       if mutedChanged {
         player.isMuted = muted
       }
+      if volumeChanged { player.volume = volume }
+      if rateChanged {
+        player.defaultRate = rate
+        if player.rate != 0 { player.rate = rate }
+      }
+      if seeks { seek(player, to: requested) }
       if pausedChanged {
         if paused {
           player.pause()
         } else {
-          if explicitResume && !loop, let item = player.currentItem {
+          if explicitResume && !loop && !seeks, let item = player.currentItem {
             let dur = item.duration
             let cur = item.currentTime()
             if dur.isValid && dur.isNumeric && dur.seconds > 0 && cur.isValid && cur.isNumeric
@@ -172,6 +192,7 @@ final class SceneVideoView: UIView {
     isPaused = true
     isLooping = false
     isMuted = true
+    (volume, rate, position) = (1, 1, -1)
     fit = 0
     accessibilityLabel = nil
     isAccessibilityElement = false
@@ -195,6 +216,7 @@ final class SceneVideoView: UIView {
     }
     looper?.disableLooping()
     looper = nil
+    resumeAt = nil
     player?.removeAllItems()
     player = nil
     playerLayer.player = nil
@@ -214,6 +236,10 @@ final class SceneVideoView: UIView {
     guard let item else {
       updateVideoLayout()
       return
+    }
+    if let resumeAt {
+      self.resumeAt = nil
+      item.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
     }
     presentationSizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) {
       [weak self] observed, _ in
@@ -351,12 +377,21 @@ final class SceneVideoView: UIView {
     installPlayer(url, seekTo: seekTo)
   }
 
+  private func seek(_ player: AVQueuePlayer, to time: CMTime) {
+    resumeAt = player.currentItem == nil ? time : nil
+    guard resumeAt == nil else { return }
+    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+  }
+
   private func installPlayer(_ url: URL, seekTo: CMTime?) {
     let item = AVPlayerItem(url: url)
     let queuePlayer = AVQueuePlayer()
     // Keep a finished item available for replay and let the system transport show Play.
     queuePlayer.actionAtItemEnd = isLooping ? .advance : .pause
     queuePlayer.isMuted = isMuted
+    queuePlayer.volume = volume
+    // `play()` starts at this speed.
+    queuePlayer.defaultRate = rate
     if isLooping {
       looper = AVPlayerLooper(player: queuePlayer, templateItem: item)
     } else {
@@ -372,9 +407,7 @@ final class SceneVideoView: UIView {
       }
     }
     installForegroundObserverIfNeeded()
-    if let seekTo {
-      queuePlayer.seek(to: seekTo, toleranceBefore: .zero, toleranceAfter: .zero)
-    }
+    if let seekTo { seek(queuePlayer, to: seekTo) }
     if isPaused {
       queuePlayer.pause()
     } else {
@@ -413,7 +446,10 @@ extension SessionView {
       source: source,
       flags: row?.flags ?? 1,
       fit: row?.fit ?? 0,
-      label: snapshot.name(id))
+      label: snapshot.name(id),
+      volume: row?.volume ?? 1,
+      rate: row?.rate ?? 1,
+      position: row?.position ?? -1)
     view.ensurePlaybackAudioSessionIfAudible()
   }
 

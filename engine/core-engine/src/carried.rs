@@ -51,6 +51,16 @@ pub(super) fn column_text(set: &dyn Set, key: PropId) -> Option<&Text> {
     }
 }
 
+/// The finite number that a property holds.
+#[cfg(any(test, exact_native, feature = "form-controls"))]
+fn number(set: &dyn Set, key: PropId) -> Option<f64> {
+    match set.get(key as u16)? {
+        Value::Int(n) => Some(*n as f64),
+        Value::Float(bits) => Some(f64::from_bits(*bits)).filter(|n| n.is_finite()),
+        _ => None,
+    }
+}
+
 pub(super) fn owned_text(props: &Properties, key: PropId) -> Option<String> {
     column_text(props.carried()?.as_ref(), key)?
         .try_string()
@@ -144,6 +154,7 @@ pub(super) fn publish_media(
     let Some(set) = properties.carried() else {
         return Ok(());
     };
+    let [volume, rate, position] = playback(set.as_ref());
     if properties
         .string(StringProperty::SemanticTag)
         .is_some_and(|tag| tag == "audio")
@@ -151,26 +162,27 @@ pub(super) fn publish_media(
         #[cfg(not(exact_audio))]
         return Ok(());
         #[cfg(exact_audio)]
-        {
-            let number = |id: PropId| match set.get(id as u16) {
-                Some(Value::Float(bits)) if f64::from_bits(*bits).is_finite() => {
-                    f64::from_bits(*bits) as f32
-                }
-                Some(Value::Int(n)) => *n as f32,
-                _ => 1.,
-            };
-            let volume = number(PropId::Volume).clamp(0., 1.);
-            let rate = number(PropId::PlaybackRate).clamp(0.25, 4.);
-            crate::publication::side(sides, exact_scene::AudioPlayback::new(node, volume, rate));
-        }
+        crate::publication::side(sides, exact_scene::AudioPlayback::new(node, volume, rate));
     }
     let src = match set.get(PropId::Src as u16) {
         Some(Value::Str(s)) => s.try_string()?,
         _ => String::new(),
     };
     let flags = video_flags(set.as_ref(), &src);
-    crate::publication::insert(sides, exact_scene::VideoMedia::new(node, flags, fit), src);
+    let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
+    crate::publication::insert(sides, media, src);
     Ok(())
+}
+
+/// The volume, the speed and the second to seek to, or -1 without a `currentTime`.
+#[cfg(any(test, exact_native))]
+fn playback(set: &dyn Set) -> [f32; 3] {
+    let value = |id, unset, min, max| number(set, id).unwrap_or(unset).clamp(min, max) as f32;
+    [
+        value(PropId::Volume, 1., 0., 1.),
+        value(PropId::PlaybackRate, 1., 0.25, 4.),
+        value(PropId::CurrentTime, -1., -1., f32::MAX.into()),
+    ]
 }
 
 #[cfg(any(test, exact_native))]
@@ -416,12 +428,7 @@ pub(super) fn material_row_in(
             _ => 0.0,
         }
     };
-    let group = match set.get(PropId::GlassGroup as u16) {
-        Some(Value::Float(bits)) => Some(f64::from_bits(*bits)),
-        Some(Value::Int(n)) => Some(*n as f64),
-        _ => None,
-    };
-    if let Some(value) = group.filter(|v| v.is_finite()) {
+    if let Some(value) = number(set, PropId::GlassGroup) {
         (row.group, row.group_spacing) = if value == -1.0 {
             (1, computed_style.map_or(0., resolve_auto_gap))
         } else {
@@ -586,13 +593,9 @@ pub(super) fn range_bounds_from_props(properties: &Properties) -> (f64, f64, Opt
     let Some(set) = properties.carried() else {
         return (0.0, 100.0, Some(1.0));
     };
-    let num = |id: PropId| -> Option<f64> {
-        match set.get(id as u16)? {
-            Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
-            Value::Int(n) => Some(*n as f64),
-            Value::Float(bits) => Some(f64::from_bits(*bits)).filter(|n| n.is_finite()),
-            _ => None,
-        }
+    let num = |id: PropId| match set.get(id as u16)? {
+        Value::Str(s) => s.with_str(|t| t.trim().parse::<f64>().ok().filter(|n| n.is_finite())),
+        _ => number(set.as_ref(), id),
     };
     let min = num(PropId::Min).unwrap_or(0.0);
     let max = num(PropId::Max).unwrap_or(100.0).max(min);

@@ -29,6 +29,9 @@ component App
   state isPaused = false
   state isMuted = true
   state showHero = true
+  state speed = 1
+  state loudness = 1
+  state time = 0
   action swapClip
     clip = "assets/videos/demo-b.m4v"
   action togglePause
@@ -37,16 +40,22 @@ component App
     isMuted = !isMuted
   action toggleHero
     showHero = !showHero
+  action skipAhead
+    speed = 2
+    loudness = 0.25
+    time = 12.5
   view
     column width="100%" height="100%"
       if showHero
-        video clip paused=isPaused loop=true muted=isMuted playsinline=true object-fit="cover" width="100%" height=320 border-radius=16 testId="hero-video"
+        video clip paused=isPaused loop=true muted=isMuted playbackRate=speed volume=loudness currentTime=time playsinline=true object-fit="cover" width="100%" height=320 border-radius=16 testId="hero-video"
       button press=swapClip testId="swap"
         text "Swap"
       button press=togglePause testId="pause"
         text "Pause"
       button press=toggleMute testId="mute"
         text "Mute"
+      button press=skipAhead testId="skip"
+        text "Skip"
       button press=toggleHero testId="toggle-hero"
         text "Toggle"
 "##;
@@ -103,6 +112,7 @@ component App
         assert_ne!(v1.flags & (1 << 2), 0, "muted=true");
         assert_ne!(v1.flags & (1 << 3), 0, "playsinline=true");
         assert_ne!(v1.flags & (1 << 4), 0, "local asset marked bundled");
+        assert_eq!(v1.playback, [1., 1., 0.]);
         let video_id = v1.node;
         let video_node = session
             .snapshot()
@@ -150,7 +160,20 @@ component App
             .expect("incremental EXVD tail after unmute");
         assert_eq!(tail4.upserts[0].flags & (1 << 2), 0, "muted=false");
 
-        // 5. Conditional unmount retires video node and emits removal in EXVD tail.
+        // 5. Volume, speed and time reach the player without another change.
+        let (skip_id, skip_gen) = find_button(&session, "Skip");
+        assert!(session.press(session.snapshot().header.revision, skip_id, skip_gen, 35));
+        let d5 = session
+            .take_and_acknowledge_delta()
+            .expect("delta after skip");
+        let tail5 = mirror
+            .apply(&d5)
+            .video
+            .expect("incremental EXVD tail after skip");
+        assert_eq!(tail5.upserts[0].playback, [0.25, 2., 12.5]);
+        assert_eq!(tail5.upserts[0].flags, tail4.upserts[0].flags);
+
+        // 6. Conditional unmount retires video node and emits removal in EXVD tail.
         let (toggle_id, toggle_gen) = find_button(&session, "Toggle");
         assert!(session.press(
             session.snapshot().header.revision,
@@ -158,15 +181,15 @@ component App
             toggle_gen,
             40
         ));
-        let d5 = session
+        let d6 = session
             .take_and_acknowledge_delta()
             .expect("delta after conditional unmount");
-        let tail5 = mirror
-            .apply(&d5)
+        let tail6 = mirror
+            .apply(&d6)
             .video
             .expect("EXVD removal tail after unmount");
-        assert_eq!(tail5.removals, vec![video_id]);
-        assert!(tail5.upserts.is_empty());
+        assert_eq!(tail6.removals, vec![video_id]);
+        assert!(tail6.upserts.is_empty());
     }
 
     #[test]
