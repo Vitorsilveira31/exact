@@ -9,7 +9,10 @@ use crate::geometry::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::repeat::RepeatPlan;
-use crate::simple_inline::support::{solve_empty_grid_item, solve_leaf_grid_item};
+use crate::simple_inline::support::{
+    publish_childless, solve_empty_grid_item, solve_leaf_grid_item,
+};
+use crate::simple_inline::{plain_item, ItemSolvers};
 use crate::tracks::{unit, SmallBuf};
 use alloc::rc::Rc;
 use exact_layout::*;
@@ -18,21 +21,6 @@ const ZERO: LayoutUnit = LayoutUnit::ZERO;
 const MAX_FAST_LANES: usize = 64;
 const MAX_FAST_ITEMS: usize = 16_384;
 const MAX_APPEND_BATCH: usize = 32;
-
-#[inline(never)]
-pub(crate) fn try_answer_cold_grid_lanes(
-    kind: &QuestionKind,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    let obs_mark = cold.obs_mark();
-    let res = try_answer_cold_grid_lanes_inner(kind, ctx, cold, budget);
-    if !matches!(res, Some(Ok(_))) {
-        cold.truncate_obs(obs_mark);
-    }
-    res
-}
 
 struct LanesParams<'a> {
     node: NodeKey,
@@ -48,39 +36,97 @@ struct LanesParams<'a> {
     stack_gap: LayoutUnit,
     tolerance: i64,
     tolerance_infinite: bool,
-    allow_block: bool,
-    allow_flex: bool,
-    allow_leaf: bool,
+    solvers: ItemSolvers,
 }
 
-#[inline]
-fn lane_item_record(
-    start_lane: usize,
+/// Where the next item can go: each lane's end, the lanes that hold an item, and the
+/// auto-placement cursor.
+struct LaneState {
+    ends: SmallBuf<i64, 8>,
+    has_item: u64,
+    cursor: usize,
+}
+
+/// The lanes an item takes and its start in the stacking axis.
+struct LanePlace {
+    lane: usize,
     span: usize,
+    explicit: bool,
     stack_pos: i64,
-    outer_stack: i64,
-) -> LaneItemRecord {
-    LaneItemRecord {
-        start_lane: start_lane as u16,
-        span: span as u16,
-        stack_start: stack_pos.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        outer_stack: outer_stack.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+}
+
+impl LanePlace {
+    #[inline]
+    fn record(&self, outer_stack: i64) -> LaneItemRecord {
+        let clamp = |v: i64| v.clamp(i32::MIN.into(), i32::MAX.into()) as i32;
+        LaneItemRecord {
+            start_lane: self.lane as u16,
+            span: self.span as u16,
+            stack_start: clamp(self.stack_pos),
+            outer_stack: clamp(outer_stack),
+        }
     }
 }
 
-#[inline]
-fn lane_checkpoint(
-    item_idx: usize,
-    cursor: usize,
-    running_pos: &[i64],
-    has_item: u64,
-) -> Rc<LaneCheckpoint> {
-    Rc::new(LaneCheckpoint {
-        item_idx,
-        cursor: cursor as u32,
-        running_pos: running_pos.to_vec(),
-        has_item,
-    })
+impl LaneState {
+    fn new(ends: &[i64], has_item: u64, cursor: u32) -> Self {
+        let mut buf = SmallBuf::from_elem(0, ends.len());
+        buf.copy_from_slice(ends);
+        LaneState {
+            ends: buf,
+            has_item,
+            cursor: cursor as usize,
+        }
+    }
+
+    /// The state after the last item of a recorded layout.
+    fn tail(rec: &LanesRecord) -> Self {
+        Self::new(&rec.tail_running_pos, rec.tail_has_item, rec.tail_cursor)
+    }
+
+    #[inline]
+    fn pick(&self, p: &LanesParams<'_>, cs: &BoxStyle) -> LanePlace {
+        let (explicit, span) = resolve_lane_span(cs, p.grid_axis, self.ends.len());
+        let (lane, stack_pos) = pick_lane(
+            &self.ends,
+            |t| has_item_bit(self.has_item, t),
+            self.cursor,
+            explicit,
+            span,
+            i64::from(p.stack_gap.raw()),
+            p.tolerance,
+            p.tolerance_infinite,
+        );
+        LanePlace {
+            lane,
+            span,
+            explicit: explicit.is_some(),
+            stack_pos,
+        }
+    }
+
+    #[inline]
+    fn place(&mut self, at: &LanePlace, outer_stack: i64) {
+        self.ends[at.lane..at.lane + at.span].fill(at.stack_pos + outer_stack);
+        set_item_bit(&mut self.has_item, at.lane, at.span);
+        let lanes = self.ends.len();
+        self.cursor = advance_cursor(self.cursor, at.explicit, at.lane, at.span, lanes);
+    }
+
+    fn checkpoint(&self, item_idx: usize) -> Rc<LaneCheckpoint> {
+        Rc::new(LaneCheckpoint {
+            item_idx,
+            cursor: self.cursor as u32,
+            running_pos: self.ends.to_vec(),
+            has_item: self.has_item,
+        })
+    }
+
+    fn is_at(&self, checkpoint: &LaneCheckpoint) -> bool {
+        checkpoint.cursor as usize == self.cursor
+            && checkpoint.has_item == self.has_item
+            && checkpoint.running_pos.as_slice() == &*self.ends
+    }
 }
 
 #[inline]
@@ -119,25 +165,27 @@ fn record_matches(
 
 struct SolvedChild {
     id: FragmentId,
-    size: LayoutSize,
-    overflow: LayoutRect,
-    baselines: Baselines,
-    proof: HeightProof,
+    child: ChildSummary,
     outer_stack: i64,
     offset: LayoutPoint,
     flow_y: i64,
     child_run: u64,
     contained: bool,
-    solver: Solver,
+}
+
+impl SolvedChild {
+    /// The line this item gives its container at one end of the stacking axis.
+    fn baseline(&self, last: bool) -> LayoutUnit {
+        let line = self.child.baselines.for_alignment(last);
+        unit(self.flow_y) + line.unwrap_or(self.child.size.height)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn solve_lanes_child(
     p: &LanesParams<'_>,
     ch: NodeKey,
-    start_lane: usize,
-    span: usize,
-    stack_pos: i64,
+    at: &LanePlace,
     child_prev: Option<FragmentId>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
@@ -148,185 +196,48 @@ fn solve_lanes_child(
     let s = p.info.style;
     let cinfo = tree.node_info(ch);
     let cs = cinfo.style;
-    if cs.display == Display::None
-        || !matches!(cs.position, Position::Static | Position::Relative)
-        || cs.order != 0
-        || cs.writing != Writing::default()
-        || cs.block.is_some()
-        || cinfo.has_text
-        || cinfo.deps.nan_lengths != 0
-        || !matches!(
-            cs.display,
-            Display::Block
-                | Display::Flex
-                | Display::Grid
-                | Display::GridLanes
-                | Display::InlineGridLanes
-        )
-    {
+    if !plain_item(&cinfo) {
         return None;
     }
-    let has_kids = !cinfo.children.is_empty();
-    let is_leaf = !has_kids && cinfo.has_leaf;
-    let csolver = cs.display.child_solver();
-    let span_size = span_extent(&p.track_starts, &p.track_sizes, start_lane, span);
+    let (has_kids, is_leaf) = p.solvers.supports(tree, ch, &cinfo)?;
+    // The general solver decides the scroll geometry of a childless scroll container.
+    if !has_kids && cs.is_scroll_container() {
+        return None;
+    }
+    let span_size = span_extent(&p.track_starts, &p.track_sizes, at.lane, at.span);
     let mut item_geom = lanes_item_geometry(
         &p.geom,
         s,
         cs,
         cinfo.has_leaf,
         p.grid_axis,
-        p.track_starts[start_lane],
+        p.track_starts[at.lane],
         span_size,
-        stack_pos,
+        at.stack_pos,
         calc,
     )
     .ok()?;
-    let rec_obs = cold.recording_obs();
-    let (cid, f_size, f_ov, f_bls, f_proof, child_run) = if has_kids {
-        let solver_ok = match csolver {
-            Solver::Block => p.allow_block,
-            Solver::Flex => p.allow_flex,
-            Solver::Grid => true,
-            _ => false,
-        };
-        if !solver_ok || cinfo.has_leaf || !non_scrolling_overflow(cs) {
-            return None;
-        }
-        let (cid, run) = if let Some(cached) = cold.lookup_cached(
-            ctx.arena,
-            ch,
-            csolver,
-            &item_geom.space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
-        ) {
-            (cached, 0)
-        } else {
-            let child_kind = QuestionKind::Layout(item_geom.space.clone());
-            let child_ctx = StepContext {
-                prior: None,
-                tree,
-                arena: ctx.arena,
-                node: ch,
-                key: None,
-                child: None,
-                child_proof: None,
-                provisional: ctx.provisional,
-                shaping: &[],
-                inline_cache: None,
-            };
-            let id = match cold.try_answer(csolver, &child_kind, &child_ctx, child_prev, budget) {
-                Some(Ok(FrameAnswer::Layout(id))) => id,
-                _ => return None,
-            };
-            let r = if rec_obs { cold.last_serial() } else { 0 };
-            (id, r)
-        };
-        let (sz, ov, bls, pr, oof_empty) = ctx.arena.with(cid, |f| {
-            (
-                f.size,
-                f.overflow_for_parent(cs),
-                f.baselines,
-                f.proof,
-                f.out_of_flow.is_empty(),
-            )
-        });
-        if !oof_empty {
-            ctx.arena.release(cid);
-            return None;
-        }
-        (cid, sz, ov, bls, pr, run)
-    } else if is_leaf {
-        if !p.allow_leaf
-            || cs.aspect_ratio.is_some()
-            || cs.is_scroll_container()
-            || !matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip)
-            || !matches!(cs.overflow[1], Overflow::Visible | Overflow::Clip)
-            || cs.leaf_sizing.is_replaced()
-            || matches!(cs.leaf_sizing, LeafSizing::Block { .. })
-            || tree.text_style(ch).properties.is_some()
-            || !tree
-                .leaf_source(ch)
-                .flatten()
-                .is_some_and(|src| src.natural_block_is_final())
-        {
-            return None;
-        }
-        let (w, h, pad, bl, pr) = solve_leaf_grid_item(
-            tree,
-            ch,
-            cs,
-            &mut item_geom.space,
-            item_geom.fit_inline,
-            cold.leaf_memos,
-            calc,
-        )?;
-        let bls = Baselines {
-            first: bl,
-            last: bl,
-        };
-        let sz = LayoutSize {
-            width: w,
-            height: h,
-        };
-        let run = if rec_obs { cold.alloc_serial() } else { 0 };
-        let cid = ctx.arena.insert_leaf_in_space(
-            &item_geom.space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
-            ch,
-            sz,
-            pad,
-            cs.padding_edge_inset(),
-            bls,
-            None,
-            pr,
-        );
-        let ov = LayoutRect {
-            width: w,
-            height: h,
-            ..Default::default()
-        };
-        (cid, sz, ov, bls, pr, run)
+    let (cid, child_run, child) = if has_kids {
+        let (cid, run, _) =
+            cold.layout_child(ctx, (ch, &cinfo), item_geom.space, None, child_prev, budget)?;
+        (cid, run, ctx.arena.read_child(cid, cs)?)
     } else {
-        if (cs.display == Display::Block && !p.allow_block)
-            || (cs.display == Display::Flex && !p.allow_flex)
-            || cs.is_scroll_container()
-            || !matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip)
-            || !matches!(cs.overflow[1], Overflow::Visible | Overflow::Clip)
-            || (cs.aspect_ratio.is_some() && cs.display != Display::Block)
-        {
-            return None;
-        }
-        let (w, h, pad, pr) = solve_empty_grid_item(cs, &item_geom.space, calc)?;
-        let sz = LayoutSize {
-            width: w,
-            height: h,
+        let solved = if is_leaf {
+            solve_leaf_grid_item(
+                tree,
+                ch,
+                cs,
+                &mut item_geom.space,
+                item_geom.fit_inline,
+                cold.leaf_memos,
+                calc,
+            )?
+        } else {
+            solve_empty_grid_item(cs, &item_geom.space, calc)?
         };
-        let run = if rec_obs { cold.alloc_serial() } else { 0 };
-        let cid = ctx.arena.insert_leaf_in_space(
-            &item_geom.space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
-            ch,
-            sz,
-            pad,
-            cs.padding_edge_inset(),
-            Baselines::default(),
-            (cs.display == Display::Block).then_some(ZERO),
-            pr,
-        );
-        let ov = LayoutRect {
-            width: w,
-            height: h,
-            ..Default::default()
-        };
-        (cid, sz, ov, Baselines::default(), pr, run)
+        publish_childless(ctx.arena, cold, (ch, &cinfo), &item_geom.space, solved)
     };
+    let (f_size, f_ov) = (child.size, child.overflow);
 
     let stack_axis = 1 - p.grid_axis;
     let f_logical = [f_size.width, f_size.height];
@@ -334,7 +245,7 @@ fn solve_lanes_child(
     let m_after = i64::from(item_geom.margin[stack_axis][1].unwrap_or_default().raw());
     let outer_stack = m_before + i64::from(f_logical[stack_axis].raw()) + m_after;
     let grid_off = item_geom.offset(p.grid_axis, f_logical[p.grid_axis]);
-    let stack_off = i64::from(p.geom.start[stack_axis].raw()) + stack_pos + m_before;
+    let stack_off = i64::from(p.geom.start[stack_axis].raw()) + at.stack_pos + m_before;
     let logical_off = if p.grid_axis == 0 {
         [grid_off, stack_off]
     } else {
@@ -379,16 +290,12 @@ fn solve_lanes_child(
         && offset.x + f_size.width <= total_w;
     Some(SolvedChild {
         id: cid,
-        size: f_size,
-        overflow: f_ov,
-        baselines: f_bls,
-        proof: f_proof,
+        child,
         outer_stack,
         offset,
         flow_y,
         child_run,
         contained,
-        solver: csolver,
     })
 }
 
@@ -401,33 +308,22 @@ fn record_child_obs(
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
 ) {
-    if !cold.recording_obs() {
-        return;
+    if cold.recording_obs() {
+        let solver = ctx.tree.style(ch).display.child_solver();
+        cold.record_obs(ColdObs::layout(
+            ctx.arena,
+            (p.node, Solver::Grid, my_serial),
+            (ch, solver, solved.child_run),
+            solved.id,
+        ));
     }
-    let sp_id = ctx.arena.with(solved.id, |f| f.key.0);
-    cold.record_obs(ColdObs {
-        parent: p.node,
-        parent_solver: Solver::Grid,
-        parent_run: my_serial,
-        child: ch,
-        child_solver: solved.solver,
-        child_run: (solved.child_run != 0).then_some(solved.child_run),
-        fragment: solved.id,
-        space: sp_id,
-        ineligible: false,
-        measure_unconstrained_block: false,
-        intrinsic_sizes: None,
-        max_content_only: false,
-    });
 }
 
 #[inline]
 fn finish_lanes_fragment(
     p: &LanesParams<'_>,
     list: ChildList,
-    running_pos: SmallBuf<i64, 8>,
-    has_item: u64,
-    cursor: usize,
+    lanes: LaneState,
     items: LaneItemList,
     checkpoints: Vec<Rc<LaneCheckpoint>>,
     overflow_contained: bool,
@@ -440,7 +336,7 @@ fn finish_lanes_fragment(
     cold: &mut ColdContext<'_>,
 ) -> FragmentId {
     let stack_axis = 1 - p.grid_axis;
-    let stack_content = unit(running_pos.iter().copied().max().unwrap_or(0));
+    let stack_content = unit(lanes.ends.iter().copied().max().unwrap_or(0));
     let [smin, smax] = p.geom.limits[stack_axis];
     let stack_inner = p.geom.basis[stack_axis].unwrap_or_else(|| stack_content.max(smin).min(smax));
     let total_size = if p.grid_axis == 0 {
@@ -472,7 +368,6 @@ fn finish_lanes_fragment(
     };
     let frag = Fragment {
         node: p.node,
-        key: ctx.key.unwrap_or_default(),
         size: total_size,
         children: list,
         baselines,
@@ -483,12 +378,7 @@ fn finish_lanes_fragment(
         provisional: ctx.provisional,
         ..Default::default()
     };
-    let id = if ctx.key.is_some() {
-        ctx.arena.insert(frag)
-    } else {
-        ctx.arena
-            .insert_in_space(p.space, p.info.deps, p.info.hints, p.info.epoch, frag)
-    };
+    let id = ctx.arena.insert_box(ctx.key, p.space, p.info, frag);
     if save_record && p.grid_axis == 0 {
         let space_id = ctx.arena.with(id, |f| f.key.0);
         let rec = LanesRecord {
@@ -513,9 +403,9 @@ fn finish_lanes_fragment(
             align_items: p.info.style.align_items,
             checkpoints,
             overflow_contained,
-            tail_cursor: cursor as u32,
-            tail_running_pos: running_pos.into_vec(),
-            tail_has_item: has_item,
+            tail_cursor: lanes.cursor as u32,
+            tail_running_pos: lanes.ends.into_vec(),
+            tail_has_item: lanes.has_item,
             items,
         };
         ctx.arena.set_lanes_record(p.node, Some(Rc::new(rec)));
@@ -636,13 +526,9 @@ fn try_append_grid_lanes(
     ) {
         return None;
     }
-    let k = p.track_starts.len();
     let mut new_items = rec.items.clone();
     let mut checkpoints = rec.checkpoints.clone();
-    let mut running_pos = SmallBuf::<i64, 8>::from_elem(0, k);
-    running_pos.copy_from_slice(&rec.tail_running_pos);
-    let mut has_item = rec.tail_has_item;
-    let mut cursor = rec.tail_cursor as usize;
+    let mut lanes = LaneState::tail(rec);
     let mut overflow_contained = rec.overflow_contained && p.geom.basis[1].is_none();
     let mut overflow_accum = if overflow_contained {
         LayoutRect::default()
@@ -651,43 +537,24 @@ fn try_append_grid_lanes(
     };
     let mut baselines = ctx.arena.with(pf, |f| f.baselines);
     let mut proved = ctx.arena.with(pf, |f| f.proof != HeightProof::Unproved);
-    let stack_gap_raw = i64::from(p.stack_gap.raw());
 
     for i in prev_len..kids.len() {
         if i % LANE_CHECKPOINT_STRIDE == 0 {
-            checkpoints.push(lane_checkpoint(i, cursor, &running_pos, has_item));
+            checkpoints.push(lanes.checkpoint(i));
         }
         let ch = kids[i];
         let cs = ctx.tree.style(ch);
-        let (explicit, span) = resolve_lane_span(cs, 0, k);
-        let (start_lane, stack_pos) = pick_lane(
-            &running_pos,
-            |t| has_item_bit(has_item, t),
-            cursor,
-            explicit,
-            span,
-            stack_gap_raw,
-            p.tolerance,
-            p.tolerance_infinite,
-        );
-        let solved =
-            solve_lanes_child(p, ch, start_lane, span, stack_pos, None, ctx, cold, budget)?;
-        let new_end = stack_pos + solved.outer_stack;
-        for t in start_lane..(start_lane + span) {
-            running_pos[t] = new_end;
-        }
-        set_item_bit(&mut has_item, start_lane, span);
-        cursor = advance_cursor(cursor, explicit.is_some(), start_lane, span, k);
-        let b = solved.baselines;
-        baselines.last =
-            Some(unit(solved.flow_y) + b.last.or(b.first).unwrap_or(solved.size.height));
-        proved &= solved.proof != HeightProof::Unproved;
+        let at = lanes.pick(p, cs);
+        let solved = solve_lanes_child(p, ch, &at, None, ctx, cold, budget)?;
+        lanes.place(&at, solved.outer_stack);
+        baselines.last = Some(solved.baseline(true));
+        proved &= solved.child.proof != HeightProof::Unproved;
         if overflow_contained && !solved.contained {
             overflow_contained = false;
             overflow_accum = ctx.arena.with(pf, |f| f.overflow);
         }
         if !overflow_contained {
-            overflow_accum = union(overflow_accum, solved.overflow, solved.offset);
+            overflow_accum = union(overflow_accum, solved.child.overflow, solved.offset);
         }
         record_child_obs(p, my_serial, ch, &solved, ctx, cold);
         list.push_retained(
@@ -697,12 +564,7 @@ fn try_append_grid_lanes(
                 fragment: solved.id,
             },
         );
-        new_items.push(lane_item_record(
-            start_lane,
-            span,
-            stack_pos,
-            solved.outer_stack,
-        ));
+        new_items.push(at.record(solved.outer_stack));
     }
 
     budget.charge(needed);
@@ -713,9 +575,7 @@ fn try_append_grid_lanes(
     Some(finish_lanes_fragment(
         p,
         list,
-        running_pos,
-        has_item,
-        cursor,
+        lanes,
         new_items,
         checkpoints,
         overflow_contained,
@@ -796,9 +656,7 @@ fn try_patch_grid_lanes(
         return Some(finish_lanes_fragment(
             p,
             list,
-            SmallBuf::Heap(rec.tail_running_pos.clone()),
-            rec.tail_has_item,
-            rec.tail_cursor as usize,
+            LaneState::tail(rec),
             rec.items.clone(),
             rec.checkpoints.clone(),
             true,
@@ -814,8 +672,6 @@ fn try_patch_grid_lanes(
 
     let first_dirty = first_dirty.min(n);
     let end_dirty = end_dirty.min(n);
-    let k = p.track_starts.len();
-    let stack_gap_raw = i64::from(p.stack_gap.raw());
     let dirty_count = end_dirty.saturating_sub(first_dirty);
     let min_budget = (dirty_count as u32).saturating_mul(3).saturating_add(4);
     if budget.remaining < min_budget {
@@ -840,21 +696,16 @@ fn try_patch_grid_lanes(
     // O(1) jump to the checkpoint immediately preceding `first_dirty`.
     let cp_idx = (first_dirty / LANE_CHECKPOINT_STRIDE).min(rec.checkpoints.len() - 1);
     let cp = &rec.checkpoints[cp_idx];
-    let mut running_pos = SmallBuf::<i64, 8>::from_elem(0, k);
-    running_pos.copy_from_slice(&cp.running_pos);
-    let mut has_item = cp.has_item;
-    let mut cursor = cp.cursor as usize;
+    let mut lanes = LaneState::new(&cp.running_pos, cp.has_item, cp.cursor);
     for j in cp.item_idx..first_dirty {
         let old = rec.items.get(j)?;
-        let st = old.start_lane as usize;
-        let sp = old.span as usize;
-        let end_y = i64::from(old.stack_start) + i64::from(old.outer_stack);
-        for t in st..(st + sp) {
-            running_pos[t] = end_y;
-        }
-        set_item_bit(&mut has_item, st, sp);
-        let explicit = is_explicit_placement(ctx.tree.style(kids[j]), 0);
-        cursor = advance_cursor(cursor, explicit, st, sp, k);
+        let at = LanePlace {
+            lane: old.start_lane as usize,
+            span: old.span as usize,
+            explicit: is_explicit_placement(ctx.tree.style(kids[j]), 0),
+            stack_pos: i64::from(old.stack_start),
+        };
+        lanes.place(&at, i64::from(old.outer_stack));
     }
 
     let mut new_items = rec.items.clone();
@@ -868,20 +719,13 @@ fn try_patch_grid_lanes(
         if i % LANE_CHECKPOINT_STRIDE == 0 {
             let slot = i / LANE_CHECKPOINT_STRIDE;
             if i >= end_dirty {
-                if let Some(old_cp) = rec.checkpoints.get(slot) {
-                    if old_cp.cursor as usize == cursor
-                        && old_cp.has_item == has_item
-                        && old_cp.running_pos.as_slice() == &*running_pos
-                    {
-                        running_pos.copy_from_slice(&rec.tail_running_pos);
-                        has_item = rec.tail_has_item;
-                        cursor = rec.tail_cursor as usize;
-                        converged = true;
-                        break;
-                    }
+                if rec.checkpoints.get(slot).is_some_and(|cp| lanes.is_at(cp)) {
+                    lanes = LaneState::tail(rec);
+                    converged = true;
+                    break;
                 }
             }
-            let updated = lane_checkpoint(i, cursor, &running_pos, has_item);
+            let updated = lanes.checkpoint(i);
             let cps = checkpoints.get_or_insert_with(|| rec.checkpoints.clone());
             if slot < cps.len() {
                 cps[slot] = updated;
@@ -892,17 +736,7 @@ fn try_patch_grid_lanes(
 
         let ch = kids[i];
         let cs = ctx.tree.style(ch);
-        let (explicit, span) = resolve_lane_span(cs, 0, k);
-        let (start_lane, stack_pos) = pick_lane(
-            &running_pos,
-            |t| has_item_bit(has_item, t),
-            cursor,
-            explicit,
-            span,
-            stack_gap_raw,
-            p.tolerance,
-            p.tolerance_infinite,
-        );
+        let at = lanes.pick(p, cs);
         let old_rec = rec.items.get(i)?;
         let old_placed = *list.get(i)?;
         let in_dirty = if has_bookmark {
@@ -916,15 +750,15 @@ fn try_patch_grid_lanes(
         };
         let old_lane = old_rec.start_lane as usize;
         let old_span = old_rec.span as usize;
-        let same_width = span == old_span
+        let same_width = at.span == old_span
             && (p.equal_tracks
-                || span_extent(&p.track_starts, &p.track_sizes, start_lane, span)
+                || span_extent(&p.track_starts, &p.track_sizes, at.lane, at.span)
                     == span_extent(&p.track_starts, &p.track_sizes, old_lane, old_span));
 
         if !in_dirty && same_width {
             // Pure integer waterfall re-pack — zero child relayout even across lane flips!
-            let dx = p.track_starts[start_lane] - p.track_starts[old_lane];
-            let dy = stack_pos - i64::from(old_rec.stack_start);
+            let dx = p.track_starts[at.lane] - p.track_starts[old_lane];
+            let dy = at.stack_pos - i64::from(old_rec.stack_start);
             if dx != 0 || dy != 0 {
                 let new_off = LayoutPoint {
                     x: unit(i64::from(old_placed.offset.x.raw()) + dx),
@@ -943,13 +777,8 @@ fn try_patch_grid_lanes(
                 }
             }
             let outer_stack = i64::from(old_rec.outer_stack);
-            let new_end = stack_pos + outer_stack;
-            for t in start_lane..(start_lane + span) {
-                running_pos[t] = new_end;
-            }
-            set_item_bit(&mut has_item, start_lane, span);
-            cursor = advance_cursor(cursor, explicit.is_some(), start_lane, span, k);
-            let updated_rec = lane_item_record(start_lane, span, stack_pos, outer_stack);
+            lanes.place(&at, outer_stack);
+            let updated_rec = at.record(outer_stack);
             if updated_rec != old_rec {
                 new_items.set(i, updated_rec);
             }
@@ -958,33 +787,17 @@ fn try_patch_grid_lanes(
                 cold.mark_transient_decline();
                 return None;
             }
-            let solved = solve_lanes_child(
-                p,
-                ch,
-                start_lane,
-                span,
-                stack_pos,
-                Some(old_placed.fragment),
-                ctx,
-                cold,
-                budget,
-            )?;
+            let solved =
+                solve_lanes_child(p, ch, &at, Some(old_placed.fragment), ctx, cold, budget)?;
             if !solved.contained {
                 ctx.arena.release(solved.id);
                 return None;
             }
-            let new_end = stack_pos + solved.outer_stack;
-            for t in start_lane..(start_lane + span) {
-                running_pos[t] = new_end;
-            }
-            set_item_bit(&mut has_item, start_lane, span);
-            cursor = advance_cursor(cursor, explicit.is_some(), start_lane, span, k);
+            lanes.place(&at, solved.outer_stack);
             if i == 0 {
-                first_bl = Some(
-                    unit(solved.flow_y) + solved.baselines.first.unwrap_or(solved.size.height),
-                );
+                first_bl = Some(solved.baseline(false));
             }
-            proved &= solved.proof != HeightProof::Unproved;
+            proved &= solved.child.proof != HeightProof::Unproved;
             record_child_obs(p, my_serial, ch, &solved, ctx, cold);
             list.replace(
                 ctx.arena,
@@ -995,10 +808,7 @@ fn try_patch_grid_lanes(
                 },
             );
             ctx.arena.release(solved.id);
-            new_items.set(
-                i,
-                lane_item_record(start_lane, span, stack_pos, solved.outer_stack),
-            );
+            new_items.set(i, at.record(solved.outer_stack));
             resolved_count = resolved_count.saturating_add(1);
         }
     }
@@ -1031,9 +841,7 @@ fn try_patch_grid_lanes(
     Some(finish_lanes_fragment(
         p,
         list,
-        running_pos,
-        has_item,
-        cursor,
+        lanes,
         new_items,
         checkpoints.unwrap_or_else(|| rec.checkpoints.clone()),
         true,
@@ -1062,14 +870,13 @@ fn solve_cold_grid_lanes(
         cold.mark_transient_decline();
         return None;
     }
-    let k = p.track_starts.len();
-    let stack_gap_raw = i64::from(p.stack_gap.raw());
-    let rec_obs = cold.recording_obs();
-    let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
+    let my_serial = cold.alloc_serial();
 
-    let mut running_pos = SmallBuf::<i64, 8>::from_elem(0, k);
-    let mut has_item = 0u64;
-    let mut cursor = 0usize;
+    let mut lanes = LaneState {
+        ends: SmallBuf::from_elem(0, p.track_starts.len()),
+        has_item: 0,
+        cursor: 0,
+    };
     let mut list = ChildList::with_hint(n);
     let mut record_items = if p.grid_axis == 0 {
         LaneItemList::with_capacity(n)
@@ -1088,45 +895,25 @@ fn solve_cold_grid_lanes(
 
     for (i, &ch) in kids.iter().enumerate() {
         if p.grid_axis == 0 && i % LANE_CHECKPOINT_STRIDE == 0 {
-            checkpoints.push(lane_checkpoint(i, cursor, &running_pos, has_item));
+            checkpoints.push(lanes.checkpoint(i));
         }
         let cs = ctx.tree.style(ch);
-        let (explicit, span) = resolve_lane_span(cs, p.grid_axis, k);
-        let (start_lane, stack_pos) = pick_lane(
-            &running_pos,
-            |t| has_item_bit(has_item, t),
-            cursor,
-            explicit,
-            span,
-            stack_gap_raw,
-            p.tolerance,
-            p.tolerance_infinite,
-        );
+        let at = lanes.pick(p, cs);
         let child_prev = cold
             .prev
             .and_then(|pf| ctx.arena.prev_child_at(pf, i, ch))
             .map(|(id, _)| id);
-        let solved = solve_lanes_child(
-            p, ch, start_lane, span, stack_pos, child_prev, ctx, cold, budget,
-        )?;
-        let new_end = stack_pos + solved.outer_stack;
-        for t in start_lane..(start_lane + span) {
-            running_pos[t] = new_end;
-        }
-        set_item_bit(&mut has_item, start_lane, span);
-        cursor = advance_cursor(cursor, explicit.is_some(), start_lane, span, k);
+        let solved = solve_lanes_child(p, ch, &at, child_prev, ctx, cold, budget)?;
+        lanes.place(&at, solved.outer_stack);
         if baselines.first.is_none() {
-            baselines.first =
-                Some(unit(solved.flow_y) + solved.baselines.first.unwrap_or(solved.size.height));
+            baselines.first = Some(solved.baseline(false));
         }
-        let b = solved.baselines;
-        baselines.last =
-            Some(unit(solved.flow_y) + b.last.or(b.first).unwrap_or(solved.size.height));
-        proved &= solved.proof != HeightProof::Unproved;
+        baselines.last = Some(solved.baseline(true));
+        proved &= solved.child.proof != HeightProof::Unproved;
         if overflow_contained && !solved.contained {
             overflow_contained = false;
         }
-        overflow_accum = union(overflow_accum, solved.overflow, solved.offset);
+        overflow_accum = union(overflow_accum, solved.child.overflow, solved.offset);
         record_child_obs(p, my_serial, ch, &solved, ctx, cold);
         list.push_retained(
             ctx.arena,
@@ -1136,12 +923,7 @@ fn solve_cold_grid_lanes(
             },
         );
         if p.grid_axis == 0 {
-            record_items.push(lane_item_record(
-                start_lane,
-                span,
-                stack_pos,
-                solved.outer_stack,
-            ));
+            record_items.push(at.record(solved.outer_stack));
         }
     }
 
@@ -1153,9 +935,7 @@ fn solve_cold_grid_lanes(
     Some(finish_lanes_fragment(
         p,
         list,
-        running_pos,
-        has_item,
-        cursor,
+        lanes,
         record_items,
         checkpoints,
         overflow_contained,
@@ -1169,27 +949,15 @@ fn solve_cold_grid_lanes(
     ))
 }
 
+/// The cold path of a grid-lanes container. The caller has admitted its question.
 #[inline(never)]
-fn try_answer_cold_grid_lanes_inner(
+pub(crate) fn try_answer_cold_grid_lanes(
     kind: &QuestionKind,
+    sp: &ConstraintSpace,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    if ctx.provisional.is_some() || !cold.has_builtin(Solver::Grid) || cold.is_declined(ctx.node) {
-        return None;
-    }
-    let (QuestionKind::Layout(sp) | QuestionKind::Measure(sp)) = kind else {
-        return None;
-    };
-    if sp.fragmentainer.is_some()
-        || sp.exclusions.is_some()
-        || sp.writing != Writing::default()
-        || sp.available[0] == Available::MinContent
-        || sp.available[1] == Available::MinContent
-    {
-        return None;
-    }
     let tree = ctx.tree;
     let node = ctx.node;
     let info = tree.node_info(node);
@@ -1235,9 +1003,6 @@ fn try_answer_cold_grid_lanes_inner(
     let (tolerance, tolerance_infinite) =
         resolve_tolerance(s, tree.text_style(node), geom.basis[stack_axis], calc).ok()?;
     let equal_tracks = track_sizes.iter().all(|&w| w == track_sizes[0]);
-    let allow_block = cold.has_builtin(Solver::Block);
-    let allow_flex = cold.has_builtin(Solver::Flex);
-    let allow_leaf = cold.has_builtin_leaf();
 
     let params = LanesParams {
         node,
@@ -1253,9 +1018,7 @@ fn try_answer_cold_grid_lanes_inner(
         stack_gap,
         tolerance,
         tolerance_infinite,
-        allow_block,
-        allow_flex,
-        allow_leaf,
+        solvers: ItemSolvers::new(cold, s),
     };
 
     if grid_axis == 0 {

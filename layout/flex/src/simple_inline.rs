@@ -11,6 +11,7 @@ use crate::geometry::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use abs::{place_simple_abs_children, solve_abs_only_flex};
+use entry::solve_simple_flex_buf;
 pub(crate) use entry::try_answer_simple_flex;
 use exact_layout::*;
 use patch::{
@@ -20,9 +21,9 @@ use support::{
     all_zero_edges, block_has_only_abs_children, child_layout_space, cold_child_intrinsic,
     fill_deferred_minimums, fill_minimum, held_max_content_width, insert_childless, leaf_widths,
     measure_leaf_cross, prebuilt_info, ratio_transfer, reads_incoming_percent, resolve_border_axis,
-    resolve_line_flex, root_container_is_simple, simple_max_content_width, validate_flex_children,
-    ContainerMetrics, OptU, PrebuiltGuard, SimpleItem, SimpleLine, SmallLines, ALLOW_BLOCK,
-    ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_DEPTH, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    resolve_line_flex, root_container_is_simple, simple_max_content_width, stands_at_its_size,
+    validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleItem, SimpleLine,
+    SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -89,7 +90,17 @@ fn solve_simple_flex(
     };
     let (mut sole_flex, visible_kids, abs_count, has_container, any_explicit_flex_basis) =
         validate_flex_children(
-            tree, ctx.arena, node, s, a, kids, cold.prev, depth, allowed, validated,
+            tree,
+            ctx.arena,
+            node,
+            s,
+            a,
+            kids,
+            cold.prev,
+            depth,
+            allowed,
+            validated,
+            cold.answers_generally(),
         )?;
     // A container with no in-flow item is sized by its own style alone. Validation has
     // refused an absolute child whose containing block is not this box.
@@ -264,9 +275,8 @@ fn solve_simple_flex(
         1..=2 => run_buf!(2),
         3..=4 => run_buf!(4),
         5..=8 => run_buf!(8),
-        9..=MAX_INLINE_ITEMS => run_buf!(MAX_INLINE_ITEMS),
-        17..=32 if depth >= 20 => run_buf!(32),
-        33..=64 if depth >= 28 => run_buf!(64),
+        9..=MAX_INLINE_ITEMS if depth >= 16 => run_buf!(MAX_INLINE_ITEMS),
+        17..=32 if depth >= 40 => run_buf!(32),
         _ => {
             let mut items = vec![SimpleItem::EMPTY; visible_kids];
             let mut ids = if has_container {
@@ -274,7 +284,8 @@ fn solve_simple_flex(
             } else {
                 Vec::new()
             };
-            solve_simple_flex_items(
+            let mut guard = PrebuiltGuard::new(ctx.arena, &mut ids);
+            let id = solve_simple_flex_items(
                 node,
                 &info,
                 space,
@@ -286,46 +297,18 @@ fn solve_simple_flex(
                 depth,
                 &metrics,
                 &mut items,
-                &mut ids,
-            )
+                &mut guard,
+            );
+            if id.is_none() {
+                guard.keep(tree, cold);
+            }
+            id
         }
     };
     if res.is_none() {
         cold.truncate_obs(obs_mark);
     }
     res
-}
-
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn solve_simple_flex_buf<const N: usize>(
-    node: NodeKey,
-    info: &NodeInfo<'_>,
-    space: &ConstraintSpace,
-    key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-    depth: u8,
-    m: &ContainerMetrics,
-) -> Option<FragmentId> {
-    let mut items = [SimpleItem::EMPTY; N];
-    let mut ids = [None; N];
-    solve_simple_flex_items(
-        node,
-        info,
-        space,
-        key,
-        provisional,
-        ctx,
-        cold,
-        budget,
-        depth,
-        m,
-        &mut items,
-        &mut ids,
-    )
 }
 
 #[inline(never)]
@@ -342,7 +325,7 @@ fn solve_simple_flex_items(
     depth: u8,
     m: &ContainerMetrics,
     items: &mut [SimpleItem],
-    ids: &mut [Option<FragmentId>],
+    guard: &mut PrebuiltGuard<'_>,
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
     let s = info.style;
@@ -357,7 +340,6 @@ fn solve_simple_flex_items(
     let wrap_limit = c_inner[a];
     let prev = cold.prev;
 
-    let mut guard = PrebuiltGuard::new(ctx.arena, ids);
     let mut lines = SmallLines::new_one();
     // How far unmeasured automatic minimums could raise the hypothetical sizes.
     let mut bound_excess = 0i64;
@@ -1012,7 +994,8 @@ fn solve_simple_flex_items(
             if it.is_container() {
                 let reuse = guard.ids[idx].is_some()
                     && it.prebuilt_size[a] == main_border
-                    && !it.reads_definite_main();
+                    && !it.reads_definite_main()
+                    && stands_at_its_size(it, a, ctx);
                 if reuse {
                     it.cross_used = it.prebuilt_size[b];
                 } else {
@@ -1031,6 +1014,7 @@ fn solve_simple_flex_items(
                         None
                     };
                     let child_space = child_layout_space(space.env, m, it, true, interim);
+                    let held = cold.hold_general(interim.is_some());
                     let child_id = resolve_flex_child_container(
                         it,
                         idx,
@@ -1042,7 +1026,9 @@ fn solve_simple_flex_items(
                         cold,
                         budget,
                         depth,
-                    )?;
+                    );
+                    cold.general_held = held;
+                    let child_id = child_id?;
                     let (sz, ov, bl, pr, oof_empty) =
                         prebuilt_info(ctx.arena, child_id, tree.style(it.node));
                     if !oof_empty {
@@ -1142,10 +1128,18 @@ fn solve_simple_flex_items(
             } else {
                 false
             };
-            if final_cross == it.prebuilt_size[b] && !became_definite {
+            if final_cross == it.prebuilt_size[b]
+                && !became_definite
+                && (it.cross_known.is_some() || stands_at_its_size(it, b, ctx))
+            {
                 continue;
             }
-            let child_space = child_layout_space(space.env, m, it, true, Some(final_cross));
+            // A column item's height was measured at its own max-content width. At the line's
+            // width its content can be shorter, which changes the line: `None` leaves it.
+            let content_height =
+                b == 0 && !it.basis_definite() && it.prebuilt_size[1] == it.target + it.edges[1];
+            let child_space =
+                child_layout_space(space.env, m, it, !content_height, Some(final_cross));
             let child_id = resolve_flex_child_container(
                 it,
                 idx,
@@ -1160,7 +1154,7 @@ fn solve_simple_flex_items(
             )?;
             let (sz, ov, bl, pr, oof_empty) =
                 prebuilt_info(ctx.arena, child_id, tree.style(it.node));
-            if !oof_empty {
+            if !oof_empty || (content_height && sz[1] != it.prebuilt_size[1]) {
                 ctx.arena.release(child_id);
                 return None;
             }

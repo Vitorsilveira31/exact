@@ -112,27 +112,40 @@ pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))
 }
 
+/// Core opens a new window for these targets on every host that has windows.
+pub fn new_window_target(target: &str) -> bool {
+    target.eq_ignore_ascii_case("_blank") || target.starts_with("_exact_")
+}
+
+/// Whether an AppKit link can open a window.
+pub fn plan_uses_window_links(plan: &Plan) -> bool {
+    window_links(plan, true)
+}
+
+/// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
+/// the navigation root. Core gives that handler every followed link before the link's target,
+/// also in a shared component, whose declaration has no parent chain back to the root.
+pub fn plan_uses_scene_links(plan: &Plan) -> bool {
+    !view_root(plan).is_some_and(|root| crate::handles(plan, &root, EventKind::Navigate))
+        && window_links(plan, false)
+}
+
 // Only internal links send Navigate to Core. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-pub fn plan_uses_window_links(plan: &Plan) -> bool {
+fn window_links(plan: &Plan, appkit: bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
         let mut settings = false;
         for binding in node_bindings(plan, &node) {
-            if binding.kind != BindingKind::Prop {
-                continue;
-            }
-            if binding.id == PropId::Href as u16 {
+            if binding.is_prop(PropId::Href) {
                 internal = literal_string(plan, binding.expr)
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
-            } else if binding.id == PropId::Target as u16 {
+            } else if binding.is_prop(PropId::Target) {
                 target = Some(literal_string(plan, binding.expr).is_none_or(|value| {
-                    value.eq_ignore_ascii_case("_blank")
-                        || value.starts_with("_exact_")
-                        || appkit_window_name(value)
+                    new_window_target(value) || appkit && appkit_window_name(value)
                 }));
-            } else if binding.id == PropId::AccessibilityKeyShortcuts as u16 {
+            } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
         }
@@ -170,13 +183,9 @@ pub struct KeyListeners {
 /// Preserve declaration identity for admission and host feature selection.
 pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId, NodesRow)> + '_ {
     (0..)
+        .map(NodesId)
         .zip(plan.nodes.iter())
-        .filter_map(move |(index, node)| {
-            node.handlers
-                .iter()
-                .any(|h| plan.handler(h).event == event)
-                .then_some((NodesId(index), node))
-        })
+        .filter(move |(_, node)| crate::handles(plan, node, event))
 }
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
@@ -376,16 +385,19 @@ const SNAP: u8 = 64;
 #[cfg(not(exact_core_no_std))]
 const PRESENTATION: u8 = 128;
 
+fn view_root(plan: &Plan) -> Option<NodesRow> {
+    plan.nodes.iter().find(|node| {
+        node.parent.is_none() && node.arm.is_none() && node.surface.is_none() && node.order == 0
+    })
+}
+
 /// Before the first scene, only a literal on the unconditional root can request cover.
 pub fn opening_viewport_cover(plan: &Plan) -> bool {
-    let Some(root) = plan.nodes.iter().find(|node| {
-        node.parent.is_none() && node.arm.is_none() && node.surface.is_none() && node.order == 0
-    }) else {
-        return false;
-    };
-    node_bindings(plan, &root).any(|b| {
-        b.is_prop(crate::vocab::PropId::ViewportFit)
-            && crate::literal_value(plan, &b).is_some_and(|v| v.as_str() == Some("cover"))
+    view_root(plan).is_some_and(|root| {
+        node_bindings(plan, &root).any(|b| {
+            b.is_prop(PropId::ViewportFit)
+                && crate::literal_value(plan, &b).is_some_and(|v| v.as_str() == Some("cover"))
+        })
     })
 }
 

@@ -130,14 +130,7 @@ impl MeasuredBlockFrame {
                 content.finish(style, size, reverse)
             });
             if scroll.is_none() {
-                self.include_overflow(
-                    LayoutRect {
-                        width: size.width,
-                        height: size.height,
-                        ..Default::default()
-                    },
-                    LayoutPoint::default(),
-                );
+                self.include_overflow(border_box(size), LayoutPoint::default());
             }
             let overflow = scroll
                 .as_deref()

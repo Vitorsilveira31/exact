@@ -997,3 +997,36 @@ fn seeded_saved_reply_formats_offline_but_copies_and_saves_source() {
     assert!(app.host.find("format-reply").is_none());
     assert_eq!(app.host.text("body").as_deref(), Some(source));
 }
+
+#[test]
+fn seeded_wide_thread_keeps_lines_short_and_search_in_place() {
+    let mut app = open(
+        r#"{"messages":[{"role":"user","content":"What should I bring?"},{"role":"assistant","content":"A sketchbook."}]}"#,
+    );
+    let show = |f, _| Ok(f);
+    let original = app.input_face().unwrap().0.area;
+    app.dispatch(Input::Resize((1920, 900), 96), show).unwrap();
+    let wide = app.input_face().unwrap().0.area;
+    assert_eq!(wide.x, 400);
+    app.host.press(app.host.find("read").unwrap()).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    let thread = app.host.find("thread").unwrap();
+    let frame = app.host.presented().unwrap();
+    let port = frame
+        .scrollers
+        .iter()
+        .find(|s| s.node == thread)
+        .unwrap()
+        .port;
+    assert_eq!(port.w, 768);
+    assert_eq!(port.x * 2 + port.w, 1920);
+    assert_eq!(app.input_face().unwrap().0.area, wide);
+    let second = app.host.find("details-2").unwrap();
+    app.host.press(second).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(app.input_face().unwrap().0.area, wide);
+    assert_eq!(app.host.text("body").as_deref(), Some("A sketchbook."));
+    app.dispatch(Input::Resize((640, 480), 96), show).unwrap();
+    assert_eq!(app.input_face().unwrap().0.area, original);
+    visible(&app, 1);
+}

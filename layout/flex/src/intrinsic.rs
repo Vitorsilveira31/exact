@@ -592,6 +592,17 @@ fn simple_flex_intrinsic(
         ZERO
     };
     let sum_min = is_row && s.flex_wrap == FlexWrap::Nowrap;
+    // A negative margin can take a wrapping row's max-content sum below the min-content
+    // width of its widest item, which bounds it.
+    let max_content_only = max_content_only
+        && (!is_row
+            || sum_min
+            || kids.iter().all(|&ch| {
+                let mut margins = tree.style(ch).margin.iter();
+                margins.all(|m| {
+                    matches!(m, LengthValue::Auto) || matches!(m, LengthValue::Px(v) if *v >= 0.)
+                })
+            }));
     let mut sums = [0i64; 2];
     let mut count = 0usize;
 

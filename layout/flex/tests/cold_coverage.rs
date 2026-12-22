@@ -2,9 +2,13 @@
 //! Trees the cold fast path solves inside the root's frame lay out as the general path
 //! lays them out, scroll geometry included (LLP 1186, "Cold layout").
 
+#[path = "cold_coverage/declined.rs"]
+mod declined;
 #[path = "cold_coverage/edits.rs"]
 mod edits;
 mod support;
+#[path = "cold_coverage/widths.rs"]
+mod widths;
 use exact_layout::*;
 use exact_layout_flex::{flex_factory, general_flex_factory};
 use support::{container, flat, item, px};
@@ -52,14 +56,9 @@ fn counted(node: NodeKey, q: &QuestionKind) -> Result<Box<dyn SolverFrame>, Layo
     Ok(Box::new(Counted(flex_factory(node, q)?)))
 }
 
-/// Lays out `tree` from `root` in a transaction, either all at once, as a product's
-/// synchronous turn does, or one charge at a time.
-fn turn(tree: SimpleTree, root: NodeKey, flex: SolverFactory, whole: bool) -> CanonicalTree {
-    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
-    registry.flex = flex;
-    registry.register_measured_leaves();
-    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
-    job.begin_txn();
+/// Finishes the turn `job` has begun, either all at once, as a product's synchronous turn
+/// does, or one charge at a time.
+fn flush(job: &mut LayoutSession, root: NodeKey, whole: bool) {
     let slices = LayoutCheckpoints::default();
     let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
     let mut task = job.txn_revalidate_roots(&roots, &slices);
@@ -75,18 +74,28 @@ fn turn(tree: SimpleTree, root: NodeKey, flex: SolverFactory, whole: bool) -> Ca
     .unwrap();
     drop(task);
     while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+}
+
+/// Lays out `tree` from `root` in a transaction, as [`flush`] does.
+fn turn(tree: SimpleTree, root: NodeKey, flex: SolverFactory, whole: bool) -> CanonicalTree {
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = flex;
+    registry.register_measured_leaves();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    job.begin_txn();
+    flush(&mut job, root, whole);
     canonicalize_fragment_tree(job.arena(), job.accepted_fragment(root).unwrap())
 }
 
-/// Each fragment's box, size and children's offsets: a layout without its epochs.
-fn shapes(tree: &CanonicalTree) -> Vec<(NodeKey, LayoutSize, Vec<LayoutPoint>)> {
-    let shape = |f: &Fragment| {
-        (
-            f.node,
-            f.size,
-            f.children.iter().map(|c| c.offset).collect(),
-        )
-    };
+/// A fragment's box, size and children's offsets: a layout without its epochs.
+type Shape = (NodeKey, LayoutSize, Vec<LayoutPoint>);
+
+fn shape(f: &Fragment) -> Shape {
+    let offsets = f.children.iter().map(|c| c.offset).collect();
+    (f.node, f.size, offsets)
+}
+
+fn shapes(tree: &CanonicalTree) -> Vec<Shape> {
     tree.fragments.iter().map(shape).collect()
 }
 

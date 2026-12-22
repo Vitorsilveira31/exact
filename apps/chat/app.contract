@@ -215,7 +215,7 @@ component Chat:
   view:
     column keydown=navigate width="100%" height="100%" padding=16 gap=14 box-sizing="border-box" background-color="light-dark(#f5f6fb, #171822)":
       head title="Chat history"
-      row height=36 align-items="center" gap=10 flex-shrink=0:
+      row height=36 align-items="center" gap=10 flex-shrink=0 align-self="center" width="100%" max-width=1120:
         column justify-content="center" gap=4 width=26 height=26:
           column width=22 height=10 border-radius=5 background-color="light-dark(#514ab7, #bfb8ff)"
           row justify-content="flex-end":
@@ -230,7 +230,7 @@ component Chat:
           button (inContext ? "Back to results" : "Show in chat") press=showContext aria-keyshortcuts="Control+Enter" testId="context" width=136 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
         if !reading && !inContext && thread.messages.length > 0:
           button (replies ? "All messages" : "Replies only") press=filterResults(!replies, withImages) aria-keyshortcuts="F5" testId="toggle" width=120 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
-      row height=34 gap=12 align-items="center" flex-shrink=0:
+      row height=34 gap=12 align-items="center" flex-shrink=0 align-self="center" width="100%" max-width=1120:
         input value=query input=search submit=nextHit inputmode="search" placeholder="Search messages" aria-label="Search messages" maxlength=256 height=34 flex=1 min-width=0 testId="search"
         if hasImages:
           button (withImages ? "✓ With images" : "With images") aria-label="With images" aria-pressed=withImages press=filterResults(replies, !withImages) disabled=(reading || inContext) testId="images" width=126 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 border-radius=6 color=(withImages ? "light-dark(#ffffff, #201c48)" : "light-dark(#4741a9, #d9d6ff)") background-color=(withImages ? "light-dark(#514ab7, #c4bffe)" : "light-dark(#e4e3fb, #3d3965)")
@@ -249,7 +249,7 @@ component Chat:
             if messages.length == 0:
               text (withImages ? "No matches with images. Clear the image filter to include text messages." : query == "" ? "No assistant replies in this conversation." : (replies ? "No replies match. Try All messages." : "No messages match. Try another search.")) testId="empty-search" color="light-dark(#454960, #c5c9df)"
             elif reading:
-              list id="thread" listStyle="none" tabindex=0 aria-label="Conversation" virtualized=true estimated-item-height=104 flex=1 min-height=0 width="100%" testId="thread":
+              list id="thread" listStyle="none" tabindex=0 aria-label="Conversation" virtualized=true estimated-item-height=104 flex=1 min-height=0 width="100%" max-width=768 align-self="center" testId="thread":
                 for item, i in messages key=item.number:
                   column width="100%" box-sizing="border-box" padding-bottom=10:
                     column width="100%" padding=16 box-sizing="border-box" gap=8 border-radius=8 background-color=(item.author == "Assistant" ? "light-dark(#ffffff, #242633)" : "light-dark(#eeedff, #302e4b)"):
@@ -262,7 +262,7 @@ component Chat:
                       text item.body color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId=`text-${item.number}`
             else:
               for term in [query] key=term:
-                row flex=1 min-height=0 gap=12:
+                row flex=1 min-height=0 gap=12 align-self="center" width="100%" max-width=1120:
                   list id="timeline" width="35%" height="100%" virtualized=true estimated-item-height=62 testId="timeline":
                     for item, i in messages key=item.number:
                       button press=selectMessage(i) testId=`choose-${i}` tabindex=-1 aria-label=messageLabel(item, i == cursor) appearance="none" text-align="start" padding=0 width="100%" height=62:

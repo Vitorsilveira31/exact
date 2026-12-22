@@ -174,20 +174,8 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     if !cold.has_builtin(solver) {
                         return None;
                     }
-                    let child_ctx = StepContext {
-                        prior: None,
-                        tree,
-                        arena: ctx.arena,
-                        node: ch,
-                        key: None,
-                        child: None,
-                        child_proof: None,
-                        provisional: None,
-                        shaping: &[],
-                        inline_cache: None,
-                    };
                     let qk = QuestionKind::Intrinsic(child_inp);
-                    match cold.try_answer(solver, &qk, &child_ctx, None, budget)? {
+                    match cold.try_answer(solver, &qk, &ctx.cold_child(ch), None, budget)? {
                         Ok(FrameAnswer::Intrinsic(v)) => v,
                         _ => return None,
                     }

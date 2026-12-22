@@ -455,6 +455,11 @@ impl NodeCache {
     }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
     #[inline]
+    /// The fragment of this epoch the node was last laid out with.
+    pub(crate) fn latest_layout(&self, epoch: Epoch) -> Option<FragmentId> {
+        let last = self.layouts[0].as_ref()?;
+        (last.epoch == epoch).then_some(last.fragment)
+    }
     pub fn lookup(
         &self,
         solver: crate::Solver,

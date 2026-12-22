@@ -7,7 +7,7 @@
 //! - Single-row patch (Sparse): when a single row's height changes by `dy`,
 //!   re-solves only the `<= ncols` cells on that row and shifts subsequent rows
 //!   via `ChildList::shift_y_from`.
-use super::patch_env::{recover_extent, rect_fits_in_box, ItemCell, PatchEnv};
+use super::patch_env::{recover_extent, rect_fits_in_box, ItemCell, PatchEnv, Prebuilt};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -286,23 +286,10 @@ fn verify_columns(
     Some(())
 }
 
+/// Lays out only what changed since `cold.prev`. The caller drops the observations of a
+/// patch that returns `None`.
 #[inline(never)]
 pub(super) fn try_patch_prev_grid(
-    kind: &QuestionKind,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<Result<FrameAnswer, LayoutRefusal>> {
-    let obs_mark = cold.obs_mark();
-    let res = try_patch_prev_grid_inner(kind, ctx, cold, budget);
-    if res.is_none() {
-        cold.truncate_obs(obs_mark);
-    }
-    res.map(|id| Ok(FrameAnswer::Layout(id)))
-}
-
-#[inline(never)]
-fn try_patch_prev_grid_inner(
     kind: &QuestionKind,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
@@ -454,7 +441,6 @@ fn try_patch_prev_grid_inner(
         calc,
         pf,
         solvers,
-        rec_obs,
         prev_serial,
         kids,
         cells,
@@ -559,7 +545,7 @@ fn try_patch_prev_grid_inner(
 
 struct PrebuiltsGuard<'a, const N: usize> {
     arena: &'a FragmentArena,
-    slots: [Option<(FragmentId, ConstraintSpace, u64)>; N],
+    slots: [Option<Prebuilt>; N],
 }
 
 impl<const N: usize> Drop for PrebuiltsGuard<'_, N> {
@@ -751,33 +737,22 @@ fn patch_single_sparse_row(
         let cinfo = tree.node_info(kids[j]);
         let flags = env.item_eligible(kids[j], &cinfo)?;
         let old_p = *list.get(j)?;
-        let pb = prebuilts.slots[j - row_lo].take();
-        let (cid, _, f_ov, _, new_off, child_run, reused_p) = env.finalize_item(
+        let item = env.finalize_item(
             j,
             &cinfo,
             flags,
             (row_y, new_row_h),
             old_p.fragment,
-            pb,
+            &mut prebuilts.slots[j - row_lo],
             &mut baselines,
             cold,
             budget,
         )?;
-        if !rect_fits_in_box(f_ov, new_off, new_size) {
-            arena.release(cid);
+        if !rect_fits_in_box(item.child.overflow, item.offset, new_size) {
+            arena.release(item.id);
             return None;
         }
-        env.commit_child(
-            &mut list,
-            j,
-            cinfo.style.display,
-            row_auto,
-            cid,
-            new_off,
-            child_run,
-            reused_p,
-            cold,
-        );
+        env.commit_child(&mut list, j, row_auto, item, cold);
         touched += 1;
     }
     drop(prebuilts);
@@ -916,37 +891,28 @@ fn patch_in_place_multi<F: Fn(usize) -> Option<Track>>(
             }
         }
 
-        let (cid, f_sz, f_ov, f_bls, new_off, child_run, reused_p) = env.finalize_item(
+        let item = env.finalize_item(
             di,
             &cinfo,
             env.dirty_flags[k],
             (area_y, old_row_h),
             old_p.fragment,
-            pb.slots[0].take(),
+            &mut pb.slots[0],
             &mut baselines,
             cold,
             budget,
         )?;
-        if !rect_fits_in_box(f_ov, new_off, env.old_size)
+        let child = &item.child;
+        if !rect_fits_in_box(child.overflow, item.offset, env.old_size)
             || ((r0 == 0 || r1 > env.max_row)
-                && (f_sz.height != old_sz.height
-                    || f_bls != old_bl_c
-                    || new_off.y != old_p.offset.y))
+                && (child.size.height != old_sz.height
+                    || child.baselines != old_bl_c
+                    || item.offset.y != old_p.offset.y))
         {
-            arena.release(cid);
+            arena.release(item.id);
             return None;
         }
-        env.commit_child(
-            &mut list,
-            di,
-            cinfo.style.display,
-            any_row_auto,
-            cid,
-            new_off,
-            child_run,
-            reused_p,
-            cold,
-        );
+        env.commit_child(&mut list, di, any_row_auto, item, cold);
         touched += 1;
     }
 

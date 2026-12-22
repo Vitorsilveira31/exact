@@ -14,20 +14,6 @@ pub(super) enum ColPlace {
     Definite(usize, usize),
 }
 
-const OPT_MARGIN_NONE: i32 = i32::MIN;
-
-#[inline(always)]
-pub(super) fn pack_margin(m: [[Option<LayoutUnit>; 2]; 2]) -> [i32; 4] {
-    let enc = |v: Option<LayoutUnit>| v.map_or(OPT_MARGIN_NONE, LayoutUnit::raw);
-    [enc(m[0][0]), enc(m[0][1]), enc(m[1][0]), enc(m[1][1])]
-}
-
-#[inline(always)]
-pub(super) fn unpack_margin(m: [i32; 4]) -> [[Option<LayoutUnit>; 2]; 2] {
-    let dec = |v: i32| (v != OPT_MARGIN_NONE).then(|| LayoutUnit::from_raw(v));
-    [[dec(m[0]), dec(m[1])], [dec(m[2]), dec(m[3])]]
-}
-
 #[derive(Clone, Copy, Default)]
 pub(super) enum ItemNat {
     #[default]
@@ -56,7 +42,6 @@ pub(super) struct PlacedGridItem {
     pub(super) is_leaf: bool,
     pub(super) obs_reused_prev: bool,
     pub(super) nat_proof: HeightProof,
-    pub(super) margin: [i32; 4],
     pub(super) nat_size: [LayoutUnit; 2],
     pub(super) nat: ItemNat,
     pub(super) obs_serial: u64,
@@ -391,51 +376,27 @@ pub(super) fn col_span_area_x(
     (cx + i64::from(start_x.raw()), cw)
 }
 
-#[inline]
+#[inline(always)]
 pub(super) fn positioned_item_offset(
-    fgeo: &ItemGeometry,
-    cs: &BoxStyle,
-    size: LayoutSize,
-    calc: &CalcTable,
-) -> Option<(LayoutPoint, i64)> {
-    positioned_offset_parts(
-        fgeo.align,
-        fgeo.safe,
-        fgeo.margin,
-        fgeo.origin,
-        fgeo.size,
-        cs,
-        size,
-        calc,
-    )
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn positioned_offset_parts(
-    align: [AlignSelf; 2],
-    safe: [bool; 2],
-    margin: [[Option<LayoutUnit>; 2]; 2],
-    origin: [i64; 2],
-    area_size: [LayoutUnit; 2],
+    item: &ItemGeometry,
     cs: &BoxStyle,
     size: LayoutSize,
     calc: &CalcTable,
 ) -> Option<(LayoutPoint, i64)> {
     let ox = axis_offset(
-        align[0],
-        safe[0],
-        margin[0],
-        origin[0],
-        area_size[0],
+        item.align[0],
+        item.safe[0],
+        item.margin[0],
+        item.origin[0],
+        item.size[0],
         size.width,
     );
     let oy = axis_offset(
-        align[1],
-        safe[1],
-        margin[1],
-        origin[1],
-        area_size[1],
+        item.align[1],
+        item.safe[1],
+        item.margin[1],
+        item.origin[1],
+        item.size[1],
         size.height,
     );
     let mut offset = LayoutPoint {
@@ -444,33 +405,11 @@ pub(super) fn positioned_offset_parts(
     };
     if cs.position == Position::Relative && cs.inset != [LengthValue::Auto; 4] {
         let delta =
-            relative_offset(cs.inset, area_size.map(Some), Writing::default(), calc).ok()?;
+            relative_offset(cs.inset, item.size.map(Some), Writing::default(), calc).ok()?;
         offset.x = offset.x + delta.x;
         offset.y = offset.y + delta.y;
     }
     Some((offset, oy))
-}
-
-#[inline]
-pub(super) fn read_container_frag(
-    arena: &FragmentArena,
-    cid: FragmentId,
-    cs: &BoxStyle,
-) -> Option<(LayoutSize, LayoutRect, Baselines, HeightProof)> {
-    let (sz, ov, bl, pr, oof_empty) = arena.with(cid, |f| {
-        (
-            f.size,
-            f.overflow_for_parent(cs),
-            f.baselines,
-            f.proof,
-            f.out_of_flow.is_empty(),
-        )
-    });
-    if !oof_empty {
-        arena.release(cid);
-        return None;
-    }
-    Some((sz, ov, bl, pr))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -484,30 +423,18 @@ pub(super) fn record_grid_child_obs(
     (cid, child_run): (FragmentId, u64),
 ) {
     use crate::tracks::Breadth;
-    let sp_id = arena.with(cid, |f| f.key.0);
-    let final_sp = arena.space(sp_id);
+    let child = (ch, display.child_solver(), child_run);
+    let obs = ColdObs::layout(arena, (parent, Solver::Grid, parent_run), child, cid);
+    let space = arena.space(obs.space);
     let col_auto = cols[c0..c1]
         .iter()
         .any(|c| c.min == Breadth::Auto || c.max == Breadth::Auto);
     let ineligible =
-        (col_auto && final_sp.fixed[0].is_some()) || (row_auto && final_sp.fixed[1].is_some());
-    cold.record_obs(ColdObs {
-        parent,
-        parent_solver: Solver::Grid,
-        parent_run,
-        child: ch,
-        child_solver: display.child_solver(),
-        child_run: (child_run != 0).then_some(child_run),
-        fragment: cid,
-        space: sp_id,
-        ineligible,
-        measure_unconstrained_block: false,
-        intrinsic_sizes: None,
-        max_content_only: false,
-    });
+        (col_auto && space.fixed[0].is_some()) || (row_auto && space.fixed[1].is_some());
+    cold.record_obs(ColdObs { ineligible, ..obs });
 }
 
-pub(super) type ChildlessSolved = (
+pub(crate) type ChildlessSolved = (
     LayoutUnit,
     LayoutUnit,
     LayoutSides,
@@ -515,73 +442,69 @@ pub(super) type ChildlessSolved = (
     HeightProof,
 );
 
-#[allow(clippy::too_many_arguments)]
+/// Publishes a leaf or an empty item, and returns its run.
+#[inline(always)]
+pub(crate) fn publish_childless(
+    arena: &FragmentArena,
+    cold: &mut ColdContext<'_>,
+    (node, info): (NodeKey, &NodeInfo<'_>),
+    space: &ConstraintSpace,
+    solved: ChildlessSolved,
+) -> (FragmentId, u64, ChildSummary) {
+    let (child, padding) = childless_summary(info, solved);
+    let id = arena.insert_childless(
+        (node, info),
+        space,
+        child.size,
+        padding,
+        child.baselines,
+        child.bfc_block_offset,
+        child.proof,
+    );
+    (id, cold.alloc_serial(), child)
+}
+
+#[inline(always)]
+fn childless_summary(
+    info: &NodeInfo<'_>,
+    (width, height, padding, baseline, proof): ChildlessSolved,
+) -> (ChildSummary, LayoutSides) {
+    let size = LayoutSize { width, height };
+    let child = ChildSummary {
+        size,
+        overflow: border_box(size),
+        baselines: Baselines {
+            first: baseline,
+            last: baseline,
+        },
+        bfc_block_offset: (!info.has_leaf && info.style.display == Display::Block)
+            .then_some(LayoutUnit::ZERO),
+        proof,
+        ..Default::default()
+    };
+    (child, padding)
+}
+
+/// Publishes a leaf or an empty item unless `slot` of the previous grid has it. Returns
+/// its run, 0 when reused, and whether it was.
+#[inline(always)]
 pub(super) fn insert_or_reuse_childless(
     arena: &FragmentArena,
     cold: &mut ColdContext<'_>,
-    prev: Option<(FragmentId, usize)>,
-    (ch, cinfo, is_leaf): (NodeKey, &NodeInfo<'_>, bool),
+    slot: Option<(FragmentId, usize)>,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,
-    (w, h, pad, bl, pr): ChildlessSolved,
-    rec_obs: bool,
-) -> (FragmentId, LayoutSize, LayoutRect, Baselines, u64, bool) {
-    let bls = Baselines {
-        first: bl,
-        last: bl,
-    };
-    let sz = LayoutSize {
-        width: w,
-        height: h,
-    };
-    let reused = if cold.has_patched(ch) {
-        None
-    } else {
-        prev.and_then(|(pf, idx)| {
-            arena.reuse_child_if_matches(pf, idx, ch, cinfo.epoch, space, cinfo.deps, cinfo.hints)
-        })
-    };
-    let (cid, crun, reused_p) = if let Some(id) = reused {
-        (id, 0, true)
-    } else {
-        let crun = if rec_obs { cold.alloc_serial() } else { 0 };
-        let bfc = (!is_leaf && cinfo.style.display == Display::Block).then_some(LayoutUnit::ZERO);
-        let id = if !cinfo.style.is_scroll_container() {
-            arena.insert_leaf_in_space(
-                space,
-                cinfo.deps,
-                cinfo.hints,
-                cinfo.epoch,
-                ch,
-                sz,
-                pad,
-                cinfo.style.border,
-                bls,
-                bfc,
-                pr,
-            )
-        } else {
-            let frag = Fragment {
-                node: ch,
-                size: sz,
-                overflow: border_box(sz),
-                scroll: ScrollContent::default().finish(cinfo.style, sz, [false; 2]),
-                padding: pad,
-                border: cinfo.style.border,
-                baselines: bls,
-                bfc_block_offset: bfc,
-                proof: pr,
-                ..Default::default()
-            };
-            arena.insert_in_space(space, cinfo.deps, cinfo.hints, cinfo.epoch, frag)
-        };
-        (id, crun, false)
-    };
-    let ov = LayoutRect {
-        width: w,
-        height: h,
-        ..Default::default()
-    };
-    (cid, sz, ov, bls, crun, reused_p)
+    solved: ChildlessSolved,
+) -> (FragmentId, u64, bool, ChildSummary) {
+    if let Some((parent, index)) = slot.filter(|_| !cold.has_patched(node)) {
+        if let Some(id) = arena.reuse_child_if_matches(
+            parent, index, node, info.epoch, space, info.deps, info.hints,
+        ) {
+            return (id, 0, true, childless_summary(info, solved).0);
+        }
+    }
+    let (id, run, child) = publish_childless(arena, cold, (node, info), space, solved);
+    (id, run, false, child)
 }
 
 #[inline]
@@ -629,7 +552,7 @@ fn simple_stretch_fixed(
 
 /// Fast `ItemGeometry` constructor for horizontal, non-orthogonal cold grid items
 /// whose alignment was already resolved during placement.
-#[inline]
+#[inline(always)]
 pub(super) fn simple_item_geometry(
     parent: (&BoxGeometry, &BoxStyle),
     (cs, is_leaf): (&BoxStyle, bool),
@@ -637,6 +560,7 @@ pub(super) fn simple_item_geometry(
     safe: [bool; 2],
     area: [(i64, LayoutUnit); 2],
     measure: bool,
+    measured_x: Option<Option<(LayoutUnit, Definite)>>,
     calc: &CalcTable,
 ) -> Option<ItemGeometry> {
     if cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced() {
@@ -662,7 +586,9 @@ pub(super) fn simple_item_geometry(
             - margin[axis][0].unwrap_or_default()
             - margin[axis][1].unwrap_or_default())
         .max(LayoutUnit::ZERO);
-        if matches!(align[axis], AlignSelf::Stretch | AlignSelf::Normal)
+        if let (0, Some(fixed)) = (axis, measured_x) {
+            space.fixed[0] = fixed;
+        } else if matches!(align[axis], AlignSelf::Stretch | AlignSelf::Normal)
             && !margin[axis].contains(&None)
             && cs.size[axis] == LengthValue::Auto
         {
@@ -685,41 +611,22 @@ pub(super) fn simple_item_geometry(
     })
 }
 
+/// Whether an item laid out to measure its row, in the column it is placed in, already has
+/// its final size.
 #[inline]
 pub(super) fn can_reuse_prebuilt(
     tree: &dyn LayoutTree,
     node: NodeKey,
     info: &NodeInfo<'_>,
-    probe_x: (
-        Available,
-        Option<(LayoutUnit, Definite)>,
-        Option<LayoutUnit>,
-    ),
+    probe_fixed_x: Option<(LayoutUnit, Definite)>,
     final_sp: &ConstraintSpace,
     nat_h: LayoutUnit,
 ) -> bool {
     row_basis_independent(info.deps)
-        && probe_x.2 == final_sp.percent_basis[0]
-        && probe_x.0 == final_sp.available[0]
-        && probe_x.1 == final_sp.fixed[0]
+        && probe_fixed_x == final_sp.fixed[0]
         && (final_sp.fixed[1].is_none()
             || (final_sp.fixed[1].is_some_and(|(th, d)| d.0 && th == nat_h)
                 && natural_grid_item(tree, node, info.style)))
-}
-
-#[inline]
-pub(super) fn insert_grid_fragment(
-    ctx: &StepContext<'_>,
-    sp: &ConstraintSpace,
-    info: &NodeInfo<'_>,
-    frag: Fragment,
-) -> FragmentId {
-    if ctx.key.is_some() {
-        ctx.arena.insert(frag)
-    } else {
-        ctx.arena
-            .insert_in_space(sp, info.deps, info.hints, info.epoch, frag)
-    }
 }
 
 pub(crate) fn try_answer_empty_grid(
@@ -1109,13 +1016,7 @@ pub(super) fn solve_childless_item(
     geometry: &mut ItemGeometry,
     is_leaf: bool,
     memos: &mut Pages<LeafMemo>,
-) -> Option<(
-    LayoutUnit,
-    LayoutUnit,
-    LayoutSides,
-    Option<LayoutUnit>,
-    HeightProof,
-)> {
+) -> Option<ChildlessSolved> {
     let calc = tree.calc_table();
     if is_leaf {
         return solve_leaf_grid_item(
@@ -1140,8 +1041,7 @@ pub(super) fn solve_childless_item(
             .resolve_inline_fit(style, Writing::default(), Some(sizes), calc)
             .ok()?;
     }
-    let (w, h, pad, proof) = solve_empty_grid_item(style, &geometry.space, calc)?;
-    Some((w, h, pad, None, proof))
+    solve_empty_grid_item(style, &geometry.space, calc)
 }
 
 #[inline]
@@ -1168,7 +1068,7 @@ pub(crate) fn solve_empty_grid_item(
     cs: &BoxStyle,
     space: &ConstraintSpace,
     calc: &CalcTable,
-) -> Option<(LayoutUnit, LayoutUnit, LayoutSides, HeightProof)> {
+) -> Option<ChildlessSolved> {
     let (pad, _, edges) = box_pad_edges(cs, space.percent_basis[0], calc)?;
     let mut min = edges;
     let mut max = [LayoutUnit::MAX; 2];
@@ -1224,7 +1124,7 @@ pub(crate) fn solve_empty_grid_item(
     } else {
         HeightProof::Measured
     };
-    Some((w, h, physical_sides(pad), proof))
+    Some((w, h, physical_sides(pad), None, proof))
 }
 
 #[inline]
@@ -1237,13 +1137,7 @@ pub(crate) fn solve_leaf_grid_item(
     fit_inline: bool,
     leaf_memos: &mut Pages<LeafMemo>,
     calc: &CalcTable,
-) -> Option<(
-    LayoutUnit,
-    LayoutUnit,
-    LayoutSides,
-    Option<LayoutUnit>,
-    HeightProof,
-)> {
+) -> Option<ChildlessSolved> {
     let src = tree.leaf_source(ch).flatten()?;
     let (pad, border, edges) = box_pad_edges(cs, space.percent_basis[0], calc)?;
     if fit_inline {

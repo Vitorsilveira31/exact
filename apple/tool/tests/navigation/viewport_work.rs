@@ -617,7 +617,9 @@ fn moving_edge_applies_bar_settings_and_moves_the_first_row_once() -> Result<()>
             "step {i} row {row} {port:?}"
         );
     }
-    Ok(())
+    duo_navigation::titles_follow_the_controller()?;
+    duo_navigation::toolbar_follows_the_controller()?;
+    duo_navigation::vertical_bar_follows_the_controller()
 }
 
 #[test]
@@ -980,6 +982,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
     );
     Ok(())
 }
+
+#[path = "duo_navigation.rs"]
+mod duo_navigation;
 
 #[path = "duo_status_bar.rs"]
 mod duo_status_bar;

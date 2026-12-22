@@ -12,7 +12,6 @@ use exact_layout::*;
 pub(super) const MAX_INLINE_ITEMS: usize = 16;
 pub(super) const MAX_VEC_INLINE_ITEMS: usize = 16_384;
 pub(super) const MAX_NESTED_CHECK_ITEMS: usize = 256;
-pub(super) const MAX_INLINE_DEPTH: u8 = 32;
 pub(super) const SIMPLE_FLEX_SLOT: u8 = 3;
 const MAX_CACHED_FLEX_HEIGHT: u8 = 28;
 pub(super) const ALLOW_BLOCK: u8 = 1 << 0;
@@ -208,6 +207,8 @@ impl SimpleItem {
     // A content-sized item whose subtree reads its main size once that size is definite:
     // its probe resolved those lengths against an indefinite size, so it is laid out again.
     item_flag!(obs_flags, 5, reads_definite_main, set_reads_definite_main);
+    // Its layout holds an answer the cold solvers did not work out in this run.
+    item_flag!(obs_flags, 6, holds_taken_answer, set_holds_taken_answer);
 
     #[inline(always)]
     pub(super) fn clamp(&self, axis: usize, border: U) -> U {
@@ -512,6 +513,17 @@ impl<'a> PrebuiltGuard<'a> {
         }
         id
     }
+    /// The box declines: keeps its solved children for the solver that answers it.
+    #[cold]
+    pub(super) fn keep(&mut self, tree: &dyn LayoutTree, cold: &mut ColdContext<'_>) {
+        if self.held == 0 || !cold.answers_generally() {
+            return;
+        }
+        for &id in self.ids.iter().flatten() {
+            let node = self.arena.with(id, |f| f.node);
+            cold.keep_layout(node, tree.style(node).display.child_solver(), id);
+        }
+    }
 }
 
 impl Drop for PrebuiltGuard<'_> {
@@ -573,6 +585,23 @@ pub(super) fn prebuilt_info(
             f.out_of_flow.is_empty(),
         )
     })
+}
+
+/// Whether a container laid out at its content size on `axis` is laid out the same once
+/// that size is given. The cold solvers' own layouts are; one that holds an answer of the
+/// general solver needs that solver's natural-size proof.
+#[inline]
+pub(super) fn stands_at_its_size(it: &SimpleItem, axis: usize, ctx: &StepContext<'_>) -> bool {
+    if !it.holds_taken_answer() {
+        return true;
+    }
+    let node = it.node;
+    let s = ctx.tree.style(node);
+    if axis == 0 {
+        crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
+    } else {
+        natural_height_item(ctx.tree, ctx.arena, node, s)
+    }
 }
 
 #[inline]
@@ -988,9 +1017,11 @@ pub(super) fn validate_flex_children(
     depth: u8,
     allowed: u8,
     validated: bool,
+    shallow: bool,
 ) -> Option<(Option<NodeKey>, usize, usize, bool, bool)> {
     let nat_gen = tree.natural_gen();
-    let cache_root = !validated && kids.len() <= MAX_NESTED_CHECK_ITEMS && s.aspect_ratio.is_none();
+    let cache_root =
+        !shallow && !validated && kids.len() <= MAX_NESTED_CHECK_ITEMS && s.aspect_ratio.is_none();
     let deny = || {
         if let Some(g) = nat_gen.filter(|_| cache_root) {
             arena.set_natural_flag(node, g, SIMPLE_FLEX_SLOT, false);
@@ -1019,6 +1050,7 @@ pub(super) fn validate_flex_children(
                 return None;
             }
             if !validated {
+                let depth = depth.max(u8::from(shallow));
                 match abs_child_is_simple(tree, ch, &cinfo, depth, allowed) {
                     SubtreeCheck::Yes(_) => {}
                     SubtreeCheck::No => {
@@ -1045,8 +1077,10 @@ pub(super) fn validate_flex_children(
                     .prev_child_at(pf, inflow_idx, ch)
                     .is_some_and(|(_, pe)| pe == cinfo.epoch)
             });
-            match child_is_simple_inner(tree, arena, s, a, ch, &cinfo, depth, allowed, !clean_prev)
-            {
+            let recurse = !shallow && !clean_prev;
+            // A container too deep for the cold path is answered by the general solver.
+            let depth = depth.max(u8::from(shallow));
+            match child_is_simple_inner(tree, arena, s, a, ch, &cinfo, depth, allowed, recurse) {
                 SubtreeCheck::Yes(_) => {}
                 SubtreeCheck::No => {
                     deny();

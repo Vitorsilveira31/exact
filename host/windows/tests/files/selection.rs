@@ -992,6 +992,53 @@ fn seeded_control_arrow_reaches_the_selected_neighbour_after_scrolling_away() {
 }
 
 #[test]
+fn seeded_extension_selection_uses_the_filtered_page_and_skips_folders() {
+    let mut names: Vec<_> = (0..40).map(|i| format!("Trip {i:02}.txt")).collect();
+    names.extend(["Trip 00.MD", "Trip 01.md.txt", "Trip 39.v2.md", "Work.md"].map(str::to_owned));
+    let (root, mut app, receive, wait) = listing(&names);
+    fs::create_dir(root.path().join("Trip 10.md")).unwrap();
+    press(&mut app, "refresh");
+    settle(&mut app, &wait);
+    let show = |frame, _| Ok(frame);
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "Trip").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    key(&mut app, "Home", Held::default());
+    app.dispatch(Input::Context(None), show).unwrap();
+    let menu = app.host.shortcut().unwrap();
+    let action = menu
+        .actions
+        .iter()
+        .position(|(name, enabled)| name == "Select same extension on page" && *enabled)
+        .expect("missing command for Markdown files");
+    app.host.invoke_shortcut(&menu, action).unwrap();
+    app.dispatch(Input::Tick, show).unwrap();
+    assert_eq!(
+        app.host.text("range-count").as_deref(),
+        Some("2 selected on this page")
+    );
+    assert!(receive.try_recv().is_err());
+    press(&mut app, "copy-range");
+    assert_eq!(receive.try_recv().unwrap(), "Trip 00.MD\nTrip 39.v2.md");
+}
+
+#[test]
+fn seeded_extension_command_requires_a_second_file_with_a_suffix() {
+    let names = [".env", "env", "work.env"].map(str::to_owned);
+    let (_root, mut app, _receive, _wait) = listing(&names);
+    for i in 0..names.len() {
+        press(&mut app, &format!("open-{i}"));
+        app.dispatch(Input::Context(None), |frame, _| Ok(frame))
+            .unwrap();
+        let menu = app.host.shortcut().unwrap();
+        assert!(menu
+            .actions
+            .contains(&("Select same extension on page".into(), false)));
+    }
+}
+
+#[test]
 fn seeded_ctrl_click_toggles_a_middle_file_without_opening_the_folder() {
     let (root, mut app, receive, wait) = listing(&["b".into(), "c".into(), "d".into()]);
     fs::create_dir(root.path().join("a")).unwrap();

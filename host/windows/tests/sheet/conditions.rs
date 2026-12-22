@@ -490,3 +490,57 @@ fn seeded_running_groups_require_the_same_test_and_aligned_sources() {
         }
     }
 }
+
+#[test]
+fn seeded_status_edit_updates_both_totals_and_survives_export() {
+    let original = include_str!("../../../../apps/sheet/Invoices.tsv").trim_end_matches('\n');
+    let (mut app, rx) = open_with_wake(original);
+    let totals = |app: &Display<Table>, due, late| {
+        assert_eq!(app.host.text("value-E6").as_deref(), Some(due));
+        assert_eq!(app.host.text("value-F6").as_deref(), Some(late));
+    };
+    totals(&app, "500", "400");
+    click(&mut app, "B3");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "Paid").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    totals(&app, "260", "160");
+    totals(&open(&export(&mut app)), "260", "160");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    totals(&app, "500", "400");
+    assert_eq!(export(&mut app), original);
+}
+
+#[test]
+fn seeded_status_tests_select_amounts_without_reading_inactive_branches() {
+    let app = open(concat!(
+        " paid \t=IF($A1=\"PAID\",0,1/0)\t=IF(A1<>\"paid\",1,2)\t=IF(\"Paid\"=A1,3,4)\n",
+        "A \"B\"\t=IF(A2=\"A \"\"B\"\"\",5,6)\t=IF(A3=\"\",7,8)\t=IF(A2=\"*\",9,10)\n",
+        "\t=IF(A3<>\"\",11,12)\t=IF(0,IF(Z9=\"Yes\",1,0),13)\t=IF(1,14,IF(A1=\"no,1,2))\n",
+        "12\t=IF(A4=\"12\",15,16)\t=IF(C4=\"Paid\",0,1)\t=IF(A1=\"Paid\",1/0,0)"
+    ));
+    for (cell, expected) in [
+        ("B1", "0"),
+        ("C1", "2"),
+        ("D1", "3"),
+        ("B2", "5"),
+        ("C2", "7"),
+        ("D2", "10"),
+        ("B3", "12"),
+        ("C3", "13"),
+        ("D3", "#ERROR!"),
+        ("B4", "16"),
+        ("C4", "#CYCLE!"),
+        ("D4", "#DIV/0!"),
+    ] {
+        assert_eq!(
+            app.host.text(&format!("value-{cell}")).as_deref(),
+            Some(expected),
+            "{cell}"
+        );
+    }
+}

@@ -2,6 +2,7 @@ use crate::selection;
 use crate::{artifact, ledger, root, run, run_swift, sdk_tool, strings, Failure, Result};
 use exact_op::Outcome;
 use exact_plan::EventKind;
+use exact_scene::{EXGL_SWIFT, MOTION_SWIFT, SHADOW_SWIFT};
 use prebuilt::ResidentKind;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -1372,19 +1373,20 @@ fn build_at(
             images || companion,
         );
         fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
-        fs::write(out.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
-        motion::emit_wire_sources(
-            &out,
-            own.is_tier2(),
-            hooks.box_shadow,
-            hooks.motion,
-            &mut sources,
-        )?;
-        sources.push(out.join("Scene.swift"));
-        sources.group(
-            "swift",
-            &["Applier", "ApplierTake", "ApplierApply", "Snapshot"],
-        );
+        for (selected, name, text) in [
+            (own.is_tier2(), "ExglWire.swift", EXGL_SWIFT),
+            (hooks.box_shadow, "ShadowWire.swift", SHADOW_SWIFT),
+            (hooks.motion, "MotionWire.swift", MOTION_SWIFT),
+            (true, "Scene.swift", scene_swift),
+        ] {
+            if selected {
+                let file = out.join(name);
+                fs::write(&file, text).map_err(|e| e.to_string())?;
+                sources.push(file);
+            }
+        }
+        let appliers = ["Applier", "ApplierTake", "ApplierApply", "Snapshot"];
+        sources.group("swift", &appliers);
         sources.push(root().join("apple/scene/SceneReads.swift"));
         if simulator_dev && own.packages.selected() && !own.packages.can_reuse_host() && !hooks.sdui
         {

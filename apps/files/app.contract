@@ -78,6 +78,11 @@ fn isPicture(name: string) -> bool =
 fn sourceAt(sources: string[], index: number) -> string:
   match sources.at(index) { case some(source) => source, case none => "" }
 
+fn extension(name: string) -> string:
+  let parts = name.split(".")
+  let tail = sourceAt(parts, parts.length - 1)
+  name.length > tail.length + 1 ? tail.toLowerCase() : ""
+
 component Files:
   state folderId = ""
   state parents: Visit[] = []
@@ -131,6 +136,8 @@ component Files:
   derive copiedNames = selection.map(item => item.name).join("\n")
   derive namesFit = copiedNames.length <= 21845
   derive selected = entryAt(entries, cursor)
+  derive ending = selected.file && !multiple ? extension(selected.name) : ""
+  derive sameType = ending == "" ? [] : entries.filter(item => item.file && extension(item.name) == ending).map(item => item.id)
   derive ahead = firstVisit(future)
   derive destination = future.length == 0 ? "" : (entries.find(item => item.folder && item.name == ahead.child)?.id ?? "")
   derive picture = isPicture(selected.name.toLowerCase())
@@ -335,6 +342,9 @@ component Files:
       focus("reader")
     else:
       toggleReader()
+  action selectExtension:
+    if sameType.length > 1:
+      mark(picked, picked, sameType)
   action copyRange:
     if multiple && namesFit:
       copyText(copiedNames)
@@ -700,3 +710,4 @@ component Files:
         button (selected.file ? (reading == "" ? "Preview" : "Hide preview") : "Open folder") press=activate disabled=(!selected.folder && !selected.file) popovertarget="file-actions" popovertargetaction="hide"
         button "Copy name" press=copyName disabled=(cursor < 0) popovertarget="file-actions" popovertargetaction="hide"
         button "Refresh" press=browse(folderId, failed(listing) ? page : listing.page, search) disabled=pending(listing) popovertarget="file-actions" popovertargetaction="hide"
+        button "Select same extension on page" press=selectExtension disabled=(sameType.length < 2) popovertarget="file-actions" popovertargetaction="hide"

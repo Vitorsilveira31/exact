@@ -196,17 +196,16 @@ impl Publication {
     }
 }
 
-/// Whether `plan` uses multi-window routing (`route_windows`, `openWindow`, `link window=`,
-/// or `target="_blank"`), gating `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
+/// Whether a UIKit host can open a second scene of `plan`: a route declares a `window=`
+/// policy, an action calls `openWindow`, or a link asks for a new window. Gates
+/// `UIApplicationSupportsMultipleScenes` (`LLP 1212.003` D2, `P9`).
 pub(super) fn supports_multiple_scenes(plan: &exact_plan::Plan) -> bool {
-    return_if!(!plan.route_windows.is_empty() => true);
-    return_if!(plan.router.is_some()
-        && (0..plan.strings.len()).any(|i| plan.str(exact_plan::StrId(i as u32)) == "openWindow") =>
-        true);
-    let target_prop = exact_schema::PropId::Target as u16;
-    plan.bindings
-        .iter()
-        .any(|b| b.kind == exact_plan::BindingKind::Prop && b.id == target_prop)
+    // Without a router there is no other URL to root a second scene at. A product links no
+    // window host then; a development host does, so the plist holds it to the same answer.
+    plan.router.is_some()
+        && (!plan.route_windows.is_empty()
+            || exact_core_link::plan_uses_open_window(plan)
+            || exact_core_plan::native_tables::plan_uses_scene_links(plan))
 }
 
 /// Derive a per-app RFC-3986 URL scheme from its bundle identifier so multiple

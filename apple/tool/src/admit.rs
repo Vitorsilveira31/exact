@@ -634,6 +634,12 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {
+                Role::Toolbar => {
+                    last_prop(plan, &node, PropId::ToolbarPlacement)
+                        .and_then(|b| single_constant_word(plan, &b))
+                        .as_deref()
+                        == Some("bottom")
+                }
                 Role::Combobox | Role::Slider => native_role == Some(role),
                 Role::Menu | Role::Menuitem | Role::Menuitemradio | Role::Menuitemcheckbox => {
                     role.presented(Host::Uikit) && popovers.menus.contains(&node_id)

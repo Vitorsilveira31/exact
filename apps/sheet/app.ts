@@ -180,6 +180,17 @@ function formula(
     return total / count
   }
   function condition(depth: number, evaluate: boolean): boolean {
+    // Only a quoted operand selects a label test. A blank still counts
+    // as zero in arithmetic and as an empty string beside a label.
+    if (/^ *(?:"|[A-Z$0-9.+-]+ *(?:=|<>) *")/.test(text.slice(pos))) {
+      const left = criterion(evaluate)
+      const unequal = take("<>")
+      if (!unequal && !take("=")) throw "#ERROR!"
+      const right = criterion(evaluate)
+      const same = typeof left === "string" && typeof right === "string" &&
+        left.trim().toUpperCase() === right.trim().toUpperCase()
+      return same !== unequal
+    }
     const left = expression(depth, evaluate)
     const op = comparisons.find(token => take(token))
     const right = op ? expression(depth, evaluate) : 0
