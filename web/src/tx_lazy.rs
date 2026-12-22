@@ -281,12 +281,16 @@ fn eligible_plan(plan: &Plan, options: &crate::Build, census: &Census) -> bool {
 }
 
 pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
-    use exact_plan::EventKind::{Change, Close, Input, Navigate, Press, Submit};
-    // A sleeping page keeps only these events for its session. Another event, such as a
-    // key, a scroll or an image's `load`, would reach no handler. A dialog or popover
-    // closes only after the press that opened it woke the page.
-    let kept = |event| matches!(event, Press | Input | Change | Submit | Navigate | Close);
-    plan.handlers.iter().all(|handler| kept(handler.event))
+    use exact_plan::EventKind::{Change, Close, Input, Keycapture, Navigate, Press, Submit};
+    let capture_keys = crate::events::root_capture(plan);
+    plan.handlers.iter().all(|handler| match handler.event {
+        Press | Input | Change | Submit | Navigate => true,
+        // The opening press has already started the session.
+        Close => true,
+        // Window capture starts an inline session before the key reaches the document.
+        Keycapture => capture_keys,
+        _ => false,
+    })
         && plan.module_events.is_empty()
         && plan.tools.is_empty()
         && plan.sequences.is_empty()
@@ -354,6 +358,10 @@ fn build_wrap_payload(
     kept_prefix: Option<&str>,
     plan: &Plan,
 ) -> Option<BuiltWrap> {
+    // A key can arrive before the external script installs window capture.
+    if external && crate::events::root_capture(plan) {
+        return None;
+    }
     let is_startup = boot.startup.is_some();
     let mut boot_body = boot.body(raw_body, external)?;
     let ret_tail = if boot.nav.is_some() {
@@ -622,6 +630,21 @@ mod tests {
             "const r=document.body,iu=location.pathname+location.search;function _boot(_s,initUrl){"
         ));
         assert!(js_str.contains("_s||!startupBoundary(activate))activate();"));
+
+        let keys = contract::compile(
+            r#"component App:
+  state key = ""
+  action record(k: string):
+    key = k
+  view:
+    column keycapture=record:
+      text key
+"#,
+        )
+        .unwrap();
+        let keys = Plan::new(&keys);
+        assert!(can_wait_for_input(&keys));
+        assert!(wrap_document(&keys, &startup_html).is_none());
 
         // Seeded small script (< MIN_LAZY_SCRIPT_BYTES) stays eager inline (P9).
         let small_html = "<!doctype html><html><body><div><button>0</button><script>(()=>{const r=document.currentScript.parentElement;let coldPatch=false;coldPatch=true;})();</script></div></body></html>";
