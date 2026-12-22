@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { prefersMarkdown as serverPrefersMarkdown } from '../../../tools/browser/origin.mjs';
+import { redirects } from '../constants/redirects.ts';
 import { search } from '../constants/search.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { collect, visitor } from '../worker/analytics.ts';
@@ -9,7 +10,8 @@ const HTML = { 'Content-Type': 'text/html; charset=utf-8' };
 const MARKDOWN = { 'Content-Type': 'text/markdown; charset=utf-8' };
 const JSON_TYPE = 'application/json; charset=utf-8';
 const discovery = { Link: '</llms.txt>; rel="llms-txt"', 'X-Llms-Txt': '/llms.txt' };
-// Pages' answers: a file at its path, a page at its path without .html, and 404.html for anything else.
+// Pages' answers: a file at its path, a page at its path without .html, a 308 from a page's path with a trailing
+// slash, the build's fallback page at a moved page's old path, and 404.html for anything else.
 const FILES: Record<string, [string, Record<string, string>]> = {
   '/': ['home page', HTML],
   '/index.md': ['# Home', MARKDOWN],
@@ -17,25 +19,20 @@ const FILES: Record<string, [string, Record<string, string>]> = {
   '/docs.md': ['# Docs Home', MARKDOWN],
   '/docs/start': ['start page', HTML],
   '/docs/start.md': ['# Start', MARKDOWN],
+  '/start': ['moved page fallback', { ...HTML, ...discovery, ETag: '"fallback"', 'Cache-Control': 'public, max-age=0, must-revalidate' }],
   '/.exact/install/': ['install page', HTML],
   '/404.md': ['# Page not found', MARKDOWN],
   '/app.plan': ['plan', { 'Content-Type': 'application/octet-stream' }],
   '/sitemap.md': ['# Sitemap', MARKDOWN],
   '/llms.txt': ['# Exact Docs', { 'Content-Type': 'text/plain; charset=utf-8' }],
 };
-const REDIRECTS: Record<string, string> = {
-  '/docs/': '/docs',
-  '/docs/start/': '/docs/start',
-  '/start': '/docs/start',
-  '/start/': '/docs/start',
-  '/start.md': '/docs/start.md',
-};
 const worker = createWorker(['/', '/docs', '/docs/start']);
 const env = {
   ASSETS: {
     async fetch(request: Request) {
       const { pathname, search } = new URL(request.url);
-      if (Object.hasOwn(REDIRECTS, pathname)) return new Response(null, { status: 301, headers: { Location: `${REDIRECTS[pathname]}${search}` } });
+      const page = pathname.slice(0, -1);
+      if (page.length > 1 && pathname.endsWith('/') && FILES[page]) return new Response(null, { status: 308, headers: { Location: `${page}${search}`, ...discovery } });
       const [body, headers] = FILES[pathname] ?? [];
       if (body === undefined) return new Response('not found page', { status: 404, headers: { ...HTML, ...discovery } });
       if (request.headers.get('If-None-Match') === '"current"') return new Response(null, { status: 304, headers });
@@ -75,7 +72,7 @@ test('moved root HTML, Markdown, and Accept: text/markdown requests 301 redirect
   expect(await get('/start?utm=1', asksMarkdown)).toMatchObject({ status: 301, location: '/docs/start.md?utm=1', vary: 'Accept' });
   expect(await get('/start.md')).toMatchObject({ status: 301, location: '/docs/start.md', vary: null });
   const head = await worker.fetch(new Request('https://docs.example.com/start.md', { method: 'HEAD' }), env);
-  expect([head.status, head.headers.get('Location'), head.headers.get('Link')]).toEqual([301, '/docs/start.md', null]);
+  expect([head.status, head.headers.get('Location'), head.headers.get('Link'), await head.text()]).toEqual([301, '/docs/start.md', discovery.Link, '']);
   const seenHosts: string[] = [];
   const originProbe = {
     ASSETS: {
@@ -87,6 +84,42 @@ test('moved root HTML, Markdown, and Accept: text/markdown requests 301 redirect
   };
   await worker.fetch(new Request('https://docs.example.com//evil.example/start', { headers: asksMarkdown }), originProbe);
   expect(seenHosts.every(host => host === 'docs.example.com')).toBe(true);
+});
+
+test('a moved page keeps the query before the section in both HTML and Markdown redirects', async () => {
+  const path = '/docs/recipes/foldables?from=a%2Fb&utm=1';
+  expect((await get(path, asksHtml)).location).toBe('/docs/learn/styles?from=a%2Fb&utm=1#foldables');
+  expect((await get(path, asksMarkdown)).location).toBe('/docs/learn/styles.md?from=a%2Fb&utm=1#foldables');
+});
+
+test('every moved page redirects from all three old URLs and an archived page redirects from its trailing slash', async () => {
+  for (const [from, to] of Object.entries(redirects)) {
+    const [page, section] = to.split('#');
+    const markdown = `${page === '/' ? '/index' : page}.md${section ? `#${section}` : ''}`;
+    for (const [path, location, headers] of [
+      [from, to, asksHtml], [`${from}/`, to, asksHtml], [`${from}.md`, markdown, asksHtml],
+      [from, markdown, asksMarkdown], [`${from}/`, markdown, asksMarkdown], [`${from}.md`, markdown, asksMarkdown],
+    ] as const) {
+      expect([path, await get(path, headers)]).toMatchObject([path, { status: 301, location, vary: path.endsWith('.md') ? null : 'Accept' }]);
+    }
+  }
+  const archived = createWorker(['/', '/docs/exact2/start'], ['exact2']);
+  const response = await archived.fetch(new Request(`${siteConfig.origin || 'https://docs.example.com'}/docs/exact2/start/`), env);
+  expect([response.status, response.headers.get('Location'), response.headers.get('X-Robots-Tag')]).toEqual([301, '/docs/exact2/start', 'noindex']);
+  expect(await get('//')).toMatchObject({ status: 404, location: null });
+});
+
+test('a redirect keeps the headers Pages adds to every answer and none that describe the fallback page', async () => {
+  for (const path of ['/start', '/docs/start/']) {
+    const response = await worker.fetch(new Request(`https://docs.example.com${path}`, { headers: { 'If-None-Match': '"fallback"' } }), env);
+    expect(response.status).toBe(301);
+    expect(response.headers.get('X-Llms-Txt')).toBe('/llms.txt');
+    expect(response.headers.get('Content-Type')).toBe('text/plain;charset=UTF-8');
+    expect([response.headers.get('ETag'), response.headers.get('Cache-Control')]).toEqual([null, null]);
+    expect(await response.text()).toBe('Redirecting to /docs/start');
+  }
+  const post = await worker.fetch(new Request('https://docs.example.com/start', { method: 'POST' }), env);
+  expect([post.status, post.headers.get('Location'), post.headers.get('Vary')]).toEqual([301, '/docs/start', null]);
 });
 
 test('both page representations vary by Accept and User-Agent, including 304 responses', async () => {
@@ -108,7 +141,7 @@ test('a chat fetcher can omit Accept or send a wildcard range', async () => {
   expect(await get('/docs/start', { ...fetcher, Accept: '*/*' })).toMatchObject({ type: MARKDOWN['Content-Type'], body: '# Start' });
 });
 
-test('a chat fetcher leaves a trailing slash for Pages to redirect', async () => {
+test('a chat fetcher gets a redirect from a trailing slash to the page URL', async () => {
   expect(await get('/docs/', { ...asksHtml, ...fetcher })).toMatchObject({ status: 301, location: '/docs' });
   expect(await get('/docs/start/', { ...asksHtml, ...fetcher })).toMatchObject({ status: 301, location: '/docs/start' });
 });
@@ -266,8 +299,8 @@ test('a page\'s Markdown copy names the page as its canonical URL, and other Mar
     expect(await link('/', asksMarkdown, method)).toBe(canonical('/'));
     expect(await link('/docs/start', { ...asksHtml, ...fetcher }, method)).toBe(canonical('/docs/start'));
   }
-  for (const path of ['/sitemap.md', '/404.md', '/nope.md', '/start.md']) expect([path, await link(path)]).toEqual([path, null]);
-  expect(await link('/start', asksMarkdown)).toBeNull();
+  for (const path of ['/sitemap.md', '/404.md', '/nope.md']) expect([path, await link(path)]).toEqual([path, null]);
+  for (const [path, headers] of [['/start.md', {}], ['/start', asksMarkdown]] as const) expect([path, await link(path, headers)]).toEqual([path, discovery.Link]);
   expect(await link('/sitemap', asksMarkdown)).toBeNull();
 });
 

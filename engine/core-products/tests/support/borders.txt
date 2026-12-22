@@ -64,8 +64,10 @@ border-width=3 border-color="#123456" border-style=({guard} ? "solid unset" : "s
 border-width=3 border-color="#123456" border-style=({guard} ? "solid unset" : "unset dashed none solid")
 @cascade view refuse
 border=({guard} ? "2px solid #123456" : "1px solid #112233") border-left-style="none" border-bottom-color="#00ff00" border-top-width=5
-@clearcolor view existing
-color="#123456" border-width=3 border-style="solid" border-color=({guard} ? "unset" : "unset")
+@clearcolor0 view same
+color="#123456" border-width=3 border-style="solid" border-color=(picked.includes("A") ? "unset" : "unset")
+@clearcolor1 view same
+color="#123456" border-width=3 border-style="solid" border-color=(picked.length > 0 ? "unset" : "unset")
 @clearwidth clear refuse
 border-style=({guard} ? "solid" : "none") border-width=({guard} ? "2px unset" : "1px unset")
 @colors rows refuse
@@ -94,10 +96,10 @@ border-width=3 border-color="#123456" border-style=(picked.length > 1 ? "solid u
 @derive state refuse
   derive edge = picked.includes("A") ? "solid" : (picked.length > 0 ? "hidden" : "inset")
       view testId="derived" width=100 height=24 border-width=3 border-color="#123456" border-style=edge
-@derivedink state existing
+@derivedink state ink
   derive ink = picked.includes("A") ? "currentcolor" : "currentcolor"
       view testId="probe" width=90 height=16 color=(picked.includes("B") ? "#112233" : "#aaccee") border-width=3 border-style="solid" border-color=ink
-@deriveguard state existing
+@deriveguard state guard
   derive choose = picked.includes("A")
       view testId="probe" width=90 height=16 border=(choose ? "2px solid" : "1px solid")
 @dotted loop refuse
@@ -143,8 +145,10 @@ border=(picked.length > 1 ? "2px solid" : "1px solid") border-color=(picked.incl
 component Box(items: string[]):
   view:
     view testId="probe" width=90 height=16 border=(items.includes("A") ? "2px solid" : "1px solid")
-@isolated view existing
-border-width=3 border-style="solid" border-color=({guard} ? "currentcolor" : "currentcolor")
+@isolated0 view canvas
+border-width=3 border-style="solid" border-color=(picked.includes("A") ? "currentcolor" : "currentcolor")
+@isolated1 view canvas
+border-width=3 border-style="solid" border-color=(picked.length > 0 ? "currentcolor" : "currentcolor")
 @keyed rows refuse
       for name in ["A", "B"] key=name:
         view testId=name width=90 height=16 color=(picked.includes("B") ? "#112233" : "#aaccee") border=(picked.includes(name) ? "2px solid" : "1px solid")

@@ -1,5 +1,7 @@
 //! The session's turns on its core: its layout turns, the host's publication, and the
 //! core's records of its transactions.
+include!("../../../core/src/forward.rs");
+
 use super::{ActionIntents, Demand, Session, State};
 use crate::host_facts::HostFacts;
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
@@ -40,37 +42,41 @@ pub(super) fn refresh_rows(rows: &[usize]) -> ActionIntents {
 }
 
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
-    /// Take the layout release queue at shutdown, leaving the session ready to drop.
-    pub fn take_layout_retirement(&mut self) -> Option<exact_core::layout_seam::LayoutRetirement> {
-        self.core.take_layout_retirement()
+    forward_methods! { Session;
+        /// Take the layout release queue at shutdown, leaving the session ready to drop.
+        pub fn take_layout_retirement(&mut self) -> Option<exact_core::layout_seam::LayoutRetirement>;
+        /// The reservation bounds for this session's turns.
+        pub fn limits(&mut self) -> &mut exact_core::journal::Limits;
+        /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
+        pub fn set_native_button_sizing(&mut self, enabled: bool);
+        /// Bump the layout driver's environment revision (Dynamic Type, Bold Text,
+        /// locale, or registered fonts changed) so cached text runs re-shape.
+        pub fn set_layout_env_revision(&mut self, rev: u64);
+        #[cfg(exact_button_metrics)]
+        pub fn replace_button_metrics(
+            &mut self,
+            next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
+        ) -> Result<(), exact_core::CoreVerdict>;
+        #[cfg(exact_host_appkit)]
+        pub fn remeasure_text(&mut self) -> Result<(), exact_core::CoreVerdict>;
+        /// Constrain every root to a new viewport in one layout turn.
+        pub fn resize_roots(
+            &mut self,
+            roots: &[SlotId],
+            space: Constraints,
+        ) -> Result<(), exact_core::CoreVerdict>;
+        pub fn reader(&self) -> exact_core::scene_delta::ReaderProjection;
+        pub fn take_revision(&mut self) -> Option<exact_core::scene_delta::PublishedRevision>;
+        pub fn acknowledge(&mut self, epoch: u64) -> Result<(), exact_core::CoreFault>;
+        /// Give back what a bulk revision grew the pending delta's records to, once it is
+        /// taken.
+        pub fn release_records(&mut self);
     }
-    /// The reservation bounds for this session's turns.
-    pub fn limits(&mut self) -> &mut exact_core::journal::Limits {
-        self.core.limits()
-    }
+
     pub fn core(&self) -> &CoreSession {
         &self.core
     }
-    /// Opt-in native button caption sizing policy (`LLP 1258.003` D1).
-    pub fn set_native_button_sizing(&mut self, enabled: bool) {
-        self.core.set_native_button_sizing(enabled);
-    }
-    /// Bump the layout driver's environment revision (Dynamic Type, Bold Text,
-    /// locale, or registered fonts changed) so cached text runs re-shape.
-    pub fn set_layout_env_revision(&mut self, rev: u64) {
-        self.core.set_layout_env_revision(rev);
-    }
-    #[cfg(exact_button_metrics)]
-    pub fn replace_button_metrics(
-        &mut self,
-        next: alloc::rc::Rc<exact_core::layout_seam::ButtonMetrics>,
-    ) -> Result<(), exact_core::CoreVerdict> {
-        self.core.replace_button_metrics(next)
-    }
-    #[cfg(exact_host_appkit)]
-    pub fn remeasure_text(&mut self) -> Result<(), exact_core::CoreVerdict> {
-        self.core.remeasure_text()
-    }
+
     /// The mounted ancestor a height handle can resize, checked again
     /// when a queued gesture arrives.
     pub fn height_owner(&self, handle: SlotId) -> Option<SlotId> {
@@ -124,14 +130,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.core.turn(|turn| turn.present_height(id, height))
     }
 
-    /// Constrain every root to a new viewport in one layout turn.
-    pub fn resize_roots(
-        &mut self,
-        roots: &[SlotId],
-        space: Constraints,
-    ) -> Result<(), exact_core::CoreVerdict> {
-        self.core.resize_roots(roots, space)
-    }
     /// Set or clear host-reported container bounds (in points) for a presented modal group
     /// (`modal_group != 0`), re-applying modal pane layout constraints in one turn (`P1`).
     /// Passing `None` clears the override and restores authored pane styles.
@@ -572,20 +570,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.journal.push(line);
     }
 
-    pub fn reader(&self) -> exact_core::scene_delta::ReaderProjection {
-        self.core.reader()
-    }
-    pub fn take_revision(&mut self) -> Option<exact_core::scene_delta::PublishedRevision> {
-        self.core.take_revision()
-    }
-    pub fn acknowledge(&mut self, epoch: u64) -> Result<(), exact_core::CoreFault> {
-        self.core.acknowledge(epoch)
-    }
-    /// Give back what a bulk revision grew the pending delta's records to, once it is
-    /// taken.
-    pub fn release_records(&mut self) {
-        self.core.release_records();
-    }
     /// Forget the core's record of every settled transaction but the last refusal's, which
     /// the core reports as its status: what a host that forgets the turns it has read leaves.
     pub fn forget_outcomes(&mut self) {

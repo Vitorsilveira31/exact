@@ -128,20 +128,20 @@ fn seeded_sort_cancels_on_movement_or_typing_and_never_applies_a_draft() {
 #[test]
 fn seeded_sort_reaches_the_last_row_and_keeps_the_next_edit_with_its_address() {
     let rows = |n| format!("{n}\tRow {n}");
-    let original = (1..=1024).rev().map(rows).collect::<Vec<_>>().join("\n");
+    let original = (1..=3072).rev().map(rows).collect::<Vec<_>>().join("\n");
     let (mut app, rx) = open_with_wake(&original);
     click(&mut app, "column-A");
     click(&mut app, "sort");
     settle(&mut app, &rx);
     click(&mut app, "ascending");
     settle(&mut app, &rx);
-    let sorted = (1..=1024).map(rows).collect::<Vec<_>>().join("\n");
+    let sorted = (1..=3072).map(rows).collect::<Vec<_>>().join("\n");
     assert_eq!(export(&mut app), sorted);
     app.dispatch(Input::Stroke("End", Held::default(), false), |f, _| Ok(f))
         .unwrap();
     click(&mut app, "clear-cells");
     settle(&mut app, &rx);
-    assert_eq!(export(&mut app), sorted.trim_end_matches("Row 1024"));
+    assert_eq!(export(&mut app), sorted.trim_end_matches("Row 3072"));
     click(&mut app, "undo");
     settle(&mut app, &rx);
     assert_eq!(export(&mut app), sorted);
@@ -151,23 +151,86 @@ fn seeded_sort_reaches_the_last_row_and_keeps_the_next_edit_with_its_address() {
 }
 
 #[test]
-fn seeded_sort_and_fill_keep_all_records_at_the_edit_limit() {
-    let mut edits = Vec::new();
-    for _ in 0..64 {
-        edits.push(r#"Edit(row=0, column=1, text="", fill="down", height=512, width=11)"#);
-        edits.push(r#"Edit(row=0, column=0, text="1,0", fill="sort", height=2, width=1)"#);
-    }
+fn seeded_full_height_order_fits_one_edit_and_reopens_whole() {
+    let numbers = |n: u32| n.to_string();
+    let original = (1..=4096).rev().map(numbers).collect::<Vec<_>>().join("\n");
+    let (mut app, rx) = open_with_wake(&original);
+    assert!(
+        app.host.find("error").is_none(),
+        "one column of 4,096 readings fits"
+    );
+    click(&mut app, "column-A");
+    click(&mut app, "sort");
+    settle(&mut app, &rx);
+    click(&mut app, "ascending");
+    settle(&mut app, &rx);
+    let sorted = (1..=4096).map(numbers).collect::<Vec<_>>().join("\n");
+    let saved = export(&mut app);
+    assert_eq!(saved, sorted);
+    let mut copy = open(&saved);
+    copy.dispatch(Input::Stroke("End", Held::default(), false), |f, _| Ok(f))
+        .unwrap();
+    assert_eq!(copy.host.text("address").as_deref(), Some("A4096"));
+    assert_eq!(copy.host.text("result").as_deref(), Some("4096"));
+    assert!(copy.host.find("row-1").is_none());
+    let focus = copy.host.find("selection").unwrap();
+    let frame = copy.host.snapshot();
+    assert!(
+        frame.item(focus).unwrap().node.width >= 64.,
+        "room for A4096 inside the focus outline"
+    );
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    assert_eq!(export(&mut app), original);
+}
+
+fn history(edits: &[&str]) -> Plan {
     let source = include_str!("../../../../apps/sheet/app.contract")
         .replace(
             "state revisions: Edit[] = []",
             &format!("state revisions: Edit[] = [{}]", edits.join(",")),
         )
-        .replace("state applied = 0", "state applied = 128");
+        .replace(
+            "state applied = 0",
+            &format!("state applied = {}", edits.len()),
+        );
+    contract::compile(&source).unwrap()
+}
+
+#[test]
+fn seeded_incomplete_duplicate_and_out_of_range_sort_keys_never_export() {
+    for order in ["\u{e000}", "\u{e000}\u{e000}", "\u{e000}\u{e002}", "01"] {
+        let edit =
+            format!(r#"Edit(row=0, column=0, text="{order}", fill="sort", height=2, width=1)"#);
+        let (app, _) = start(
+            history(&[&edit]),
+            Source {
+                text: "2\n1".into(),
+                csv: false,
+            },
+        );
+        assert_eq!(
+            app.host.text("error").as_deref(),
+            Some("Undo the invalid row order.")
+        );
+        assert!(app.host.find("export").is_none());
+    }
+}
+
+#[test]
+fn seeded_sort_and_fill_keep_all_records_at_the_edit_limit() {
+    let mut edits = Vec::new();
+    for _ in 0..64 {
+        edits.push(r#"Edit(row=0, column=1, text="", fill="down", height=512, width=11)"#);
+        edits.push(
+            "Edit(row=0, column=0, text=\"\u{e001}\u{e000}\", fill=\"sort\", height=2, width=1)",
+        );
+    }
     let input = Source {
         text: format!("1{}\n2\n{}", "\tA".repeat(11), "3\n".repeat(510)),
         csv: false,
     };
-    let (mut app, rx) = start(contract::compile(&source).unwrap(), input);
+    let (mut app, rx) = start(history(&edits), input);
     let table = export(&mut app);
     assert!(table.starts_with(&format!("1{}\n2", "\tA".repeat(11))));
     assert!(table.ends_with(&format!("3{}", "\tA".repeat(11))));

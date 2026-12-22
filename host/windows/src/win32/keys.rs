@@ -13,6 +13,15 @@ pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {
             let index = usize::from(key - VK_A);
             &"abcdefghijklmnopqrstuvwxyz"[index..index + 1]
         }
+        VK_0..=VK_9 | VK_NUMPAD0..=VK_NUMPAD9 if held == Held::default() => {
+            let code = u32::from(key);
+            if key <= VK_9 && unsafe { MapVirtualKeyW(code, MAPVK_VK_TO_CHAR) } != code {
+                return None;
+            }
+            let base = if key <= VK_9 { VK_0 } else { VK_NUMPAD0 };
+            let index = usize::from(key - base);
+            &"0123456789"[index..index + 1]
+        }
         VK_LEFT => "ArrowLeft",
         VK_RIGHT => "ArrowRight",
         VK_UP => "ArrowUp",

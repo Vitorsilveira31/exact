@@ -38,18 +38,31 @@ pub fn parse(plan: &Plan, binding: &BindingsRow, value: &Value) -> Option<Declar
     parse_with_roles(plan, binding, value, supports_colour_roles(None))
 }
 
-/// Resolve roles to their Apple colour pairs for literal products (LLP 1252 D2.2).
-pub fn parse_literal_colours(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_with_roles(plan, b, value, false)
+// A class choice can omit the list padding on one arm. The product
+// evaluates that arm through the parser instead of the literal metric link.
+pub(super) fn product_literal(
+    plan: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+    column: Column,
+    literal_colours: bool,
+) -> Option<Declaration> {
+    let allow_roles = !literal_colours && supports_colour_roles(None);
+    if !b.written && value.as_str() == Some("-exact-grouped-list-bottom") {
+        return metric_with_roles(plan, b, value, column, allow_roles);
+    }
+    parse_with_roles(plan, b, value, allow_roles)
 }
 
 // A bound disabled state can select a grouped colour metric as well as a role.
 pub(super) fn ios_literal(plan: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_literal_colours(plan, b, value).or_else(|| match StyleId::from_bit(b.id.into())? {
-        StyleId::TextColor | StyleId::TintColor if !b.written => {
-            metric_literal_colours(plan, b, value, Column::Ios)
+    product_literal(plan, b, value, Column::Ios, true).or_else(|| {
+        match StyleId::from_bit(b.id.into())? {
+            StyleId::TextColor | StyleId::TintColor if !b.written => {
+                metric_literal_colours(plan, b, value, Column::Ios)
+            }
+            _ => None,
         }
-        _ => None,
     })
 }
 
@@ -666,6 +679,9 @@ fn parse_metric(
     column: Column,
     allow_roles: bool,
 ) -> Option<Declaration> {
+    if b.id == StyleId::TextAlign as u16 && matches!(written, Value::Option(None)) {
+        return Some(Declaration::Set(StyleValue::UNSET_ALIGNMENT));
+    }
     // A template symbol can inherit its view's live tint even when text uses
     // literal colours. Keep explicit theme colours on the usual path.
     let symbol_tint = !b.written
@@ -1151,8 +1167,8 @@ pub(super) fn open_roles(
     Some(())
 }
 
-/// A class choice can return a literal inset on one arm and compute a
-/// number on the other. The scalar fallback cannot parse the literal.
+/// A numeric padding expression can share a class choice with a local
+/// inset or a platform length. The scalar fallback cannot read those names.
 /// Emit only strings returned directly, never operands of a predicate.
 pub(super) fn open_padding(
     plan: &Plan,
@@ -1161,30 +1177,23 @@ pub(super) fn open_padding(
     arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
 ) -> Option<()> {
     use exact_plan::{Opcode, StrId};
-    use StyleId::{PaddingBottom, PaddingLeft, PaddingRight, PaddingTop};
-    if ![PaddingTop, PaddingRight, PaddingBottom, PaddingLeft]
-        .iter()
-        .any(|id| *id as u16 == binding.id)
-    {
+    use StyleValue::{Inset, Length, Math};
+    let property = StyleId::from_bit(binding.id.into()).and_then(super::style_operand);
+    if property.and_then(|p| p.padding_side()).is_none() {
         return Some(());
     }
     let code = plan.code_at(binding.expr);
     let mut reader = exact_plan::bytes::Reader::new(&code);
-    let mut word = None;
     while !reader.is_empty() {
         let (op, args) = exact_core_eval::instruction(&mut reader).ok()?;
-        if let Some(id) = word.take() {
-            if op == Opcode::Return || (op == Opcode::Jump && args[0] == code.len() as u64 - 1) {
-                let value = Value::str(plan.str(id));
-                if let Some(d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))) =
-                    parse(plan, binding, &value)
-                {
-                    arm(&value, d)?;
-                }
-            }
+        if op != Opcode::Str || !returns(&code, reader.position()) {
+            continue;
         }
-        if op == Opcode::Str {
-            word = Some(StrId(args[0] as u32));
+        let value = Value::str(plan.str(StrId(args[0] as u32)));
+        if let Some(d @ Declaration::Set(Math(_) | Inset(_) | Length(_))) =
+            parse(plan, binding, &value)
+        {
+            arm(&value, d)?;
         }
     }
     Some(())

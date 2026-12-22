@@ -55,103 +55,66 @@ pub enum ReadSite {
     Region(u32),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Trap {
-    Question {
-        site: QuestionSite,
-        cause: Box<Trap>,
-    },
-    Reader {
-        site: ReadSite,
-        cause: Box<Trap>,
-    },
-    NonFiniteSourceArgument {
-        /// The send instruction, absent for a resource question.
-        pc: Option<usize>,
-        argument: usize,
-    },
-    Malformed {
-        pc: usize,
-    },
-    StackUnderflow {
-        pc: usize,
-    },
-    UnwrapNone {
-        pc: usize,
-    },
-    TypeMismatch {
-        pc: usize,
-        op: Opcode,
-    },
-    WriteNotDeclared {
-        pc: usize,
-        slot: u32,
-    },
-    BadParam {
-        pc: usize,
-        index: u16,
-    },
-    BadScope {
-        pc: usize,
-        depth: u16,
-    },
-    BadField {
-        pc: usize,
-        index: u16,
-    },
-    BadJump {
-        pc: usize,
-        target: u32,
-    },
-    StringTooLong {
-        pc: usize,
-    },
-    ValueTooLarge {
-        pc: usize,
-    },
-    ValueTooDeep {
-        pc: usize,
-    },
-    RangeCount {
-        pc: usize,
-        non_finite: bool,
-    },
-    PathParameter {
-        pc: usize,
-    },
-    IterationLimit {
-        pc: usize,
-    },
-    Arity {
-        pc: usize,
-        expected: usize,
-    },
-    CallDepth {
-        pc: usize,
-    },
-    CallLimit {
-        pc: usize,
-    },
+// Instruction traps carry the failing program counter before any operands.
+macro_rules! instruction_traps {
+    ($( $(#[$doc:meta])* $name:ident $({ $field:ident: $ty:ty })?, )*) => {
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum Trap {
+            Question {
+                site: QuestionSite,
+                cause: Box<Trap>,
+            },
+            Reader {
+                site: ReadSite,
+                cause: Box<Trap>,
+            },
+            NonFiniteSourceArgument {
+                /// The send instruction, absent for a resource question.
+                pc: Option<usize>,
+                argument: usize,
+            },
+            $( $(#[$doc])* $name { pc: usize, $($field: $ty,)? }, )*
+            NoResult,
+            /// A selected region's refusal key, followed by a sentence with the repair.
+            Constraint(&'static str),
+            /// The evaluator's reason for refusing a body on first entry to an arm.
+            ArmBindings(String),
+            /// A row's initializer left its slot a value the slot does not hold: a number that
+            /// is not finite when the value is otherwise of the slot's type, else another kind.
+            SlotValue {
+                slot: usize,
+                typed: bool,
+            },
+            /// A marked action write site refused capture (e.g. draw mismatch, row/set shape, bound).
+            MissingCapability {
+                pc: usize,
+                capability: &'static str,
+            },
+        }
+    };
+}
+
+instruction_traps! {
+    Malformed,
+    StackUnderflow,
+    UnwrapNone,
+    TypeMismatch { op: Opcode },
+    WriteNotDeclared { slot: u32 },
+    BadParam { index: u16 },
+    BadScope { depth: u16 },
+    BadField { index: u16 },
+    BadJump { target: u32 },
+    StringTooLong,
+    ValueTooLarge,
+    ValueTooDeep,
+    RangeCount { non_finite: bool },
+    PathParameter,
+    IterationLimit,
+    Arity { expected: usize },
+    CallDepth,
+    CallLimit,
     /// A row key evaluated to a number that is not finite.
-    NonFiniteKey {
-        pc: usize,
-    },
-    NoResult,
-    /// A selected region's refusal key, followed by a sentence with the repair.
-    Constraint(&'static str),
-    /// The evaluator's reason for refusing a body on first entry to an arm.
-    ArmBindings(String),
-    /// A row's initializer left its slot a value the slot does not hold: a number that
-    /// is not finite when the value is otherwise of the slot's type, else another kind.
-    SlotValue {
-        slot: usize,
-        typed: bool,
-    },
-    /// A marked action write site refused capture (e.g. draw mismatch, row/set shape, bound).
-    MissingCapability {
-        pc: usize,
-        capability: &'static str,
-    },
+    NonFiniteKey,
 }
 
 impl Trap {

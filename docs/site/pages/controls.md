@@ -184,7 +184,7 @@ With `"host": {"ios": {"minimumOS": "17.0"}, "macos": {"minimumOS": "14.0"}}` in
 
 ## Content helpers
 
-`exact:content` is a library of Contract components for an app's content that comes with Exact. Import a part by name with `use`, and call it with parentheses and every prop. Props have no defaults: pass `none` for an option you leave out.
+`exact:content` is a library of Contract components for an app's content that comes with Exact. Import a part by name with `use`, and call it with parentheses. Pass every prop, with `none` for an option you don't need. Only `Badge`'s `ink` has a default, `none`, so you can leave it out.
 
 ```contract
 use EmptyState from "exact:content"
@@ -202,4 +202,23 @@ component App:
         text (count == 1 ? "1 habit" : `${count} habits`)
 ```
 
-This app passes `exact check` on the web, iOS, Android, macOS and Linux. `EmptyState` draws a centred symbol, a title and a message, with the `button` you indent under it. The library's other parts, `Badge`, `StatBar`, `RowText`, `AnswerTile`, `SummaryCard`, `RingProgress`, `DoneMark` and `RoundButton`, do not pass `exact check` on every host yet.
+This app passes `exact check` on the web, iOS, Android, macOS and Linux. `EmptyState` draws a centred symbol, a title and a message, with the `button` you indent under it.
+
+### Props of the other parts
+
+Wrap an optional value in `some`, as in `tint=some("AccentColor")`. The last column lists the hosts where a call inside a `column` with every option set to `none` passes `exact check`. Keep `AnswerTile` and `RoundButton` inside a parent element. Both choose what to draw with a conditional, which cannot be the root of a view.
+
+| Part | Props | Passes `exact check` on |
+| --- | --- | --- |
+| `Badge` | `label: string`, `tint: string?`, `ink: string? = none` | All five |
+| `RowText` | `title: string`, `detail: string`, `value: string?` | Web, Android, macOS, Linux |
+| `StatBar` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | Web, Android, macOS |
+| `AnswerTile` | `label: string`, `status: string`, `press: action`, `testId: string` | Web, iOS, Android, macOS |
+| `RoundButton` | `label: string`, `tint: string?`, `press: action`, `disabled: bool`, `testId: string` | iOS, Android, macOS |
+| `SummaryCard` | `label: string`, `value: string`, `detail: string`, `progress: number?`, `symbol: string?` | None yet |
+| `RingProgress` | `label: string`, `value: string`, `fraction: number`, `tint: string?` | None yet |
+| `DoneMark` | `caption: string`, `done: bool` | None yet |
+
+- **`fraction` and `progress`** run from 0 to 1.
+- **`status`** is `"idle"`, `"selected"`, `"correct"`, `"wrong"`, `"dimmed"` or `"chosen"`.
+- **`ink`** sets the label colour of a `Badge`. iOS accepts `none` and refuses a `some(...)` value.

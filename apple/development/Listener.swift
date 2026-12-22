@@ -869,13 +869,7 @@ final class HostListener {
               return nil
             }
             var row = view.readback()
-            #if CANVAS
-              row["sceneSource"] = host.imageSource(snapshot, id)
-            #else
-              row["sceneSource"] = stringBytes {
-                exact_images_snapshot_source(snapshot.raw, id, $0)
-              }
-            #endif
+            row["sceneSource"] = host.currentImageSource(snapshot, id)
             row["node"] = id
             row["sceneSize"] = [node.width, node.height]
             return row

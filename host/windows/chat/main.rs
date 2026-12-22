@@ -12,6 +12,7 @@ mod tests;
 #[cfg(feature = "paired-arrows")]
 const ROOT_GRID: Option<&str> = None;
 const INPUTS: usize = 1;
+const LIST_BUTTONS: bool = true;
 const FIND_KEYS: bool = true;
 const CTRL_ENTER: Option<(&str, &str)> = None;
 const INPUT: &str = "conversationText";

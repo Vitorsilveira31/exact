@@ -204,7 +204,7 @@ impl Container {
                     inner[a] = Some(metrics.clamp(a, v) - metrics.edges[a]);
                     definite[a] = definite[1 - a];
                     ratio_axis = Some(a);
-                } else if a == 0 && s.display == Display::Flex {
+                } else if a == 0 && s.display == Display::Flex && !space.orthogonal_flow {
                     if let Available::Definite(offer) = space.available[a] {
                         let inline = if space.ignore_own_size[1] {
                             offer

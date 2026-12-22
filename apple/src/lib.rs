@@ -1202,6 +1202,8 @@ pub mod ibex_carrier;
 pub mod mac_calls;
 #[cfg(all(feature = "tier2-text", exact_core_product, exact_tier2_text))]
 pub mod tier2_text;
+#[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+mod url_session;
 
 macro_rules! selected_session {
     ($engine:ty) => {

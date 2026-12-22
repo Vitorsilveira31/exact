@@ -432,6 +432,10 @@ pub(crate) fn script(
     let head_helpers = f.expr_helpers.take();
     census.mode_children = false;
     census.list_windows = Default::default();
+    let focus = crate::commands::selected(plan).focus;
+    let cold_writer = !platform && !focus && !retire && (!restore_controls || controls.ordinary);
+    let keeps_static = cold_writer && crate::tx_opt::keeps_static(plan, census);
+    plan.facts.keeps_static.set(keeps_static);
     let view = view(plan, None, None, census, instances);
     if plan.facts.tx_split {
         census.list_windows.include_siblings(plan, cap_plan);
@@ -538,7 +542,6 @@ pub(crate) fn script(
         crate::admission::auth::runtime(plan, census.web_auth.as_ref(), runtime)?
     };
     let runtime = crate::bindings::cache_turn(plan, &runtime, instances, data_module)?;
-    let focus = crate::commands::selected(plan).focus;
     let shaped = plan
         .view_nodes()
         .any(|(site, _)| shapes.site(site).is_some());
@@ -588,12 +591,10 @@ pub(crate) fn script(
         && !plan.facts.range_selection.get()
         && !(routed && crate::routes::split::active(plan, census))
         && crate::tx_opt::cold_rows(plan, census);
-    let cold_patch = cold_rows
-        && !platform
-        && !focus
-        && !retire
-        && (!restore_controls || controls.ordinary)
-        && crate::tx_opt::cold_patch_eligible(plan, census);
+    let cold_patch = cold_rows && cold_writer && crate::tx_opt::cold_patch_eligible(plan, census);
+    if plan.facts.live_rows.borrow().kept && !cold_patch {
+        return Err("A static subtree has no row, and this page's patch needs every row".into());
+    }
     page.boot.cold = cold_patch
         && !module_url
         && !census.split_regions

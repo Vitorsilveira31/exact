@@ -193,7 +193,8 @@ final class ResidentCanvasPixels {
         }
         witness["revision"] = snapshot.header.revision
         witness["imageRevision"] =
-          host.imageSource(snapshot, image) == "assets/picture.png" ? snapshot.header.revision : 0
+          host.currentImageSource(snapshot, image) == "assets/picture.png"
+          ? snapshot.header.revision : 0
         witness["imageHeight"] = node.height
         witness["imageLoaded"] = view.image != nil
         #if DEVELOPMENT

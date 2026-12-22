@@ -442,12 +442,6 @@ pub(crate) fn num(t: &str) -> Option<f64> {
     Some(value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)))
 }
 
-fn strip_suffix_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
-    let split = s.len().checked_sub(suffix.len())?;
-    let (number, unit) = s.split_at_checked(split)?;
-    unit.eq_ignore_ascii_case(suffix).then_some(number)
-}
-
 /// A CSS length in px, with relative units against [`BASE_SIZE`].
 pub fn length_px(t: &str, allow_percent: bool) -> Option<f64> {
     if allow_percent {
@@ -577,29 +571,32 @@ pub fn parse(input: &str) -> Option<Font> {
     let toks_storage = tokens(input)?;
     let toks = toks_storage.as_slice();
     let mut font = Font::with_families(Vec::new());
-    let (mut style, mut variant, mut weight, mut stretch) = (false, false, false, false);
+    let (mut variant, mut weight, mut stretch) = (false, false, false);
     let mut i = 0;
-    // Up to four optional properties, in any order, each at most once.
-    while i < toks.len() && i < 4 {
-        let t = toks[i];
+    // An oblique angle belongs to the style, so it takes no extra property slot.
+    for _ in 0..4 {
+        let t = *toks.get(i)?;
         if t.eq_ignore_ascii_case("normal") {
             i += 1;
             continue;
         }
-        if !style && (t.eq_ignore_ascii_case("italic") || t.eq_ignore_ascii_case("oblique")) {
-            style = true;
-            let is_italic = t.eq_ignore_ascii_case("italic");
-            font.style = if is_italic { 1 } else { 2 };
+        if font.style == 0
+            && (t.eq_ignore_ascii_case("italic") || t.eq_ignore_ascii_case("oblique"))
+        {
+            font.style = 1;
             i += 1;
-            // `oblique <angle>`.
-            if !is_italic {
-                if let Some(&next) = toks.get(i) {
-                    if ["deg", "grad", "rad", "turn"]
-                        .iter()
-                        .any(|u| strip_suffix_ci(next, u).and_then(num).is_some())
-                    {
-                        i += 1;
+            if t.eq_ignore_ascii_case("oblique") {
+                if let Some((value, scale)) = exact_color::angle_unit(toks.get(i)?) {
+                    // Chrome checks the range before converting the unit.
+                    let value = num(value)?;
+                    if !(-90.0..=90.0).contains(&value) {
+                        return None;
                     }
+                    // Chrome stores the default 14deg as italic at quarter-degree precision.
+                    if !(14.0..14.25).contains(&(value * scale)) {
+                        font.style = 2;
+                    }
+                    i += 1;
                 }
             }
             continue;
@@ -953,6 +950,8 @@ mod tests {
             Some("12px sans-serif")
         );
         assert_eq!(s("oblique 10deg 12px x").as_deref(), Some("12px x"));
+        assert_eq!(s("oblique 12px x").as_deref(), Some("italic 12px x"));
+        assert_eq!(s("oblique 14deg 12px x").as_deref(), Some("italic 12px x"));
         assert_eq!(
             s("normal normal 400 normal 12px a").as_deref(),
             Some("12px a")

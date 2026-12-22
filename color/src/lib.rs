@@ -10,10 +10,10 @@ mod legacy;
 mod mix;
 mod srgb_lut;
 use exact_num::css_f64 as number;
-pub use legacy::Rgba8;
 use legacy::{
     alpha_arg, alpha_value, args, component, hsl, hwb, trim, trim_start, words, Arg, SPACE,
 };
+pub use legacy::{angle_unit, Rgba8};
 use libm::round;
 pub use mix::{hue_arc, mix, HueMethod, Interpolation, MixSpace};
 use srgb_lut::{SRGB8_ENCODE_STEPS, SRGB8_TO_LINEAR};
@@ -147,6 +147,15 @@ pub enum Parsed {
 
 /// Parse a CSS colour, or `None` when it is not one.
 pub fn parse(input: &str) -> Option<Parsed> {
+    parse_inner(input, component)
+}
+
+/// Parse for Canvas 2D, which bounds and wraps polar hues before storing them.
+pub fn parse_canvas(input: &str) -> Option<Parsed> {
+    parse_inner(input, canvas_hue)
+}
+
+fn parse_inner(input: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Parsed> {
     let s = trim(input);
     let b = s.as_bytes();
     if b.is_empty() {
@@ -167,7 +176,7 @@ pub fn parse(input: &str) -> Option<Parsed> {
                 let body = trim_start(body);
                 let end = body.find(SPACE)?;
                 let space = Space::from_color_ident(&body[..end])?;
-                return wide_space(space, &body[end..]).map(Parsed::Wide);
+                return wide_space(space, &body[end..], polar_hue).map(Parsed::Wide);
             }
             key => {
                 let (rgba, c, missing, space) = legacy::function_key(key, body)?;
@@ -187,7 +196,7 @@ pub fn parse(input: &str) -> Option<Parsed> {
                 ));
             }
         };
-        return wide_space(space, body).map(Parsed::Wide);
+        return wide_space(space, body, polar_hue).map(Parsed::Wide);
     }
     if b.len() == 12 && s.eq_ignore_ascii_case("currentcolor") {
         return Some(Parsed::Current);
@@ -335,18 +344,37 @@ pub fn refusal(input: &str) -> Option<&'static str> {
     None
 }
 
-fn wide_space(space: Space, body: &str) -> Option<Wide> {
+fn canvas_hue(t: &str) -> Option<Arg> {
+    if t.eq_ignore_ascii_case("none") {
+        return Some(Arg::None);
+    }
+    let (value, scale) = angle_unit(t).unwrap_or((t, 1.0));
+    if !exact_num::is_css_number(value) {
+        return None;
+    }
+    let n = exact_num::parse_f64(value).ok()?;
+    let degrees = n.clamp(f32::MIN.into(), f32::MAX.into()) * scale;
+    // Chrome adds a turn even to positive hues before wide_space wraps them.
+    // Near zero this changes the digits that survive rounding.
+    Some(Arg::Angle(degrees % 360.0 + 360.0))
+}
+
+fn wide_space(space: Space, body: &str, polar_hue: fn(&str) -> Option<Arg>) -> Option<Wide> {
     if body.as_bytes().contains(&b',') {
         return None;
     }
     let (parts, a) = args(body)?;
+    let polar = matches!(space, Space::Lch | Space::Oklch);
     let c = [
         component(parts[0])?,
         component(parts[1])?,
-        component(parts[2])?,
+        if polar {
+            polar_hue(parts[2])?
+        } else {
+            component(parts[2])?
+        },
     ];
     let pct = space.percent();
-    let polar = matches!(space, Space::Lch | Space::Oklch);
     let mut v = [0.0; 3];
     for i in 0..3 {
         let hue = polar && i == 2;
@@ -396,6 +424,11 @@ impl Wide {
     /// CSS's serialisation: `oklch(0.7 0.1 200 / 0.5)`, a missing
     /// component as `none`.
     pub fn css(&self) -> String {
+        self.css_with(exact_num::push_js)
+    }
+
+    /// [`css`](Self::css), each number written by `number`.
+    pub fn css_with(&self, number: impl Fn(f64, &mut String)) -> String {
         let mut text = String::with_capacity(48);
         if self.space.is_function() {
             text.push_str(self.space.name());
@@ -413,7 +446,7 @@ impl Wide {
             if self.missing[i] {
                 text.push_str("none");
             } else {
-                exact_num::push_js(self.c[i], &mut text);
+                number(self.c[i], &mut text);
                 if pct_tail && i > 0 {
                     text.push('%');
                 }
@@ -424,7 +457,7 @@ impl Wide {
             if self.missing[3] {
                 text.push_str("none");
             } else {
-                exact_num::push_js(self.alpha, &mut text);
+                number(self.alpha, &mut text);
             }
         }
         text.push(')');

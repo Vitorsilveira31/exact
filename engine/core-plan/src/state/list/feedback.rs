@@ -376,7 +376,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 .find(|m| m.child == Child::Row(pos))?
                 .slot
         };
-        let prepared = !force && self.unmeasured_window_offset(slot).is_none();
+        let prepared = !force && self.window_preparation(slot).is_none();
         // A paint-only change can invalidate the measurements while the
         // laid-out rows still cover every clip in the quiet interval.
         let quiet =
@@ -459,7 +459,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 self.settle_window(id, |s| s.window_position(id).map(|(_, max)| max))?;
             } else if list.remeasure
                 || list.offset + list.index.borrow().leading() != list.observed_offset
-                || self.unmeasured_window_offset(id).is_some()
+                || self.window_preparation(id).is_some()
             {
                 self.settle_window(id, |s| s.window_position(id).map(|(at, max)| at.min(max)))?;
             } else {
@@ -490,19 +490,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .compare_unchanged = true;
     }
 
-    pub fn unmeasured_window_offset(&self, id: SlotId) -> Option<f64> {
-        self.window_preparation(id).map(|(offset, _)| offset)
-    }
-
-    /// A host with asynchronous viewport feedback needs a complete first
-    /// band before publication. Never simulate a scroll or a reach handler.
-    /// Return the first offset and the authored top, if it owns this preparation.
+    /// Return the offset and target to prepare before publication. Preparation
+    /// measures the visible rows without firing scroll or reach handlers.
     pub fn window_preparation(&self, id: SlotId) -> Option<(f64, WindowTarget)> {
         let list = self.list(id)?;
         let port = self.core.scroll_port(id)?;
         let index = list.index.borrow();
-        // Android has no separate measurement callback for a changed row.
-        let remeasure = cfg!(exact_android_canvas) && crate::PLACES && list.remeasure;
+        // Android has no separate measurement callback. UIKit can keep its
+        // offset unchanged when a shorter row exposes more rows. Compare
+        // frames because the index can hold estimates after an edit.
+        let remeasure = list.remeasure
+            && (cfg!(exact_android_canvas) && crate::PLACES
+                || self.state.as_ref()?.region.as_ref()?.uikit
+                    && list.mounted.iter().any(|m| {
+                        matches!(m.child, Child::Row(_))
+                            && m.slot.is_some_and(|id| self.core.pending_height_change(id))
+                    }));
         let height = f64::from(port.height);
         if list.len() == 0
             || port.width <= 0.
@@ -593,29 +596,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         let port = self.core.scroll_port(id)?;
-        let (height, width) = (f64::from(port.height), row_width(&port));
-        if height <= 0.0 {
-            return None;
-        }
+        let height = f64::from(port.height);
         let (last_h, last_w, last_body) = list.port?;
-        if last_w != width || last_body != self.core.body_font() || (last_h - height).abs() > 0.5 {
-            return None;
-        }
-        let (mut first, mut last) = list.contiguous_rows()?;
         let index = list.index.borrow();
-        if index.leading() != f64::from(port.padding[0])
+        if height <= 0.
+            || (last_h - height).abs() > 0.5
+            || last_w != row_width(&port)
+            || last_body != self.core.body_font()
+            || index.leading() != f64::from(port.padding[0])
             || index.trailing() != f64::from(port.padding[2])
         {
             return None;
         }
+        let (mut first, mut last) = list.contiguous_rows()?;
         if list.remeasure {
             // A paint change invalidates the height tokens too. Only skip reports
             // if every live wrapper still matches its indexed extent. The next
             // report must measure normally and record the current readers.
             for m in list.mounted.iter() {
                 if let Child::Row(i) = m.child {
-                    let height = self.core.reader_frame(m.slot?)?[3];
-                    if f64::from(height) != index.height(i)? {
+                    if f64::from(self.core.reader_frame(m.slot?)?[3]) != index.height(i)? {
                         return None;
                     }
                 }

@@ -94,17 +94,20 @@ pub fn parse(input: &str) -> Option<Parsed> {
         a: (c.a * 255.0).round() / 255.0,
         ..c
     };
-    Some(match parse_exact(input)? {
+    Some(match parsed(exact_color::parse_canvas(input)?)? {
         Parsed::Color(c) => Parsed::Color(byte(c)),
         Parsed::Wide(c, text) => Parsed::Wide(byte(c), text),
         Parsed::Current => Parsed::Current,
     })
 }
 
-/// [`parse`], with the alpha as written (clamped to 0–1): a motion value's,
-/// which interpolates in floating point.
+/// Motion interpolates with the original hue precision and unquantized alpha.
 pub fn parse_exact(input: &str) -> Option<Parsed> {
-    match exact_color::parse(input)? {
+    parsed(exact_color::parse(input)?)
+}
+
+fn parsed(color: exact_color::Parsed) -> Option<Parsed> {
+    match color {
         exact_color::Parsed::Current => Some(Parsed::Current),
         exact_color::Parsed::Legacy(c, _) => Some(Parsed::Color(rgba(c))),
         exact_color::Parsed::Wide(w) => WIDE.get().and_then(|f| f(w)),
@@ -208,6 +211,9 @@ mod tests {
             c("oklch(0.7 0.1 200 / 0.5)"),
             "oklch(0.7 0.1 200 / 0.5) rgba(64, 177, 183, 0.5)"
         );
+        // Motion keeps tiny hue differences for interpolation.
+        let input = "lch(50 40 1e-10)";
+        assert!(matches!(parse_exact(input), Some(Parsed::Wide(_, text)) if text == input));
         assert_eq!(c("color(srgb 1 0 0.5)"), "color(srgb 1 0 0.5) #ff0080");
         assert_eq!(
             c("color(display-p3 1 0 0)"),

@@ -176,6 +176,7 @@ func projectNativeNavigationItem(_ host: SessionView, _ controller: UIViewContro
 @MainActor func usesOwnerViewport(_ host: SessionView) -> Bool { host.ownerViewport }
 
 final class SessionView: UIView {
+  var sheetStack: UINavigationController?
   var resizingWindow = false
   func routeSplitWidths() -> [UInt32: (width: CGFloat, min: CGFloat, max: CGFloat)] { [:] }
   var ownerViewport = false
@@ -245,7 +246,17 @@ func gestureScrollAxes(_: UIScrollView) -> UInt32 { 0 }
   (nav as? PopNav)?.edgeRestored = true
 }
 
+@MainActor func makeSystemBarStack(_ host: SessionView, _: UInt32) -> UINavigationController? {
+  host.sheetStack
+}
+
 private final class PopNav: UINavigationController {
+  var pushedRoot = false
+  override func pushViewController(_ controller: UIViewController, animated: Bool) {
+    if viewControllers.isEmpty && !animated { pushedRoot = true }
+    super.pushViewController(controller, animated: animated)
+  }
+
   var edgeRestored = false
   var transition: BackTransition?
   override var transitionCoordinator: UIViewControllerTransitionCoordinator? { transition }
@@ -264,12 +275,22 @@ private final class PopNav: UINavigationController {
 }
 
 private final class SpyNav: UINavigationController {
+  var largeAtInstall = false
+  override func setViewControllers(_ stack: [UIViewController], animated: Bool) {
+    largeAtInstall =
+      navigationBar.prefersLargeTitles
+      && stack.last?.navigationItem.largeTitleDisplayMode == .always
+    super.setViewControllers(stack, animated: animated)
+  }
+
+  var largeAtPush = false
   var itemsAtPush: Int = -1
   var trailingItemAtPush: UIBarButtonItem?
   var hidesBackAtPush = false
   var leadingDisabledBackAtPush = false
   override func pushViewController(_ viewController: UIViewController, animated: Bool) {
     let item = viewController.navigationItem
+    largeAtPush = navigationBar.prefersLargeTitles && item.largeTitleDisplayMode == .always
     itemsAtPush = item.rightBarButtonItems?.count ?? 0
     trailingItemAtPush = item.rightBarButtonItems?.first
     hidesBackAtPush = item.hidesBackButton
@@ -309,6 +330,74 @@ struct PrePushAndInsetProbeMain {
     snap.names[10] = "Home"
     snap.names[20] = "Detail"
     host.snapshot = snap
+
+    for large in [false, true] {
+      let session = SessionView(frame: host.bounds)
+      let nav = SpyNav()
+      session.navigation[100] = nav
+      let scene = Snapshot()
+      scene.entries = [home, detail]
+      scene.names[20] = "Places"
+      scene.chromes[10] = ExactSceneChrome(node: 10)
+      scene.chromes[20] = ExactSceneChrome(node: 20, large: large ? 1 : 0)
+      session.snapshot = scene
+      try! session.presentEntries()
+      check(nav.viewControllers.count == 2, "missing restored history")
+      check(nav.largeAtInstall == large, "restored title was configured after installation")
+
+      let next = SpyNav(rootViewController: UIViewController())
+      next.setNavigationBarHidden(true, animated: false)
+      session.navigation[100] = next
+      session.pushWithChrome(UIViewController(), detail, on: next)
+      check(next.largeAtPush == large, "pushed title was configured after the transition began")
+    }
+
+    do {
+      let session = SessionView(frame: host.bounds)
+      let presenter = UIViewController()
+      let sheetWindow = UIWindow(frame: window.bounds)
+      sheetWindow.rootViewController = presenter
+      sheetWindow.isHidden = false
+      presenter.view.addSubview(session)
+      let scene = Snapshot()
+      var sheet = detail
+      sheet.presentation = ScenePresentation.sheet.rawValue
+      sheet.modal_group = 5
+      scene.entries = [home, sheet]
+      scene.names[20] = "Places"
+      scene.chromes[20] = ExactSceneChrome(node: 20, large: 1)
+      session.snapshot = scene
+      let stack = PopNav()
+      session.entryByNode = [home.node: home, sheet.node: sheet]
+      check(!session.awaitingSheetBounds(home.node), "discarded the window overlap")
+      check(session.awaitingSheetBounds(sheet.node), "sheet borrowed the window overlap")
+      session.modals.reportedBounds[5] = CGSize(width: 375, height: 525)
+      check(!session.awaitingSheetBounds(sheet.node), "ignored reported sheet bounds")
+      session.modals.reportedBounds[5] = nil
+      session.sheetStack = stack
+      try! session.presentEntries()
+      check(stack.pushedRoot, "a fresh sheet replaced its first controller")
+      presenter.dismiss(animated: false)
+      sheetWindow.isHidden = true
+      session.removeFromSuperview()
+
+      let page = UIViewController()
+      session.controllers[sheet.visit] = page
+      let nav = PopNav(rootViewController: page)
+      nav.modalPresentationStyle = .pageSheet
+      session.modals.navigation[5] = nav
+      nav.view.setNeedsLayout()
+      nav.barNeedsLayout = true
+      session.applyModalChrome()
+      check(nav.barNeedsLayout, "sheet laid out at the provisional window size")
+      check(nav.navigationBar.prefersLargeTitles, "missing sheet large title")
+      window.addSubview(nav.view)
+      nav.view.setNeedsLayout()
+      nav.barNeedsLayout = true
+      session.applyModalChrome()
+      check(!nav.barNeedsLayout, "attached sheet skipped bar layout")
+      nav.view.removeFromSuperview()
+    }
 
     if #available(iOS 17, *) {
       // The initial push uses UIKit's guide before the host binds the hidden bar.

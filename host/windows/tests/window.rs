@@ -1453,6 +1453,11 @@ mod keys;
 fn seeded_display_keys_reach_the_app_outside_an_editor() {
     use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
     let plain = Held::default();
+    for key in VK_NUMPAD0..=VK_NUMPAD9 {
+        let name = (key - VK_NUMPAD0).to_string();
+        assert_eq!(keys::name(WM_KEYDOWN, key, plain), Some(name.as_str()));
+        assert_eq!(keys::name(WM_SYSKEYDOWN, key, plain), None);
+    }
     for (key, name) in [(VK_DELETE, "Delete"), (VK_F3, "F3")] {
         for shift in [false, true] {
             let held = Held { shift, ..plain };

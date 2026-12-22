@@ -127,6 +127,7 @@ enum ImagePriority: Int, Comparable {
   case lookahead = 2
   case nearby = 3
   case visible = 4
+  static let overscan: CGFloat = 600
 
   static func < (lhs: ImagePriority, rhs: ImagePriority) -> Bool {
     lhs.rawValue < rhs.rawValue
@@ -280,8 +281,8 @@ final class ImageDecodeScheduler: @unchecked Sendable {
 func classifyImagePriority(frame: CGRect, contentRect: CGRect, inWindow: Bool) -> ImagePriority {
   guard inWindow else { return .behind }
   if contentRect.insetBy(dx: -40, dy: -40).intersects(frame) { return .visible }
-  if contentRect.insetBy(dx: -300, dy: -600).intersects(frame) { return .lookahead }
-  return .behind
+  return contentRect.insetBy(dx: -300, dy: -ImagePriority.overscan).intersects(frame)
+    ? .lookahead : .behind
 }
 
 /// Bounded per-session remote image failure backoff (`LLP 1240.005` D2, `P11`, `P12`, `P13`).
@@ -389,13 +390,8 @@ extension ImageLoader.Flight {
     lock.withLock { task = nil }
   }
 
-  /// Preserves an in-flight download when it has already been dispatched so high-latency /
-  /// lossy scroll-past does not cancel and re-download the same URL from scratch.
-  /// Bounded by `maxDetached` to keep socket slots free for newly visible rows.
-  func shouldPreserveInFlight(activeDetached: Int, maxDetached: Int = 12) -> Bool {
-    lock.withLock {
-      !cancelled && task?.state == .running && activeDetached < maxDetached
-    }
+  func isDownloading() -> Bool {
+    lock.withLock { !cancelled && task?.state == .running }
   }
 
   func receivedByteCount() -> Int64 {
@@ -412,12 +408,63 @@ extension ImageLoader.Flight {
 }
 
 extension ImageLoader {
-  func detachedFlightCount() -> Int {
-    flights.values.reduce(0) { $0 + ($1.detached ? 1 : 0) }
+  func clearNearbyImages() {
+    lastLookahead = nil
+    nearby.replace([], start: nil, cancel: cancel)
+  }
+
+  typealias NearbyPhoto = (url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat)
+
+  // The same list can report many offsets in one revision. Ask the scene for URLs only
+  // on the first eligible report in that direction or when checking an older ticket.
+  func scanNearby(
+    list: UInt32, revision: UInt64, delta: Double, height: CGFloat, retainOnly: Bool,
+    slow: (host: String?, deadline: TimeInterval),
+    find: (String?, Bool) -> (NearbyPhoto, [String])?
+  ) {
+    guard slow.deadline > ProcessInfo.processInfo.systemUptime, abs(delta) < height / 4 else {
+      if lastLookahead?.list == list { clearNearbyImages() }
+      return
+    }
+    let forward = delta > 0
+    if let last = lastLookahead, last == (list, revision, forward) { return }
+    if !retainOnly { lastLookahead = (list, revision, forward) }
+    guard let (spec, sources) = find(slow.host, forward) else {
+      return nearby.replace([], start: nil, cancel: cancel)
+    }
+    let urls = sources.compactMap { nearbyImageURL($0, from: spec.url) }
+    nearby.replace(
+      urls,
+      start: retainOnly
+        ? nil
+        : { url, done in
+          self.load(url, pixels: spec.pixels, fit: spec.fit, scale: spec.scale, priority: .nearby) {
+            _ in done()
+          }
+        }, cancel: cancel)
+  }
+
+  private static let detachedLimit = 12
+
+  private func discardFlight(_ url: URL, _ flight: Flight) {
+    flight.cancelAndTakeTask()?.cancel()
+    if let jobId = flight.decodeJobId { scheduler.cancel(jobId) }
+    flights.removeValue(forKey: url)
+  }
+
+  func releaseUnusedFlight(_ url: URL, _ flight: Flight, keeping demand: Demand?) {
+    // Only an active download can fill the cache. Skip the count for queued or finished work.
+    guard let demand, !flight.noStore, flight.isDownloading(),
+      flights.values.reduce(0, { $0 + ($1.detached ? 1 : 0) }) < Self.detachedLimit
+    else { return discardFlight(url, flight) }
+    flight.detachedDemand = Demand(
+      pixels: demand.pixels, fit: demand.fit, scale: demand.scale, priority: .prefetch
+    ) { _ in }
+    refreshPriority(flight)
   }
 
   /// Evicts least-progressed detached background flights when a visible row needs a socket slot.
-  func evictDetachedFlightIfNeeded(maxDetached: Int) {
+  func evictDetachedFlightIfNeeded() {
     var count = 0
     var victim: (URL, Flight, Int64)?
     for (url, flight) in flights where flight.detached {
@@ -425,10 +472,8 @@ extension ImageLoader {
       let bytes = flight.receivedByteCount()
       if victim == nil || bytes < victim!.2 { victim = (url, flight, bytes) }
     }
-    guard count >= maxDetached, let (url, flight, _) = victim else { return }
-    flight.cancelAndTakeTask()?.cancel()
-    if let jobId = flight.decodeJobId { scheduler.cancel(jobId) }
-    flights.removeValue(forKey: url)
+    guard count >= Self.detachedLimit, let (url, flight, _) = victim else { return }
+    discardFlight(url, flight)
   }
 
   func acceptHit(_ url: URL, _ flight: Flight, _ entry: ImageDiskCache.CachedEntry, stale: Bool) {
@@ -730,7 +775,8 @@ extension ImageLoader {
         self.diskCache.refreshMetadata(url, existing: existing, response: http)
       } else if (200..<300).contains(http.statusCode), let data, !data.isEmpty {
         self.scheduler.enqueue(priority: priority) {
-          if (try? Self.decode(data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
+          if (try? ImageDiskCache.decodeRemote(
+            data, pixels: CGSize(width: 64, height: 64), fit: 2, scale: 1))
             != nil
           {
             self.diskCache.store(url, response: http, data: data)
@@ -739,6 +785,23 @@ extension ImageLoader {
       }
     }
     task.resume()
+  }
+
+  func refreshPriority(_ flight: Flight) {
+    let nextPriority = flight.demands.values.lazy.map(\.priority).max() ?? .prefetch
+    flight.lock.lock()
+    let promoted = nextPriority >= .nearby && nextPriority > flight.trackedPriority
+    flight.trackedPriority = nextPriority
+    let task = flight.task
+    flight.lock.unlock()
+    task?.priority = nextPriority.taskPriority
+    // A promotion can open a slot without waiting for a fetch to finish.
+    if promoted && task == nil {
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.drainNetworkFetches() }
+    }
+    if let jobId = flight.decodeJobId {
+      scheduler.updatePriority(jobId, to: nextPriority)
+    }
   }
 
   func updatePriority(_ url: URL, _ ticket: UUID, to priority: ImagePriority) {

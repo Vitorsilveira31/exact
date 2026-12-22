@@ -80,15 +80,16 @@ fn main() {
             fs::write(output.join(format!("{name}.plan")), plan.encode()).unwrap();
         }
     };
-    for (name, plan) in fixtures
-        .chain(selection_cases::length_aliases(&output))
-        .chain(border_cases::products())
-    {
+    for (name, plan) in fixtures.chain(selection_cases::length_aliases(&output)) {
         let native = matches!(
             name,
             "line-clamp" | "grouped-button" | "direct" | "alias" | "override"
         );
         write(name, "links", plan, native);
+    }
+    for (name, plan) in border_cases::products() {
+        let links = exact_core_link::emit_android(&plan).unwrap_or_else(|e| panic!("{name}: {e}"));
+        fs::write(output.join(format!("{name}.links.rs")), links).unwrap();
     }
     for (cases, native) in [
         (selection_cases::CASES, false),

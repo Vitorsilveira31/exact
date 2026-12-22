@@ -2,7 +2,7 @@ import UIKit
 
 extension SessionView {
   #if CANVAS
-    func imageSource(_ snapshot: Snapshot, _ id: UInt32) -> String {
+    func currentImageSource(_ snapshot: Snapshot, _ id: UInt32) -> String {
       stringBytes {
         exact_snapshot_side_text(snapshot.raw, SceneTable.imagesource.rawValue, UInt64(id), $0)
       }
@@ -11,18 +11,15 @@ extension SessionView {
     func flushCanvasImageSizes() {
       if !pendingImageSizes.isEmpty { reportImageSizes() }
     }
+  #else
+    func currentImageSource(_ snapshot: Snapshot, _ id: UInt32) -> String {
+      stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }
+    }
   #endif
 
   func refreshImages() {
+    imageLoader.landing = nil
     for id in views.keys { imageFace(id) }
-  }
-
-  func currentImageSource(_ snapshot: Snapshot, _ id: UInt32) -> String {
-    #if CANVAS
-      imageSource(snapshot, id)
-    #else
-      stringBytes { exact_images_snapshot_source(snapshot.raw, id, $0) }
-    #endif
   }
 
   func currentImage(
@@ -79,10 +76,11 @@ extension SessionView {
   }
 
   func scheduleImagePriorityRebalance() {
-    let hasDeferred = views.values.contains { ($0 as? SceneImageView)?.hasDeferredLazyLoad == true }
-    guard !imageLoader.flights.isEmpty || hasDeferred, !imageLoader.priorityRebalancePending else {
-      return
+    guard !imageLoader.priorityRebalancePending else { return }
+    var hasDeferred: Bool {
+      views.values.contains { ($0 as? SceneImageView)?.hasDeferredLazyLoad == true }
     }
+    guard !imageLoader.flights.isEmpty || hasDeferred else { return }
     imageLoader.priorityRebalancePending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
@@ -182,13 +180,30 @@ extension SessionView {
     let initialSize =
       (view.superview == nil || view.recycledImage || (n.frame.width > 0 && n.frame.height > 0))
       ? frame.size : nil
-    view.recycledImage = false
     let lazy = n.flags & SceneFlag.imageLazy != 0
-    let frameInHost = view.window != nil ? view.convert(view.bounds, to: self) : n.frame
-    let mountPriority = classifyImagePriority(
-      frame: frameInHost, contentRect: contentRect, inWindow: true)
-    view.setImagePriority(
-      lazy ? mountPriority : (mountPriority == .visible ? .visible : .lookahead))
+    var projected: CGRect?
+    // A jump can mount a row before its recycled view moves to its new parent.
+    if !lazy && row?.kind == 0 && (view.window == nil || view.recycledImage),
+      let landing = imageLoader.landing, landing.window != nil, !landing.bounds.isEmpty,
+      view.transform.isIdentity, landing.bounds == imageLoader.landingBounds
+    {
+      var offset = n.frame
+      var next = snapshot.parent(id)
+      while let key = UInt32(exactly: next), let ancestor = snapshot.node(key) {
+        let container = views[key]
+        if container === landing {
+          projected = landing.convert(offset, to: self)
+          break
+        }
+        if container is UIScrollView || container?.transform.isIdentity == false { break }
+        offset = offset.offsetBy(dx: CGFloat(ancestor.x), dy: CGFloat(ancestor.y))
+        next = snapshot.parent(key)
+      }
+    }
+    view.recycledImage = false
+    let rect = projected ?? (view.window != nil ? view.convert(view.bounds, to: self) : n.frame)
+    let rank = classifyImagePriority(frame: rect, contentRect: contentRect, inWindow: true)
+    view.setImagePriority(lazy || rank == .visible ? rank : .lookahead)
     syncImageLoadSourceHook(self, id, n.generation, row?.kind ?? 0, source)
     let paint = row?.kind == 2 ? symbolPaint(style, tint) : nil
     if row?.kind == 2, let list = listSymbolConfiguration(snapshot, id) {

@@ -240,6 +240,35 @@ fontStretch = "expanded"
 fontStretch = "wide"
 ? fontStretch => expanded
 
+## font reads oblique at its default angle as italic, as Chrome does
+font = "oblique 12px a"
+? font => italic 12px a
+font = "OBLIQUE bold 12px a"
+? font => italic bold 12px a
+font = "oblique 14deg 12px a"
+? font => italic 12px a
+font = "oblique 14.249deg 13px a"
+? font => italic 13px a
+font = "oblique 14.25deg 13px a"
+? font => 13px a
+font = "oblique 15.56grad 14px a"
+? font => italic 14px a
+font = "oblique 0.245rad 15px a"
+? font => italic 15px a
+font = "oblique 0.039turn bold small-caps expanded 16px a"
+? font => italic bold small-caps 16px a
+? fontStretch => expanded
+font = "oblique 91deg 17px a"
+font = "oblique -91deg 17px a"
+font = "oblique 100grad 17px a"
+? font => italic bold small-caps 16px a
+font = "oblique 0.5turn 18px a"
+? font => 18px a
+font = "oblique 20deg 12px a"
+? font => 12px a
+font = "oblique -14deg 12px a"
+? font => 12px a
+
 ## font reads and writes family names as Chrome does
 font = "12px 'Serif', 'Inherit', 'default', --a, '-1a', '-', 'Math', -webkit-body, 'Arial'"
 ? font => 12px "Serif", "Inherit", "default", "--a", "-1a", "-", "Math", -webkit-body, Arial
@@ -376,6 +405,33 @@ imageSmoothingQuality = "best"
 ? imageSmoothingEnabled => false
 ? imageSmoothingQuality => high
 
+## fillStyle ignores what CSS Color 4 does not parse, as Chrome does
+fillStyle = "#fedcba"
+fillStyle = "rgb(90deg 0 0)"
+fillStyle = "rgb(0 0 0 / 90deg)"
+fillStyle = "hsl(120 30deg 50%)"
+fillStyle = "lab(50 30 30deg)"
+fillStyle = "color(srgb 1deg 0 0)"
+fillStyle = "rgb(5. 0 0)"
+fillStyle = "rgb(5.e1 0 0)"
+fillStyle = "hsl(none, 100%, 50%)"
+fillStyle = "rgb(1 2 3 / 0.5 / 0.2)"
+fillStyle = "rgb(1 2 3)"
+? fillStyle => #fedcba
+fillStyle = "rgb (1 2 3)"
+fillStyle = "rgb(1 2 3 )"
+fillStyle = "rgb(1, 2, 3)"
+fillStyle = "color(xyz 1 2 3)"
+fillStyle = "lab(50 0 0 / 0.5)"
+fillStyle = "lab(50 0 0 / 0.5 / 0.2)"
+? fillStyle => #fedcba
+fillStyle = "rgb(1\t2\f3)"
+? fillStyle => #010203
+fillStyle = "hsl(120deg 50% 50%)"
+? fillStyle => #40bf40
+fillStyle = "oklch(0.7 0.1 0.5turn)"
+? fillStyle => oklch(0.7 0.1 180)
+
 ## stage 2: wide colours keep their own serialisation
 fillStyle = "lab(50% 40 59.5)"
 ? fillStyle => lab(50 40 59.5)
@@ -385,6 +441,38 @@ strokeStyle = "color(srgb 1 0 0.5)"
 ? strokeStyle => color(srgb 1 0 0.5)
 fillStyle = "lab(50, 40, 59.5)"
 ? fillStyle => oklch(0.7 0.1 200 / 0.5)
+
+## wide colours read back in single precision to six digits, as Chrome does
+fillStyle = "oklab(0.5 40% -40%)"
+? fillStyle => oklab(0.5 0.16 -0.16)
+fillStyle = "oklch(0.5 0.1 30rad)"
+? fillStyle => oklch(0.5 0.1 278.873)
+fillStyle = "oklch(0.5 0.1 1e-10)"
+? fillStyle => oklch(0.5 0.1 9.99876e-11)
+fillStyle = "lch(50 40 -5e-14)"
+? fillStyle => lch(50 40 360)
+fillStyle = "lch(50 40 359.99999999999994)"
+? fillStyle => lch(50 40 0)
+fillStyle = "lch(50 40 1e39rad)"
+? fillStyle => lch(50 40 240)
+strokeStyle = "color(srgb 0.00001234567 0 0)"
+? strokeStyle => color(srgb 0.0000123457 0 0)
+strokeStyle = "lab(50 1234567 -0)"
+? strokeStyle => lab(50 1.23457e+6 0)
+fillStyle = "color(xyz 1e39 0 0.333333333333)"
+? fillStyle => color(xyz-d65 3.40282e+38 0 0.333333)
+fillStyle = "oklab(0.5 0.1 0.1 / 0.9999999)"
+? fillStyle => oklab(0.5 0.1 0.1 / 1)
+fillStyle = "oklab(0.5 0.1 0.1 / 0.99999999)"
+? fillStyle => oklab(0.5 0.1 0.1)
+shadowColor = "lch(50 30 359.9999999 / 0.123456789)"
+? shadowColor => lch(50 30 360 / 0.123457)
+
+## color(xyz) reads back as xyz-d65, as Chrome does
+fillStyle = "color(xyz 0.5 0.5 0.5)"
+? fillStyle => color(xyz-d65 0.5 0.5 0.5)
+shadowColor = "color(xyz 0.1 0.2 0.3 / 0.5)"
+? shadowColor => color(xyz-d65 0.1 0.2 0.3 / 0.5)
 
 ## a display-p3 canvas keeps each colour's serialisation (display-p3)
 fillStyle = "red"

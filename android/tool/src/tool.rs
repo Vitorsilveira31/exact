@@ -6,6 +6,14 @@ macro_rules! bail {
     };
 }
 
+macro_rules! reject_if {
+    ($invalid:expr => $($message:tt)+) => {
+        if $invalid {
+            bail!($($message)+);
+        }
+    };
+}
+
 mod activity;
 mod build;
 mod delivery;
@@ -65,6 +73,15 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(drop)
 }
 
+pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::{node_bindings, vocab::NodeType, vocab::PropId, BindingKey};
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::TextInput as u8
+            && !node_bindings(plan, &node)
+                .any(|b| b.is_prop(PropId::SemanticTag) && b.direct_text(plan) == Some("textarea"))
+    })
+}
+
 pub use build::build;
 pub use game::{
     build_game, build_game_with_key, game_signer, verify_bundles, verify_game_apk, GameSizes,
@@ -75,7 +92,7 @@ pub use hybrid_verify::{
     check_hybrid_entries, minimum_sdk, parse_verify_hybrid_args, verify_hybrid_apk, HybridSizes,
     HybridVerifyOptions,
 };
-pub use native_views::{stage_android_native_views, stage_hybrid};
+pub use native_views::{check_manifests, stage_android_native_views, stage_hybrid};
 pub use world_table::{
     generate_world_table, parse_app_worlds, world_stem, Baker, GeneratedWorldTable, WorldSpec,
 };

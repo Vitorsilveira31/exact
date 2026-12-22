@@ -78,8 +78,10 @@ object AndroidHybridRegressionTest {
         testCanvasMotion()
         testPhotoRelease()
         testTranslationHitTargets()
+        testTruncatedRun()
         testParagraphRuns()
         testSingleLineStyleChanges()
+        testDrawPaintDecorations()
         testLabelInsets()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.
@@ -90,7 +92,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, false, true), "natural height")
         testShortLineHeightBaselineMetrics()
         testWrappedLineSpacing()
-        testFontStackGenericBeforeBundledDoesNotInvert()
+        FontWeightAxisTest.run()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         ImageEventsTest.run()
         testWorldHostDistinguishesUnattachedFromClosed()
@@ -674,6 +676,19 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(0, run.paragraphInk(paragraph.paragraphInk(blue)), "absent run ink inherits transparent")
     }
 
+    private fun testTruncatedRun() {
+        // The ellipsis is drawn at byte 2 but has no source bytes of its own.
+        val run = ExglWire.GlyphRun(
+            0, 18f.toBits(), 0, 0, intArrayOf(1, 2),
+            floatArrayOf(0f, 0f, 10f, 0f), floatArrayOf(10f, 8f), intArrayOf(0, 2), intArrayOf(2, 2),
+        )
+        val line = ExglWire.DecodedLine(0f, 0f, 13f, 18f, 20f, listOf(run))
+        val doc = ExglWire.DecodedDocument(3, listOf(line), "read", false)
+        val visible = GlyphTextRenderer.selectionRects(doc, 0, 4).single()
+        requireHybridEquals(10f, visible.right, "the control ends before the ellipsis")
+        check(GlyphTextRenderer.selectionRects(doc, 2, 4).isEmpty())
+    }
+
     private fun testTranslationHitTargets() {
         val scene = SceneState()
         val root = SceneNode(1).apply {
@@ -728,6 +743,12 @@ object AndroidHybridRegressionTest {
         requireHybridTrue(scene.axTopologyChanged) { "angle-only changes refresh accessibility geometry" }
         val target = hit(23f, 17f)
         check(target == 2 && hit(7f) == 0)
+        fun explore(x: Float, y: Float) = CanvasAccessibility.hitVirtualAt(
+            scene, x, y, 40f, 30f, { scene.transforms.visual(it, if (it == 2) sample else null) },
+            renderRootOverride = 1, nativeViewsEnabled = false,
+        )
+        requireHybridEquals(target, explore(23f, 17f), "exploration follows the rotated control")
+        check(explore(7f, 5f) != target)
         check(shouldFirePressOnUp(false, target, child.generation, scene, 23f, 17f, 23f, 17f, 2f))
         check(!shouldFirePressOnUp(false, target, child.generation, scene, 23f, 17f, 30f, 17f, 2f))
         check(!child.canCull(scene, scene.transforms.visual(child.id, sample)))
@@ -860,41 +881,6 @@ object AndroidHybridRegressionTest {
         check(!publish(2, 1))
         check(publish(2, 2))
         check(!publish(2, 2))
-    }
-
-    private fun testFontStackGenericBeforeBundledDoesNotInvert() {
-        val bundled = mapOf("CustomFallback" to "app_assets/fonts/CustomFallback.ttf")
-        // Generic family ahead of bundled font must stop at generic (returning null), matching resolveStackTypeface.
-        val genericFirst = ExactFontRegistry.resolveStackAssetPathWith(
-            members = listOf("sans-serif", "CustomFallback"),
-            lookupAsset = { bundled[it] },
-            isInstalled = { false },
-        )
-        requireHybridEquals(null, genericFirst, "generic-first stack must not skip to bundled fallback")
-
-        // Bundled font ahead of generic selects the bundled asset.
-        val bundledFirst = ExactFontRegistry.resolveStackAssetPathWith(
-            members = listOf("CustomFallback", "sans-serif"),
-            lookupAsset = { bundled[it] },
-            isInstalled = { false },
-        )
-        requireHybridEquals("app_assets/fonts/CustomFallback.ttf", bundledFirst, "bundled-first stack resolves asset")
-
-        // Installed system font ahead of bundled font stops at installed system font.
-        val installedFirst = ExactFontRegistry.resolveStackAssetPathWith(
-            members = listOf("Roboto", "CustomFallback"),
-            lookupAsset = { bundled[it] },
-            isInstalled = { it == "Roboto" },
-        )
-        requireHybridEquals(null, installedFirst, "installed system font stops before bundled fallback")
-
-        // Missing unknown family falls through to bundled fallback.
-        val missingThenBundled = ExactFontRegistry.resolveStackAssetPathWith(
-            members = listOf("MissingFont", "CustomFallback", "sans-serif"),
-            lookupAsset = { bundled[it] },
-            isInstalled = { false },
-        )
-        requireHybridEquals("app_assets/fonts/CustomFallback.ttf", missingThenBundled, "missing family falls through to bundled")
     }
 
     private fun testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake() {

@@ -204,7 +204,14 @@ fn check_pan_links(view: &str, axis: bool, selection: bool) {
             ..Default::default()
         };
         let mut sources = Vec::new();
-        hooks.attach_optional_bridges(&crate::root(), false, &mut String::new(), &mut sources);
+        hooks.attach_optional_bridges(
+            &crate::root(),
+            false,
+            &plan,
+            reloadable,
+            &mut String::new(),
+            &mut sources,
+        );
         let mut links = String::new();
         hooks.emit(&mut links);
         let pan = exact_core_plan::presentation::hears_pan(&plan);

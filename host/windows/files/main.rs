@@ -37,6 +37,7 @@ struct Entry {
     folder: bool,
     file: bool,
     size: u64,
+    modified_ms: u64,
     line: usize,
     excerpt: String,
 }
@@ -65,6 +66,7 @@ impl Page {
                     Value::Bool(entry.folder),
                     Value::Bool(entry.file),
                     Value::Number(entry.size as f64),
+                    Value::Number(entry.modified_ms as f64),
                     Value::Number(index as f64),
                     Value::Number(entry.line as f64),
                     entry.excerpt.into(),
@@ -210,9 +212,9 @@ impl Folder {
             } else {
                 format!("{relative}/{name}")
             };
-            let (folder, file, size) = match self.query(FsOp::Stat, &child, None) {
-                Ok(FsResult::Stat(s)) => (s.is_directory, s.is_file, s.size),
-                _ => (false, false, 0),
+            let (folder, file, size, modified_ms) = match self.query(FsOp::Stat, &child, None) {
+                Ok(FsResult::Stat(s)) => (s.is_directory, s.is_file, s.size, s.modified_ms),
+                _ => (false, false, 0, 0),
             };
             let (line, excerpt) = if let Some(needle) = &needle {
                 if !file || size > TEXT_BYTES as u64 {
@@ -242,6 +244,7 @@ impl Folder {
                 folder,
                 file,
                 size,
+                modified_ms,
                 line,
                 excerpt,
             });
@@ -385,6 +388,9 @@ enum Request {
 struct DirectoryCalls(mpsc::SyncSender<(Request, Answer)>, PicturePreview);
 
 impl Sources for DirectoryCalls {
+    const DRAG_TEXT: bool = true;
+    const COMMAND_BUTTONS: bool = true;
+    const SCROLL_BUTTONS: bool = true;
     const ROOT_ARROWS: bool = true;
     const BUTTON_KEYS: bool = true;
     #[cfg(windows)]

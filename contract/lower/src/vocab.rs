@@ -179,13 +179,10 @@ pub fn collection_edge_refusal(event: &str) -> String {
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
 pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is the individual `translate`, `rotate` and `scale` properties: a value made of those functions, each at most once, in that order (CSS applies the rows translate, then rotate, then scale: CSS Transforms 2 §6.1) lowers to the rows it equals, so `transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`, `transform=\"scale(0.8)\"` is `scale=0.8`, and `transform=\"translate(10px) rotate(45deg) scale(1.5)\"` is all three; `none` is no row. The rest of the property is deferred on a box (LLP 1055.000 D5) and accepted only on SVG elements: `matrix`, a skew, a per-axis or 3D scale, a 3D function, a function repeated, functions in another order (`scale(2) translate(10px)` is not `translate(10px) scale(2)`), and a bound string the compiler cannot read";
 
-/// What a button with no `buttonStyle` is on each host (LLP 1115.000 D15,
-/// D14.5), in one sentence for both places that print it. The hosts hold the
-/// defaults themselves: `ButtonFace.unsaid` on Apple's, `bordered` wherever
-/// another host reads the prop.
+/// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {
     () => {
-        "with no `buttonStyle` a button is the platform's default: plain tinted text on iOS (as `UIButton(type: .system)` and `Button` are), a push button on macOS, bordered on the web (a bare text button there reads as unstyled)"
+        "An unstyled button shows plain tinted text on iOS and a push button on macOS. The web ignores `buttonStyle` and uses the browser's default appearance. For a custom button, omit `buttonStyle` and set the background, border or corner radius directly. See `contract vocab web-look`."
     };
 }
 
@@ -219,7 +216,7 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
         // @ref LLP 1115.000 D15 — the default, then what an author says in its place.
         concat!(
             button_default!(),
-            ". Say what the action is and leave the look: `buttonStyle=\"filled\"` on the screen's main action (Save, Add, Send), `\"bordered\"` on one that must read as a button, nothing on a secondary or inline one (Cancel, Edit, an empty state's), and `destructive=true` on one that deletes, which iOS draws in the system red. In a `header` it is a bar item, in a `dialog role=\"alertdialog\"` an alert's action, and as a grouped `list`'s row a cell: each the platform's already. A background, border or radius of your own makes it your box, the same on every host (`contract vocab appearance`)"
+            " On iOS, use `buttonStyle=\"filled\"` for the main action, `\"bordered\"` for a secondary action and the default for an inline action. A button can serve as a bar item in a `header`, an action in a `dialog role=\"alertdialog\"` or a cell in a grouped `list`. Use `destructive=true` for an action that deletes or discards."
         ),
     ),
 ];

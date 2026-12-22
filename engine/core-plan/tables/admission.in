@@ -141,7 +141,7 @@ admission! {
         ("table.icons", Metadata),
         ("table.keyframes", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
-        ("node.Pressable", Node(LayoutKind::Container)),
+        ("node.Pressable", Node(LayoutKind::Link)),
         ("table.params", Metadata),
         ("table.writes", Metadata),
         ("table.timers", Metadata),

@@ -124,6 +124,65 @@ fn a_column_content_basis_measures_descendants_without_the_preferred_height() {
 }
 
 #[test]
+fn a_column_transfers_the_height_minimum_before_sharing_free_space() {
+    for display in ["block", "flex", "grid"] {
+        for wrap in ["nowrap", "wrap"] {
+            for (ratio, child, rule, width, height, rest) in [
+                (1, 1, "min-height:100px", 149.5, 149.5, 50.5),
+                (2, 20, "min-height:40px;max-height:80%", 239., 119.5, 80.5),
+                (2, 20, "min-height:30%;width:min-content", 209., 104.5, 95.5),
+                (2, 20, "min-height:calc(20px + 20%)", 219., 109.5, 90.5),
+                (2, 20, "min-height:calc(20px + 60%)", 280., 140., 60.),
+                (
+                    2,
+                    20,
+                    "min-height:40px;height:50%;flex-basis:content",
+                    239.,
+                    119.5,
+                    80.5,
+                ),
+            ] {
+                admit(
+                    &format!(
+                        r#"<div id="t" style="display:flex;flex-flow:column {wrap};align-items:start;
+                                              width:160px;height:200px">
+                            <div style="display:{display};aspect-ratio:{ratio};flex:1 0 auto;{rule}"
+                                 data-expected-bounding-client-rect-width="{width}"
+                                 data-expected-bounding-client-rect-height="{height}">
+                                <div style="width:{child}px"></div>
+                            </div>
+                            <div style="flex:1 0 1px" data-expected-bounding-client-rect-height="{rest}"></div>
+                        </div>"#
+                    ),
+                    CHECK,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_column_shrinks_from_the_width_capped_by_an_independent_height_maximum() {
+    for display in ["block", "flex", "grid"] {
+        for minimum in ["5%", "10px"] {
+            admit(
+                &format!(
+                    r#"<div id="t" style="display:flex;flex-flow:column;align-items:start;width:160px;height:75px">
+                        <div style="display:{display};aspect-ratio:2;min-height:{minimum};max-height:30px"
+                             data-expected-bounding-client-rect-width="47.875"
+                             data-expected-bounding-client-rect-height="23.9375">
+                            <div style="width:120px"></div>
+                        </div>
+                        <div style="flex:0 1 64px" data-expected-bounding-client-rect-height="51.0625"></div>
+                    </div>"#
+                ),
+                CHECK,
+            );
+        }
+    }
+}
+
+#[test]
 fn a_column_refits_the_item_width_at_the_distributed_height() {
     let check = |display: &str, column: &str, flex: &str, width, height, child_height| {
         admit(
@@ -154,6 +213,51 @@ fn a_column_refits_the_item_width_at_the_distributed_height() {
 }
 
 #[test]
+fn a_column_refits_intrinsic_bounds_at_the_distributed_height() {
+    let check = |rule: &str, natural, column, width, canvas| {
+        let page = format!(
+            r#"<div id="t" style="display:flex;flex-direction:column;width:200px;height:{column}px">
+                <div style="min-height:0;{rule}"
+                    data-expected-width="{width}" data-expected-height="{column}">
+                    <canvas width="20" height="{natural}" style="display:block;height:100%"
+                        data-expected-width="{canvas}" data-expected-height="{column}"></canvas>
+                </div>
+            </div>"#
+        );
+        admit(&page, CHECK);
+        admit(
+            &page.replace(&format!("height:{column}px"), "height:40px"),
+            &format!(
+                r#"<script>document.body.offsetTop;
+                    document.getElementById('t').style.height = '{column}px';
+                    checkLayout('#t');</script>"#
+            ),
+        );
+    };
+    for rule in [
+        "flex:1 1 content;max-width:min-content",
+        "flex:1 1 auto;width:10px;min-width:min-content",
+        "flex:1 1 content;width:200px;max-width:max-content",
+        "display:grid;flex:1 1 content;max-width:30px;min-width:min-content",
+        "align-self:start;flex:1 1 auto;height:21px;min-width:min-content;max-width:30px",
+        "display:grid;align-self:start;flex:1 1 14px;min-width:min-content;max-width:30px",
+    ] {
+        check(rule, 10, 80, 160, 160);
+    }
+    for (rule, width) in [
+        ("flex:0 1 content;max-width:fit-content", 8),
+        ("flex:0 1 50px;width:200px;max-width:min-content", 8),
+        ("flex:0 1 content;width:10px;min-width:min-content", 10),
+        (
+            "align-self:start;flex:0 1 content;min-width:min-content;max-width:30px",
+            8,
+        ),
+    ] {
+        check(rule, 50, 20, width, 8);
+    }
+}
+
+#[test]
 fn an_orthogonal_item_transfers_the_fitted_inline_size_to_the_basis_and_minimum() {
     for display in ["block", "flex", "grid"] {
         for (basis, preference, alignment, limits, width, height) in [
@@ -180,6 +284,68 @@ fn an_orthogonal_item_transfers_the_fitted_inline_size_to_the_basis_and_minimum(
                             data-expected-width="{width}" data-expected-height="{height}">
                             <div style="width:43px;height:31px;flex:none"></div>
                         </div></div>"#
+                ),
+                CHECK,
+            );
+        }
+    }
+}
+
+#[test]
+fn an_orthogonal_row_item_fits_a_known_cross_size_before_ratio_transfer() {
+    for display in ["block", "flex", "grid"] {
+        for (basis, preferred, cross, [width, height]) in [
+            ("content", "19px", "max-height:min-content", [19, 10]),
+            (
+                "content",
+                "19px",
+                "align-self:start;min-height:0;max-height:min-content",
+                [19, 10],
+            ),
+            (
+                "content",
+                "19px",
+                "align-self:start;min-height:24px;max-height:fit-content",
+                [48, 24],
+            ),
+            (
+                "auto",
+                "19px",
+                "align-self:start;min-height:24px;max-height:fit-content",
+                [19, 24],
+            ),
+            (
+                "content",
+                "19px",
+                "height:60px;align-self:start;max-height:fit-content",
+                [19, 10],
+            ),
+            (
+                "content",
+                "auto",
+                "height:60px;max-height:min-content;min-width:0",
+                [60, 30],
+            ),
+            ("content", "19px", "min-height:min-content", [120, 60]),
+            ("content", "19px", "height:60px", [120, 60]),
+            ("max-content", "19px", "max-height:17px", [34, 17]),
+            ("auto", "19px", "max-height:min-content", [19, 10]),
+            (
+                "11px",
+                "19px",
+                "max-height:min-content;min-width:0",
+                [11, 6],
+            ),
+        ] {
+            admit(
+                &format!(
+                    r#"<div id="t" style="display:flex;width:300px;height:60px">
+                        <div style="display:{display};writing-mode:vertical-rl;width:{preferred};
+                                    aspect-ratio:2;flex:0 0 {basis};{cross}"
+                            data-expected-width="{width}" data-expected-height="{height}">
+                            <div style="width:10px;height:30px;flex:none"></div>
+                        </div>
+                    </div>"#
                 ),
                 CHECK,
             );
@@ -291,6 +457,595 @@ fn a_column_fits_the_preferred_contribution_before_resolving_the_content_basis()
 }
 
 #[test]
+fn a_column_measures_percentage_descendants_before_distributing_height() {
+    let grow = "height:46px;flex:1 1 auto";
+    let shrink = "height:51px;flex:0 1 20px";
+    let content = "flex:1 1 content";
+    let limit = "min-width:min-content;max-width:35px";
+    for (wrap, display, sizing, bounds, preferred, column, width, height) in [
+        ("nowrap", "block", grow, limit, "auto", 83, 99, 55),
+        ("wrap", "grid", shrink, limit, "auto", 92, 36, 20),
+        ("wrap", "flex", content, limit, "auto", 27, 99, 55),
+        ("wrap", "block", grow, limit, "32px", 83, 99, 55),
+        ("nowrap", "flex", shrink, limit, "125px", 92, 36, 20),
+        ("wrap", "block", grow, "", "auto", 83, 99, 55),
+    ] {
+        admit(
+            &format!(
+                r#"<div id="t" style="display:inline-flex;flex-flow:column {wrap};align-items:start;height:65px"
+                        data-expected-width="{column}">
+                    <div style="display:{display};width:{preferred};min-height:0;{sizing};{bounds}"
+                         data-expected-width="{width}" data-expected-height="{height}">
+                        <canvas style="display:block;height:100%" width="18" height="10"
+                                data-expected-width="{width}" data-expected-height="{height}"></canvas>
+                    </div>
+                    <div style="flex:none;width:27px;height:10px"></div>
+                </div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn a_column_fits_each_intrinsic_contribution_to_its_own_offer() {
+    for (outer, expected, height) in [
+        ("min-content", 20, 20),
+        ("max-content", 50, 10),
+        ("auto", 30, 20),
+    ] {
+        for rule in [
+            "width:20px;min-width:fit-content",
+            "width:10px;min-width:fit-content",
+            "width:100px;max-width:fit-content",
+        ] {
+            admit(
+                &format!(
+                    r#"{AHEM}<div style="width:30px;font:10px/1 Ahem">
+                        <div id="t" style="display:inline-flex;flex-direction:column;width:{outer}"
+                             data-expected-width="{expected}">
+                            <div style="{rule}" data-expected-width="{expected}"
+                                 data-expected-height="{height}">AA BB</div>
+                        </div></div>"#
+                ),
+                READY,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_column_transfers_height_limits_before_resolving_width_contributions() {
+    for display in ["block", "grid", "flex"] {
+        for (outer, rule, column, width, height) in [
+            (
+                "max-content",
+                "height:fit-content;max-height:8px",
+                16,
+                16,
+                8,
+            ),
+            ("min-content", "min-height:30px", 60, 60, 30),
+            ("auto", "max-height:14px;max-width:35px", 28, 28, 14),
+            ("max-content", "max-height:8px;min-width:30px", 30, 30, 8),
+            (
+                "max-content",
+                "max-height:10px;min-width:fit-content",
+                20,
+                20,
+                10,
+            ),
+            (
+                "min-content",
+                "max-height:8px;min-width:fit-content",
+                16,
+                16,
+                8,
+            ),
+            (
+                "max-content",
+                "min-height:20px;max-width:min-content",
+                40,
+                40,
+                20,
+            ),
+            (
+                "auto",
+                "height:fit-content;max-height:8px;min-width:fit-content",
+                16,
+                16,
+                8,
+            ),
+            (
+                "max-content",
+                "height:50%;max-height:8px;min-width:fit-content",
+                16,
+                16,
+                8,
+            ),
+            (
+                "max-content",
+                "width:10px;max-height:10px;min-width:fit-content;margin:0 5px",
+                30,
+                20,
+                10,
+            ),
+        ] {
+            admit(
+                &format!(
+                    r#"{AHEM}<div style="width:30px;font:10px/1 Ahem">
+                        <div id="t" style="display:inline-flex;flex-direction:column;width:{outer}"
+                             data-expected-width="{column}">
+                            <div style="display:{display};aspect-ratio:2;{rule}"
+                                 data-expected-width="{width}" data-expected-height="{height}">
+                                <div>AA BB</div>
+                            </div>
+                        </div></div>"#
+                ),
+                READY,
+            );
+        }
+    }
+}
+
+#[test]
+fn wrapping_columns_transfer_height_limits_before_summing_line_widths() {
+    for display in ["block", "flex", "grid"] {
+        for (column, height, lines, expected) in [
+            ("align-items:start", "50%", 1, 16),
+            ("height:12px", "fit-content", 2, 32),
+        ] {
+            let item = format!(
+                r#"<div style="display:{display};height:{height};aspect-ratio:2;max-height:8px"
+                         data-expected-width="20" data-expected-height="8">
+                    <div style="width:20px;height:10px" data-expected-width="20"></div>
+                </div>"#
+            );
+            admit(
+                &format!(
+                    r#"<div id="t" style="display:inline-flex;flex-flow:column wrap;{column}"
+                             data-expected-width="{expected}">{}</div>"#,
+                    item.repeat(lines)
+                ),
+                CHECK,
+            );
+        }
+    }
+}
+
+#[test]
+fn an_orthogonal_wrapping_column_allows_items_to_overflow_their_lines() {
+    for (mode, column, block, lines, height) in [
+        ("vertical-rl", "", "50%", 1, 16),
+        ("vertical-lr", "block-size:12px", "fit-content", 2, 35),
+    ] {
+        let item = format!(
+            r#"<div style="display:flex;aspect-ratio:0.5;max-block-size:8px;block-size:{block}"
+                     data-expected-width="8" data-expected-height="20">
+                <div style="inline-size:20px;block-size:10px"
+                     data-expected-width="10" data-expected-height="20"></div>
+            </div>"#
+        );
+        admit(
+            &format!(
+                r#"<div id="t" style="display:inline-flex;writing-mode:{mode};
+                         flex-flow:column wrap;column-gap:3px;{column}"
+                         data-expected-height="{height}">{}</div>"#,
+                item.repeat(lines)
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn an_orthogonal_column_fits_its_content_within_a_definite_offer() {
+    for (writing, width) in [("vertical-rl", 16), ("horizontal-tb", 55)] {
+        admit(
+            &format!(
+                r#"<div style="writing-mode:{writing};height:45px;width:55px">
+                    <div id="t" style="display:flex;writing-mode:horizontal-tb;flex-flow:column wrap;
+                             align-items:start" data-expected-width="{width}">
+                        <div style="aspect-ratio:2;max-height:8px;height:50%" data-expected-width="20">
+                            <div style="width:20px;height:10px"></div>
+                        </div>
+                    </div></div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn an_orthogonal_block_fits_the_inline_range_of_a_wrapping_row() {
+    for (offer, height, width) in [(15, 20, 12), (30, 30, 12), (50, 40, 6)] {
+        admit(
+            &format!(
+                r#"<div style="width:80px;height:{offer}px">
+                    <div id="t" style="writing-mode:vertical-rl"
+                         data-expected-width="{width}" data-expected-height="{height}">
+                        <div style="display:flex;flex-wrap:wrap"
+                             data-expected-width="{width}" data-expected-height="{height}">
+                            <div style="height:20px;width:6px"></div>
+                            <div style="height:20px;width:6px"></div>
+                        </div>
+                    </div>
+                </div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn a_row_measures_an_orthogonal_block_at_its_fitted_inline_size() {
+    for (offer, width, height, child) in [
+        ("max-content", 5.5, 11, 2.75),
+        ("auto", 5.5, 11, 2.75),
+        ("16px", 16., 16, 8.),
+        ("80px", 80., 40, 20.),
+    ] {
+        admit(
+            &format!(
+                r#"<div id="t" style="display:inline-flex;align-items:start;height:200px;width:{offer}"
+                        data-expected-bounding-client-rect-width="{width}">
+                    <div style="writing-mode:vertical-rl;flex:1 1 content;min-width:0"
+                         data-expected-bounding-client-rect-width="{width}" data-expected-height="{height}">
+                        <div style="width:50%;aspect-ratio:0.5;max-width:20px;min-height:11px"
+                             data-expected-bounding-client-rect-width="{child}" data-expected-height="{height}"></div>
+                    </div>
+                </div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn a_row_fits_orthogonal_bounds_before_measuring_its_own_width() {
+    for (display, limits, width, height) in [
+        ("flex", "min-height:max-content;max-height:20px", 6, 40),
+        ("block", "height:75px;max-height:fit-content", 12, 30),
+        ("grid", "height:fit-content;max-height:fit-content", 12, 30),
+    ] {
+        admit(
+            &format!(
+                r#"<div id="t" style="display:inline-flex;width:max-content;height:36px"
+                         data-expected-width="{width}">
+                    <div style="display:{display};writing-mode:vertical-rl;margin:3px 0;
+                         flex:1 1 content;min-width:0;{limits}"
+                         data-expected-width="{width}" data-expected-height="{height}">
+                        <div style="display:flex;flex-wrap:wrap"
+                             data-expected-width="{width}" data-expected-height="{height}">
+                            <div style="height:20px;width:6px"></div>
+                            <div style="height:20px;width:6px"></div>
+                        </div>
+                    </div>
+                </div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn an_auto_height_row_remeasures_the_inline_limit_after_growth() {
+    for (limits, height) in [
+        ("height:75px;max-height:fit-content", 75),
+        ("min-height:max-content;max-height:20px", 160),
+    ] {
+        admit(
+            &format!(
+                r#"<div id="t" style="display:flex;width:80px" data-expected-height="{}">
+                    <div style="writing-mode:vertical-rl;flex:1 1 auto;width:35px;
+                         margin:3px 0;{limits}" data-expected-width="80" data-expected-height="{height}">
+                        <canvas width="10" height="20" style="display:block;width:100%"
+                                data-expected-width="80" data-expected-height="160"></canvas>
+                    </div>
+                </div>"#,
+                height + 6,
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn a_row_refits_orthogonal_inline_bounds_at_the_distributed_width() {
+    for display in ["block", "grid", "flex"] {
+        for limits in [
+            "max-height:min-content",
+            "min-height:min-content;max-height:30px",
+            "height:10px;min-height:min-content",
+        ] {
+            admit(
+                &format!(
+                    r#"<div id="t" style="display:flex;width:80px;height:200px">
+                        <div style="display:{display};writing-mode:vertical-rl;
+                             flex:1 1 content;min-width:0;{limits}"
+                             data-expected-width="80" data-expected-height="160">
+                            <canvas width="10" height="20" style="display:block;width:100%"
+                                    data-expected-width="80" data-expected-height="160"></canvas>
+                        </div>
+                    </div>"#
+                ),
+                CHECK,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_row_refits_an_orthogonal_column_after_assigning_its_block_size() {
+    for row in [
+        "display:flex;width:55px",
+        "display:inline-flex",
+        "display:inline-flex;flex-wrap:wrap",
+    ] {
+        for display in ["block", "flex", "grid"] {
+            admit(
+                &format!(
+                    r#"<div style="{row};height:45px;align-items:start">
+                        <div id="t" style="display:flex;writing-mode:vertical-lr;flex-flow:column wrap"
+                             data-expected-width="8" data-expected-height="20">
+                            <div style="display:{display};aspect-ratio:0.5;max-block-size:8px;block-size:50%"
+                                 data-expected-width="4" data-expected-height="20">
+                                <div style="inline-size:20px;block-size:10px"
+                                     data-expected-width="10" data-expected-height="20"></div>
+                            </div>
+                        </div></div>"#
+                ),
+                CHECK,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_column_fits_an_unresolved_height_at_the_item_width() {
+    let check = |outer: &str, align: &str, rule: &str, [column, width, height]: [u32; 3]| {
+        admit(
+            &format!(
+                r#"{AHEM}<div id="t" style="display:inline-flex;flex-direction:column;
+                     width:{outer};align-items:{align};font:10px/1 Ahem" data-expected-width="{column}">
+                    <div style="aspect-ratio:2;{rule}" data-expected-width="{width}"
+                         data-expected-height="{height}">AA BB</div>
+                </div>"#
+            ),
+            READY,
+        );
+    };
+    check(
+        "min-content",
+        "stretch",
+        "height:50%;max-height:14px",
+        [20, 20, 10],
+    );
+    check(
+        "min-content",
+        "stretch",
+        "height:auto;max-height:14px",
+        [20, 20, 14],
+    );
+    check(
+        "max-content",
+        "start",
+        "height:50%;max-height:8px",
+        [16, 20, 8],
+    );
+    check(
+        "max-content",
+        "stretch",
+        "height:50%;max-height:8px",
+        [16, 16, 8],
+    );
+    check(
+        "min-content",
+        "start",
+        "height:50%;min-width:fit-content;max-height:14px",
+        [20, 20, 10],
+    );
+    check(
+        "max-content",
+        "start",
+        "height:50%;width:10px;min-width:min-content;max-height:14px",
+        [20, 20, 10],
+    );
+}
+
+#[test]
+fn a_column_fits_width_limits_between_the_item_margins() {
+    for (rule, width, height) in [
+        ("width:10px;min-width:fit-content;margin:0 5px", 30, 20),
+        ("width:100px;max-width:fit-content", 40, 20),
+        ("min-width:fit-content;max-width:15px", 40, 20),
+        (
+            "aspect-ratio:2;min-width:fit-content;margin:0 5px;min-height:0",
+            30,
+            15,
+        ),
+    ] {
+        admit(
+            &format!(
+                r#"{AHEM}<div id="t" style="display:flex;flex-direction:column;width:40px;font:10px/1 Ahem">
+                    <div style="{rule}" data-expected-width="{width}"
+                         data-expected-height="{height}">AA BB</div></div>"#
+            ),
+            READY,
+        );
+    }
+}
+
+#[test]
+fn a_column_transfers_the_fitted_width_to_the_automatic_minimum() {
+    admit(
+        &format!(
+            r#"{AHEM}<div id="t" style="display:flex;flex-direction:column;align-items:start;
+                    width:40px;height:5px;font:10px/1 Ahem">
+                <div style="aspect-ratio:2;min-width:fit-content;max-width:min-content;flex:0 1 2px"
+                     data-expected-width="40" data-expected-height="20">
+                    <div style="height:50px">AA BB</div>
+                </div></div>"#
+        ),
+        READY,
+    );
+}
+
+#[test]
+fn a_column_fits_replaced_widths_before_the_canvas_flexes() {
+    let minimum = "min-width:min-content;max-width:12px";
+    for (wrap, width, height, bounds, column, used) in [
+        ("wrap", "auto", "auto", "", 20, 102),
+        ("wrap", "min-content", "auto", "max-width:42px", 20, 42),
+        ("wrap", "34px", "31px", minimum, 62, 102),
+        ("nowrap", "auto", "50%", minimum, 60, 102),
+    ] {
+        admit(
+            &format!(
+                r#"<div id="t" style="display:inline-flex;height:60px;flex-flow:column {wrap};align-items:start"
+                        data-expected-width="{column}">
+                    <canvas width="20" height="10" data-expected-width="{used}" data-expected-height="51"
+                            style="width:{width};height:{height};flex:1 1 auto;min-height:0;{bounds}"></canvas>
+                    <div style="flex:none;width:12px;height:9px"></div>
+                </div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn a_wrapping_column_collects_replaced_items_at_their_preferred_contribution() {
+    let minimum = "width:34px;min-width:min-content;max-width:15px";
+    let narrow = "min-width:min-content;max-width:7px";
+    let maximum = "max-height:min-content";
+    for (height, preferred, rule, basis, floor, column, width, used_height) in [
+        (63, 31, minimum, "content", "0", 126, 22, 11),
+        (64, 31, minimum, "content", "0", 62, 22, 11),
+        (63, 31, "width:min-content", "max-content", "0", 126, 22, 11),
+        (63, 31, "max-width:30px", "content", "0", 30, 22, 11),
+        (43, 31, maximum, "content", "auto", 22, 22, 11),
+        (63, 31, "", "19px", "auto", 126, 38, 19),
+        (63, 31, "", "19px", "min-content", 126, 38, 19),
+        (63, 31, "", "19px", "0", 62, 38, 19),
+        (12, 5, "", "content", "min-content", 46, 22, 11),
+        (12, 5, narrow, "3px", "auto", 10, 10, 5),
+    ] {
+        let canvas = format!(
+            r#"<canvas width="22" height="11" data-expected-width="{width}" data-expected-height="{used_height}"
+                       style="height:{preferred}px;flex:0 1 {basis};min-height:{floor};{rule}"></canvas>"#
+        );
+        admit(
+            &format!(
+                r#"<div id="t" style="display:inline-flex;flex-flow:column wrap;align-items:start;
+                           height:{height}px;gap:2px" data-expected-width="{column}">{canvas}{canvas}</div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn an_intrinsic_cross_minimum_can_outgrow_the_stretch_offer() {
+    let column = "flex-direction:column;width:40px;height:28px";
+    let row = "width:28px;height:40px";
+    let inline = "min-width:min-content;max-width:7px";
+    let block = "min-height:min-content;max-height:7px";
+    for (flow, natural, limit, preferred, width, height) in [
+        (column, [22, 11], inline, "height:5px", 10, 5),
+        (column, [22, 11], inline, "height:31px", 22, 11),
+        (column, [22, 11], inline, "aspect-ratio:1.5", 22, 15),
+        (row, [11, 22], block, "width:5px", 5, 10),
+        (row, [11, 22], block, "width:31px", 11, 22),
+    ] {
+        let [w, h] = natural;
+        let canvas = format!(
+            r#"<canvas width="{w}" height="{h}" data-expected-width="{width}" data-expected-height="{height}"
+                       style="flex:0 1 3px;{preferred};{limit}"></canvas>"#
+        );
+        admit(
+            &format!(r#"<div id="t" style="display:flex;gap:2px;{flow}">{canvas}{canvas}</div>"#),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn an_intrinsic_column_fits_width_limits_at_the_preferred_height() {
+    let minimum = "height:36px;flex:0 0 content;min-width:min-content;max-width:14px";
+    let maximum = "height:36px;flex:0 0 content;max-width:min-content";
+    let shrink = "height:17px;flex:0 1 12px;max-width:min-content";
+    for (wrap, preferred, rule, column, width, used) in [
+        ("nowrap", "32px", shrink, 26, 18, 12),
+        ("wrap", "32px", maximum, 32, 27, 18),
+        ("wrap", "auto", minimum, 108, 27, 18),
+        ("wrap", "min-content", minimum, 108, 27, 18),
+    ] {
+        let item = format!(
+            r#"<div style="width:{preferred};min-height:0;aspect-ratio:1.5;{rule}"
+                        data-expected-width="{width}" data-expected-height="{used}">
+                <div style="width:27px;height:19px"></div>
+            </div>"#
+        );
+        admit(
+            &format!(
+                r#"<div id="t" style="display:inline-flex;flex-flow:column {wrap};align-items:start;height:63px"
+                        data-expected-width="{column}">{item}{item}</div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
+fn wrapping_columns_keep_the_preferred_width_contribution_before_distribution() {
+    for display in ["block", "flex", "grid"] {
+        for (basis, preferred, minimum, align, [w, h], column, [width, height]) in [
+            ("10px", "50px", "auto", "stretch", [5, 5], 200, [200, 10]),
+            ("10px", "50px", "0", "stretch", [5, 5], 100, [100, 10]),
+            ("content", "50px", "auto", "stretch", [5, 5], 200, [200, 5]),
+            ("content", "50px", "auto", "start", [5, 5], 200, [10, 5]),
+            ("content", "50px", "0", "start", [5, 5], 200, [5, 3]),
+            ("content", "auto", "0", "start", [5, 35], 5, [5, 3]),
+            ("content", "24px", "0", "start", [140, 5], 280, [140, 70]),
+        ] {
+            let item = format!(
+                r#"<div style="display:{display};height:{preferred};min-height:{minimum};aspect-ratio:2;flex:0 0 {basis}"
+                    data-expected-width="{width}" data-expected-height="{height}">
+                    <div style="width:{w}px;height:{h}px;flex:none"></div>
+                </div>"#
+            );
+            admit(
+                &format!(
+                    r#"<div id="t" style="display:inline-flex;flex-flow:column wrap;height:60px;align-items:{align}"
+                            data-expected-width="{column}">{item}{item}</div>"#
+                ),
+                CHECK,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_wrapping_column_measures_the_intrinsic_maximum_before_flexing_its_items() {
+    for (basis, width, height) in [("content", 17, 9), ("11px", 22, 11)] {
+        let item = format!(
+            r#"<div style="display:flex;aspect-ratio:2;flex:0 0 {basis};max-width:min-content"
+                    data-expected-width="{width}" data-expected-height="{height}">
+                <div style="width:17px;height:21px;flex:none"></div>
+            </div>"#
+        );
+        admit(
+            &format!(
+                r#"<div id="t" style="display:inline-flex;flex-flow:column wrap;height:72px;align-items:start"
+                        data-expected-width="17">{item}{item}</div>"#
+            ),
+            CHECK,
+        );
+    }
+}
+
+#[test]
 fn a_ratio_transferred_from_fitted_content_resolves_descendant_percentages() {
     for display in ["block", "flex", "grid"] {
         for (basis, extra, width, height, child) in [
@@ -312,6 +1067,29 @@ fn a_ratio_transferred_from_fitted_content_resolves_descendant_percentages() {
                 CHECK,
             );
         }
+    }
+}
+
+#[test]
+fn a_column_caps_the_automatic_minimum_before_refitting_the_width() {
+    for (flex, preference, width, height) in [
+        ("0 0 auto", "width:min-content", 10, 5),
+        ("0 0 2px", "width:max-content", 10, 5),
+        ("0 0 content", "height:100px", 10, 5),
+        ("0 0 content", "width:4px", 4, 5),
+        ("1 1 content", "width:min-content", 160, 80),
+    ] {
+        admit(
+            &format!(
+                r#"<div id="t" style="display:flex;flex-direction:column;width:200px;height:80px">
+                    <div style="aspect-ratio:2;flex:{flex};{preference};max-width:min-content"
+                        data-expected-width="{width}" data-expected-height="{height}">
+                        <div style="width:10px;height:10px"></div>
+                    </div>
+                </div>"#
+            ),
+            CHECK,
+        );
     }
 }
 

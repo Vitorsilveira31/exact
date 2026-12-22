@@ -21,6 +21,8 @@ internal class Tier2Host {
 
     fun draw(canvas: Canvas, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean = false
 
+    fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? = null
+
     fun seedConfig(fontScale: Float, localeTags: String) {}
 
     fun onConfigChanged(

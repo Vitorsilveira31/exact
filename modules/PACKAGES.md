@@ -4,7 +4,8 @@
 
 Exact includes 13 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
-before adding a package to `app.json`.
+before adding a package to
+[`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
 
 ## Where packages run
 

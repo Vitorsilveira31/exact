@@ -1,4 +1,6 @@
 //! Foreground/background session lifecycle wrapper for [`CoreEngine`].
+include!("../../api/src/forward.rs");
+
 use super::*;
 use alloc::collections::{BTreeSet, VecDeque};
 
@@ -362,12 +364,14 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Engine for Lifecycle<E, P> {
     fn info(capability: &Self::Capability) -> CapabilityInfo {
         E::info(capability)
     }
-    fn post(&mut self, event: Event) -> Verdict {
-        self.engine.post(event)
+    forward_engine!(history Lifecycle);
+    forward_methods! { Lifecycle;
+        fn post(&mut self, event: Event) -> Verdict;
+        fn post_worker(&mut self, event: Event, arrival: Option<Arrival>) -> Result<Verdict, Event>;
+        fn take_cancelled(&mut self) -> Vec<Ticket>;
+        fn retire_step(&mut self) -> bool;
     }
-    fn post_worker(&mut self, event: Event, arrival: Option<Arrival>) -> Result<Verdict, Event> {
-        self.engine.post_worker(event, arrival)
-    }
+
     fn run(&mut self) -> Verdict {
         if self.suspended() {
             return Verdict::Suspended;
@@ -403,9 +407,7 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Engine for Lifecycle<E, P> {
         }
         self.engine.take_work()
     }
-    fn take_cancelled(&mut self) -> Vec<Ticket> {
-        self.engine.take_cancelled()
-    }
+
     fn resize(&mut self, viewport: Viewport) -> Verdict {
         self.direct(|engine| engine.resize(viewport))
     }
@@ -448,21 +450,6 @@ impl<E: CoreLifecycle, P: LifecyclePublisher<E>> Engine for Lifecycle<E, P> {
         }
         result
     }
-    fn url(&self) -> String {
-        self.engine.url()
-    }
-    fn turns(&self, from: u64) -> Vec<Turn> {
-        self.engine.turns(from)
-    }
-    fn next_turn_index(&self) -> u64 {
-        self.engine.next_turn_index()
-    }
-    fn forget_turns(&mut self, before: u64) {
-        self.engine.forget_turns(before);
-    }
-    fn retire_step(&mut self) -> bool {
-        self.engine.retire_step()
-    }
 }
 
 impl<E: CoreLifecycle + Calls, P: LifecyclePublisher<E>> Calls for Lifecycle<E, P> {
@@ -475,20 +462,7 @@ impl<E: CoreLifecycle + Calls, P: LifecyclePublisher<E>> Calls for Lifecycle<E, 
 }
 
 impl<E: CoreLifecycle + ShownInputs, P: LifecyclePublisher<E>> ShownInputs for Lifecycle<E, P> {
-    fn shown_identity(&mut self) -> ShownIdentity {
-        self.engine.shown_identity()
-    }
-
-    fn post_shown(
-        &mut self,
-        identity: ShownIdentity,
-        revision: u64,
-        generation: u32,
-        input: impl Into<ShownInput>,
-    ) -> Verdict {
-        self.engine
-            .post_shown(identity, revision, generation, input)
-    }
+    forward_engine!(shown Lifecycle);
 }
 
 impl<E: CoreLifecycle + Deadlines, P: LifecyclePublisher<E>> Deadlines for Lifecycle<E, P> {

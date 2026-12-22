@@ -254,3 +254,21 @@ fn seeded_native_fields_keep_the_authored_frame_and_palette() {
         );
     }
 }
+
+#[test]
+fn seeded_markdown_paints_the_line_breaks_it_measured() {
+    let paint = |space: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    text "First\n\nLast" markup="markdown" white-space="{space}" width=180 height=96
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut host = Host::boot(plan, "/", (), (), (180, 96)).unwrap();
+        host.frame().unwrap().pixels.clone()
+    };
+    let lines = paint("pre-wrap");
+    assert!(lines != paint("nowrap"));
+    assert!(lines == paint("normal"));
+}
