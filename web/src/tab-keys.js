@@ -10,15 +10,12 @@ if(!r.isConnected||!r.contains(p)||(n.closest('[data-exact-tabs]')??r.host)!==h)
 e.exactTabs=1;
 /*}else{*//*}fragment*/
 /*guarded{*/if(p.hasAttribute('data-exact-key'))return;/*}else{*//*}guarded*/
-/*roving{*/
-let m=members(p);
-if(tab){
-    if(!m.includes(n))return;
-    requestAnimationFrame(()=>{
-        if(!e.defaultPrevented&&p.matches(':popover-open')&&!p.contains(document.activeElement))p.hidePopover();
-    });
-    return;
-}/*}else{*/
+/*roving{*/let m=members(p);
+if(tab)return requestAnimationFrame(()=>{
+    if(!e.defaultPrevented&&m.includes(n)&&p.matches(':popover-open')&&!p.contains(document.activeElement))
+        p.hidePopover();
+});
+/*}else{*/
 let m=[...p.querySelectorAll("[role=tab]:is(button:enabled,a[href]):not(:scope [role=tablist] *,dialog:not([open]) *)")];
 /*}roving*/
 if(i<2!=(i%2&&getComputedStyle(p).direction=="rtl"))m.reverse();
