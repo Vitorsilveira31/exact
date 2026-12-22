@@ -132,7 +132,7 @@ test('both web hosts send just the requested bytes and refuse invalid ranges bef
       try {
         await store.writeFile(path, new TextEncoder().encode('0123456789'));
         await store.putBlob('app:/data/picked', new File(['0123456789'], 'picked.bin'));
-        const large = new Uint8Array(64 * MiB + 10); // over the bound of an app-written file's body
+        const large = new Uint8Array(70 * MiB); // over the bound of an app-written file's body
         large.set([1, 2, 3], 60 * MiB); large.set([4, 5, 6], 65 * MiB - 3);
         await store.writeFile('app:/data/large', large);
       } finally { store.close(); }
