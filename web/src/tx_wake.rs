@@ -63,14 +63,10 @@ pub(crate) fn maybe_defer_boot(
     let Some(mut boot_body) = boot.body(raw_body, false) else {
         return Ok(None);
     };
-    let end = boot
-        .split
-        .and_then(|n| boot_body.len().checked_sub(n))
-        .ok_or("Missing region loader offset")?;
     let loader = inline_loader();
-    if !boot_body.get(..end).is_some_and(|s| s.ends_with(loader)) {
-        return Err("Missing inline region loader".into());
-    }
+    let end = boot.split.and_then(|n| boot_body.len().checked_sub(n));
+    let before = end.and_then(|end| boot_body.get(..end)?.strip_suffix(loader));
+    let start = before.ok_or("Missing inline region loader")?.len();
     let hashes_json = serde_json::to_string(integrity).unwrap();
     let load_region_merkle = format!(
         "{INTEGRITY}const regionHashes={hashes_json};\
@@ -78,7 +74,7 @@ const loadRegion=path=>{{const i=regionIntegrity()?.['/'+path]||regionHashes['/'
 if(!i)return Promise.reject(Error('Region integrity check failed: '+path));\
 return verifiedRegion(path,i);}};"
     );
-    boot_body.replace_range(end - loader.len()..end, &load_region_merkle);
+    boot_body.replace_range(start..start + loader.len(), &load_region_merkle);
     boot_body.push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange};");
     // This page's markup lacks most static keys. The router finds focus and scroll boxes by them.
     // Only the guard at the adoption site belongs to the patcher. App text can contain it too,
@@ -90,6 +86,11 @@ return verifiedRegion(path,i);}};"
     } else {
         boot_body.insert_str(at, crate::resource::range_rows::WRITE_KEY.0);
     }
+    // The nodes inside a static block have no key at all. The full view of another page writes
+    // its rows for them, so each has to be found, and removed, as itself.
+    let old = "n._k??n.dataset.k";
+    let end = boot_body[..at].rfind(old).ok_or("Missing old row keys")? + old.len();
+    boot_body.insert_str(end, "??n");
     let boot_src = format!("export default function(r,verifiedRegion,initUrl){{{boot_body}}}");
     let boot_path = regions::chunk(files, boot_src);
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);

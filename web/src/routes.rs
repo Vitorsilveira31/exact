@@ -314,6 +314,7 @@ fn navigation_helpers(
         js.push_str("}});\n");
     } else if plan.facts.tx_split {
         js.push_str(crate::tx_opt::TX_NAV_HANDLER);
+        js.push_if(!reset.is_empty(), "if(routeTop()[2]===routeAddress())");
         js.push_str(reset);
         js.push_str("}}catch(error){if(!event.signal.aborted)location.assign(event.destination.url);}}});\n");
     } else {

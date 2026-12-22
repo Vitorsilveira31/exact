@@ -477,7 +477,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           : 'application/octet-stream';
         const body = readFileSync(fp);
         if (held && ext === '.js' && body.includes(held.text)) {
-          held.path = pathname;
+          held.asked = true;
           await held.promise;
         }
         return new Response(body, {headers: {'content-type': type}});
@@ -525,7 +525,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       if (mockShopApi) {
         await fixtureReady({evaluate}, 'Shop cart', `document.querySelector('[data-testid="cart-badge"]')?.textContent === 'Bag (2)'`);
       } else {
-        await fixtureReady({evaluate}, route, `location.pathname === '${route}' && document.readyState === 'complete'`);
+        await fixtureReady({evaluate}, route, `location.pathname + location.search === '${route}' && document.readyState === 'complete'`);
       }
       return {targetId, evaluate};
     }
@@ -631,14 +631,15 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       try {
         const box = `document.querySelector('[data-testid="home-box"]')`;
         await evaluate(`${box}.scrollTop = 600; document.querySelector('[data-testid="nav-catalog"]').click()`);
-        await fixtureReady({evaluate}, 'Held link', "location.pathname === '/catalog'");
+        await fixtureReady({evaluate: () => held.asked}, 'Held template', 'asked');
         await evaluate('history.back()');
         await fixtureReady({evaluate}, 'Return to the box', `location.pathname === '/' && ${box}.scrollTop === 600`);
         release();
-        // The page asked for this module first, so its handler ends before these frames do.
-        await evaluate(`import('${held.path}').then(() =>
-          new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))).then(() => {})`);
-        expect(await evaluate(`${box}.scrollTop`)).toBe(600);
+        // Forward waits for the same template, so the interrupted link's handler has ended by then.
+        await evaluate('history.forward()');
+        await fixtureReady({evaluate}, 'Forward to the template', `document.querySelector('[data-testid="sort-btn"]')`);
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'Back to the box', `${box}?.scrollTop === 600`);
       } finally {
         held = null;
         release();
@@ -814,7 +815,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           await fixtureReady({evaluate}, `Back to ${from}`, restored);
           if (from === '/secret') expect(await evaluate(`${first}.scrollTop`)).toBe(top - 100);
           expect(await evaluate('!!window.sameDocument')).toBe(true);
-          expect(await evaluate('navigation.currentEntry.getState().scroll.nodes.length')).toBe(from === '/' ? 1 : 0);
+          expect(await evaluate('navigation.currentEntry.getState().scroll.nodes.length')).toBe(from === '/' ? 3 : 0);
           if (links === 1) {
             await evaluate('history.forward()');
             await fixtureReady({evaluate}, `Forward to ${to}`, `location.pathname === '${to}' && !${node}`);
@@ -824,6 +825,31 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
             await fixtureReady({evaluate}, `${from} again`, `!window.sameDocument && document.readyState === 'complete'`);
           }
         }
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // An action can decline the link. The page that stays keeps the place of its boxes.
+    // Boxes in a component compiled once return to theirs, and its text follows the state.
+    {
+      const {targetId, evaluate} = await openPage('/');
+      const boxes = ['home', 'pane-a', 'pane-b'].map((id) => `document.querySelector('[data-testid="${id}"]')`);
+      const places = `JSON.stringify([${boxes.map((box) => `${box}?.scrollTop`)}])`;
+      try {
+        await evaluate(`document.querySelector('[data-testid="count"]').click()`);
+        await fixtureReady({evaluate}, 'Counted panes', `${boxes[1]}.innerText.startsWith('Total 1') && ${boxes[2]}.innerText.startsWith('Total 1')`);
+        await evaluate(`${boxes.map((box, i) => `${box}.scrollTop = ${[600, 300, 200][i]}`).join(';')};
+          const owner = document.querySelector('[data-route-navigate]'), follow = owner._navigateRun;
+          owner._navigateRun = () => {owner._navigateRun = follow;};
+          navigation.navigate('/other').finished.then(() => {self.declined = true;})`);
+        await fixtureReady({evaluate}, 'Declined link', 'self.declined');
+        await evaluate('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => {})');
+        expect(await evaluate(places)).toBe('[600,300,200]');
+        await evaluate(`document.querySelector('a[href="/secret"]').click()`);
+        await fixtureReady({evaluate}, 'Accepted link', `!${boxes[0]}`);
+        await evaluate('history.go(-2)');
+        await fixtureReady({evaluate}, 'Return to the panes', `${places} === '[600,300,200]'`);
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
@@ -846,12 +872,16 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
+    // The address of a campaign has a parameter that the app does not declare.
     currentRoot = join(dir, 'pages');
     for (const [href, target] of [['/second', 'document.documentElement'], ['/second#end', "document.getElementById('end')"]]) {
-      const {targetId, evaluate} = await openPage('/');
+      const {targetId, evaluate} = await openPage('/?campaign=mail');
       try {
         await evaluate(`scrollTo(0, 328); document.querySelector('a[href="${href}"]').click()`);
         await fixtureReady({evaluate}, href, `document.getElementById('second') && Math.abs(${target}.getBoundingClientRect().top) < 1`);
+        expect(await evaluate(`document.querySelector('[data-testid="shared"]').innerText`)).toBe('One\nTwo');
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, `Back from ${href}`, "location.pathname === '/' && document.getElementById('home')");
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }

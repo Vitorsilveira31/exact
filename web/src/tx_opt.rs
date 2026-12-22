@@ -420,9 +420,11 @@ fn children_static_pure(
     arm: Option<exact_plan::ArmsId>,
     allow_local_item: bool,
 ) -> bool {
-    // The proof also covers synthetic component regions omitted by regions_at.
+    // The proof also covers synthetic component regions omitted by regions_at. A component
+    // compiled once is not proved: its arguments can change, and its boxes need their row keys.
     plan.nodes_at(parent, arm)
         .all(|(id, _)| subtree_static_pure(plan, id, allow_local_item))
+        && plan.uses_at(parent, arm).next().is_none()
         && plan
             .regions
             .iter()
@@ -679,10 +681,11 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let leave = route_scroll::leave(plan);
-    // Only the accepted link owns the turn and its scroll reset. A superseded handler can
-    // finish while the next link is loading, or after Back has restored the source.
+    // Only a link that shows its page resets the scroll. A declined or refused turn keeps the
+    // old page under the new address. A superseded handler can finish while the next link is
+    // loading, or after Back has restored the source.
     Ok(format!(
-        "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;routeScrollRestore?.(false);}}}}\
+        "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;if(routeTop()[2]===routeAddress())routeScrollRestore?.(false);}}}}\
 async function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
 try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq===regionNavSeq)await nm.handleLink(event,url,owner,seq);}}\
 catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}}}\
@@ -734,14 +737,15 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Keep native-pop and scroll locals without redeclaring the cold session's bindings.
     let mid_decls = take(&["function writeRecord("], "writeRecord")?;
     let mut local_decls = String::new();
-    local_decls.push_if(
-        mid_decls.contains("const requests=new Map();"),
-        "let entry,pending;const requests=new Map();",
-    );
-    local_decls.push_if(
-        mid_decls.contains("foreign,fresh={}"),
-        "let foreign,fresh={};",
-    );
+    for (declared, locals) in [
+        (
+            "const requests=new Map();",
+            "let entry,pending;const requests=new Map();",
+        ),
+        ("foreign,fresh={}", "let foreign,fresh={};"),
+    ] {
+        local_decls.push_if(mid_decls.contains(declared), locals);
+    }
 
     let write_record_part = take(
         &["const start=current(),", "const routeAddress="],

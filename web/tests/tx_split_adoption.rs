@@ -336,6 +336,9 @@ fn build_tx_split_browser_fixtures() {
             "  secret \"/secret\"\n",
             "  other \"/other\"\n",
             "component App:\n",
+            "  state total = 0\n",
+            "  action count:\n",
+            "    total = total + 1\n",
             "  action follow(url: string):\n",
             "    nav = go(nav, url)\n",
             "  view:\n",
@@ -348,6 +351,11 @@ fn build_tx_split_browser_fixtures() {
             "            column:\n",
             "              for i in range(80) key=i:\n",
             "                text `Row ${i}`\n",
+            // A component used twice is compiled once. Its text changes inside a static block.
+            "        button \"Count\" press=count testId=\"count\"\n",
+            "        column:\n",
+            "          Pane(id=\"pane-a\", total=total)\n",
+            "          Pane(id=\"pane-b\", total=total)\n",
             &pad,
             "      if top(nav).name == \"secret\":\n",
             "        link \"Home\" href=\"/\"\n",
@@ -364,6 +372,15 @@ fn build_tx_split_browser_fixtures() {
             "      if top(nav).name == \"other\":\n",
             "        text#other \"Other\"\n",
             &pad,
+            "component Pane:\n",
+            "  props:\n",
+            "    id: string\n",
+            "    total: number\n",
+            "  view:\n",
+            "    column height=100 overflow-y=\"auto\" testId=id:\n",
+            "      text `Total ${total}`\n",
+            "      for i in range(40) key=i:\n",
+            "        text `Line ${i}`\n",
         ]
         .concat(),
     )
@@ -435,6 +452,9 @@ component App:
     column navigationKey=`${top(nav).id}` navigate=follow:
       link "Second" href="/second"
       link "End" href="/second#end"
+      column testId="shared":
+        text "One"
+        text "Two"
 "#;
     let views = format!(
         "      if top(nav).name == \"home\":\n        text#home \"Home\"\n{pad}      \
