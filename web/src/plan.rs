@@ -468,6 +468,7 @@ impl Facts {
         target.worlds = self.worlds.clone();
         target.modules = self.modules.clone();
         target.motion = self.motion.clone();
+        target.media = self.media.clone();
         target.live_style_choice = self.live_style_choice;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
