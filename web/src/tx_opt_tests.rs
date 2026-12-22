@@ -472,8 +472,10 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         assert!(chunks.concat().contains("node.dataset.k=node._k=row.key;"));
         // With a password, the router keeps private rows out of history by rules of its own.
         assert_eq!(router[0].contains("entryPaths="), boxes);
+        // Another link can come before the page wakes, so the sleeping page notes the entry too.
+        assert_eq!(page.contains("r._left??="), boxes);
         let all = page + &chunks.concat();
-        assert_eq!(all.contains("regionRunLink.left??="), boxes);
+        assert_eq!(all.matches("r._left??=").count() > 1, boxes);
         // The browser puts the page that opens at its top.
         assert!(!all.contains("scroll:'manual'"));
     }

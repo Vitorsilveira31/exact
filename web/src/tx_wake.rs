@@ -7,7 +7,7 @@
 //! leaving only a single-entry `<script type="importmap">` in `<head>` and a ~1.1 KB inline
 //! Wake-Up Door that loads and adopts the live single session on first interaction or SPA
 //! navigation while preserving typed drafts and replaying the triggering gesture in order.
-use crate::{events::Template, plan::Plan, region_tx::TxDoc, regions};
+use crate::{events::Template, plan::Plan, region_tx::TxDoc, regions, routes::external_guard};
 use std::collections::BTreeMap;
 
 /// Result of deferring a cold `tx_split` document's activation script into an SRI-verified
@@ -174,7 +174,7 @@ else{if(n.value!==v)n.value=v;if(n.model!==v)ev(n,n.localName==='select'?'change
 for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
 if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t./*click*/;}\
 return api;});\
-on(r,'pointerdown',e=>{/*warm*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
+on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
 on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{});});\
 const mk=e=>{const t=e.target;if(t?.matches?.(inp)){dirty.add(t);go();}};\
 on(r,'input',mk);on(r,'change',mk);\
@@ -185,18 +185,15 @@ if(nv){\
 on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('/*native-link*/'))return;\
 const u=new URL(e.destination.url);if(u.origin!==location.origin)return;/*external*/\
-e.intercept({focusReset:'manual',async handler(){try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.assign(e.destination.url);}}});});\
+e.intercept({focusReset:'manual',async handler(){/*leave*/try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.assign(e.destination.url);}}});});\
 on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());});\
 }else on(self,'popstate',()=>{if(!aw)wake().then(b=>b.onEntryChange({navigationType:'traverse'}),()=>location.reload());});\
 })();";
     let script = script
         .replace("/*native-link*/", crate::routes::NATIVE_LINK)
         .replace("/*click*/", crate::active::events::replay_click(mouse))
-        .replace(
-            "/*warm*/",
-            &crate::routes::external_guard(plan, "e.target?.closest?.('a')"),
-        )
-        .replace("/*external*/", &crate::routes::external_guard(plan, "a"));
-    let body = crate::sanitize::escape_inline_script(&script);
-    format!("<script>{body}</script>")
+        .replace("/*out*/", &external_guard(plan, "e.target?.closest?.('a')"))
+        .replace("/*external*/", &external_guard(plan, "a"))
+        .replace("/*leave*/", crate::route_scroll::leave(plan));
+    "<script>".to_owned() + &crate::sanitize::escape_inline_script(&script) + "</script>"
 }

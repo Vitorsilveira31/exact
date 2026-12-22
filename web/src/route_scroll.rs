@@ -227,6 +227,13 @@ pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
         .collect()
 }
 
+/// The first link remembers the entry it leaves. The router that comes with it reads the places
+/// of the scroll boxes, and records them there.
+pub(crate) fn leave(plan: &Plan) -> &'static str {
+    let boxes = !scroll_kinds(plan).is_empty();
+    pick(boxes, "r._left??=navigation.transition?.from;")
+}
+
 pub(crate) fn capture_nodes(
     plan: &Plan,
     kinds: &[usize],

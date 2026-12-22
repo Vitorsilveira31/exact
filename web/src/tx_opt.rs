@@ -696,9 +696,7 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let owner_expr = crate::routes::link_owner(authored);
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
-    // The router reads the places of the scroll boxes when it loads. Remember their entry.
-    let boxes = !route_scroll::scroll_kinds(plan).is_empty();
-    let leave = pick(boxes, "regionRunLink.left??=navigation.transition?.from;");
+    let leave = route_scroll::leave(plan);
     Ok(format!(
         "function routeInput(raw,owner){{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}\
 function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;routeScrollRestore?.(false);}}}})();}}\
@@ -796,7 +794,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         tail_part.patch("saved=restore&&", &saved)?;
         let node = "[routePath(n),n.scrollLeft,n.scrollTop,null]";
         let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", node, false);
-        tail_part += &format!("routeScrollRestore=_routeScrollRestore;let from=regionRunLink.left;const left=from&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
+        tail_part += &format!("routeScrollRestore=_routeScrollRestore;let from=r._left;const left=from&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
     }
 
     let href_code = crate::routes::href_helper(plan)?.replacen(
