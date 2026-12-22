@@ -20,6 +20,7 @@ fn main() {
                 "--has-image-events" => exact_core_link::plan_uses_image_events(&plan),
                 "--has-image-sizes" => native_tables::uses_image_sizes(&plan),
                 "--has-images" => exact_core_link::plan_uses_images(&plan),
+                "--has-haptic-commands" => exact_core_plan::haptic_commands_required(&plan),
                 "--has-wakelock" => exact_core_plan::wakelock_required(&plan),
                 "--has-root-settings" => plan.root_settings_required(),
                 "--has-clock" => !exact_core_plan::never_wakes(&plan),
@@ -61,7 +62,6 @@ fn main() {
                 "--has-routes" => plan.router.is_some(),
                 "--has-bundle-version" => exact_core_plan::host_facts::reads_bundle_version(&plan),
                 "--has-page" => exact_core_plan::host_facts::reads_window_visibility(&plan),
-                "--has-haptic-commands" => exact_core_plan::haptic_commands_required(&plan),
                 "--has-tier2" => exact_core_link::plan_needs_tier2_text(&plan),
                 "--tier2-text" => {
                     let promotions = exact_core_link::plan_tier2_text_promotions(&plan);

@@ -2,11 +2,19 @@ package exact.android
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.view.HapticFeedbackConstants.*
+import android.view.Window
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-class ExactActivity {
+open class PageActivity {
+    open fun onResume() {}
+    open fun onPause() {}
+}
+
+class ExactActivity : HapticActivity() {
+    val window = Window()
     val packageName = "org.exact.settings"
     val isDestroyed = false
     var isFinishing = false
@@ -55,7 +63,72 @@ object OpenUrlTest {
         measure(text, size, weight, family, italic, line, spacing, tabular, max, maxLines, out)
     }
 
+    private val feedback = listOf(
+        "selection" to CLOCK_TICK,
+        "impact" to KEYBOARD_TAP,
+        "impact-light" to CONTEXT_CLICK,
+        "impact-medium" to KEYBOARD_TAP,
+        "impact-heavy" to LONG_PRESS,
+        "impact-soft" to CONTEXT_CLICK,
+        "impact-rigid" to KEYBOARD_TAP,
+        "success" to CONFIRM,
+        "warning" to REJECT,
+        "error" to REJECT,
+    )
+    private val batch = listOf(LONG_PRESS) + feedback.map { it.second } + LONG_PRESS
+
+    private fun checkHaptics(activity: ExactActivity, h: Long, app: Long, mode: String) {
+        val view = activity.window.decorView
+        val queued = mutableListOf<Runnable>()
+        activity.posted = queued
+        repeat(2) { activity.drainActions(h, app) { true } }
+        activity.posted = null
+        check(queued.size == (if (mode == "command") 2 else 1) && view.played.isEmpty())
+        if (mode == "pause") activity.onPause()
+        activity.isFinishing = mode == "finish"
+        queued.forEach(Runnable::run)
+        activity.isFinishing = false
+        val expected = if (mode == "pause" || mode == "finish") emptyList() else batch
+        check(view.played == expected) { "$mode played ${view.played}" }
+    }
+
+    private fun checkResume(activity: ExactActivity, h: Long, press: () -> Unit) {
+        val view = activity.window.decorView
+        view.played.clear()
+        val queued = mutableListOf<Runnable>()
+        activity.posted = queued
+        fun turn() {
+            press()
+            check(Native.takeDelta(h) == null)
+            activity.drainHaptics(h) { true }
+        }
+        repeat(3) { turn() }
+        activity.onPause()
+        repeat(3) { turn() }
+        activity.onResume()
+        queued.forEach(Runnable::run)
+        check(queued.size == 3) { "queued ${queued.size} batches across pause" }
+        check(view.played.isEmpty()) { "resume replayed ${view.played}" }
+        activity.posted = null
+        turn()
+        check(view.played == batch) { "fresh turn played ${view.played}" }
+    }
+
     @JvmStatic fun main(args: Array<String>) {
+        check(args[2].split(",") == feedback.map { it.first }) { "HAPTIC_KINDS changed to ${args[2]}" }
+        for (code in Byte.MIN_VALUE..Byte.MAX_VALUE) {
+            val current = feedback.getOrNull(code)?.second
+            val api29 = when (code) {
+                7 -> VIRTUAL_KEY
+                8, 9 -> LONG_PRESS
+                else -> current
+            }
+            val api34 = if (code == 0) SEGMENT_TICK else current
+            check(hapticFeedback(code.toByte(), 29) == api29) { "haptic code $code on API 29" }
+            check(hapticFeedback(code.toByte(), 30) == current) { "haptic code $code on API 30" }
+            check(hapticFeedback(code.toByte(), 34) == api34) { "haptic code $code on API 34" }
+        }
+        check(hapticFeedback(0, 33) == CLOCK_TICK)
         for (scheme in listOf("http", "https", "mailto", "tel", "editor", "own+app")) {
             check(openUrlScheme(scheme.uppercase() + "://example.com") == scheme)
         }
@@ -76,7 +149,7 @@ object OpenUrlTest {
             override fun onAuthFenceWake() {}
         }
         val signedOut = setOf("sign-out", "sign-out-queued")
-        val ids = args.drop(2).map { it.toInt() }
+        val ids = args.drop(3).map { it.toInt() }
         for (mode in listOf("command", "ack", "refuse", "pause", "finish", "errors") + signedOut) {
             val plan = File(args[1], if (mode == "command") "command.plan" else "update.plan").readBytes()
             val app = urlApp(plan, null)
@@ -85,8 +158,9 @@ object OpenUrlTest {
             try {
                 check(h != 0L)
                 val activity = ExactActivity()
+                activity.onResume()
                 var active = true
-                fun drain() = activity.drainOpenUrls(h, app) { active }
+                fun drain() = activity.drainActions(h, app) { active }
                 if (mode == "finish") activity.onLaunch = { activity.isFinishing = true }
                 if (mode == "errors") activity.onLaunch = { intent ->
                     val data = intent.data.text
@@ -103,10 +177,12 @@ object OpenUrlTest {
                 val gen = first.int
                 check(Native.acknowledgeDelta(h, Native.inFlightSeq(h), rev, gen))
                 check(Native.press(h, rev, ids[0], ids[1], 10))
+                val next = Native.takeDelta(h)
+                checkHaptics(activity, h, app, mode)
                 if (mode == "command") {
-                    check(Native.takeDelta(h) == null)
+                    check(next == null)
                 } else {
-                    val frame = delta()
+                    val frame = ByteBuffer.wrap(checkNotNull(next)).order(ByteOrder.LITTLE_ENDIAN)
                     val seq = Native.inFlightSeq(h)
                     val revision = frame.long
                     val generation = frame.int
@@ -144,6 +220,10 @@ object OpenUrlTest {
                     else -> expected
                 }
                 check(activity.launched == delivered) { "$mode delivered ${activity.launched}" }
+                if (mode == "command") {
+                    var time = 10L
+                    checkResume(activity, h) { check(Native.press(h, rev, ids[0], ids[1], ++time)) }
+                }
             } finally {
                 Native.destroy(h)
                 Native.appDestroy(app)

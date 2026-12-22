@@ -367,7 +367,7 @@ host_tool exact-core-link \
     --has-font-typography --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-image-sizes --has-page --has-bundle-version --has-haptic-commands \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_scene_overflow has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
-    has_font_typography has_text_box material_sp has_color_scheme has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_wakelock has_root_settings has_field_sizing has_image_events has_image_sizes has_page has_bundle_version has_haptic_commands < "$stage/plan-flags"
+    has_font_typography has_text_box material_sp has_color_scheme has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_wakelock has_root_settings has_field_sizing has_image_events has_image_sizes has_page has_bundle_version has_haptics < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 if [ "$has_bundle_version" = "1" ]; then
     has_wall_clock=1
@@ -571,10 +571,6 @@ fi
 if [ "$has_page" = "1" ]; then
     jni_map_file="${jni_map_file%.map}-page.map"
 fi
-if [ "$has_haptic_commands" = 1 ]; then
-    rustflags="--cfg exact_haptic_commands $rustflags"
-    jni_map_file="${jni_map_file%.map}-haptics.map"
-fi
 if [ "$has_image_sizes" = "1" ]; then
     rustflags="--cfg exact_android_image_sizes $rustflags"
     jni_map_file="${jni_map_file%.map}-images.map"
@@ -584,6 +580,10 @@ if [ "$has_placement" = "1" ]; then
 fi
 if [ "$has_open_url" = 1 ]; then
     jni_map_file="${jni_map_file%.map}-url.map"
+fi
+if [ "$has_haptics" = 1 ]; then
+    rustflags="--cfg exact_android_haptics $rustflags"
+    jni_map_file="${jni_map_file%.map}-haptics.map"
 fi
 {
     echo "{"
@@ -598,6 +598,9 @@ fi
     if [ "$has_open_url" = 1 ]; then
         echo "    Java_exact_android_OpenUrlNative_take;"
     fi
+    if [ "$has_haptics" = 1 ]; then
+        echo "    Java_exact_android_HapticNative_take;"
+    fi
     if [ "$has_root_settings" = 1 ]; then
         echo "    Java_exact_android_SettingsNative_createApp;"
     fi
@@ -609,9 +612,6 @@ fi
     fi
     if [ "$has_page" = "1" ]; then
         echo "    Java_exact_android_PageNative_set;"
-    fi
-    if [ "$has_haptic_commands" = 1 ]; then
-        echo "    Java_exact_android_HapticNative_take;"
     fi
     if [ "$has_clipboard" = "1" ]; then
         echo "    Java_exact_android_ClipboardNative_*;"
@@ -790,12 +790,12 @@ echo "[3/6] Compiling Kotlin/Java sources..."
 set --
 for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
     base=$(basename "$f")
+    if [ "$base" = HapticsStub.kt ] && [ "$has_haptics" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/haptics/Haptics.kt"
+    fi
     if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
         set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
-    fi
-    if [ "$base" = HapticCommandsStub.kt ] && [ "$has_haptic_commands" = 1 ]; then
-        f="$root/android/hybrid/app/src/main/java/exact/android/haptics/HapticCommands.kt"
     fi
     if [ "$base" = TextBoxStub.kt ] && [ "$has_text_box" = 1 ]; then
         f="$root/android/hybrid/app/src/main/java/exact/android/text/TextBox.kt"
@@ -1195,7 +1195,7 @@ compile_host() {
     rm -f "$stage/classes/exact/android/orientation/ScreenActivityStubKt.class" \
         "$stage/classes/exact/android/power/WakeActivityStubKt.class"
     rm -f "$stage/classes/exact/android/PopoverStubKt.class"
-    rm -f "$stage/classes/exact/android/OpenUrlStubKt.class" "$stage/classes/exact/android/HapticCommandsStubKt.class"
+    rm -f "$stage/classes/exact/android/HapticsStubKt.class" "$stage/classes/exact/android/OpenUrlStubKt.class"
     rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class"
     if [ "$has_date_picker" = 0 ]; then
         rm -f "$stage/classes/exact/android/ExactPickerHostStubKt.class"
