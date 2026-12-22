@@ -473,7 +473,7 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         "                    text `Row ${i}`\n",
     );
     let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
-    let publish = |visit: &str, scroller: &str| {
+    let publish_text = |example: &str, visit: &str, scroller: &str| {
         let pages = [
             "      if page == \"home\":\n",
             "        link \"About\" href=\"/about\"\n",
@@ -488,7 +488,7 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         let source = [
             "routes nav:\n  home \"/\"\n  about \"/about\"\n",
             "component App:\n",
-            "  state example = \"if(row.key.includes('['))\"\n",
+            &format!("  state example = \"{example}\"\n"),
             "  derive page = top(nav).name\n",
             "  action follow(url: string):\n",
             "    nav = go(nav, url)\n",
@@ -517,6 +517,7 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         let (home, about) = (page("index.html"), page("about/index.html"));
         (home, about, router.clone(), chunks.concat())
     };
+    let publish = |visit, scroller| publish_text("if(row.key.includes('['))", visit, scroller);
     for (scroller, boxes) in [("", false), (rows, true)] {
         let (page, about, router, chunks) = publish("", scroller);
         assert!(!page.contains("function routeMove("));
@@ -544,6 +545,9 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
     );
     assert!(router.contains("n.scrollTop,routeOwner(n)]"));
     assert!(!router.contains("n.scrollTop,null]"));
+    // Text that matches the adoption site leaves the page awake instead of stopping the build.
+    let (page, ..) = publish_text("fresh=false;node._k=row.key;", "", "");
+    assert!(page.contains("\"fresh=false;node._k=row.key;\""));
 }
 
 #[test]

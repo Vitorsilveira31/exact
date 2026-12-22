@@ -537,11 +537,11 @@ fn build_lazy_door_body(
     let text = plan.view_nodes().any(|(_, n)| managed_text(plan, &n));
     let (begin, end) = pick(text, ("r._ed=e;try{", "}finally{delete r._ed}"));
     use crate::tx_wake::{HELD_EDITS, NOTE_EDIT, REPLAY_EDITS};
-    // The door forwards the first navigation itself. Listen in the same phase as the
+    // The door forwards the first navigation itself. Listen for it in the same phase as the
     // session so the listener installed by wake cannot receive that event a second time.
     let tail = format!(
-        "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),nv=globalThis.navigation,\
-on=(t,e,f)=>t.addEventListener(e,f,{{capture:t!==nv,signal:ac.signal}}),\
+        "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),nv=globalThis.navigation,sig={{capture:1,signal:ac.signal}},\
+on=(t,e,f)=>t.addEventListener(e,f,sig),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"],[role=\"checkbox\"],[role=\"switch\"],[role=\"radio\"]',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
 function wake(){{if(aw)return api;aw=1;ac.abort();\
@@ -558,7 +558,7 @@ const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
 on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
-if(nv){{\
+if(nv){{sig.capture=0;\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}\
@@ -601,7 +601,7 @@ mod tests {
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         // The browser puts the page that a first link opens at its top.
         assert!(wrapped.contains("on(r,'pointerdown'") && !wrapped.contains("scroll:'manual'"));
-        assert!(wrapped.contains("capture:t!==nv"));
+        assert!(wrapped.contains("if(nv){sig.capture=0;on(nv,"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
 
         // Startup route-request documents extract to SRI-verified external `<script defer>`.

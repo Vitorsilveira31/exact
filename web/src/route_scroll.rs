@@ -229,10 +229,10 @@ pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow)
 }
 
 /// The first link remembers the entry it leaves. The router that comes with it reads the places
-/// of the scroll boxes, and records them there.
+/// of the scroll boxes, and records them there. A replacement leaves no entry to return to.
 pub(crate) fn leave(plan: &Plan) -> &'static str {
-    let boxes = !scroll_kinds(plan).is_empty();
-    pick(boxes, "r._left??=navigation.transition?.from;")
+    let note = "const t=navigation.transition;r._left??=t?.navigationType==='push'&&t.from;";
+    pick(!scroll_kinds(plan).is_empty(), note)
 }
 
 /// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.

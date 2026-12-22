@@ -178,6 +178,10 @@ fn build_tx_split_browser_fixtures() {
                 "      if top(nav).name == \"home\":\n",
                 "        column:\n",
                 "          h1 \"Storefront Home\" testId=\"home-heading\"\n",
+                "          scroll height=120 testId=\"home-box\":\n",
+                "            column:\n",
+                "              for i in range(80) key=i:\n",
+                "                text `Row ${{i}}`\n",
                 "          for p in featured key=p.handle:\n",
                 "            link href=path(\"product\", p.handle) testId=`go-${{p.handle}}`:\n",
                 "              text p.title\n",
@@ -408,6 +412,39 @@ component App:
     let built = build(&Build {
         app: visits,
         out: base.join("visits"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+
+    // Without a scroll box, the browser alone places the window of the next page.
+    let pages = base.join("_src_pages");
+    std::fs::create_dir_all(&pages).unwrap();
+    std::fs::write(
+        pages.join("app.json"),
+        r#"{"name":"Pages","app":{"id":"test.pages","name":"Pages"}}"#,
+    )
+    .unwrap();
+    let source = r#"routes nav:
+  home "/"
+  second "/second"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      link "Second" href="/second"
+      link "End" href="/second#end"
+"#;
+    let views = format!(
+        "      if top(nav).name == \"home\":\n        text#home \"Home\"\n{pad}      \
+         if top(nav).name == \"second\":\n        text#second \"Second\"\n{pad}        \
+         text#end \"End\"\n{pad}"
+    );
+    std::fs::write(pages.join("app.contract"), source.to_owned() + &views).unwrap();
+    let built = build(&Build {
+        app: pages,
+        out: base.join("pages"),
         development: false,
         fragment: None,
     });

@@ -10,6 +10,8 @@
 use crate::{events::unique_hook, plan::Plan, region_tx::TxDoc, regions, routes::external_guard};
 use std::collections::{BTreeMap, BTreeSet};
 
+const ADOPT_ROW: &str = "fresh=false;node._k=row.key;";
+
 /// Result of deferring a cold `tx_split` document's activation script into an SRI-verified
 /// wake-up module `regions/<boot-hash>.js`.
 pub(crate) struct DeferredBoot {
@@ -79,8 +81,9 @@ return verifiedRegion(path,i);}};"
     boot_body.replace_range(end - loader.len()..end, &load_region_merkle);
     boot_body.push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange};");
     // This page's markup lacks most static keys. The router finds focus and scroll boxes by them.
-    // Only the guard at the adoption site belongs to the patcher. App text can contain it too.
-    let at = unique_hook(&boot_body, "fresh=false;node._k=row.key;")?.end;
+    // Only the guard at the adoption site belongs to the patcher. App text can contain it too,
+    // and a page with the text of that site stays awake.
+    let at = unique_hook(&boot_body, ADOPT_ROW)?.end;
     let guard = crate::tx_patch::REPEATED_KEY_GUARD;
     if boot_body[at..].starts_with(guard) {
         boot_body.replace_range(at..at + guard.len(), "");
@@ -118,6 +121,7 @@ fn eligible(plan: &Plan, boot: &crate::tx_lazy::Boot, doc: &TxDoc) -> bool {
         && plan.resources.is_empty()
         && crate::tx_lazy::can_wait_for_input(plan)
         && !crate::events::root_capture(plan)
+        && !plan.strings.iter().any(|text| text.contains(ADOPT_ROW))
 }
 
 /// Append `html` with ` data-k="n<digits>"` stripped inside opening HTML tags.

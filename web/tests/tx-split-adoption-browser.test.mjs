@@ -452,10 +452,11 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     const shopRoutes = JSON.parse(readFileSync(join(shopDir, 'routes.json'), 'utf8'));
 
     let currentRoot = shopDir;
+    let held = null;
     server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch(req) {
+      async fetch(req) {
         const pathname = decodeURI(new URL(req.url).pathname);
         let fp = join(currentRoot, pathname === '/' ? 'index.html' : pathname.slice(1));
         if (existsSync(fp) && statSync(fp).isDirectory()) fp = join(fp, 'index.html');
@@ -474,7 +475,12 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           : ext === '.js' ? 'application/javascript; charset=utf-8'
           : ext === '.png' ? 'image/png'
           : 'application/octet-stream';
-        return new Response(readFileSync(fp), {headers: {'content-type': type}});
+        const body = readFileSync(fp);
+        if (held && ext === '.js' && body.includes(held.text)) {
+          held.path = pathname;
+          await held.promise;
+        }
+        return new Response(body, {headers: {'content-type': type}});
       },
     });
     browser = await cdpBrowser();
@@ -612,6 +618,30 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         await fixtureReady({evaluate}, 'reloaded cart', `!window.initialDocument && document.querySelector('[data-testid="cart-badge"]')?.textContent === 'Bag (2)'`);
         await checkCatalog();
       } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // Back restores the box while the interrupted link still waits for its template. The late
+    // reply must not reset it.
+    {
+      const {targetId, evaluate} = await openPage('/', true);
+      const {promise, resolve: release} = Promise.withResolvers();
+      held = {text: 'Full Catalog Route', promise};
+      try {
+        const box = `document.querySelector('[data-testid="home-box"]')`;
+        await evaluate(`${box}.scrollTop = 600; document.querySelector('[data-testid="nav-catalog"]').click()`);
+        await fixtureReady({evaluate}, 'Held link', "location.pathname === '/catalog'");
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'Return to the box', `location.pathname === '/' && ${box}.scrollTop === 600`);
+        release();
+        // The page asked for this module first, so its handler ends before these frames do.
+        await evaluate(`import('${held.path}').then(() =>
+          new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))).then(() => {})`);
+        expect(await evaluate(`${box}.scrollTop`)).toBe(600);
+      } finally {
+        held = null;
+        release();
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
     }
@@ -768,7 +798,10 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           }
           await evaluate(`window.sameDocument = true; ${node}.scrollTop = ${top};
             if (${first}) ${first}.scrollTop = ${top - 100};
-            if (${links} === 2) document.querySelector('a[href="/other"]').click();
+            // The table of published pages does not list the escaped address.
+            const other = document.querySelector('a[href="/other"]');
+            if (location.pathname === '/secret') other.href = '/%6fther';
+            if (${links} === 2) other.click();
             document.querySelector('a').click()`);
           await fixtureReady({evaluate}, `${from} to ${to}`, `location.pathname === '${to}' && !${node}`);
           expect(await evaluate('navigation.currentEntry.index'), from).toBe(index + links);
@@ -791,6 +824,34 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
             await fixtureReady({evaluate}, `${from} again`, `!window.sameDocument && document.readyState === 'complete'`);
           }
         }
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // A replacement keeps the entry's key. Back finds the place of the page that took it over.
+    {
+      const {targetId, evaluate} = await openPage('/');
+      try {
+        const box = `document.querySelector('[data-testid="a"]')`;
+        await evaluate(`document.querySelector('[data-testid="home"]').scrollTop = 600;
+          navigation.navigate('/secret', {history: 'replace'}).finished.then(() => {})`);
+        await fixtureReady({evaluate}, 'Replaced page', `!!${box}`);
+        await evaluate(`${box}.scrollTop = 100; document.querySelector('a[href="/other"]').click()`);
+        await fixtureReady({evaluate}, 'After the replaced page', "document.getElementById('other')");
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'Return to the replaced page', `${box}?.scrollTop === 100`);
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    currentRoot = join(dir, 'pages');
+    for (const [href, target] of [['/second', 'document.documentElement'], ['/second#end', "document.getElementById('end')"]]) {
+      const {targetId, evaluate} = await openPage('/');
+      try {
+        await evaluate(`scrollTo(0, 328); document.querySelector('a[href="${href}"]').click()`);
+        await fixtureReady({evaluate}, href, `document.getElementById('second') && Math.abs(${target}.getBoundingClientRect().top) < 1`);
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
