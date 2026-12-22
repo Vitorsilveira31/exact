@@ -730,14 +730,16 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       const {targetId, evaluate} = await openPage(from);
       try {
         const node = `document.querySelector('[data-testid="${box}"]')`;
+        const first = `document.querySelector('[data-testid="a"]')`;
         for (const [top, links] of [[600, 1], [300, 2]]) {
           const index = await evaluate('navigation.currentEntry.index');
           // On the second visit to the form, wake the page before the router arrives.
           if (links === 2 && from === '/secret') {
             await evaluate("document.querySelector('input').dispatchEvent(new Event('input', {bubbles: true}))");
-            await fixtureReady({evaluate}, 'Form activation', `${node}.dataset.k`);
+            await fixtureReady({evaluate}, 'Form activation', "document.querySelector('input').dataset.k");
           }
           await evaluate(`window.sameDocument = true; ${node}.scrollTop = ${top};
+            if (${first}) ${first}.scrollTop = ${top - 100};
             if (${links} === 2) document.querySelector('a[href="/other"]').click();
             document.querySelector('a').click()`);
           await fixtureReady({evaluate}, `${from} to ${to}`, `location.pathname === '${to}' && !${node}`);
@@ -747,10 +749,16 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
             await fixtureReady({evaluate}, 'Interrupted link', "location.pathname === '/other' && document.getElementById('other')");
           }
           await evaluate('history.back()');
-          await fixtureReady({evaluate}, `Back to ${from}`, `location.pathname === '${from}' && ${node}?.scrollTop === ${top}`);
+          const restored = `location.pathname === '${from}' && ${node}?.scrollTop === ${top}`;
+          await fixtureReady({evaluate}, `Back to ${from}`, restored);
+          if (from === '/secret') expect(await evaluate(`${first}.scrollTop`)).toBe(top - 100);
           expect(await evaluate('!!window.sameDocument')).toBe(true);
           expect(await evaluate('navigation.currentEntry.getState().scroll.nodes.length')).toBe(from === '/' ? 1 : 0);
           if (links === 1) {
+            await evaluate('history.forward()');
+            await fixtureReady({evaluate}, `Forward to ${to}`, `location.pathname === '${to}' && !${node}`);
+            await evaluate('history.back()');
+            await fixtureReady({evaluate}, `Return to ${from}`, restored);
             await evaluate('location.reload()');
             await fixtureReady({evaluate}, `${from} again`, `!window.sameDocument && document.readyState === 'complete'`);
           }

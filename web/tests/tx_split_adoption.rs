@@ -313,8 +313,7 @@ fn build_tx_split_browser_fixtures() {
     });
     assert_eq!(r3.exit_code, 0, "imgs build failed: {:?}", r3.findings);
 
-    // 4. A scroll box in a static block of a page that sleeps, and in the rows of a page with a
-    // password.
+    // A single box and two private rows inside static wrappers on sleeping pages.
     let boxes_app = base.join("_src_boxes");
     std::fs::create_dir_all(&boxes_app).unwrap();
     let pad: String = (0..45)
@@ -350,11 +349,13 @@ fn build_tx_split_browser_fixtures() {
             "        link \"Home\" href=\"/\"\n",
             "        link \"Other\" href=\"/other\"\n",
             "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
-            "        for name in [\"a\", \"b\"] key=name:\n",
-            "          scroll height=200 testId=name:\n",
-            "            column:\n",
-            "              for i in range(80) key=i:\n",
-            "                text `Row ${i}`\n",
+            "        column:\n",
+            "          column:\n",
+            "            for name in [\"a\", \"b\"] key=name:\n",
+            "              scroll height=200 testId=name:\n",
+            "                column:\n",
+            "                  for i in range(80) key=i:\n",
+            "                    text `Row ${i}`\n",
             &pad,
             "      if top(nav).name == \"other\":\n",
             "        text#other \"Other\"\n",

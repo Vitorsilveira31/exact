@@ -92,16 +92,13 @@ return verifiedRegion(path,i);}};"
     let door = plan.facts.wake_door.get_or_init(|| build_wake_door(plan));
     let mut out = String::with_capacity(patched.len() - (script_end - script_start) + door.len());
     let prefix = &patched[..script_start];
-    let (a, b) = prefix
-        .find(EARLY_RECORDER_HEAD)
-        .and_then(|s| {
-            prefix[s..]
-                .find(EARLY_RECORDER_TAIL)
-                .map(|e| (&prefix[..s], &prefix[s + e + EARLY_RECORDER_TAIL.len()..]))
-        })
+    let (before, after) = prefix
+        .split_once(EARLY_RECORDER_HEAD)
+        .and_then(|(a, b)| Some((a, b.split_once(EARLY_RECORDER_TAIL)?.1)))
         .unwrap_or((prefix, ""));
     let kept = crate::route_scroll::path_sites(plan);
-    push_stripped_cold_data_k(&(a.to_owned() + b), &kept, &mut out);
+    push_stripped_cold_data_k(before, &kept, &mut out);
+    push_stripped_cold_data_k(after, &kept, &mut out);
     out.push_str(door);
     out.push_str(&patched[script_end..]);
     Ok(Some(DeferredBoot {
