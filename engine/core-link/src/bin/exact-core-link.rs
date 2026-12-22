@@ -85,13 +85,9 @@ fn main() {
         return;
     }
     if args.len() == 4 && args[1] == "--font-stacks" {
-        let plan = read_plan(&args[2]);
-        if let Some(json) = exact_core_link::serialize_custom_font_stacks(&plan) {
-            write(&args[3], json);
-            println!("1");
-        } else {
-            println!("0");
-        }
+        let stacks = exact_core_link::serialize_custom_font_stacks(&read_plan(&args[2]));
+        let written = stacks.map(|json| write(&args[3], json)).is_some();
+        println!("{}", u8::from(written));
         return;
     }
     let plan = read_plan(&args[1]);
