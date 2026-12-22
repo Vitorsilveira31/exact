@@ -321,6 +321,9 @@ final class SceneVideoView: UIView {
   private func resolveURL() -> URL? {
     guard !source.isEmpty else { return nil }
     if !isBundled {
+      if source.hasPrefix("app:/") {
+        return AppFiles(home: NSHomeDirectory(), mac: nil).url(source)
+      }
       guard let url = URL(string: source),
         let scheme = url.scheme?.lowercased(),
         scheme == "https" || scheme == "http",

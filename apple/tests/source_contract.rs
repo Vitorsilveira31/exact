@@ -1023,6 +1023,7 @@ print("OK_1240_005")
         let compile = Command::new("xcrun")
             .args([
                 "swiftc",
+                concat!(env!("CARGO_MANIFEST_DIR"), "/image-pipeline/AppFiles.swift"),
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
                     "/image-pipeline/ImagePixels.swift"

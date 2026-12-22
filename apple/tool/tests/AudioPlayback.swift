@@ -11,6 +11,15 @@ extension SceneAudioView {
     try AVAudioFile(forWriting: file, settings: output.settings).write(from: buffer)
     precondition(Self.url(source, bundle: bundle) == file.resolvingSymlinksInPath())
     precondition(Self.url("app:/../quiet.wav", bundle: bundle) == nil)
+    // A file the app keeps comes before a bundled one with the same name.
+    let folder = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let kept = folder.appendingPathComponent("\(UUID().uuidString).wav")
+    defer { try? FileManager.default.removeItem(at: kept) }
+    try FileManager.default.copyItem(at: file, to: kept)
+    let name = "app:/tmp/\(kept.lastPathComponent)"
+    precondition(Self.url(name, bundle: bundle)?.lastPathComponent == kept.lastPathComponent)
+    precondition(Self.url("app:/tmp/../\(kept.lastPathComponent)", bundle: bundle) == nil)
     precondition(Self.url("https://example.org/song.mp3")?.scheme == "https")
     resume()
     configure(source: source, flags: 7, volume: 0.4, rate: 1.5, bundle: bundle)

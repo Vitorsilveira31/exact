@@ -122,7 +122,10 @@ final class SceneAudioView: UIView {
       return url
     }
     var path = source
-    if path.hasPrefix("app:/") { path.removeFirst(5) }
+    if path.hasPrefix("app:/") {
+      if let file = AppFiles(home: NSHomeDirectory(), mac: nil).url(source) { return file }
+      path.removeFirst(5)
+    }
     while path.hasPrefix("./") { path.removeFirst(2) }
     if path.hasPrefix("assets/") { path.removeFirst(7) }
     guard !path.isEmpty, !path.contains(":"), !path.contains("%"), !path.contains("\\"),

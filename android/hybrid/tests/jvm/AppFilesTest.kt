@@ -16,6 +16,7 @@ object AppFilesTest {
             it.javaClass.getMethod("forApp", File::class.java, File::class.java).invoke(it, files, caches)
         }
 
+        fun path(url: String) = call(appFiles, "path", url)
         fun read(url: String, limit: Int) = call(appFiles, "read", url, limit) as ByteArray?
 
         /** A fresh image holder keyed by URL, whose decode is the file's first byte. */
@@ -76,6 +77,11 @@ object AppFilesTest {
             for (url in refused) {
                 if (copy.read(url, 8) != null) out.add("not refused: $url")
             }
+            // A video plays from the path, so only an image has a size limit.
+            for (url in refused - listOf("app:/data/empty.png", "app:/data/big.png")) {
+                if (copy.path(url) != null) out.add("path not refused: $url")
+            }
+            if (copy.path("app:/data/big.png") == null) out.add("no path: app:/data/big.png")
 
             val images = copy.images()
             val load = { url: String -> call(images, "load", url, 8, { true }, { bytes: ByteArray -> bytes[0] }) as Boolean }

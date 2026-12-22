@@ -14,6 +14,8 @@ import android.view.TextureView
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
+import exact.android.images.AppFiles
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import kotlin.math.abs
@@ -855,6 +857,12 @@ internal class ExactVideoHost(
                 context.assets.openFd(assetPath).use { afd ->
                     mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                 }
+            } else if (spec.src.startsWith("app:/")) {
+                val file = AppFiles.forApp(context.filesDir, context.cacheDir).path(spec.src) ?: run {
+                    mp.release()
+                    return
+                }
+                FileInputStream(file.toFile()).use { mp.setDataSource(it.fd) }
             } else {
                 val uri = resolveRemoteUri(spec.src) ?: run {
                     mp.release()
