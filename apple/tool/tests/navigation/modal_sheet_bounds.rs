@@ -449,6 +449,7 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         "releaseSidebar()",
     )?;
     let editor_seed = collapse_seed("editor-seed", "keepEditor(current.visit, panel)", "()")?;
+    let surface_seed = collapse_seed("surface-seed", "surface.isHidden = true", "()")?;
     let keyboard_seed = collapse_seed("keyboard-seed", "input.reloadInputViews()", "()")?;
     let fill_seed = collapse_seed(
         "fill-seed",
@@ -808,6 +809,13 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
             assert!(
                 editor.iter().any(|f| f == "inspector transfer lost focus"),
                 "detaching the focused inspector escaped the edit check: {editor:?}"
+            );
+            let surface = run_probe(&mut device, &surface_seed, &["--only=collapse"])?;
+            assert!(
+                surface
+                    .iter()
+                    .any(|f| f == "empty sheet covered the expanded inspector"),
+                "{surface:?}"
             );
             let keyboard = run_probe(&mut device, &keyboard_seed, &["--only=collapse"])?;
             assert!(

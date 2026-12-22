@@ -767,6 +767,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     handle. Keep focus on the moved track, reveal it and save the new
     order. Check an old key after a move, a repeated title, completion
     of the same load and travel both ways through all 32 positions.
+  - **Move** reveals four buttons on one row. Move the track one
+    position or to either end. Keep the controls with its ID even
+    outside the initial viewport. Disable moves past an endpoint.
+    Each move uses the same order and history as a keyboard step.
+    Done and Escape hide the controls. [Check the saved order,
+    playback and Undo](../host/windows/tests/player/commands.rs).
   - **Shuffle** or Ctrl+H in the queue moves the current track to
     the front. With at least three tracks, order all others once
     using the window's 32-bit seed and a shuffle count in Contract.
@@ -938,9 +944,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   native names to the declaration generator and the exported names
   to the bytecode builder. The document worker dispatches only the
   declared snapshot and picture bindings to native code. Limit the
-  grid to 1,024 rows, 26 columns and 6,144 cells including padding to
-  the widest row. A complete row order at this height takes 4,009
-  UTF-16 units including commas, within the 4,096-unit edit limit.
+  grid to 4,096 rows, 26 columns and 6,144 cells including padding to
+  the widest row. One column fits 4,096 rows and two fit 3,072.
+  [Check the last row](../host/windows/tests/sheet/find.rs) after
+  appending or summing. [Reject a paste beyond it](../host/windows/tests/sheet/history.rs).
+  Give the address box 64 units across the table when row numbers
+  need four digits. Keep the editing controls beside it stationary.
   [Find and export a total in F1024](../host/windows/tests/sheet/find.rs).
   Check a [full-height sort](../host/windows/tests/sheet/sort.rs) and
   [expansion with undo](../host/windows/tests/sheet/history.rs).
@@ -1134,8 +1143,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Compare trimmed decimal literals by sign and digits, then
     compare text in lowercase UTF-16 order. Keep blanks last and
     preserve ties in both directions. Leave source strings intact.
-    Store the chosen permutation within the existing edit and text
-    budgets. Validate it on replay and resolve deferred fills before
+    Store each zero-based row offset as one private-use character
+    from U+E000 through U+EFFF. This keeps a full sort within the
+    4,096-unit edit limit. The order stays in window history.
+    Reject missing, duplicate or out-of-range offsets on replay.
+    [Sort and reopen all 4,096 rows](../host/windows/tests/sheet/sort.rs)
+    using the exported cell text. Resolve deferred fills before
     moving rows. Invalidate from the first affected row. [Check
     precision, offscreen cells, cancellation, undo and replay at
     128 edits](../host/windows/tests/sheet/sort.rs).
@@ -1630,6 +1643,16 @@ units. Include combining marks and supplementary characters.
 [Check TSF and clicks](../host/windows/tests/multiline/reflow/jumps.rs)
 around six accented letters in a scrolled field. Also check both arrow
 directions across the last 16 letters typed before an emoji.
+
+For an insertion preview, [query the painted layout](../host/windows/editor/src/tsf/viewport.rs)
+without moving the selection. Return a UTF-16 offset and a marker
+in screen pixels. Use the same grapheme edge as a primary click.
+Keep the hit’s leading or trailing side when locating the marker.
+A point outside the visible content, a read-only or hidden field, a
+text service lock, composition or stale geometry gives no position.
+[Check both edges of an emoji and a right-to-left letter](../host/windows/form/tests/desktop/device.rs)
+with a separate selection. Invalidate the geometry and require
+another paint before the next hit.
 
 On Windows 11 x64, double the prefix from 32,768 through 1,048,576
 units at 96, 120, 144 and 192 DPI. For 13 samples including accents,
@@ -6573,6 +6596,14 @@ saved Markdown source in a virtual list without taking a lease.
 Keep the chosen occurrence when returning to results. Reset it when
 the query or selection changes. Retire a pending press when the
 view, note, occurrence or search term changes.
+
+With several previews, visit the previous or next saved copy in
+result order. Skip name-only entries without opening them. Start at
+the first match in the new source or at the top if only the name
+matched. Escape returns to the corresponding row in the full results.
+[Check a jump](../host/windows/form/tests/desktop/collection.rs)
+past a name-only entry to a match outside the first viewport, then
+return to the results and open at the matching character.
 
 In Preview, Ctrl+R switches between source lines and **Reading view**.
 Use the [Markdown label](../apps/notes/document/search.contract) over

@@ -153,7 +153,12 @@ private final class DetailSplit: UISplitViewController, UISplitViewControllerDel
         return false
       }
       keepEditor(next.visit, sheet)
+      let surface = sheet.presentationController?.containerView
       host.modals.retire(keeping: [])
+      // UIKit can keep the emptied sheet onscreen past a nonanimated dismissal.
+      if sheet.isBeingDismissed, let surface, !host.isDescendant(of: surface) {
+        surface.isHidden = true
+      }
     }
     entry = next
     generation = stamp

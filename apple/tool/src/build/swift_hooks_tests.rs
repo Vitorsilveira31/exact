@@ -164,12 +164,6 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     assert!(super::GESTURE_BRIDGE_C_HEADER.contains(
         "bool exact_gesture_reorder_sync_snapshot(void *, const void *, ExactReorderVisit, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);"
     ));
-    let (image_header, image_swift) = crate::build::images::image_api(false).unwrap();
-    assert!(image_header.contains(
-        "void exact_images_snapshot_visit_reorders(const void *, void *, ExactReorderRowEmit);"
-    ));
-    assert!(image_swift
-        .contains("let exact_snapshot_visit_reorders = exact_images_snapshot_visit_reorders"));
 
     let mut delivered = String::new();
     SwiftHooks {

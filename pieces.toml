@@ -3796,6 +3796,7 @@ seeded = "cargo test -p exact-windows-editor seeded_"
 interface = "host/windows/editor/src/lib.rs"
 ceiling = 4989
 grow = [
+  [36, "Locate the insertion marker in a visible editor without moving the selection during a drag (LLP 1197 D2)."],
   [6, "Capture the unlocked revision of an editable draft for a field command (LLP 1197 D2)."],
   [72, "Index title offsets and parent headings over a shared Markdown snapshot (LLP 1197 D2)."],
   [55, "Find unquoted headings in either direction using the live Markdown block index (LLP 1197 D2)."],

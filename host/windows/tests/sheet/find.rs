@@ -336,7 +336,7 @@ fn seeded_append_extends_the_table_once_and_reopens_with_the_new_dimensions() {
 #[test]
 fn seeded_append_reveals_the_far_edge_and_stops_at_each_limit() {
     for (source, button, cell) in [
-        ("7\n".repeat(1023), "add-row", "A1024"),
+        ("7\n".repeat(4095), "add-row", "A4096"),
         ("7\t".repeat(24) + "7", "add-column", "Z1"),
     ] {
         let (mut app, rx) = open_with_wake(&source);
@@ -349,7 +349,7 @@ fn seeded_append_reveals_the_far_edge_and_stops_at_each_limit() {
         at(&app, cell, "Values");
         assert!(app.host.find(button).is_none());
         let saved = export(&mut app);
-        assert_eq!(saved, source + if cell == "A1024" { "\n" } else { "\t" });
+        assert_eq!(saved, source + if cell == "A4096" { "\n" } else { "\t" });
         assert!(open(&saved).host.find(button).is_none());
     }
     let full = open(&("7\t".repeat(11) + "7\n").repeat(512));
@@ -379,7 +379,7 @@ fn seeded_append_never_redirects_a_press_or_a_draft() {
 #[test]
 fn seeded_total_reveals_an_added_edge_and_respects_all_three_limits() {
     for (data, header, target, sum) in [
-        ("2\n".repeat(1023), "column-A", "A1024", "2046"),
+        ("2\n".repeat(4095), "column-A", "A4096", "8190"),
         ("2\t".repeat(24) + "2", "row-1", "Z1", "50"),
     ] {
         let (mut app, rx) = open_with_wake(&data);
@@ -396,7 +396,7 @@ fn seeded_total_reveals_an_added_edge_and_respects_all_three_limits() {
     }
 
     for (data, header) in [
-        ("2\n".repeat(1024), "column-A"),
+        ("2\n".repeat(4096), "column-A"),
         ("2\t".repeat(25) + "2", "row-1"),
         (("2\t".repeat(11) + "2\n").repeat(512), "column-A"),
     ] {

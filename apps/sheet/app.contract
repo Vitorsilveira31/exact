@@ -131,7 +131,7 @@ fn bytesAt(rows: SheetRow[], r: number, c: number, formulas: bool) -> number:
   r < 0 || c < 0 ? 0 : formulas ? readCell(rows, r, c).sourceBytes : readCell(rows, r, c).valueBytes
 
 fn fitsTable(rows: number, columns: number) -> bool:
-  rows <= 1024 && columns <= 26 && rows * columns <= 6144
+  rows <= 4096 && columns <= 26 && rows * columns <= 6144
 
 fn reveal(start: number, column: number, count: number) -> number:
   min(column, max(start, column + 1 - count))
@@ -210,7 +210,7 @@ component SheetApp:
   derive historyRoom = 32768 + 256 * (applied + 1) - revisions.slice(0, applied).map(edit => edit.text).join("").length
   derive fits = rectangular && !longCell && last.address != "" && (!multiple || (height == bottom - top + 1 && width == right - left + 1))
   derive alreadyMatches = fits && (width * height == 1 ? active.source == replacement : tableRows.slice(top, top + height).every((line, i) => line.cells.slice(left, left + width).map(cell => cell.source).join("\t") == textAt(block, i)))
-  derive pasteLimit = !withinGrid ? "Paste up to 1,024 rows, 26 columns and 6,144 cells." : longCell ? "Keep each cell within 256 UTF-16 units." : !alreadyMatches && replacement.length > historyRoom ? `Paste up to ${historyRoom} UTF-16 units or save a copy and reopen.` : ""
+  derive pasteLimit = !withinGrid ? "Paste up to 4,096 rows, 26 columns and 6,144 cells." : longCell ? "Keep each cell within 256 UTF-16 units." : !alreadyMatches && replacement.length > historyRoom ? `Paste up to ${historyRoom} UTF-16 units or save a copy and reopen.` : ""
   derive interrupted = failed(input) || failed(sheet)
   derive keepDraft = draft != "" && draft != active.source && !appliedDraft
   derive canEdit = !protectedDraft && active.address != "" && !multiple && !interrupted && !pending(sheet) && applied < 128 && !keepDraft
@@ -570,7 +570,7 @@ component SheetApp:
             text sheet.error testId="error" color="light-dark(#a33025, #ffafa9)"
           else:
             row height=36 align-items="center" gap=12 flex-shrink=0 background-color="light-dark(#ffffff, #283447)" border-radius=5 padding-left=12:
-              box display="flex" width=52 height=28 border-radius=4 justify-content="center" align-items="center" tabindex=0 testId="selection" aria-label=`Cell ${active.address}, ${displayed(active)}`:
+              box display="flex" width=(tableRows.length >= 1000 ? 64 : 52) height=28 border-radius=4 justify-content="center" align-items="center" tabindex=0 testId="selection" aria-label=`Cell ${active.address}, ${displayed(active)}`:
                 text active.address color="light-dark(#244996, #b3d1ff)" font-size=16 font-weight=700 testId="address"
               if bottom > top:
                 button "Fill down" press=fill("down") disabled=(!canFillDown) testId="fill-down" aria-keyshortcuts="Control+D" aria-label=`Fill down from row ${top + 1} through row ${bottom + 1}` appearance="none" display="flex" justify-content="center" align-items="center" height=28 width=88 border-radius=4 font-size=14 font-weight=600 color=(canFillDown ? "light-dark(#244996, #b3d1ff)" : "light-dark(#526384, #a3b1ca)") background-color="light-dark(#e4ebf6, #38475c)"

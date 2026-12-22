@@ -350,17 +350,27 @@ extension SessionView {
     check(shown, "missing compact inspector sheet")
     check(await wait { field.refreshedInSheet }, "inspector keyboard stayed suspended")
     checkEdit()
+    let outgoing = modals.navigation[2]?.presentationController?.containerView
+    check(outgoing?.window != nil && outgoing?.isHidden == false, "missing sheet surface")
     compact.presentation = ScenePresentation.inspector.rawValue
     snapshot?.entries = entries.map { $0.visit == info.visit ? compact : $0 }
     entryByNode[info.node] = compact
     owner.traitOverrides.horizontalSizeClass = .regular
     owner.view.layoutIfNeeded()
+    let transferred = await wait {
+      self.modals.navigation[2] == nil
+        && controller.navigationController === inspectorChrome(self)?.0
+    }
+    check(
+      transferred && (outgoing?.window == nil || outgoing?.isHidden == true),
+      "empty sheet covered the expanded inspector")
     let reopened = await wait {
       !owner.isCollapsed && owner.transitionCoordinator == nil
         && mountedInspector(self) == info.visit
         && self.modals.navigation[2] == nil && controller.view.window === self.window
     }
     check(reopened, "missing expanded inspector")
+    check(await wait { outgoing?.window == nil }, "inspector sheet stayed attached")
     snapshot?.entries = entries
     entryByNode[info.node] = info
     checkEdit()

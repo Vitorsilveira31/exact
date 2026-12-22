@@ -856,7 +856,15 @@ impl<'a> NodeContext<'a> {
                 EventKind::Intersect => crate::list_window::owns_intersection(plan, &node),
                 _ => false,
             };
-            let event = match crate::active::events::admit_for(h.event, in_window) {
+            let routed_input =
+                scope.instances && plan.facts.route_inputs.contains(&(id.0 as usize));
+            // A lowered input runs as a press. Its action still takes the control's value.
+            let delivered = if routed_input {
+                EventKind::Input
+            } else {
+                h.event
+            };
+            let event = match crate::active::events::admit_for(delivered, in_window) {
                 Ok(mut event)
                     if node.node_type == NodeType::Image as u8 && h.event == EventKind::Error =>
                 {
@@ -882,11 +890,6 @@ impl<'a> NodeContext<'a> {
                     body.insert_str(0, &crate::routes::dev_link_press(plan));
                 }
             }
-            let routed_input =
-                scope.instances && plan.facts.route_inputs.contains(&(id.0 as usize));
-            if routed_input {
-                body = crate::control_emission::routed_payload(h.args.len, &body);
-            }
             let extra = crate::active::events::extended(h.event);
             if plan.view_event_name(&h).is_none()
                 && (extra || matches!(h.event, EventKind::Press | EventKind::Input))
@@ -904,7 +907,6 @@ impl<'a> NodeContext<'a> {
                 let prefix = values
                     .iter()
                     .enumerate()
-                    .skip(usize::from(scope.flat && routed_input))
                     .map(|(i, v)| format!("const p{}={v};", authored + i))
                     .collect::<String>();
                 body = prefix + &body;

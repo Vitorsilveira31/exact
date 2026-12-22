@@ -804,6 +804,70 @@ fn seeded_reader_keeps_the_last_marker_at_the_search_limit() {
 }
 
 #[test]
+fn seeded_preview_visits_only_readable_hits_and_opens_the_last_choice() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let last = root.join("Trip.md");
+    let before = format!("{}🌊 İ ", "Boarding\r\n".repeat(100));
+    fs::write(root.join("Ferry.md"), "").unwrap();
+    fs::write(root.join("Ferry2.md"), "x".repeat(16385)).unwrap();
+    fs::write(root.join("Map.md"), "Port").unwrap();
+    fs::write(&last, format!("{before}Ferry and ferry")).unwrap();
+    let (mut view, picked) = scope(vec![root.to_owned()], true);
+    search_field(&view)(&mut view, "ferry");
+    click(&mut view, "preview");
+    let jump = |view: &mut Display<Selection>, key| {
+        let held = Held {
+            control: true,
+            ..Held::default()
+        };
+        assert!(view
+            .dispatch(Input::Stroke(key, held, false), |f, _| Ok(f))
+            .unwrap());
+    };
+    jump(&mut view, "ArrowUp");
+    assert_eq!(view.host.text("filename").as_deref(), Some("Ferry.md"));
+    let [down, up] = pointer(&view, "open");
+    let show = |f, _| Ok(f);
+    view.dispatch(down, show).unwrap();
+    jump(&mut view, "ArrowDown");
+    assert_eq!(view.host.text("filename").as_deref(), Some("Trip.md"));
+    assert_eq!(
+        view.host.text("note-position").as_deref(),
+        Some("2 of 2 · Ctrl+↑ ↓")
+    );
+    assert!(view.dispatch(up, show).unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some(""));
+    assert_eq!(view.host.focus(), Some(view.host.find("reader").unwrap()));
+    assert_eq!(
+        view.host.text("source-100").as_deref(),
+        Some("🌊 İ Ferry and ferry")
+    );
+    key(&mut view, "ArrowRight");
+    click(&mut view, "read");
+    click(&mut view, "previous-note");
+    assert_eq!(view.host.text("filename").as_deref(), Some("Ferry.md"));
+    assert!(view.host.find("position").is_none());
+    assert_eq!(view.host.presented().unwrap().scrollers[0].offset, 0.);
+    click(&mut view, "next-note");
+    jump(&mut view, "ArrowDown");
+    assert_eq!(
+        view.host.text("position").as_deref(),
+        Some("1 of 2 · Line 101")
+    );
+    key(&mut view, "Escape");
+    assert_eq!(view.host.text("line-2").as_deref(), Some("Line 101"));
+    assert_eq!(view.host.focus(), Some(view.host.find("open").unwrap()));
+    assert!(!view
+        .dispatch(Input::Stroke("Enter", Held::default(), false), show)
+        .unwrap());
+    let choice = view.host.root_string("accepted").unwrap();
+    let (note, caret) = resolve(picked.notes, choice).unwrap();
+    assert_eq!(note.path(), last);
+    assert_eq!(caret, before.encode_utf16().count());
+}
+
+#[test]
 fn seeded_reader_displays_markdown_but_opens_the_matching_source_line() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("Trip.md");

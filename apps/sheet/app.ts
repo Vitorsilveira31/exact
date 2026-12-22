@@ -15,7 +15,9 @@ const decimal = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/
 const aggregates = ["SUM", "AVERAGE", "MIN", "MAX", "COUNT"]
 const comparisons = ["<>", "<=", ">=", "=", "<", ">"]
 const maxDepth = 32
-const maxRows = 1024
+const maxRows = 4096
+// One private-use UTF-16 unit per row keeps a full sort in one history entry.
+const orderBase = 0xe000
 
 type Summary = {
   first: number, last: number,
@@ -298,7 +300,7 @@ export function sortRows(values: readonly string[]): { ascending: string, descen
       const comparison = a.digits - b.digits || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
       return comparison * direction * (a.kind < 0 ? -1 : 1) || a.index - b.index
     })
-    return keys.every((key, i) => key.index === i) ? "" : keys.map(key => key.index).join(",")
+    return keys.every((key, i) => key.index === i) ? "" : keys.map(key => String.fromCharCode(orderBase + key.index)).join("")
   }
   return { ascending: order(1), descending: order(-1) }
 }
@@ -393,7 +395,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const lines = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n")
   if (lines.at(-1) === "") lines.pop()
   if (lines.length === 0) return empty("This table is empty.")
-  if (lines.length > maxRows) return empty("Open a table with at most 1,024 rows.")
+  if (lines.length > maxRows) return empty("Open a table with at most 4,096 rows.")
   const data: string[][] = []
   let width = 1
   for (const line of lines) {
@@ -442,11 +444,11 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
       if (!applyFills() || data.some(row => row.some(source => source.trim().startsWith("=")))) {
         return empty("Undo the sort. Sorting requires a table without formulas.")
       }
-      const order = edit.text.split(",").map(index => Number(index))
+      const order = edit.text.split("").map(unit => unit.charCodeAt(0) - orderBase)
       const height = edit.height
       if (edit.row < 0 || height < 2 || edit.row + height > data.length ||
           edit.column < 0 || edit.column >= width || order.length !== height ||
-          order.some(i => !Number.isInteger(i) || i < 0 || i >= height) ||
+          order.some(i => i < 0 || i >= height) ||
           new Set(order).size !== height) {
         return empty("Undo the invalid row order.")
       }

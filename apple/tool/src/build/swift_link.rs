@@ -114,27 +114,19 @@ pub(super) fn text_sources(
             "swift/TextBox",
         );
     }
+    let inline = reloadable || exact_core_link::plan_uses_inline_controls(plan);
     let mut cache = Default::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
     let text = exact_schema::NodeType::Text as u8;
-    let (mut inline, mut standalone) = (reloadable, reloadable);
-    for node in plan.nodes.iter().filter(|n| n.node_type == text) {
-        if inline && standalone {
-            break;
-        }
-        if !exact_core_plan::has_press_action(plan, &node) {
-            continue;
-        }
-        if mounts
-            .ancestors(&node)
-            .iter()
-            .any(|&id| plan.node(id).node_type == text)
-        {
-            inline = true;
-        } else {
-            standalone = true;
-        }
-    }
+    let standalone = reloadable
+        || plan.nodes.iter().any(|node| {
+            node.node_type == text
+                && exact_core_plan::has_press_action(plan, &node)
+                && mounts
+                    .ancestors(&node)
+                    .iter()
+                    .all(|&id| plan.node(id).node_type != text)
+        });
     sources.swift(standalone, "controls/TextControl");
     if inline {
         sources.push(root().join("apple/selection/InlineControls.swift"));

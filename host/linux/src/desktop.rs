@@ -867,11 +867,7 @@ fn show<const MOTION: bool, H: Http + 'static>(
     let mut options = Options::single(&app, &plan, entry, dev);
     options.motion::<MOTION>(&plan);
     #[cfg(feature = "wayland-desktop")]
-    if !MOTION
-        && !dev
-        && options.entry.url() == "/"
-        && std::env::var_os("EXACT_WAYLAND").is_some_and(|s| s == "direct")
-    {
+    if direct::try_root::<MOTION>(&options.entry, dev) {
         options.prepare_direct(&plan, &app.id);
         if options.direct_id.is_some() {
             options.first = direct::First::lower(&plan);
@@ -986,11 +982,7 @@ fn window(
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     #[cfg(feature = "wayland-desktop")]
-    if options.direct_id.is_some()
-        && !options.dev
-        && options.gesture.is_none()
-        && std::env::var_os("EXACT_WAYLAND").is_some_and(|s| s == "direct")
-    {
+    if options.direct_id.is_some() && options.gesture.is_none() && direct::requested(options.dev) {
         if let Some(display) = wayland_client::Connection::connect_to_env()
             .ok()
             .and_then(direct::prepare)

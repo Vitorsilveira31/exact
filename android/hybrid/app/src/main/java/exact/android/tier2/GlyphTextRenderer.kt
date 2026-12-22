@@ -249,7 +249,7 @@ class GlyphTextRenderer {
                     for (i in 0 until n) {
                         val s0 = run.sourceStarts[i]
                         val s1 = run.sourceEnds[i]
-                        if (s1 > startByte && s0 < endByte) {
+                        if (s0 < s1 && s1 > startByte && s0 < endByte) {
                             val x0 = run.positions[i * 2]
                             val a = run.advances[i]
                             val lo = min(x0, x0 + a)
