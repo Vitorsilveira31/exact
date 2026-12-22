@@ -323,23 +323,34 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     key(&mut app, "Home", plain);
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
-    assert_eq!(app.host.text("content").as_deref(), Some(trip.as_str()));
-    fs::write(&path, "Bridge only").unwrap();
-    key(&mut app, "Enter", ctrl);
-    let check = |app: &Display<DirectoryCalls>, place: &str, line: &str, text: &str| {
-        assert_eq!(app.host.text("match-position").as_deref(), Some(place));
-        assert_eq!(app.host.focus(), app.host.find("reader"));
-        assert_eq!(app.host.text(line).as_deref(), Some(text));
-        let port = app.host.presented().unwrap().scrollers[0];
+    let first = ("1 of 2 · Line 71", 71, "朝 FERRY or Ferry");
+    let last = ("2 of 2 · Line 134", 134, "Last ferry");
+    let hit = |app: &Display<DirectoryCalls>, compact, (place, line, text): (&str, usize, &str)| {
+        let (label, focus) = if compact {
+            ("preview-match", "preview")
+        } else {
+            ("match-position", "reader")
+        };
+        assert_eq!(app.host.text(label).as_deref(), Some(place));
+        assert_eq!(app.host.focus(), app.host.find(focus));
+        assert_eq!(
+            app.host.text(&format!("reader-line-{line}")).as_deref(),
+            Some(text)
+        );
+        let reader = app.host.find("reader").unwrap();
+        let ports = &app.host.presented().unwrap().scrollers;
+        let port = ports.iter().find(|p| p.node == reader).unwrap();
         assert!(port.offset > 0.);
         port.offset
     };
-    let first = check(&app, "1 of 2 · Line 71", "line-71", "朝 FERRY or Ferry");
+    hit(&app, true, first);
+    fs::write(&path, "Bridge only").unwrap();
+    key(&mut app, "Enter", ctrl);
+    let start = hit(&app, false, first);
     key(&mut app, "F3", plain);
-    let last = check(&app, "2 of 2 · Line 134", "line-134", "Last ferry");
-    assert!(last > first);
+    assert!(hit(&app, false, last) > start);
     key(&mut app, "F3", plain);
-    check(&app, "1 of 2 · Line 71", "line-71", "朝 FERRY or Ferry");
+    hit(&app, false, first);
     key(
         &mut app,
         "F3",
@@ -348,13 +359,20 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
             ..plain
         },
     );
-    check(&app, "2 of 2 · Line 134", "line-134", "Last ferry");
+    hit(&app, false, last);
     key(&mut app, "Escape", plain);
-    assert_eq!(app.host.focus(), app.host.find("preview"));
-    assert_eq!(app.host.text("content").as_deref(), Some(trip.as_str()));
+    settle(&mut app, &wait);
+    hit(&app, true, last);
+    key(&mut app, "Enter", ctrl);
+    hit(&app, false, last);
+    key(&mut app, "Escape", plain);
     key(&mut app, "Escape", plain);
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
+    assert_eq!(
+        app.host.text("preview-match").as_deref(),
+        Some("No match in this copy")
+    );
     press(&mut app, "expand");
     assert_eq!(
         app.host.text("match-position").as_deref(),
@@ -367,9 +385,11 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     fs::write(&path, format!("{}Ferry", "\n".repeat(TEXT_BYTES - 5))).unwrap();
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
+    let end = ("1 of 1 · Line 12284", 12284, "Ferry");
+    hit(&app, true, end);
     key(&mut app, "Enter", ctrl);
-    check(&app, "1 of 1 · Line 12284", "line-12284", "Ferry");
-    assert!(app.host.find("line-1").is_none());
+    hit(&app, false, end);
+    assert!(app.host.find("reader-line-1").is_none());
 }
 
 #[test]

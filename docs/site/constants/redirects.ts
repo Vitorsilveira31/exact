@@ -1,6 +1,6 @@
 // A moved or removed page's old path, and where it lives now. tools/gen.ts checks every entry and gives it
-// to app.ts (client: the not-found page replaces the URL); tools/postbuild.ts writes dist/_redirects (301 on
-// hosts that read it, including the matching .md path) and a fallback page at each old path (serve and any static host).
+// to app.ts (client: the not-found page replaces the URL); worker/redirects.ts answers it with a 301, including the
+// matching .md path; tools/postbuild.ts writes a fallback page at each old path (serve and any static host).
 export const redirects: Record<string, string> = {
   '/agents': '/docs/agents',
   '/docs/learn/contract-for-agents': '/docs/agents',

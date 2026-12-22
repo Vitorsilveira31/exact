@@ -839,6 +839,33 @@ fn seeded_source_selects_link_flags_independently() {
 }
 
 #[test]
+fn decorations_select_the_encoder_and_drawing_paint_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (body, selected) in [
+        (r#"text "Price" text-decoration="line-through""#, true),
+        (
+            "text:\n      text \"Detail\" text-decoration=\"underline\"",
+            true,
+        ),
+        (r#"text "Price" line-height=24"#, false),
+        (r#"text "Price" text-decoration="none""#, false),
+        (PARAGRAPH, false),
+    ] {
+        let features = Features::for_plan(&hello_plan(dir.path(), body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_text_decoration"),
+            selected,
+            "{body}"
+        );
+        assert_eq!(has("TextDecoration.kt"), selected, "{body}");
+        assert_eq!(has("TextDecorationStub.kt"), !selected, "{body}");
+    }
+}
+
+#[test]
 fn seeded_source_selects_kotlin_sources_by_plan() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

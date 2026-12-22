@@ -1,6 +1,7 @@
 import { redirects } from '../constants/redirects.ts';
 import { site } from '../constants/site.ts';
 import { resolveArchivedIndexAlias, resolveLatestAlias } from '../constants/versions.ts';
+import type { Assets } from './redirects.ts';
 import { bodyWithin, edgeCache, hitTitle, MAX_BODY_BYTES, MAX_QUERY_LENGTH, normalized, searchIndex, type Wait } from './ask.ts';
 
 export const MCP_PATH = '/mcp';
@@ -52,7 +53,6 @@ const INSTRUCTIONS =
 const CAPABILITIES = { tools: {} };
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
-type Assets = { fetch(request: Request): Promise<Response> };
 type Context = { origin: string; assets: Assets; paths: ReadonlySet<string>; wait?: Wait };
 type Params = Record<string, unknown>;
 type Message = { jsonrpc: '2.0'; id?: string | number; method: string; params?: Params };

@@ -1249,9 +1249,21 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_resized_port",
-            "guard endsAtKeyboard(scroll),",
-            "guard false,",
+            "KeyboardHost.revealCaret(in: scroll, owner: owner)",
+            "if !endsAtKeyboard(scroll) { KeyboardHost.revealCaret(in: scroll, owner: owner) }",
             "a shorter port must reveal the caret without a second inset",
+        ),
+        (
+            "keyboard_resized_inset_list",
+            "KeyboardHost.revealCaret(in: scroll, owner: owner)",
+            "if owner.scrollInsets.applied[id]?.keyboard != true { KeyboardHost.revealCaret(in: scroll, owner: owner) }",
+            "a shorter inset list left the caret covered",
+        ),
+        (
+            "keyboard_resized_without_keys",
+            "KeyboardHost.revealCaret(in: scroll, owner: owner)",
+            "if owner.scrollInsets.applied[id]?.keyboard == true || endsAtKeyboard(scroll) { KeyboardHost.revealCaret(in: scroll, owner: owner) }",
+            "a shorter list clipped the editor without a software keyboard",
         ),
         (
             "keyboard_unpaid",

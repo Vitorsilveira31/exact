@@ -3254,6 +3254,7 @@ grow = [
   [111, "Reuse independent block rows on height-only scrollport changes. LLP 1245.000."],
   [262, "Match small sets of displaced fragments before ordering their parents, account for page changes and check bounded storage and live descendants (LLP 1186 E10)."],
   [-24, "Share intrinsic size checks across flex paths and resolve measured leaves at their used width (3 fewer lines and 21 unused, LLP 1244 D2)."],  [180, "Ask a text's host for its natural size alone when no line reads its minimum, and defer the flex automatic minimum until a line shrinks (LLP 1186)."],
+  [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
 ]
 
 [[piece]]

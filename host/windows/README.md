@@ -936,6 +936,21 @@ Each function takes one rectangular range. Labels and blanks are
 ignored. Zeroes count and formula errors carry through. An empty
 range gives zero except for `AVERAGE`, which gives `#DIV/0!`.
 
+Open [Expenses.tsv](../../apps/sheet/Expenses.tsv). In E2,
+`=COUNTIF($A$2:$A$6,D2)` counts two travel entries. In F2,
+`=SUMIF($A$2:$A$6,D2,$B$2:$B$6)` includes a refund and gives 20.
+Change A6 to Food. Travel rises to 24 and Food falls to 7.5.
+The two totals in F5 and F6 still agree. Undo restores the refund
+to Travel. To rebuild the groups, select E2 through F4 and press Ctrl+D.
+
+Use a cell, a decimal or a quoted label such as `"Food"` as the
+criterion. Double a quote inside a label. Sheet trims spaces,
+ignores case and compares decimals as numbers. Comparisons such as
+`">0"` and wildcards give `#VALUE!`. SUMIF reads amounts only for
+matching cells and ignores labels and blanks in the amounts.
+Use two rectangles of the same shape. Leave out the last range to
+sum the matching numbers in the first range.
+
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
 0.59. The three rounded fees add up to 1.18. Applying 4.5% to the
@@ -1258,12 +1273,14 @@ Each result shows the first matching line number and an excerpt.
 
 Hit and skip counts apply to this page. Try Next even if the page
 has no hits. Next, Previous and Refresh read the selected page again.
-Preview reads the file again, so its contents may have changed.
-Choose **Expand** or press Ctrl+Enter to jump to the first line
-that still matches. Press F3 or Shift+F3 to move between matching
-lines in this copy. Both wrap. A line with several matches counts
-once. If the phrase is gone, the reader shows the current text
-and says so. Escape returns to the list. Press Enter in the field
+Preview reads the file again. It highlights the first matching
+line in this copy and shows its current number. If the phrase
+is gone, the preview says so and shows the updated text.
+Choose **Expand** or press Ctrl+Enter to read more. Press F3
+or Shift+F3 to move between matching lines. Both wrap. A line
+with several matches counts once. Escape returns to the list.
+The preview and reader keep the same match until you hide the
+preview or select another file. Press Enter in the field
 to switch back to searching names.
 
 Typing filters the current results immediately. Choose **Search folder**

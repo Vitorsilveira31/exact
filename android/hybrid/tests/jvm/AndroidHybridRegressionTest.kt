@@ -80,6 +80,7 @@ object AndroidHybridRegressionTest {
         testTranslationHitTargets()
         testParagraphRuns()
         testSingleLineStyleChanges()
+        testDrawPaintDecorations()
         testLabelInsets()
         testPlainLineWidth()
         // A 40px trailing span puts the baseline below the requested 20px line box.

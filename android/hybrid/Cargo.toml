@@ -63,6 +63,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_native)',
   'cfg(exact_material_type)',
   'cfg(exact_typography)',
+  'cfg(exact_text_decoration)',
   'cfg(exact_text_box)',
   'cfg(exact_scene_admission)',
   'cfg(exact_canvas_measure)',

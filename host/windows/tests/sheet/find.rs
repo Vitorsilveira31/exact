@@ -736,3 +736,34 @@ fn seeded_headings_follow_the_first_row_past_the_viewport() {
     click(&mut app, "headings");
     assert_eq!(app.host.text("label-A").as_deref(), Some("A"));
 }
+
+#[test]
+fn seeded_six_rows_fit_without_scrolling_or_reducing_hit_targets() {
+    let mut app = open(include_str!("../../../../apps/sheet/Expenses.tsv"));
+    let show = |f, _| Ok(f);
+    for dpi in [96, 120, 144, 192] {
+        let scale = |n| n * dpi as i32 / 96;
+        app.dispatch(Input::Resize((640 * dpi / 96, 480 * dpi / 96), dpi), show)
+            .unwrap();
+        let y = |app: &Display<Table>, id| {
+            let node = app.host.find(id).expect(id);
+            let frame = app.host.presented().unwrap();
+            let rect = frame.controls.iter().find(|b| b.node == node).unwrap().rect;
+            assert!(rect.h >= 34);
+            rect.y
+        };
+        let top = y(&app, "A1");
+        app.dispatch(Input::Stroke("End", Held::default(), false), show)
+            .unwrap();
+        assert_eq!(app.host.text("address").as_deref(), Some("F6"));
+        assert_eq!(y(&app, "A1"), top, "the first row moved at {dpi} DPI");
+        let x = scale(80);
+        let bottom = scale(y(&app, "A6") + 31);
+        for event in [Input::Down(x, bottom), Input::Up(x, bottom)] {
+            app.dispatch(event, show).unwrap();
+        }
+        assert_eq!(app.host.text("address").as_deref(), Some("A6"));
+        app.dispatch(Input::Stroke("Home", Held::default(), false), show)
+            .unwrap();
+    }
+}

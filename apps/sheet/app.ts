@@ -76,6 +76,61 @@ function formula(
     if (evaluate && (row >= rows || col < 0 || col >= columns)) throw "#REF!"
     return [row, col]
   }
+  function range(evaluate: boolean) {
+    const first = address(evaluate)
+    if (!take(":")) throw "#ERROR!"
+    const last = address(evaluate)
+    return { row: first[0], col: first[1], height: last[0] - first[0] + 1, width: last[1] - first[1] + 1 }
+  }
+  function criterion(evaluate: boolean): string | number {
+    if (take('"')) {
+      const start = pos
+      while (true) {
+        pos = text.indexOf('"', pos)
+        if (pos < 0) throw "#ERROR!"
+        pos++
+        if (text.charAt(pos) !== '"') return text.slice(start, pos - 1).replace(/""/g, '"')
+        pos++
+      }
+    }
+    const literal = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)/.exec(text.slice(pos))
+    if (literal) {
+      pos += literal[0].length
+      return Number(literal[0])
+    }
+    const cell = address(evaluate)
+    return evaluate ? read(cell[0], cell[1]) : 0
+  }
+  function grouped(count: boolean, evaluate: boolean): number {
+    const keys = range(evaluate)
+    if (!take(",")) throw "#ERROR!"
+    const value = criterion(evaluate)
+    const amounts = !count && take(",") ? range(evaluate) : keys
+    if (!take(")")) throw "#ERROR!"
+    if (!evaluate) return 0
+    if (keys.height < 1 || keys.width < 1 ||
+        keys.height !== amounts.height || keys.width !== amounts.width) throw "#REF!"
+    let target = value
+    if (typeof target === "string") {
+      target = target.trim().toUpperCase()
+      if (/^[<>=]|[?*~]/.test(target)) throw "#VALUE!"
+      if (decimal.test(target)) target = Number(target)
+    }
+    let total = 0
+    for (let r = 0; r < keys.height; r++) {
+      for (let c = 0; c < keys.width; c++) {
+        const key = read(keys.row + r, keys.col + c)
+        if ((typeof key === "number" ? key : key.toUpperCase()) !== target) continue
+        if (count) {
+          total++
+        } else {
+          const amount = amounts === keys ? key : read(amounts.row + r, amounts.col + c)
+          if (typeof amount === "number") total += amount
+        }
+      }
+    }
+    return total
+  }
   function condition(depth: number, evaluate: boolean): boolean {
     const left = expression(depth, evaluate)
     const op = comparisons.find(token => take(token))
@@ -114,6 +169,8 @@ function formula(
       if (!take(")")) throw "#ERROR!"
       return evaluate ? round(value, places) : 0
     }
+    if (conditional && take("COUNTIF(")) return grouped(true, evaluate)
+    if (conditional && take("SUMIF(")) return grouped(false, evaluate)
     const aggregate = aggregates.find(name => take(name + "("))
     if (aggregate) {
       const a = address(evaluate)
@@ -268,8 +325,10 @@ function replacedFill(fill: Edit, edits: readonly Edit[], index: number): boolea
 
 function shifted(source: string, down: number, right: number): string {
   if ((!down && !right) || !source.trim().startsWith("=")) return source
-  return source.replace(/(^|[=<>+\-*\/:,( ])(\$?)([a-zA-Z])(\$?)([1-9][0-9]{0,3})\b/g,
-    (_, before, fixedColumn, column, fixedRow, row) => {
+  // Adjacent quoted segments also protect doubled quotes inside a label.
+  return source.replace(/"[^"]*(?:"|$)|(^|[=<>+\-*\/:,( ])(\$?)([a-zA-Z])(\$?)([1-9][0-9]{0,3})\b/g,
+    (match, before, fixedColumn, column, fixedRow, row) => {
+      if (match.startsWith('"')) return match
       if (right && !fixedColumn) {
         const index = letters.indexOf(column.toUpperCase()) + right
         // Keep the source beyond Z so an out-of-table reference remains visible.

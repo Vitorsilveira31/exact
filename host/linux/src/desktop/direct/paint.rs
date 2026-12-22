@@ -91,74 +91,66 @@ fn committed_hit(
     })
 }
 
-type TextRuns = [(accesskit::NodeId, accesskit::Node)];
-
-// Walk the shaped line once in visual order. A single accessible run
-// can describe either direction, but cannot describe a direction change.
-fn locate(runs: &mut TextRuns, value: &str, layout: &pango::Layout, x: i32, y: i32) {
-    use accesskit::TextDirection::{LeftToRight, RightToLeft};
-    if value.is_empty() || layout.text().as_str() != value {
-        return;
-    }
-    let rtl = layout.direction(0) == pango::Direction::Rtl;
-    let mut bytes = value.char_indices();
-    let mut iter = layout.iter();
-    let mut boxes = Vec::with_capacity(value.chars().count());
-    loop {
-        let next = if rtl { bytes.next_back() } else { bytes.next() };
-        if next.map(|(i, _)| i) != Some(iter.index() as usize) {
-            return;
-        }
-        let b = iter.char_extents();
-        boxes.push((b.x(), b.width()));
-        if !iter.next_char() {
-            break;
-        }
-    }
-    if bytes.next().is_some() {
-        return;
-    }
-    if rtl {
-        boxes.reverse();
-    }
-    let (_, r) = layout.extents();
-    let px = |i: i32| f64::from(i) / f64::from(pango::SCALE);
-    let top = f64::from(y) + px(r.y());
-    let bottom = top + px(r.height());
-    let screen = |i| f64::from(x) + px(i);
-    for ((_, run), chars) in runs.iter_mut().zip(boxes.chunks(access::RUN)) {
-        let last = chars.len() - 1;
-        let (a, b) = if rtl { (last, 0) } else { (0, last) };
-        let left = chars[a].0;
-        let right = chars[b].0 + chars[b].1;
-        let mut positions = Vec::with_capacity(chars.len());
-        let mut widths = Vec::with_capacity(chars.len());
-        for &(start, width) in chars {
-            let offset = if rtl {
-                right - start - width
-            } else {
-                start - left
-            };
-            positions.push(px(offset) as f32);
-            widths.push(px(width) as f32);
-        }
-        let bounds = accesskit::Rect::new(screen(left), top, screen(right), bottom);
-        run.set_bounds(bounds);
-        run.set_text_direction(if rtl { RightToLeft } else { LeftToRight });
-        run.set_character_positions(positions);
-        run.set_character_widths(widths);
-    }
-}
-
-impl Model {
-    pub(super) fn locate_text(&self, target: Target, value: &str, runs: &mut TextRuns) {
-        if let Some(field) = self.fields.borrow().get(&target) {
-            locate(runs, value, &field.layout, field.x, field.y);
-        }
-    }
-}
-
+// Pango visits runs in visual order. Keep each run's direction and
+// restore logical byte order before assigning accessible identities.
 impl Field {
+    pub(super) fn locate(&self, value: &str) -> Option<Vec<(usize, accesskit::Node)>> {
+        use accesskit::TextDirection::{LeftToRight, RightToLeft};
+        use accesskit::{Node, Rect, Role};
+        let layout = &self.layout;
+        if value.is_empty() || layout.line_count() != 1 || layout.text().as_str() != value {
+            return None;
+        }
+        let mut iter = layout.iter();
+        let (_, r) = layout.extents();
+        let px = |i: i32| f64::from(i) / f64::from(pango::SCALE);
+        let top = f64::from(self.y) + px(r.y());
+        let bottom = top + px(r.height());
+        let screen = |i| f64::from(self.x) + px(i);
+        let mut runs = Vec::new();
+        let mut boxes = Vec::new();
+        for span in layout.line_readonly(0)?.runs() {
+            let item = span.item();
+            let rtl = item.analysis().level() % 2 == 1;
+            let start = item.offset() as usize;
+            let span = value.get(start..start + item.length() as usize)?;
+            let mut bytes = span.char_indices();
+            boxes.clear();
+            for _ in 0..item.num_chars() {
+                let at = if rtl { bytes.next_back() } else { bytes.next() }?.0 + start;
+                (iter.index() as usize == at).then_some(())?;
+                let b = iter.char_extents();
+                boxes.push((at, b.x(), b.width()));
+                iter.next_char();
+            }
+            if rtl {
+                boxes.reverse();
+            }
+            for chars in boxes.chunks(access::RUN) {
+                let last = chars.len() - 1;
+                let (a, b) = if rtl { (last, 0) } else { (0, last) };
+                let left = chars[a].1;
+                let right = chars[b].1 + chars[b].2;
+                let mut positions = Vec::with_capacity(chars.len());
+                let mut widths = Vec::with_capacity(chars.len());
+                for &(_, start, width) in chars {
+                    let end = start + width;
+                    let offset = if rtl { right - end } else { start - left };
+                    positions.push(px(offset) as f32);
+                    widths.push(px(width) as f32);
+                }
+                let mut run = Node::new(Role::TextRun);
+                run.set_bounds(Rect::new(screen(left), top, screen(right), bottom));
+                run.set_text_direction(if rtl { RightToLeft } else { LeftToRight });
+                run.set_character_positions(positions);
+                run.set_character_widths(widths);
+                runs.push((chars[0].0, run));
+            }
+        }
+        runs.sort_unstable_by_key(|r| r.0);
+        (runs.first()?.0 == 0).then_some(runs)
+    }
+
     fn hit(&self, editor: &Editor, x: f32) -> Option<usize> {
         let line = self.layout.line_readonly(0)?;
         let pos = line.x_to_index(((x - self.x as f32) * pango::SCALE as f32).round() as i32);

@@ -1040,6 +1040,16 @@ Measure the release lift at a photo width of 210 points, before the menu appears
 
 Check the animation in the recording and the return in the final frame. A missing notification in this test can occur in UIKit alone. The total test duration cannot establish how long the user waited for the menu.
 
+### R131. Can an editor disappear while the keyboard stays still?
+
+On the open Duo simulator with iOS 27.2, add a 180 by 40 point input to the last metadata row in the Info inspector. Let the list handle the keyboard inset. Scroll to the end, tap the input and type a digit. Add 140 points below the controls above the list. Keep the same field, selection and keyboard.
+
+The visible list began at 71 points and ended at 405. Growing the header moved the top to 211. The keyboard’s accessibility frame began at 449, below the suggestion strip. Measure clearance at 405. With only an inset-change check, the field moved from 319⅔–359⅔ to 459⅔–499⅔ and could no longer receive a tap. Checking the caret when the list shrank put the field at 365–405. Removing the extra height returned the field to 319⅔–359⅔. The next digit reached the same editor.
+
+On the SE simulator, the field accepted text with no software keyboard visible. Its accessibility tree still contained a keyboard starting at 711 points, below the 667-point screen. After the same resize, checking only lists that reserve keyboard space left the field at 721½–761½. Following the focused editor placed it at 627–667. Shrinking the header returned it to 581½–621½.
+
+On Duo, use a 160-point multiline editor in the last row and the ordinary header. Type nine lines, fold into the sheet and reopen the column. Before typing again, check the insertion point on the last line. The editor ended at 405 points in the column and 374 in the sheet. The caret and keyboard stayed visible in both directions.
+
 ## Confidence and exit criteria
 
 Confidence is high for the reported diagnostics and the measured frames. Other applications and host versions need independent checks. Track each original scenario as unchanged, migrated with a stated equivalence test, or pending. A native screen can serve as an oracle while a declaration is being implemented. Remove that screen only after the same inputs drive the same observable results through Contract. Keep compiler acceptance, emitted host behavior and device evidence separate.

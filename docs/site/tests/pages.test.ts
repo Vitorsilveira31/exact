@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { nonPageRules } from '../constants/redirects.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
@@ -168,8 +169,7 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
   expect(foldablesFallback).toContain('content="0; url=/docs/learn/styles?from=%2Fdocs%2Frecipes%2Ffoldables#foldables"');
   const redirectsText = await Bun.file(resolve(site, 'dist.pages/_redirects')).text();
   const redirectCount = redirectsText.split('\n').filter(line => line.trim() && !line.startsWith('#')).length;
-  expect(redirectCount).toBeGreaterThan(0);
-  expect(redirectCount).toBeLessThanOrEqual(2000);
+  expect(redirectCount).toBe(3 * archivedVersions.length + nonPageRules.length);
   const sitemapXml = await Bun.file(resolve(site, 'dist.pages/sitemap.xml')).text();
   const locs = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
   expect(locs).toContain(`${siteConfig.origin}/`);
@@ -181,6 +181,21 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
 test('a path that is not a page redirects by its rule in constants/redirects.ts', async () => {
   expect(await get('/llms-full.txt')).toMatchObject({ status: 301, location: '/llms.txt' });
   expect(await get('/llms.txt')).toEqual({ status: 200, type: 'text/plain', location: null });
+});
+
+test('a redirect the worker answers is the one Pages gives for a rule in _redirects', async () => {
+  const localHeaders = ['date', 'x-server-env'];
+  const answered = async (path: string, init: RequestInit) => {
+    const response = await fetch(origin + path, { ...init, redirect: 'manual' });
+    const headers = Object.fromEntries([...response.headers].filter(([name]) => !localHeaders.includes(name)));
+    return { status: response.status, headers, body: await response.text() };
+  };
+  for (const init of [{}, { method: 'HEAD' }, { method: 'POST' }, { headers: { Accept: 'application/json' } }]) {
+    const byPages = await answered('/developers?utm=1', init);
+    expect(byPages).toMatchObject({ status: 301, headers: { location: '/docs/start?utm=1', 'x-llms-txt': '/llms.txt' } });
+    expect(await answered('/start?utm=1', init)).toEqual(byPages);
+    expect(await answered('/docs/start/?utm=1', init)).toEqual(byPages);
+  }
 });
 
 test('contract vocab DOC_LINKS point to live docs sections matching contract-functions.md', async () => {

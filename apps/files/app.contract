@@ -153,6 +153,10 @@ component Files:
   derive matches = lines.map((line, n) => line.toLowerCase().includes(phrase) ? n : -1).filter(n => n >= 0)
   derive target = matches.at(matchIndex) ?? 0
   derive positionText = matches.length == 0 ? "No match in this copy" : `${matchIndex + 1} of ${matches.length} · Line ${target + 1}`
+  task previewMatch when searchCopy && !expanded && matches.length > 0 key=reading:
+    change(revealMatch)
+  action revealMatch:
+    scrollIntoView("reader", target, block="start")
   task returned when returning && !pending(listing) && !failed(listing) && !overview && revealKey != "" key=revision:
     change(revealFolder)
   action revealFolder:
@@ -347,6 +351,7 @@ component Files:
       showList()
     else:
       expanded = false
+      matchIndex = 0
       reading = reading == "" ? picked : ""
   action toggleReader:
     if viewing && showing:
@@ -361,7 +366,7 @@ component Files:
     elif reading != "" && !picture && !pending(content) && !failed(content):
       expanded = true
       if inText && matches.length > 0:
-        showMatch(0)
+        showMatch(matchIndex)
       else:
         focus("reader")
   action showMatch(index: number):
@@ -610,7 +615,7 @@ component Files:
             if reading == selected.id && !picture:
               column min-height=128 flex=(readingText ? 1 : 0) width="100%" gap=8 padding=12 box-sizing="border-box" border-radius=6 background-color="light-dark(#ffffff, #202b34)":
                 row height=28 align-items="center" gap=8 flex-shrink=0:
-                  text (readingText ? selected.name : inText ? "Current file · Text preview" : "Text preview") flex=1 font-weight=600 font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#147563, #79d7c0)"
+                  text (readingText ? selected.name : searchCopy ? positionText : "Text preview") testId="preview-match" flex=1 font-weight=600 font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#147563, #79d7c0)"
                   if !pending(content) && !failed(content):
                     button (readingText ? "Back to list" : "Expand") press=toggleReader aria-keyshortcuts="Control+Enter" testId="expand" width=108 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                 if pending(content):
@@ -626,12 +631,12 @@ component Files:
                         if matches.length > 1:
                           button "Previous" press=showMatch(matchIndex == 0 ? matches.length - 1 : matchIndex - 1) testId="previous-line" aria-keyshortcuts="Shift+F3" aria-label="Previous matching line, Shift+F3" width=86 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                           button "Next  F3" press=showMatch(matchIndex + 1 < matches.length ? matchIndex + 1 : 0) testId="next-line" aria-keyshortcuts="F3" aria-label="Next matching line, F3" width=86 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
-                    if readingText && inText && matches.length > 0:
-                      list id="reader" testId="reader" tabindex=0 aria-label=`${selected.name}, matching line ${positionText}` virtualized=true listStyle="none" estimated-item-height=26 flex=1 min-height=0 width="100%":
+                    if inText && matches.length > 0:
+                      list id="reader" testId="reader" tabindex=(readingText ? 0 : -1) aria-label=`${selected.name}, matching line ${positionText}` virtualized=true listStyle="none" estimated-item-height=26 flex=1 min-height=0 width="100%":
                         for line, n in lines key=n:
                           row width="100%" min-height=26 padding-top=2 padding-left=10 padding-right=10 gap=10 box-sizing="border-box" align-items="start" background-color=(target == n ? "light-dark(#d6eee9, #234f48)" : "light-dark(#ffffff, #202b34)"):
                             text `${n + 1}` width=46 font-size=14 color="light-dark(#47635f, #b9d5cf)"
-                            text line testId=`line-${n + 1}` flex=1 min-width=0 font-size=15 white-space="pre-wrap" color="light-dark(#19313e, #e5f4fc)"
+                            text line testId=`reader-line-${n + 1}` flex=1 min-width=0 font-size=15 white-space="pre-wrap" color="light-dark(#19313e, #e5f4fc)"
                     else:
                       scroll flex=1 min-height=0 width="100%" padding=(readingText ? 6 : 0) box-sizing="border-box" tabindex=(readingText ? 0 : -1) aria-label=`Text preview of ${selected.name}` testId="reader":
                         text (content == "" ? "This file is empty." : content) font-size=15 white-space="pre-wrap" color="light-dark(#19313e, #e5f4fc)" testId="content"

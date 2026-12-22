@@ -36,6 +36,14 @@ impl Selectors {
         Self::parse_inner(source, false)
     }
 
+    pub fn check_replay(&self) -> Result<(), String> {
+        // Inlining the cascade can add, remove or rewrite style attributes.
+        if self.reads_style {
+            return Err("style selector".into());
+        }
+        Ok(())
+    }
+
     /// The first check can append a classless div with ID "log". Each
     /// selector must end in a class or a different ID so later checks
     /// visit the same elements. The reading also adds classes for ::before.
@@ -129,7 +137,8 @@ impl Selectors {
             let parsed = Selector::parse(base).map_err(|_| format!("selector {part}"))?;
             parts.push((subject, parsed, specificity));
         }
-        static STYLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\[\s*style\b").unwrap());
+        static STYLE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)\[\s*style[^\w-]").unwrap());
         Ok(Self {
             parts,
             reads_style: STYLE.is_match(source),

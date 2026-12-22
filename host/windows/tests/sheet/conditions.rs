@@ -231,3 +231,110 @@ fn seeded_if_only_reads_the_selected_branch_but_parses_both() {
         );
     }
 }
+
+#[test]
+fn seeded_groups_follow_later_rows_and_fill_across_fixed_ranges() {
+    let original = include_str!("../../../../apps/sheet/Expenses.tsv").trim_end_matches('\n');
+    let input = original.replace(
+        "=COUNTIF($A$2:$A$6,D3)\t=SUMIF($A$2:$A$6,D3,$B$2:$B$6)",
+        "\t",
+    );
+    let (mut app, rx) = open_with_wake(&input);
+    click(&mut app, "E2");
+    for key in ["ArrowRight", "ArrowDown"] {
+        let shift = Held {
+            shift: true,
+            ..Held::default()
+        };
+        app.dispatch(Input::Stroke(key, shift, false), |f, _| Ok(f))
+            .unwrap();
+    }
+    click(&mut app, "fill-down");
+    settle(&mut app, &rx);
+    let check = |app: &Display<Table>, travel, fare, food, meals| {
+        for (address, expected) in [
+            ("E2", travel),
+            ("F2", fare),
+            ("E3", food),
+            ("F3", meals),
+            ("E5", "5"),
+            ("F5", "37.5"),
+        ] {
+            assert_eq!(
+                app.host.text(&format!("value-{address}")).as_deref(),
+                Some(expected),
+                "{address}"
+            );
+        }
+    };
+    check(&app, "2", "20", "2", "11.5");
+    assert_eq!(export(&mut app), original);
+    click(&mut app, "A6");
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = draft.replace(0..0, "Food").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &rx);
+    check(&app, "1", "24", "3", "7.5");
+    check(&open(&export(&mut app)), "1", "24", "3", "7.5");
+    click(&mut app, "undo");
+    settle(&mut app, &rx);
+    check(&app, "2", "20", "2", "11.5");
+}
+
+#[test]
+fn seeded_groups_visit_only_matching_amounts_and_reject_bad_shapes() {
+    let app = open(
+        "Tea\t4\t=COUNTIF(A1:A3,\"tea\")\t=SUMIF(A1:A3,\"Tea\",B1:B3)\t=COUNTIF(B1:B1,4)\n\
+         Rice\t=1/0\t=SUMIF(A1:A3,A2,B1:B3)\t=SUMIF(A1:A3,A1,B1:B2)\t=SUMIF(B1:B1,4)\n\
+         TEA\ttip\t=IF(0,SUMIF(Z1:Z3,Z2),9)\t=COUNTIF(A1:A3,D3)\t=COUNTIF(A1:A3,\"T*\")\n\
+         A \"B\"\t\t=COUNTIF(A1:A4,\"A \"\"B\"\"\")\t=COUNTIF(A1:A3,\"x)\t=COUNTIF(A1:A3,\"Milk\")",
+    );
+    for (address, expected) in [
+        ("C1", "2"),
+        ("D1", "4"),
+        ("E1", "1"),
+        ("C2", "#DIV/0!"),
+        ("D2", "#REF!"),
+        ("E2", "4"),
+        ("C3", "9"),
+        ("D3", "#CYCLE!"),
+        ("E3", "#VALUE!"),
+        ("C4", "1"),
+        ("D4", "#ERROR!"),
+        ("E4", "0"),
+    ] {
+        assert_eq!(
+            app.host.text(&format!("value-{address}")).as_deref(),
+            Some(expected),
+            "{address}"
+        );
+    }
+}
+
+#[test]
+fn seeded_groups_fill_keeps_quoted_addresses_and_includes_the_last_row() {
+    let label = r#"Gate ""A"" B2"#;
+    let formula = format!(r#"=SUMIF(A1:A$1024,"{label}",B1:B$1024)"#);
+    let input = format!(
+        "Gate \"A\" B2\t5\t{formula}\n{}Gate \"A\" B2\t8",
+        "East\t1\n".repeat(1022)
+    );
+    let (mut app, rx) = open_with_wake(&input);
+    click(&mut app, "C1");
+    let shift = Held {
+        shift: true,
+        ..Held::default()
+    };
+    app.dispatch(Input::Stroke("ArrowDown", shift, false), |f, _| Ok(f))
+        .unwrap();
+    click(&mut app, "fill-down");
+    settle(&mut app, &rx);
+    assert_eq!(app.host.text("value-C1").as_deref(), Some("13"));
+    assert_eq!(app.host.text("value-C2").as_deref(), Some("8"));
+    assert_eq!(
+        export(&mut app).lines().nth(1).unwrap(),
+        format!("East\t1\t=SUMIF(A2:A$1024,\"{label}\",B2:B$1024)")
+    );
+}

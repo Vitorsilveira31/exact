@@ -1,5 +1,5 @@
 //! Observation recording and chunk-shared incremental patching for `simple_inline` flex.
-use super::solve_child_container;
+use super::solve_simple_flex;
 use super::support::{
     all_zero_edges, needs_general_sizing, prebuilt_info, resolve_border_axis, ContainerMetrics,
     PrebuiltGuard, SimpleItem,
@@ -232,6 +232,8 @@ pub(super) fn record_flex_child_obs(
 
 /// Compute automatic minimum main size when `flex-basis` is definite (`opt_base`) and
 /// the item has children or a measured leaf, returning `None` when `FlexJob` is needed.
+/// A container's minimum is not measured: it is zero, with an upper bound when the
+/// bound exceeds the base size, which the line then checks its targets against.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn auto_min_for_opt_base(
@@ -247,7 +249,7 @@ pub(super) fn auto_min_for_opt_base(
     env: EnvRevision,
     memos: &mut Pages<LeafMemo>,
     depth: u8,
-) -> Option<U> {
+) -> Option<(U, Option<U>)> {
     if a == 1 {
         return None;
     }
@@ -257,16 +259,14 @@ pub(super) fn auto_min_for_opt_base(
         let sugg = (min_w + edges[0])
             .min(size[0].unwrap_or(U::MAX))
             .min(max[0].unwrap_or(U::MAX));
-        return Some((sugg - edges[0]).max(ZERO));
+        return Some(((sugg - edges[0]).max(ZERO), None));
     }
     let min_w = simple_min_content_width(tree, ch, env, memos, depth)?;
     let sugg = min_w
         .min(size[0].unwrap_or(U::MAX))
         .min(max[0].unwrap_or(U::MAX));
-    if (sugg - edges[0]).max(ZERO) > base {
-        return None;
-    }
-    Some(ZERO)
+    let bound = (sugg - edges[0]).max(ZERO);
+    Some((ZERO, (bound > base).then_some(bound)))
 }
 
 /// Simple upper bound on a flex item's min-content inline width when it is a plain
@@ -327,6 +327,36 @@ fn simple_min_content_width(
             max_child = max_child.max(cw + mx);
         }
         return Some(max_child + edges_x);
+    }
+    if s.display == Display::Flex && s.flex_direction == FlexDirection::Row {
+        // A single line's min-content width is the sum of its items' min-content
+        // contributions, and a wrapping one's their largest; the sum bounds both. As in
+        // browsers, an unshrinkable item contributes its min-content width, not CSS
+        // Flexbox 1 §9.9.1's flex base size.
+        let gap = resolve_length(s.gap[0], None, calc)
+            .ok()?
+            .unwrap_or(ZERO)
+            .max(ZERO);
+        let mut sum = 0i64;
+        let mut count = 0i64;
+        for &ch in info.children {
+            let cs = tree.style(ch);
+            if cs.display == Display::None || cs.position == Position::Absolute {
+                continue;
+            }
+            if cs.flex_basis != LengthValue::Auto
+                || cs.margin.iter().any(|m| *m == LengthValue::Auto)
+            {
+                return None;
+            }
+            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
+            let mx = cm[3].unwrap_or(ZERO) + cm[1].unwrap_or(ZERO);
+            let cw = simple_min_content_width(tree, ch, env, memos, depth - 1)?;
+            sum += i64::from((cw + mx).max(ZERO).raw());
+            count += 1;
+        }
+        sum += (count - 1).max(0) * i64::from(gap.raw());
+        return Some(LayoutSum::from_raw(sum).saturate_to_unit() + edges_x);
     }
     None
 }
@@ -1371,4 +1401,78 @@ fn patch_row_wrap_flex(
         cold.set_last_serial(pser);
     }
     Some(id)
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn solve_child_container(
+    child: NodeKey,
+    display: Display,
+    child_space: &ConstraintSpace,
+    provisional: Option<EstimateRevision>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    child_prev: Option<FragmentId>,
+    budget: &mut Budget,
+    depth: u8,
+    validated: bool,
+) -> Option<FragmentId> {
+    if display == Display::Flex {
+        if cold.is_declined(child) {
+            return None;
+        }
+        let saved = core::mem::replace(&mut cold.prev, child_prev);
+        let obs_mark = cold.obs_mark();
+        let res = solve_simple_flex(
+            child,
+            child_space,
+            None,
+            provisional,
+            ctx,
+            cold,
+            budget,
+            depth - 1,
+            validated,
+        );
+        cold.prev = saved;
+        if res.is_none() {
+            cold.truncate_obs(obs_mark);
+        }
+        let transient = cold.take_transient_decline();
+        if res.is_none()
+            && !transient
+            && depth > 1
+            && child_space.available[0] != Available::MinContent
+            && child_space.available[1] != Available::MinContent
+        {
+            cold.mark_declined(child);
+        }
+        if transient {
+            cold.mark_transient_decline();
+        }
+        res
+    } else {
+        let solver = match display {
+            Display::Block => Solver::Block,
+            Display::Grid | Display::GridLanes => Solver::Grid,
+            _ => return None,
+        };
+        let child_ctx = StepContext {
+            prior: None,
+            tree: ctx.tree,
+            arena: ctx.arena,
+            node: child,
+            key: None,
+            child: None,
+            child_proof: None,
+            provisional,
+            shaping: &[],
+            inline_cache: None,
+        };
+        let qk = QuestionKind::Layout(*child_space);
+        match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
+            Ok(FrameAnswer::Layout(id)) => Some(id),
+            _ => None,
+        }
+    }
 }
