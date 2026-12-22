@@ -467,6 +467,9 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
             .collect();
         assert!(!page.contains("function routeMove("));
         assert_eq!(router.len(), 1);
+        // The page is published without its keys. The router needs them once it has woken.
+        assert!(!page.contains("data-k=\"n"));
+        assert!(chunks.concat().contains("node.dataset.k=node._k=row.key;"));
         // With a password, the router keeps private rows out of history by rules of its own.
         assert_eq!(router[0].contains("entryPaths="), boxes);
         let all = page + &chunks.concat();

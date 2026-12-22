@@ -7,7 +7,7 @@
 //! leaving only a single-entry `<script type="importmap">` in `<head>` and a ~1.1 KB inline
 //! Wake-Up Door that loads and adopts the live single session on first interaction or SPA
 //! navigation while preserving typed drafts and replaying the triggering gesture in order.
-use crate::{plan::Plan, region_tx::TxDoc, regions, tx_patch::REPEATED_KEY};
+use crate::{events::Template, plan::Plan, region_tx::TxDoc, regions};
 use std::collections::BTreeMap;
 
 /// Result of deferring a cold `tx_split` document's activation script into an SRI-verified
@@ -78,9 +78,10 @@ return verifiedRegion(path,i);}};"
     );
     boot_body.replace_range(end - loader.len()..end, &load_region_merkle);
     boot_body.push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange};");
-    let boot_src = format!("export default function(r,verifiedRegion,initUrl){{{boot_body}}}");
     // This page's markup has no static keys. The router finds focus and scroll boxes by them.
-    let boot_path = regions::chunk(files, boot_src.replace(REPEATED_KEY, ""));
+    boot_body.patch("false;node._k=", "false;node.dataset.k=node._k=")?;
+    let boot_src = format!("export default function(r,verifiedRegion,initUrl){{{boot_body}}}");
+    let boot_path = regions::chunk(files, boot_src);
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);
     let door = plan.facts.wake_door.get_or_init(|| build_wake_door(plan));
     let mut out = String::with_capacity(patched.len() - (script_end - script_start) + door.len());
