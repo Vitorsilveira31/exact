@@ -9,6 +9,9 @@ use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::resource::range_rows::{PRESS, WRITE_KEY};
 
+/// Cold markup carries the static keys, so adoption writes the repeated ones.
+pub(crate) const REPEATED_KEY: &str = "if(row.key.includes('['))";
+
 /// Wire single-pass settled cold activation (`coldPatch`), lazy `_door` allocation,
 /// dead-before-place keyed reconciliation, and in-place single-loop fresh specialization
 /// into `patch()`.
@@ -119,11 +122,10 @@ pub(crate) fn wire_cold_patch(
     // A retained scroller can have no input handlers. Mount it on adoption or
     // creation and record its enclosing frame before skipping passive rows.
     let frame = choose(mount.is_empty(), "", "&&row.scrollFrame===undefined");
-    // Cold markup carries the static key. Focus and scroll paths also need
-    // the repetition keys and the frame that owns the visit.
+    // Focus and scroll paths need the repetition keys and the frame that owns the visit.
     let route_keys = optional(routed_rows, || {
         format!(
-            "if(row.key.includes('[')){key}\
+            "{REPEATED_KEY}{key}\
          if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);"
         )
     });
