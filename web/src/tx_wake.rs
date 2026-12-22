@@ -148,14 +148,15 @@ fn push_stripped_cold_data_k(html: &str, out: &mut String) {
 }
 
 /// Notes each event a field receives while the page sleeps.
-pub(crate) const NOTE_EDIT: &str = "(dirty.get(t)??dirty.set(t,new Set()).get(t)).add(e.type);";
+pub(crate) const NOTE_EDIT: &str = "(dirty.get(t)??dirty.set(t,new Map()).get(t)).set(e.type,e);";
 
 /// Reads the fields before the session replaces their values.
 pub(crate) const HELD_EDITS: &str = "const vs=[...dirty].map(([n,k])=>{const p=n.type==='checkbox'||n.type==='radio'?'checked':'value';return[n,k,p,n[p]];});dirty.clear();";
 
 /// Gives each field its value back. A session that does not hold that value yet gets the events
-/// the field received.
-pub(crate) const REPLAY_EDITS: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const t of k)ev(n,t);}";
+/// the field received. The event that woke the page can still be on its way to the field, and
+/// is not sent twice.
+pub(crate) const REPLAY_EDITS: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}";
 
 fn build_wake_door(plan: &Plan) -> String {
     let mouse = plan.takes_mouse_record();

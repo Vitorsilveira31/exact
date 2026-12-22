@@ -605,6 +605,7 @@ component App:
     // 2. A field changed before wake keeps `.checked` or `.value`, and its session hears every
     //    event the field received. A checkbox can have its handler on `input` or on `change`.
     // 3. A field whose value the session already holds is not reported again.
+    // 4. The event that wakes the page reaches its field by itself and is not sent again.
     let (_, wake) = html.split_once("aw=1;ac.abort();").unwrap();
     let (wake, _) = wake.split_once("return api;}").unwrap();
     let script = [
@@ -648,12 +649,15 @@ const radio = field("radio", "opt1", true, false);
 const checkbox = field("checkbox", "on", true, false);
 const text = field("text", "typed", undefined, "");
 const known = field("text", "known", undefined, "known");
+const waking = field("checkbox", "on", true, false);
 
+const received = (...types) => new Map(types.map(type => [type, { type, eventPhase: 0 }]));
 const dirty = new Map([
-  [radio, new Set(["change"])],
-  [checkbox, new Set(["input", "change"])],
-  [text, new Set(["input"])],
-  [known, new Set(["input"])],
+  [radio, received("change")],
+  [checkbox, received("input", "change")],
+  [text, received("input")],
+  [known, received("input")],
+  [waking, new Map([["input", { type: "input", eventPhase: 1 }]])],
 ]);
 const q = [[0, btnA, {}], [0, btnB, {}], [0, btnC, {}]];
 const ev = (n, t) => n.dispatchEvent({ type: t });
@@ -661,7 +665,7 @@ const iu = "/";
 let api;
 // The session starts from its own values.
 const _boot = () => {
-  radio.checked = checkbox.checked = false;
+  radio.checked = checkbox.checked = waking.checked = false;
   text.value = "";
 };
 "#,
@@ -675,6 +679,8 @@ if (checkbox.heard.join(",") !== "input,change") throw new Error(`checkbox heard
 if (text.value !== "typed") throw new Error("text was not restored");
 if (text.heard.join(",") !== "input") throw new Error(`text heard ${text.heard}`);
 if (known.heard.length) throw new Error(`the session already had this value: ${known.heard}`);
+if (waking.checked !== true) throw new Error("the waking field was not restored");
+if (waking.heard.length) throw new Error(`the waking event was sent again: ${waking.heard}`);
 if (events.join(",") !== "A") throw new Error(`unexpected replayed clicks: ${events.join(",")}`);
 "#,
     ]
