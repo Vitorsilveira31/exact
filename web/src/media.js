@@ -3,12 +3,10 @@
 const mediaStates = new WeakMap();
 const mediaMounted = new Set();
 const mediaErrorCodes = [null, 'aborted', 'network', 'decode', 'src-not-supported'];
-let mediaHidden = false;
-let mediaVisibilityHooked = false;
+let mediaHidden = false, mediaVisibilityHooked = false;
 
 function mediaErrorCode(el) {
-  const code = el?.error?.code;
-  return (code && mediaErrorCodes[code]) || 'error';
+  return mediaErrorCodes[el?.error?.code] || 'error';
 }
 
 function mediaInactive(el) {
@@ -29,18 +27,7 @@ function mediaEmitError(el, code) {
 function mediaState(el) {
   let st = mediaStates.get(el);
   if (!st) {
-    st = {
-      retired: false,
-      props: {},
-      applied: {},
-      paused: undefined,
-      seek: undefined,
-      threshold: null,
-      visibilityBlocked: false,
-      observer: null,
-      inactivePaused: false,
-      onMeta: null,
-    };
+    st = { props: {}, applied: {}, threshold: null, visibilityBlocked: false };
     st.onMeta = () => {
       if (st.retired || st.seek === undefined) return;
       const target = st.seek;
@@ -50,6 +37,17 @@ function mediaState(el) {
       }
     };
     el.addEventListener('loadedmetadata', st.onMeta);
+    /*past{*/
+    // An element in the page's HTML can load or start before this script listens. It then sends what it is past once, in order.
+    const past = () => {
+      const ready = el.readyState, runs = !el.paused;
+      const all = { durationchange: ready, loadedmetadata: ready, canplay: ready > 2, play: runs, playing: ready > 2 && runs, ended: el.ended, error: el.error };
+      return Object.keys(all).filter(type => all[type]);
+    };
+    const first = past(), heard = new Set();
+    for (const type of first) el.addEventListener(type, () => heard.add(type), { once: true });
+    setTimeout(() => past().forEach(type => first.includes(type) && !heard.has(type) && el.dispatchEvent(new Event(type))));
+    /*}else{*//*}past*/
     mediaStates.set(el, st);
     mediaMounted.add(el);
     if (!mediaVisibilityHooked && typeof document === 'object') {

@@ -364,6 +364,79 @@ test('an admitted page replays an early press under a policy that forbids inline
   }), {'content-security-policy': "script-src-attr 'none'"}) : new Response(null, {status: 404}));
 });
 
+// Five silent seconds of one 8-bit channel at 8,000 samples a second.
+function silence(bytes = 40_000) {
+  const wave = Buffer.alloc(44 + bytes, 128);
+  wave.write('RIFF');
+  wave.writeUInt32LE(36 + bytes, 4);
+  wave.write('WAVEfmt ', 8);
+  wave.writeUInt32LE(16, 16);
+  wave.writeUInt32LE(0x10001, 20);
+  wave.writeUInt32LE(8000, 24);
+  wave.writeUInt32LE(8000, 28);
+  wave.writeUInt32LE(0x80001, 32);
+  wave.write('data', 36);
+  wave.writeUInt32LE(bytes, 40);
+  return wave;
+}
+
+test('an image or a sound that finishes before the script runs its action once', async () => {
+  const words = {photo: '', missing: '(message: string)', length: '(duration: number)', known: '', ready: '', started: '', moving: '', lost: '(message: string)'};
+  const site = publicationFixture(build('media-', `component App:
+  state heard = ""
+${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    heard = \`\${heard}${word} \`\n`).join('')}  view:
+    column:
+      image "/photo.svg" alt="Photo" width=20 height=20 load=photo
+      image "/none.svg" alt="Missing" width=20 height=20 error=missing
+      video src="/sound.wav" autoplay=true muted=true durationchange=length loadedmetadata=known canplay=ready play=started playing=moving
+      audio src="/none.wav" controls=true error=lost
+      text heard testId="heard"
+`));
+  const boundary = site.html.lastIndexOf('<script>');
+  expect(boundary).toBeGreaterThan(0);
+  for (const early of [false, true]) {
+    const gate = Promise.withResolvers();
+    if (!early) gate.resolve();
+    let photos = 0;
+    await browse(async (page, url) => {
+      try {
+        await page.goto(url.href, {waitUntil: 'commit'});
+        if (early) {
+          await page.waitForFunction(() => {
+            const [video, audio] = ['video', 'audio'].map(tag => document.querySelector(tag));
+            return document.images.length === 2 && [...document.images].every(image => image.complete) &&
+              video?.readyState > 2 && !video.paused && audio?.error;
+          });
+          expect(await page.getByTestId('heard').textContent()).toBe('');
+          gate.resolve();
+        }
+        await page.waitForFunction(all => all.every(word => document.querySelector('[data-testid="heard"]')?.textContent.includes(word)), Object.keys(words));
+        // A second report would arrive with the browser's next events.
+        await page.waitForTimeout(200);
+        const heard = (await page.getByTestId('heard').textContent()).trim().split(' ');
+        expect(heard.sort(), `${early ? 'late' : 'prompt'} script`).toEqual(Object.keys(words).sort());
+        expect(photos).toBe(1);
+      } finally { gate.resolve(); }
+    }, async request => {
+      const path = new URL(request.url).pathname;
+      if (path === '/photo.svg') {
+        photos++;
+        return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>', {headers: {'content-type': 'image/svg+xml'}});
+      }
+      if (path === '/sound.wav') return new Response(silence(), {headers: {'content-type': 'audio/wav'}});
+      return path !== '/' ? new Response(null, {status: 404}) : reply(new ReadableStream({
+        async start(controller) {
+          const bytes = new TextEncoder();
+          controller.enqueue(bytes.encode(site.html.slice(0, boundary)));
+          await gate.promise;
+          controller.enqueue(bytes.encode(site.html.slice(boundary)));
+          controller.close();
+        }
+      }));
+    });
+  }
+}, 30000);
+
 test('small and large releases carry inline activation with no activation manifest', () => {
   for (const site of [small, plain, route]) {
     expect(site.base).toBeUndefined();

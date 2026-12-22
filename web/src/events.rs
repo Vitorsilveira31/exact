@@ -750,6 +750,8 @@ fn runtime_for(
         ));
         out.push_str(ROOT_CAPTURE);
     }
+    // An image in the page's HTML can finish before this script listens. Setting its `src` again makes the browser send the event.
+    out.push_if(kinds.contains(&Load) || kinds.contains(&EventKind::Error), "if((row.event[0]==='load'||row.event[0]==='error')&&n.complete&&n.getAttribute('src'))n.setAttribute('src',n.getAttribute('src'));");
     out.push_str(if hooks.text_input {
         "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
     } else {
