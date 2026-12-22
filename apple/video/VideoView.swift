@@ -125,7 +125,8 @@ final class SceneVideoView: UIView {
       let current = player?.currentTime()
       let validTime =
         (current != nil && current!.isValid && current!.isNumeric) ? current : nil
-      rebuildPlayer(seekTo: seeks ? requested : validTime)
+      // A position that still waits for an item has not reached the playhead.
+      rebuildPlayer(seekTo: seeks ? requested : resumeAt ?? validTime)
     } else if let player {
       if layoutChanged { updateVideoLayout() }
       if mutedChanged {

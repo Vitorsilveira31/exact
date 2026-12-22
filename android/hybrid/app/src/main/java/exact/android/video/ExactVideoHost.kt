@@ -215,7 +215,7 @@ internal class ExactVideoHost(
             val nextSpec = VideoSpec(flags, fit, src, volume, rate, position)
             val prevSpec = specs.put(nodeId, nextSpec)
             if (prevSpec == null) membershipChanged = true
-            else if (prevSpec.position != position) nextSpec.positionMs?.let { savedPositions.moveTo(nodeId, it) }
+            savedPositions.moveTo(nodeId, nextSpec)
             if (EXACT_VIDEO_CONTROLS_ENABLED) savedPositions.reconcileSpec(
                 nodeId = nodeId,
                 src = nextSpec.src,
@@ -785,13 +785,22 @@ internal class ExactVideoHost(
             completed = binding.completed
         } else if (EXACT_VIDEO_CONTROLS_ENABLED && (binding.userPausedOverride != null || binding.userMutedOverride != null)) {
             val existing = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)
-            posMs = existing?.positionMs ?: 0
+            posMs = existing?.positionMs ?: spec.positionMs ?: 0
             completed = existing?.completed ?: binding.completed
         } else {
             return
         }
         if (!EXACT_VIDEO_CONTROLS_ENABLED) {
-            savedPositions.save(binding.nodeId, binding.generation, spec.src, spec.bundled, posMs, completed)
+            savedPositions.save(
+                nodeId = binding.nodeId,
+                generation = binding.generation,
+                src = spec.src,
+                bundled = spec.bundled,
+                positionMs = posMs,
+                completed = completed,
+                authoredPosition = spec.position,
+                current = specs[binding.nodeId],
+            )
             return
         }
         savedPositions.save(
@@ -806,6 +815,7 @@ internal class ExactVideoHost(
             userMutedOverride = if (spec.controls) binding.userMutedOverride else null,
             authoredPaused = spec.paused,
             authoredMuted = spec.muted,
+            authoredPosition = spec.position,
             current = specs[binding.nodeId],
         )
     }
@@ -1019,6 +1029,7 @@ internal class ExactVideoHost(
         var userMutedOverride: Boolean? = null,
         var authoredPaused: Boolean = true,
         var authoredMuted: Boolean = false,
+        var authoredPosition: Float = -1f,
     )
 
     internal class VideoPositionStore {
@@ -1036,6 +1047,7 @@ internal class ExactVideoHost(
             userMutedOverride: Boolean? = null,
             authoredPaused: Boolean = true,
             authoredMuted: Boolean = false,
+            authoredPosition: Float = -1f,
             current: VideoSpec? = null,
         ) {
             if (src.isEmpty()) return
@@ -1054,7 +1066,9 @@ internal class ExactVideoHost(
                 userMutedOverride = if (keep && muted == authoredMuted) userMutedOverride else null,
                 authoredPaused = paused,
                 authoredMuted = muted,
+                authoredPosition = authoredPosition,
             )
+            current?.let { moveTo(nodeId, it) }
         }
 
         fun peek(nodeId: Int, generation: Int, src: String, bundled: Boolean): SavedPlaybackPosition? {
@@ -1086,9 +1100,11 @@ internal class ExactVideoHost(
         }
 
         /** A new `currentTime` replaces the playhead kept while the video was off screen. */
-        fun moveTo(nodeId: Int, positionMs: Int) {
+        fun moveTo(nodeId: Int, spec: VideoSpec) {
             val saved = positions[nodeId] ?: return
-            saved.positionMs = positionMs
+            if (saved.authoredPosition == spec.position) return
+            saved.authoredPosition = spec.position
+            saved.positionMs = spec.positionMs ?: return
             saved.completed = false
         }
 

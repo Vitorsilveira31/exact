@@ -36,13 +36,17 @@ extension SceneVideoView {
     precondition(player.rate == 0.5, "the speed did not change during playback")
     waitFor("a playing video did not seek") { player.currentTime().seconds < 3 }
     resetRecycledVideo()
-    // The looper adds its first item after this call returns.
-    isLooping = true
-    installPlayer(url, seekTo: CMTime(seconds: 4, preferredTimescale: 600))
-    waitFor("a looping video lost its first position") {
-      self.player?.currentTime().seconds ?? 0 > 3.9
+    // The looper adds its first item after `configure` returns.
+    for next: UInt32 in [2, 0] {
+      for loop in [2, next] {
+        configure(
+          source: url.lastPathComponent, flags: 1 | 4 | 16 | loop, fit: 0, label: "", position: 4)
+      }
+      waitFor("a looping video lost its first position") {
+        self.player?.currentTime().seconds ?? 0 > 3.9
+      }
+      resetRecycledVideo()
     }
-    resetRecycledVideo()
   }
 
   fileprivate func checkRetirement(_ url: URL) -> AVQueuePlayer {
@@ -88,10 +92,11 @@ extension SceneVideoView {
 @main
 struct VideoRetirement {
   @MainActor static func main() throws {
-    let clip = FileManager.default.temporaryDirectory.appendingPathComponent(
-      UUID().uuidString + ".mp4")
+    // The assets of this program are beside it.
+    let assets = Bundle.main.bundleURL.appendingPathComponent("assets")
+    try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+    let clip = assets.appendingPathComponent("clip.mp4")
     try Data(CLIP_BYTES).write(to: clip)
-    defer { try? FileManager.default.removeItem(at: clip) }
     weak var retired: SceneVideoView?
     let queue = autoreleasepool {
       let view = SceneVideoView(frame: CGRect(x: 0, y: 0, width: 64, height: 48))
