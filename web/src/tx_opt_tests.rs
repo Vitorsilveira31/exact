@@ -308,6 +308,41 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
     );
 }
 
+/// A page waits for its first input only when it can keep every event that comes before.
+#[test]
+fn a_page_waits_only_when_it_keeps_the_events_before() {
+    for (part, waits) in [
+        ("input value=name input=edit aria-label=\"Name\"", true),
+        ("image \"/a.png\" alt=\"A\" load=add", false),
+        ("scroll height=40 scroll=moved\n        text \"Row\"", false),
+        (
+            "column keydown=edit tabindex=0\n        text \"Keys\"",
+            false,
+        ),
+        ("row contextmenu=add\n        text \"Menu\"", false),
+        ("input value=name focus=add aria-label=\"Name\"", false),
+    ] {
+        let source = format!(
+            concat!(
+                "component App\n",
+                "  state n = 0\n",
+                "  state name = \"\"\n",
+                "  action add\n    n = n + 1\n",
+                "  action edit(v: string)\n    name = v\n",
+                "  action moved(x: number, y: number)\n    n = y\n",
+                "  view\n",
+                "    column\n",
+                "      button press=add\n        text `${{n}} ${{name}}`\n",
+                "      {}\n",
+            ),
+            part
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(crate::tx_lazy::can_wait_for_input(&plan), waits, "{part}");
+    }
+}
+
 #[test]
 fn defer_nav_and_tx_wake_admit_static_pages_param_routes() {
     let dir = tempfile::tempdir().unwrap();

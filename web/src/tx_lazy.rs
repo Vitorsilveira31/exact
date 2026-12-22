@@ -281,13 +281,21 @@ fn eligible_plan(plan: &Plan, options: &crate::Build, census: &Census) -> bool {
 }
 
 pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
-    plan.module_events.is_empty()
+    use exact_plan::EventKind::{Change, Close, Input, Navigate, Press, Submit};
+    // A sleeping page keeps only these events for its session. Another event, such as a
+    // key, a scroll or an image's `load`, would reach no handler. A dialog or popover
+    // closes only after the press that opened it woke the page.
+    let kept = |event| matches!(event, Press | Input | Change | Submit | Navigate | Close);
+    plan.handlers.iter().all(|handler| kept(handler.event))
+        && plan.module_events.is_empty()
         && plan.tools.is_empty()
         && plan.sequences.is_empty()
         && !plan.facts.drawings.enabled()
         && !plan.facts.media.enabled()
         && !plan.facts.modules.enabled()
         && !crate::window_mode::enabled(plan)
+        // The page asks for the reader's language as it opens.
+        && !crate::texts::loads(plan)
 }
 
 /// True when the plan has zero timers, or every timer is statically proven off at cold load
