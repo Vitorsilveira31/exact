@@ -90,7 +90,7 @@ internal fun SceneState.paragraphText(node: SceneNode): String =
 
 internal fun SceneNode.paragraphInk(inherited: Int): Int = if (hasTextColor) textColor else inherited
 
-internal fun CanvasPrimitives.drawParagraph(canvas: Canvas, scene: SceneState, node: SceneNode, width: Float, ink: Int) {
+internal fun CanvasPrimitives.drawParagraph(canvas: Canvas?, scene: SceneState, node: SceneNode, width: Float, ink: Int) {
     val color = node.paragraphInk(ink)
     obtainLayout(node, width, color) {
         val text = SpannableStringBuilder()
@@ -99,5 +99,5 @@ internal fun CanvasPrimitives.drawParagraph(canvas: Canvas, scene: SceneState, n
             text.append(node.layoutText(run.text), InlineStyle(paint), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         text
-    }.draw(canvas)
+    }.draw(canvas ?: return)
 }

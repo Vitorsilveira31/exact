@@ -514,6 +514,20 @@ pub fn plan_uses_paragraphs(p: &Plan) -> bool {
         .any(|id| p.node(id).node_type == NodeType::Text as u8)
 }
 
+/// A press handler or href on a run needs the geometry of its enclosing paragraph.
+pub fn plan_uses_inline_controls(plan: &Plan) -> bool {
+    let mut cache = Default::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
+    let text = NodeType::Text as u8;
+    plan.nodes.iter().filter(|n| n.node_type == text).any(|n| {
+        exact_core_plan::has_press_action(plan, &n)
+            && mounts
+                .ancestors(&n)
+                .iter()
+                .any(|&id| plan.node(id).node_type == text)
+    })
+}
+
 /// Whether `p` declares any inline `<svg>` vector node (`vectors.bin`).
 pub fn plan_uses_vectors(p: &Plan) -> bool {
     let svg = NodeType::Svg as u8;

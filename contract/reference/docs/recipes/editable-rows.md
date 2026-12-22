@@ -4,6 +4,8 @@ A poll's options, a recipe's steps: each row's remove is a red `minus-circle`
 (`destructive=true`), shown while a row may go, and its swipe (`delete=`); Add is the section's
 last row. Removing a row asks nothing; the form's Save or Cancel is the commitment.
 
+**Targets** iOS, Android
+
 ```contract
 type Choice = {
   id: number,

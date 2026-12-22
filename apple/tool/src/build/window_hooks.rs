@@ -1069,8 +1069,8 @@ public func exactUIKitGroupedInsets(
         }
         if self.field && self.scroll {
             out.push_str(
-                r#"@MainActor func revealEditor(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) {
-  KeyboardHost.revealCaret(in: scroll, owner: owner, previous: previous, clearance: clearance)
+                r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
+  KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
 }
 "#,
             );

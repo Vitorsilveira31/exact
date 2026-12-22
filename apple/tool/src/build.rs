@@ -641,6 +641,7 @@ fn build_at(
             || selection::navigation_chrome(&plan)
             || hooks.native_tab_bar
             || (owner.enabled && owner.routed);
+        sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
         if fold_env {
@@ -807,7 +808,7 @@ fn build_at(
         flags.routed_paint = navigation && (reloadable || plan_paints);
         typography |= canvas;
         let text_styles = hooks.field || typography || selection::text_styles(&plan);
-        hooks.inline_controls =
+        (hooks.inline_controls, hooks.text_controls) =
             swift_link::text_sources(&mut sources, text_styles, typography, &plan, reloadable);
         let request_catalogue = is_resident || {
             let links = selection::required_links(&bytes)?;
@@ -1091,7 +1092,8 @@ fn build_at(
         }
         hooks.heading = navigation || selection::heading(&plan);
         let has_buttons = hooks.button || selection::native(&plan, "Pressable");
-        hooks.scroll_touch = scroll && (has_buttons || hooks.hrefs || hooks.inline_controls);
+        hooks.scroll_touch =
+            scroll && (has_buttons || hooks.hrefs || hooks.inline_controls || hooks.text_controls);
         if has_buttons && !hooks.accessibility {
             registry += "@inline(__always) func hasButtonCaptions(_: Snapshot) -> Bool { true }\n";
         }

@@ -88,6 +88,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/window/transfer.rs) the grant, plan,
   pressed target, gesture threshold, cancellation, stale presentation,
   repeated reads and import by a Windows rich edit control.
+  The optional [native text receiver](../host/windows/src/field/control/receive.rs)
+  handles an editor insertion under D2. It grants no access to files
+  and enables no Contract drop handler.
 - **TypeScript calls.** Link the [application worker](../host/linux/src/worker.rs)
   only when selected. Reuse LLP 1231.000 D25 and LLP 1208. Verify the
   bundled bytecode against the plan and its native source partition
@@ -767,6 +770,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     handle. Keep focus on the moved track, reveal it and save the new
     order. Check an old key after a move, a repeated title, completion
     of the same load and travel both ways through all 32 positions.
+  - **Move** reveals four buttons on one row. Move the track one
+    position or to either end. Keep the controls with its ID even
+    outside the initial viewport. Disable moves past an endpoint.
+    Each move uses the same order and history as a keyboard step.
+    Done and Escape hide the controls. [Check the saved order,
+    playback and Undo](../host/windows/tests/player/commands.rs).
   - **Shuffle** or Ctrl+H in the queue moves the current track to
     the front. With at least three tracks, order all others once
     using the window's 32-bit seed and a shuffle count in Contract.
@@ -938,9 +947,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   native names to the declaration generator and the exported names
   to the bytecode builder. The document worker dispatches only the
   declared snapshot and picture bindings to native code. Limit the
-  grid to 1,024 rows, 26 columns and 6,144 cells including padding to
-  the widest row. A complete row order at this height takes 4,009
-  UTF-16 units including commas, within the 4,096-unit edit limit.
+  grid to 4,096 rows, 26 columns and 6,144 cells including padding to
+  the widest row. One column fits 4,096 rows and two fit 3,072.
+  [Check the last row](../host/windows/tests/sheet/find.rs) after
+  appending or summing. [Reject a paste beyond it](../host/windows/tests/sheet/history.rs).
+  Give the address box 64 units across the table when row numbers
+  need four digits. Keep the editing controls beside it stationary.
   [Find and export a total in F1024](../host/windows/tests/sheet/find.rs).
   Check a [full-height sort](../host/windows/tests/sheet/sort.rs) and
   [expansion with undo](../host/windows/tests/sheet/history.rs).
@@ -961,13 +973,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     formulas the same way in both formats. Mark CSV imports and offer
     only TSV export. [Compare copied sources with the reopened
     table](../host/windows/tests/sheet/app.rs).
-  - Show at most six adjacent columns in the header and each mounted
-    row. Use the full address for identity. Arrow keys reveal the
-    active cell with the smallest shift. Offer three wider columns
-    for longer values and formulas. On a width change, show the
-    active column and preserve the range, draft and edit history.
-    Change only the view. Browse by five columns in compact mode or
-    two in the wider view to keep at least one column in common.
+  - Fit the header and each mounted row to the logical width from
+    `exactViewport()`. Reserve 32 units for margins and 40 for row
+    numbers. Allow 94 units per column in Compact or 188 in Wider.
+    Start with six or three columns respectively at 640 units.
+    [Check twelve columns](../host/windows/tests/sheet/find.rs)
+    at 1,200 units and four scales without recalculating the table.
+    Use the full address for identity. Arrow keys reveal the active
+    cell with the smallest shift. On a width change, show the active
+    column and preserve the range, draft and edit history. Keep one
+    column in common when browsing by a full step.
     Let the user return to the active cell. Keep range operations,
     formulas, undo and export in whole-table coordinates. [Check a
     range crossing the visible columns](../host/windows/tests/sheet/app.rs)
@@ -1131,8 +1146,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Compare trimmed decimal literals by sign and digits, then
     compare text in lowercase UTF-16 order. Keep blanks last and
     preserve ties in both directions. Leave source strings intact.
-    Store the chosen permutation within the existing edit and text
-    budgets. Validate it on replay and resolve deferred fills before
+    Store each zero-based row offset as one private-use character
+    from U+E000 through U+EFFF. This keeps a full sort within the
+    4,096-unit edit limit. The order stays in window history.
+    Reject missing, duplicate or out-of-range offsets on replay.
+    [Sort and reopen all 4,096 rows](../host/windows/tests/sheet/sort.rs)
+    using the exported cell text. Resolve deferred fills before
     moving rows. Invalidate from the first affected row. [Check
     precision, offscreen cells, cancellation, undo and replay at
     128 edits](../host/windows/tests/sheet/sort.rs).
@@ -1627,6 +1646,42 @@ units. Include combining marks and supplementary characters.
 [Check TSF and clicks](../host/windows/tests/multiline/reflow/jumps.rs)
 around six accented letters in a scrolled field. Also check both arrow
 directions across the last 16 letters typed before an emoji.
+
+For an insertion preview, [query the painted layout](../host/windows/editor/src/tsf/viewport.rs)
+without moving the selection. Return a UTF-16 offset and a marker
+in screen pixels. Use the same grapheme edge as a primary click.
+Keep the hit’s leading or trailing side when locating the marker.
+A point outside the visible content, a read-only or hidden field, a
+text service lock, composition or stale geometry gives no position.
+[Check both edges of an emoji and a right-to-left letter](../host/windows/form/tests/desktop/device.rs)
+with a separate selection. Invalidate the geometry and require
+another paint before the next hit.
+
+With `field-drop`, [register](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-registerdragdrop)
+only a writable, nonprivate multiline field. Revoke the registration
+before destroying the child. Keep the callback on the window thread
+and hold weak references to the field and host. During a primary
+drag ask only for availability. Show the system copy cursor and a
+temporary insertion bar without changing the focus or selection.
+Cancel feedback on leave, refusal, repaint or teardown.
+
+On [release](https://learn.microsoft.com/en-us/windows/win32/api/oleidl/nf-oleidl-idroptarget-drop),
+require a copy at the marked position on the frontmost field. Read
+one `CF_UNICODETEXT` global block. Share the clipboard decoder without
+opening the clipboard. Stop within 131,073 UTF-16 units including the
+terminator. Allow up to 64 KiB of nonempty UTF-8 after normalizing
+line endings to LF. Reject malformed text. The provider can stall
+the window during synchronous retrieval. Hold no borrow across
+retrieval or [medium release](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-releasestgmedium).
+Both can dispatch another call.
+
+Recheck the mounted field, host permission, focus, presentation,
+edit target, screen marker and offset after both calls. Reject
+pending input, undelivered edits and nested or repeated drops.
+Insert at an empty range as one undoable edit. Deliver it through
+the usual input queue before requesting focus. [Check the selection,
+undo, redo, clipboard and reentrant calls](../host/windows/tests/field/receive.rs)
+on a private desktop.
 
 On Windows 11 x64, double the prefix from 32,768 through 1,048,576
 units at 96, 120, 144 and 192 DPI. For 13 samples including accents,
@@ -6476,6 +6531,13 @@ launching Notes. This keeps the host and both plans together through
 a portable upgrade or rollback. [Check the embedded editor and reject
 a stale schema](../host/windows/form/tests/document.rs).
 
+The [form](../host/windows/form/src/desktop.rs) can opt into D2 text
+drops on the single document field. Refuse while closing, installing
+a frame, showing the picker, outline or search dialog, or waiting
+to deliver queued input. Reserve three bytes of the 16 MiB file
+limit for a possible UTF-8 signature. The insertion uses normal
+autosave and conflict recovery.
+
 The general Windows form runner with `documents` can still load a
 companion plan named after the executable. [Accept](../host/windows/form/src/files.rs)
 up to eight distinct Markdown paths from the launch arguments or the
@@ -6570,6 +6632,14 @@ saved Markdown source in a virtual list without taking a lease.
 Keep the chosen occurrence when returning to results. Reset it when
 the query or selection changes. Retire a pending press when the
 view, note, occurrence or search term changes.
+
+With several previews, visit the previous or next saved copy in
+result order. Skip name-only entries without opening them. Start at
+the first match in the new source or at the top if only the name
+matched. Escape returns to the corresponding row in the full results.
+[Check a jump](../host/windows/form/tests/desktop/collection.rs)
+past a name-only entry to a match outside the first viewport, then
+return to the results and open at the matching character.
 
 In Preview, Ctrl+R switches between source lines and **Reading view**.
 Use the [Markdown label](../apps/notes/document/search.contract) over

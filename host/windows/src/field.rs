@@ -8,6 +8,8 @@ use std::sync::{atomic::Ordering, Arc};
 
 #[cfg(windows)]
 mod control;
+#[cfg(all(windows, feature = "field-drop"))]
+pub use control::receive::TextReceiver;
 #[cfg(windows)]
 pub use control::{wheel_lines, Control, FieldHost};
 

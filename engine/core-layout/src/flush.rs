@@ -223,9 +223,8 @@ impl CoreLayoutDriver {
         );
         let mut stats = DriverStats::default();
         const MAX_PASSES: usize = 8;
-        let mut remaining = MAX_PASSES;
         let mut released = BTreeMap::new();
-        loop {
+        for pass in 1..=MAX_PASSES {
             let mut res = self
                 .job
                 .txn_revalidate_roots(root_specs, slices)
@@ -258,19 +257,12 @@ impl CoreLayoutDriver {
                 ReceiptOp::Remove { key } => Some(key),
                 _ => None,
             });
-            for (i, key) in res
-                .retired
-                .iter()
-                .copied()
-                .map(Some)
-                .chain(removals)
-                .enumerate()
-            {
+            let retired = res.retired.iter().copied().map(Some);
+            for (i, key) in retired.chain(removals).enumerate() {
                 if i % 32 == 0 {
                     slices.charge().await;
                 }
-                let Some(key) = key else { continue };
-                let Some(slot) = self.scene_slot(key) else {
+                let Some(slot) = key.and_then(|key| self.scene_slot(key)) else {
                     continue;
                 };
                 self.save_meta(slot);
@@ -301,7 +293,7 @@ impl CoreLayoutDriver {
             }
             // The first pass's removals and geometry edits already saved each box.
             // Absolute boxes and observations can queue other slots after this point.
-            if remaining == MAX_PASSES {
+            if pass == 1 {
                 saved.end = dirty_emit.len();
             }
             if any_moved {
@@ -329,9 +321,8 @@ impl CoreLayoutDriver {
                 break;
             }
             // A self-moving inset can oscillate. Refuse the entire turn before emitting any frames.
-            remaining -= 1;
-            if remaining == 0 {
-                return Err(CoreFault::InvalidPlan);
+            if pass == MAX_PASSES {
+                return Err(LayoutRefusalKey::UNSTABLE_INSETS);
             }
         }
         for (i, &slot) in dirty_emit.iter().enumerate() {

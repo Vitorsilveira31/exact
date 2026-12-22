@@ -2,6 +2,7 @@
 macro_rules! forward_methods {
     (layout $wrapper:ident) => {
         forward_methods! { $wrapper;
+            fn settle(&mut self);
             fn begin(&mut self);
             fn commit(&mut self) -> bool;
             fn rollback(&mut self) -> Option<u64>;

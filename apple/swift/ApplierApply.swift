@@ -982,11 +982,6 @@ extension SessionView {
         type = progressType(n) ?? type
         if recreatesOnState(id) { remove(id) }
       #endif
-      #if HREFS
-        if n.kind == SceneKind.text.rawValue, snapshot.row(id, .href) as ExactSceneHref? != nil {
-          type = LinkTextControl.self
-        }
-      #endif
       #if TYPOGRAPHY
         if n.kind == SceneKind.text.rawValue && type == PlatformLabel.self
           && !needsTypographyDraw(id) && !paragraphOwner(self, id)

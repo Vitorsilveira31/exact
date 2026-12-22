@@ -65,7 +65,7 @@ pub(super) fn split_drafts(
             let runner = plan.boot(sample).map_err(|d| d.message)?;
             selection(plan, &runner)
         };
-        let mut selected_plan = plan.selection();
+        let mut selected_plan = plan.route_selection(false);
         crate::control::admission::hand(plan, &selected_plan);
         let template_arms = if literal_build {
             selected.clone()
@@ -86,17 +86,8 @@ pub(super) fn split_drafts(
             }
             return Ok(outcome);
         }
-        selected_plan
-            .facts
-            .authored_tab_keys
-            .clone_from(&plan.facts.authored_tab_keys);
         let mut local = census.region_template();
-        #[cfg(test)]
-        {
-            local.publication_work = census.publication_work.clone();
-        }
         local.literal_regions = literal_build;
-        local.sdui_document = census.sdui_document;
         local.shared_region_url = shared_url.is_some();
         local.member_tables = (!literal_build).then(String::new);
         let mut page = projection::Page::default();
@@ -209,13 +200,9 @@ pub(super) fn split_drafts(
             Some(draft) => draft.name.clone(),
             None => route_name(runner.as_ref().unwrap())?,
         };
-        let mut selected_plan = plan.selection();
+        let mut selected_plan = plan.route_selection(false);
         crate::control::admission::hand(plan, &selected_plan);
         selected_plan.facts.route_arms = Some(selections[&name].clone());
-        selected_plan
-            .facts
-            .authored_tab_keys
-            .clone_from(&plan.facts.authored_tab_keys);
         let dynamic_url = document.pattern_shell;
         let selected_timers;
         let timers = match &document.draft {

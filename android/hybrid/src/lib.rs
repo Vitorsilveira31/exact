@@ -555,11 +555,7 @@ impl Session {
         let end = self.engine.next_turn_index();
         #[cfg(exact_android_diagnostics)]
         for index in std::mem::replace(&mut self.next_report, end)..end {
-            let plan = self.engine.plan();
-            if let Some(reason) = self.engine.action_refusal(index) {
-                let name = reason.action.map(|id| plan.str(plan.action(id).name));
-                warn_style(name.unwrap_or("action"), &reason.message(plan));
-            }
+            log_warning(turn_warning(&self.engine, index));
         }
         self.engine.forget_turns(end);
     }
@@ -936,13 +932,13 @@ mod dynamic_colours_tests;
 mod tests;
 
 #[cfg(exact_android_diagnostics)]
-fn warn_style(action: &str, reason: &str) {
+fn log_warning(warning: Option<String>) {
     use std::ffi::{c_char, CString};
     #[link(name = "log")]
     unsafe extern "C" {
         fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
     }
-    if let Some(line) = style_warning(action, reason) {
+    if let Some(line) = warning {
         let text = CString::new(line).unwrap();
         // The tag and message stay live through Android's synchronous write.
         unsafe { __android_log_write(5, c"Exact".as_ptr(), text.as_ptr()) };
@@ -950,8 +946,22 @@ fn warn_style(action: &str, reason: &str) {
 }
 
 #[cfg(any(test, exact_android_diagnostics))]
+fn turn_warning(engine: &ActiveEngine, index: u64) -> Option<String> {
+    let key = engine.refusal(index)?;
+    let plan = engine.plan();
+    let reason = engine.action_refusal(index);
+    let action = reason
+        .and_then(|r| r.action)
+        .map_or("action", |id| plan.str(plan.action(id).name));
+    style_warning(action, key).or_else(|| style_warning(action, &reason?.message(plan)))
+}
+
+#[cfg(any(test, exact_android_diagnostics))]
 fn style_warning(action: &str, reason: &str) -> Option<String> {
-    let repair = if reason.starts_with("Invalid `animation` binding ")
+    use exact_core::layout_seam::LayoutRefusalKey::UnstableInsets;
+    let repair = if reason == UnstableInsets.key() {
+        UnstableInsets.fix()
+    } else if reason.starts_with("Invalid `animation` binding ")
         || reason.contains("\"animation.unreadable\":")
     {
         "Android cannot read this animation. Spell the complete string as a literal or an arm of a closed choice."

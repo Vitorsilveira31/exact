@@ -2,7 +2,7 @@
 //! lowered reads them, so each is computed once per plan, not once per read.
 
 use exact_core_engine::{
-    project_static_snapshot_indexed, DevStyleSnapshot, IndexTables, PlanIndex,
+    style_snapshot::project_document, DevStyleSnapshot, IndexTables, PlanIndex,
 };
 use exact_core_route::{RouteTables, Routes};
 use exact_kernel_style::{PropId, StyleId};
@@ -370,6 +370,10 @@ pub(crate) struct Facts {
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
     pub(crate) tx_split: bool,
+    /// The opening address can select a different view from the published one.
+    pub(crate) variable_address: bool,
+    /// Whether the document's patch can read a row that only says "leave this subtree alone".
+    pub(crate) keeps_static: Cell<bool>,
     /// Unified release single-session optimization predicate.
     pub(crate) release_single_session: bool,
     /// Build-time folded pure computed root derives.
@@ -460,7 +464,7 @@ impl Facts {
         target.view.clone_from(&self.view);
     }
 
-    pub(crate) fn copy_to_selection(&self, target: &mut Self, development: bool) {
+    fn copy_to_selection(&self, target: &mut Self, development: bool) {
         target.development = development;
         target.mounted_refs = self.mounted_refs;
         target.embed_non_doc.set(self.embed_non_doc.get());
@@ -468,12 +472,14 @@ impl Facts {
         target.worlds = self.worlds.clone();
         target.modules = self.modules.clone();
         target.motion = self.motion.clone();
+        target.media = self.media.clone();
         target.live_style_choice = self.live_style_choice;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
         target.authored_tab_keys = self.authored_tab_keys.clone();
         target.cold_region = self.cold_region.clone();
         target.tx_split = self.tx_split;
+        target.variable_address = self.variable_address;
         target.release_single_session = self.release_single_session;
         target.tx_constant_derives = self.tx_constant_derives.clone();
     }
@@ -637,6 +643,13 @@ impl<'p> Plan<'p> {
         plan
     }
 
+    /// A route writer needs the app's capabilities as well as the selected view.
+    pub(crate) fn route_selection(&self, development: bool) -> Plan<'p> {
+        let mut plan = self.selection();
+        self.facts.copy_to_selection(&mut plan.facts, development);
+        plan
+    }
+
     pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
         let mut out = Plan::new(booted);
         source.facts.share_view_with(&mut out.facts);
@@ -669,7 +682,7 @@ impl<'p> Plan<'p> {
     }
 
     pub(crate) fn select_timers<'a>(&'a self, ids: &'a [usize]) -> Plan<'a> {
-        let mut plan = self.selection();
+        let mut plan = self.route_selection(false);
         plan.timers.selected = Some(ids);
         plan
     }
@@ -769,6 +782,14 @@ impl<'p> Plan<'p> {
     }
 
     pub(crate) fn boot(&self, url: &str) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
+        self.boot_document(url, false)
+    }
+
+    pub(crate) fn boot_document(
+        &self,
+        url: &str,
+        ordinals: bool,
+    ) -> Result<DevStyleSnapshot, Box<exact_diag::Diagnostic>> {
         let fresh = RouterCache::default();
         let cache = self.router_cache.unwrap_or(&fresh);
         let index = &self.facts.snapshot_index;
@@ -792,7 +813,7 @@ impl<'p> Plan<'p> {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let index = index.get_or_init(|| self.new_index());
-        project_static_snapshot_indexed(index, url, routes, &[]).map_err(unsupported)
+        project_document(index, url, routes, &[], ordinals).map_err(unsupported)
     }
 
     fn new_index(&self) -> Rc<PlanIndex> {

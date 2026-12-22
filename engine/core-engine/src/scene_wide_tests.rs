@@ -1,21 +1,31 @@
 //! Check the applied tables and the retained projection after each edit.
 use super::*;
 use crate::failure_tests::{Host, Op};
-use crate::kept_tests::{booted, settle};
+use crate::kept_tests::{booted, present_one, settle};
 
 fn compare(delta: &mut Host, whole: &mut Host, step: &'static str) {
     let press = |host: &mut Host| {
-        let revision = host.scene.header.revision;
-        let before = host.engine.table_work().unwrap().sites_projected;
+        let before = host.engine.table_work().unwrap();
         assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)", "{step}");
-        settle(host).unwrap();
-        assert!(host.scene.header.revision > revision, "{step}");
-        host.engine.table_work().unwrap().sites_projected - before
+        let bytes = present_one(host);
+        let after = host.engine.table_work().unwrap();
+        (
+            bytes,
+            after.sites_projected - before.sites_projected,
+            after.bytes_copied - before.bytes_copied,
+        )
     };
-    let projected = press(delta);
-    let full = press(whole);
+    let (bytes, projected, copied) = press(delta);
+    let (reference, full, walked) = press(whole);
+    assert_eq!(bytes, reference, "{step}");
     assert_eq!(delta.scene.tables(), whole.scene.tables(), "{step}");
     if cfg!(debug_assertions) {
+        if step == "relabel" {
+            assert!(
+                copied < walked,
+                "label edit copied {copied} vs {walked} bytes"
+            );
+        }
         assert!(
             projected < full,
             "{step} projected {projected} of {full} nodes"
@@ -129,4 +139,113 @@ fn a_delta_publishes_the_snap_reorder_and_paint_order_rows_of_a_whole_projection
         assert!(!sides.reorders.is_empty(), "{step}");
         assert!(!sides.stacking.is_empty(), "{step}");
     }
+}
+
+#[test]
+fn opacity_swap_does_not_copy_more_than_a_walk() {
+    pager_settles(2, "i", " opacity=(i == current ? 1 : 0.6)");
+}
+
+#[test]
+fn replacing_every_page_does_not_copy_more_than_a_walk() {
+    for pages in [2, 91] {
+        pager_settles(
+            pages,
+            "`k${i}-${current}`",
+            "\n            text `Page ${i} day ${current}`",
+        );
+    }
+}
+
+fn pager_settles(pages: usize, key: &str, content: &str) {
+    use exact_scene::{Observed, Phase};
+    let width = pages * 360;
+    let source = format!(
+        r#"component App
+  state current = 0
+  state target = 0
+  action position(x: number, y: number)
+    target = round(x / 360)
+  action commit
+    current = target
+  view
+    scroll testId="p" width=360 height=440 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=position scrollend=commit
+      row width={width} height=440 flex-shrink=0
+        for i in range({pages}) key={key}
+          column width=360 height=440 flex-shrink=0 scroll-snap-align="start"{content}
+"#
+    );
+    let plan = contract::compile(&source).unwrap();
+    let boot = |seed| {
+        let mut inputs = crate::failure_tests::test_host(Viewport {
+            width: 480.,
+            height: 420.,
+            font: 16.,
+        });
+        inputs.column = exact_core_plan::StyleColumn::Ios;
+        let mut engine = CoreEngine::new(&plan, 7, inputs).unwrap();
+        #[cfg(not(target_os = "android"))]
+        engine.set_row_pairs(Some(RowPairConfig::DEFAULT));
+        engine.tests.seed = seed;
+        engine.open("/").unwrap();
+        let mut host = Host {
+            engine,
+            scene: Default::default(),
+            last: None,
+        };
+        settle(&mut host).unwrap();
+        assert_eq!(host.scene.tables().sides.snapareas.len(), pages);
+        host
+    };
+    let mut delta = boot(Seed::None);
+    let mut whole = boot(Seed::FullProjection);
+    let declarations = delta.engine.view.sites.repeated_reads.get();
+    for offset in ["360", "0"] {
+        let turn = |host: &mut Host| {
+            let node = host.node("p");
+            let h = host.scene.header;
+            let generation = host.scene.item(node).unwrap().node.generation;
+            let engine = &mut host.engine;
+            let before = engine.table_work().unwrap();
+            for phase in [Phase::Changed, Phase::Completed] {
+                let mut record = Observation::new(
+                    h.session,
+                    h.revision,
+                    h.generation,
+                    node,
+                    generation,
+                    1,
+                    Observed::Scroll as u32,
+                    phase as u32,
+                );
+                let value = offset.as_bytes().to_vec();
+                record.value_count = value.len() as u32;
+                assert_eq!(
+                    engine.post(Event::Observed { record, value }),
+                    Verdict::Queued
+                );
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+            let bytes = present_one(host);
+            let after = host.engine.table_work().unwrap();
+            (
+                bytes,
+                after.bytes_copied - before.bytes_copied,
+                after.entries_compared - before.entries_compared,
+            )
+        };
+        let (revision, copied, compared) = turn(&mut delta);
+        let (full, bytes, entries) = turn(&mut whole);
+        assert_eq!(revision, full);
+        assert_eq!(delta.scene.tables(), whole.scene.tables());
+        assert_eq!(
+            delta.engine.view.last.as_ref().unwrap().rows.image(),
+            whole.engine.view.last.as_ref().unwrap().rows.image()
+        );
+        assert!(
+            copied <= bytes && compared <= entries,
+            "{pages} pages copied {copied} vs {bytes} bytes and compared {compared} vs {entries} entries"
+        );
+    }
+    assert_eq!(delta.engine.view.sites.repeated_reads.get(), declarations);
 }

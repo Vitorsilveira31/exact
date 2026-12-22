@@ -33,7 +33,8 @@ apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue
 
 Windows checks the whole plan before opening a window, including
 hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
-from a packaged link. Other transfers and drop handlers are unavailable.
+from a packaged link. The [Notes editor](#drop-text-into-a-note)
+can accept plain text. Windows plans cannot declare drop handlers.
 
 ## Name a display window
 
@@ -308,9 +309,13 @@ you change modes or select a different track. Next and Previous
 still work. A playback error stops even in repeat mode. Choose
 another track or press Play to retry.
 
-To move a track, click or Tab to **Ctrl + ↑ ↓** beside its title.
-Press Ctrl+Up or Ctrl+Down once per position. The focus follows
-the track. You can even move the playing track without restarting it.
+Choose **Move** beside a track. **First** and **Last** send it to
+either end of the queue. **Up** and **Down** move it one place.
+Choose **Done** or press Escape to hide the controls. Each move
+takes effect immediately.
+
+You can also Tab to **Move** and press Ctrl+Up or Ctrl+Down.
+Focus follows the track. Moving it keeps playback at the same time.
 To put another track immediately after it, choose **Play next**.
 Previous, Next and automatic playback follow the new order.
 **Restore** returns to the opening order and keeps the current
@@ -913,8 +918,10 @@ because its count is blank. Move across to G to check the batches.
 Ctrl+Z undoes the sort in one step.
 
 Select two or more cells in one column of a table without formulas.
-Sorting moves complete rows across all columns in that span. Numbers
-come first, then text, then blanks. The direction applies within
+Sorting moves complete rows across all columns in that span. One
+undo step can restore all 4,096 rows. Each row uses one UTF-16 unit
+of edit history. Numbers come first, then text, then blanks.
+The direction applies within
 the number and text groups. Equal keys keep their order. Press
 Escape to cancel. Editing the draft also cancels the choice.
 Sorting leaves the draft and the original file alone.
@@ -1055,7 +1062,7 @@ To paste past the edge, select one starting cell. **Apply** stays
 disabled. Check the destination at the bottom, then choose **Expand
 and apply**. Sheet adds only the rows and columns needed for the
 paste. Ctrl+Z in the grid restores the previous size and cells in
-one step. The table must still fit in 1,024 rows, 26 columns and
+one step. The table must still fit in 4,096 rows, 26 columns and
 6,144 cells including blanks.
 
 Sheet keeps up to 128 changes in this window. Ctrl+Z and Ctrl+Y undo
@@ -1098,11 +1105,16 @@ partial total. It rounds to four decimal places and keeps tiny
 nonzero values visible. A formula can use more precision. Edit
 instructions and size warnings take priority over the summary.
 
-Sheet shows up to six columns at a time. Use the arrows beside the
-column letters to browse without moving the selection. Choose **Show**
-and the cell address to return. For example, from A1 press Shift+Right
-six times to select A1 through G1. The grid shows B through G. Copy
-includes A1 even though it is out of view.
+Sheet starts with room for six columns. Widen the window to see
+more. At 1,200 logical pixels, a table with twelve columns fits
+across the grid. Choose **Wider** to use that space for six longer
+values. **Compact** restores the twelve columns.
+
+Use the arrows beside the column letters to browse without moving
+the selection. Choose **Show** and the cell address to return.
+For example, at the starting size, press Shift+Right six times
+from A1 to select A1 through G1. The grid shows B through G.
+Copy includes A1 even though it is out of view.
 
 For a table with column names in row 1, choose **Headers**.
 Each letter stays visible beside its heading as you scroll. A blank
@@ -1110,11 +1122,10 @@ heading leaves the letter alone. A formula shows its result even in
 formula view. Choose **Letters** to hide the headings. Row 1 still
 belongs to the table. Leave it out of a sort selection.
 
-Choose **Wider** to read three columns at a time. Choose **Compact**
-to return to six. Both views bring the active column back into view
-and keep the selected range, draft and edit history. The arrows
-advance by two columns in the wider view and five in the compact
-view, stopping at the edge of the table.
+Switching between **Wider** and **Compact** brings the active cell
+back into view and keeps the range, draft and edit history. When
+browsing, one column stays in view between pages. More can stay
+visible at the edge of the table.
 
 F5 switches between values and formulas. Numbers line up on the
 right. Labels, errors and formula expressions start on the left.
@@ -1147,11 +1158,11 @@ with the decoded cells. CSV quotes do not disable formulas. Sheet
 keeps their source even if the calculation fails. Check the sources
 in Show formulas before using the copy in another spreadsheet.
 
-The preview opens up to 64 KiB, 1,024 rows, 26 columns and 6,144 cells.
-Count every row at the width of the widest row. A table can span
-six columns at 1,024 rows, 12 columns at 512 rows or all 26 columns
-at 236 rows. Press End to reach the last cell even when its column
-starts outside the view.
+The preview opens up to 64 KiB, 4,096 rows, 26 columns and 6,144 cells.
+Count every row at the width of the widest row. One column can hold
+4,096 readings. Two columns fit 3,072 rows, six fit 1,024 rows and
+all 26 fit 236 rows. Press End to reach the last cell even when
+its column starts outside the view.
 Omit null characters. The original file stays unchanged.
 When you edit K512, the worker can return just row 512 even if
 every row has a running total. [Contract](../../apps/sheet/app.contract)
@@ -1663,7 +1674,7 @@ an active composition or a result over `maxlength` cancels the request.
 Build the [Notes document](../../apps/notes/document/app.contract) on Windows.
 
 ```powershell
-cargo build --release -p exact-windows-form --features format-bar,note-search --bin exact-notes
+cargo build --release -p exact-windows-form --features format-bar,note-search,field-drop --bin exact-notes
 .\target\release\exact-notes.exe
 ```
 
@@ -1677,6 +1688,20 @@ Choose up to eight local
 `.md` files or type a new name. You can also drop the files onto
 the executable. Each opens in its own window. For example, to edit
 two notes side by side, run `.\Notes.exe Saturday.md "River walk.md"`.
+
+### Drop text into a note
+
+In Files, preview a small text file. Hold the left mouse button on
+**Drag text** and drag into the body of a note. Release when the
+insertion bar appears where you want the text. A copy leaves the
+original file and the clipboard alone. It leaves selected text intact.
+Press Ctrl+Z to undo the insertion and restore your selection.
+
+The optional `field-drop` feature accepts plain text from programs
+that offer a Unicode copy. The limit is 64 KiB of UTF-8 after line
+endings become LF. Scroll to the destination before dragging. Close
+Find, Replace or the outline first. If the bar disappears, aim again.
+You can also copy the text and press Ctrl+V.
 
 ### Search several notes
 
@@ -1738,6 +1763,11 @@ emphasis and code. Choose **Source** to see the
 punctuation again. Left and Right visit matches in the source,
 including text hidden in Reading view. Page Up and Page Down scroll
 without changing the chosen match.
+
+To compare results, use **Previous note** and **Next note**, or
+Ctrl+Up and Ctrl+Down. These commands visit only the notes with a
+preview. Each opens at the first matching word in the source, or
+at the top for a name match with no matching text.
 Press Escape to return to the results with that match selected.
 Editing the search starts over at the first result.
 

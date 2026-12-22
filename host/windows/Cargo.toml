@@ -71,6 +71,11 @@ fields = [
     "windows/Win32_UI_TextServices",
     "windows/Win32_UI_WindowsAndMessaging",
 ]
+field-drop = [
+    "fields",
+    "windows/Win32_System_Com_StructuredStorage",
+    "windows/Win32_System_SystemServices",
+]
 field-markdown = ["fields", "exact-windows-editor/markdown"]
 new-document = ["file-picker", "dep:windows-core"]
 file-picker = [

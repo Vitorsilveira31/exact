@@ -2,6 +2,26 @@
 
 # Spatial physics and pictures
 
+Use these with a game from [Write a game](../GUIDE.md).
+
+- [Build a compound and drive its load](#build-a-compound-and-drive-its-load): several colliders in one body, and a joint.
+- [Seal a mesh or hull](#seal-a-mesh-or-hull): check collision geometry and store it in the world.
+- [Light a native view](#light-a-native-view): calibrated light rigs and the effects that follow them.
+- [Cull static scenery per view](#cull-static-scenery-per-view): draw only what each camera can see.
+- [Lower the world resolution and keep the HUD sharp](#lower-the-world-resolution-and-keep-the-hud-sharp): scale the 3D picture alone.
+- [Draw a ripple at a world position](#draw-a-ripple-at-a-world-position): a post effect that reads depth.
+- [Share one mesh between near and distant views](#share-one-mesh-between-near-and-distant-views): two index ranges in one buffer.
+- [Pack static meshes for delivery](#pack-static-meshes-for-delivery): smaller model bakes.
+- [Catch a character walking in place](#catch-a-character-walking-in-place): test progress along a route.
+- [Layer a gesture over a run](#layer-a-gesture-over-a-run): two clips on one skeleton.
+- [Make a 3D scene look great](#make-a-3d-scene-look-great): lighting presets, shapes and effects.
+- [See which surfaces a post effect reaches](#see-which-surfaces-a-post-effect-reaches): paint the affected pixels.
+- [Compare several shots from one replay](#compare-several-shots-from-one-replay): grouped captures.
+- [Find the closest pass in an animation](#find-the-closest-pass-in-an-animation): clearance between moving parts.
+- [Check a boot between ticks](#check-a-boot-between-ticks): sample a joint during a tick.
+- [Draw a cable between two animated characters](#draw-a-cable-between-two-animated-characters): follow two joints each frame.
+- [Check the delivered pixels](#check-the-delivered-pixels): assert on a native screenshot.
+
 ## Build a compound and drive its load
 
 A body owns one entity per collider. For a deck and a rail, make two `BodyShape` values, offset the rail in the root's frame, and pass both to one `spawn_body`. With `exact_game_physics_3d` imported as `physics`, the placements look like this.

@@ -18,6 +18,8 @@ to show an open or read failure. The repeat reads the presented window.
 
 Put the following in `app.contract`. Reserve the key `status` for the last row.
 
+**Targets** Android
+
 ```contract
 type Product = {
   id: string,

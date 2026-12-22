@@ -309,6 +309,41 @@ fn seeded_tx_tx_wake_floor_interactive_vs_content() {
 }
 
 #[test]
+fn a_page_waits_only_for_events_it_can_deliver() {
+    for (part, waits) in [
+        ("input value=name input=edit aria-label=\"Name\"", true),
+        ("image \"/a.png\" alt=\"A\" load=add", false),
+        ("scroll height=40 scroll=moved\n        text \"Row\"", false),
+        (
+            "column keydown=edit tabindex=0\n        text \"Keys\"",
+            false,
+        ),
+        ("row contextmenu=add\n        text \"Menu\"", false),
+        ("input keycapture=edit aria-label=\"Name\"", false),
+        ("input value=name focus=add aria-label=\"Name\"", false),
+    ] {
+        let source = format!(
+            concat!(
+                "component App\n",
+                "  state n = 0\n",
+                "  state name = \"\"\n",
+                "  action add\n    n = n + 1\n",
+                "  action edit(v: string)\n    name = v\n",
+                "  action moved(x: number, y: number)\n    n = y\n",
+                "  view\n",
+                "    column\n",
+                "      button press=add\n        text `${{n}} ${{name}}`\n",
+                "      {}\n",
+            ),
+            part
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(crate::tx_lazy::can_wait_for_input(&plan), waits, "{part}");
+    }
+}
+
+#[test]
 fn defer_nav_and_tx_wake_admit_static_pages_param_routes() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("dist");
@@ -740,5 +775,53 @@ fn seeded_large_range_shares_the_parent_binding_cache() {
                 "{count} rows, development={development}, live={live}, {step}"
             );
         }
+    }
+}
+
+/// A document that answers several addresses can open with other values than the ones in its
+/// markup. Its first patch compares every value instead of taking the markup as it is.
+#[test]
+fn a_page_that_reads_its_address_compares_its_first_values() {
+    let fill = |page: &str| -> String {
+        (0..45)
+            .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+            .collect()
+    };
+    let source = [
+        "routes nav:\n",
+        "  home \"/\"\n",
+        "  item \"/item/:id\"\n",
+        "  search \"/search\"\n",
+        "  about \"/about\"\n",
+        "component App:\n",
+        "  derive page = top(nav).name\n",
+        "  action follow(url: string):\n",
+        "    nav = go(nav, url)\n",
+        "  view:\n",
+        "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+        "      if page == \"home\":\n",
+        "        link \"Item 7\" href=\"/item/7\"\n",
+        &fill("Home"),
+        "      if page == \"item\":\n",
+        "        text `Item ${top(nav).params.id}`\n",
+        &fill("Item"),
+        "      if page == \"search\":\n",
+        "        text `Query ${searchParam(top(nav), \"q\")}`\n",
+        &fill("Search"),
+        "      if page == \"about\":\n",
+        "        text `Section ${fragment(top(nav))}`\n",
+        &fill("About"),
+    ]
+    .concat();
+    let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
+    let (dir, built) = build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let takes_markup = |file: &str| {
+        let (_, script) = doc_script(dir.path(), file);
+        script.contains("coldPatch=true") || script.contains("keep:1")
+    };
+    assert!(takes_markup("index.html"));
+    for file in ["routes/1.html", "search/index.html", "about/index.html"] {
+        assert!(!takes_markup(file), "{file}");
     }
 }

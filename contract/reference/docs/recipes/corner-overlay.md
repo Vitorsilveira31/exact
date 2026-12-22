@@ -5,6 +5,8 @@ positioned view. Place the badge button itself at the corner. The two buttons
 are siblings, so a tap on the exposed picture and a tap on the badge can
 perform different actions.
 
+**Targets** Web
+
 ```contract
 component App:
   state selected = ""

@@ -726,9 +726,23 @@ where
         self.log.action_refusal(turn)
     }
 
+    /// The last recorded turn's inset repair, when the host links it.
+    pub fn inset_error(&self) -> Option<String> {
+        let CoreFault::LayoutRefused(insets) = LayoutRefusalKey::UNSTABLE_INSETS else {
+            return None;
+        };
+        let key = self.refusal(self.recorded().checked_sub(1)?)?;
+        (key == insets.key()).then(|| format!("turn CommitRefused ({key}). {}", insets.fix()))
+    }
+
     /// Display a refused input after rollback, even when the host has no turn inspector.
     pub fn turn_error(&self, verdict: Verdict) -> String {
         let styles = SELECT & (exact_core_plan::MOUNTED_STYLE | exact_core_plan::BOUND_STYLE) != 0;
+        if verdict == Verdict::CommitRefused {
+            if let Some(error) = self.inset_error() {
+                return error;
+            }
+        }
         if (styles || cfg!(not(exact_literal_timers))) && verdict == Verdict::CommitRefused {
             let last = self.action_refusal(self.recorded().saturating_sub(1));
             match last.map(|r| &r.error) {

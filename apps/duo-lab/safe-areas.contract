@@ -72,6 +72,28 @@ component RootChecks:
       text `Controller  ${reading(insets(first))}` testId=`${name}-band`
       EdgeChecks(prefix=`${name}-root`, label="Content edges", actual=actual, reference=insets(first))
 
+component StatusBar:
+  props:
+    routeKey: string
+  state hidden = false
+  resource chain = exactNativeChain("status-bar-scroll") as shape Hierarchy
+  resource box = exactGeometry("status-bar-scroll") as shape Reading
+  action toggle:
+    hidden = !hidden
+  view:
+    column navigationKey=routeKey navigationScroll="status-bar-scroll" class=Surface system-bars-hidden=hidden testId="status-bar-root":
+      header testId="status-bar-header":
+        text "Status bar" role="heading" aria-level=2
+      scroll id="status-bar-scroll" testId="status-bar-scroll" flex=1 min-height=0:
+        column padding=16 gap=16:
+          button press=toggle buttonStyle="filled" aria-pressed=hidden testId="status-bar-toggle":
+            text (hidden ? "Show the status bar" : "Hide the status bar")
+          row gap=8:
+            text "Requested state"
+            text (hidden ? "hidden" : "shown") font-weight=600 testId="status-bar-state"
+          RootChecks(name="status-bar", box=box, chain=chain)
+          text "The content edges should match the controller. Some displays keep the same top inset when the status bar hides." color="-exact-secondary-label"
+
 component FullScreen:
   props:
     routeKey: string

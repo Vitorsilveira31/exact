@@ -1578,13 +1578,30 @@ When the two overlap, recompute the ranks. With four keyed rows,
 opacity on an unrelated box must add zero core row reads to a rotation
 (`unrelated_opacity_does_not_reread_the_rows_of_a_keyed_move`).
 
-A native delta projects the edited nodes before rebuilding snap and
-reorder rows from the current reader. A wrapper can move every snap
-target inside it. A list edit can change a handle’s row or index.
-Compare the resulting tables with the acknowledged scene. In
-`scene_wide_tests`, all 20 edits must match a full projection and
-each must project fewer nodes. Counting projected nodes excludes the
-side table scans and the copy of the previous projection.
+A wrapper can move every snap target inside it. A list edit can
+change a handle’s row or index. Rebuild snap and reorder rows from
+the current reader. When those rows match and the structure and
+paint order hold, compare only the edited nodes against the retained
+projection. Otherwise compare the resulting tables with the
+acknowledged scene. Cache repeated declarations in these scenes.
+Read each mounted control’s role and value on every projection.
+
+Reuse the window cache where the host already has one. Elsewhere
+only a snap or reorder plan allocates a cache. The authored rows
+are fixed at construction, so their slice and the cache pointer fit
+in the space of one vector (`plain_sites_fit_the_authored_vector`).
+
+Before opening a snap delta, count one read and one projection per
+edit, plus a paint input check when stacking is active. When that
+count reaches the number of retained nodes, walk the tree once and
+emit snap rows during the walk. This avoids copying the retained
+projection when most nodes change.
+
+In `scene_wide_tests`, each of the 20 mixed edits must match the
+revision from a full projection and project fewer nodes. A label edit
+must also copy fewer bytes. Swapping opacity on two pages and replacing
+every key and label on two or 91 pages must match a full projection
+without copying more bytes or comparing more entries.
 
 During a list refill, index a published row by slot and check its
 generation before using the stored position. Keep colliding generations

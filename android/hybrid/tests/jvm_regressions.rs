@@ -431,6 +431,8 @@ object PlainStubParityTest {
     }
     for facade in [
         "exact/android/ExactNativeViewHostStubKt.class",
+        "exact/android/InlineControlsStubKt.class",
+        "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/GrowingFieldStubKt.class",

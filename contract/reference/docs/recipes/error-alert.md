@@ -4,6 +4,8 @@ A failure the person must acknowledge is the platform's one-button alert: a `dia
 role="alertdialog"` with its text and one closing `button`. State holds the message; the
 action that learns of the failure sets it and calls `showModal(id)`.
 
+**Targets** iOS
+
 ```contract
 type Reply = {
   ok: bool,
@@ -35,16 +37,11 @@ component App
 ```
 
 ```ts
-import type { Answer, Sources } from './app.contract.d.ts';
-
-export const grants = '';
-
-const sources: Sources = {
-  saveNote: ([text]) => text.length > 40
+export function saveNote(text: string) {
+  return text.length > 40
     ? { ok: false, error: 'A note is at most 40 characters.' }
-    : { ok: true, error: '' },
-};
-export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
+    : { ok: true, error: '' };
+}
 ```
 
 ```contract-test

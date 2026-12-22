@@ -35,10 +35,10 @@ for k in AutomationEnabled AccessibilityEnabled ApplicationAccessibilityEnabled;
 Time the installed bundle directly with `xcrun simctl launch --console-pty <udid> <bundle id>`
 after building with `exact build ios --sdk simulator`.
 
-**Contract's sampler, MIDI and transport** ([guide](../contract-for-agents.md#sound-midi-and-media)):
-do not replace them in a native module. Continuous or synthesized sound Contract lacks may use
-a GPU/audio crate on the native game track, with session and lifecycle handling and no
-Contract sound journal.
+**Porting music apps.** Keep the [sequencer](sequencer.md), sampler,
+transport, MIDI and timed playback on Exact 2. No beta target runs them.
+A `device.midi` grant only clears a warning. Contract cannot import
+`@exact/media-capture` or the live `pcmTap` stream from `@exact/media`.
 
 **Splitting a port among helpers:** commit the seam between the halves first (the shared types,
 the package or source interface), then run helpers in parallel from that commit,

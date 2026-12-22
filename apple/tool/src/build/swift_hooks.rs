@@ -328,6 +328,7 @@ pub(super) struct SwiftHooks {
     pub text_styles: bool,
     pub typography: bool,
     pub inline_controls: bool,
+    pub text_controls: bool,
     pub button: bool,
     pub button_face: bool,
     pub radio_segments: bool,

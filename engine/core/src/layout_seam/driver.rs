@@ -171,9 +171,37 @@ pub enum LayoutRefusalKey {
     /// A font size outside its range, or an `em` length past the coordinates.
     FontRange,
     ReverseScroll,
+    #[cfg(exact_layout_diagnostics)]
+    UnstableInsets,
 }
 impl LayoutRefusalKey {
-    const KEYS: [(Self, &'static str); 15] = [
+    // Mobile release builds keep the same rollback without linking the diagnostic.
+    #[cfg(exact_layout_diagnostics)]
+    pub const UNSTABLE_INSETS: CoreFault = CoreFault::LayoutRefused(Self::UnstableInsets);
+    #[cfg(not(exact_layout_diagnostics))]
+    pub const UNSTABLE_INSETS: CoreFault = CoreFault::InvalidPlan;
+
+    /// What the author does about the refusal.
+    pub fn fix(self) -> &'static str {
+        match self {
+            Self::GridTrackLimit => "limit the grid to 4,096 tracks per axis",
+            Self::ReverseScroll => "put the reversed row or column inside the scroll container",
+            #[cfg(exact_layout_diagnostics)]
+            Self::UnstableInsets => "Layout did not settle. If a local inset moves the box that reads it, use the inset as padding on a stationary parent.",
+            Self::FontRange => "keep each font size at or under 3,355,443 points",
+            _ => "repair the plan or launch URL, or regenerate its evaluator links",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        Self::KEYS[self as usize].1
+    }
+    /// The refusal a key names.
+    pub fn named(key: &str) -> Option<Self> {
+        Self::KEYS.iter().find(|&&(_, s)| s == key).map(|&(k, _)| k)
+    }
+
+    const KEYS: &'static [(Self, &'static str)] = &[
         (Self::GridTrackLimit, "layout.grid-track-limit"),
         (Self::WritingMode, "layout.writing-mode"),
         (
@@ -192,23 +220,9 @@ impl LayoutRefusalKey {
         (Self::Node, "layout.node"),
         (Self::FontRange, "layout.font-range"),
         (Self::ReverseScroll, "layout.reverse-scroll"),
+        #[cfg(exact_layout_diagnostics)]
+        (Self::UnstableInsets, "layout.unstable-insets"),
     ];
-    pub fn key(self) -> &'static str {
-        Self::KEYS[self as usize].1
-    }
-    /// What the author does about the refusal.
-    pub fn fix(self) -> &'static str {
-        match self {
-            Self::GridTrackLimit => "limit the grid to 4,096 tracks per axis",
-            Self::ReverseScroll => "put the reversed row or column inside the scroll container",
-            Self::FontRange => "keep each font size at or under 3,355,443 points",
-            _ => "repair the plan or launch URL, or regenerate its evaluator links",
-        }
-    }
-    /// The refusal a key names.
-    pub fn named(key: &str) -> Option<Self> {
-        Self::KEYS.iter().find(|&&(_, s)| s == key).map(|&(k, _)| k)
-    }
 }
 
 /// Scrollport and scrollable extent in 1/64 px units from the solver's `ScrollGeometry`.
@@ -346,6 +360,9 @@ pub trait LayoutDriver: core::any::Any {
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.
     fn set_text_source(&mut self, source: &TextSource);
+    /// Record what a first layout left out, between turns (LLP 1186.006 D3). The
+    /// session calls it when the host acknowledges a revision.
+    fn settle(&mut self) {}
     fn begin(&mut self);
     #[must_use]
     fn commit(&mut self) -> bool;

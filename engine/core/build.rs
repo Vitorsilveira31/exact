@@ -4,30 +4,20 @@ use exact_schema::metrics;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
-    println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
-    println!("cargo:rustc-check-cfg=cfg(exact_android_image_sizes)");
-    println!("cargo:rustc-check-cfg=cfg(exact_canvas_images)");
-    println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
-    println!("cargo:rustc-check-cfg=cfg(exact_button_metrics)");
-    println!("cargo:rustc-check-cfg=cfg(exact_core_product)");
-    println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    println!("cargo:rustc-check-cfg=cfg(exact_markdown_runs)");
     let enabled = |name: &str| env::var_os(format!("CARGO_CFG_EXACT_{name}")).is_some();
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let development = enabled("ANDROID_DIAGNOSTICS") || enabled("IOS_DEVELOPMENT");
+    if development || !matches!(os.as_str(), "android" | "ios") {
+        println!("cargo:rustc-cfg=exact_layout_diagnostics");
+    }
     if enabled("APPLE_MARKDOWN")
         || enabled("MARKDOWN_LABELS")
         || (enabled("TIER2_TEXT") && !enabled("CORE_PRODUCT"))
     {
         println!("cargo:rustc-cfg=exact_markdown_runs");
     }
-    println!("cargo:rustc-check-cfg=cfg(exact_native)");
-    println!("cargo:rustc-check-cfg=cfg(exact_select_control)");
-    println!("cargo:rustc-check-cfg=cfg(exact_switch_control)");
-    println!("cargo:rustc-check-cfg=cfg(exact_host_appkit)");
-    println!("cargo:rustc-check-cfg=cfg(exact_typography)");
-    println!("cargo:rustc-check-cfg=cfg(exact_tier2_text)");
     // The names are apart from the rows: a product's literals are read by name, and only
     // a product whose plan names a style links the rows.
-    println!("cargo:rustc-check-cfg=cfg(exact_material_type)");
     let bodies = exact_schema::TEXT_STYLE_BODIES;
     let mut out = String::from("const NAMES: &[(&str, &str)] = &[\n");
     for row in exact_schema::TEXT_STYLES {

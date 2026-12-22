@@ -568,6 +568,7 @@ pub(crate) struct JobState {
     pub(crate) shaper: Option<Box<dyn Shaper>>,
     pub(crate) inline_cache: InlineCacheSlot,
     pub(crate) caches_peak: usize,
+    pub(crate) deferred: crate::incremental::Deferred,
 }
 
 impl<T: LayoutTree> LayoutJob<T> {

@@ -188,13 +188,6 @@ final class SessionView: UIView {
     var rotatingFrom: CGSize?
     let session = UnsafeMutableRawPointer(bitPattern: 1)
     var views: [UInt32: UIView] = [:]
-    struct Insets {
-      struct Contribution {
-        var keyboard = true
-        var credit = UIEdgeInsets.zero
-      }
-      var applied: [UInt32: Contribution] = [:]
-    }
     var scrollInsets = Insets()
     var snapshot: FocusScene? = FocusScene()
     func textInputPermitsEdit(_ input: UITextField) -> Bool { input.isEnabled }
@@ -963,6 +956,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         format!("{rotation}\n{kb_src}\n{field_src}\n{focus}\n{autofocus}\n{offsets}\n{owners}");
     let fold_src = include_str!("../../swift/FoldHost.swift");
 
+    let caret = include_str!("navigation/KeyboardCaret.swift");
+    let harness = format!("{KEYBOARD_RESIZE_HARNESS_SWIFT}{caret}");
     let compile_full = |dir: &Path, kb: &str, name: &str| -> PathBuf {
         let app_path = dir.join("App.swift");
         let kb_path = dir.join("KeyboardHost.swift");
@@ -974,15 +969,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         fs::write(&kb_path, kb).unwrap();
         fs::write(&fold_path, fold_src).unwrap();
         fs::write(&links_path, KEYBOARD_LINKS_SWIFT).unwrap();
-        fs::write(
-            &harness_path,
-            [
-                KEYBOARD_RESIZE_HARNESS_SWIFT,
-                include_str!("navigation/KeyboardCaret.swift"),
-            ]
-            .concat(),
-        )
-        .unwrap();
+        fs::write(&harness_path, &harness).unwrap();
         let out = Command::new("xcrun")
             .args([
                 "swiftc",
@@ -1079,18 +1066,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "P9: binary compiled without KeyboardHost.swift must contain zero KeyboardHost symbols"
     );
 
-    fault(
-        "keyboard_late",
-        kb_src.replacen(
-            "view.publishPendingViewport(forKeyboard: true)",
-            "_ = view",
-            1,
-        ),
-        "viewport missed the keyboard animation",
-    );
     let bin = compile_full(tmp.path(), &kb_src, "ios_keyboard_resize");
 
-    // Each fault must trip its own assertion on the simulator.
     let race_seed_src = kb_src.replacen(
         "    observedFrame = rect",
         "    let prev = controller?.viewIfLoaded.flatMap { openKeyboardMinY(in: $0) }\n    observedFrame = rect",
@@ -1102,6 +1079,30 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         "first-open keyboardWillChangeFrameNotification must shrink",
     );
     for (name, from, to, failure) in [
+        (
+            "keyboard_late",
+            "view.publishPendingViewport(forKeyboard: true)",
+            "_ = view",
+            "viewport missed the keyboard animation",
+        ),
+        (
+            "keyboard_lower_edge",
+            "abs(field.maxY - clip.maxY) <= tolerance",
+            "false",
+            "a docked field lost its lower edge",
+        ),
+        (
+            "keyboard_animated_field",
+            "port.animatedReveal == field",
+            "false",
+            "reflow lost the animated field target",
+        ),
+        (
+            "keyboard_inset_reader",
+            "caretPosition(input, in: scroll, owner: owner) != .hidden",
+            "true",
+            "a shorter keyboard reclaimed a manual scroll",
+        ),
         (
             "short_keyboard_spring",
             "duration: duration, dampingRatio: 1",
@@ -1260,8 +1261,8 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
         ),
         (
             "keyboard_resize_reader",
-            "guard !caret.isEmpty, clip.contains(caret)",
-            "guard !caret.isEmpty",
+            "return !caret.isEmpty && clip.contains(caret)",
+            "return !caret.isEmpty",
             "a shorter list reclaimed a manual scroll",
         ),
         (

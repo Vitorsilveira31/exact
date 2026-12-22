@@ -307,6 +307,10 @@ struct Window {
     hwnd: HWND,
     #[cfg(feature = "documents")]
     document: bool,
+    #[cfg(feature = "field-drop")]
+    drop_host: std::cell::OnceCell<std::rc::Weak<dyn FieldHost>>,
+    #[cfg(feature = "field-drop")]
+    receiver: Cell<Option<exact_windows::field::TextReceiver>>,
     #[cfg(feature = "documents")]
     picker: save::Picker,
     #[cfg(feature = "note-search")]
@@ -351,6 +355,25 @@ unsafe fn place(hwnd: HWND, r: RECT) -> Result<()> {
 impl FieldHost for Window {
     fn closing(&self) -> bool {
         self.shutdown.get() != Shutdown::Open
+    }
+
+    #[cfg(feature = "field-drop")]
+    fn text_drop_limit(&self, field: &Control) -> Option<usize> {
+        if !self.document
+            || self.installing.get()
+            || self.picker.active()
+            || self.outline.try_borrow().ok()?.is_some()
+            || self.find.get().is_some_and(|find| find.active())
+            || !self.outbox.try_borrow().ok()?.accepts_drop()
+            || !self
+                .field(field.hwnd)
+                .is_some_and(|current| std::ptr::eq(field, current.as_ref()))
+        {
+            return None;
+        }
+        // The worker owns the file's signature. Leave room for it even
+        // when inserting a literal U+FEFF at the start of unsigned text.
+        Some(exact_windows_form::DOCUMENT_BYTES as usize - 3)
     }
 
     fn edit(&self, edit: Edit) -> Result<()> {
@@ -450,6 +473,10 @@ impl Window {
             routed,
             #[cfg(feature = "documents")]
             document,
+            #[cfg(feature = "field-drop")]
+            drop_host: Default::default(),
+            #[cfg(feature = "field-drop")]
+            receiver: Cell::default(),
             #[cfg(feature = "documents")]
             picker: Default::default(),
             #[cfg(feature = "note-search")]
@@ -709,6 +736,8 @@ impl Window {
             if retired.contains(&self.last.get()) {
                 self.last.set(HWND::default());
             }
+            #[cfg(feature = "field-drop")]
+            drop(self.receiver.take());
             self.children.replace(Rc::new(next));
             for &hwnd in &retired {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
@@ -750,6 +779,15 @@ impl Window {
             button.install(view, &face, page.revision)?;
         }
         if changed {
+            #[cfg(feature = "field-drop")]
+            if self.document {
+                if let ([field], Some(host)) = (children.fields.as_slice(), self.drop_host.get()) {
+                    match exact_windows::field::TextReceiver::register(field, host.clone()) {
+                        Ok(receiver) => self.receiver.set(Some(receiver)),
+                        Err(error) => eprintln!("Could not enable text drops ({error})"),
+                    }
+                }
+            }
             // Tab and accessibility follow sibling order, including an insertion
             // between two controls that kept their original windows.
             for &hwnd in children.order.iter().rev() {
@@ -859,6 +897,10 @@ impl Window {
     }
 
     unsafe fn handle(&self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Result<LRESULT> {
+        #[cfg(feature = "field-drop")]
+        if msg == WM_DESTROY {
+            drop(self.receiver.take());
+        }
         if let Some(control) = self.field(hwnd) {
             #[cfg(feature = "format-bar")]
             if msg == WM_KILLFOCUS {
@@ -1046,6 +1088,8 @@ impl Drop for Window {
             for field in &self.children().fields {
                 SetWindowLongPtrW(field.hwnd, GWLP_USERDATA, 0);
             }
+            #[cfg(feature = "field-drop")]
+            drop(self.receiver.take());
         }
     }
 }
@@ -1198,14 +1242,23 @@ pub(super) unsafe fn run(
     let handle = hwnd.0 as usize;
     let (queue, rx) = Queue::channel();
     let (publish, received) = sync_channel(1);
-    let window = Box::new(Window::new(
+    let window = Window::new(
         hwnd,
         plan.routed(),
         queue,
         received,
         #[cfg(feature = "documents")]
         file.is_some(),
-    ));
+    );
+    #[cfg(not(feature = "field-drop"))]
+    let window = Box::new(window);
+    #[cfg(feature = "field-drop")]
+    let window = {
+        let window = Rc::new(window);
+        let host: Rc<dyn FieldHost> = window.clone();
+        let _ = window.drop_host.set(Rc::downgrade(&host));
+        window
+    };
     #[cfg(feature = "note-search")]
     window.initial_caret.set(match &file {
         Some(crate::files::Document::Selected(_, at)) => Some(*at),

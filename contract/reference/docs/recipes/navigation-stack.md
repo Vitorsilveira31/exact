@@ -8,6 +8,12 @@ title can differ from the bar heading. `navigationBack="close"` names a control'
 `button id="close" press=back`. A missing literal id warns
 (`lower-navigation-back-id`); a control only on another route cannot handle Back.
 
+Replace `https://notes.example` with your service origin. The list returns
+`Note[]`. The create and delete endpoints return a `Reply`. The test supplies
+local replies and changes the next list response before each write.
+
+**Targets** iOS, Android
+
 <!-- check: app -->
 ```contract
 routes nav
@@ -24,6 +30,18 @@ type Reply = {
   ok: bool,
   error: string,
 }
+
+source loadNotes() -> Note[]:
+  url "https://notes.example/notes"
+
+source addNote(title: string) -> Reply:
+  url "https://notes.example/notes"
+  method "POST"
+  body json
+
+source removeNote(id: string) -> Reply:
+  url "https://notes.example/notes/{id}"
+  method "DELETE"
 
 component App
   state draft = ""
@@ -101,7 +119,7 @@ column navigationKey=`${e.id}` navigationScroll="note-list" position="absolute" 
 ```
 
 The sheet: `navigationPresentation="modal"`; its Cancel's `id` is the root's `navigationBack`,
-which a swipe down presses. On the web: a dialog, its actions below.
+which a swipe down presses.
 
 <!-- check: route add -->
 ```contract
@@ -119,10 +137,15 @@ column navigationKey=`${e.id}` navigationPresentation="modal" navigationScroll="
 ```
 
 ```contract-test
+answer fetch "https://notes.example/notes" method GET with 200 []
+answer fetch "https://notes.example/notes" method POST with 200 {"ok":true,"error":""}
+answer fetch "https://notes.example/notes/1" method DELETE with 200 {"ok":true,"error":""}
+
 test "add, open, delete after asking"
   tap "add-note"
   clock settle
   type "add-title" "Milk"
+  answer fetch "https://notes.example/notes" method GET with 200 [{"id":"1","title":"Milk"}]
   tap "add-save"
   clock data
   clock settle
@@ -131,6 +154,7 @@ test "add, open, delete after asking"
   expect text "detail-title" == "Milk"
   tap "delete-note"
   clock settle
+  answer fetch "https://notes.example/notes" method GET with 200 []
   tap "remove-confirm"
   clock data
   expect state lib == []

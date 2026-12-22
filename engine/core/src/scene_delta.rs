@@ -1252,6 +1252,12 @@ impl crate::CoreSession {
         });
         all_updates.then_some(updates)
     }
+
+    /// Number of edited rows, including removals, without opening the delta.
+    pub fn pending_edit_count(&self) -> u32 {
+        self.scene.pending.edits.len()
+    }
+
     /// Row edits in slot order, including removals. Sibling reordering alone
     /// changes no row. Readers that only need identities can skip the row copies.
     pub fn pending_edit_ids(&self) -> impl Iterator<Item = SlotId> + '_ {

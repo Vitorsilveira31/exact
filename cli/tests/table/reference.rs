@@ -202,3 +202,64 @@ fn migrate_reports_nested_files_and_only_rewrites_the_selected_source() {
     let invalid = exact_cli::run(&["migrate".into(), "--write".into()], &scratch.0);
     assert_ne!(invalid.exit_code, 0);
 }
+
+#[test]
+fn migration_distinguishes_beta_support_from_syntax_edits() {
+    let music = b"shape Clock\n  bpm: number\ncomponent App\n  resource beat = exactTransport() as shape Clock\n  view\n    text beat.bpm\n";
+    let (out, dir) = super::run(
+        "exact migrate --from-exact2",
+        &[
+            ("app.json", br#"{"app":{"id":"org.example.recipe","name":"Recipe"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#),
+            ("beat.contract", music),
+            ("app.contract", b"shape Title\n  title: string\ncomponent App\n  resource info = playSound() as shape Title\n  view\n    text info.title\n"),
+            ("app.ts", b"export function playSound() { return { title: 'Song title' }; }\n"),
+            ("midi.contract", b"component App:\n  action connect:\n    requestMIDIAccess()\n  view:\n    button \"Connect\" press=connect\n"),
+            ("sequence.contract", b"component App\n  state on = false\n  sequence groove when on\n    play([], bpm=120)\n  view\n    text \"Drums\"\n"),
+            ("hit.contract", b"component App:\n  action hit(src: string):\n    playSound(src, at=performanceNow() + 100)\n  view:\n    button \"Kick\" press=hit(\"assets/kick.wav\")\n"),
+            ("timed.contract", b"component App\n  action hit\n    playSound(\"assets/kick.wav\", at=performanceNow() + 100)\n  view\n    button \"Kick\" press=hit\n"),
+            ("capture.contract", b"use pcmTap from \"@exact/media-capture\"\ncomponent App\n  view\n    text \"Live\"\n"),
+            ("stream.contract", b"use pcmTap from \"@exact/media\"\ncomponent App:\n  view:\n    text \"Live\"\n"),
+            ("copy.contract", b"use writeText from \"@exact/clipboard\"\ncomponent App:\n  action copy:\n    writeText(text=\"Hello\")\n  view:\n    button \"Copy\" press=copy\n"),
+            ("alias.contract", b"use writeText as playSound from \"@exact/clipboard\"\ncomponent App:\n  action copy:\n    playSound(text=\"Hello\")\n  view:\n    button \"Copy\" press=copy\n"),
+            ("local.contract", br#"fn playSound(title: string) -> string = title
+component playSound:
+  state title = "Start"
+  action playSound:
+    title = "Pressed"
+  view:
+    button playSound(title) press=playSound
+"#),
+            ("text.contract", b"shape Entry\n  value: string\ncomponent App\n  view\n    text \"exactMIDI() and sequence\"\n"),
+        ],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let steps = out.result["checklist"].as_array().unwrap();
+    for (file, reason) in [
+        ("beat", "transport"),
+        ("app", "ready"),
+        ("midi", "MIDI"),
+        ("sequence", "sequence playback"),
+        ("timed", "sampler"),
+        ("hit", "sampler"),
+        ("capture", "@exact/media-capture"),
+        ("stream", "pcmTap"),
+        ("copy", "unchanged"),
+        ("alias", "unchanged"),
+        ("local", "unchanged"),
+        ("text", "ready"),
+    ] {
+        let step = steps
+            .iter()
+            .filter_map(|s| s.as_str())
+            .find(|s| s.starts_with(&format!("{file}.contract:")))
+            .unwrap();
+        assert!(step.contains(reason), "{step}");
+        if !matches!(reason, "ready" | "unchanged") {
+            assert!(
+                step.contains("unavailable in the beta") && !step.contains("ready"),
+                "{step}"
+            );
+        }
+    }
+    assert_eq!(std::fs::read(dir.0.join("beat.contract")).unwrap(), music);
+}

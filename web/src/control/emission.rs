@@ -69,10 +69,6 @@ pub(crate) fn owned(template: &str) -> Cow<'_, str> {
     out.into()
 }
 
-pub(crate) fn routed_payload(index: u32, body: &str) -> String {
-    format!("{{const p{index}={PAYLOAD};{body}}}")
-}
-
 // A plain row needs its input guard and press handler even when no control is managed.
 macro_rules! row_hooks {
     ($($(#[$doc:meta])* $field:ident: $ty:ty = $plain:expr,)+) => {

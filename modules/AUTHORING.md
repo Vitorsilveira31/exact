@@ -52,6 +52,24 @@ The mutation's `then` action runs on a successful reply.
 Use lowercase words separated by hyphens for the slug.
 Keep the directory under the app root. Provider files must be regular files.
 
+Then read the part you need:
+
+- [Install a device module](#install-a-device-module): the ready-made camera, scanner, storage and other modules.
+- [Port a label scanner](#port-a-label-scanner): read text in a photo on the device.
+- [Keep files between launches](#keep-files-between-launches): durable, cached and account files.
+- [Tell a refresh from a relaunch](#tell-a-refresh-from-a-relaunch): read a process identifier.
+- [Choose the public interface](#choose-the-public-interface): members, records and 64-bit integers.
+- [Cancel a thumbnail read when its key changes](#cancel-a-thumbnail-read-when-its-key-changes): stop work that a row no longer needs.
+- [Implement the same member on each host](#implement-the-same-member-on-each-host): the entry file, libraries and resources for each host.
+- [Pin Swift dependencies](#pin-swift-dependencies): one lock for every module's Swift packages.
+- [Reuse a Swift package result](#reuse-a-swift-package-result): convert a package's type to the module's.
+- [Build for a phone](#build-for-a-phone): preview builds and development signing.
+- [Build a widget](#build-a-widget): a native view with props and events.
+- [Ask for access](#ask-for-access): grants, permission prompts and location.
+- [Open a link in the app](#open-a-link-in-the-app): declare a route for a custom link.
+- [Rebuild after a native edit](#rebuild-after-a-native-edit): what a build can reuse.
+- [Check an update](#check-an-update): which packages an update can select.
+
 ## Install a device module
 
 Run `exact module install camera` from the app directory. Replace `camera`
@@ -545,7 +563,7 @@ the selected inputs. Warm the cache or include a local Maven repository
 in the SDK. Use the host Kotlin standard library. Resolve conflicting
 versions of a shared dependency before building.
 
-### Pin Swift dependencies
+## Pin Swift dependencies
 
 If two modules depend on remote Swift packages, resolve them together.
 Running `swift package resolve` inside one SDK sees only its dependencies.
@@ -610,7 +628,7 @@ Leave `.exact/SwiftPins/` out of version control. From a clean checkout,
 run `exact build ios --sdk simulator` and `exact build macos`. Both builds
 should use the committed pins without changing the lock.
 
-### Reuse a Swift package result
+## Reuse a Swift package result
 
 On iOS and macOS, a provider must return the Swift type Exact generates
 from `module.contract`. A package type with the same fields is a different
@@ -689,7 +707,7 @@ ignores extra keys.
 - Omitting `id` or `spelling` throws `DecodingError.keyNotFound` before
   the provider can return a reply.
 
-#### Keep SQLiteData dependencies inside a static framework
+### Keep SQLiteData dependencies inside a static framework
 
 If the provider build reports `missing required module 'GRDBSQLite'`,
 build the query and conversion together outside the app. This also lets
@@ -763,7 +781,7 @@ it twice. In `Words.swift`, replace `import Lexicon` with
 `try await WordReader.lookup(id: args.id, as: WordReply.self)`. Rebuild
 the framework when the query or its dependencies change.
 
-### Build for a phone
+## Build for a phone
 
 Start with the toolchain pinned by the app. Use Xcode on a Mac for iOS
 modules or the Android SDK, NDK, Kotlin and JDK 17 for Android. The first
@@ -797,7 +815,7 @@ The Kotlin function takes a final suspending `emit` callback and returns
 its terminal value. Keep work scoped to the supplied context. Never route
 a result to whichever screen happens to be current.
 
-#### Sign a development build for your iPhone
+### Sign a development build for your iPhone
 
 On a Mac with Xcode, use an Apple Development identity already in your
 Keychain and a current [development provisioning profile](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles).
@@ -838,7 +856,7 @@ launches the app, upgrades it in place and confirms the saved data survives.
 Its tests sign with a self-signed identity and a synthetic profile, so no
 Apple-issued development certificate or iOS profile has been through it.
 
-##### Sign externally
+#### Sign externally
 
 For CI or a separate signer, run `exact build ios --sdk device --unsigned`.
 AppDrop also requires `--unsigned` and signs its own preview archives.
@@ -896,7 +914,7 @@ Compare the displayed entitlements with the expanded template. Install
 the printed app path through Xcode’s Devices and Simulators window.
 Only the device can confirm that the profile authorizes the installation.
 
-### Build a widget
+## Build a widget
 
 Use [the input declaration](../apps/shop/modules/item-entry/module.contract)
 and its five providers to see the same prop, `prompt`, and event, `entered`,
@@ -982,7 +1000,7 @@ when its preferred size changes. The host ignores stale mount updates.
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
-#### Show a hosted page on iOS
+### Show a hosted page on iOS
 
 For a hosted checkout, use an app-owned widget in place of `iframe`.
 Run `exact module new hosted-page` and replace the contents of
@@ -1021,7 +1039,7 @@ change after Swift emits the event, so check that the ID still matches
 in Contract before changing state. The native views recipe in the Contract
 reference shows both checks under “Matching delayed events to a page load”.
 
-#### Fit a short HTML note to the pane on iOS and macOS
+### Fit a short HTML note to the pane on iOS and macOS
 
 For a `WKWebView` between native rows, set the width in Contract and leave
 the height automatic. Call `events.intrinsicSize` with **the assigned width

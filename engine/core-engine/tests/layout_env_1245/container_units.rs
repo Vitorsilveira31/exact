@@ -598,3 +598,41 @@ fn moving_edge_keeps_the_controller_and_scroll_reader_while_the_policy_changes()
         assert!(scene.row::<NativeViewData>(list.node).is_none());
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn duo_status_bar_toggles_on_the_same_controller_and_scroll_view() {
+    use exact_engine_api::Event;
+    use exact_scene::{Chrome, SystemBars};
+
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/duo-lab/app.contract");
+    let plan = contract::compile_path(&path).unwrap();
+    let mut engine = grouped::uikit(&plan, host(sample_at(466., 678.).viewport()));
+    engine.open("/combos").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let node = node_id(&mut engine, "open-status-bar");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
+    let route = mounted(&mut engine, &scene, "status-bar-root");
+    let scroll = mounted(&mut engine, &scene, "status-bar-scroll");
+    for (step, visibility) in [1, 2, 1].into_iter().enumerate() {
+        if step > 0 {
+            let node = node_id(&mut engine, "status-bar-toggle");
+            engine.post(Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+        assert_eq!(engine.url(), "/safe-areas/status-bar");
+        assert_eq!(mounted(&mut engine, &scene, "status-bar-root"), route);
+        assert_eq!(mounted(&mut engine, &scene, "status-bar-scroll"), scroll);
+        let chrome = scene.row::<Chrome>(route.node).unwrap().0;
+        assert_eq!((chrome.large, chrome.scroll), (0, scroll.node));
+        assert_eq!(
+            scene.row::<SystemBars>(route.node).unwrap().0.visibility,
+            visibility
+        );
+    }
+}

@@ -157,4 +157,11 @@ internal class Tier2Host {
         buf.get(utf8Scratch, 0, len)
         return String(utf8Scratch, 0, len, StandardCharsets.UTF_8)
     }
+
+    fun inlineSelection(id: Int): ((Int, Int) -> List<android.graphics.RectF>)? {
+        val doc = nodeDocs[id] ?: nodeWires[id]?.let { wire ->
+            ExglWire.decodeWire(wire)?.also { nodeDocs[id] = it }
+        } ?: return null
+        return { start, end -> GlyphTextRenderer.selectionRects(doc, start, end) }
+    }
 }

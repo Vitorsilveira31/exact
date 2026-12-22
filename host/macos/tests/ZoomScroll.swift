@@ -40,7 +40,8 @@ private enum EdgeGesture: CaseIterable {
 // Check before the first frame. A restored offset can flash for one frame
 // even when the animation finishes at the right destination.
 @MainActor private func checkReveal(
-  _ scroll: SceneScrollView, alongside native: NSScrollView, to target: CGPoint, change: () -> Void
+  _ scroll: SceneScrollView, alongside native: NSScrollView, from start: CGPoint? = nil,
+  to target: CGPoint, change: () -> Void
 ) {
   let host = scroll.host!
   let snapshot = host.snapshot!
@@ -58,6 +59,7 @@ private enum EdgeGesture: CaseIterable {
   NSAnimationContext.runAnimationGroup { context in
     context.duration = 0.1
     commands.apply(host, 35, 32)
+    if let start { plain.scroll(to: start) }
     plain.animator().setBoundsOrigin(target)
   } completionHandler: {
     finished = true
@@ -68,9 +70,14 @@ private enum EdgeGesture: CaseIterable {
     "reveal to \(target) started at \(clip.bounds), AppKit at \(plain.bounds)")
   let deadline = Date().addingTimeInterval(2)
   while !finished && Date() < deadline {
-    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    _ = RunLoop.main.run(mode: .default, before: deadline)
   }
-  precondition(finished && clip.bounds.origin == target && plain.bounds.origin == target)
+  let destination = native.backingAlignedRect(
+    CGRect(origin: target, size: plain.bounds.size), options: .alignAllEdgesNearest
+  ).origin
+  precondition(
+    finished && clip.bounds.origin == destination && plain.bounds.origin == destination,
+    "reveal to \(target) stopped at \(clip.bounds.origin), AppKit at \(plain.bounds.origin)")
 }
 
 MainActor.assumeIsolated {
@@ -131,9 +138,9 @@ MainActor.assumeIsolated {
         strip.reflectScrolledClipView(clip)
         precondition(abs(clip.scrollPosition.x - start) < pixel / 2)
       }
-      @MainActor func resize(_ width: CGFloat, from distance: CGFloat) {
+      @MainActor func resize(_ width: CGFloat, from distance: CGFloat, extra: CGFloat = 0) {
         let pane = CGSize(width: width, height: 140)
-        let document = CGSize(width: max(width, 378), height: 140)
+        let document = CGSize(width: max(width, 378 + extra), height: 140)
         updateAppScrollExtent(strip, document, paneSize: pane) { strip.frame.size = pane }
         strip.layoutSubtreeIfNeeded()
         let range = clip.scrollRange.width
@@ -164,24 +171,55 @@ MainActor.assumeIsolated {
           precondition(clip.scrollPosition.x == (dx < 0 ? 8 : 10) && !strip.isLiveScrolling)
         }
         resize(300, from: 78)
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        // Fractional content ends between two backing pixels on any display.
+        for extra in [0, 0.75 * pixel]
+        where !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
           move()
-          resize(368, from: start)
+          resize(368, from: start, extra: extra)
+          precondition(abs(clip.scrollPosition.x - 10 - extra) < 1e-6)
           let native = NSScrollView(frame: strip.frame)
           native.automaticallyAdjustsContentInsets = false
           native.documentView = FlippedDocumentView(frame: strip.flippedDoc.frame)
           host.addSubview(native)
           native.layoutSubtreeIfNeeded()
           native.contentView.scroll(to: clip.bounds.origin)
-          checkReveal(strip, alongside: native, to: CGPoint(x: 4, y: 0)) {
+          // Round the reference origin down at the trailing limit.
+          let aligned = native.backingAlignedRect(clip.bounds, options: .alignAllEdgesOutward)
+          checkReveal(strip, alongside: native, from: aligned.origin, to: CGPoint(x: 4, y: 0)) {
             native.frame.size.width = 300
             native.layoutSubtreeIfNeeded()
-            resize(300, from: native.contentView.scrollPosition.x)
+            resize(300, from: native.contentView.scrollPosition.x, extra: extra)
           }
           native.removeFromSuperview()
         }
       }
     }
+  }
+
+  // There is no pixel inside the horizontal range of a full-width document
+  // when the list itself starts a quarter pixel from the window edge.
+  if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    zoom(1)
+    let gap = 0.25 / window.backingScaleFactor
+    let frame = NSMakeRect(gap, 0, 200, 120)
+    let list = SceneScrollView(nodeId: 33, frame: frame)
+    let native = NSScrollView(frame: frame)
+    list.host = host
+    host.views[33] = list
+    list.updateExtent(CGSize(width: 200, height: 300))
+    native.automaticallyAdjustsContentInsets = false
+    native.documentView = FlippedDocumentView(frame: list.flippedDoc.frame)
+    for view in [list, native] {
+      host.addSubview(view)
+      view.layoutSubtreeIfNeeded()
+      view.contentView.scroll(to: CGPoint(x: 0, y: 40.06))
+    }
+    precondition(list.contentView.scrollRange.width == 0)
+    checkReveal(list, alongside: native, from: CGPoint(x: -gap, y: 40), to: .zero) {}
+    precondition(list.mainAxis().position == .zero)
+    host.views[33] = nil
+    list.removeFromSuperview()
+    native.removeFromSuperview()
   }
 
   // A safe edge can add just one backing pixel of travel to an otherwise fitting row.
@@ -440,6 +478,65 @@ MainActor.assumeIsolated {
   pane.addSubview(scroll)
   pane.layoutSubtreeIfNeeded()
   precondition(NSEdgeInsetsEqual(clip.contentInsets, credit))
+}
+
+// The nearest pixel to either end can lie outside the range. Reach every edge on both axes.
+MainActor.assumeIsolated {
+  let window = NSWindow(
+    contentRect: NSMakeRect(40, 40, 400, 300), styleMask: [.borderless], backing: .buffered,
+    defer: false)
+  let native = NSScrollView(frame: NSMakeRect(0, 0, 200, 100))
+  let clip = RangeClipView()
+  native.contentView = clip
+  let pixel = 1 / window.backingScaleFactor
+  native.automaticallyAdjustsContentInsets = false
+  window.contentView!.addSubview(native)
+  for part in [0.25, 0.75] {
+    let extra = part * pixel
+    native.contentInsets = NSEdgeInsets(top: 10 + extra, left: 20 + extra, bottom: 0, right: 0)
+    native.documentView = FlippedDocumentView(frame: NSMakeRect(0, 0, 300 + extra, 250 + extra))
+    native.layoutSubtreeIfNeeded()
+    let range = clip.scrollRange
+    for x in [range.minX, range.maxX] {
+      for y in [range.minY, range.maxY] {
+        clip.scroll(to: CGPoint(x: x, y: y))
+        clip.alignRevealStart(in: native, range: range)
+        let expected = CGPoint(x: x < 0 ? -20 : 100, y: y < 0 ? -10 : 150)
+        precondition(
+          clip.bounds.origin == expected,
+          "aligned (\(x), \(y)) to \(clip.bounds.origin), expected \(expected)")
+      }
+    }
+    let bounce = CGPoint(x: range.maxX + 2 * pixel, y: range.minY - 2 * pixel)
+    clip.scroll(to: bounce)
+    precondition(clip.bounds.origin == bounce)
+    clip.alignRevealStart(in: native, range: range)
+    precondition(
+      abs(clip.bounds.minX - bounce.x) <= pixel / 2
+        && abs(clip.bounds.minY - bounce.y) <= pixel / 2,
+      "alignment ended an elastic scroll at \(clip.bounds.origin)")
+  }
+  // Zoom makes a toolbar inset fractional. AppKit cancels the animation if aligning the start
+  // again changes even its last digit. A page sized in pixels gives the same numbers on any display.
+  let page = FlippedDocumentView(frame: NSMakeRect(0, 0, 800 * pixel, 600 * pixel))
+  window.contentView!.addSubview(page)
+  page.addSubview(native)
+  for zoom in [0.67, 0.8, 1.1, 1.33] {
+    page.setBoundsSize(NSSize(width: 400 / zoom, height: 300 / zoom))
+    for gap in [0, 0.25, 0.5, 0.8] {
+      native.frame = NSMakeRect(gap / zoom / 2, gap / zoom / 2, 200, 120)
+      native.contentInsets = NSEdgeInsets(top: 52 / zoom, left: 0, bottom: 0, right: 0)
+      native.documentView = FlippedDocumentView(frame: NSMakeRect(0, 0, 200, 300))
+      native.layoutSubtreeIfNeeded()
+      let range = clip.scrollRange
+      clip.scroll(to: CGPoint(x: range.minX, y: range.maxY))
+      clip.alignRevealStart(in: native, range: range)
+      let start = clip.bounds.origin
+      let shown = native.backingAlignedRect(clip.bounds, options: .alignAllEdgesNearest).origin
+      precondition(
+        start == shown, "at \(zoom) and \(gap) pixels the start \(start) aligns to \(shown)")
+    }
+  }
 }
 
 MainActor.assumeIsolated {

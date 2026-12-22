@@ -70,6 +70,8 @@ In `app.contract`, accept only newer edits from the current epoch. Update
 `(epoch, ack)` with the request. Show the result only if both numbers
 still match when it returns.
 
+**Targets** iOS
+
 ```contract app.contract
 use Edit, query-field from "local/search"
 
@@ -194,11 +196,14 @@ module:
     event navigationFailed(failure: PageFailure)
 ```
 
+This excerpt requires an existing Swift implementation of `hosted-page`.
+The fragments below do not form a standalone app.
+
 In `app.contract`, increment the number on every selection or retry,
 including a return to the same URL. Leave it alone for a tint change.
 Check the number before applying the event.
 
-```contract app.contract
+```fragment app.contract
 use hosted-page, PageFailure from "local/hosted-page"
 
 component App:
