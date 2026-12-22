@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 fn android_list_borders() {
-    let mut counts = [0; 4];
+    let mut counts = [0; 3];
     for (name, expected, src) in border_cases::matrix() {
         let plan = match contract::compile(&src) {
             Ok(p) => p,
@@ -28,16 +28,23 @@ fn android_list_borders() {
             refusal.is_some(),
             "{name}"
         );
-        match expected {
-            "refuse" => counts[1] += 1,
-            "existing" => counts[2] += 1,
-            _ => {
-                counts[3] += 1;
-                product(name, expected, plan);
+        if expected == "refuse" {
+            counts[1] += 1;
+        } else {
+            counts[2] += 1;
+            if name == "clearcolor0" {
+                assert!(!exact_core_link::plan_uses_colour_roles(&plan));
             }
+            if matches!(expected, "guard" | "canvas") {
+                assert!(exact_core_link::plan_uses_colour_roles(&plan));
+                if cfg!(exact_no_scene_colours) {
+                    continue;
+                }
+            }
+            product(name, expected, plan);
         }
     }
-    assert_eq!(counts, [26, 132, 6, 14]);
+    assert_eq!(counts, [26, 132, 20]);
 }
 
 fn product(name: &str, expected: &str, plan: Plan) {
@@ -72,12 +79,20 @@ fn product(name: &str, expected: &str, plan: Plan) {
         "boundary",
         "reverse",
         "constant",
-        "membership"
+        "membership",
+        "isolated0",
+        "isolated1",
+        "clearcolor0",
+        "clearcolor1",
+        "derivedink",
+        "deriveguard"
     );
 }
 
 fn check(mut engine: impl Engine, expected: &str) {
-    engine.open("/").unwrap();
+    engine
+        .open("/")
+        .unwrap_or_else(|err| panic!("{expected}: {err:?}"));
     let mut scene = Snapshot::default();
     let steps: &[&str] = match expected {
         "pick" | "long" | "hide" => &["start", "B", "A"],
@@ -145,12 +160,25 @@ fn check(mut engine: impl Engine, expected: &str) {
                     "reverse" if step == "clear" => (1., grey),
                     "present" | "absent" | "empty" | "reverse" | "off" => (0., 0),
                     "same" => (3., blue),
+                    "ink" => (3., if picked_b { 0x112233ff } else { 0xaacceeff }),
+                    "canvas" => (3., 0),
+                    "guard" => (if picked_a { 2. } else { 1. }, 0),
                     "flip" if picked_a => (2., pink),
                     "boundary" if step == "both" => (2., pink),
                     "flip" | "boundary" => (1., grey),
                     _ => panic!("{expected}"),
                 };
-                edge(find(&mut engine, "probe"), width, ink);
+                let node = find(&mut engine, "probe");
+                edge(node, width, ink);
+                #[cfg(not(exact_no_scene_colours))]
+                if matches!(expected, "guard" | "canvas") {
+                    let (roles, _) = scene.row::<exact_scene::ColourRoles>(node).unwrap();
+                    assert_eq!(
+                        [roles.top, roles.right, roles.bottom, roles.left],
+                        [exact_scene::ColourRole::CanvasText; 4],
+                        "{expected} {step}"
+                    );
+                }
             }
         }
     }

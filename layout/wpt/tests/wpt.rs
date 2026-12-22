@@ -546,6 +546,28 @@ A<br>AB<br>B
     }
 
     #[test]
+    fn seeded_checks_cannot_select_the_readings_inline_styles() {
+        let page = r#"<style>.row {display:flex;width:24px}</style>
+            <div class="row" id="a" style="width:30px" data-expected-width="30"></div>
+            <div class="row" data-expected-width="24"></div>"#;
+        for before in [
+            "",
+            "document.body.offsetHeight;",
+            "document.getElementById('a').style.width = '30px';",
+        ] {
+            let check =
+                |selector: &str| format!("<script>{before}checkLayout('{selector}')</script>");
+            admit(page, &check(".row"));
+            admit(page, &check(".row, div[style-key]"));
+            for selector in ["div[style]", "div[STYLE^=width]", ".row, div[style|=width]"] {
+                refuse(page, &check(selector), "style selector");
+            }
+            let unfinished = format!("<script>{before}checkLayout('div[style]', false)</script>");
+            refuse(page, &unfinished, "checkLayout sequence");
+        }
+    }
+
+    #[test]
     fn seeded_static_selectors_and_additive_lengths_keep_their_meaning() {
         let page = r#"
           <style>

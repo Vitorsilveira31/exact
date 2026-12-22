@@ -508,7 +508,13 @@ impl super::CoreLayoutDriver {
         text: &DriverText,
         markdown: bool,
     ) -> Rc<dyn MeasureLeaf> {
-        let natural = self.intrinsic.get(&id).copied();
+        // Keep the source measurement for a later auto axis, but give a fully
+        // sized image the same flex minimum it had before the decode.
+        let natural = self.intrinsic.get(&id).copied().filter(|_| {
+            !exact_core::style_ir::ANDROID_IMAGE_SIZES
+                || kind != LayoutKind::Image
+                || style.needs_image_size()
+        });
         let reservation = self.reservations.get(&id).cloned();
         #[cfg(exact_select_control)]
         let reservation = self.option_labels(id, kind).or(reservation);

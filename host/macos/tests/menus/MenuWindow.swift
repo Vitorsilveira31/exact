@@ -167,6 +167,14 @@ extension ExactMacAppDelegate {
       precondition(chord != MacKeyChord.parse("Meta+\(name)"))
     }
     precondition(MacKeyChord.parse("Meta+Shift+F12") != MacKeyChord.parse("Meta+F12"))
+    let backTab = String(UnicodeScalar(NSBackTabCharacter)!)
+    let tabs: [(String, NSEvent.ModifierFlags)] = [
+      ("Shift+Tab", .shift), ("Control+Shift+Tab", [.control, .shift]),
+    ]
+    for (spec, flags) in tabs {
+      precondition(MacKeyChord.from(key(backTab, flags, 48)) == MacKeyChord.parse(spec), spec)
+    }
+    precondition(MacKeyChord.from(key("\t", .control, 48)) == MacKeyChord.parse("Control+Tab"))
     let selectAll = edit.items.first { $0.action == #selector(NSText.selectAll(_:)) }!
     guard selectAll.keyEquivalent.isEmpty, message.items.last?.keyEquivalent == "a" else {
       fatalError("Select All shadowed the app's shortcut outside the editor")

@@ -42,3 +42,83 @@ impl Viewport {
         self.shown = self.pixels;
     }
 }
+
+impl Targets {
+    pub fn capture(&self, input: Input) -> Message {
+        Message {
+            #[cfg(all(windows, feature = "text-drag"))]
+            lift: None,
+            #[cfg(feature = "button-access")]
+            button: None,
+            input,
+            #[cfg(all(windows, feature = "slider"))]
+            drag: None,
+            #[cfg(all(windows, feature = "post-attention"))]
+            minimized_at: if matches!(input, Input::Size(0, 0)) {
+                self.attention
+                    .as_ref()
+                    .map_or(0, |s| s.lock().unwrap().epoch())
+            } else {
+                0
+            },
+            #[cfg(all(windows, feature = "player"))]
+            navigation: None,
+            #[cfg(feature = "fields")]
+            field: None,
+            #[cfg(all(windows, feature = "copy-text"))]
+            press: None,
+            #[cfg(all(windows, feature = "text-export"))]
+            save: None,
+            #[cfg(all(windows, feature = "shortcut-menu"))]
+            choice: None,
+            window: self.clone(),
+            version: self.version.load(Ordering::Acquire),
+        }
+    }
+}
+
+#[cfg(feature = "text-drag")]
+pub(super) fn admit_drag<C: Sources>(plan: &Plan, writer: bool) -> Result<(), String> {
+    use exact_core_plan::{native_tables::transfer_property, vocab::PropId};
+    use exact_plan::{BindingKind, EventKind::*};
+
+    if !C::DRAG_TEXT || !writer {
+        return Err(
+            "Windows drag and drop needs DRAG_TEXT, copyText and a clipboard.write grant".into(),
+        );
+    }
+    for prop in plan.bindings.iter().filter(|b| b.kind == BindingKind::Prop) {
+        if let Some(key) = PropId::from_wire(prop.id).filter(|&p| transfer_property(p)) {
+            if !matches!(key, PropId::Draggable | PropId::TransferText) {
+                return Err(
+                    "Windows accepts only draggable links with DataTransfer(text=...)".into(),
+                );
+            }
+        }
+    }
+    if plan.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            Dragstart | Dragend | Dragenter | Dragover | Dragleave | Drop
+        )
+    }) {
+        return Err("Windows does not support drag and drop handlers".into());
+    }
+    for node in plan.nodes.iter() {
+        let count = |p: PropId| {
+            node.bindings
+                .iter()
+                .map(|id| plan.binding(id))
+                .filter(|b| b.kind == BindingKind::Prop && b.id == p as u16)
+                .count()
+        };
+        match (count(PropId::Draggable), count(PropId::TransferText)) {
+            (0, 0) => (),
+            (1, 1) if node.node_type == NodeType::Pressable as u8 && count(PropId::Href) == 1 => (),
+            _ => {
+                return Err("Put draggable and DataTransfer(text=...) together on one link".into())
+            }
+        }
+    }
+    Ok(())
+}

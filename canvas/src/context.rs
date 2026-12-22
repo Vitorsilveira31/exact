@@ -130,6 +130,16 @@ impl Env {
     }
 }
 
+/// Round only on readback. Display P3 drawing needs the full precision.
+fn shown(text: &str) -> String {
+    let Some(exact_color::Parsed::Wide(mut w)) = exact_color::parse(text) else {
+        return text.to_string();
+    };
+    // Chrome omits alpha if it is opaque before decimal rounding.
+    w.alpha = f64::from(w.alpha as f32);
+    w.css_with(|v, out| crate::font::push_number(out, v))
+}
+
 /// `DOMMatrix`'s 2D members, detached: what `get_transform` returns.
 pub type DomMatrix = Matrix;
 
@@ -1208,7 +1218,7 @@ impl Context2d {
     fn style(&self, fill: bool) -> Style {
         let g = self.g();
         match if fill { &g.state.fill } else { &g.state.stroke } {
-            Paint::Color(_, Some(text)) => Style::Color(text.to_string()),
+            Paint::Color(_, Some(text)) => Style::Color(shown(text)),
             Paint::Color(c, None) => Style::Color(c.serialize()),
             Paint::Gradient(id) => Style::Gradient(CanvasGradient {
                 id: *id,
@@ -1371,7 +1381,7 @@ impl Context2d {
     pub fn shadow_color(&self) -> String {
         let g = self.g();
         match &g.state.shadow_color {
-            (_, Some(text)) => text.to_string(),
+            (_, Some(text)) => shown(text),
             (c, None) => c.serialize(),
         }
     }

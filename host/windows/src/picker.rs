@@ -24,6 +24,8 @@ impl Message {
             self.input,
             Input::Up(..) | Input::MouseUp(..) | Input::Stroke("Enter" | " ", _, false)
         );
+        #[cfg(feature = "button-access")]
+        let activation = activation || self.button.as_ref().is_some_and(|button| !button.focus);
         let input = self.input;
         #[cfg(feature = "fields")]
         let input = match self.field {

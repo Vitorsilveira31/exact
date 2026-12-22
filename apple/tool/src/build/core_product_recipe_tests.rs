@@ -299,7 +299,7 @@ fn the_slot_parent_decides_whether_a_link_needs_inline_controls() {
     let titles = button_metrics::content(&plan).titles;
     assert_eq!(titles, [((1, 2), ["Save".to_owned()].into())].into());
     let inline = |plan: &exact_plan::Plan| {
-        swift_link::text_sources(&mut Vec::new(), false, false, plan, false)
+        swift_link::text_sources(&mut Vec::new(), false, false, plan, false).0
     };
     assert!(!inline(&plan));
     // Contract only permits explicit runs in a paragraph. A decoded plan can use a slot.

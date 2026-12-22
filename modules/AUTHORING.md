@@ -68,6 +68,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
+| [`storage`](#keep-files-between-launches) | iOS, macOS, Android | `storage.files` | None |
 
 Import the members you use, for example
 `use { requestCamera, camera-preview } from "local/camera"`.
@@ -309,7 +310,7 @@ in each `No double for` message. An unanswered call fails the test, even
 when the `app.ts` function catches the rejection, wins a race without it
 or does not await it.
 
-To share state across calls on iOS, see [Keep a client for one iOS session](https://exact.expo.dev/docs/learn/typescript#keep-a-client-for-one-ios-session).
+To share state across calls on iOS, see [Keep a client for one iOS session](../docs/site/pages/typescript.md#keep-a-client-for-one-ios-session).
 
 ### Keep 64-bit IDs and revisions exact
 
@@ -515,9 +516,16 @@ version of the library or raise the app minimum and rebuild.
 
 Choose libraries without manifest components, `uses-feature` declarations,
 native shared objects, embedded assets, consumer shrinker rules or Prefab
-files. The builder reports unsupported contributions and missing approvals
-together. Each entry names the package and the path inside the archive
-and explains how to resolve the problem.
+files. The same manifest rules apply to the module's own
+`android/AndroidManifest.xml`. The builder reports unsupported contributions
+and missing approvals together. Each entry names the package and the
+manifest or archive path and explains how to resolve the problem.
+
+To find manifest problems before packaging, run `exact check android` or
+`exact build android --plan`. Both read the manifests of selected app-owned
+modules and of the AARs beside their Kotlin providers, and report missing
+permission approvals. Neither runs Gradle. A full build also checks the
+other archive entries and the libraries Gradle produces.
 
 To use a Gradle library, keep the Kotlin adapter alongside a standalone
 `android/SDK/` project. Supply a Java library or an Android library with

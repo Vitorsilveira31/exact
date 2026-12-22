@@ -48,6 +48,66 @@ fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
 }
 
 #[test]
+fn seeded_filter_retires_queued_and_returning_file_buttons() {
+    let names: Vec<_> = (0..40).map(|i| format!("Note {i:02}.txt")).collect();
+    let (root, mut app, copies, _wait) = listing(&names);
+    let show = |frame, _| Ok(frame);
+    let buttons = app.targets().watch_buttons();
+    app.dispatch(Input::Expose, show).unwrap();
+    let row = |n: usize| {
+        buttons
+            .current()
+            .iter()
+            .find(|b| b.name == format!("{}, 0 bytes", names[n]))
+            .map(|b| b.id)
+    };
+    let shortcut = |name: &str| {
+        buttons
+            .current()
+            .iter()
+            .find(|b| b.name == name)
+            .map(|b| b.shortcuts.clone())
+    };
+    assert_eq!(shortcut("Refresh").as_deref(), Some("F5"));
+    assert_eq!(shortcut("Note 00.txt, 0 bytes").as_deref(), Some(""));
+    let first = row(0).expect("visible first file");
+    assert!(row(39).is_none());
+    assert!(!buttons
+        .current()
+        .iter()
+        .any(|b| b.name.contains(root.path().to_str().unwrap())));
+    let queued = buttons.invoke(first).unwrap();
+    let (face, shown) = app.input_face().unwrap();
+    let mut filter = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    for value in ["39", ""] {
+        let edit = filter.replace(0..filter.units(), value).unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), show).unwrap();
+        assert!(buttons.invoke(first).is_none());
+        assert!(buttons.focus(first).is_none());
+        assert_eq!(row(39).is_some(), !value.is_empty());
+    }
+    app.deliver(queued, show).unwrap();
+    assert!(app.host.find("preview").is_none());
+    let fresh = row(0).unwrap();
+    assert_ne!(fresh, first);
+    app.deliver(buttons.invoke(fresh).unwrap(), show).unwrap();
+    assert_eq!(
+        app.host
+            .snapshot()
+            .name(app.host.find("preview").unwrap())
+            .as_deref(),
+        Some("Preview Note 00.txt, 0 bytes")
+    );
+    assert_eq!(app.host.focus(), app.host.find("preview"));
+    assert_eq!(
+        shortcut("Copy name of Note 00.txt").as_deref(),
+        Some("Control+C")
+    );
+    assert_eq!(app.input_face().unwrap().0.field, face.field);
+    assert!(copies.try_recv().is_err());
+}
+
+#[test]
 fn seeded_return_to_the_same_photo_group_restores_pixels() {
     let (root, mut app, _, wait) = listing(&["frame.png".into()]);
     let red = sample_pixels(1, 1, &[255, 0, 0, 255]);
@@ -237,8 +297,71 @@ fn seeded_expanded_photo_keeps_the_snapshot_and_returns_to_the_right_view() {
 }
 
 #[test]
+fn seeded_preview_copy_uses_only_the_visible_file_snapshot() {
+    let (root, mut app, copies, wait) = listing(&["Trip.md".into()]);
+    let path = root.path().join("Trip.md");
+    let text = "朝\t🚆\r\nnotes\n";
+    fs::write(&path, format!("\u{feff}{text}")).unwrap();
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    let chord = Held {
+        shift: true,
+        ..ctrl
+    };
+    let buttons = app.targets().watch_buttons();
+    key(&mut app, "Home", plain);
+    assert!(app.host.find("copy-text").is_none());
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    let shown = buttons.current();
+    let button = shown
+        .iter()
+        .find(|b| b.name == "Copy text of Trip.md")
+        .unwrap();
+    assert_eq!(button.shortcuts, "Control+Shift+C");
+    fs::write(&path, "changed").unwrap();
+    let (x, y) = point(&app, "drag-text");
+    let show = |f, _| Ok(f);
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    let drag = app.host.take_drag_source((x as f32, y as f32)).unwrap();
+    assert_eq!(drag.text(), text);
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    assert!(copies.try_recv().is_err());
+    assert!(app.host.find("copy").is_some());
+    key(&mut app, "c", ctrl);
+    assert_eq!(copies.try_recv().unwrap(), "Trip.md");
+    key(&mut app, "c", chord);
+    assert_eq!(copies.try_recv().unwrap(), text);
+    press(&mut app, "drag-text");
+    assert_eq!(app.host.focus(), app.host.find("reader"));
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), text);
+    key(&mut app, "Escape", plain);
+    let queued = buttons.invoke(button.id).unwrap();
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    app.deliver(queued, |f, _| Ok(f)).unwrap();
+    assert!(copies.try_recv().is_err());
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), "changed");
+    for bytes in [b"".as_slice(), b"\0"] {
+        key(&mut app, "Escape", plain);
+        fs::write(&path, bytes).unwrap();
+        key(&mut app, "Enter", plain);
+        settle(&mut app, &wait);
+        assert!(app.host.find("copy-text").is_none());
+        key(&mut app, "c", chord);
+        assert!(copies.try_recv().is_err());
+    }
+}
+
+#[test]
 fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
-    let (root, mut app, _, wait) = listing(&["Trip.md".into()]);
+    let (root, mut app, copies, wait) = listing(&["Trip.md".into()]);
     let path = root.path().join("Trip.md");
     fs::write(&path, "Ferry at noon").unwrap();
     let (face, shown) = app.input_face().unwrap();
@@ -263,23 +386,38 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     key(&mut app, "Home", plain);
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
-    assert_eq!(app.host.text("content").as_deref(), Some(trip.as_str()));
-    fs::write(&path, "Bridge only").unwrap();
-    key(&mut app, "Enter", ctrl);
-    let check = |app: &Display<DirectoryCalls>, place: &str, line: &str, text: &str| {
-        assert_eq!(app.host.text("match-position").as_deref(), Some(place));
-        assert_eq!(app.host.focus(), app.host.find("reader"));
-        assert_eq!(app.host.text(line).as_deref(), Some(text));
-        let port = app.host.presented().unwrap().scrollers[0];
+    let first = ("1 of 2 · Line 71", 71, "朝 FERRY or Ferry");
+    let last = ("2 of 2 · Line 134", 134, "Last ferry");
+    let hit = |app: &Display<DirectoryCalls>, compact, (place, line, text): (&str, usize, &str)| {
+        let (label, focus) = if compact {
+            ("preview-match", "preview")
+        } else {
+            ("match-position", "reader")
+        };
+        assert_eq!(app.host.text(label).as_deref(), Some(place));
+        assert_eq!(app.host.focus(), app.host.find(focus));
+        assert_eq!(
+            app.host.text(&format!("reader-line-{line}")).as_deref(),
+            Some(text)
+        );
+        let reader = app.host.find("reader").unwrap();
+        let ports = &app.host.presented().unwrap().scrollers;
+        let port = ports.iter().find(|p| p.node == reader).unwrap();
         assert!(port.offset > 0.);
+        if compact {
+            assert_eq!(port.port.h, 3 * 26);
+        }
         port.offset
     };
-    let first = check(&app, "1 of 2 · Line 71", "line-71", "朝 FERRY or Ferry");
+    let preview = hit(&app, true, first);
+    fs::write(&path, "Bridge only").unwrap();
+    key(&mut app, "Enter", ctrl);
+    let start = hit(&app, false, first);
+    assert_eq!(start, preview);
     key(&mut app, "F3", plain);
-    let last = check(&app, "2 of 2 · Line 134", "line-134", "Last ferry");
-    assert!(last > first);
+    assert!(hit(&app, false, last) > start);
     key(&mut app, "F3", plain);
-    check(&app, "1 of 2 · Line 71", "line-71", "朝 FERRY or Ferry");
+    hit(&app, false, first);
     key(
         &mut app,
         "F3",
@@ -288,13 +426,20 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
             ..plain
         },
     );
-    check(&app, "2 of 2 · Line 134", "line-134", "Last ferry");
+    hit(&app, false, last);
     key(&mut app, "Escape", plain);
-    assert_eq!(app.host.focus(), app.host.find("preview"));
-    assert_eq!(app.host.text("content").as_deref(), Some(trip.as_str()));
+    settle(&mut app, &wait);
+    hit(&app, true, last);
+    key(&mut app, "Enter", ctrl);
+    hit(&app, false, last);
+    key(&mut app, "Escape", plain);
     key(&mut app, "Escape", plain);
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
+    assert_eq!(
+        app.host.text("preview-match").as_deref(),
+        Some("No match in this copy")
+    );
     press(&mut app, "expand");
     assert_eq!(
         app.host.text("match-position").as_deref(),
@@ -307,9 +452,16 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     fs::write(&path, format!("{}Ferry", "\n".repeat(TEXT_BYTES - 5))).unwrap();
     key(&mut app, "Enter", plain);
     settle(&mut app, &wait);
+    let end = ("1 of 1 · Line 12284", 12284, "Ferry");
+    hit(&app, true, end);
     key(&mut app, "Enter", ctrl);
-    check(&app, "1 of 1 · Line 12284", "line-12284", "Ferry");
-    assert!(app.host.find("line-1").is_none());
+    hit(&app, false, end);
+    assert!(app.host.find("reader-line-1").is_none());
+    press(&mut app, "copy-text");
+    assert_eq!(
+        copies.try_recv().unwrap(),
+        fs::read_to_string(path).unwrap()
+    );
 }
 
 #[test]
@@ -377,6 +529,80 @@ fn seeded_sizes_round_once_after_summing_only_a_complete_file_range() {
     assert_eq!(label(&app, "preview"), "Preview f, 1470 bytes");
     key(&mut app, "ArrowUp", shift);
     assert_eq!(app.host.text("range-size").as_deref(), Some("2.9 KiB"));
+}
+
+#[test]
+fn seeded_newest_uses_the_displayed_times_until_refresh() {
+    let names = ["A.txt", "B.txt", "C.txt", "D.txt"].map(String::from);
+    let (root, mut app, copied, wait) = listing(&names);
+    let set_time = |index: usize, seconds| {
+        File::options()
+            .write(true)
+            .open(root.path().join(&names[index]))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    let midnight = 1_704_067_200;
+    fs::write(root.path().join("B.txt"), "The longest file").unwrap();
+    for (index, seconds) in [0, midnight, midnight + 3600, midnight + 3600]
+        .into_iter()
+        .enumerate()
+    {
+        set_time(index, seconds);
+    }
+    press(&mut app, "refresh");
+    settle(&mut app, &wait);
+    press(&mut app, "open-1");
+    press(&mut app, "preview");
+    settle(&mut app, &wait);
+    set_time(1, midnight + 86400);
+    press(&mut app, "newest");
+    assert_eq!(
+        app.host.text("content").as_deref(),
+        Some("The longest file")
+    );
+    assert_eq!(app.host.unanswered(), 0);
+    assert!(app.host.text("detail").unwrap().starts_with("B.txt"));
+    assert_eq!(
+        app.host.text("modified-1").as_deref(),
+        Some("2024-01-01 12:00 AM UTC")
+    );
+    assert_eq!(app.host.text("modified-0").as_deref(), Some("Date unknown"));
+    let plain = Held::default();
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Home", plain);
+    key(
+        &mut app,
+        "ArrowDown",
+        Held {
+            shift: true,
+            ..plain
+        },
+    );
+    key(
+        &mut app,
+        "c",
+        Held {
+            control: true,
+            ..plain
+        },
+    );
+    assert_eq!(copied.try_recv().unwrap(), "C.txt\nD.txt");
+    press(&mut app, "refresh");
+    settle(&mut app, &wait);
+    key(&mut app, "Home", plain);
+    assert!(app.host.text("detail").unwrap().starts_with("B.txt"));
+    assert_eq!(
+        app.host.text("modified-1").as_deref(),
+        Some("2024-01-02 12:00 AM UTC")
+    );
+    press(&mut app, "largest");
+    assert!(app.host.find("modified-1").is_none());
+    press(&mut app, "newest");
+    press(&mut app, "newest");
+    key(&mut app, "Home", plain);
+    assert!(app.host.text("detail").unwrap().starts_with("A.txt"));
 }
 
 #[test]

@@ -69,17 +69,24 @@ function hexColor(hex) {
   if (hex.length === 6 || hex.length === 8) return [p(0), p(2), p(4), (hex.length === 8 ? p(6) : 255) / 255];
   return null;
 }
-function component(t) {
+const CSS_NUMBER = /^[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i;
+function angle(t, readNumber) {
+  for (const [unit, scale] of [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]]) {
+    if (t.endsWith(unit)) {
+      const value = readNumber(t.slice(0, -unit.length));
+      return value === null ? null : { value, degrees: value * scale };
+    }
+  }
+  return null;
+}
+function component(t, readHue) {
   if (t === "none") return { num: 0 };
   if (t.endsWith("%")) { const v = number(t.slice(0, -1)); return v === null ? null : { pct: v }; }
-  for (const [unit, per] of [["deg", 1], ["grad", 0.9], ["rad", 180 / Math.PI], ["turn", 360]]) {
-    if (t.endsWith(unit)) { const v = number(t.slice(0, -unit.length)); return v === null ? null : { num: v * per }; }
-  }
-  const v = number(t);
-  return v === null ? null : { num: v };
+  const v = readHue ? readHue(t) ?? angle(t, readHue)?.degrees : number(t);
+  return v == null ? null : { num: v };
 }
 function number(t) {
-  if (!t || !/^[0-9.eE+-]+$/.test(t)) return null;
+  if (!CSS_NUMBER.test(t)) return null;
   const v = Number(t);
   return Number.isFinite(v) ? v : null;
 }
@@ -94,26 +101,31 @@ function hsl(h, s, l) {
   const f = (n) => { const k = (n + h / 30) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.min(Math.max(Math.min(k - 3, 9 - k), -1), 1); };
   return [f(0), f(8), f(4)];
 }
+function modernArgs(body) {
+  const [main, alpha, extra] = body.split("/", 3);
+  if (extra !== undefined) return null;
+  const parts = main.trim().split(/\s+/, 4);
+  return parts.length === 3 ? [parts, alpha?.trim()] : null;
+}
 function functional(name, body) {
-  body = body.trim();
   const legacy = body.includes(",");
   let parts, alpha;
   if (legacy) {
     parts = body.split(",").map((p) => p.trim());
-    if (parts.some((p) => !p || p.includes(" ") || p.includes("/"))) return null;
+    // The comma syntax has no `none` (CSS Color 4 §4.1.2).
+    if (parts.includes("none")) return null;
     if (parts.length === 4) alpha = parts.pop(); else if (parts.length !== 3) return null;
   } else {
-    const [main, a] = body.includes("/") ? body.split("/") : [body, undefined];
-    if (a !== undefined && !a.trim()) return null;
-    alpha = a === undefined ? undefined : a.trim();
-    parts = main.trim().split(/\s+/);
-    if (parts.length !== 3) return null;
+    const args = modernArgs(body);
+    if (!args) return null;
+    [parts, alpha] = args;
   }
-  const c = parts.map(component);
+  const rgb = name === "rgb" || name === "rgba";
+  const c = [component(parts[0], rgb ? null : number), component(parts[1]), component(parts[2])];
   if (c.some((x) => !x)) return null;
   const a = alphaOf(alpha);
   if (a === null) return null;
-  if (name === "rgb" || name === "rgba") {
+  if (rgb) {
     const pct = c.filter((x) => x.pct !== undefined).length;
     if (legacy && pct !== 0 && pct !== 3) return null;
     const v = (x) => (x.pct !== undefined ? (x.pct * 255) / 100 : x.num);
@@ -169,25 +181,24 @@ function wide(name, body) {
     space = t.slice(0, end); body = t.slice(end); kind = WIDE_SPACES[space];
   } else kind = WIDE[name];
   if (kind === undefined) return null;
-  if (body.includes(",")) return undefined;
-  const [main, a] = body.includes("/") ? body.split("/") : [body, undefined];
-  if (a !== undefined && !a.trim()) return undefined;
-  const parts = main.trim().split(/\s+/);
-  if (parts.length !== 3) return undefined;
-  const c = parts.map(component);
+  const args = modernArgs(body);
+  if (!args) return undefined;
+  const [parts, a] = args;
+  const polar = kind === 1 || kind === 3;
+  const c = [component(parts[0]), component(parts[1]), component(parts[2], polar ? fnum : null)];
   if (c.some((x) => !x)) return undefined;
   const pct = [[100, 125, 125], [100, 150, 0], [1, 0.4, 0.4], [1, 0.4, 0], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1], [1, 1, 1]][kind] ?? [1, 1, 1];
   const v = [];
   for (let i = 0; i < 3; i++) {
     if (c[i].pct === undefined) v.push(c[i].num);
-    else if ((kind === 1 || kind === 3) && i === 2) return undefined;
+    else if (polar && i === 2) return undefined;
     else v.push(c[i].pct / 100 * pct[i]);
   }
   if (kind <= 1) v[0] = Math.min(100, Math.max(0, v[0]));
   if (kind === 2 || kind === 3) v[0] = Math.min(1, Math.max(0, v[0]));
-  if (kind === 1 || kind === 3) { v[1] = Math.max(0, v[1]); v[2] = ((v[2] % 360) + 360) % 360; }
+  if (polar) { v[1] = Math.max(0, v[1]); v[2] = ((v[2] % 360) + 360) % 360; }
   let alpha = 1;
-  if (a !== undefined) { const x = component(a.trim()); if (!x) return undefined; alpha = x.pct !== undefined ? x.pct / 100 : x.num; }
+  if (a !== undefined) { const x = component(a); if (!x) return undefined; alpha = x.pct !== undefined ? x.pct / 100 : x.num; }
   alpha = Math.min(1, Math.max(0, alpha));
   const rad = (d) => d * Math.PI / 180;
   const lin = kind === 0 ? labToLinear(v[0], v[1], v[2]) : kind === 1 ? labToLinear(v[0], v[1] * Math.cos(rad(v[2])), v[1] * Math.sin(rad(v[2])))
@@ -200,10 +211,17 @@ function wide(name, body) {
     : mul3(XYZ_TO_SRGB, mul3(D50_TO_D65, v));
   const out = [...lin.map((x) => channel(fromLinear(x) * 255)), Math.round(alpha * 255) / 255];
   out.lin = lin;
-  // A component written `none` is missing (CSS Color 4 §4.4): 0 in the pixels, `none` in the text.
-  const shown = (t, n) => (t.trim() === "none" ? "none" : jsNumber(n));
-  const alphaText = a !== undefined && a.trim() === "none" ? " / none" : alpha < 1 ? ` / ${jsNumber(alpha)}` : "";
-  out.text = `${space ? `color(${space} ` : `${name}(`}${v.map((n, i) => shown(parts[i], n)).join(" ")}${alphaText})`;
+  if (space === "xyz") space = "xyz-d65";
+  const prefix = space ? `color(${space} ` : `${name}(`;
+  function write(format, opacity) {
+    // A missing component is zero in the pixels and `none` in the text (CSS Color 4 §4.4).
+    const channels = v.map((n, i) => parts[i] === "none" ? "none" : format(n));
+    const suffix = a === "none" ? " / none" : opacity < 1 ? ` / ${format(opacity)}` : "";
+    return prefix + channels.join(" ") + suffix + ")";
+  }
+  // Two Display P3 colours with the same getter text can draw different bytes.
+  out.text = write(jsNumber, alpha);
+  out.shown = write(writtenNumber, single(alpha));
   return out;
 }
 // A `display-p3` canvas's colours (LLP 1100 D12a; color/src/lib.rs
@@ -218,16 +236,19 @@ function operands(c, p3) {
 }
 /** A CSS colour as `[r, g, b, a]` (a wide one with its `.text`), `"current"`, or null. */
 export function parseColor(input) {
-  const s = String(input).trim().toLowerCase();
+  const raw = String(input);
+  // Reject non-CSS whitespace before trim() or split() can consume it.
+  if (/[^\S \t\n\r\f]/.test(raw)) return null;
+  const s = raw.trim().toLowerCase();
   if (s === "currentcolor") return "current";
   if (s === "transparent") return [0, 0, 0, 0];
   if (s.startsWith("#")) return hexColor(s.slice(1));
   const open = s.indexOf("(");
   if (open >= 0) {
     if (!s.endsWith(")")) return null;
-    const w = wide(s.slice(0, open).trim(), s.slice(open + 1, -1));
-    if (w !== null) return w ?? null;
-    return functional(s.slice(0, open).trim(), s.slice(open + 1, -1));
+    const name = s.slice(0, open), body = s.slice(open + 1, -1);
+    const w = wide(name, body);
+    return w === null ? functional(name, body) : w ?? null;
   }
   const i = NAMED.indexOf(s);
   return i >= 0 && i % 2 === 0 ? hexColor(NAMED[i + 1]) : null;
@@ -260,7 +281,7 @@ const GENERIC_KEYWORDS = ["serif", "sans-serif", "monospace", "cursive", "fantas
 const BASE_SIZE = 10;
 const defaultFont = () => ({ style: 0, weight: 400, stretch: 100, caps: 0, size: 10, families: ["sans-serif"] });
 function fnum(t) {
-  if (!/^[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?$/i.test(t)) return null;
+  if (!CSS_NUMBER.test(t)) return null;
   return Math.max(-F32_MAX, Math.min(F32_MAX, Number(t)));
 }
 // Keep all six digits in exponential notation (canvas/src/font.rs `push_number`).
@@ -356,13 +377,20 @@ export function parseFont(input) {
   const toks = fontTokens(String(input));
   if (!toks) return null;
   const f = defaultFont(); f.families = [];
-  let style = false, variant = false, weight = false, stretch = false, i = 0;
-  while (i < toks.length && i < 4) {
+  let variant = false, weight = false, stretch = false, i = 0;
+  for (let slot = 0; slot < 4 && i < toks.length; slot++) {
     const t = toks[i].toLowerCase();
     if (t === "normal") { i++; continue; }
-    if (!style && (t === "italic" || t === "oblique")) {
-      style = true; f.style = t === "italic" ? 1 : 2; i++;
-      if (t === "oblique" && toks[i] && ["deg", "grad", "rad", "turn"].some((u) => toks[i].toLowerCase().endsWith(u) && fnum(toks[i].slice(0, -u.length)) !== null)) i++;
+    if (!f.style && (t === "italic" || t === "oblique")) {
+      f.style = 1;
+      i++;
+      const slant = t === "oblique" && toks[i] ? angle(toks[i].toLowerCase(), fnum) : null;
+      if (slant) {
+        // Chrome checks the range before converting units, then keeps quarter degrees.
+        if (Math.abs(slant.value) > 90) return null;
+        if (slant.degrees < 14 || slant.degrees >= 14.25) f.style = 2;
+        i++;
+      }
       continue;
     }
     if (!variant && t === "small-caps") { variant = true; f.caps = 1; i++; continue; }
@@ -1136,7 +1164,7 @@ export class Recorder {
     const p = fill ? this._.state.fill : this._.state.stroke;
     if (p.gradient !== undefined) return new CanvasGradient(this._, p.gradient);
     if (p.pattern !== undefined) return new CanvasPattern(this._, p.pattern);
-    return p.text ?? serializeColor(p.color);
+    return p.color.shown ?? serializeColor(p.color);
   }
   get fillStyle() { return this._style(true); }
   set fillStyle(v) { this._setStyle(true, v); }
@@ -1168,7 +1196,7 @@ export class Recorder {
     if (k >= 0 && g.state.composite !== k) { g.state.composite = k; g.op(OP.Composite, [k]); }
   }
   // Shadows
-  get shadowColor() { const s = this._.state.shadow; return s.text ?? serializeColor(s.color); }
+  get shadowColor() { const s = this._.state.shadow; return s.color.shown ?? serializeColor(s.color); }
   set shadowColor(v) {
     const g = this._, c = g.color(v);
     if (!c) return;

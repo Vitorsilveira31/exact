@@ -184,7 +184,16 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
-        self.moving_mounts = reloadable || navigation || selection::moving_mounts(plan);
+        let material_container =
+            self.material && (reloadable || selection::material_container(plan));
+        self.moving_mounts = reloadable
+            || navigation
+            || selection::moving_mounts(plan)
+            || material_container && self.row_recycle;
+        self.ordered_materials = material_container && self.moving_mounts;
+        self.recycled_glass_groups = self.ordered_materials
+            && self.row_recycle
+            && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
         self.shortcuts = reloadable || selection::shortcuts(plan);
         self.button_hints = reloadable || selection::button_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -319,6 +328,7 @@ pub(super) struct SwiftHooks {
     pub text_styles: bool,
     pub typography: bool,
     pub inline_controls: bool,
+    pub text_controls: bool,
     pub button: bool,
     pub button_face: bool,
     pub radio_segments: bool,
@@ -383,6 +393,8 @@ pub(super) struct SwiftHooks {
     pub colour_scopes: bool,
     pub row_recycle: bool,
     pub moving_mounts: bool,
+    pub ordered_materials: bool,
+    pub recycled_glass_groups: bool,
     pub row_raster: bool,
     pub worker_engine: bool,
     pub scroll: bool,
@@ -430,6 +442,7 @@ pub(super) struct SwiftHooks {
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
     pub ibex_carrier: bool,
+    pub app_http: bool,
     pub delivery: DeliveryHooks,
     /// The sign-in hooks of an app whose manifest signs in, for its callback (`auth.rs`).
     pub auth: Option<String>,
@@ -841,6 +854,8 @@ impl SwiftHooks {
         gesture_hooks::emit_shadow(out, self);
         swift_sources! { out;
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
+            self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
+            self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
             self.shortcuts => [
                 include_str!("../../../swift/Shortcuts.swift"),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
@@ -1020,6 +1035,7 @@ impl SwiftHooks {
             super::captured_inputs::no_header_search(out);
         }
         window_hooks::emit_owner_hooks(out, self);
+        out.when(self.ibex_carrier && !self.app_http, super::APP_HTTP_STUB);
         out.when(self.ibex_carrier,
             "func installIbexCarrier(_ screen: ScreenController, _ view: SessionView) { IbexCarrierHost.attach(screen.prepareIbexCarrier() as? IbexCarrierHost, to: view) }\n\
              func closeIbexCarrierHost(_ view: SessionView) { IbexCarrierHost.detach(from: view) }\n",

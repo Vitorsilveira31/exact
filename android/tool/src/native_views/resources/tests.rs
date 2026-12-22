@@ -16,6 +16,7 @@ fn seeded_resource_inventory_refuses_replaced_files_and_unrelated_providers() {
                         data,
                         uncompressed_len: data.len(),
                         method: 0,
+                        crc: 0,
                     })
                     .unwrap();
             }

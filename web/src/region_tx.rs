@@ -100,7 +100,8 @@ impl TxDoc {
                     .extend(split.shells.iter().map(|(_, file)| (file.clone(), script)));
             }
             document_files.extend(split.shells.iter().map(|(_, file)| file.clone()));
-        } else if tx_split && !tx_docs.is_empty() {
+        } else if tx_split && !tx_docs.is_empty() && census.refusals.is_empty() {
+            // A refused projection has no activation script for the splitter to read.
             split = split_tx(plan, routes, tx_docs, files, census, import_map, all_tabs)
                 .map_err(err("Restore the transactional region split boundary"))?;
         }
@@ -475,10 +476,9 @@ fn split_tx(
         let runner = plan.boot(sample_url).map_err(|d| d.message)?;
         let arms = regions::selection(plan, &runner);
         let tabs = tab_keys::select_arms(plan, arms.clone());
-        let mut selected_plan = plan.selection();
+        let mut selected_plan = plan.route_selection(false);
         selected_plan.facts.route_arms = Some(arms);
         selected_plan.facts.tx_split = true;
-        selected_plan.facts.motion.clone_from(&plan.facts.motion);
         selected_plan.facts.release_single_session = true;
         selected_plan.facts.authored_tab_keys = tabs.authored.clone();
         selected_plan.facts.derive_cache.set(derives_flag);

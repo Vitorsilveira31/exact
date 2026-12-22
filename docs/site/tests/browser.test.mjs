@@ -509,11 +509,7 @@ test('copying delivers the agent prompt and the current article after navigation
 }));
 
 test('copying a prompt again restarts its confirmation and restores the label', () => withPage({}, async page => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async text => { window.copiedText = text; } },
-    });
-  });
+  await captureCopy(page);
   await page.clock.install({ time: 0 });
   await visit(page, '/docs/agents');
   await page.clock.pauseAt(60000);
@@ -697,18 +693,40 @@ test('published Markdown feedback follows the app policy', async () => {
   expect(archivedInstructions).toContain('EXACT_FEEDBACK=0');
 });
 
-function readSetupPrompt() {
-  const markdown = readFileSync(resolve(import.meta.dir, '../pages/home.md'), 'utf8');
-  return markdown.match(/^```prompt [^\n]*\n([\s\S]*?)\n```$/m)[1];
+function readPrompt(file) {
+  const markdown = readFileSync(file, 'utf8');
+  const prompt = markdown.match(/^```prompt [^\n]*\n([\s\S]*?)\n```$/m);
+  if (!prompt) throw new Error(`No prompt in ${file}`);
+  return prompt[1];
 }
 
-test('the home page copies the start prompt, and the whole setup prompt from its collapsed frame', () => withPage({}, async page => {
+async function captureCopy(page) {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: { writeText: text => { window.copiedText = text; return Promise.resolve(); } },
     });
   });
+}
+
+for (const guide of ['start', 'start-site']) {
+  test(`/docs/${guide} copies its full Markdown prompt with the lookup card and checks`, () => withPage({}, async page => {
+    const prompt = readPrompt(resolve(dist, `docs/${guide}.md`));
+    for (const step of ['/docs/agents/contract-card.md', 'exact check', 'exact test', 'exact verify']) {
+      expect(prompt).toContain(step);
+    }
+    await captureCopy(page);
+    await visit(page, `/docs/${guide}`);
+    await page.getByTestId('agent-prompt-copy').click();
+    await page.waitForFunction(() => typeof window.copiedText === 'string');
+    expect(await page.evaluate(() => window.copiedText)).toBe(prompt);
+  }));
+}
+
+const homeSource = resolve(import.meta.dir, '../pages/home.md');
+
+test('the home page copies the start prompt, and the whole setup prompt from its collapsed frame', () => withPage({}, async page => {
+  await captureCopy(page);
   await visit(page, '/docs');
   await page.getByTestId('agent-pill').click();
   await page.waitForFunction(() => typeof window.copiedText === 'string');
@@ -716,7 +734,7 @@ test('the home page copies the start prompt, and the whole setup prompt from its
   expect(guide).toContain('https://exact.expo.dev/docs/start.md');
 
   const setup = page.getByTestId('setup');
-  const setupPrompt = readSetupPrompt();
+  const setupPrompt = readPrompt(homeSource);
   expect(await setup.getByTestId('setup-prompt').isVisible()).toBe(true);
   expect(await setup.getByTestId('setup-prompt').textContent()).toBe(setupPrompt.split('\n\n').slice(0, 3).join('\n\n'));
   expect(await setup.getByTestId('setup-prompt-full').isVisible()).toBe(false);
@@ -737,7 +755,7 @@ test("without JavaScript the setup prompt links to the home page's Markdown, whi
   await page.getByTestId('setup').getByRole('link', { name: 'View markdown' }).click();
   const markdown = await opened;
   await markdown.waitForURL(origin + '/docs.md');
-  expect(await markdown.locator('body').innerText()).toContain(readSetupPrompt());
+  expect(await markdown.locator('body').innerText()).toContain(readPrompt(homeSource));
 }));
 
 test('the prompt follows every introductory paragraph', () => withPage({}, async page => {
@@ -830,7 +848,7 @@ test('search suggests guides and agent resources until the first letter', () => 
   const guide = paths.indexOf('/docs/learn/contract-for-humans');
   expect(paths.slice(guide, guide + 3)).toEqual(['/docs/learn/contract-for-humans', '/docs/packages', '/docs/learn/testing']);
   expect(await hits.getByText('For AI agents', { exact: true }).isVisible()).toBe(true);
-  expect(paths.at(-1)).toBe('/docs/agents');
+  expect(paths.slice(-2)).toEqual(['/docs/agents', '/docs/agents/contract-card']);
   expect(await page.getByTestId('search-dialog').innerText()).toContain('Search by');
   await page.clock.pauseAt(60000);
   const input = page.getByTestId('search-input');

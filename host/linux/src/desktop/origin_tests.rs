@@ -54,6 +54,7 @@ pub(in crate::desktop) fn channels(
     let (frames, pages) = unbounded();
     let (input, events) = mpsc::channel();
     let channels = worker::Channels {
+        opening: None,
         scale: 1,
         drain_on_close: true,
         system: Default::default(),

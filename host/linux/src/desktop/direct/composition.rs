@@ -157,6 +157,7 @@ impl Method {
 
 impl Editor {
     pub fn cancel_mark(&mut self) -> bool {
+        self.compose.cancel();
         if self.mark.take().is_some() {
             self.reset = true;
             true
@@ -210,6 +211,7 @@ impl Model {
         let Some(e) = &mut self.editor else {
             return;
         };
+        e.compose.cancel();
         if replace(&mut e.value, &mut e.cursor, &mut e.anchor, delete, text) {
             self.dirty = true;
             self.send_edit();
@@ -223,6 +225,7 @@ impl Method {
             self.entered = matches!(event, Event::Enter { .. });
             self.clear();
             if let Some(e) = &mut host.editor {
+                e.compose.cancel();
                 host.dirty |= e.mark.take().is_some();
             }
             return;

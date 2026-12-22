@@ -628,6 +628,7 @@ fn seeded_folder_reveal_cannot_edit_the_filter_copy_or_repeat() {
     for invalid in [
         source.replace("change(revealFolder)", "after(10, revealFolder)"),
         source.replace("change(revealFolder)", "change(copyName)"),
+        source.replacen("offset=-26", "offset=-matchIndex", 1),
         source.replace(scroll, r#"focus("filter")"#),
         source.replace(scroll, "choice = revealKey"),
         source.replace(scroll, &format!("{scroll}\n    copyName()")),
@@ -1104,12 +1105,14 @@ fn seeded_large_folder_bounds_the_page_and_renders_on_answer() {
     );
     let mut order_reached = false;
     let mut largest_reached = false;
-    for _ in 0..7 {
+    let mut newest_reached = false;
+    for _ in 0..8 {
         key(&mut display, "Tab", plain, false);
+        newest_reached |= display.host.focus() == Some(display.host.find("newest").unwrap());
         largest_reached |= display.host.focus() == Some(display.host.find("largest").unwrap());
         order_reached |= display.host.focus() == Some(display.host.find("order").unwrap());
     }
-    assert!(order_reached && largest_reached);
+    assert!(order_reached && largest_reached && newest_reached);
     assert_eq!(
         key(&mut display, "Enter", plain, false).as_deref(),
         Some("Tea")

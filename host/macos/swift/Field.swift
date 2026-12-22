@@ -721,6 +721,25 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     preconditionFailure("create SceneTextAreaScroll programmatically")
   }
 
+  // TextKit reflows the document on resize, but can leave the insertion
+  // point outside the clip. Follow it only if the reader could see it.
+  override func setFrameSize(_ newSize: NSSize) {
+    guard newSize.width != frame.width || newSize.height < frame.height,
+      let window, let editor = documentView as? SceneTextAreaView,
+      window.firstResponder === editor, editor.selectedRange().length == 0
+    else { return super.setFrameSize(newSize) }
+    let caret = editor.selectedRange()
+    let rect = editor.firstRect(forCharacterRange: caret, actualRange: nil)
+    let local = editor.convert(window.convertFromScreen(rect), from: nil)
+    let visible = documentVisibleRect
+    super.setFrameSize(newSize)
+    if rect.height > 0, local.minY >= visible.minY, local.maxY <= visible.maxY,
+      editor.selectedRange() == caret
+    {
+      editor.scrollRangeToVisible(caret)
+    }
+  }
+
   // A pending spelling check can outlive the editor. A temporary
   // detachment during reparenting keeps the same mounted field.
   override func viewDidMoveToSuperview() {

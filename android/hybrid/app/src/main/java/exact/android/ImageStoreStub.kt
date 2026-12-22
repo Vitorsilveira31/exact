@@ -5,6 +5,11 @@ import android.content.res.AssetManager
 import android.graphics.Bitmap
 import exact.android.HttpTransport
 
+typealias ImageTarget = Any
+typealias ImageEventHost = Any
+internal typealias ImageCacheKey = Any
+internal typealias AppImages<K, B> = Map<K, B>
+
 data class ImageDemandSpec(
     val url: String,
     val widthPx: Int,

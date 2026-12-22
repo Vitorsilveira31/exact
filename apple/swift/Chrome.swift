@@ -675,6 +675,8 @@ extension SessionView {
   ) -> ExactSceneChrome? {
     let row = chrome(node)
     if !arrangementOwnsBar(self, c) {
+      // UIKit reads both settings when it installs a stack or begins a push.
+      if row?.large == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }
       c.navigationItem.largeTitleDisplayMode = row?.large == 1 ? .always : .never
     }
     syncBlankLargeTitle(self, c, node)
@@ -725,7 +727,9 @@ extension SessionView {
     guard let s = snapshot else { return }
     for modalGroup in modalEntryGroups() {
       guard let nav = modals.navigation[modalGroup.group] else { continue }
-      applyBar(nav, modalGroup.entries, s) {
+      // Let UIKit choose the initial title height at the presented sheet size.
+      let layout = nav.viewIfLoaded?.window != nil || nav.sheetPresentationController == nil
+      applyBar(nav, modalGroup.entries, s, layout: layout) {
         deferPendingModalBarHidden(self, group: modalGroup.group, hidden: $0)
       }
     }
@@ -740,7 +744,7 @@ extension SessionView {
   }
   func applyBar(
     _ nav: UINavigationController, _ entries: [ExactSceneEntry], _ s: Snapshot,
-    column: Bool = false, deferHidden: (Bool) -> Bool = { _ in false }
+    column: Bool = false, layout: Bool = true, deferHidden: (Bool) -> Bool = { _ in false }
   ) {
     // A pushed page can hide its bar without changing the result root's title style.
     let results = column ? searchDetailRoot(nav) : nil
@@ -788,7 +792,7 @@ extension SessionView {
     if !hidden && nav.isNavigationBarHidden {
       nav.setNavigationBarHidden(false, animated: false)
     }
-    nav.view.layoutIfNeeded()
+    if layout { nav.view.layoutIfNeeded() }
     if !hidden { restoreBarEdge(nav) }
   }
   func applyNavigationChrome(

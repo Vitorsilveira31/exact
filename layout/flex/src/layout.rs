@@ -281,6 +281,9 @@ impl Layout {
         let children_len = ctx.tree.children(node).len();
         let empty = children_len == 0;
         let intrinsic_inline = space.needs_intrinsic_inline(s);
+        // An orthogonal parent leaves the inline fit to the child. The
+        // intrinsic pass itself measures the lines without that fit.
+        let orthogonal_fit = space.orthogonal_flow && !space.ignore_own_size[0];
         let skip_row_inline = !empty
             && c.main == 0
             && c.inner[0].is_none()
@@ -300,7 +303,8 @@ impl Layout {
             || (!skip_row_inline
                 && (!empty || check_text)
                 && (ratio_inline_floor
-                    || (c.inner[0].is_none() && (c.main == 0 || intrinsic_ratio))));
+                    || (c.inner[0].is_none()
+                        && (c.main == 0 || intrinsic_ratio || orthogonal_fit))));
         let phase = if check_text {
             Phase::CheckText { inline_size }
         } else {
@@ -479,11 +483,7 @@ impl Layout {
                 && natural_width_item(ctx.tree, ctx.arena, item.node, style);
             let q = if natural_row {
                 let space = item.base_space(style, &self.c, self.space.env);
-                Question {
-                    solver: solver(style),
-                    node: item.node,
-                    kind: QuestionKind::Layout(space),
-                }
+                item.question(style, QuestionKind::Layout(space))
             } else {
                 let mut q =
                     item.content_question(style, &self.c, ctx, self.space.env, fitted_inline);
@@ -1276,7 +1276,7 @@ impl Layout {
                         break;
                     }
                     let skip_cross =
-                        skip_cross && !self.items[self.i].refits_column_width(&self.c, ctx.tree);
+                        skip_cross && !self.items[self.i].refits_inline_size(&self.c, ctx.tree);
                     if skip_cross {
                         l.main_used += i64::from(self.targets[self.i].size.raw());
                     }

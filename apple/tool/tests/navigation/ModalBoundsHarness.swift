@@ -341,7 +341,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           "lost detail or inspector on expansion")
         checkOrder()
         checkMaterial()
-        host.checkInspectorTransfer(info, check)
+        await host.checkInspectorTransfer(info, check) { await waitUntil($0) }
         // A later reconciliation can hide a second presentation.
         _ = split.delegate?.splitViewController?(
           split, topColumnForCollapsingToProposedTopColumn: .secondary)

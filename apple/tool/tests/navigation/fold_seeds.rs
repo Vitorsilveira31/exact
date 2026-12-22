@@ -13,8 +13,14 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 92] {
+) -> [(PathBuf, &'static str, bool); 95] {
     [
+        (
+            "sheet_window_overlap",
+            "if scroll.window == nil, awaitingSheetBounds(route) { overlap = .init() }",
+            "",
+            "detached sheet borrowed the window overlap",
+        ),
         (
             "fixed_sheet_presenter",
             "if previous != size { sampleSheetPresenter(self) }",
@@ -114,6 +120,18 @@ pub fn viewport_seeds(
             "let trimExcess = policy?.mode != nil",
             "let trimExcess = policy?.mode != nil || (policy?.content ?? .zero) != .zero",
             "margin replaced native space",
+        ),
+        (
+            "inline_editor_footer",
+            "if position.bottom, reveal != nil,",
+            "if false, reveal != nil,",
+            "the list carried its footer above the keyboard",
+        ),
+        (
+            "inline_editor_old_column",
+            "position.offset.y = scroll.contentOffset.y",
+            "_ = scroll.contentOffset.y",
+            "the old column pushed the field above the keyboard",
         ),
         (
             "indicator_keyboard",

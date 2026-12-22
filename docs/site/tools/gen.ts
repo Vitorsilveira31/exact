@@ -21,6 +21,8 @@ import { defaultVersionLabel, imageSource, localImagePath, repoPath, versionIdPr
 const { agentRows, headTitles: latestHeadTitles, searchSuggestions, sections: latestSections, tabs: latestTabs } = navigation;
 const homeCards = navigation.homeCards ?? [];
 
+const movedPaths = Object.fromEntries(Object.entries(redirects).map(([from, to]) => [from, to.split('#')[0]]));
+
 const SITE = resolve(import.meta.dir, '..');
 const DOCS = resolve(SITE, '..');
 const REPO = resolve(DOCS, '..');
@@ -334,7 +336,7 @@ for (const declared of versionInputs) {
   const byRepoPath = new Map<string, Doc>();
   for (const d of docs) {
     if (!bySource.has(d.nav.source)) bySource.set(d.nav.source, d);
-    const rel = repoPath(input.sourcePrefix + d.nav.source);
+    const rel = repoPath(d.nav.source);
     if (!byRepoPath.has(rel)) byRepoPath.set(rel, d);
   }
 
@@ -347,7 +349,7 @@ for (const declared of versionInputs) {
     const path = hash < 0 ? href : href.slice(0, hash);
     const anchor = hash < 0 ? '' : href.slice(hash + 1);
     const source = path ? posix.join(posix.dirname(from), path) : from;
-    const doc = bySource.get(source) ?? (!input.archived && source.startsWith('@main/') ? byRepoPath.get(repoPath(source)) : undefined);
+    const doc = bySource.get(source) ?? (source.startsWith('@main/') ? byRepoPath.get(repoPath(source)) : undefined);
     if (!doc) {
       const rel = repoPath(source);
       if (input.archived) return `${repoUrl}/${rel}${anchor ? `#${anchor}` : ''}`;
@@ -693,6 +695,7 @@ function renderPage(page: SitePage, built: BuiltVersion): { blocks: Block[]; toc
 }
 
 const allPageData: Record<string, unknown>[] = [];
+const sectionPaths = new Set<string>();
 for (const built of builtVersions) {
   const markdownHref = (href: string, from: string, image: boolean): string => {
     if (image) {
@@ -715,6 +718,12 @@ for (const built of builtVersions) {
   for (const page of built.pages) {
     const { prev, next } = built.neighbours(page.route);
     const { blocks, toc } = renderPage(page, built);
+    // Landing pages use custom layouts that omit the article's heading IDs.
+    if (!page.landing) {
+      for (const block of blocks) {
+        if (block.kind === 'heading') sectionPaths.add(`${page.path}#${block.href}`);
+      }
+    }
     const markdownPath = page.path === '/' ? '/index.md' : `${page.path}.md`;
     const markdownUrl = ORIGIN ? ORIGIN + markdownPath : GITHUB_DOCS + page.repoSource;
     const markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
@@ -737,7 +746,7 @@ for (const built of builtVersions) {
       tab: pageTab,
       path: page.path,
       canonical: ORIGIN ? ORIGIN + page.path : '',
-      movedFrom: Object.entries(redirects).filter(([, to]) => to === page.path).map(([from]) => from),
+      movedFrom: Object.entries(movedPaths).filter(([, to]) => to === page.path).map(([from]) => from),
       section: built.input.sections.find(x => x.pages.some(n => n.source === page.source))?.title ?? '',
       crumbs: built.trailOf(page).map(({ title, path, icon }) => ({ title, href: path, icon })),
       title: page.title,
@@ -912,7 +921,7 @@ if (pathCollisions.length) {
 }
 const badRedirects = Object.entries(redirects).flatMap(([from, to]) => [
   ...(paths.has(from) ? [`redirect from ${from}: a page lives there`] : []),
-  ...(paths.has(to) ? [] : [`redirect ${from} -> ${to}: no page lives at ${to}`]),
+  ...(paths.has(to) || sectionPaths.has(to) ? [] : [`redirect ${from} -> ${to}: no page or section lives at ${to}`]),
 ]);
 const archivedWithoutRedirect = allPages
   .filter(p => p.version !== LATEST_VERSION)
@@ -921,12 +930,12 @@ const archivedWithoutRedirect = allPages
   .map(({ archived, old }) => `archived page ${archived}: no page lives at its Latest path ${old}, and constants/redirects.ts has no redirect for it. Add one to the Latest page that covers it, or to ${archived}.`);
 badRedirects.push(...archivedWithoutRedirect);
 for (const e of badRedirects) console.error(e);
-const movedPayload = { origin: ORIGIN, redirects, pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })) };
+const movedPayload = { origin: ORIGIN, redirects: movedPaths, pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })) };
 writeFileSync(join(OUT, 'redirects.ts'), `const moved: { origin: string; redirects: Record<string, string>; pages: { path: string; title: string; route: string }[] } = ${JSON.stringify(movedPayload)};\nexport default moved;\n`);
 writeFileSync(join(OUT, 'pages.json'), JSON.stringify(listedPages, null, 2));
 writeFileSync(join(siteAssetsDir, 'site-data.json'), JSON.stringify({
   origin: ORIGIN,
-  redirects,
+  redirects: movedPaths,
   pages: allListed.map(p => ({ path: p.path, title: p.title, route: p.route })),
   tabs: nav.tabs,
   groups: nav.groups,

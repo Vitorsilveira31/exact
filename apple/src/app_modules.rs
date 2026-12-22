@@ -2,7 +2,7 @@
 //! The engine retains sole authority to admit a reply (LLP 1172.008.003 D4).
 use super::{let_or_return, return_if, CoreEngine, Session};
 use exact_engine_api::{
-    Call, CallFailure, CallFailureKind, Calls, CapabilityInfo, Engine, Reply, Verdict,
+    Call, CallFailure, CallFailureKind, CapabilityInfo, Engine, Reply, Verdict,
 };
 use exact_js_value::Shape;
 use exact_plan::{Plan, Value};
@@ -199,7 +199,7 @@ impl Pending<Ticket> {
             live
         });
         let mut ready: Vec<(_, _, _, Option<Completion>, bool)> = Vec::new();
-        for call in engine.take_calls() {
+        for (call, activated) in engine.take_module_calls(activated) {
             let plan = engine.plan();
             let Some(row) = plan
                 .module_named(&call.source)

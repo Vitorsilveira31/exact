@@ -212,7 +212,7 @@ fn seeded_row_expansion_keeps_each_raw_name_and_renders_every_index() {
     ];
     let literal = |s| Some(Input::Literal(s));
     let white = Fill::Constant(0xffffffff);
-    let rows = expand(&template, white, cases.into_iter().map(literal)).unwrap();
+    let rows = project_rows(&template, white, &mut cases.into_iter().map(literal), None).unwrap();
     assert_eq!(rows[0].caption, "Seat 0 A0");
     assert_eq!(rows[1].caption, "Seat 1 B 1");
     assert_eq!(rows[1].name(), "Seat 1    B\t 1");
@@ -221,12 +221,24 @@ fn seeded_row_expansion_keeps_each_raw_name_and_renders_every_index() {
     assert_eq!(rows[10].name(), "Seat 10 K10");
     let long = format!("  {}  ", "x".repeat(257));
     let items = [literal(long.as_str()), literal("ok")];
-    let more = expand(&[Part::Column(Column::Item)], white, items.into_iter()).unwrap();
+    let more = project_rows(
+        &[Part::Column(Column::Item)],
+        white,
+        &mut items.into_iter(),
+        None,
+    )
+    .unwrap();
     assert_eq!(more[0].name(), long);
     assert_eq!(more[0].caption, "x".repeat(257));
     assert_eq!(more[1].name(), "ok");
     assert!(rows[1].basic_latin && !rows[2].basic_latin);
-    assert!(expand(&template, white, [literal("A"), literal("\0")].into_iter()).is_none());
+    assert!(project_rows(
+        &template,
+        white,
+        &mut [literal("A"), literal("\0")].into_iter(),
+        None
+    )
+    .is_none());
 }
 
 #[test]
@@ -315,4 +327,206 @@ fn seeded_record_rows_require_a_unique_key_and_exact_projection() {
     assert!(build(&RECORDS.replace("key=room.code", "key=i")).is_none());
     assert!(build(&RECORDS.replace("key=room.code", "key=`id-${room.code}`")).is_none());
     assert!(build(&RECORDS.replace("room.ink)", "\"#abc\")")).is_some());
+}
+
+#[test]
+fn seeded_opening_accepts_only_closed_record_rows() {
+    let plan = contract::compile(&RECORDS.replace("picked = -1", "picked = 1")).unwrap();
+    let mut first = Opening::lower(&plan).expect("closed record initializer");
+    assert!(first.table.live);
+    assert_eq!(
+        (first.table.height, first.size, first.ink),
+        (40, 14, 0xffffffff)
+    );
+    assert_eq!(first.table.rows[0].caption, "1 North");
+    assert_eq!(first.table.rows[1].caption, "2 South");
+    assert_eq!(first.table.fill(0), 0xaabbccff);
+    assert_eq!(first.table.fill(1), 0xff0000ff);
+    let visit = Visit::new(first.take_handoff());
+    let values = Value::list(vec![
+        Value::record(vec!["North".into(), "n".into(), "#abc".into()]),
+        Value::record(vec!["South".into(), "s".into(), "#def".into()]),
+    ]);
+    let read = |name: &str| match name {
+        "rooms" => Some(&values),
+        "picked" => Some(&Value::Number(1.)),
+        _ => None,
+    };
+    let project = |count, end_slack, extent| {
+        visit.project(
+            &plan,
+            read,
+            Some(crate::ListRows { count, end_slack }),
+            extent,
+        )
+    };
+    assert!(visit.current(&first.table, read).is_none());
+    assert!(project(2, 1., 80).is_none());
+    assert!(project(1, 0., 40).is_none());
+    assert!(project(2, 0., 79).is_none());
+    let committed = project(2, 0., 80).unwrap();
+    assert!(Arc::ptr_eq(&committed.rows, &first.table.rows));
+    assert!(visit.current(&first.table, read).is_none());
+    assert!(visit.current(&committed, read).is_some());
+    assert!(Visit::default().current(&committed, read).is_none());
+    for (old, new) in [
+        ("code=\"s\"", "code=\"n\""),
+        ("ink=\"#def\"", "ink=\"transparent\""),
+        ("picked = -1", "picked = 1 + 1"),
+        ("color=\"#fff\"", "color=\"#ffda3780\""),
+    ] {
+        let source = RECORDS.replace(old, new);
+        assert_ne!(source, RECORDS);
+        assert!(
+            Opening::lower(&contract::compile(&source).unwrap()).is_none(),
+            "{new}"
+        );
+    }
+    for slot in 0..2 {
+        let mut plan = plan.clone();
+        plan.slots[slot].persist = true;
+        assert!(Opening::lower(&plan).is_none());
+        plan.slots[slot].persist = false;
+        plan.slots[slot].late = true;
+        assert!(Opening::lower(&plan).is_none());
+        plan.slots[slot].late = false;
+        plan.slots[slot].init.len = u32::MAX;
+        assert!(Opening::lower(&plan).is_none());
+    }
+}
+
+#[test]
+fn seeded_opening_bounds_unpainted_record_fields() {
+    let source = RECORDS
+        .replace("South", "North")
+        .replace("room.title", "room.code");
+    let mut plan = contract::compile(&source).unwrap();
+    assert!(Opening::lower(&plan).is_some());
+    let i = plan.strings.iter().position(|s| s == "North").unwrap();
+    plan.strings.set(i, "x".repeat(2 << 20));
+    assert!(Opening::lower(&plan).is_none());
+}
+
+#[test]
+fn seeded_opening_reads_the_declared_column_order_and_denies_computed_data() {
+    let shuffled = RECORDS.replace(
+        "title: string,\n  code: string,",
+        "code: string,\n  title: string,",
+    );
+    let plan = contract::compile(&shuffled).unwrap();
+    let first = Opening::lower(&plan).unwrap();
+    assert_eq!(first.table.rows[1].name(), "2 South");
+    assert_eq!(first.table.fill(0), 0xaabbccff);
+    let second = Value::record(vec!["s".into(), "South".into(), "#def".into()]);
+    assert!(first
+        .table
+        .row_key(&second)
+        .unwrap()
+        .matches(&Value::record(vec![
+            "s".into(),
+            "Renamed".into(),
+            "#fff".into()
+        ])));
+    let dynamic = RECORDS.replace("title=\"North\"", "title=(\"Nor\" + \"th\")");
+    assert!(Opening::lower(&contract::compile(&dynamic).unwrap()).is_none());
+}
+
+#[test]
+fn seeded_handoff_reuses_only_the_exact_committed_input() {
+    let source = RECORDS.replace("South", "South  hall");
+    let plan = contract::compile(&source).unwrap();
+    let row = |title: &str, key: &str, color: &str| {
+        Value::record(vec![title.into(), key.into(), color.into()])
+    };
+    let north = row("North", "n", "#abc");
+    let south = row("South  hall", "s", "#def");
+    let initial = Value::list(vec![north.clone(), south.clone()]);
+    let open = Value::Number(-1.);
+    let picked = Value::Number(1.);
+    let fresh = |value: &Value, ordinal: &Value| {
+        let mut opening = Opening::lower(&plan).unwrap();
+        let read = |name: &str| match name {
+            "rooms" => Some(value),
+            "picked" => Some(ordinal),
+            _ => None,
+        };
+        let worker = Program::compile(&plan).unwrap();
+        let hint = opening.take_handoff().unwrap();
+        assert!(opening.take_handoff().is_none());
+        let _ = worker.adopt(&plan, hint, read);
+        let accepted = worker.snapshot(read);
+        (opening.table, worker, accepted)
+    };
+    let (initial_table, worker, accepted) = fresh(&initial, &picked);
+    let accepted = accepted.unwrap();
+    assert!(
+        Arc::ptr_eq(&initial_table.rows, &accepted.rows),
+        "a second row table"
+    );
+    assert_eq!(accepted.rows[1].name(), "2 South  hall");
+    assert_eq!(accepted.rows[1].caption, "2 South hall");
+    assert_eq!(initial_table.fill(1), 0xddeeffff);
+    assert_eq!(accepted.fill(1), 0xff0000ff);
+    assert!(worker.current(&initial_table, |_| Some(&initial)).is_none());
+    assert!(worker.current(&accepted, |_| Some(&initial)).is_some());
+    let replacement = Value::list(vec![north.clone(), south.clone()]);
+    assert!(worker.current(&accepted, |_| Some(&replacement)).is_none());
+    let next = worker
+        .snapshot(|name| {
+            if name == "rooms" {
+                Some(&replacement)
+            } else {
+                Some(&open)
+            }
+        })
+        .unwrap();
+    assert!(!Arc::ptr_eq(&accepted.rows, &next.rows));
+    assert!(worker.current(&accepted, |_| Some(&initial)).is_none());
+    for items in [
+        vec![north.clone(), row("Renamed", "s", "#def")],
+        vec![north.clone(), row("South hall", "s", "#def")],
+        vec![north.clone(), row("South  hall", "changed", "#def")],
+        vec![north.clone(), row("South  hall", "s", "#abc")],
+        vec![south.clone(), north.clone()],
+        vec![north.clone()],
+        vec![north.clone(), south.clone(), row("Extra", "x", "#333")],
+    ] {
+        let values = Value::list(items);
+        let (draft, worker, real) = fresh(&values, &open);
+        let real = real.unwrap();
+        let canonical = Program::compile(&plan)
+            .unwrap()
+            .snapshot(|n| {
+                if n == "rooms" {
+                    Some(&values)
+                } else {
+                    Some(&open)
+                }
+            })
+            .unwrap();
+        assert!(!Arc::ptr_eq(&draft.rows, &real.rows));
+        assert_eq!(canonical.rows.len(), real.rows.len());
+        assert!(worker.current(&real, |_| Some(&values)).is_some());
+        for (i, r) in real.rows.iter().enumerate() {
+            assert_eq!(
+                (r.name(), &r.caption, real.fill(i)),
+                (
+                    canonical.rows[i].name(),
+                    &canonical.rows[i].caption,
+                    canonical.fill(i)
+                )
+            );
+        }
+    }
+    for bad in [
+        north,
+        Value::record(vec!["B".into()]),
+        row("B", "x", "transparent"),
+    ] {
+        assert!(
+            fresh(&Value::list(vec![row("North", "n", "#abc"), bad]), &open)
+                .2
+                .is_none()
+        );
+    }
 }

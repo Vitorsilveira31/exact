@@ -94,7 +94,7 @@ pub(super) fn text_sources(
     typography: bool,
     plan: &exact_plan::Plan,
     reloadable: bool,
-) -> bool {
+) -> (bool, bool) {
     if text_styles {
         let sizing = swift(typography, "TextMeasureTypography", "TextMeasureLabel");
         sources.group("swift", &["TextStyle", "TextMeasurement", sizing]);
@@ -114,25 +114,28 @@ pub(super) fn text_sources(
             "swift/TextBox",
         );
     }
+    let inline = reloadable || exact_core_link::plan_uses_inline_controls(plan);
     let mut cache = Default::default();
     let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
     let text = exact_schema::NodeType::Text as u8;
-    let controls = reloadable
-        || plan.nodes.iter().filter(|n| n.node_type == text).any(|n| {
-            exact_core_plan::has_press_action(plan, &n)
+    let standalone = reloadable
+        || plan.nodes.iter().any(|node| {
+            node.node_type == text
+                && exact_core_plan::has_press_action(plan, &node)
                 && mounts
-                    .ancestors(&n)
+                    .ancestors(&node)
                     .iter()
-                    .any(|&id| plan.node(id).node_type == text)
+                    .all(|&id| plan.node(id).node_type != text)
         });
-    if controls {
+    sources.swift(standalone, "controls/TextControl");
+    if inline {
         sources.push(root().join("apple/selection/InlineControls.swift"));
         let layout = root().join("apple/swift/TextSelectionLayout.swift");
         if !sources.contains(&layout) {
             sources.push(layout);
         }
     }
-    controls
+    (inline, standalone)
 }
 
 pub(super) const REFRESH_HOOKS: &str = "\

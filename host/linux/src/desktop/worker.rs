@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 mod input;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Jump, Port, Receipt, Target};
+pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 
 #[cfg(feature = "providers")]
 impl Control {
@@ -510,7 +510,12 @@ fn project<const MOTION: bool>(
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
                     quiet: host.engine.scroll_quiet_interval(node),
                     joins_press: host.joins_press,
-                    program: visits.program(host.engine, list, extent.1),
+                    program: visits.rows.project(
+                        host.engine.plan(),
+                        |name| host.engine.slot_by_name(name),
+                        list,
+                        extent.1,
+                    ),
                     rows: list.and_then(|_| {
                         reserve_list(&mut controls, item.children.len());
                         scroll::mounted_rows(scene, &item.children)
@@ -749,6 +754,7 @@ fn project<const MOTION: bool>(
 }
 
 pub(super) struct Channels {
+    pub opening: Option<exact_core_plan::lists::program::Handoff>,
     pub scale: i32,
     pub drain_on_close: bool,
     pub system: appearance::System,
@@ -760,13 +766,6 @@ pub(super) struct Channels {
     pub input: Sender<Action>,
     pub events: Receiver<Action>,
     pub frames: UnboundedSender<Result<Frame, String>>,
-}
-
-#[derive(Default)]
-pub(super) struct Interactions {
-    pub(super) routed: bool,
-    pub(super) reorder: bool,
-    pub(super) first: Option<Action>,
 }
 
 mod start;
@@ -785,6 +784,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     symbol_size: f32,
     origin: Instant,
     Channels {
+        opening,
         scale: _,
         drain_on_close,
         entry: _,
@@ -808,6 +808,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
     let mut serial = 0;
     let mut visits = Visits::default();
+    visits.rows = exact_core_plan::lists::program::Visit::new(opening);
     let mut session = |host: &mut B,
                        serial: &mut u64,
                        #[cfg(feature = "signed-live")] update: &mut Option<

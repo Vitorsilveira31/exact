@@ -17,10 +17,15 @@ use windows_core::{
 use windows_sys::Win32::{
     Foundation::POINT,
     Graphics::Gdi::ClientToScreen,
-    UI::{Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
+    UI::{
+        Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled},
+        WindowsAndMessaging::*,
+    },
 };
 
 const UPDATED: u32 = WM_APP + 11;
+#[cfg(feature = "fields")]
+const PREPARE: u32 = WM_APP + 12;
 
 pub(crate) fn changed(window: usize) {
     unsafe {
@@ -41,7 +46,7 @@ impl Provider {
 
 pub(super) fn provider<C: crate::Sources>() -> Option<Provider> {
     #[cfg(feature = "fields")]
-    if C::INPUTS != 0 {
+    if C::INPUTS > 1 {
         return None;
     }
     C::COMMAND_BUTTONS.then(|| Provider(RefCell::new(Weak::new())))
@@ -75,6 +80,14 @@ pub(super) fn handle(port: &Port, message: u32, w: usize, l: isize) -> Option<is
                 }
                 .0,
             )
+        }
+        #[cfg(feature = "fields")]
+        PREPARE => {
+            // A UI Automation edit can still be waiting for WM_PAINT. Put it
+            // ahead of the command so delivery checks the new presentation.
+            Some(port.controls().all(|field| {
+                field.store().edit_target().is_some() && unsafe { field.finish_input(port) }.is_ok()
+            }) as isize)
         }
         UPDATED | WM_SETFOCUS => {
             if let Some(root) = provider.root() {
@@ -257,6 +270,23 @@ impl Command {
             watch.invoke(self.id)
         }
         .ok_or_else(retired)?;
+        let hwnd = self.root.hwnd.0;
+        let mut info = GUITHREADINFO {
+            cbSize: size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, null_mut()) };
+        if thread == 0
+            || unsafe { GetGUIThreadInfo(thread, &mut info) } == 0
+            || info.flags & GUI_INMENUMODE != 0
+            || unsafe { IsWindowEnabled(hwnd) } == 0
+        {
+            return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
+        }
+        #[cfg(feature = "fields")]
+        if unsafe { SendMessageW(hwnd, PREPARE, 0, 0) } == 0 {
+            return Err(HRESULT(UIA_E_INVALIDOPERATION as i32).into());
+        }
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;
@@ -293,6 +323,7 @@ impl IRawElementProviderSimple_Impl for Command_Impl {
         self.read(|b| match id {
             UIA_ControlTypePropertyId => UIA_ButtonControlTypeId.0.into(),
             UIA_NamePropertyId => BSTR::from(&b.name[..]).into(),
+            UIA_AcceleratorKeyPropertyId => BSTR::from(&b.shortcuts[..]).into(),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => true.into(),
             UIA_IsKeyboardFocusablePropertyId | UIA_IsEnabledPropertyId => b.enabled.into(),
             UIA_HasKeyboardFocusPropertyId => (b.focused && self.root.active()).into(),

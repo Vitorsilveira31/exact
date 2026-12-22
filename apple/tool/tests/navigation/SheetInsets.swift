@@ -29,11 +29,26 @@ private final class SheetNavigation: UINavigationController {
   override var presentingViewController: UIViewController? { presenter }
 }
 
+extension SessionView {
+  func awaitingSheetBounds(_ route: UInt32?) -> Bool { route == 75 }
+}
+
 extension FoldHostProbeMain {
   // The medium sheet observed in LLP 1263 R9 has a smaller frame than its
   // allocation. The keyboard stays in the window as the sheet changes size.
   static func sheetInsets() {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+    let list = UIScrollView(frame: window.bounds)
+    let session = insetHost(list, size: window.bounds.size)
+    addPane(session, 75).addSubview(list)
+    session.terms.overlap.top = 20
+    session.applyReportedInsets()
+    check(list.contentInset.top == 0, "detached sheet borrowed the window overlap")
+    window.addSubview(session)
+    session.applyReportedInsets()
+    check(list.contentInset.top == 20, "attached sheet dropped the overlap")
+    session.removeFromSuperview()
+
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
     let controller = SheetPage()

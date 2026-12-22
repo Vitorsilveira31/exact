@@ -112,11 +112,14 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
       ['/start-here', '/docs/start'],
       ['/start', '/docs/start'],
       ['/recipes/website', '/docs/start-site'],
+      ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
     ]) {
       await visit(page, from);
       await page.getByTestId('redirected').waitFor();
-      expect([from, new URL(page.url()).pathname]).toEqual([from, to]);
+      const { pathname, hash } = new URL(page.url());
+      expect([from, pathname + hash]).toEqual([from, to]);
       expect(await page.getByTestId('redirected').innerText()).toContain(from);
+      if (hash) await headingInView(page, `h-${hash.slice(1)}`);
     }
   }));
 
@@ -152,10 +155,15 @@ export function registerDocsRouteTests({ visit, withPage, visitWithTools, headin
     const origin = getOrigin();
     expect((await call('get_page_markdown', { path: '/recipes/website', section: 'routes with parameters' })).value).toStartWith('# Build a website\n## Routes with parameters');
     expect((await call('get_page_markdown', { path: `${site.origin || origin}/recipes/website.md`, section: 'routes with parameters' })).value).toStartWith('# Build a website\n## Routes with parameters');
+    expect((await call('get_page_markdown', { path: '/docs/recipes/foldables', section: 'foldables' })).value).toStartWith('# Styles, fonts and icons\n## Foldables');
     expect((await call('get_page_markdown', { path: '/docs', section: '' })).value).toStartWith('# Exact Documentation');
     expect(JSON.parse((await call('get_page_info', { path: '/recipes/website' })).value)).toMatchObject({
       path: '/docs/start-site',
       title: 'Build a website',
+    });
+    expect(JSON.parse((await call('get_page_info', { path: '/docs/recipes/foldables' })).value)).toMatchObject({
+      path: '/docs/learn/styles',
+      title: 'Styles, fonts and icons',
     });
     expect(JSON.parse((await call('get_page_info', { path: '/docs/' })).value)).toMatchObject({
       path: '/docs',

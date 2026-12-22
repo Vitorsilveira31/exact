@@ -201,6 +201,9 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
     // Swift can ignore the AppKit version in DragLinks and TabStrip after an unversioned
     // canImport(AppKit) in Scene.swift or a package.
     sources.extend([work.join("Links.swift"), work.join("Scene.swift")]);
+    if calls {
+        sources.push(ws.join("apple/native-views/AppWorker.swift"));
+    }
     let chrome = s.has_window_registry();
     let shadow = s.box_shadow && s.native_hints;
     let rules = chrome || s.has_menu_host() || s.field || s.field_keys;
@@ -666,6 +669,7 @@ fn build_compiled(
         options.release,
     )?;
     let mut selected = compiled.select(&mut config, options.release);
+    selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
     selected.archive_plan.data_actor = manifest.data_actor().map(str::to_owned);
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
@@ -821,6 +825,9 @@ fn build_compiled(
         crate::reader::bundle(&documents, &resources_dir)?;
     }
     let mut swift_sources = host_sources(&selected, work_dir, ibc.is_some() || config.store);
+    if selected.archive_plan.app_http {
+        swift_sources.push(ws.join("apple/native-views/HttpSender.swift"));
+    }
     swift_sources.extend(launch_sources);
     swift_sources.extend(delivery_sources);
     let driver = swift_driver(&swift_triple, &sdk);

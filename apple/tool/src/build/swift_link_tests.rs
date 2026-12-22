@@ -1,10 +1,11 @@
 use super::super::swift_hooks::SwiftHooks;
+use super::native_views::{calls, local};
 use super::{entitle_simulator, select_opt_in_hosts};
 use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 use std::fs;
 use std::path::Path;
 
-fn requirements(packages: &super::native_views::local::Packages, account: bool) -> Entitlements {
+fn requirements(packages: &local::Packages, account: bool) -> Entitlements {
     packages.ios_entitlements(
         &Default::default(),
         "dev.exact.vault",
@@ -16,8 +17,8 @@ fn requirements(packages: &super::native_views::local::Packages, account: bool) 
 
 #[test]
 fn macos_release_keeps_reflection_for_swift_compiled_with_the_host() {
-    let mut packages = super::native_views::local::Packages::default();
-    let trims_fields = |packages: &super::native_views::local::Packages, launch| {
+    let mut packages = local::Packages::default();
+    let trims_fields = |packages: &local::Packages, launch| {
         let compile = super::macos_release_swift_flags(super::has_app_swift(packages, launch));
         compile
             .windows(2)
@@ -172,18 +173,17 @@ public func deadModuleHelper() -> Int32 { 88 }
 
 #[test]
 fn the_module_worker_wake_forwards_imports_before_requesting_a_take() {
-    use super::native_views::calls::{HEADER, WORKER};
-
-    assert!(WORKER.contains("bool exact_mac_calls_transfer(void *, void *);"));
-    assert!(!HEADER.contains("exact_mac_calls_transfer"));
+    assert!(calls::WORKER.contains("bool exact_mac_calls_transfer(void *, void *);"));
+    assert!(!calls::HEADER.contains("exact_mac_calls_transfer"));
     let imports = include_str!("../../../native-views/ModuleCarrier.swift");
     let (guard, forward) = imports.split_once("exact_mac_calls_transfer(").unwrap();
     assert!(guard.contains("acknowledgement != nil"));
     assert!(forward.contains("pumpAppModules()"));
     let carrier = include_str!("../../../swift/IbexCarrier.swift");
-    let wake = carrier.split_once("func schedule(").unwrap().1;
+    let wake = carrier.split_once("func workerDidWake(").unwrap().1;
     let (guard, transfer) = wake.split_once("owner.transferIbexImports(").unwrap();
-    assert!(guard.contains("carrier.wake === self"));
+    assert!(guard.contains("Self.attached(to: owner) === self"));
+    assert!(guard.contains("worker.wake === wake"));
     let (forward, _) = transfer.split_once("owner.take()").unwrap();
     assert!(forward.contains("owner.dispatchIbexImports()"));
     assert!(!forward.contains("exact_mac_calls_pump("));
@@ -198,7 +198,7 @@ fn simulator_embeds_one_keychain_group_for_modules_and_account_origins() {
         (false, false, true),
         (true, true, true),
     ] {
-        let mut packages = super::native_views::local::Packages::default();
+        let mut packages = local::Packages::default();
         packages.views = views;
         packages.calls = calls;
         let required = requirements(&packages, account);
@@ -264,7 +264,7 @@ component App:
     assert!(!hosts.native_views);
     assert!(!own.packages.views);
     assert!(own.packages.calls);
-    let packed = super::native_views::local::ios(&plan, root).unwrap();
+    let packed = local::ios(&plan, root).unwrap();
     assert!(!packed.views);
     assert!(packed.calls);
     assert_eq!(
@@ -346,7 +346,7 @@ fn simulator_sections_skip_plain_hello_and_device_builds() {
     assert!(!hosts.native_views);
     assert!(!own.packages.views);
     assert!(!own.packages.calls);
-    let hello_packed = super::native_views::local::ios(&hello_plan, &hello_dir).unwrap();
+    let hello_packed = local::ios(&hello_plan, &hello_dir).unwrap();
     assert!(!hello_packed.views);
     assert!(!hello_packed.calls);
 

@@ -302,6 +302,64 @@ Each mount's script captures its own slots and its parent root; selectors stay
 inside that root. A press writes the existing text node's data. Activation
 creates no replacement DOM and does not rewrite initial text.
 
+## Escaped paths and redirects
+
+The default `location` reader requires each literal to be an identifier.
+The publisher, browser and static host split paths at slashes, decode each
+segment once as UTF-8 and match literals case-sensitively. For example,
+`/%2B/:id` matches both `/+/x` and `/%2b/x`. Capturing `%252F` gives `%2F`.
+
+The web build rejects route literals with an escaped slash (`%2F`), backslash
+(`%5C`), NUL (`%00`), a malformed escape or invalid UTF-8.
+
+When neither `web_routes.client_shell` nor `web.snapshots` is set, the build
+includes a fully escaped spelling of each non-root literal path in `routes.json`.
+It uses uppercase hex for every byte except `/`. If that spelling differs from
+the canonical path, the static host redirects to the canonical path with HTTP
+308. For example, `/%61%20%62/%78` redirects to `/a%20b/x`. A route declared
+as `/%2B` needs no redirect.
+
+The static host preserves the query when it matches a redirect in `routes.json`.
+Whether it decodes the path first depends on the redirect source.
+
+- **Without parameters**, the host matches the raw path before decoding segments.
+  The build escapes characters such as `|` and keeps existing escapes verbatim.
+  With `redirect "/old%2Fpath" -> home`, `/old%2Fpath` returns 302. An unmatched
+  invalid path such as `/old%2fpath` returns 404. Redirects from `/old%00path`
+  and `/old%5Cpath` also default to 302. The `location` reader in `exact check web`
+  rejects all three sources.
+- **With parameters**, the host matches after decoding segments. The build
+  checks each escaped literal and keeps empty segments, so `/a%20b//:id`
+  matches `/a%20b//book`. To match a literal `%zz` before a parameter, write
+  `/%25zz/:id`.
+
+## Overlapping routes
+
+You can use `web_routes.reserved_literals` in a route table with or without
+tabs if it has no typed parameters or redirects. An earlier literal path
+reserves that URL. Keep the same route for links you have already published.
+
+You can include static pages if no two patterns with captures overlap. For
+example, `/shop/bookmarks` before `/shop/:category` can coexist with
+`/guide/:slug` and its list of pages.
+
+For two patterns with captures to share URLs, omit static pages and use only
+ASCII letters, digits and `-._~` in every literal segment in the table. Find
+the first position where one pattern has a literal and the other has a capture.
+Declare the pattern with the literal first. It owns the shared URLs. For
+example, put `/studio/:id` before `/:ws/search` and `/:ws/studio/reports`
+before `/:ws/studio/:id`. Patterns that differ only in parameter names still fail.
+
+Both `exact check web` and the web build reject `path("search", "studio")`
+because `/studio/search` opens the studio route. `path("search", "acme")`
+needs no check.
+
+If only fully literal paths are reserved, both commands reject dynamic
+arguments that could name one. With `/items/new` before `/items/:id`, they
+reject `path("item", code)` because `code` could be `"new"`. If any two
+patterns with captures overlap, the app checks dynamic values when it builds
+the path, even for fully literal reservations.
+
 ## URL snapshots
 
 `apps/web-fixture/products` keeps the product list and filters, excluding cart
