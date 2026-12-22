@@ -727,7 +727,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     let codec_part =
         crate::routes::prelude(plan, true, false) + take(&["const scopeKey="], "scopeKey")?;
     // In an app with a password, the rules that keep private rows out of history come next.
-    let scope_part = take(&["function routeShape(", "const routeRoot="], "routeRoot")?;
+    let scope_part = take(&["function routeShape(", "const routeTop="], "routeTop")?;
     let (_, private_rules) = split_scope(scope_part)?;
     take(&["function routeMove("], "routeMove")?;
     let move_part =
@@ -781,8 +781,9 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
         let saved = format!("saved=restore&&(from===historyEntry()&&(from={save}(left)),1)&&");
         tail_part.patch("saved=restore&&", &saved)?;
-        let node = "[routePath(n),n.scrollLeft,n.scrollTop,null]";
-        let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", node, false);
+        let owner = choose(tail_part.contains("routeOwner(n)"), "routeOwner(n)", "null");
+        let node = format!("[routePath(n),n.scrollLeft,n.scrollTop,{owner}]");
+        let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
         tail_part += &format!("routeScrollRestore=_routeScrollRestore;let from=r._left;const left=from&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
     }
 

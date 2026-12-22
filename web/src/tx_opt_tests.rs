@@ -473,15 +473,8 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         "                    text `Row ${i}`\n",
     );
     let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
-    for (scroller, boxes) in [("", false), (rows, true)] {
-        let source = [
-            "routes nav:\n  home \"/\"\n  about \"/about\"\n",
-            "component App:\n",
-            "  derive page = top(nav).name\n",
-            "  action follow(url: string):\n",
-            "    nav = go(nav, url)\n",
-            "  view:\n",
-            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+    let publish = |visit: &str, scroller: &str| {
+        let pages = [
             "      if page == \"home\":\n",
             "        link \"About\" href=\"/about\"\n",
             scroller,
@@ -491,41 +484,62 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
             &paragraphs("About"),
         ]
         .concat();
+        let source = [
+            "routes nav:\n  home \"/\"\n  about \"/about\"\n",
+            "component App:\n",
+            "  derive page = top(nav).name\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            visit,
+            &if visit.is_empty() {
+                pages
+            } else {
+                pages.lines().map(|line| format!("    {line}\n")).collect()
+            },
+        ]
+        .concat();
         let (dir, built) = build_app(manifest, &source, false);
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let out = dir.path().join("out");
-        let page = std::fs::read_to_string(out.join("index.html")).unwrap();
-        let chunk = |file: std::io::Result<std::fs::DirEntry>| {
-            std::fs::read_to_string(file.unwrap().path()).unwrap()
-        };
         let chunks: Vec<_> = std::fs::read_dir(out.join("regions"))
             .unwrap()
-            .map(chunk)
+            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
             .collect();
-        let router: Vec<_> = chunks
-            .iter()
-            .filter(|js| js.contains("async handleLink("))
-            .collect();
+        let routers = chunks.iter().filter(|js| js.contains("async handleLink("));
+        let [router] = routers.collect::<Vec<_>>()[..] else {
+            panic!("expected one router");
+        };
+        let page = |file: &str| std::fs::read_to_string(out.join(file)).unwrap();
+        let (home, about) = (page("index.html"), page("about/index.html"));
+        (home, about, router.clone(), chunks.concat())
+    };
+    for (scroller, boxes) in [("", false), (rows, true)] {
+        let (page, about, router, chunks) = publish("", scroller);
         assert!(!page.contains("function routeMove("));
-        assert_eq!(router.len(), 1);
         // The outer column gets a row. Only its inner column and static box need keys
         // in the markup. Repeated boxes get distinct keys when their rows are adopted.
         let keys = page.matches(" data-k=\"n").count();
         assert_eq!(keys, if boxes { 2 } else { 0 });
-        let about = std::fs::read_to_string(out.join("about/index.html")).unwrap();
         assert!(!about.contains(" data-k=\"n"));
-        assert!(chunks
-            .concat()
-            .contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
+        assert!(chunks.contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
         // With a password, the router keeps private rows out of history by rules of its own.
-        assert_eq!(router[0].contains("entryPaths="), boxes);
+        assert_eq!(router.contains("entryPaths="), boxes);
         // Another link can come before the page wakes, so the sleeping page notes the entry too.
         assert_eq!(page.contains("r._left??="), boxes);
-        let all = page + &chunks.concat();
+        let all = page + &chunks;
         assert_eq!(all.matches("r._left??=").count() > 1, boxes);
         // The browser puts the page that opens at its top.
         assert!(!all.contains("scroll:'manual'"));
     }
+    // The row keys of a looped visit have its number. Back can give the visit another one.
+    let (.., router, _) = publish(
+        "      for visit in [top(nav)] key=visit.id:\n        column navigationKey=`${visit.id}`:\n",
+        rows,
+    );
+    assert!(router.contains("n.scrollTop,routeOwner(n)]"));
+    assert!(!router.contains("n.scrollTop,null]"));
 }
 
 #[test]
