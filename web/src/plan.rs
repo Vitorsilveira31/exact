@@ -370,6 +370,8 @@ pub(crate) struct Facts {
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
     pub(crate) tx_split: bool,
+    /// Whether the document's patch can read a row that only says "leave this subtree alone".
+    pub(crate) keeps_static: Cell<bool>,
     /// Unified release single-session optimization predicate.
     pub(crate) release_single_session: bool,
     /// Build-time folded pure computed root derives.
@@ -468,6 +470,7 @@ impl Facts {
         target.worlds = self.worlds.clone();
         target.modules = self.modules.clone();
         target.motion = self.motion.clone();
+        target.media = self.media.clone();
         target.live_style_choice = self.live_style_choice;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();

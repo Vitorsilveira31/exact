@@ -471,9 +471,10 @@ pub(crate) fn split_tx(
         let arms = regions::selection(plan, &runner);
         let tabs = tab_keys::select_arms(plan, arms.clone());
         let mut selected_plan = plan.selection();
+        plan.facts
+            .copy_to_selection(&mut selected_plan.facts, false);
         selected_plan.facts.route_arms = Some(arms);
         selected_plan.facts.tx_split = true;
-        selected_plan.facts.motion.clone_from(&plan.facts.motion);
         selected_plan.facts.release_single_session = true;
         selected_plan.facts.authored_tab_keys = tabs.authored.clone();
         selected_plan.facts.derive_cache.set(derives_flag);

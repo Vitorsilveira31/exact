@@ -544,3 +544,111 @@ fn folded_strings_use_inline_script_escaping() {
         );
     }
 }
+
+/// Two pages long enough for a file each. `body` is on the second.
+fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
+    let fill = |page: &str| -> String {
+        (0..45)
+            .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+            .collect()
+    };
+    format!(
+        concat!(
+            "{declarations}",
+            "routes nav:\n  {tab}home \"/\"\n  {tab}second \"/second\"\n",
+            "component App:\n",
+            "  derive page = top(nav).name\n",
+            "{state}",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${{top(nav).id}}` navigate=follow:\n",
+            "      if page == \"home\":\n",
+            "        link \"Second\" href=\"/second\"\n",
+            "{home}",
+            "      if page == \"second\":\n",
+            "        link \"Home\" href=\"/\"\n",
+            "{body}",
+            "{second}",
+        ),
+        tab = tab,
+        declarations = declarations,
+        state = state,
+        body = body,
+        home = fill("Home"),
+        second = fill("Second"),
+    )
+}
+
+/// A split prints each route from a selection of the app. The selection carries the app's
+/// modules, media and control styles, and each document's patch can read all of its rows.
+#[test]
+fn each_split_route_publishes_what_its_view_uses() {
+    let manifest = r#"{"app":{"id":"test.store","name":"Store"},"grants":["clipboard.write"]}"#;
+    let template = |tab: &str, declarations: &str, state: &str, body: &str| {
+        let source = two_pages(tab, declarations, state, body);
+        let (dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{body}: {:?}", built.findings);
+        let out = dir.path().join("out");
+        let mut files = vec![out.join("index.html"), out.join("second/index.html")];
+        let regions = std::fs::read_dir(out.join("regions")).unwrap();
+        files.extend(regions.map(|file| file.unwrap().path()));
+        let mut template = None;
+        for file in files {
+            let script = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                !script.contains("keep:1") || script.contains("if(row.keep)"),
+                "{body}: {file:?} leaves out rows that its patch needs"
+            );
+            if file.starts_with(out.join("regions")) && script.contains("Second paragraph 44") {
+                template = Some(script);
+            }
+        }
+        template.expect(body)
+    };
+
+    let copy = template(
+        "",
+        "",
+        "  action copy:\n    copyText(\"ABC\")\n",
+        "        button \"Copy\" press=copy\n",
+    );
+    assert!(
+        copy.contains(r#"moduleCommand,["@exact/clipboard""#),
+        "{copy}"
+    );
+    let video = template(
+        "",
+        "",
+        "  state playing = false\n  action play:\n    playing = !playing\n",
+        "        video src=\"/movie.mp4\" paused=!playing\n        button \"Play\" press=play\n",
+    );
+    assert!(video.contains("media:{src:"), "{video}");
+    let hover = template(
+        "",
+        "style Tool:\n  :hover:\n    background-color=\"#ff0000\"\n",
+        "",
+        "        button \"Tool\" class=Tool\n",
+    );
+    assert!(hover.contains("'data-exact-control'"), "{hover}");
+    // These pages open with other values or commands than a patch by position can apply.
+    template(
+        "",
+        "",
+        "  state saved = 0 persist\n  action save:\n    saved = saved + 1\n",
+        "        button \"Save\" press=save\n        text `saved ${saved}`\n",
+    );
+    template(
+        "",
+        "",
+        "  state mail = \"\"\n  action edit(v: string):\n    mail = v\n  action jump:\n    focus(\"mail\")\n",
+        "        input id=\"mail\" aria-label=\"Mail\" value=mail input=edit\n        button \"Go\" press=jump\n",
+    );
+    // In tabs a list of numbers can have its own patch, which reads every row.
+    template(
+        "tab ",
+        "",
+        "  state count = 0\n  action next:\n    count = count + 1\n",
+        "        button \"Next\" press=next\n        column:\n          for i in range(5) key=i:\n            text `row ${i} of ${count}`\n",
+    );
+}

@@ -327,22 +327,28 @@ pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -
         && !crate::leaf_updates::enabled(plan)
 }
 
+/// Whether a cold `tx_split` document can leave out the rows of its static subtrees.
+/// The cold patch is the only one that reads such a row. Any other patch needs the full rows,
+/// so this must hold before the view is printed. A template in `regions/<hash>.js` builds its
+/// nodes and always needs the full rows.
+pub(crate) fn keeps_static(plan: &Plan, census: &crate::census::Census) -> bool {
+    plan.facts.tx_split
+        && !census.development
+        && !census.region_template
+        && plan.resources.is_empty()
+        && !crate::list_window::enabled(plan)
+        && !crate::resource::range_rows::own_patch(plan)
+        && cold_rows(plan, census)
+        && cold_patch_eligible(plan, census)
+        && plan.view_nodes().all(|(id, _)| {
+            crate::mode::attached_children(plan, exact_plan::NodesId(id as u32)).is_empty()
+        })
+}
+
 /// True when node `id` in a cold `tx_split` document is a maximal static-pure subtree whose
 /// entire ancestry from the cold route root is unconditionally mounted.
-/// Never fires inside `regions/<hash>.js` sibling/constructible templates (`region_template`).
-pub(crate) fn is_unconditional_static_keep(
-    plan: &Plan,
-    id: usize,
-    development: bool,
-    region_template: bool,
-) -> bool {
-    // Windowed lists hydrate through the ordinary patcher, which needs full rows.
-    if !plan.facts.tx_split
-        || development
-        || region_template
-        || !plan.resources.is_empty()
-        || crate::list_window::enabled(plan)
-    {
+pub(crate) fn is_unconditional_static_keep(plan: &Plan, id: usize) -> bool {
+    if !plan.facts.keeps_static.get() {
         return false;
     }
     let node = plan.node(exact_plan::NodesId(id as u32));

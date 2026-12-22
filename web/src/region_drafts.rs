@@ -66,6 +66,8 @@ pub(super) fn split_drafts(
             selection(plan, &runner)
         };
         let mut selected_plan = plan.selection();
+        plan.facts
+            .copy_to_selection(&mut selected_plan.facts, false);
         crate::control::admission::hand(plan, &selected_plan);
         let template_arms = if literal_build {
             selected.clone()
@@ -86,10 +88,6 @@ pub(super) fn split_drafts(
             }
             return Ok(outcome);
         }
-        selected_plan
-            .facts
-            .authored_tab_keys
-            .clone_from(&plan.facts.authored_tab_keys);
         let mut local = census.region_template();
         #[cfg(test)]
         {
@@ -210,12 +208,10 @@ pub(super) fn split_drafts(
             None => route_name(runner.as_ref().unwrap())?,
         };
         let mut selected_plan = plan.selection();
+        plan.facts
+            .copy_to_selection(&mut selected_plan.facts, false);
         crate::control::admission::hand(plan, &selected_plan);
         selected_plan.facts.route_arms = Some(selections[&name].clone());
-        selected_plan
-            .facts
-            .authored_tab_keys
-            .clone_from(&plan.facts.authored_tab_keys);
         let dynamic_url = document.pattern_shell;
         let selected_timers;
         let timers = match &document.draft {

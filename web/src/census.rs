@@ -179,6 +179,8 @@ impl Census {
             length_stops: self.length_stops.clone(),
             row_markup: self.row_markup.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
+            control_paint: self.control_paint.clone(),
+            pointer: self.pointer.clone(),
             region_template: true,
             mixed: true,
             ..Self::default()

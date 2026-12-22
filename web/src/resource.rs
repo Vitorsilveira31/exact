@@ -264,9 +264,7 @@ fn nodes(
     };
     for (id, node) in plan.nodes_at(parent, arm) {
         let part = grouped::part(plan, id);
-        if keep_static(plan, id, census.development, census.region_template)
-            && !grouped::needs_rows(plan, id)
-        {
+        if keep_static(plan, id) && !grouped::needs_rows(plan, id) {
             plan.facts.live_rows.borrow_mut().kept = true;
             let prefix = if part.wrapper.is_some() { 'g' } else { 'n' };
             rows.push((node.order, format!("{{key:'{prefix}{id}',keep:1}}")));
