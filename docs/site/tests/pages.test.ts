@@ -83,6 +83,7 @@ test('a page answers at its path, and every other spelling of it redirects there
     expect(await get(`/docs/learn/${guide}`)).toEqual(page);
   }
   expect(await get('/docs/reference/controls')).toEqual(page);
+  expect(await get('/docs/reference/contract-grammar')).toEqual(page);
   expect(await get('/docs/exact2/reference/controls')).toEqual(page);
   expect(await get('/docs/start/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/start.html')).toMatchObject({ status: 308, location: '/docs/start' });
@@ -101,6 +102,8 @@ test('a page answers at its path, and every other spelling of it redirects there
 test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its archived copy', async () => {
   for (const [oldPath, target] of [
     ['/reference/controls', '/docs/reference/controls'],
+    ['/reference/contract-grammar/events', '/docs/reference/contract-grammar/events'],
+    ['/docs/reference/contract-grammar/keys', '/docs/reference/contract-grammar/events#keys'],
     ['/docs/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
     ['/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
     ['/docs/recipes/game', '/docs/learn/games'],
@@ -464,6 +467,10 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(await textOf(4, 'get_page_markdown', { path: '/docs' })).toBe(await (await fetch(`${origin}/docs.md`)).text());
   expect(await textOf(5, 'get_page_markdown', { path: '/docs/recipes/foldables' })).toBe(await (await fetch(`${origin}/docs/learn/styles.md`)).text());
   expect(await textOf(6, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  const info = JSON.parse(await textOf(9, 'get_page_info', { path: '/docs/reference/web/lengths-and-paint' }));
+  expect(info.headings.map((heading: { section?: string }) => heading.section)).toEqual([undefined, 'lengths-and-insets', 'repeating-tiles', 'box-shadows', 'browser-layout-and-style-defaults']);
+  expect(await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' })).toStartWith('# Lengths and paint\n## Box shadows\n');
+  expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
@@ -472,6 +479,32 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   const named = [...JSON.stringify([handshake.instructions, listed.tools, refusals]).matchAll(/\/docs\/[\w/-]+/g)].map(([path]) => path);
   expect(named.length).toBeGreaterThan(0);
   expect(named.filter(path => !latestPages.some(page => page.path === path))).toEqual([]);
+});
+
+test('a bookmark that moved from a split guide opens a page with its heading', async () => {
+  const forwarded = pages.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
+    movedHeadings.map(([anchor, target]) => ({ bookmark: `${path}#${anchor}`, ...target })));
+  expect(forwarded.map(({ bookmark }: { bookmark: string }) => bookmark)).toContain('/docs/learn/games#14-a-page');
+  for (const { bookmark, path, fragment } of forwarded) {
+    const file = Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`));
+    expect([bookmark, await file.exists() && (!fragment || (await file.text()).includes(` id="${fragment}"`))]).toEqual([bookmark, true]);
+  }
+});
+
+test("an article's section slugs are the IDs of its headings, in order", async () => {
+  const articles = latestPages.filter(({ path }: { path: string }) => path !== '/docs');
+  for (const { path, route } of articles) {
+    const { headings } = await Bun.file(resolve(site, `dist.pages/assets/markdown/tools/${route}.json`)).json();
+    const html = await Bun.file(resolve(site, 'dist.pages', path === '/' ? 'index.html' : `${path.slice(1)}.html`)).text();
+    let at = 0;
+    const missing = headings.filter(({ id }: { id: string }) => {
+      const next = id ? html.indexOf(` id="${id}"`, at) : at;
+      if (next < 0) return true;
+      at = next;
+      return false;
+    });
+    expect([path, missing]).toEqual([path, []]);
+  }
 });
 
 test("sitemap.md gives each page its section's type and names what to read first", async () => {

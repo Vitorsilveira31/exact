@@ -5,6 +5,8 @@ Declare a root action as a `tool`. Its entry under `intents.tools` in `app.json`
 ([WebMCP](https://webmachinelearning.github.io/webmcp/)). The prebuilt iOS host cannot
 run these tools through Siri or Shortcuts.
 
+**Targets** Web
+
 ```contract
 routes nav
   home "/" render=build

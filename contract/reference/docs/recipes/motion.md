@@ -3,6 +3,8 @@
 `transition` handles changes; `keyframes` and `animation` handle entrances or loops;
 `-exact-exit-animation` for removal, `-exact-layout-transition` for layout.
 
+**Targets** Web, iOS. The web skips exit and layout animations.
+
 ```contract
 keyframes rise
   from opacity=0 translate="0px 8px"
@@ -32,8 +34,8 @@ component App
       column height=(open ? "auto" : "0px") overflow="hidden" inert=(!open)
         -exact-layout-transition=(still ? "none" : "320ms ease")
         text "Shown" opacity=(open ? 1 : 0) transition=(still ? "none" : "opacity 200ms ease")
-      for name, i in items key=name
-        row gap=8 animation=(still ? "none" : `rise 300ms ${i * 60}ms both`)
+      for name in items key=name
+        row gap=8 animation=(still ? "none" : "rise 300ms both")
           -exact-layout-transition=(still ? "none" : "320ms ease")
           -exact-exit-animation=(still ? "none" : "leave 200ms ease-in both")
           text name flex=1
@@ -73,6 +75,8 @@ In the first example, both branches name the same preview and request an
 800 ms layout transition. The preview jumps to its new size in both
 directions because switching branches replaces the box.
 
+**Targets** iOS
+
 ```contract
 style Resize
   -exact-layout-transition="800ms ease"
@@ -93,6 +97,8 @@ component App
 
 When both sizes belong to one screen, keep the box mounted. This version
 animates the same box in both directions.
+
+**Targets** Web, iOS, Android. The web changes the size without animating it.
 
 ```contract
 style Resize

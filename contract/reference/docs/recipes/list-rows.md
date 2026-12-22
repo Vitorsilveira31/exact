@@ -1,7 +1,9 @@
 # Recipe: list rows: search, swipe, filter and long-press
 
 A list under a large title and the bar's search; its rows swipe to delete and long-press
-for a menu.
+for a menu. UIKit refuses the menu in this example.
+
+**Targets** Android, macOS
 
 ```contract
 routes nav

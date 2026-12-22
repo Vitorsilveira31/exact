@@ -3,6 +3,8 @@
 JSON from one endpoint needs no data module: declare the request as a `source` in
 `app.contract`. With no `app.ts`, the native build links no JavaScript engine.
 
+**Targets** iOS, Android
+
 ```contract
 type Current = {
   temperature_2m: number,
@@ -56,6 +58,8 @@ The backend keeps the provider token and adds the `Authorization` header
 when it sends the query upstream. Allow only the query and repositories
 the caller may read. The app needs no account or secret grant for this
 public lookup.
+
+**Targets** Web, iOS, Android
 
 ```contract
 type Repo = {

@@ -3,6 +3,8 @@
 `image "symbol:<role>"` is an icon each host draws from its set (SF Symbols on Apple,
 matching outlines elsewhere). `image "symbol:sf/<name>"` is any SF Symbol by Apple's name.
 
+**Targets** iOS, macOS
+
 ```contract
 component Toolbar
   state starred = false

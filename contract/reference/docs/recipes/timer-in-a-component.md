@@ -12,6 +12,8 @@ from outside the arm.
 
 Here, holding the button charges the capsule. Releasing it stops the timer.
 
+**Targets** Web
+
 ```contract
 component App
   view

@@ -57,6 +57,8 @@ The web and macOS deliver `intersect`. Put one marker after the columns, inside
 their scroller. The bottom margin below starts the next page when the marker
 comes within 800 pixels of the visible area.
 
+**Targets** Web, macOS
+
 ```contract
 component Feed
   state cards = [0, 1, 2]

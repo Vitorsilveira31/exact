@@ -440,3 +440,37 @@ fn jsonl_streams_math_and_diagram_leaves_into_sealed_x3wd_skeleton() {
         exact_sdui_host_destroy(host);
     }
 }
+
+#[test]
+fn a_matrix_is_encoded_only_as_large_as_the_decoder_reads() {
+    for env in ["matrix", "pmatrix", "bmatrix"] {
+        for (rows, cols, fits) in [(1, 32, true), (1, 33, false), (32, 1, true), (33, 1, false)] {
+            let body = vec![vec!["1"; cols].join("&"); rows].join(r"\\");
+            let tex = format!(r"\begin{{{env}}}{body}\end{{{env}}}");
+            let wire = compile_tex_to_wire(&tex);
+            assert_eq!(wire.is_ok(), fits, "{env} {rows}x{cols}: {wire:?}");
+            if let Ok(bytes) = wire {
+                assert!(decode_math_ast(&bytes).is_ok(), "{env} {rows}x{cols}");
+            }
+        }
+    }
+}
+
+#[test]
+fn jsonl_reports_the_matrix_limit_when_a_later_row_is_too_wide() {
+    let node = |cols| {
+        let row = vec!["1"; cols].join("&");
+        let tex = format!(r"\begin{{matrix}}1\\{row}\end{{matrix}}");
+        serde_json::json!({"op": "node", "id": "m", "kind": "math", "tex": tex}).to_string()
+    };
+    let mut compiler = JsonlCompiler::new();
+    compiler
+        .feed_line(r#"{"op":"init","id":"matrix"}"#)
+        .unwrap();
+    let err = compiler.feed_line_checked(&node(33)).unwrap_err();
+    assert_eq!(err.line, 2);
+    assert_eq!(err.field, "tex");
+    assert_eq!(err.code, "BUDGET_EXCEEDED");
+    assert!(err.fix.unwrap().contains("32 rows and 32 cells per row"));
+    compiler.feed_line_checked(&node(32)).unwrap();
+}

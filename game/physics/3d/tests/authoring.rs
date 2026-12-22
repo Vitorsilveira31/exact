@@ -1,6 +1,7 @@
 use exact_game_physics_3d as physics;
 #[path = "../../core/tests/shared/authoring.rs"]
 mod authoring;
+mod common;
 
 type Vector = exact_game_math::Vec3;
 type Velocity = physics::Velocity3D;
@@ -68,6 +69,84 @@ fn density_mass_of_a_tiny_dense_sphere_is_representable() {
         let unit = *w.get::<MassProps3D>(unit).unwrap();
         let volume = 4. / 3. * std::f32::consts::PI * 0.125;
         assert_eq!(unit.inv_mass, volume.recip());
+    });
+}
+
+/// At unit scale the dense sphere and cube would overflow binary32. The
+/// large cube would lose precision at subnormal density (LLP 1188 D1).
+#[test]
+fn density_mass_that_binary32_holds_is_representable() {
+    use common::*;
+    scene().edit(|w| {
+        let close = |a: f32, b: f64| ((f64::from(a) - b) / b).abs() < 1e-5;
+        let ball = 2f64.powi(127) * 4. / 3. * std::f64::consts::PI / 512.;
+        let tiny = 3. * 2f64.powi(-149);
+        for (shape, density, mass, inertia) in [
+            (
+                Shape::Sphere { radius: 0.125 },
+                2f32.powi(127),
+                ball,
+                0.4 * ball / 64.,
+            ),
+            (
+                Shape::Box {
+                    half: Vec3::splat(0.25),
+                },
+                1e38,
+                1e38 / 8.,
+                1e38 / 8. * 0.5 / 12.,
+            ),
+            (
+                Shape::Box {
+                    half: Vec3::splat(1000.),
+                },
+                f32::from_bits(3),
+                tiny * 8e9,
+                tiny * 8e9 * 8e6 / 12.,
+            ),
+        ] {
+            let mut def = BodyDef::new(Motion::Dynamic, Pose::IDENTITY);
+            def.mass = BodyMass::Density(density);
+            let body = spawn_body(w, def, &[BodyShape::new(shape)]);
+            let body = body.unwrap_or_else(|e| panic!("{shape:?} at {density:e}: {e:?}"));
+            let got = *w.require::<MassProps3D>(body);
+            assert!(close(got.inv_mass, 1. / mass), "{shape:?} {got:?}");
+            for axis in 0..3 {
+                assert!(
+                    close(got.inv_inertia[axis], 1. / inertia),
+                    "{shape:?} {got:?}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn density_keeps_the_inertia_of_an_offset_sphere() {
+    use common::*;
+    scene().edit(|w| {
+        let mut def = BodyDef::new(Motion::Dynamic, Pose::IDENTITY);
+        def.mass = BodyMass::Density(1.3);
+        let shape = BodyShape::new(Shape::Sphere { radius: 0.5 });
+        let root = spawn_body(w, def, &[shape]).unwrap();
+        // Skipping binary32 rounding here changes the last place of the inverse.
+        let expected = (UNIT_BALL_MASS * BALL_INERTIA_FACTOR * 1.3).recip();
+        assert_eq!(w.require::<Mass>(root).inv_inertia[..3], [expected; 3]);
+
+        // The offset sets the length scale to one. Inverting the sphere's
+        // unit-density moment in binary32 would overflow.
+        let radius = 2f32.powi(-26);
+        let density = 2f32.powi(100);
+        let mut part = BodyShape::new(Shape::Sphere { radius });
+        part.pose.translation = Vec3::X;
+        replace_shape(w, root, 0, part, BodyMass::Density(density)).unwrap();
+        let got = w.require::<Mass>(root);
+        let r = f64::from(radius);
+        let mass = f64::from(density) * 4. / 3. * std::f64::consts::PI * r.powi(3);
+        let inertia = 0.4 * mass * r * r;
+        for &x in &got.inv_inertia[..3] {
+            assert!((f64::from(x) * inertia - 1.).abs() < 1e-5, "{got:?}");
+        }
     });
 }
 

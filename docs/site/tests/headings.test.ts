@@ -42,6 +42,26 @@ test('split docs guide resolves authored #overview-2 to the destination page fra
   expect(resolveAnchor('/docs/guide', true, anchors, 'overview-3', skipped)).toEqual({ href: '/docs/guide/overview-1#overview-1', ok: true });
 });
 
+test('a numbered chapter keeps its number in the authored anchor and out of its page title and path', () => {
+  const md = '# Guide\n\n## Set up\n\n## 14. A page\n\n### Files\n\n## 2.5 Units\n';
+  const { parts, anchors } = splitDocHeadings(marked.lexer(md, { gfm: true }), '/docs/guide', true, plain);
+  expect(parts.map(p => [p.title, p.anchor])).toEqual([['Set up', 'set-up'], ['A page', 'a-page'], ['2.5 Units', '25-units']]);
+  const resolve = (anchor: string) => resolveAnchor('/docs/guide', true, anchors, anchor, new Set());
+  expect(resolve('14-a-page')).toEqual({ href: '/docs/guide/a-page', ok: true });
+  expect(resolve('files')).toEqual({ href: '/docs/guide/a-page#files', ok: true });
+  expect(resolve('a-page').ok).toBe(false);
+});
+
+test('chapters with the same title after numbering is removed have distinct paths', () => {
+  const md = '# Guide\n\n## Setup\n\n## 1. Setup\n\n## 2. Setup\n';
+  const { anchors } = splitDocHeadings(marked.lexer(md), '/docs/guide', true, plain);
+  expect([...anchors].map(([id, target]) => [id, target.path])).toEqual([
+    ['setup', '/docs/guide/setup'],
+    ['1-setup', '/docs/guide/setup-1'],
+    ['2-setup', '/docs/guide/setup-2'],
+  ]);
+});
+
 test('slugger avoids empty/dash IDs, keeps numbered suffixes unique, skips H1, distinguishes camel-cased split routes, and runs in linear time', () => {
   const slug = slugger();
   // Emoji- and punctuation-only headings never become "" or "-".
@@ -95,7 +115,7 @@ test('get_site_overview serves the loaded build overview without fetching unvers
   };
   try {
     for (const file of [
-      '../app.ts', '../constants/site.ts', '../constants/search.ts', '../markdown-fences.ts',
+      '../app.ts', '../markdown-sections.ts', '../constants/site.ts', '../constants/search.ts', '../markdown-fences.ts',
       '../tools/markdown-headings.ts', '../tools/gen.ts', '../tools/descriptions.ts',
       '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',

@@ -4,6 +4,8 @@ A tip names a control's use the first time the person sees it, and goes away for
 they have used it: TipKit's popover on iOS, iPadOS and macOS. Write what the tip says and
 when its lesson is done; the platform decides when it shows, draws it, and remembers.
 
+**Targets** iOS, Android, macOS. Android shows the controls without tips.
+
 ```contract
 routes nav
   stations "/"
@@ -43,8 +45,8 @@ component App
   launch, once a list has rows): an empty title is no tip.
 - **A header's button keeps its tip.** Where the navigation bar (iOS) or the window's
   toolbar (macOS) draws the button, the tip points at that item.
-- Tips carry nothing the person needs (HIG, Offering help): the web, Android, Linux and
-  Windows have no tip system and show none, so put anything essential in the screen itself.
+- Tips carry nothing the person needs (HIG, Offering help): put anything essential in the screen itself.
+  Linux refuses the `tip` property.
 - The driver's `state` lists each tip under `tips`: its TipKit status, whether it shows,
   and whether it points at the element or a bar item. TipKit decides on its own clock, not
   the drive's: just after launch a tip may still be `pending`. What TipKit remembers is the drive's

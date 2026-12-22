@@ -416,10 +416,11 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
     )?;
 
     let collapse_seed = |name: &str, from: &str, to: &str| {
-        let seed = inspector.replace(from, to);
-        assert_ne!(seed, inspector);
+        let source = format!("{MODAL_BOUNDS_HARNESS}\n{inspector}");
+        let seed = source.replace(from, to);
+        assert_ne!(seed, source);
         let path = tmp.path().join("CollapseSeed.swift");
-        fs::write(&path, format!("{MODAL_BOUNDS_HARNESS}\n{seed}")).unwrap();
+        fs::write(&path, seed).unwrap();
         build_probe_app(
             tmp.path(),
             name,
@@ -478,6 +479,21 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         "compact-seed",
         "setViewController(detail, for: .compact)",
         "setViewController(UINavigationController(), for: .compact)",
+    )?;
+    let covered_seed = collapse_seed(
+        "covered-seed",
+        "searchDetailBase(secondary?.topViewController) != nil",
+        "searchDetailBase(secondary?.topViewController) == 0",
+    )?;
+    let detached_seed = collapse_seed(
+        "detached-seed",
+        "if let split = compactPrimary(view, outlet),",
+        "if false, let split = compactPrimary(view, outlet),",
+    )?;
+    let close_seed = collapse_seed(
+        "close-seed",
+        "detachStack(column.host)",
+        "detachStack(columnContainer(column.nav))",
     )?;
     let search_seed = collapse_seed(
         "search-seed",
@@ -865,6 +881,27 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
             assert!(
                 compact.iter().any(|f| f == "lost compact detail"),
                 "unrelated compact stack escaped the handoff check: {compact:?}"
+            );
+            let covered = run_probe(&mut device, &covered_seed, &["--only=collapse"])?;
+            assert!(
+                covered
+                    .iter()
+                    .any(|f| f == "covered selection displaced search"),
+                "{covered:?}"
+            );
+            let detached = run_probe(&mut device, &detached_seed, &["--only=collapse"])?;
+            assert!(
+                detached
+                    .iter()
+                    .any(|f| f == "collapse discarded the secondary owned by the split"),
+                "{detached:?}"
+            );
+            let close = run_probe(&mut device, &close_seed, &["--only=collapse"])?;
+            assert!(
+                close
+                    .iter()
+                    .any(|f| f == "compact dismissal left a split over the selection"),
+                "{close:?}"
             );
             let search = run_probe(&mut device, &search_seed, &["--only=collapse"])?;
             assert!(

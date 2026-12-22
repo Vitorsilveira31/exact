@@ -14,6 +14,8 @@ For an **app-drawn bar**, use `appearance="none"`: iOS lays routes full-height.
 Overlay the bar and pad **every route** by its height plus the bottom safe inset.
 Root `viewport-fit="cover"` exposes the insets. Label the badge for VoiceOver.
 
+**Targets** Web, iOS, Android, macOS
+
 ```contract
 routes nav
   tab today "/"
