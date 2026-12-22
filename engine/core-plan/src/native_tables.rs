@@ -1042,3 +1042,26 @@ pub fn workspace_columns(
     }
     Ok(ids.into_iter().map(alloc::string::String::from).collect())
 }
+
+/// Two specified values among width, height and ratio determine the image box.
+#[inline]
+pub fn uses_image_sizes(plan: &Plan) -> bool {
+    use crate::{Declaration::Set, StyleValue::*};
+    use exact_schema::StyleId::{AspectRatio, Height, Width};
+    plan.nodes.iter().any(|node| {
+        let specified = |key| {
+            let bindings = node_bindings(plan, &node).filter(|b| b.is_style(key));
+            bindings.last().is_some_and(|b| {
+                !crate::may_return_unit(plan, &b, "")
+                    || crate::lists::every_value(plan, &b, |v| {
+                        let parsed = crate::parse_scalar_open(plan, &b, v);
+                        matches!(parsed, Some(Set(v)) if !matches!(v, Auto | AutoRatio(_) | Keyword(_)))
+                    })
+            })
+        };
+        node.node_type == NodeType::Image as u8 && {
+            let [w, h, ratio] = [Width, Height, AspectRatio].map(specified);
+            !(w && h || ratio && (w || h))
+        }
+    })
+}

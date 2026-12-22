@@ -20,6 +20,7 @@ enum Source {
     Files(Vec<PathBuf>),
     Folder(PathBuf),
     Filtered(Names),
+    Restored(Names),
 }
 
 struct Picked {
@@ -30,6 +31,7 @@ struct Picked {
 
 pub(super) struct Names {
     entries: Vec<String>,
+    all: Option<Vec<String>>,
     path: PathBuf,
     open: Box<dyn Fn(&str) -> io::Result<std::fs::File> + Send + std::panic::UnwindSafe>,
 }
@@ -54,8 +56,13 @@ impl Names {
             entries.push(self.entries[index].clone());
             previous = Some(index);
         }
-        self.entries = entries;
+        self.all = Some(std::mem::replace(&mut self.entries, entries));
         Some(self)
+    }
+
+    fn restore(mut self) -> Option<Source> {
+        self.entries = self.all.take()?;
+        Some(Source::Restored(self))
     }
 
     pub(super) fn choose(&self, choice: &str) -> io::Result<SelectedNote> {
@@ -100,6 +107,7 @@ pub(super) fn choose(folder: bool) -> Result<Option<crate::files::Document>, Str
         let (tx, rx) = mpsc::channel();
         let directory = match &source {
             Source::Folder(dir) => Some(dir.clone()),
+            Source::Restored(list) => Some(list.path.clone()),
             _ => None,
         };
         let files = Selection {
@@ -112,6 +120,13 @@ pub(super) fn choose(folder: bool) -> Result<Option<crate::files::Document>, Str
         let Ok(picked) = rx.try_recv() else {
             return Err("The selection is no longer available.".into());
         };
+        if choice == "all" {
+            source = picked
+                .names
+                .and_then(Names::restore)
+                .ok_or("Choose a group from this folder first.")?;
+            continue;
+        }
         if directory.is_some() && choice.starts_with("inside:") {
             let names = picked
                 .names
@@ -181,7 +196,8 @@ impl Calls for Selection {
             let row = |id: String, name: &str, body: &str| {
                 Value::record(vec![id.into(), name.into(), body.into()])
             };
-            let folder = matches!(source, Source::Folder(_));
+            let fresh = matches!(source, Source::Folder(_));
+            let folder = fresh || matches!(source, Source::Restored(_));
             let filtered = matches!(source, Source::Filtered(_));
             let (count, listing) = match source {
                 Source::Folder(path) => {
@@ -190,7 +206,7 @@ impl Calls for Selection {
                     };
                     (list.entries.len(), Some(list))
                 }
-                Source::Filtered(list) => (list.entries.len(), Some(list)),
+                Source::Filtered(list) | Source::Restored(list) => (list.entries.len(), Some(list)),
                 Source::Files(paths) => {
                     if paths.is_empty()
                         || paths.len() > 32
@@ -218,7 +234,7 @@ impl Calls for Selection {
                     list.entries.clear();
                 }
                 #[cfg(windows)]
-                if folder {
+                if fresh {
                     exact_windows::sort_file_names(&mut list.entries);
                 }
                 if count <= 32 {
@@ -245,7 +261,7 @@ impl Calls for Selection {
                         rows.push(row(format!("name:{i}"), name, ""));
                     }
                 }
-                if !list.entries.is_empty() {
+                if list.all.is_some() || !list.entries.is_empty() {
                     names = Some(list);
                 }
             }
@@ -295,6 +311,7 @@ fn notebook(path: &Path) -> io::Result<Names> {
     });
     Ok(Names {
         entries: names,
+        all: None,
         path: path.to_owned(),
         open: Box::new(open),
     })

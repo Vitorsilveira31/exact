@@ -147,7 +147,7 @@ function pagePath(given: string, { origin, paths }: Context) {
   while (end > 1 && named[end - 1] === '/') end--;
   const asked = named.slice(0, end);
   const aliased = resolveLatestAlias(asked) ?? resolveArchivedIndexAlias(asked) ?? asked;
-  const page = redirects[aliased] ?? (aliased === '/index' ? '/' : aliased);
+  const page = redirects[aliased]?.split('#')[0] ?? (aliased === '/index' ? '/' : aliased);
   if (!paths.has(page)) throw new Error('No page is at that path. search_docs and get_site_overview give the paths of the pages.');
   return page;
 }

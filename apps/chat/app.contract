@@ -45,6 +45,7 @@ component Chat:
   state cursor = 0
   state hit = 0
   state reading = false
+  state formatted = false
   state query = ""
   state replies = false
   state withImages = false
@@ -59,6 +60,8 @@ component Chat:
   derive inContext = returnTo > 0
   derive messages = inContext ? thread.messages : results
   derive chosen = messageAt(messages, cursor)
+  derive canFormat = picture == 0 && query == "" && chosen.author == "Assistant" && chosen.body != "" && chosen.body.length <= 4096
+  derive page = formatted ? -chosen.number : chosen.number
   derive lower = needle == "" || inContext ? "" : chosen.body.toLowerCase()
   derive parts = lower == "" ? [""] : lower.split(needle)
   derive occurrences = parts.length - 1
@@ -66,7 +69,12 @@ component Chat:
   derive excerpt = occurrences == 0 ? "" : passage(lower.length == chosen.body.length ? chosen.body : lower, offset)
   derive data = picture == 0 ? "" : match chosen.images.at(picture - 1) { case some(bytes) => bytes, case none => "" }
   resource photo = embeddedPicture(data) when picture > 0 as shape Photo
+  action formatReply:
+    if canFormat:
+      formatted = !formatted
+      focus("detail")
   action advance:
+    formatted = false
     picture = picture + 1
     focus("selection")
   action closeImage:
@@ -79,6 +87,7 @@ component Chat:
       refresh thread
   action search(value: string):
     query = value
+    formatted = false
     hit = 0
     reading = false
     picture = 0
@@ -103,6 +112,7 @@ component Chat:
         cursor = index
         hit = passageIndex
   action showContext:
+    formatted = false
     picture = 0
     if inContext:
       scrollIntoView("timeline", messageAt(results, returnTo - 1).number, block="nearest")
@@ -115,6 +125,7 @@ component Chat:
       cursor = number - 1
     focus("detail")
   action filterResults(onlyReplies: bool, onlyImages: bool):
+    formatted = false
     let next = filtered(searched, onlyReplies, onlyImages)
     scrollIntoView("timeline", messageAt(next, 0).number, block="start")
     hit = 0
@@ -123,12 +134,14 @@ component Chat:
     replies = onlyReplies
     cursor = 0
   action selectMessage(index: number):
+    formatted = false
     if !inContext:
       hit = 0
     picture = 0
     cursor = index
     focus("detail")
   action readThread:
+    formatted = false
     reading = true
     picture = 0
     scrollIntoView("thread", chosen.number, block="start")
@@ -154,8 +167,7 @@ component Chat:
       preventDefault()
     if !reading:
       if key == "ArrowRight" && picture < chosen.images.length:
-        picture = picture + 1
-        focus("selection")
+        advance()
         preventDefault()
       if key == "ArrowLeft" && picture > 0:
         if picture == 1:
@@ -243,10 +255,12 @@ component Chat:
                             text `#${item.number}` font-size=12 color="light-dark(#545870, #c4c6dc)"
                           text summary(item) width="100%" min-width=0 font-size=14 color="light-dark(#454960, #d6d7e2)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
                   column flex=1 min-width=0 height="100%" background-color="light-dark(#ffffff, #242633)" border-radius=8 box-sizing="border-box" padding=16 gap=12:
-                    row height=34 align-items="center" gap=10 flex-shrink=0:
+                    row height=34 align-items="center" gap=6 flex-shrink=0:
                       text chosen.author flex=1 color="light-dark(#272b52, #eeedff)" font-size=18 font-weight=700 testId="author"
-                      button "Save note" id=`note-${chosen.number}` press=saveNote aria-keyshortcuts="Control+Shift+S" testId="note" width=92 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#eeedff, #3d3965)" color="light-dark(#4741a9, #d9d6ff)" border-radius=6
-                      button "Copy text" id=`copy-${chosen.number}` press=copy aria-keyshortcuts="Control+C" testId="copy" width=92 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #c4bffe)" color="light-dark(#ffffff, #201c48)" border-radius=6
+                      if canFormat:
+                        button (formatted ? "Source" : "Format") press=formatReply aria-label=(formatted ? "Show reply source" : "Format reply as Markdown") id=`format-${page}` testId="format-reply" width=68 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#eeedff, #3d3965)" color="light-dark(#4741a9, #d9d6ff)" border-radius=6
+                      button "Save note" id=`note-${page}` press=saveNote aria-keyshortcuts="Control+Shift+S" testId="note" width=80 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#eeedff, #3d3965)" color="light-dark(#4741a9, #d9d6ff)" border-radius=6
+                      button (formatted ? "Copy source" : "Copy text") id=`copy-${page}` press=copy aria-keyshortcuts="Control+C" testId="copy" width=96 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #c4bffe)" color="light-dark(#ffffff, #201c48)" border-radius=6
                     if picture == 0:
                       if occurrences > 0:
                         column width="100%" gap=4 padding=10 box-sizing="border-box" flex-shrink=0 border-radius=6 background-color="light-dark(#fff3d8, #47371f)":
@@ -256,9 +270,12 @@ component Chat:
                             if occurrences > 1:
                               button "Next" press=nextHit testId="next-hit" aria-label="Next match in this message" height=26 width=54 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#75420d, #ffe3ad)" color="light-dark(#ffffff, #47371f)" border-radius=5
                           text excerpt testId="passage" width="100%" font-size=15 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#432809, #fff4db)"
-                      for number in [chosen.number] key=number:
-                        scroll flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label=`${chosen.author}, message ${number}` testId="detail":
-                          text chosen.body color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId="body"
+                      for revision in [page] key=revision:
+                        scroll flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label=`${chosen.author}, message ${chosen.number}` testId="detail":
+                          if formatted:
+                            text chosen.body markup="markdown" color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId="body"
+                          else:
+                            text chosen.body color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId="body"
                     else:
                       column flex=1 min-height=0 width="100%" gap=8:
                         row align-items="center" gap=8 height=22 flex-shrink=0:

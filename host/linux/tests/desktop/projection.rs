@@ -640,6 +640,7 @@ fn worker_frames(
         input.send(action).unwrap();
     }
     run(Channels {
+        opening: None,
         scale: 1,
         drain_on_close: options.drain_on_close,
         system: Default::default(),

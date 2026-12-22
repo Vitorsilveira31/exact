@@ -9,15 +9,18 @@ fn canvas_button_hints_follow_the_plan_or_reload_capability() {
         ))
         .unwrap();
         let config = Configuration::for_plan(&plan);
-        let fixed = Host::Standalone {
-            ibex_carrier: false,
-        };
-        let resident = Host::Resident(ResidentKind::Canvas);
-        assert_eq!(
-            config.rust_flags(fixed, false).contains("exact_advisory"),
-            hints
-        );
-        assert!(config.rust_flags(resident, true).contains("exact_advisory"));
+        for (ibex_carrier, app_http) in [(false, false), (true, false), (true, true)] {
+            let fixed = Host::Standalone {
+                ibex_carrier,
+                app_http,
+            };
+            let flags = config.rust_flags(fixed, false);
+            assert_eq!(flags.contains("exact_advisory"), hints);
+            assert_eq!(flags.contains("exact_app_http"), app_http);
+        }
+        let flags = config.rust_flags(Host::Resident(ResidentKind::Canvas), true);
+        assert!(flags.contains("exact_advisory"));
+        assert!(!flags.contains("exact_app_http"));
     }
 }
 
@@ -30,10 +33,18 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
     let remote: &[_] = &["canvas-draw", "app-calls"];
     let resident = Host::Resident(ResidentKind::CanvasCalls);
     for (host, session, development) in [
-        (Host::Standalone { ibex_carrier: true }, bundled, canvas),
+        (
+            Host::Standalone {
+                ibex_carrier: true,
+                app_http: false,
+            },
+            bundled,
+            canvas,
+        ),
         (
             Host::Standalone {
                 ibex_carrier: false,
+                app_http: false,
             },
             canvas,
             canvas,

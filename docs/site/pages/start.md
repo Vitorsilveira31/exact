@@ -211,3 +211,4 @@ See the [command reference](../../@main/cli/REFERENCE.md) or run `exact help bui
 - [Build a website](../../@main/web/AUTHORING.md)
 - [Choose a platform](platforms/index.md)
 - Explore an example: [Notes](notes.md), [Shop](shop.md), [Stocktake](../../@main/apps/stocktake/README.md) or [server-driven UI](sdui.md)
+- Pick a color from a photo in [Frame](frame.md), crop an avatar in [Badge](badge.md) or search for a station in [Caltrain](caltrain.md)

@@ -38,7 +38,7 @@ pub(super) fn font() -> text::Font {
 pub(super) fn run(
     display: display::Display,
     name: &str,
-    options: Options,
+    mut options: Options,
     launch: impl FnOnce(text::Font, worker::Channels) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     let (wake, woken) = UnixStream::pair().map_err(|e| e.to_string())?;
@@ -49,6 +49,7 @@ pub(super) fn run(
     let (input, events) = mpsc::channel();
     let (frames, pages) = unbounded();
     let channels = worker::Channels {
+        opening: options.first.as_mut().and_then(First::take_handoff),
         scale: 1,
         drain_on_close: options.drain_on_close,
         system: Default::default(),
@@ -62,7 +63,7 @@ pub(super) fn run(
         events,
     };
     let (go, ready) = mpsc::sync_channel(1);
-    let defer = options.first.is_some();
+    let defer = options.first.as_ref().is_some_and(|s| !s.table.live);
     let mut host = Model {
         bridge: None,
         name: name.to_owned(),
@@ -189,7 +190,7 @@ impl Model {
         }
         if self.viewport != dims {
             self.viewport = dims;
-            self.dirty |= self.go.is_some();
+            self.dirty |= self.first.is_some();
             self.input
                 .send(Action::Size(width, height - self.bar_height()))
                 .map_err(|_| "app stopped")?;

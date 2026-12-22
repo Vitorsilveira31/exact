@@ -93,9 +93,18 @@ struct Output {
     /// A frame is with the compositor, which has not yet asked for the next.
     waiting: usize,
     urgent: bool,
+    parallel: bool,
 }
 
 impl Output {
+    // The first worker frame replaces the parallel opening. Let the next
+    // input draw without waiting for either of those two submissions.
+    fn request_frame(&mut self, opening: bool) -> bool {
+        let pace = !self.parallel && self.waiting < 2;
+        self.parallel &= opening;
+        pace
+    }
+
     // Only combine focus with activation when the entire click arrived together.
     fn defer_focus(&self, click: bool, configure: bool, reply: bool) -> bool {
         click && self.waiting == 0 && !self.urgent && !configure && !reply
@@ -148,6 +157,7 @@ pub(super) fn run(
         viewport,
         waiting: 0,
         urgent: false,
+        parallel: host.first.as_ref().is_some_and(|f| f.table.live),
     };
     let mut state = Surface::open(&host.name, app_id, shell, surface, output, &handle);
 
@@ -177,19 +187,14 @@ pub(super) fn run(
             m.sync(host.editor.as_mut());
         }
         queue.flush().map_err(wire::lost)?;
-        let deadline = state
-            .held
-            .map(|(_, at)| at)
+        let repeat = state.held.map(|(_, at)| at);
+        let deadlines = [repeat, host.access_deadline(), focus_until]
             .into_iter()
-            .chain(host.access_deadline())
-            .chain(focus_until)
-            .min();
+            .flatten();
         #[cfg(feature = "wayland-fields")]
-        let deadline = deadline
-            .into_iter()
-            .chain(state.output.clipboard.as_ref().and_then(|c| c.deadline()))
-            .min();
-        let wait = deadline
+        let deadlines = deadlines.chain(state.output.clipboard.as_ref().and_then(|c| c.deadline()));
+        let wait = deadlines
+            .min()
             .map(|at| at.saturating_duration_since(Instant::now()).try_into())
             .transpose()
             .map_err(wire::lost)?;
@@ -399,7 +404,7 @@ impl Surface {
         self.surface.attach(Some(&buffers.each[free].0), 0, 0);
         let r = damage.unwrap_or(full);
         self.surface.damage_buffer(r.x, r.y, r.w, r.h);
-        if self.output.waiting < 2 {
+        if self.output.request_frame(host.first.is_some()) {
             self.surface.frame(handle, ());
             self.output.waiting += 1;
         }

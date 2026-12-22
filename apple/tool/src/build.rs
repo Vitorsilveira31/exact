@@ -119,6 +119,13 @@ mod app_bytecode;
 
 pub mod actor;
 
+pub const APP_HTTP_STUB: &str = "@inline(__always) func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n";
+pub const APP_HTTP_HEADER: &str = "bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
+
+pub fn app_http(ibc: Option<&[u8]>) -> bool {
+    ibc.is_some_and(|bytes| exact_js_ibex::fetch_grants(bytes).is_ok_and(|lines| !lines.is_empty()))
+}
+
 mod products;
 pub(crate) use products::build_preparing;
 use products::{app_product, app_product_at};
@@ -422,12 +429,17 @@ fn build_at(
     };
     // Account apps dispatch through the door. Their view is never a Session pointer.
     let ibex_carrier = origin.is_none() && app_bytecode.is_some();
-    let (dedicated, session_archive) = own.select_session_archive(
+    let app_http = ibex_carrier && app_http(app_bytecode.as_deref());
+    own.config.app_http = app_http;
+    let (dedicated, mut session_archive) = own.select_session_archive(
         compiled.as_ref().map(|((plan, _), _, _)| plan),
         origin.is_some() || resident.is_some() || !standalone_drawers.is_empty(),
         ibex_carrier,
         development.then_some(app_dir),
     );
+    if let Some(archive) = &mut session_archive {
+        archive.app_http = app_http;
+    }
     let archive_root = if unpublished || dedicated || session_archive.is_some() {
         root().join("target/skelios")
     } else if let BuildAction::PrepareAndLink(prebuild) = action {
@@ -511,7 +523,10 @@ fn build_at(
             &out,
             options,
             standalone_drawers,
-            canvas::Host::Standalone { ibex_carrier },
+            canvas::Host::Standalone {
+                ibex_carrier,
+                app_http,
+            },
             false,
             plan,
         )?)
@@ -875,6 +890,7 @@ fn build_at(
             resident: is_resident,
             development,
             ibex_carrier,
+            app_http,
             account_view: account,
             tier2_text: own.is_tier2(),
             ..hooks

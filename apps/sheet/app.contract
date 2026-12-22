@@ -73,6 +73,9 @@ fn readCell(rows: SheetRow[], r: number, c: number) -> Cell:
 fn displayed(cell: Cell) -> string:
   cell.result == "" ? cell.source : cell.result
 
+fn heading(letter: string, title: string) -> string:
+  title == "" ? letter : `${letter} · ${title}`
+
 fn shortNumber(value: number) -> string:
   match parseNumber(value.toFixed(4)) {
     case some(n) => n == 0 && value != 0 ? value.toString() : n.toString(),
@@ -144,6 +147,7 @@ component SheetApp:
   state anchorRow = 0
   state anchorColumn = 0
   state whole = ""
+  state showHeadings = false
   state showFormulas = false
   state draft = ""
   state query = ""
@@ -180,6 +184,7 @@ component SheetApp:
   derive showReturn = visiting && (protectedDraft || draft == "" || appliedDraft)
   derive returnAddress = readCell(tableRows, origin.row, origin.column).address
   derive visible = sheet.columns.slice(firstColumn, firstColumn + visibleCount)
+  derive labels = showHeadings ? visible.map((letter, i) => heading(letter, displayed(readCell(tableRows, 0, firstColumn + i)).trim())) : visible
   derive outside = activeColumn < firstColumn || activeColumn >= firstColumn + visibleCount
   derive top = whole == "column" ? 0 : min(activeRow, anchorRow)
   derive bottom = whole == "column" ? tableRows.length - 1 : max(activeRow, anchorRow)
@@ -327,6 +332,9 @@ component SheetApp:
       confirming = false
       loadedDraft = active.source
       setRangeText("draft", active.source, 0, 4096, "end")
+  action changeHeadings:
+    showHeadings = !showHeadings
+    focus("selection")
   action changeWidth:
     let count = visibleCount == 6 ? 3 : 6
     firstColumn = min(max(0, sheet.columns.length - count), reveal(firstColumn, activeColumn, count))
@@ -514,15 +522,17 @@ component SheetApp:
               button "Ascending" press=sortBy(orders.ascending) disabled=(!canAscend) testId="ascending" width=112 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-weight=600 font-size=14 background-color=(canAscend ? "light-dark(#2859bb, #abc7ff)" : "light-dark(#edf1f7, #343f53)") color=(canAscend ? "light-dark(#ffffff, #122749)" : "light-dark(#546179, #c3cad8)")
               button "Descending" press=sortBy(orders.descending) disabled=(!canDescend) testId="descending" width=116 height=32 appearance="none" display="flex" align-items="center" justify-content="center" border-radius=6 font-weight=600 font-size=14 background-color=(canDescend ? "light-dark(#2859bb, #abc7ff)" : "light-dark(#edf1f7, #343f53)") color=(canDescend ? "light-dark(#ffffff, #122749)" : "light-dark(#546179, #c3cad8)")
               text (max(orders.ascending.length, orders.descending.length) > historyRoom ? "Undo an edit to make room." : orders.ascending == "" && orders.descending == "" ? "All keys compare equally." : orders.ascending == "" ? "Already ascending." : orders.descending == "" ? "Already descending." : "Numbers, then text, then blanks.") flex=1 testId="sort-hint" font-size=14 color="light-dark(#203956, #deecff)"
-      row height=36 align-items="center" gap=8 flex-shrink=0:
+      row height=36 align-items="center" gap=6 flex-shrink=0:
         column width=6 height=24 border-radius=3 background-color="light-dark(#3964bf, #94b7fc)"
-        text (input.csv ? "Sheet · CSV" : "Sheet") font-size=23 font-weight=700 color="light-dark(#192f55, #e3edff)" flex=1
-        if sheet.columns.length > 3:
-          button (visibleCount == 6 ? "Wider" : "Compact") press=changeWidth testId="width" aria-label=(visibleCount == 6 ? "Show three wider columns" : "Show up to six compact columns") appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=84 height=32 font-size=14 font-weight=600
+        text (input.csv ? "Sheet · CSV" : "Sheet") font-size=(input.csv ? 18 : 23) font-weight=700 color="light-dark(#192f55, #e3edff)" flex=1
         if active.address != "" && !interrupted:
-          button (sheet.tsv == "" ? "Over 64 KiB" : input.csv ? "Save TSV" : "Save a copy") id=`export-${applied}` press=saveCopy aria-keyshortcuts="Control+Shift+S" disabled=(sheet.tsv == "" || pending(sheet)) testId="export" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=112 height=32 font-size=14 font-weight=600
-          button (multiple ? "Copy range" : "Copy cell") id=`copy-${applied}-${rangeAddress}-${showFormulas ? "source" : "value"}` press=copyCell disabled=(tooLarge || pending(sheet)) aria-keyshortcuts="Control+C" testId="copy" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=108 height=32 font-size=14 font-weight=600
-        button (showFormulas ? "Show values" : "Show formulas") press=toggle aria-keyshortcuts="F5" testId="toggle" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=136 height=32 font-size=14 font-weight=600
+          button (showHeadings ? "Letters" : "Headers") press=changeHeadings testId="headings" aria-label=(showHeadings ? "Show column letters only" : "Use row 1 as column headers") appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=76 height=32 font-size=14 font-weight=600
+        if sheet.columns.length > 3:
+          button (visibleCount == 6 ? "Wider" : "Compact") press=changeWidth testId="width" aria-label=(visibleCount == 6 ? "Show three wider columns" : "Show up to six compact columns") appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=74 height=32 font-size=14 font-weight=600
+        if active.address != "" && !interrupted:
+          button (sheet.tsv == "" ? "Over 64 KiB" : input.csv ? "Save TSV" : "Save a copy") id=`export-${applied}` press=saveCopy aria-keyshortcuts="Control+Shift+S" disabled=(sheet.tsv == "" || pending(sheet)) testId="export" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=98 height=32 font-size=14 font-weight=600
+          button (multiple ? "Copy range" : "Copy cell") id=`copy-${applied}-${rangeAddress}-${showFormulas ? "source" : "value"}` press=copyCell disabled=(tooLarge || pending(sheet)) aria-keyshortcuts="Control+C" testId="copy" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=96 height=32 font-size=14 font-weight=600
+        button (showFormulas ? "Show values" : "Show formulas") press=toggle aria-keyshortcuts="F5" testId="toggle" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=120 height=32 font-size=14 font-weight=600
       row height=56 align-items="center" gap=8 flex-shrink=0:
         textarea id="draft" value=draft input=typeValue placeholder="Type or paste cells  ·  Ctrl+Enter to apply" aria-label="New value or formula" maxlength=4096 height=56 flex=1 min-width=0 testId="draft"
         if showReturn:
@@ -573,7 +583,8 @@ component SheetApp:
               row height=28 gap=1 flex-shrink=0:
                 button "All" press=selectAll tabindex=-1 aria-label="Select all cells" aria-keyshortcuts="Control+A" testId="all" width=40 height=28 padding=0 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" font-size=13 font-weight=600
                 for letter, i in visible key=letter:
-                  button letter press=selectLine("column", activeRow, firstColumn + i) tabindex=-1 aria-label=`Select column ${letter}` testId=`column-${letter}` flex=1 height=28 padding=0 appearance="none" display="flex" justify-content="center" align-items="center" background-color=(whole == "column" && firstColumn + i == activeColumn ? "light-dark(#abcafa, #315f9a)" : "light-dark(#e4ebf6, #283447)") color="light-dark(#324d75, #c9d7eb)" font-size=14 font-weight=600
+                  button press=selectLine("column", activeRow, firstColumn + i) tabindex=-1 aria-label=`Select column ${textAt(labels, i)}` testId=`column-${letter}` flex=1 min-width=0 height=28 padding=0 appearance="none" display="flex" justify-content="center" align-items="center" background-color=(whole == "column" && firstColumn + i == activeColumn ? "light-dark(#abcafa, #315f9a)" : "light-dark(#e4ebf6, #283447)"):
+                    text textAt(labels, i) testId=`label-${letter}` width="100%" text-align="center" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#324d75, #c9d7eb)" font-size=14 font-weight=600
               list id="grid" listStyle="none" flex=1 virtualized=true estimated-item-height=35 min-height=0 testId="grid":
                 for line in tableRows key=line.index:
                   row height=35 gap=1 padding-bottom=1 box-sizing="border-box":

@@ -464,6 +464,11 @@ fn seeded_name_open_stays_with_the_folder_that_was_listed() {
     let selected = &picked.notes[0];
     assert_eq!(selected.text(), "Selected");
     assert!(note_editor().bind_selected(selected).is_err());
+    let (_, again) = from_source(picked.names.unwrap().restore().unwrap());
+    let second = again.names.unwrap().filter("inside:name:0").unwrap();
+    let (_, next) = from_source(Source::Filtered(second));
+    assert_eq!(next.notes[0].text(), "Selected");
+    assert!(note_editor().bind_selected(&next.notes[0]).is_err());
     let note = single.names.unwrap().choose("name:0").unwrap();
     assert_eq!(note.text(), "Selected");
     let mut app = note_editor();
@@ -513,6 +518,7 @@ fn seeded_search_inside_validates_the_whole_group_before_reading() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
     let names = || Names {
+        all: None,
         entries: (0..33).map(|i| format!("Day {i}.md")).collect(),
         path: root.to_owned(),
         open: Box::new(|_| panic!("opened during validation")),
@@ -582,12 +588,32 @@ fn seeded_search_inside_validates_the_whole_group_before_reading() {
     assert_eq!(note.text(), "First\r\nFerry");
 
     let mut missing = names().filter("inside:name:32").unwrap();
-    missing.open = Box::new(|_| Err(io::ErrorKind::NotFound.into()));
-    let (view, picked) = from_source(Source::Filtered(missing));
-    assert!(picked.notes.is_empty() && !picked.can_create && picked.names.is_none());
+    let (tried, opened) = mpsc::channel();
+    missing.open = Box::new(move |name| {
+        tried.send(name.to_owned()).unwrap();
+        Err(io::ErrorKind::NotFound.into())
+    });
+    let (mut view, picked) = from_source(Source::Filtered(missing));
+    assert!(picked.notes.is_empty() && !picked.can_create);
     assert_eq!(view.host.text("skipped").as_deref(), Some("1 skipped"));
     assert!(view.host.find("choose-files").is_none());
     assert!(view.host.find("open").is_none());
+    assert!(
+        view.host.find("all-names").is_some(),
+        "no way back after a skipped note"
+    );
+    let [down, up] = pointer(&view, "all-names");
+    view.dispatch(down, show).unwrap();
+    assert!(!view.dispatch(up, show).unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some("all"));
+    let (again, picked) = from_source(picked.names.unwrap().restore().unwrap());
+    assert_eq!(again.host.text("scope").as_deref(), Some("Notes folder"));
+    assert!(again.host.find("all-names").is_none());
+    assert!(again.host.find("choose-files").is_some());
+    let restored = picked.names.unwrap();
+    assert_eq!(restored.entries, names().entries);
+    assert_eq!(opened.try_iter().collect::<Vec<_>>(), ["Day 32.md"]);
+    assert!(restored.restore().is_none());
 }
 
 #[test]
@@ -622,6 +648,7 @@ fn seeded_search_keeps_typing_and_traversal_while_the_file_opens() {
     fs::write(&path, "Pier\nFerry").unwrap();
     let (finish, blocked) = mpsc::channel();
     let names = Names {
+        all: None,
         path: folder.path().to_owned(),
         entries: vec!["Plan.md".into()],
         open: Box::new(move |_| {
@@ -659,6 +686,7 @@ fn seeded_closing_the_search_stops_before_the_next_open() {
     let (finish, blocked) = mpsc::channel();
     let timeout = Duration::from_secs(10);
     let names = Names {
+        all: None,
         path: PathBuf::new(),
         entries: vec!["First.md".into(), "Second.md".into()],
         open: Box::new(move |name| {

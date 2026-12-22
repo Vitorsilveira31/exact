@@ -25,6 +25,10 @@ fn seeded_automation_scroll_expires_queued_and_remounted_track_commands() {
             .find(|b| b.name == format!("Play Part {n} · WAV"))
             .map(|b| (b.id, b.bounds))
     };
+    assert!(buttons
+        .current()
+        .iter()
+        .any(|b| b.name == "Play" && b.shortcuts == "Space MediaPlayPause"));
     let (first, rect) = find(0).unwrap();
     assert!(find(31).is_none());
     let wheel = |app: &mut Display<Playlist>, delta| {

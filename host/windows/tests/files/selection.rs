@@ -61,6 +61,15 @@ fn seeded_filter_retires_queued_and_returning_file_buttons() {
             .find(|b| b.name == format!("{}, 0 bytes", names[n]))
             .map(|b| b.id)
     };
+    let shortcut = |name: &str| {
+        buttons
+            .current()
+            .iter()
+            .find(|b| b.name == name)
+            .map(|b| b.shortcuts.clone())
+    };
+    assert_eq!(shortcut("Refresh").as_deref(), Some("F5"));
+    assert_eq!(shortcut("Note 00.txt, 0 bytes").as_deref(), Some(""));
     let first = row(0).expect("visible first file");
     assert!(row(39).is_none());
     assert!(!buttons
@@ -90,6 +99,10 @@ fn seeded_filter_retires_queued_and_returning_file_buttons() {
         Some("Preview Note 00.txt, 0 bytes")
     );
     assert_eq!(app.host.focus(), app.host.find("preview"));
+    assert_eq!(
+        shortcut("Copy name of Note 00.txt").as_deref(),
+        Some("Control+C")
+    );
     assert_eq!(app.input_face().unwrap().0.field, face.field);
     assert!(copies.try_recv().is_err());
 }

@@ -429,6 +429,9 @@ pub enum StyleValue {
     GridPlacement([u32; 2]),
 }
 impl StyleValue {
+    /// An implied declaration that wins the cascade without supplying an alignment.
+    pub const UNSET_ALIGNMENT: Self = Self::Keyword(0);
+
     pub fn math_input(self) -> Option<(u32, f64)> {
         match self {
             Self::Math(id) => Some((id, 0.)),
@@ -510,6 +513,7 @@ impl StylePropId {
             return Err(MalformedStyle);
         }
         let value = match operand {
+            StyleOperand::Implied(StyleValue::UNSET_ALIGNMENT) if self == Self::TEXT_ALIGN => None,
             StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
             StyleOperand::Var { token, fallback } => {
                 StylePropId::custom(token)?;
@@ -741,9 +745,9 @@ impl TextPresentation {
     pub fn aligned(self) -> bool {
         self.presence & 64 != 0
     }
-    /// Decide which text properties reach the scene. A compiler default can
-    /// affect presentation without counting as an authored override.
-    /// Native controls keep the platform's defaults for properties they omit.
+    /// The nearest declaration decides each text property, even when implied.
+    /// At a native control, inheritance stops for colour, size, weight,
+    /// alignment, leading and face so the platform supplies omitted values.
     fn author(
         &mut self,
         implied: u64,
@@ -785,9 +789,10 @@ impl TextPresentation {
         if written & bit(P::WEIGHT) == 0 {
             self.presence &= !8;
         }
-        if written & bit(P::TEXT_ALIGN) != 0
-            || (kind == K::ButtonBox && implied & bit(P::TEXT_ALIGN) != 0)
-        {
+        let align = bit(P::TEXT_ALIGN);
+        // A painted button keeps its implied centre even when href makes it a link.
+        let button = kind == K::ButtonBox || (kind == K::Link && self.alignment == 2);
+        if written & align != 0 || (button && implied & align != 0) {
             self.presence |= 64;
         } else if unauthored(P::TEXT_ALIGN, true) {
             self.presence &= !64;
@@ -963,6 +968,9 @@ impl Default for ComputedStyle {
 }
 const INSETS_READ: StylePropId = StylePropId(0x7fff);
 const GRID_REM: StylePropId = StylePropId(0x7ffe);
+
+pub const ANDROID_IMAGE_SIZES: bool =
+    cfg!(exact_android_image_sizes) || cfg!(all(exact_android_canvas, not(target_os = "android")));
 
 impl ComputedStyle {
     pub(crate) fn inset_readers(&self) -> u8 {
@@ -1171,15 +1179,18 @@ impl ComputedStyle {
             | (align << 4)
     }
 
+    /// An image needs its file dimensions unless two of width, height and ratio are specified.
+    #[inline]
+    pub fn needs_image_size(&self) -> bool {
+        let auto = |v| matches!(v, StyleValue::Auto | StyleValue::Keyword(_));
+        auto(self.width) as u8 + auto(self.height) as u8 + self.aspect_ratio().0 as u8 >= 2
+    }
+
     /// Authored CSS `aspect-ratio` (`(auto, ratio)`). Initial value is `(true, None)`.
     pub fn aspect_ratio(&self) -> (bool, Option<[f32; 2]>) {
         match self.extension(StylePropId::ASPECT_RATIO) {
-            Some(StyleValue::Ratio([w, h])) => {
-                (false, Some([f32::from_bits(w), f32::from_bits(h)]))
-            }
-            Some(StyleValue::AutoRatio([w, h])) => {
-                (true, Some([f32::from_bits(w), f32::from_bits(h)]))
-            }
+            Some(StyleValue::Ratio(pair)) => (false, Some(pair.map(f32::from_bits))),
+            Some(StyleValue::AutoRatio(pair)) => (true, Some(pair.map(f32::from_bits))),
             _ => (true, None),
         }
     }

@@ -985,6 +985,7 @@ fn seeded_enter_after_moving_keeps_the_new_cell() {
         "clear-cells",
         "add-row",
         "add-column",
+        "headings",
         "export",
         "copy",
         "toggle",

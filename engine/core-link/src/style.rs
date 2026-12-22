@@ -679,6 +679,9 @@ fn parse_metric(
     column: Column,
     allow_roles: bool,
 ) -> Option<Declaration> {
+    if b.id == StyleId::TextAlign as u16 && matches!(written, Value::Option(None)) {
+        return Some(Declaration::Set(StyleValue::UNSET_ALIGNMENT));
+    }
     // A template symbol can inherit its view's live tint even when text uses
     // literal colours. Keep explicit theme colours on the usual path.
     let symbol_tint = !b.written

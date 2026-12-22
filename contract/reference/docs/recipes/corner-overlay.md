@@ -6,18 +6,18 @@ are siblings, so a tap on the exposed picture and a tap on the badge can
 perform different actions.
 
 ```contract
-component App
+component App:
   state selected = ""
-  action openProfile
+  action openProfile:
     selected = "Profile"
-  action openUpdates
+  action openUpdates:
     selected = "Updates"
-  view
-    column
-      view align-self="flex-start" position="relative"
-        button press=openProfile aria-label="Open profile" display="block" padding=0 border-width=0
+  view:
+    column:
+      view align-self="flex-start" position="relative":
+        button press=openProfile aria-label="Open profile" display="block" padding=0 border-width=0:
           image "assets/profile.png" alt="" display="block" width=96 height=96
-        button press=openUpdates aria-label="Open updates" position="absolute" inset-block-start=0 inset-inline-end=8
+        button press=openUpdates aria-label="Open updates" position="absolute" inset-block-start=0 inset-inline-end=8:
           text "3"
       text selected
 ```
@@ -40,10 +40,10 @@ Place both items in row 1, column 1 of a grid. Both participate in sizing.
 A long caption can widen the stack and a tall picture can set its height.
 
 ```contract
-component App
-  view
-    column
-      view display="grid" align-self="flex-start"
+component App:
+  view:
+    column:
+      view display="grid" align-self="flex-start":
         image "assets/profile.png" alt="Profile" display="block" width=96 height=96 grid-row="1" grid-column="1"
         text "Updates from this profile" grid-row="1" grid-column="1" align-self="end"
 ```

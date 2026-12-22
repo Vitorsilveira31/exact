@@ -406,6 +406,40 @@ fn android_and_preview_admit_open_url_without_a_reply() {
 }
 
 #[test]
+fn android_checks_http_imports_in_reachable_packages() {
+    let source = br#"component App:
+  mutation saved as shape string
+  action persist:
+    send saved = save()
+  view:
+    button "Save" press=persist
+"#;
+    let files: super::Files = &[
+        ("app.contract", source),
+        (
+            "app.ts",
+            br#"import { fetch } from "save";
+export const grants = "net.fetch https://api.example.test";
+export function save() { return fetch("https://api.example.test", "POST"); }"#,
+        ),
+        (
+            "node_modules/save/package.json",
+            br#"{"name":"save","exports":"./index.ts"}"#,
+        ),
+        (
+            "node_modules/save/index.ts",
+            br#"export { fetch } from "exact:http";"#,
+        ),
+    ];
+    let (out, _) = run("exact check android", files);
+    assert_ne!(out.exit_code, 0, "{:?}", out.findings);
+    assert!(out
+        .findings
+        .iter()
+        .any(|d| d.message.contains("exact:http")));
+}
+
+#[test]
 fn check_accepts_initial_end_only_on_the_standalone_host() {
     let source =
         include_bytes!("../../../android/hybrid/tests/fixtures/list-placement/app.contract");

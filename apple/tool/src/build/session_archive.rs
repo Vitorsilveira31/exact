@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct SessionArchive {
     pub gestures: bool,
     pub ibex_carrier: bool,
+    pub app_http: bool,
     pub select_control: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
@@ -52,6 +53,7 @@ impl SessionArchive {
             }),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
+            app_http: false,
             select_control: crate::selection::select_control(plan, false, false),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
@@ -95,6 +97,7 @@ impl SessionArchive {
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
+            (self.app_http, "-http", "exact_app_http"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),

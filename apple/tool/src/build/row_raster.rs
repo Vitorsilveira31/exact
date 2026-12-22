@@ -221,7 +221,10 @@ impl SwiftHooks {
             sources.swift(pan.selection, "transform/PanSelection");
         }
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
+        sources.swift(self.ibex_carrier, "native-views/AppWorker");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
+        header.when(self.app_http, super::super::APP_HTTP_HEADER);
+        sources.swift(self.app_http, "native-views/HttpSender");
         header.when(self.gestures, super::GESTURE_BRIDGE_C_HEADER);
         sources.swift(self.gestures, "motion/AppleReorder");
         sources.swift(self.gestures, "swift/GestureBridge");

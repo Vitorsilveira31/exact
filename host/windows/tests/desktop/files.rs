@@ -37,7 +37,9 @@ unsafe fn exercise(desktop: &windows_core::HSTRING) -> Result<()> {
         assert_eq!(element.CurrentProcessId()? as u32, pid);
         Ok(element)
     };
+    assert_eq!(child("Refresh")?.CurrentAcceleratorKey()?, "F5");
     let folder = child("Albums, folder")?;
+    assert!(folder.CurrentAcceleratorKey()?.is_empty());
     let prior: IUIAutomationInvokePattern = folder.GetCurrentPatternAs(UIA_InvokePatternId)?;
     let filter = child("Filter names")?;
     assert_eq!(filter.CurrentControlType()?, UIA_EditControlTypeId);
@@ -80,6 +82,10 @@ unsafe fn exercise(desktop: &windows_core::HSTRING) -> Result<()> {
     PostMessageW(Some(window), WM_KEYUP, WPARAM(27), LPARAM(1))?;
     until("menu dismissal", || (!menu()).then_some(()));
     child("Preview Trip.txt, 0 bytes")?;
+    assert_eq!(
+        child("Copy name of Trip.txt")?.CurrentAcceleratorKey()?,
+        "Control+C"
+    );
     PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0))?;
     assert_eq!(WaitForSingleObject(*process.0, 8000), WAIT_OBJECT_0);
     assert!(open.Invoke().is_err());

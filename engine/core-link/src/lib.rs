@@ -30,12 +30,13 @@ mod native;
 pub use native::{
     admit_appkit, admit_ios, admit_ios_account, admit_ios_with_sites, android_presenter_refusals,
     app_clipboard_writer, check_android_commands, check_android_source_plan, clipboard_writer,
-    emit_appkit, emit_appkit_development, emit_apple_with_sites, emit_module_development,
-    emit_native, emit_native_with_colours, emit_uikit, emit_uikit_development, enable_plan_updates,
-    uikit_filter_repair, uikit_paint_repair, PresenterRefusal,
-    PresenterRefusal as AndroidPresenterRefusal, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    emit_android, emit_appkit, emit_appkit_development, emit_apple_with_sites,
+    emit_module_development, emit_native, emit_native_with_colours, emit_uikit,
+    emit_uikit_development, enable_plan_updates, uikit_filter_repair, uikit_paint_repair,
+    PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, UIKIT_FILTER_REPAIR,
+    UIKIT_PAINT_REPAIR,
 };
-use native::{emit_for, NativeTarget};
+use native::{emit_current, emit_for, NativeTarget};
 mod post_stream;
 pub use post_stream::PostStream;
 mod predicates;
@@ -407,19 +408,6 @@ pub fn boot_at_with_facts(
     links.property_mask |= exact_core_plan::CONTROLS;
     let admitted = exact_core_plan::Admitted::<true, { u32::MAX }>::new(plan, links)?;
     admitted.boot_with_facts(inputs, space, location, now, host_facts)
-}
-
-// The Android build uses the general emitters. Its compiled configuration
-// selects the canvas tables. An explicit terminal or Apple target takes precedence.
-fn emit_current(p: &Plan, images: bool, tier2: bool, development: bool) -> Result<String, String> {
-    let canvas = (cfg!(exact_native)
-        && AdmissionHost::CURRENT.presenter() == AdmissionHost::AndroidCanvas)
-        .then_some(NativeTarget {
-            host: AdmissionHost::CURRENT,
-            scene_admission: None,
-        });
-    let images = images || exact_core_plan::IMAGE_NODES;
-    emit_for(p, false, images, tier2, canvas, false, development).map(|(src, _)| src)
 }
 
 /// A Rust expression for the plan's runtime links. Matching the complete
@@ -1199,6 +1187,17 @@ fn style_entries(
                     style::open_roles(p, &b, parse_fn, &mut arm)?;
                 }
                 if native::supports_open_paint(host, id, field) {
+                    // Identical alternatives also reach the open reader. Resolve border
+                    // keywords before the sRGB fallback, even without a palette.
+                    if host == AdmissionHost::AndroidCanvas && matches!(field, Some(F::Border(_))) {
+                        for word in ["currentcolor", "unset"] {
+                            let decl = render_decl(parse_fn(p, &b, &Value::str(word))?)?;
+                            open_values.insert(format!(
+                                "if b.id == {} && v.as_str()?.trim().eq_ignore_ascii_case({word:?}) {{ return Some({decl}); }}",
+                                b.id
+                            ));
+                        }
+                    }
                     paints = true;
                     bound_paint = true;
                     open_paint = true;

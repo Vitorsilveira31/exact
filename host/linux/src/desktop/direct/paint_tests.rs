@@ -28,6 +28,12 @@ fn seeded_list_cover_requires_every_pixel() {
 #[test]
 fn seeded_click_maps_the_visible_composition_to_the_stored_selection() {
     let hit = |shown: &str, i| committed_hit("aé😀c", shown, Some(("仮名", 1, 7)), i);
+    let value = "aé😀c";
+    let unchanged = |i| committed_hit(value, value, Some(("é😀", 1, 7)), i);
+    assert_eq!(
+        (unchanged(3), unchanged(7), hit(value, 3)),
+        (Some(1), Some(7), None)
+    );
     assert_eq!(hit("a仮名c", 0), Some(0));
     assert_eq!(hit("a仮名c", 4), Some(1));
     assert_eq!(hit("a仮名c", 7), Some(7));

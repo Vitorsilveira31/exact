@@ -19,7 +19,7 @@ pub struct Entry {
     pub broke: bool,
 }
 impl Entry {
-    /// 64 bytes: tick, source tick, full pose, density, sample flag. See `layout.md`.
+    /// 64 bytes: tick, source tick, full pose, density, sample flag. See `game/guide/EFFECTS.md`.
     pub fn payload(&self) -> [u8; 64] {
         let p = self.pose;
         words([

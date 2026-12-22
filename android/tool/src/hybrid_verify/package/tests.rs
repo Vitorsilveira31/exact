@@ -645,6 +645,8 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
     for file in [&field, &list, &placement] {
         fs::write(file, []).unwrap();
     }
+    let staged = Features::default().kotlin_sources(src, src).unwrap();
+    assert!(staged.iter().all(|path| path.is_file()));
     let omitted = || compile_only_classes(src).collect::<HashSet<_>>();
     assert_eq!(omitted(), expected);
 
@@ -809,7 +811,14 @@ fn seeded_source_selects_link_flags_independently() {
     ] {
         let plan = hello_plan(dir.path(), body);
         check_resource_plan(None, &plan).unwrap();
-        let flags = Features::for_plan(&plan).link_flags;
+        let features = Features::for_plan(&plan);
+        let map = features.jni_map();
+        assert!(!map.contains("Java_exact_android_images_ImageNative_report;"));
+        assert_eq!(
+            map.contains("Java_exact_android_DynamicPaletteNative_*;"),
+            colours
+        );
+        let flags = features.link_flags;
         assert_eq!(
             flags.contains(&"--cfg=exact_typography"),
             typography,
@@ -836,6 +845,8 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
     let mixed = format!("{PARAGRAPH}\n      image \"assets/sample.png\" width=96 height=48");
     for body in [
         r#"text "Card""#,
+        r#"input aria-label="Name""#,
+        r#"textarea aria-label="Notes""#,
         CARD,
         THEME,
         TITLE,
@@ -852,6 +863,9 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
             .kotlin_sources(&root, dir.path())
             .unwrap();
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        let input = body.starts_with("input ");
+        assert_eq!(has("InputEditText.kt"), input);
+        assert_eq!(has("InputEditTextStub.kt"), !input);
         assert_eq!(has("Paragraph.kt"), paragraphs);
         assert_eq!(has("ParagraphStub.kt"), !paragraphs);
         for name in [
@@ -979,4 +993,93 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
         assert_eq!(fs::read(&output).unwrap(), original);
     }
     assert!(stale_calls.is_empty(), "{stale_calls:?}");
+}
+
+#[test]
+fn only_images_missing_an_axis_select_natural_size_reporting() {
+    let dir = tempfile::tempdir().unwrap();
+    for (dimensions, needs_size) in [
+        ("width=150 height=36", false),
+        (r#"height=36 aspect-ratio="2 / 1""#, false),
+        (r#"width="100%" aspect-ratio="3 / 4""#, false),
+        ("height=36", true),
+        ("width=150", true),
+        ("", true),
+        (r#"width="auto" height=36"#, true),
+        (r#"width="AUTO" height=36"#, true),
+        (r#"height=36 aspect-ratio="AUTO""#, true),
+        (r#"width=" min-content " height=36"#, true),
+        (r#"height=36 aspect-ratio="Auto 2 / 1""#, true),
+    ] {
+        let body = format!(r#"image "assets/logo.png" {dimensions}"#);
+        let plan = hello_plan(dir.path(), &body);
+        let features = Features::for_plan(&plan);
+        let root = crate::workspace().unwrap().join(android::KOTLIN);
+        let files = features.kotlin_sources(&root, dir.path()).unwrap();
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("ImageSizes.kt")),
+            needs_size,
+            "{dimensions}"
+        );
+        assert_eq!(
+            files.iter().any(|p| p.ends_with("ImageSizesStub.kt")),
+            !needs_size
+        );
+        assert_eq!(
+            features
+                .link_flags
+                .contains(&"--cfg=exact_android_image_sizes"),
+            needs_size
+        );
+        assert_eq!(
+            features
+                .jni_map()
+                .contains("Java_exact_android_images_ImageNative_report;"),
+            needs_size,
+            "{dimensions}"
+        );
+    }
+}
+
+#[test]
+fn numeric_image_expressions_skip_sizing_even_inside_loops_and_components() {
+    let plan = contract::compile(
+        r#"component App:
+  state w = 150
+  state large = false
+  view:
+    column:
+      for i in range(50) key=i:
+        image "assets/logo.png" width=(i + 1) height=36
+      image "assets/logo.png" width=(w + 1) height=36
+      image "assets/logo.png" width=(large ? (w + 1) : (w * 2)) height=36
+      Logo(width=w)
+component Logo(width: number):
+  view:
+    image "assets/logo.png" width=(width * 2) height=36
+"#,
+    )
+    .unwrap();
+    assert!(!Features::for_plan(&plan)
+        .link_flags
+        .contains(&"--cfg=exact_android_image_sizes"));
+}
+
+#[test]
+fn automatic_image_width_can_follow_a_numeric_value() {
+    let plan = contract::compile(
+        r#"component App:
+  state fixed = true
+  action flip:
+    fixed = !fixed
+  view:
+    column:
+      image "assets/logo.png" width=(fixed ? 150 : "AUTO") height=36
+      button "Toggle" press=flip
+"#,
+    )
+    .unwrap();
+    assert!(Features::for_plan(&plan)
+        .link_flags
+        .contains(&"--cfg=exact_android_image_sizes"));
 }

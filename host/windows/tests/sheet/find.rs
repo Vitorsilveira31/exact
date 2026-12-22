@@ -702,3 +702,37 @@ fn seeded_column_totals_reach_offscreen_columns_but_skip_single_cells() {
         formulas.join("\t")
     );
 }
+
+#[test]
+fn seeded_headings_follow_the_first_row_past_the_viewport() {
+    let text = "Date\tSite\tLights\tHeat\t\t=A2+2\t売上\n".to_owned()
+        + &"3\tSouth\t12\t18\t23\t53\t67\n".repeat(119);
+    let (mut app, wake) = open_with_wake(text.trim_end());
+    let (face, frame) = app.input_face().unwrap();
+    let mut draft = Document::new(face.field, frame, "").unwrap();
+    let edit = draft.replace(0..0, "Day").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    click(&mut app, "apply");
+    settle(&mut app, &wake);
+    key(&mut app, "End", true);
+    assert!(app.host.find("F1").is_none());
+    assert!(app.host.find("headings").is_some(), "no titles offscreen");
+    click(&mut app, "headings");
+    assert_eq!(app.host.text("label-E").as_deref(), Some("E"));
+    assert_eq!(app.host.text("label-F").as_deref(), Some("F · 5"));
+    assert_eq!(app.host.text("label-G").as_deref(), Some("G · 売上"));
+    click(&mut app, "width");
+    click(&mut app, "toggle");
+    assert_eq!(app.host.text("label-F").as_deref(), Some("F · 5"));
+    assert_eq!(app.host.text("range").as_deref(), Some("A1:G120"));
+    assert!(app.host.find("G120").is_some());
+    assert_eq!(app.host.field_text(face.field.node), "Day");
+    assert_eq!(app.host.unanswered(), 0);
+    key(&mut app, "Home", false);
+    assert_eq!(app.host.text("label-A").as_deref(), Some("A · Day"));
+    click(&mut app, "undo");
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("label-A").as_deref(), Some("A · Date"));
+    click(&mut app, "headings");
+    assert_eq!(app.host.text("label-A").as_deref(), Some("A"));
+}

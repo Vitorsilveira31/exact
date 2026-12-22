@@ -379,6 +379,8 @@ const _: () = assert!(core::mem::size_of::<LayoutOutput>() <= 88);
 
 impl LayoutOutput {
     const PINNED_BOTTOM: u8 = 1 << 6;
+    /// Keep demand changes visible even when the image frame stays the same.
+    pub const IMAGE_SIZE: u8 = 1 << 7;
 
     /// A height change moves the top edge of an absolute box with only a bottom inset.
     #[cfg(exact_native)]

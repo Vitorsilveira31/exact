@@ -77,10 +77,9 @@ fn committed_hit(
     if !displayed.is_char_boundary(i) {
         return None;
     }
-    if displayed == value {
-        return Some(i);
-    }
-    let (text, left, right) = mark?;
+    let Some((text, left, right)) = mark else {
+        return (displayed == value).then_some(i);
+    };
     if displayed.strip_prefix(&value[..left])?.strip_prefix(text)? != &value[right..] {
         return None;
     }

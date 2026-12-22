@@ -2116,6 +2116,11 @@ capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
 access keep Core on main.
 
+For `exact:http`, the window uses the same optional URLSession sender as
+iOS (LLP 1266.000 D1). When Core runs off main, the engine worker passes
+retired tickets to the app worker so it can cancel pending requests
+before exchanging replies.
+
 Each macOS worker schedules one allocator pass after three seconds of
 quiet following startup, a revision, a batch of replies, a route open
 or a resize. A batch arms relief once if any reply survives delivery,

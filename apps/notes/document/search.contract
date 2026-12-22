@@ -93,6 +93,10 @@ component SearchNotes:
     if canCreate:
       accepted = "new"
       close()
+  action allNames:
+    if batch.filtered && !reading:
+      accepted = "all"
+      close()
   action searchInside:
     if group != "":
       accepted = `inside:${group}`
@@ -118,6 +122,8 @@ component SearchNotes:
         text (batch.filtered ? "Selected notes" : batch.folder ? "Notes folder" : "Find in notes") testId="scope" flex=1 font-size=23 font-weight=700 color="light-dark(#283b36, #f4f3ec)"
         if canCreate:
           button "New note…" press=newNote testId="new-note" aria-keyshortcuts="Control+N" appearance="none" width=122 height=32 border-radius=6 background-color="light-dark(#285e52, #8cdcc4)" color="light-dark(#ffffff, #12392f)" font-size=15 font-weight=600 display="flex" align-items="center" justify-content="center"
+        elif batch.filtered && !reading:
+          button "All names" press=allNames testId="all-names" aria-label="Back to all note names" width=122 height=32 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#e5e8e1, #344542)" color="light-dark(#283b36, #f4f3ec)"
         elif batch.namesOnly:
           button "Choose files…" press=chooseFiles testId="choose-files" width=146 height=32 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#285b49, #abdbc7)" color="light-dark(#ffffff, #162d26)"
         if reading:

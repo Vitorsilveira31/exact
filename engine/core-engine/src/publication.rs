@@ -1017,6 +1017,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             };
         #[cfg(exact_native)]
         let (mut flags, preview) = crate::submit::native_flags(self, core, site, row, flags);
+        // Android shares bit 6 between field values and image measurement.
+        #[cfg(all(exact_native, exact_canvas_images))]
+        if exact_core::style_ir::ANDROID_IMAGE_SIZES && kind == Kind::Image {
+            use exact_core::layout_seam::LayoutOutput;
+            let needs_size = |l: LayoutOutput| l.appearance & LayoutOutput::IMAGE_SIZE != 0;
+            if row.layout.is_none_or(needs_size) {
+                flags |= exact_scene::flag::FIELDLITERAL;
+            }
+        }
         #[cfg(exact_native)]
         crate::native::publish_drop(node, &row.properties, sides, preview);
         #[cfg(exact_native)]

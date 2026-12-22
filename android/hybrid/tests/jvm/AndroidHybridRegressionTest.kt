@@ -90,7 +90,7 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(48f, paragraphHeight(48, 1, 20f, false, true), "natural height")
         testShortLineHeightBaselineMetrics()
         testWrappedLineSpacing()
-        testFontStackGenericBeforeBundledDoesNotInvert()
+        FontWeightAxisTest.run()
         testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake()
         ImageEventsTest.run()
         testWorldHostDistinguishesUnattachedFromClosed()
@@ -860,41 +860,6 @@ object AndroidHybridRegressionTest {
         check(!publish(2, 1))
         check(publish(2, 2))
         check(!publish(2, 2))
-    }
-
-    private fun testFontStackGenericBeforeBundledDoesNotInvert() {
-        val bundled = mapOf("CustomFallback" to "app_assets/fonts/CustomFallback.ttf")
-        // Generic family ahead of bundled font must stop at generic (returning null), matching resolveStackTypeface.
-        val genericFirst = ExactFontRegistry.resolveStackAssetPathWith(
-            members = listOf("sans-serif", "CustomFallback"),
-            lookupAsset = { bundled[it] },
-            isInstalled = { false },
-        )
-        requireHybridEquals(null, genericFirst, "generic-first stack must not skip to bundled fallback")
-
-        // Bundled font ahead of generic selects the bundled asset.
-        val bundledFirst = ExactFontRegistry.resolveStackAssetPathWith(
-            members = listOf("CustomFallback", "sans-serif"),
-            lookupAsset = { bundled[it] },
-            isInstalled = { false },
-        )
-        requireHybridEquals("app_assets/fonts/CustomFallback.ttf", bundledFirst, "bundled-first stack resolves asset")
-
-        // Installed system font ahead of bundled font stops at installed system font.
-        val installedFirst = ExactFontRegistry.resolveStackAssetPathWith(
-            members = listOf("Roboto", "CustomFallback"),
-            lookupAsset = { bundled[it] },
-            isInstalled = { it == "Roboto" },
-        )
-        requireHybridEquals(null, installedFirst, "installed system font stops before bundled fallback")
-
-        // Missing unknown family falls through to bundled fallback.
-        val missingThenBundled = ExactFontRegistry.resolveStackAssetPathWith(
-            members = listOf("MissingFont", "CustomFallback", "sans-serif"),
-            lookupAsset = { bundled[it] },
-            isInstalled = { false },
-        )
-        requireHybridEquals("app_assets/fonts/CustomFallback.ttf", missingThenBundled, "missing family falls through to bundled")
     }
 
     private fun testImageFlightCancelBeforeHandleInstallAndLateDemandHandshake() {

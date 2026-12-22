@@ -730,10 +730,12 @@ impl<const SELECT: u32> PublicationState<SELECT> {
     }
 }
 
-/// Non-`no_std` call refusal log and settlement counters.
+/// Session call provenance, refusal log and settlement counters.
 #[cfg(not(exact_core_no_std))]
 #[derive(Default)]
 pub(super) struct CallMetrics {
+    #[cfg(feature = "app-modules")]
+    pub(super) activated: alloc::collections::BTreeSet<Ticket>,
     pub(super) refusals: alloc::collections::BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,
@@ -743,6 +745,8 @@ pub(super) struct CallMetrics {
 #[cfg(not(exact_core_no_std))]
 impl CallMetrics {
     pub(super) fn reset(&mut self) {
+        #[cfg(feature = "app-modules")]
+        self.activated.clear();
         self.refusals.clear();
         self.settled.set(0);
     }

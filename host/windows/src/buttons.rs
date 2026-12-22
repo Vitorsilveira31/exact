@@ -16,6 +16,8 @@ pub struct Id {
 pub struct Button {
     pub id: Id,
     pub name: String,
+    /// Space-separated shortcuts from the presented button's aria-keyshortcuts.
+    pub shortcuts: String,
     pub bounds: Rect,
     pub enabled: bool,
     pub focused: bool,
@@ -155,11 +157,11 @@ impl Viewport {
             .filter_map(|control| {
                 let node = control.node;
                 let bounds = grid.rect(control.rect.intersect(control.clip));
-                if bounds.is_empty()
-                    || scene.role(node) != Some(Role::Button)
-                    || !host.companion().nodes.get(&node)?.has_press
-                    || !eligible::<C>(scene, node)
-                {
+                if bounds.is_empty() || scene.role(node) != Some(Role::Button) {
+                    return None;
+                }
+                let meta = host.companion().nodes.get(&node)?;
+                if !meta.has_press || !eligible::<C>(scene, node) {
                     return None;
                 }
                 let item = scene.item(node)?.node;
@@ -179,6 +181,7 @@ impl Viewport {
                 Some(Button {
                     id,
                     name,
+                    shortcuts: meta.aria_keyshortcuts.clone().unwrap_or_default(),
                     bounds,
                     enabled: item.flags & flag::DISABLED == 0,
                     focused: host.focus() == Some(node),

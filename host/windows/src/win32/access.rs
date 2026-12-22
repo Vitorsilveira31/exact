@@ -323,6 +323,7 @@ impl IRawElementProviderSimple_Impl for Command_Impl {
         self.read(|b| match id {
             UIA_ControlTypePropertyId => UIA_ButtonControlTypeId.0.into(),
             UIA_NamePropertyId => BSTR::from(&b.name[..]).into(),
+            UIA_AcceleratorKeyPropertyId => BSTR::from(&b.shortcuts[..]).into(),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => true.into(),
             UIA_IsKeyboardFocusablePropertyId | UIA_IsEnabledPropertyId => b.enabled.into(),
             UIA_HasKeyboardFocusPropertyId => (b.focused && self.root.active()).into(),

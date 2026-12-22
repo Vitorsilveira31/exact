@@ -577,36 +577,10 @@ where
         target: exact_scene::Target,
         size: (f32, f32),
     ) -> Verdict {
-        if self.view.status.in_flight()
-            || self
-                .receiver
-                .refused
-                .binary_search(&target.revision)
-                .is_ok()
-        {
+        if self.view.status.in_flight() {
             return Verdict::Dropped;
         }
-        let Some(id) = self.displayed(target, |scene, t| {
-            t.revision != 0
-                && t.revision == scene.header.revision
-                && scene.item(t.node).is_some_and(|item| {
-                    item.node.kind == exact_scene::Kind::NativeView as u32
-                        && item.node.generation == t.generation
-                })
-        }) else {
-            return Verdict::Dropped;
-        };
-        if !(size.0.is_finite() && size.1.is_finite() && size.0 > 0. && size.1 > 0.) {
-            return Verdict::AppRefused;
-        }
-        let Some(session) = &mut self.session else {
-            return Verdict::Ended;
-        };
-        if session.set_intrinsic_size(id, Some(size)).is_err() {
-            return Verdict::AppRefused;
-        }
-        self.view.status.changed(false);
-        Verdict::Accepted
+        self.apply_native_size(target, Some(size))
     }
 
     /// Set the display grid before opening this session. Sibling scenes inherit it.
@@ -974,30 +948,18 @@ where
 
     fn post(&mut self, event: Event) -> Verdict {
         self.sync_auth_fence();
-        #[cfg(not(exact_core_no_std))]
-        {
-            let is_shown = matches!(&event, Event::Shown { .. });
-            #[cfg(exact_native)]
-            let is_shown = is_shown || matches!(&event, Event::Native { .. });
-            if self.receiver.captured && is_shown {
-                return Verdict::WrongSession;
-            }
-        }
         #[cfg(exact_native)]
-        if self.view.sites.submit {
-            if matches!(&event, Event::Submit { .. }) {
-                return Verdict::WrongSession;
-            }
-            if matches!(&event, Event::Shown{input,..} if matches!(input.as_ref(), Event::Submit{..}))
-            {
-                return self.enqueue(event, false, false);
-            }
+        if !self.receiver.captured
+            && self.view.sites.submit
+            && matches!(&event, Event::Shown { input, .. } if matches!(**input, Event::Submit { .. }))
+        {
+            return self.enqueue(event, false, false);
         }
         #[cfg(not(exact_core_no_std))]
-        if self.refuses_raw_clock(&event) {
-            return Verdict::AppRefused;
-        }
-        if let Some(refused) = self.refused_at_posting(&event) {
+        let refusal = self.refuse_posted(&event);
+        #[cfg(exact_core_no_std)]
+        let refusal = self.refused_at_posting(&event);
+        if let Some(refused) = refusal {
             return refused;
         }
         self.enqueue(event, false, false)
@@ -1093,6 +1055,17 @@ where
                 return Verdict::Dropped;
             }
         }
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        let activates = !cfg!(exact_host_appkit)
+            && queued.captured
+            && queued.order == clock_arm::PostedOrder::Arrival
+            && !self.plan.modules.is_empty()
+            && match input {
+                Event::Press { .. } => true,
+                #[cfg(exact_native)]
+                Event::Native { kind, .. } => *kind == exact_scene::NativeEvent::Submit,
+                _ => false,
+            };
         let mut writes = Vec::new();
         let verdict = self.dispatch(input, &mut writes);
         #[cfg(exact_back_fence_active)]
@@ -1110,6 +1083,11 @@ where
         #[cfg(exact_core_no_std)]
         let arrival = None;
         let verdict = self.record_with_arrival(Cause::Event(event), verdict, writes, arrival);
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        if activates && verdict == Verdict::Accepted {
+            let turn = self.log.turns.last().expect("recorded input");
+            self.calls.activated.extend(&turn.released);
+        }
         #[cfg(exact_engine_development)]
         if let Some((target, handler, old)) = dev_aimed {
             #[cfg(exact_native)]
@@ -1398,7 +1376,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .session
             .as_mut()
             .map_or_else(Vec::new, Session::take_calls);
-        calls
+        let projected = calls
             .into_iter()
             .map(|issued| {
                 let call = Call {
@@ -1409,7 +1387,10 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 project(self, call, issued.call.forced)
             })
-            .collect()
+            .collect();
+        #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+        self.calls.activated.clear();
+        projected
     }
 }
 

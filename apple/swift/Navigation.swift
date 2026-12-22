@@ -573,6 +573,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       onDisplaced: { [weak self] group, nav in self?.clearModalInteractiveState(group, nav) },
       onSettled: { [weak self] in self?.retryPendingDialogs() },
       retry: { [weak self] in self?.presentWaitingModals() })
+    modals.inspectorEdit?.finish()
     scheduleModalBoundsSyncHook(self)
     for item in desired where item.presentation != .fullscreen {
       guard let change = modals.navigation[item.group]?.transitionCoordinator, change.isAnimated
@@ -617,6 +618,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
     }
   }
   func syncModalContainerBounds() {
+    modals.inspectorEdit?.finish()
     guard let session else { return }
     var interactionChanged = false
     var changedGroups: [UInt32] = []

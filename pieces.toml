@@ -651,6 +651,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [461, "Open one checked connection per URLSession hop, bound replies and cancel retired mutations on the Apple worker (LLP 1266.000 D1)."],
   [32, "Carry the second client and API resource from the manifest to the account worker (LLP 1172.009 E5)."],
   [107, "Keep gestures, sharing, dialogs and vector controls in the iOS account host alongside native button overrides (LLP 1172.026.006 §8)."],
   [149, "Run standard storage calls under the active iOS account lease, including binary writes from TypeScript (LLP 1172.026.006 §8)."],
@@ -3774,6 +3775,7 @@ grow = [
   [5, "Share the Windows build diagnostics for Notes search and Profile (LLP 1197 D1)."],
   [4, "Map a Notes search result to its original UTF-16 position across Unicode case expansions (LLP 1197 D6)."],
   [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
+  [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
 ]
 
 [[piece]]
@@ -3990,6 +3992,7 @@ grow = [
   [9, "Forward unmodified keypad digits and check number row keys against the active layout for display shortcuts (LLP 1197 D1)."],
   [2, "Expose visible Local Chat commands and model choices through the Windows button provider (LLP 1197 D5)."],
   [18, "Identify the authored Contract, manifest and TypeScript inputs in Windows build errors (LLP 1197 D1)."],
+  [3, "Expose the shortcuts on visible commands through Windows UI Automation (LLP 1197 D5)."],
 ]
 
 [[piece]]

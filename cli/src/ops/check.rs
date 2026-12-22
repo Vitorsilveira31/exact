@@ -582,22 +582,23 @@ pub(super) fn check_source(
                 }
             }
         } else if host == "android" {
+            if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
+                refuse(message, Some("exact:http".into()), None, Default::default());
+            }
             if request.verb == "build" && request.string("host-pack").is_some() {
-                for (present, feature) in [
-                    (exact_core_plan::has_app_sources(&plan), "app sources"),
-                    (
-                        exact_core_link::plan_uses_native_views(&plan),
-                        "native views",
-                    ),
-                ] {
-                    if present {
-                        refuse(
-                            format!("Android host packs do not support {feature}."),
-                            None,
-                            Some("Build this app on macOS or Linux without --host-pack.".into()),
-                            Default::default(),
-                        );
-                    }
+                let mut unsupported = |feature: &str| {
+                    refuse(
+                        format!("Android host packs do not support {feature}."),
+                        None,
+                        Some("Build this app on macOS or Linux without --host-pack.".into()),
+                        Default::default(),
+                    );
+                };
+                if exact_core_plan::has_app_sources(&plan) {
+                    unsupported("app sources");
+                }
+                if exact_core_link::plan_uses_native_views(&plan) {
+                    unsupported("native views");
                 }
             }
             if plan.account_call().is_some() {

@@ -375,21 +375,39 @@ fn only_generated_grouped_deletes_claim_the_next_swipe() {
 
 #[test]
 fn mount_order_links_for_overlays_and_recycled_containers() {
-    let linked = |source: &str, reloadable: bool| {
+    let selected = |source: &str, reloadable: bool| {
         let plan = contract::compile(source).unwrap();
         let mut hooks = SwiftHooks {
             row_recycle: crate::selection::reports(&plan),
+            material: exact_core_link::plan_uses_material(&plan),
             ..Default::default()
         };
         let navigation = plan.router.is_some();
         hooks.configure_window_hosts(&plan, navigation, false, false, false, reloadable);
         let mut links = String::new();
         hooks.emit(&mut links);
-        links.contains("func movingMountRoots(")
+        (
+            links.contains("func movingMountRoots("),
+            links.contains("func orderMaterialMounts("),
+        )
     };
     let hello = include_str!("../../../../apps/hello/app.contract");
-    assert!(!linked(hello, false));
-    assert!(linked(hello, true));
+    assert_eq!(selected(hello, false), (false, false));
+    assert_eq!(selected(hello, true), (true, false));
+    let material = include_str!("../../tests/scene_admission/material-row.contract");
+    let binding = r#"backgroundMaterial=(open ? "regular" : "none")"#;
+    assert_eq!(selected(material, false), (true, true));
+    assert_eq!(
+        selected(&material.replace(binding, "glassGroup=4"), false),
+        (true, true)
+    );
+    assert_eq!(
+        selected(&material.replace(binding, ""), false),
+        (false, false)
+    );
+    let plain =
+        "component App:\n  view:\n    column backgroundMaterial=\"regular\":\n      text \"Row\"";
+    assert_eq!(selected(plain, false), (false, false));
 
     let flat = r#"component App:
   state open = false
@@ -399,23 +417,23 @@ fn mount_order_links_for_overlays_and_recycled_containers() {
         for i in range(60) key=i:
           text "Row"
 "#;
-    assert!(!linked(flat, false));
+    assert_eq!(selected(flat, false), (false, false));
     let paged = flat.replace(
         "list height",
         "list virtualized=true estimated-item-height=44 height",
     );
-    assert!(!linked(&paged, false));
+    assert_eq!(selected(&paged, false), (false, false));
     let tabs = format!("routes nav:\n  tab home \"/\"\n  tab search \"/search\"\n{flat}");
-    assert!(linked(&tabs, false));
+    assert_eq!(selected(&tabs, false), (true, false));
     let nested = flat.replace("text", "row:\n            text");
-    assert!(linked(&nested, false));
+    assert_eq!(selected(&nested, false), (true, false));
     for overlay in [
         "if open:\n        column position=\"absolute\"",
         "dialog id=\"sheet\"",
         "column popover=\"auto\"",
     ] {
         let source = format!("{flat}      {overlay}:\n          text \"More\"\n");
-        assert!(linked(&source, false), "{overlay}");
+        assert_eq!(selected(&source, false), (true, false), "{overlay}");
     }
 }
 

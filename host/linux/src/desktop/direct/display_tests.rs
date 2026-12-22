@@ -7,7 +7,23 @@ fn output(waiting: usize, urgent: bool) -> Output {
         viewport: None,
         waiting,
         urgent,
+        parallel: false,
     }
+}
+
+#[test]
+fn seeded_opening_keeps_the_first_worker_response_ready() {
+    let mut normal = output(0, false);
+    assert!(normal.request_frame(false));
+    assert!(normal.request_frame(true));
+    let mut parallel = output(0, false);
+    parallel.parallel = true;
+    assert!(!parallel.request_frame(true));
+    assert!(!parallel.request_frame(true));
+    assert!(!parallel.request_frame(false));
+    assert!(parallel.request_frame(false));
+    parallel.waiting = 2;
+    assert!(!parallel.request_frame(false));
 }
 
 #[test]
