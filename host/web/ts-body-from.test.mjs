@@ -67,7 +67,14 @@ test('an exactBodyFrom range is captured at the call and handed to the file stor
     for (const from of [{ start: 0, end: 1 }, { path: 42, start: 0, end: 1 }, null])
       expect(await put(from).then(() => 'sent', e => `${e.name}: ${e.message}`)).toBe('TypeError: exactBodyFrom must be an app:/ path');
     expect(globalThis.uploads.length).toBe(3);
-  } finally { delete globalThis.uploads; rmSync(dir, { recursive: true, force: true }); }
+    // The option is read once, before the URL's own check of it; the others from the object given, whatever it is
+    let reads = 0;
+    globalThis.location = { href: 'https://x.test/' };
+    class Options { #method = 'PUT'; constructor() { Object.defineProperty(this, 'method', { enumerable: true, get() { return this.#method; } }); } get exactBodyFrom() { return reads++ ? undefined : { path, start: 2, end: 3 }; } }
+    await appFetch('/assets/photo.jpg', new Options());
+    await appFetch('https://x.test/part', Object.freeze({ method: 'PUT', exactBodyFrom: Object.freeze({ path, start: 2, end: 3 }) }));
+    expect(globalThis.uploads.slice(3)).toEqual(Array(2).fill(['PUT', JSON.stringify([path, [2, 3]]), undefined]));
+  } finally { delete globalThis.uploads; delete globalThis.location; rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a running upload can only be reused for the same part of the file', async () => {

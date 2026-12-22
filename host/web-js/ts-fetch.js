@@ -26,8 +26,29 @@ export function fetchReply(promise, call = currentContext()) {
     throw error;
   });
 }
+// `options` with `exactBodyFrom` read once, now, and its range checked: the caller may reuse `{path, start, end}` for
+// the next part before the file module loads. Every other option is still read from the object given, when it is needed.
+function bodyFromRead(options) {
+  if (Object(options) !== options || !('exactBodyFrom' in options)) return options;
+  let from = options.exactBodyFrom;
+  if (from !== null && typeof from === 'object') {
+    const { path, start, end } = from;
+    if (!Number.isSafeInteger(start) || start < 0 || end !== undefined && (!Number.isSafeInteger(end) || end < start))
+      throw new TypeError('exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991');
+    from = { path, start, end };
+  }
+  return new Proxy({}, {
+    get: (_, key) => key === 'exactBodyFrom' ? from : options[key],
+    has: (_, key) => key in options,
+    ownKeys: () => Reflect.ownKeys(options),
+    getOwnPropertyDescriptor(_, key) {
+      const own = Reflect.getOwnPropertyDescriptor(options, key);
+      return own && { ...own, configurable: true }; // (all a proxy may report of a property its target lacks)
+    },
+  });
+}
 function fetchInCall(input, options) {
-  try { input = fetchTarget(input, options); } catch (error) { return Promise.reject(error); }
+  try { options = bodyFromRead(options); input = fetchTarget(input, options); } catch (error) { return Promise.reject(error); }
   if (globalThis.__exactRender && !globalThis.__exactProduction) {
     const call = currentContext();
     if (call && call !== backgroundCall && !call.mutation) {
@@ -39,18 +60,7 @@ function fetchInCall(input, options) {
   if (STREAM_REFUSAL && options?.exactStream !== undefined) return Promise.reject(new TypeError(STREAM_REFUSAL));
   // Its `keepalive` and the body that goes with it, read once and checked now (admission.js `keepaliveOf`).
   let kept;
-  try {
-    kept = fetchTarget.keepaliveOf(input, options);
-    // `{path, start, end}` is read now: the caller may reuse it for the next part before the file module loads. Every
-    // other option stays as given, own or inherited.
-    const from = options?.exactBodyFrom;
-    if (from !== null && typeof from === 'object') {
-      const { path, start, end } = from;
-      if (!Number.isSafeInteger(start) || start < 0 || end !== undefined && (!Number.isSafeInteger(end) || end < start))
-        throw new TypeError('exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991');
-      options = Object.create(Object.getPrototypeOf(options), { ...Object.getOwnPropertyDescriptors(options), exactBodyFrom: { value: { path, start, end }, enumerable: true } });
-    }
-  } catch (error) { return Promise.reject(error); }
+  try { kept = fetchTarget.keepaliveOf(input, options); } catch (error) { return Promise.reject(error); }
   if (options?.exactLongPoll !== undefined && options.exactStream === undefined)
     return Promise.reject(new TypeError('exactLongPoll asks again for an answer that keeps coming: give exactStream too'));
   const upload = options?.exactUploadProgress; // LLP 1016.000 D10
