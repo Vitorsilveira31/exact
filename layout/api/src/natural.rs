@@ -64,14 +64,51 @@ pub fn natural_grid_item(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle) -> 
     reusable(tree, Parent::Grid, node, s)
 }
 
+pub(crate) fn style_natural_ok(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDeps) -> bool {
+    matches!(s.display, Display::Block | Display::Flex)
+        && !s.uses_intrinsic_keyword(0)
+        && !s.uses_intrinsic_keyword(1)
+        && (s.display != Display::Flex
+            || s.flex_wrap == FlexWrap::Nowrap
+            || matches!(
+                s.flex_direction,
+                FlexDirection::Row | FlexDirection::RowReverse
+            ))
+        // Sticky displacement is projected from the accepted flow geometry.
+        // Absolute descendants contained inside the subtree see the same containing
+        // block when the measured height holds; escaping ones are refused via out_of_flow.
+        && s.position != Position::Fixed
+        && s.float == FloatSide::None
+        && s.writing.mode == WritingMode::HorizontalTb
+        && matches!(s.leaf_sizing, LeafSizing::Intrinsic | LeafSizing::BlockText)
+        && s.aspect_ratio.is_none()
+        && (s.size[1] == LengthValue::Auto || s.size[1].is_nonneg_finite_px())
+        && (s.min_size[1] == LengthValue::Auto || s.min_size[1].is_nonneg_finite_px())
+        && (s.max_size[1] == LengthValue::Auto || s.max_size[1].is_nonneg_finite_px())
+        && (s.flex_basis == LengthValue::Auto || s.flex_basis.is_nonneg_finite_px())
+        && s.flex_item_keywords == FlexItemKeywords::default()
+        && s.overflow
+            .iter()
+            .all(|o| matches!(o, Overflow::Visible | Overflow::Clip | Overflow::Hidden))
+        && s.block.is_none()
+        && deps.percentage[1] == 0
+        && deps.calc[1] == 0
+        && !s.gap[1].reads_basis(calc)
+}
+
 fn reusable(tree: &dyn LayoutTree, parent: Parent<'_>, node: NodeKey, s: &BoxStyle) -> bool {
-    if s.size[1] == LengthValue::Auto && tree.hints(node).unproven_natural_height == 0 {
+    let allow_min = matches!(parent, Parent::Grid) && s.display != Display::Grid;
+    if matches!(
+        s.position,
+        Position::Static | Position::Relative | Position::Sticky
+    ) && automatic_height(s, tree.calc_table(), allow_min)
+        && tree.hints(node).unproven_natural_height == 0
+    {
         return true;
     }
     if let Some(result) = parent.cached(node) {
         return result;
     }
-    let allow_min = matches!(parent, Parent::Grid) && s.display != Display::Grid;
     let result = s.writing.mode == WritingMode::HorizontalTb
         && automatic_height(s, tree.calc_table(), allow_min)
         && if tree.has_measured_leaf(node) {
@@ -199,6 +236,8 @@ fn natural_box(
             && cs.block.is_none()
             && matches!(cs.display, Display::Block | Display::Flex | Display::Grid)
         {
+            true
+        } else if cs.size[1] == LengthValue::Auto && tree.hints(c).unproven_natural_height == 0 {
             true
         } else if !automatic_height(cs, calc, false) {
             false

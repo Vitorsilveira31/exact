@@ -25,6 +25,9 @@ pub(super) enum ItemNat {
     Container {
         overflow: LayoutRect,
         baselines: Baselines,
+        align: [AlignSelf; 2],
+        safe: [bool; 2],
+        margin: [[Option<LayoutUnit>; 2]; 2],
         probe_avail_x: Available,
         probe_fixed_x: Option<(LayoutUnit, Definite)>,
         probe_percent_x: Option<LayoutUnit>,
@@ -363,15 +366,53 @@ pub(super) fn positioned_item_offset(
     size: LayoutSize,
     calc: &CalcTable,
 ) -> Option<(LayoutPoint, i64)> {
-    let ox = fgeo.offset(0, size.width);
-    let oy = fgeo.offset(1, size.height);
+    positioned_offset_parts(
+        fgeo.align,
+        fgeo.safe,
+        fgeo.margin,
+        fgeo.origin,
+        fgeo.size,
+        cs,
+        size,
+        calc,
+    )
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn positioned_offset_parts(
+    align: [AlignSelf; 2],
+    safe: [bool; 2],
+    margin: [[Option<LayoutUnit>; 2]; 2],
+    origin: [i64; 2],
+    area_size: [LayoutUnit; 2],
+    cs: &BoxStyle,
+    size: LayoutSize,
+    calc: &CalcTable,
+) -> Option<(LayoutPoint, i64)> {
+    let ox = axis_offset(
+        align[0],
+        safe[0],
+        margin[0],
+        origin[0],
+        area_size[0],
+        size.width,
+    );
+    let oy = axis_offset(
+        align[1],
+        safe[1],
+        margin[1],
+        origin[1],
+        area_size[1],
+        size.height,
+    );
     let mut offset = LayoutPoint {
         x: crate::tracks::unit(ox),
         y: crate::tracks::unit(oy),
     };
     if cs.position == Position::Relative && cs.inset != [LengthValue::Auto; 4] {
         let delta =
-            relative_offset(cs.inset, fgeo.size.map(Some), Writing::default(), calc).ok()?;
+            relative_offset(cs.inset, area_size.map(Some), Writing::default(), calc).ok()?;
         offset.x = offset.x + delta.x;
         offset.y = offset.y + delta.y;
     }
