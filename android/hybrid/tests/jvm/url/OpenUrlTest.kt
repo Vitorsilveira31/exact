@@ -14,6 +14,16 @@ open class PageActivity {
 }
 
 class ExactActivity : HapticActivity() {
+    private val owner = ArrayDeque<Runnable>()
+
+    init {
+        bindHaptics { owner.addLast(it) }
+    }
+
+    fun runOwner() {
+        while (owner.isNotEmpty()) owner.removeFirst().run()
+    }
+
     val window = Window()
     val packageName = "org.exact.settings"
     val isDestroyed = false
@@ -97,21 +107,40 @@ object OpenUrlTest {
         view.played.clear()
         val queued = mutableListOf<Runnable>()
         activity.posted = queued
-        fun turn() {
+        fun turn(beforeDrain: () -> Unit = {}) {
             press()
             check(Native.takeDelta(h) == null)
+            beforeDrain()
             activity.drainHaptics(h) { true }
         }
+        fun checkFreshTurn() {
+            turn()
+            check(view.played == batch) { "fresh turn played ${view.played}" }
+            view.played.clear()
+        }
+
         repeat(3) { turn() }
         activity.onPause()
         repeat(3) { turn() }
         activity.onResume()
+        activity.runOwner()
         queued.forEach(Runnable::run)
         check(queued.size == 3) { "queued ${queued.size} batches across pause" }
         check(view.played.isEmpty()) { "resume replayed ${view.played}" }
         activity.posted = null
-        turn()
-        check(view.played == batch) { "fresh turn played ${view.played}" }
+        checkFreshTurn()
+
+        // Resume while the owner is still in the turn that committed the cues.
+        for (paused in listOf(false, true)) {
+            if (paused) activity.onPause()
+            turn {
+                if (!paused) activity.onPause()
+                activity.onResume()
+            }
+            activity.runOwner()
+            check(view.played.isEmpty()) { "delayed drain (paused=$paused) replayed ${view.played}" }
+            checkFreshTurn()
+        }
     }
 
     @JvmStatic fun main(args: Array<String>) {
@@ -159,6 +188,7 @@ object OpenUrlTest {
                 check(h != 0L)
                 val activity = ExactActivity()
                 activity.onResume()
+                activity.runOwner()
                 var active = true
                 fun drain() = activity.drainActions(h, app) { active }
                 if (mode == "finish") activity.onLaunch = { activity.isFinishing = true }

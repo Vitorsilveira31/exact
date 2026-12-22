@@ -449,7 +449,7 @@ class ExactActivity : HapticActivity() {
         }
         setContentView(rootLayout)
         canvasView.requestFocus()
-
+        if (HAPTIC_COMMANDS) bindHaptics(owner)
         foldBridge = ExactFoldBridge(this) { geom ->
             owner.execute {
                 val h = sessionHandle

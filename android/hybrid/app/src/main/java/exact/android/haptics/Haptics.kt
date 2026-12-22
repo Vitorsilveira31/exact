@@ -2,6 +2,7 @@ package exact.android
 
 import android.os.Build
 import android.view.HapticFeedbackConstants as Feedback
+import java.util.concurrent.Executor
 
 internal const val HAPTIC_COMMANDS = true
 internal const val ACTION_COMMANDS = true
@@ -11,12 +12,22 @@ internal object HapticNative {
 }
 
 open class HapticActivity : PageActivity() {
+    private lateinit var hapticOwner: Executor
     @Volatile internal var resumeToken: Any? = null
         private set
+    internal var ownerToken: Any? = null
+        private set
+
+    internal fun bindHaptics(owner: Executor) {
+        hapticOwner = owner
+    }
 
     override fun onResume() {
         super.onResume()
-        resumeToken = Any()
+        val token = Any()
+        resumeToken = token
+        // Publish on the owner after earlier turns have drained their committed cues.
+        hapticOwner.execute { ownerToken = token }
     }
 
     override fun onPause() {
@@ -38,9 +49,9 @@ internal fun hapticFeedback(kind: Byte, sdk: Int): Int? = when (kind.toInt()) {
 
 internal inline fun ExactActivity.drainHaptics(handle: Long, crossinline active: () -> Boolean) {
     // Always empty the engine queue, including while paused.
-    val token = resumeToken
     val kinds = HapticNative.take(handle) ?: return
-    if (token == null) return
+    val token = ownerToken ?: return
+    if (token !== resumeToken) return
     postOwnerResult {
         if (token !== resumeToken || isDestroyed || isFinishing || !active()) return@postOwnerResult
         val view = window.decorView
