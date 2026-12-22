@@ -88,6 +88,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   [Check](../host/windows/tests/window/transfer.rs) the grant, plan,
   pressed target, gesture threshold, cancellation, stale presentation,
   repeated reads and import by a Windows rich edit control.
+  The optional [native text receiver](../host/windows/src/field/control/receive.rs)
+  handles an editor insertion under D2. It grants no access to files
+  and enables no Contract drop handler.
 - **TypeScript calls.** Link the [application worker](../host/linux/src/worker.rs)
   only when selected. Reuse LLP 1231.000 D25 and LLP 1208. Verify the
   bundled bytecode against the plan and its native source partition
@@ -1653,6 +1656,32 @@ text service lock, composition or stale geometry gives no position.
 [Check both edges of an emoji and a right-to-left letter](../host/windows/form/tests/desktop/device.rs)
 with a separate selection. Invalidate the geometry and require
 another paint before the next hit.
+
+With `field-drop`, [register](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-registerdragdrop)
+only a writable, nonprivate multiline field. Revoke the registration
+before destroying the child. Keep the callback on the window thread
+and hold weak references to the field and host. During a primary
+drag ask only for availability. Show the system copy cursor and a
+temporary insertion bar without changing the focus or selection.
+Cancel feedback on leave, refusal, repaint or teardown.
+
+On [release](https://learn.microsoft.com/en-us/windows/win32/api/oleidl/nf-oleidl-idroptarget-drop),
+require a copy at the marked position on the frontmost field. Read
+one `CF_UNICODETEXT` global block. Share the clipboard decoder without
+opening the clipboard. Stop within 131,073 UTF-16 units including the
+terminator. Allow up to 64 KiB of nonempty UTF-8 after normalizing
+line endings to LF. Reject malformed text. The provider can stall
+the window during synchronous retrieval. Hold no borrow across
+retrieval or [medium release](https://learn.microsoft.com/en-us/windows/win32/api/ole2/nf-ole2-releasestgmedium).
+Both can dispatch another call.
+
+Recheck the mounted field, host permission, focus, presentation,
+edit target, screen marker and offset after both calls. Reject
+pending input, undelivered edits and nested or repeated drops.
+Insert at an empty range as one undoable edit. Deliver it through
+the usual input queue before requesting focus. [Check the selection,
+undo, redo, clipboard and reentrant calls](../host/windows/tests/field/receive.rs)
+on a private desktop.
 
 On Windows 11 x64, double the prefix from 32,768 through 1,048,576
 units at 96, 120, 144 and 192 DPI. For 13 samples including accents,
@@ -6501,6 +6530,13 @@ rules as the form and picker. Never look for an adjacent plan when
 launching Notes. This keeps the host and both plans together through
 a portable upgrade or rollback. [Check the embedded editor and reject
 a stale schema](../host/windows/form/tests/document.rs).
+
+The [form](../host/windows/form/src/desktop.rs) can opt into D2 text
+drops on the single document field. Refuse while closing, installing
+a frame, showing the picker, outline or search dialog, or waiting
+to deliver queued input. Reserve three bytes of the 16 MiB file
+limit for a possible UTF-8 signature. The insertion uses normal
+autosave and conflict recovery.
 
 The general Windows form runner with `documents` can still load a
 companion plan named after the executable. [Accept](../host/windows/form/src/files.rs)

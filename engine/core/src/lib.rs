@@ -326,6 +326,9 @@ impl CoreSession {
         self.table
             .count(|c| c.acknowledgement_visits += self.scene.reader.reclaims() - before);
         self.arena.advance_ack(epoch);
+        if let Some(driver) = self.layout_links.driver.as_mut() {
+            driver.settle();
+        }
         Ok(())
     }
     pub fn boot_plan(&mut self, bytes: &[u8]) -> Result<(), CoreVerdict> {

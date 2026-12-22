@@ -608,30 +608,27 @@ impl Census {
     }
     pub fn plan(&mut self, plan: &Plan) {
         for node in plan.nodes.iter() {
-            let dead = !crate::regions::emitted_node(plan, &node);
-            for key in node
-                .handlers
-                .iter()
-                .map(|id| format!("handler {}", id.0))
-                .chain(node.bindings.iter().map(|id| format!("binding {}", id.0)))
-            {
-                if dead && !self.drops(&key) {
-                    self.record(key.clone(), "build");
-                }
-                self.want(key);
+            self.expected.extend(sites(&node));
+            if !crate::regions::emitted_node(plan, &node) {
+                self.unshown(&node);
             }
         }
-        for (id, _) in plan.resources.iter().enumerate() {
-            self.want(format!("resource {id}"));
+        self.expected
+            .extend((0..plan.resources.len()).map(|id| format!("resource {id}")));
+    }
+    /// Settle only sites absent from every document and template.
+    pub(crate) fn unshown(&mut self, node: &exact_plan::NodesRow) {
+        for key in sites(node) {
+            if !self.emitted.contains_key(&key) && !self.drops(&key) {
+                self.record(key, "build");
+            }
         }
     }
     pub fn finish(&mut self, plan: &Plan, live: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
-        for node in plan.nodes.iter() {
-            for id in node.bindings.iter() {
+        if !live || self.mixed {
+            for id in plan.nodes.iter().flat_map(|node| node.bindings.iter()) {
                 let key = format!("binding {}", id.0);
-                if (!live || self.mixed)
-                    && !self.emitted.contains_key(&key)
-                    && !active::depends(plan, plan.binding(id).expr)
+                if !self.emitted.contains_key(&key) && !active::depends(plan, plan.binding(id).expr)
                 {
                     self.record(key, "build");
                 }
@@ -657,6 +654,11 @@ impl Census {
         )
         .into())
     }
+}
+
+pub(crate) fn sites(node: &exact_plan::NodesRow) -> impl Iterator<Item = String> + '_ {
+    let handlers = node.handlers.iter().map(|id| format!("handler {}", id.0));
+    handlers.chain(node.bindings.iter().map(|id| format!("binding {}", id.0)))
 }
 
 #[cfg(test)]

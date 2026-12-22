@@ -433,9 +433,10 @@ pub(crate) fn script(
     census.mode_children = false;
     census.list_windows = Default::default();
     let focus = crate::commands::selected(plan).focus;
+    let variable_address = f.variable_address;
     let cold_writer = !platform && !focus && !retire && (!restore_controls || controls.ordinary);
-    let keeps_static = cold_writer && crate::tx_opt::keeps_static(plan, census);
-    plan.facts.keeps_static.set(keeps_static);
+    f.keeps_static
+        .set(!variable_address && cold_writer && crate::tx_opt::keeps_static(plan, census));
     let view = view(plan, None, None, census, instances);
     if plan.facts.tx_split {
         census.list_windows.include_siblings(plan, cap_plan);
@@ -586,6 +587,7 @@ pub(crate) fn script(
         && !mode_sheet
         && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
     let cold_rows = !development
+        && !variable_address
         && !ordered
         && !mode_sheet
         && !plan.facts.range_selection.get()
@@ -603,6 +605,13 @@ pub(crate) fn script(
     let fast_adopt = cold_rows && viewport_lists;
     let adoption = if cold_patch {
         String::new()
+    } else if variable_address {
+        let body = optional(!adopt_site.is_empty(), || {
+            let flatten = pick(viewport_lists, "rows=viewportFlatten(rows);");
+            let window = pick(page.window_baked, "&&row.windowPitch===undefined");
+            format!("{flatten}const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));for(const row of rows){{const node=old.get(row.key);if(!node)continue;{adopt_site}if(row.children{window})adopt(node,row.children);}}")
+        });
+        format!("function adopt(parent,rows){{{body}}}")
     } else if fast_adopt {
         crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
     } else {
@@ -894,6 +903,7 @@ pub(crate) fn script(
     // placement of a focused row does not know.
     let stable = conditional && !viewport_lists;
     let mut row_hooks = controls.rows(&remove_tree, stable);
+    row_hooks.stable_focus |= variable_address && !viewport_lists;
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
     if patch_guard && row_hooks.control_drop && !retire && focus_loss {

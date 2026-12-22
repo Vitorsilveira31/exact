@@ -3255,6 +3255,7 @@ grow = [
   [262, "Match small sets of displaced fragments before ordering their parents, account for page changes and check bounded storage and live descendants (LLP 1186 E10)."],
   [-24, "Share intrinsic size checks across flex paths and resolve measured leaves at their used width (3 fewer lines and 21 unused, LLP 1244 D2)."],  [180, "Ask a text's host for its natural size alone when no line reads its minimum, and defer the flex automatic minimum until a line shrinks (LLP 1186)."],
   [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
+  [92, "Record no observations below a root's first layout until it settles between turns, and find an unobserved box's accepted fragment through its observed ancestor (LLP 1186.006)."],
 ]
 
 [[piece]]
@@ -3712,6 +3713,7 @@ seeded = "cargo test -p exact-windows-form seeded_"
 interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
 grow = [
+  [57, "Enable text drops on a writable Windows document outside modal operations and reserve edit capacity (LLP 1197 D6)."],
   [66, "Validate a filtered set of note names before reading any child, reuse the pinned directory and stop on close (LLP 1197 D6)."],
   [3, "Order Markdown names for display after the folder limits and before assigning selection keys (LLP 1197 D6)."],
   [9, "List long journals beside searchable snapshots and open only the chosen name through the pinned folder (LLP 1197 D6)."],
@@ -3796,6 +3798,7 @@ seeded = "cargo test -p exact-windows-editor seeded_"
 interface = "host/windows/editor/src/lib.rs"
 ceiling = 4989
 grow = [
+  [3, "Refuse a text drop while the editor has undelivered changes (LLP 1197 D2)."],
   [36, "Locate the insertion marker in a visible editor without moving the selection during a drag (LLP 1197 D2)."],
   [6, "Capture the unlocked revision of an editable draft for a field command (LLP 1197 D2)."],
   [72, "Index title offsets and parent headings over a shared Markdown snapshot (LLP 1197 D2)."],
@@ -3872,6 +3875,7 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [298, "Receive a bounded Unicode copy at the marked insertion point of an opted-in Windows field (LLP 1197 D2)."],
   [142, "Offer a blank document in the Windows Open dialog and start Sheet without reading a file (LLP 1197 D1)."],
   [16, "Honor one initial focus request in a display with permanent inputs and keep Escape available in a focused picker (LLP 1197 D2)."],
   [5, "Opt into commands in visible list rows and retire stale requests at the viewport (LLP 1197 D5)."],

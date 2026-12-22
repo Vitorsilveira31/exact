@@ -15,6 +15,8 @@ enum Place {
     Part,
     /// A call that means something while an operation is unfinished.
     Beside,
+    /// Made between turns, when no operation is unfinished.
+    Between,
     /// Changes nothing that an operation reads.
     Read,
     /// Called by a solver inside the job's own poll, and by nothing between two.
@@ -62,6 +64,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Beside,
         &["write", "cancel", "deliver_shaping", "drain_releases"],
     ),
+    ("LayoutJob", Between, &["settle"]),
     (
         "LayoutJob",
         Read,
@@ -202,6 +205,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
     ),
     ("CoreLayoutDriver", Read, &["solver_box", "state_text"]),
     ("LayoutDriver", Operation, &["unmount"]),
+    ("LayoutDriver", Between, &["settle"]),
     (
         "LayoutDriver",
         Outside,
@@ -352,7 +356,7 @@ fn every_public_call_has_a_place() {
                 .remove(&(of, name))
                 .unwrap_or_else(|| panic!("{of}::{name} is missing or has two places"));
             assert!(place != Read || read, "{of}::{name} is no read");
-            if matches!(place, Operation | Part | Beside) {
+            if matches!(place, Operation | Part | Beside | Between) {
                 assert!(
                     tests.contains(&format!(".{name}("))
                         || tests.contains(&format!("{of}::{name}(")),

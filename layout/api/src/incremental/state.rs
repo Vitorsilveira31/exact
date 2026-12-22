@@ -52,6 +52,7 @@ impl LayoutJob {
             shaper: _, // Session-local host shaper; holds no transactional tree state.
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
+            deferred: _, // Marks on caches and roots; holds no fragment.
             any_patched_descendant: _, // Conservative hint: false implies no observed node has has_patched_descendant.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");

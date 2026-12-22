@@ -38,6 +38,130 @@ async function storageChange(page, change) {
 }
 
 export function registerPublications(build, visit, read, cli) {
+  function splitPage(fields) {
+    // The paragraphs split the publication. The item links make the home page start lazily.
+    const fill = name => Array.from({length: 45}, (_, i) =>
+      `        text "${name} paragraph ${i}, long enough for a separate document."`).join('\n');
+    return `routes nav:
+  home "/"
+  item "/item/:id"
+  search "/search"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=top(nav).id.toString() navigate=follow:
+      if top(nav).name == "home":
+        link "Search" href="/search?q=shoes#results"
+${Array.from({length: 12}, (_, i) => `        link "Item ${i}" href="/item/${i}"`).join('\n')}
+${fill('Home')}
+      if top(nav).name == "item":
+        text top(nav).params.id testId="item"
+${fill('Item')}
+      if top(nav).name == "search":
+${fields}
+${fill('Search')}
+component Field(name: string):
+  view:
+    column:
+      text name
+      input aria-label=name
+`;
+  }
+
+  test('a split page opens with the rows and values selected by its address', async () => {
+    const source = splitPage(`        if searchParam(top(nav), "q") == "shoes":
+          link "Shoes" href="/item/7"
+        else:
+          text "No results"
+        text fragment(top(nav)) testId="section"
+        Field(name="First")
+        Field(name="Last")`);
+    const {result, out} = build('split-address', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
+    const search = '/search?q=shoes#results';
+    const home = readFileSync(join(out, 'index.html'), 'utf8');
+    expect(home).toContain('function _boot(');
+    await visit(home, async (page, url) => {
+      await page.goto(new URL('/item/7', url).href);
+      expect(await read(page, 'item')).toBe('7');
+      const checkSearch = async () => {
+        expect(page.url()).toBe(new URL(search, url).href);
+        expect(await read(page, 'section')).toBe('results');
+        expect(await page.locator('a[href="/item/7"]').allTextContents()).toEqual(['Shoes']);
+        expect(await page.locator('body').innerText()).not.toContain('No results');
+      };
+      // A browser can fill a field before the page's script runs.
+      await page.addInitScript(() => new MutationObserver((_, seen) => {
+        const field = document.querySelector('input');
+        if (!field) return;
+        seen.disconnect();
+        field.value = 'filled';
+      }).observe(document, {childList: true, subtree: true}));
+      await page.goto(new URL(search, url).href);
+      await checkSearch();
+      expect(await page.getByRole('textbox', {name: 'First'}).inputValue()).toBe('filled');
+      await page.reload();
+      await checkSearch();
+      await page.goto(url.href);
+      await page.evaluate(() => { window.openingDocument = document; });
+      await page.getByRole('link', {name: 'Search'}).click();
+      await page.waitForFunction(() => !navigation.transition);
+      expect(await page.evaluate(() => window.openingDocument === document)).toBe(true);
+      await checkSearch();
+    }, path => {
+      if (path === '/item/7') return new Response(Bun.file(join(out, 'routes/1.html')));
+      if (path === '/search') return new Response(Bun.file(join(out, 'search/index.html')));
+      if (path.startsWith('/regions/')) return new Response(Bun.file(join(out, path)));
+    });
+  });
+
+  test('a split page reads a query passed only to a shared component', async () => {
+    const source = splitPage(`        Field(name=searchParam(top(nav), "q"))
+        Field(name="Last")`);
+    const {result, out} = build('split-arguments', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
+    await visit(readFileSync(join(out, 'search/index.html'), 'utf8'), async (page, url) => {
+      await page.goto(new URL('/search?q=First', url).href);
+      expect(await page.getByRole('textbox', {name: 'First'}).count()).toBe(1);
+    });
+  });
+
+  test('a split page keeps early edits with their keys when the query reorders fields', async () => {
+    const source = splitPage(`        for name in (searchParam(top(nav), "q") == "shoes" ? ["B", "A", "New", "A"] : ["A", "B", "A", "Old"]) key=name:
+          Field(name=name)
+        for key, i in ["a\\u000c", "a\\u000c"] key=key:
+          Field(name=\`control\${i}\`)
+        for n in [0.0000001] key=n:
+          Field(name="small")`);
+    const {result, out} = build('split-keys', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
+    await visit(readFileSync(join(out, 'search/index.html'), 'utf8'), async (page, url) => {
+      await page.addInitScript(() => new MutationObserver((_, seen) => {
+        if (!document.querySelector('input[aria-label="small"]')) return;
+        seen.disconnect();
+        document.querySelectorAll('input').forEach((field, i) => {
+          field.value = 'draft ' + i;
+        });
+        const b = document.querySelector('input[aria-label="B"]');
+        b.focus();
+        b.setSelectionRange(1, 4, 'backward');
+      }).observe(document, {childList: true, subtree: true}));
+      await page.goto(new URL('/search?q=shoes', url).href);
+      expect(await page.locator('input').evaluateAll(fields =>
+        fields.map(f => [f.ariaLabel, f.value]))).toEqual([
+          ['B', 'draft 1'], ['A', 'draft 0'], ['New', ''], ['A', 'draft 2'],
+          ['control0', 'draft 4'], ['control1', 'draft 5'], ['small', 'draft 6'],
+        ]);
+      expect(await page.getByLabel('B', {exact: true}).evaluate(f =>
+        [document.activeElement === f, f.selectionStart, f.selectionEnd, f.selectionDirection]))
+        .toEqual([true, 1, 4, 'backward']);
+    });
+  });
+
   test('an auto popover dismisses visible and pending tooltips and receives Escape', async () => {
     const source = `component App:
   view:

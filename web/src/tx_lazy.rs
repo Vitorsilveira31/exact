@@ -112,10 +112,12 @@ impl Boot {
                 .replacen("===routeAddress()", "===initUrl", 1);
             body.replace_range(span.start..end, &(replacement + &restore));
         } else if self.session_len != 0 {
-            let mut session = raw
-                .get(start..end)?
-                .replacen("routeURL(routeAddress(),true)", "routeURL(initUrl,true)", 1)
-                .replacen("===routeAddress()", "===initUrl", 1);
+            // Only the initializer uses the opening address. Fragment changes compare the live URL.
+            let mut session = raw.get(start..end)?.replacen(
+                "routeURL(routeAddress(),true)",
+                "routeURL(initUrl,true)",
+                1,
+            );
             if self.links != 0 {
                 capture(
                     &mut session,
