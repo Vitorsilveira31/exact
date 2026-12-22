@@ -234,6 +234,13 @@ pub(crate) fn leave(plan: &Plan) -> &'static str {
     pick(boxes, "r._left??=navigation.transition?.from;")
 }
 
+/// The scroll boxes and their parents. Their keys make the path that history keeps for a box.
+pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
+    let path = |site| crate::mode::ancestry(plan, Some(NodesId(site as u32)));
+    let sites = scroll_kinds(plan).into_iter().flat_map(path);
+    sites.map(|id| id.0).collect()
+}
+
 pub(crate) fn capture_nodes(
     plan: &Plan,
     kinds: &[usize],

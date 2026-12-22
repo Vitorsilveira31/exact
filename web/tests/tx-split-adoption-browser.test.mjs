@@ -731,12 +731,13 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       const {targetId, evaluate} = await openPage(from);
       try {
         const node = `document.querySelector('[data-testid="${box}"]')`;
-        for (const [top, links] of [[600, 1], [300, 2]]) {
+        const press = search => `link.search = '${search}'; link.click();`;
+        for (const [top, links] of [[600, ['']], [300, ['', '?again']]]) {
           const index = await evaluate('navigation.currentEntry.index');
-          await evaluate(`${node}.scrollTop = ${top}; for (let i = 0; i < ${links}; i++) document.querySelector('a').click()`);
+          await evaluate(`${node}.scrollTop = ${top}; { const link = document.querySelector('a'); ${links.map(press).join(' ')} }`);
           await fixtureReady({evaluate}, `${from} to ${to}`, `location.pathname === '${to}' && !${node}`);
-          expect(await evaluate('navigation.currentEntry.index'), from).toBe(index + links);
-          await evaluate(`history.go(-${links})`);
+          expect(await evaluate('navigation.currentEntry.index'), from).toBe(index + links.length);
+          await evaluate(`history.go(-${links.length})`);
           await fixtureReady({evaluate}, `Back to ${from}`, `location.pathname === '${from}' && ${node}?.scrollTop === ${top}`);
           await evaluate('window.__OLD = 1; location.reload()');
           await fixtureReady({evaluate}, `${from} again`, `!window.__OLD && document.readyState === 'complete'`);

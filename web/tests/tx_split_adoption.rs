@@ -313,7 +313,8 @@ fn build_tx_split_browser_fixtures() {
     });
     assert_eq!(r3.exit_code, 0, "imgs build failed: {:?}", r3.findings);
 
-    // 4. A scroll box on a page that sleeps, and in the rows of a page with a password.
+    // 4. A scroll box in a static block of a page that sleeps, and in the rows of a page with a
+    // password.
     let boxes_app = base.join("_src_boxes");
     std::fs::create_dir_all(&boxes_app).unwrap();
     let pad: String = (0..45)
@@ -337,10 +338,11 @@ fn build_tx_split_browser_fixtures() {
             "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
             "      if top(nav).name == \"home\":\n",
             "        link \"Secret\" href=\"/secret\"\n",
-            "        scroll height=200 testId=\"home\":\n",
-            "          column:\n",
-            "            for i in range(80) key=i:\n",
-            "              text `Row ${i}`\n",
+            "        column:\n",
+            "          scroll height=200 testId=\"home\":\n",
+            "            column:\n",
+            "              for i in range(80) key=i:\n",
+            "                text `Row ${i}`\n",
             &pad,
             "      if top(nav).name == \"secret\":\n",
             "        link \"Home\" href=\"/\"\n",

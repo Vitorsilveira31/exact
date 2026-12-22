@@ -8,7 +8,7 @@
 //! Wake-Up Door that loads and adopts the live single session on first interaction or SPA
 //! navigation while preserving typed drafts and replaying the triggering gesture in order.
 use crate::{events::Template, plan::Plan, region_tx::TxDoc, regions, routes::external_guard};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Result of deferring a cold `tx_split` document's activation script into an SRI-verified
 /// wake-up module `regions/<boot-hash>.js`.
@@ -78,7 +78,7 @@ return verifiedRegion(path,i);}};"
     );
     boot_body.replace_range(end - loader.len()..end, &load_region_merkle);
     boot_body.push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange};");
-    // This page's markup has no static keys. The router finds focus and scroll boxes by them.
+    // This page's markup lacks most static keys. The router finds focus and scroll boxes by them.
     boot_body.patch("false;node._k=", "false;node.dataset.k=node._k=")?;
     let boot_src = format!("export default function(r,verifiedRegion,initUrl){{{boot_body}}}");
     let boot_path = regions::chunk(files, boot_src);
@@ -94,8 +94,8 @@ return verifiedRegion(path,i);}};"
                 .map(|e| (&prefix[..s], &prefix[s + e + EARLY_RECORDER_TAIL.len()..]))
         })
         .unwrap_or((prefix, ""));
-    push_stripped_cold_data_k(a, &mut out);
-    push_stripped_cold_data_k(b, &mut out);
+    let kept = crate::route_scroll::path_sites(plan);
+    push_stripped_cold_data_k(&(a.to_owned() + b), &kept, &mut out);
     out.push_str(door);
     out.push_str(&patched[script_end..]);
     Ok(Some(DeferredBoot {
@@ -118,28 +118,24 @@ fn eligible(plan: &Plan, boot: &crate::tx_lazy::Boot, doc: &TxDoc) -> bool {
 
 /// Append `html` with ` data-k="n<digits>"` stripped inside opening HTML tags.
 /// When the session wakes, `coldPatch` adopts children by index and stamps `node.dataset.k = row.key`.
-fn push_stripped_cold_data_k(html: &str, out: &mut String) {
+/// A static block has one row, so nothing inside it is stamped. The `kept` nodes keep their keys.
+fn push_stripped_cold_data_k(html: &str, kept: &BTreeSet<u32>, out: &mut String) {
     let (bytes, mut i, mut copied, mut in_tag, mut quote) = (html.as_bytes(), 0, 0, false, None);
     while i < bytes.len() {
         let b = bytes[i];
         if !in_tag {
             in_tag = b == b'<';
         } else if let Some(q) = quote {
-            if b == q {
-                quote = None;
-            }
+            quote = (b != q).then_some(q);
         } else if b == b'"' || b == b'\'' {
             quote = Some(b);
         } else if b == b'>' {
             in_tag = false;
         } else if b == b' ' && html[i..].starts_with(" data-k=\"n") {
-            let mut j = i + 10;
-            while j < bytes.len() && bytes[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > i + 10 && bytes.get(j) == Some(&b'"') {
+            let (site, _) = html[i + 10..].split_once('"').unwrap_or_default();
+            if site.parse().is_ok_and(|id| !kept.contains(&id)) {
                 out.push_str(&html[copied..i]);
-                i = j + 1;
+                i += site.len() + 11;
                 copied = i;
                 continue;
             }

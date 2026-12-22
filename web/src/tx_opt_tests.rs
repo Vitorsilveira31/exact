@@ -425,11 +425,13 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
     };
     let rows = concat!(
         "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
-        "        for name in [\"a\", \"b\"] key=name:\n",
-        "          scroll height=200:\n",
-        "            column:\n",
-        "              for i in range(40) key=i:\n",
-        "                text `Row ${i}`\n",
+        "        column:\n",
+        "          column:\n",
+        "            for name in [\"a\", \"b\"] key=name:\n",
+        "              scroll height=200:\n",
+        "                column:\n",
+        "                  for i in range(40) key=i:\n",
+        "                    text `Row ${i}`\n",
     );
     let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
     for (scroller, boxes) in [("", false), (rows, true)] {
@@ -467,8 +469,10 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
             .collect();
         assert!(!page.contains("function routeMove("));
         assert_eq!(router.len(), 1);
-        // The page is published without its keys. The router needs them once it has woken.
-        assert!(!page.contains("data-k=\"n"));
+        // The page is published without its keys, and the router needs them once it has woken. A
+        // static block wakes as one row, so both scroll boxes and their three parents keep theirs.
+        let keys = page.matches(" data-k=\"n").count();
+        assert_eq!(keys, if boxes { 5 } else { 0 });
         assert!(chunks.concat().contains("node.dataset.k=node._k=row.key;"));
         // With a password, the router keeps private rows out of history by rules of its own.
         assert_eq!(router[0].contains("entryPaths="), boxes);
