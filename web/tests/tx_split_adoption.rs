@@ -107,6 +107,7 @@ fn build_tx_split_browser_fixtures() {
     std::fs::create_dir_all(&base).unwrap();
 
     // 1. Mixed render=build (control-free Home) + render=request (PDP + live resource + controlled input + mutation).
+    // Every page is under Home here. The storefront has several roots.
     let shop_app = base.join("_src_shop");
     std::fs::create_dir_all(&shop_app).unwrap();
     let mut shop_items = String::new();
@@ -133,8 +134,8 @@ fn build_tx_split_browser_fixtures() {
                 "]\n",
                 "routes nav:\n",
                 "  home \"/\" render=build\n",
-                "  catalog \"/catalog\" render=build\n",
-                "  product \"/products/:handle\" render=request\n",
+                "    catalog \"/catalog\" render=build\n",
+                "    product \"/products/:handle\" render=request\n",
                 "  notfound render=build\n",
                 "source fetchCart() -> Cart:\n",
                 "  url \"https://shop.example/api/cart\"\n",

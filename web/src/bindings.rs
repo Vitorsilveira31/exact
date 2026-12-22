@@ -144,6 +144,14 @@ pub(crate) fn selection(plan: &Plan) -> (bool, bool) {
     selection_by(plan, graph_controls)
 }
 
+/// The derive cache and the binding graph of a whole app. Recorded, so `scoped` answers for it.
+pub(crate) fn graph(plan: &Plan) -> (bool, bool) {
+    let (derives, mut graph) = selection(plan);
+    graph |= crate::resource::sources::platforms(plan) || crate::mode::retained(plan);
+    plan.facts.binding_graph.set(graph);
+    (derives, graph)
+}
+
 /// The controls that select the graph: one only the row patcher writes, or any control that
 /// writes on a page where a component's local state can unmount (a slot an arm owns). The graph
 /// keeps that state in its instance and retires it with the arm (`scoped`).

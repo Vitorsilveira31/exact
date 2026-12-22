@@ -423,9 +423,7 @@ fn split_tx(
 
     // 3. Emit one template expression per route (including proved static routes so live
     // sessions can SPA-navigate into them with live root state intact).
-    let (derives_flag, bindings_flag) = crate::bindings::selection(plan);
-    let binding_graph =
-        bindings_flag || resource::sources::platforms(plan) || crate::mode::retained(plan);
+    let (derives_flag, binding_graph) = crate::bindings::graph(plan);
     let instances = crate::bindings::scoped(plan) || routes::expanded(plan);
     let flat = !plan.regions.is_empty();
     let reached_len = resource::slots(plan).len();

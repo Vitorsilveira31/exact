@@ -102,13 +102,9 @@ pub(crate) fn script(
     } else {
         plan
     };
-    let (derives, bindings) = crate::bindings::selection(cap_plan);
+    let (derives, graph) = crate::bindings::graph(cap_plan);
     plan.facts.derive_cache.set(derives);
-    plan.facts.binding_graph.set(
-        bindings
-            || crate::resource::sources::platforms(cap_plan)
-            || crate::mode::retained(cap_plan),
-    );
+    plan.facts.binding_graph.set(graph);
     let instances = crate::bindings::scoped(cap_plan)
         || plan.component_def_frames.iter().any(|df| df.slots.len > 0)
         || authored.map_or_else(

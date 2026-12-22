@@ -580,8 +580,30 @@ fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
     )
 }
 
+/// The names that a script reads and that neither it nor the browser defines. A read behind
+/// `typeof` is safe.
+fn undefined_names(script: &str) -> Vec<String> {
+    const BROWSER: &str = "AbortController Array Blob Boolean CSS Date Element Error Event Infinity \
+        JSON Map Math MouseEvent MutationObserver NaN Node Number Object Promise Request ResizeObserver \
+        Set String Symbol URL URLSearchParams WeakMap WeakSet addEventListener cancelAnimationFrame \
+        clearTimeout console crypto decodeURIComponent document encodeURIComponent fetch \
+        getComputedStyle globalThis history innerHeight innerWidth isFinite location matchMedia \
+        navigation navigator parseInt performance queueMicrotask removeEventListener \
+        requestAnimationFrame scrollTo scrollX scrollY self setTimeout structuredClone undefined window";
+    let allocator = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&allocator, script, oxc_span::SourceType::mjs()).parse();
+    let built = oxc_semantic::SemanticBuilder::new().build(&parsed.program);
+    let names = built.semantic.scoping().root_unresolved_references();
+    let names = names.iter().map(|(name, _)| name.as_str().to_owned());
+    names
+        .filter(|name| !BROWSER.split_whitespace().any(|known| known == name))
+        .filter(|name| !script.contains(&format!("typeof {name}")))
+        .collect()
+}
+
 /// A split prints each route from a selection of the app. The selection carries the app's
 /// modules, media and control styles, and each document's patch can read all of its rows.
+/// Every name that a published script reads is in reach.
 #[test]
 fn each_split_route_publishes_what_its_view_uses() {
     let manifest = r#"{"app":{"id":"test.store","name":"Store"},"grants":["clipboard.write"]}"#;
@@ -598,6 +620,16 @@ fn each_split_route_publishes_what_its_view_uses() {
                 !script.contains("keep:1") || script.contains("if(row.keep)"),
                 "{file} leaves out rows that its patch needs"
             );
+            let page = read(file);
+            for inline in page.split("<script>").skip(1) {
+                let script = inline.split_once("</script>").unwrap().0;
+                assert_eq!(undefined_names(script), [""; 0], "{file}");
+            }
+        }
+        for chunk in std::fs::read_dir(out.join("regions")).unwrap() {
+            let path = chunk.unwrap().path();
+            let script = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(undefined_names(&script), [""; 0], "{}", path.display());
         }
         let template = read(regions["templates"]["second"].as_str().unwrap());
         assert!(
@@ -661,6 +693,15 @@ fn each_split_route_publishes_what_its_view_uses() {
         "  state count = 0\n  action next:\n    count = count + 1\n",
         "        button \"Next\" press=next\n        column:\n          for i in range(5) key=i:\n            text `row ${i} of ${count}`\n",
     ));
+    // With every route under one root, the router names that root, and only the list asks for
+    // the scope functions.
+    let list = two_pages(
+        "",
+        "",
+        "  state count = 0\n  action next:\n    count = count + 1\n",
+        "        button \"Next\" press=next\n        for i in range(5) key=i:\n          text `row ${i} of ${count}`\n",
+    );
+    template(&list.replace("\n  second", "\n    second"));
     let mut selection = two_pages(
         "tab ",
         "",
