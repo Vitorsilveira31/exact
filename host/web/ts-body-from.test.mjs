@@ -73,7 +73,11 @@ test('an exactBodyFrom range is captured at the call and handed to the file stor
     class Options { #method = 'PUT'; constructor() { Object.defineProperty(this, 'method', { enumerable: true, get() { return this.#method; } }); } get exactBodyFrom() { return reads++ ? undefined : { path, start: 2, end: 3 }; } }
     await appFetch('/assets/photo.jpg', new Options());
     await appFetch('https://x.test/part', Object.freeze({ method: 'PUT', exactBodyFrom: Object.freeze({ path, start: 2, end: 3 }) }));
-    expect(globalThis.uploads.slice(3)).toEqual(Array(2).fill(['PUT', JSON.stringify([path, [2, 3]]), undefined]));
+    const next = { path, start: 2, end: 3 };
+    const last = appFetch('https://x.test/part', new Proxy({ method: 'PUT' }, { get: (own, key) => key === 'exactBodyFrom' ? next : own[key] }));
+    Object.assign(next, { start: 6, end: 8 });
+    await last;
+    expect(globalThis.uploads.slice(3)).toEqual(Array(3).fill(['PUT', JSON.stringify([path, [2, 3]]), undefined]));
   } finally { delete globalThis.uploads; delete globalThis.location; rmSync(dir, { recursive: true, force: true }); }
 });
 
