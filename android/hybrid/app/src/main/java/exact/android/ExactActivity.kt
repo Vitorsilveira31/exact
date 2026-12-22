@@ -375,7 +375,10 @@ class ExactActivity : PageActivity() {
             videoHost.applyTail(buf)
             if (EXACT_AUDIO) audioHost?.applyTail(buf)
         }
-        scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
+        scene.videoClearHook = { hardReset ->
+            if (hardReset) videoHost.resetAll() else videoHost.clear()
+            if (EXACT_AUDIO && hardReset) audioHost?.clear()
+        }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewHost = createNativeViewHostSlot(
                 context = this,
@@ -1279,7 +1282,7 @@ class ExactActivity : PageActivity() {
             if (EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_CONTROLS_ENABLED) canvasView.setVideoTransformListener(null)
             videoHost.onDestroy()
         }
-        if (EXACT_AUDIO) audioHost?.close()
+        if (EXACT_AUDIO) audioHost?.clear()
         worldHost.onDestroy()
         foldBridge?.stop()
         foldBridge = null

@@ -72,6 +72,18 @@ object AudioHostTest {
         send()
         expect(rain, "asset", "volume 1.0", "loop false", "start", "release")
 
+        // A scene that is dropped takes its sounds along, also one that is not ready yet.
+        send(Row(0))
+        val dropped = MediaPlayer.made.last()
+        host.clear()
+        dropped.prepared()
+        expect(dropped, "web $SONG", "release")
+        send(Row(0))
+        val again = MediaPlayer.made.last()
+        again.prepared()
+        send()
+        expect(again, "web $SONG", "volume 1.0", "loop false", "start", "release")
+
         val players = MediaPlayer.made.size
         for (src in listOf("file:///data/song.mp3", "app:/data/missing.mp3", "app:/assets/../song.mp3")) send(Row(0, src = src))
         check(MediaPlayer.made.drop(players).all { it.calls == listOf("release") }) { "a refused source opens nothing" }

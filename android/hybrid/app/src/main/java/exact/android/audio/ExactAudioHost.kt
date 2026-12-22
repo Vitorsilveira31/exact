@@ -79,7 +79,8 @@ internal class ExactAudioHost(private val context: Context, private val address:
         for (sound in sounds.values) sync(sound)
     }
 
-    fun close() {
+    /** Lets go of every sound. The next list opens its sounds again. */
+    fun clear() {
         for (sound in sounds.values) release(sound)
         sounds.clear()
     }

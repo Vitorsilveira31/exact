@@ -11,4 +11,4 @@ internal typealias AudioHostSlot = Any
 internal inline fun createAudioHost(context: Context, address: (String) -> String): AudioHostSlot? = null
 internal inline fun AudioHostSlot.applyTail(buf: ByteBuffer) {}
 internal inline fun AudioHostSlot.setOnScreen(value: Boolean) {}
-internal inline fun AudioHostSlot.close() {}
+internal inline fun AudioHostSlot.clear() {}
