@@ -73,6 +73,8 @@ internal class ExactVideoHost(
         var appliedLoop: Boolean = false
         var appliedMuted: Boolean = false
         var appliedRate: Float = 1f
+        /** Set by [start] and cleared by a pause or the end. On a stream `isPlaying` can lag. */
+        var started: Boolean = false
         var appliedPaused: Boolean = true
         var appliedLifecyclePaused: Boolean = false
         var hasAppliedPlayback: Boolean = false
@@ -396,7 +398,7 @@ internal class ExactVideoHost(
         for (b in bindings.values) {
             b.appliedLifecyclePaused = true
             try {
-                if (b.prepared && b.player?.isPlaying == true) b.player?.pause()
+                if (b.started) pause(b)
             } catch (_: Throwable) {
             }
             b.controls?.onLifecyclePause()
@@ -601,7 +603,7 @@ internal class ExactVideoHost(
         try {
             if (mp.isPlaying) {
                 binding.userPausedOverride = true
-                mp.pause()
+                pause(binding)
             } else {
                 binding.userPausedOverride = false
                 if (binding.completed) {
@@ -639,16 +641,20 @@ internal class ExactVideoHost(
     /** MediaPlayer starts a stopped video when it gets a speed, so such a video waits for [start]. */
     private fun applyRate(binding: VideoBinding, mp: MediaPlayer) {
         val rate = binding.spec.rate
-        // A streamed video can take a while to show its new state in `isPlaying`.
-        val stopped = pausedByLifecycle || effectivePaused(binding) || binding.completed
-        if (stopped || binding.appliedRate == rate) return
+        if (!binding.started || binding.appliedRate == rate) return
         mp.playbackParams = mp.playbackParams.setSpeed(rate)
         binding.appliedRate = rate
     }
 
     private fun start(binding: VideoBinding, mp: MediaPlayer) {
         mp.start()
+        binding.started = true
         applyRate(binding, mp)
+    }
+
+    private fun pause(binding: VideoBinding) {
+        binding.started = false
+        binding.player?.pause()
     }
 
     private fun syncControlsAttachment(binding: VideoBinding, spec: VideoSpec) {
@@ -755,7 +761,7 @@ internal class ExactVideoHost(
         if (!binding.prepared) return
         try {
             if (pausedByLifecycle || effectivePaused(binding)) {
-                if (mp.isPlaying) mp.pause()
+                if (binding.started) pause(binding)
             } else if (!binding.completed || binding.spec.loop || explicitResume) {
                 if (binding.completed) {
                     binding.completed = false
@@ -866,6 +872,7 @@ internal class ExactVideoHost(
                 if (binding.player !== player || destroyed) return@setOnCompletionListener
                 if (!binding.spec.loop) {
                     binding.completed = true
+                    binding.started = false
                     binding.userPausedOverride = null
                     binding.controls?.onPlaybackCompleted()
                 }
@@ -988,6 +995,7 @@ internal class ExactVideoHost(
         binding.completed = false
         binding.hasAppliedPlayback = false
         binding.appliedRate = 1f
+        binding.started = false
         val mp = binding.player ?: return
         binding.player = null
         try {
