@@ -933,6 +933,7 @@ fi
 if [ "$has_video" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
+    [ "$has_images" = 1 ] || set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/images/AppFiles.kt"
     if [ "$has_video_controls" = "1" ]; then
         set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoControls.kt"
     else

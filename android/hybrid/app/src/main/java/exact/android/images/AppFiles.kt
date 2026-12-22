@@ -11,7 +11,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The app's own files an `image` can preview (LLP 1069.002 D7), named as on Apple:
+ * The app's own files that an `image` or a `video` can show (LLP 1069.002 D7), named as on Apple:
  * `app:/data/<p>` under [data] (kept), `app:/cache/<p>` under [cache] (refetchable) and
  * `app:/tmp/<p>` under [tmp] (scratch). [forApp] places them in the app's private storage.
  *
@@ -25,8 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
  * app writes under its roots, so only the app itself can make either swap.
  */
 internal class AppFiles(private val data: File, private val cache: File, private val tmp: File) {
-    /** The bytes of the regular file [url] names, or null when it is refused, missing or not 1..[limit] bytes. */
-    fun read(url: String, limit: Int): ByteArray? {
+    /** The regular file [url] names, or null when it is refused or missing. */
+    fun path(url: String): Path? {
         val parts = url.split('/')
         if (parts.size < 3 || parts[0] != "app:") return null
         if (url.any { it == '\u0000' || it == '\\' || it == '%' }) return null
@@ -48,6 +48,16 @@ internal class AppFiles(private val data: File, private val cache: File, private
                 val expected = if (index == names.size - 1) attributes.isRegularFile else attributes.isDirectory
                 if (!expected) return null
             }
+            path
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** The bytes of the file [url] names, or null when it is refused, missing or not 1..[limit] bytes. */
+    fun read(url: String, limit: Int): ByteArray? {
+        val path = path(url) ?: return null
+        return try {
             FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).use { channel ->
                 val size = channel.size()
                 if (size <= 0 || size > limit) return null

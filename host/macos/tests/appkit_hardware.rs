@@ -1303,6 +1303,7 @@ fn build_window_fixture(
     if selected.video {
         compile
             .arg(host.join("VideoView.swift"))
+            .arg(ws.join("apple/image-pipeline/AppFiles.swift"))
             .args(["-framework", "AVFoundation"]);
     }
     if name == "ProcessIdentity" {

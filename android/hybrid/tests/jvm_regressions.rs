@@ -527,6 +527,7 @@ object PlainStubParityTest {
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
+    stub_video_kt.push(java.join("images/AppFiles.kt"));
     stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     stub_video_kt.sort();
     run_checked(

@@ -1056,6 +1056,7 @@ fn build_at(
             header += &image_header;
             registry += &image_swift;
         }
+        sources.swift(images || media, "image-pipeline/AppFiles");
         if images {
             images::attach_sources(&mut sources, image_events.any());
         }

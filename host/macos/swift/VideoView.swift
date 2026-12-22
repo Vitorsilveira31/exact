@@ -175,6 +175,10 @@ final class SceneVideoView: NSView, MacBorderSurface {
   private func resolveURL() -> URL? {
     guard !source.isEmpty else { return nil }
     if !playback.bundled {
+      if source.hasPrefix("app:/") {
+        let mac = (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory())
+        return AppFiles(home: NSHomeDirectory(), mac: mac).url(source)
+      }
       guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
         scheme == "https" || scheme == "http", url.host?.isEmpty == false
       else { return nil }
