@@ -764,7 +764,7 @@ extension SessionView {
     #if VIEWPORT
       applyViewportFit(cover: cover, revision: revision)
     #endif
-    refreshFitDetents(self, geometry)
+    refreshFitDetents(self, frameSet, touched)
     applyNativeAppearances(touched, gates)
     applyRadioGroups(
       self, snapshot, whole, removed,
@@ -1295,7 +1295,7 @@ extension SessionView {
       if object is UIScrollView { locateScrollInset(id, under: target) }
     }
     #if APPEARANCE
-      if let layer = layers[id] {
+      if let layer = layers[id], !groupedPaint(self, id) {
         if let view {
           if moved || layer.superlayer !== target.layer {
             placeLayer(layer, below: view.layer, in: target.layer)
@@ -1428,7 +1428,7 @@ private func syncMotionApplyHook(_: some UIView, _: Set<UInt32>) {}
 private func prepareExitMotionHook(_: some UIView, _: UInt32) {}
 private func retireMotionHook(_: some UIView, _: UInt32) {}
 private func acceptsOwner(_: some UIView, _: UInt32) -> Bool { false }
-private func refreshFitDetents(_: some UIView, _: [UInt32]) {}
+private func refreshFitDetents(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}
 @inline(__always) func publishShownInputs<T>(_: T, _: UnsafeMutableRawPointer?) {}
 private func retainDepartingDialogLayers(_: some UIView, replaced _: [UInt32], animated _: Bool) {}
 private func separatorViewType(_: some UIView, _: UInt32, _ type: UIView.Type) -> UIView.Type {

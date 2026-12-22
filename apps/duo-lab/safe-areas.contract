@@ -325,6 +325,77 @@ component PageSheet:
           RootChecks(name="sheet-page-sheet", box=box, chain=chain)
           PresenterChecks(name="sheet-page-sheet", title="Page", chain=chain, probe=probe)
 
+component FittedScreen:
+  props:
+    routeKey: string
+    open: action
+  resource chain = exactNativeChain("sheet-fitted-root") as shape Hierarchy
+  resource box = exactGeometry("sheet-fitted-root") as shape Reading
+  view:
+    column navigationKey=routeKey navigationScroll="sheet-fitted-root" class=Surface:
+      header testId="sheet-fitted-header":
+        text "Fitted sheet" role="heading" aria-level=1
+      scroll id="sheet-fitted-root" testId="sheet-fitted-scroll" flex=1 min-height=0:
+        column padding=16 gap=14:
+          text "Change the number of rows. The sheet should follow the content while the window stays the same size."
+          button "Open the fitted sheet" press=open buttonStyle="filled" testId="sheet-fitted-open"
+          RootChecks(name="sheet-fitted", box=box, chain=chain)
+
+component FittedSheet:
+  props:
+    routeKey: string
+    viewportHeight: number
+    close: action
+  state rows = 2
+  action more:
+    rows = rows + 2
+  action fewer:
+    rows = max(0, rows - 2)
+  resource chain = exactNativeChain("sheet-fitted-sheet") as shape Hierarchy
+  resource box = exactGeometry("sheet-fitted-sheet") as shape Reading
+  resource wide = exactGeometry("sheet-fitted-cqw") as shape Probe
+  resource tall = exactGeometry("sheet-fitted-cqh") as shape Probe
+  derive owner = entries(chain).at(0)
+  derive band = values(insets(owner))
+  derive measured = match box.ownerSize { case some(s) => s.height, case none => 0 }
+  derive expected = match box.frame { case some(f) => f.height + band.top + band.bottom, case none => 0 }
+  derive end = match box.frame { case some(f) => f.y + f.height, case none => 0 }
+  derive ready = available(insets(owner)) && measured > 0 && expected > 0
+  // The detent rounds the content up before UIKit adds its bottom inset.
+  derive edges = Insets(top=band.top, right=band.right, bottom=band.bottom + ceil(end) - end, left=band.left)
+  view:
+    column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" id="sheet-fitted-sheet" testId="sheet-fitted-sheet" position="absolute" left=0 top=0 width="100%":
+      column padding=16 gap=8:
+        text "Fitted sheet" font-weight=600 font-size=20
+        row gap=8 flex-wrap="wrap":
+          button "More rows" press=more buttonStyle="tinted" testId="sheet-fitted-more"
+          button "Fewer rows" press=fewer buttonStyle="tinted" testId="sheet-fitted-fewer"
+          button "Done" press=close buttonStyle="bordered" testId="sheet-fitted-done"
+        if rows > 0:
+          scroll max-height="24cqh" testId="sheet-fitted-rows":
+            column gap=8:
+              for n in range(rows) key=n:
+                text `Row ${n + 1}` font-variant-numeric="tabular-nums"
+      column width="100cqw" id="sheet-fitted-cqw" testId="sheet-fitted-cqw":
+        column height="10cqh" id="sheet-fitted-cqh" testId="sheet-fitted-cqh" padding-left=16 padding-right=16 justify-content="center" gap=4:
+          row gap=8:
+            text "100cqw uses sheet width" flex=1
+            text (match wide.frame { case some(w) => match box.frame { case some(f) => compare(w.width, f.width), case none => "Waiting" }, case none => "Waiting" }) testId="sheet-fitted-cqw-read-verdict"
+          row gap=8:
+            text "10cqh uses window height" flex=1
+            text (match tall.frame { case some(h) => compare(h.height, viewportHeight / 10), case none => "Waiting" }) testId="sheet-fitted-cqh-read-verdict"
+      column padding=16 gap=8:
+        row gap=8:
+          text `Sheet height  ${round(measured * 10) / 10}` flex=1 testId="sheet-fitted-height"
+          text (ready ? (measured >= expected && measured - expected <= 1 ? "holds" : "differs") : "Waiting") testId="sheet-fitted-allocation-verdict"
+        row gap=8:
+          text "Next fit keeps this height" flex=1
+          text (ready ? compare(ceil(end) + band.bottom, measured) : "Waiting") testId="sheet-fitted-settled-verdict"
+        column gap=8 testId="sheet-fitted-sheet-content-root":
+          text "Bottom includes detent rounding" color="-exact-secondary-label"
+          text `Controller  ${reading(insets(owner))}` testId="sheet-fitted-sheet-band"
+          EdgeChecks(prefix="sheet-fitted-sheet-root", label="Content edges", actual=distances(box), reference=(ready ? some(edges) : none))
+
 component FormScreen:
   props:
     routeKey: string

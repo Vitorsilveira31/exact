@@ -57,6 +57,7 @@ pub mod video;
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub mod wall_clock;
 pub mod window;
+mod wire;
 
 pub use delta::wire_role;
 pub(crate) use measure::CachedMeasure;

@@ -419,7 +419,7 @@ impl Layout {
                         item.cross = Some(inline);
                     }
                     if let Some(q) =
-                        self.measure_base(ctx, parent, style, fitted_minimum.then_some(inline))
+                        self.measure_base(ctx, parent, style, fitted_minimum.then_some(inline), 64)
                     {
                         return Some(FrameStep::Ask(q));
                     }
@@ -624,5 +624,20 @@ impl Layout {
             self.placed = joined;
             return Some(self.finish_fragment(ctx, parent));
         }
+    }
+
+    fn restart(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> Result<(), UnitDiagnostic> {
+        let scratch = self.take_scratch();
+        *self = Self::new_with_scratch(
+            ctx.node,
+            parent,
+            self.space.clone(),
+            ctx,
+            self.mode,
+            None,
+            self.children.restarted(ctx.node),
+            scratch,
+        )?;
+        Ok(())
     }
 }

@@ -240,22 +240,26 @@ pub struct ScrollBounds {
 }
 
 impl super::LayoutRow {
-    pub(super) fn scroll_flags(&self) -> u8 {
+    pub(super) fn edge_flags(&self, style: &ComputedStyle) -> u8 {
+        use crate::style_ir::{StylePropId, StyleValue};
         let present = matches!(
             self.interior.as_deref(),
             Some([super::LayoutInterior::Scroll(_)])
         );
         let mut flags = u8::from(present) << 1;
         if self.kind == LayoutKind::Scroll {
-            use crate::style_ir::{StylePropId, StyleValue};
-            if self.style.get().horizontal_scroll() {
+            if style.horizontal_scroll() {
                 flags |= super::HORIZONTAL_SCROLL;
             }
-            if let Some(StyleValue::Keyword(width)) =
-                self.style.get().extension(StylePropId::SCROLLBAR_WIDTH)
+            if let Some(StyleValue::Keyword(width)) = style.extension(StylePropId::SCROLLBAR_WIDTH)
             {
                 flags |= (width as u8) << 4;
             }
+        }
+        #[cfg(exact_native)]
+        if matches!(style.extension(StylePropId::SAFE_AREA), Some(StyleValue::Keyword(bits)) if bits & 4 != 0)
+        {
+            flags |= super::IGNORES_BOTTOM;
         }
         flags
     }
@@ -264,7 +268,7 @@ impl super::LayoutRow {
 impl super::Extended {
     /// A box without its own scroll geometry is its own port.
     pub fn scroll(&self) -> Option<ScrollBounds> {
-        (self.scroll_flags & 2 != 0).then_some(self.bounds)
+        (self.edge_flags & 2 != 0).then_some(self.bounds)
     }
 
     pub(super) fn field_margin_units(&self) -> [i32; 2] {
@@ -285,17 +289,17 @@ impl super::Extended {
     }
 
     pub fn scrollbar_width(&self) -> u8 {
-        (self.scroll_flags >> 4) & 3
+        (self.edge_flags >> 4) & 3
     }
 
     pub fn horizontal_scroll(&self) -> bool {
-        self.scroll_flags & super::HORIZONTAL_SCROLL != 0
+        self.edge_flags & super::HORIZONTAL_SCROLL != 0
     }
 
     #[cfg(test)]
     pub(crate) fn clear_scroll(&mut self) {
         if self.scroll().is_some() {
-            self.scroll_flags &= !2;
+            self.edge_flags &= !2;
             self.bounds = ScrollBounds::default();
         }
     }

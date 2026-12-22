@@ -984,6 +984,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
 #[path = "duo_status_bar.rs"]
 mod duo_status_bar;
 
+#[path = "fitted_sheet.rs"]
+mod fitted_sheet;
+
 #[path = "compact_sheet.rs"]
 mod compact_sheet;
 
@@ -1092,7 +1095,7 @@ fn duo_sheet_detents_follow_the_live_presentation() -> Result<()> {
             expect("sheet-detents-taps", if index < 2 { "0" } else { "1" });
         }
     }
-    Ok(())
+    fitted_sheet::tracks_content()
 }
 
 #[test]

@@ -111,7 +111,27 @@ cancels the drag. A committed adjustment dispatches `input` and then
 in your handler. Use `change` alone for work such as a media seek.
 The focused slider takes the arrows, Page Up, Page Down, Home and
 End before other unmodified shortcuts. Each key press makes one
-adjustment. This preview has no UI Automation range provider.
+adjustment.
+
+For Windows UI Automation, enable both `slider` and `button-access`.
+Set these two constants in your [`Sources` implementation](player/main.rs).
+
+```rust
+const COMMAND_BUTTONS: bool = true;
+const RANGE_CONTROLS: bool = true;
+```
+
+Find **Level** by name and read its [RangeValue](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingrangevalue)
+pattern. A request for 5.8 should produce 6 in this example.
+Wait for the value change or read it back after presentation.
+An accepted request can expire if the control changes before delivery.
+A drag only updates the accessible value on release. The client
+can request keyboard focus independently.
+
+Give the slider a new key when its target changes. In
+[Player](../../apps/player/app.contract), **Volume percent** stays
+with the window. Find **Playback position in seconds** again after
+each track change or replay. Check that it is enabled before seeking.
 
 ## Expose command buttons to Windows UI Automation
 
@@ -128,6 +148,16 @@ by `reviewVersion`. Changing the messages or delivery options retires the
 old button. An earlier request to invoke it cannot send the revised draft.
 The draft field keeps its native identity.
 
+Changing a Contract button's `id` alone can leave an old UI Automation
+reference live. When the button changes purpose, key it by the target
+and the next action. [Files](../../apps/files/app.contract) uses the
+open file and the view the button will show.
+
+```text
+for next in [formatted ? "Source" : "Reading view"] key=`${reading}-${next}`:
+  button next press=toggleFormat aria-keyshortcuts="Control+R"
+```
+
 Use `aria-keyshortcuts` to expose keyboard commands through
 [AcceleratorKey](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids).
 The property keeps the authored spelling and the space between
@@ -140,7 +170,19 @@ The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
 keyboard focus. The preview supports up to one permanent native input.
-Sliders and selection state still need separate providers.
+Selection state is outside this preview.
+
+A successful UI Automation request queues a command. Check the result
+on the control before sending another command. In Player, a clock
+update waits for queued commands. During the update a new request
+can return `UIA_E_INVALIDOPERATION`. A track change can also retire a
+queued command. Read the current track and action again before deciding
+whether to invoke Play or Pause. Repeating a toggle can undo the first
+request.
+
+This coordination covers the Windows provider. If you capture a
+message yourself with `Watch`, delivery still requires the same
+presentation. A clock update can expire a message you hold.
 
 [Files](files/main.rs) keeps **Filter names** as a native edit control.
 Read or set its value, then find the new buttons by their accessible
@@ -150,18 +192,18 @@ Keep full paths and private text out of labels. Menu tracking and
 text composition block button commands. Clipboard writes still
 require focus in the active parent window.
 
-By default, buttons inside scrolling content stay private. With
+By default, buttons and sliders inside scrolling content stay private. With
 `COMMAND_BUTTONS`, set `const SCROLL_BUTTONS: bool = true;` to expose
-the visible portion of each button there too. Give list items stable
+the visible portion of each control there too. Give list items stable
 keys and label commands with information the reader should hear.
 Player exposes track titles and formats. It leaves out directory paths.
 A command that scrolls entirely out of view expires. Find it again
 after scrolling back.
 
-From a signed-in Windows session, check the speed change, scroll to
-the last track and back, and invoke Play next. Try the old command
-again after closing Player. The test uses its own
-desktop and leaves playback stopped.
+From a signed-in Windows session, check the volume change and its
+notification. Change the speed, scroll to the last track and back,
+and invoke Play next. Try the old command again after closing Player.
+The test uses its own desktop and leaves playback stopped.
 
 ```sh
 cargo test -p exact-windows --features player --test window -- --ignored --exact desktop::player::seeded_player_invokes_speed_without_starting_audio
@@ -782,6 +824,12 @@ matches in that message. Press Enter in the field or choose **Next**
 to see the next passage within this message. Press F3 to continue
 through all matching messages or Shift+F3 to go back, even while
 typing in Search. Both directions wrap within the current results.
+
+In a message with several lines, choose **Read here** to highlight
+the matching line in the message. Page Up and Page Down let you
+read around it. The highlight follows **Next** and F3. Choose
+**From top** to return to the beginning. A long line can wrap
+onto several pages. The reader goes to the start of that line.
 Copy and Save note still use the entire message. Press Ctrl+A and
 Backspace to clear the field. Tab returns to the conversation.
 
@@ -956,11 +1004,31 @@ to Travel. To rebuild the groups, select E2 through F4 and press Ctrl+D.
 
 Use a cell, a decimal or a quoted label such as `"Food"` as the
 criterion. Double a quote inside a label. Sheet trims spaces,
-ignores case and compares decimals as numbers. Comparisons such as
-`">0"` and wildcards give `#VALUE!`. SUMIF reads amounts only for
-matching cells and ignores labels and blanks in the amounts.
-Use two rectangles of the same shape. Leave out the last range to
-sum the matching numbers in the first range.
+ignores case and compares decimals as numbers. Use `=`, `<>`, `<`,
+`<=`, `>` or `>=` before a decimal to compare numeric cells only.
+Wildcards give `#VALUE!`.
+
+Open [Tables.tsv](../../apps/sheet/Tables.tsv). D3 holds `>=3`.
+In F3, `=ROUND(AVERAGEIF($B$2:$B$6,D3,$C$2:$C$6),2)` averages bills
+for parties of three or more and rounds to the nearest cent.
+Change B6 from 2 to 5. E3 rises from two
+tables to three and the average falls from 84 to 64. Undo restores both.
+
+SUMIF and AVERAGEIF read amounts only for matching cells. They include
+zero and skip labels and blanks. An average with no numbers gives
+`#DIV/0!`. Use two rectangles of the same shape. Omit the last range
+to sum or average the matching numbers in the first range.
+
+To track bike trips, put the travel mode in B and distance in C,
+starting at row 2. Fill these formulas down for a running count,
+total distance and mean distance.
+
+- D2 counts trips with `=COUNTIF(B$2:B2,"Bike")`.
+- E2 adds distances with `=SUMIF(B$2:B2,"Bike",C$2:C2)`.
+- F2 averages them with `=AVERAGEIF(B$2:B2,"Bike",C$2:C2)`.
+
+Keep the first row fixed with `$`. Each new day extends the previous
+calculation. Editing an earlier distance updates the totals below.
 
 Open [Tickets.tsv](../../apps/sheet/Tickets.tsv). A 4.5% fee applies
 to each sale and refund. In E2, `=ROUND(D2*4.5%,2)` rounds 0.585 to
@@ -1332,6 +1400,13 @@ reach the search controls.
 Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
+
+Select a nonempty `.md` file in a name listing. Press Enter to
+preview it and Ctrl+Enter to expand it. Press Ctrl+R for **Reading
+view**, then again for **Source**. The [styled build](#format-read-only-markdown)
+also shows headings, emphasis and code. Links stay inactive.
+**Copy source** and **Drag source** include the Markdown punctuation.
+Text search keeps the source lines so F3 can find each match.
 
 In a text preview, choose **Copy text** or press Ctrl+Shift+C to
 copy the whole open text. This includes lines outside the window
@@ -1718,15 +1793,29 @@ the current file with that name. It may have changed since you
 chose the folder. The list fits up to 8,192 names and 1 MiB of
 UTF-8 including four bytes per name.
 
-Filter a large folder to 32 names or fewer, for example by
+To find a phrase without knowing a name, type it and choose
+**Find in text**. Check the phrase and the number of names before
+choosing **Search folder**. Notes starts at the first listed name,
+even when a name filter hides it. It searches saved text only.
+For example, search for `ferry back` in a folder of daily journals.
+
+Each pass checks up to 1,024 names or stops after 32 matching notes.
+Check the name range and skipped count even if nothing matched.
+**Continue** replaces this group and resumes with the next name.
+Open a result to edit at the chosen occurrence. To try a different
+phrase, type it in the search field and confirm a new search from
+the first name. Clear the field to return to the current group
+without reading any files. **All names** returns to the original list.
+Reopen the folder to include new names.
+
+To search a smaller group, filter the list to 32 names or fewer by
 typing part of a project name. Check the count and choose
 **Search in 3 notes** for three matches. This opens a new search
 of just those files, including any matches offscreen. Type a
 phrase to find it in the saved text. Notes over 16 KiB remain
 searchable by name. To search a different group, choose **All names**
 in the results and type another filter. This restores the original list
-with an empty search field, even if every file was skipped. Reopen the
-folder to include new names.
+with an empty search field, even if every file was skipped.
 
 Use **Choose files** to search the text of up to 32 individual
 notes in a larger folder. From the editor, press Ctrl+Shift+F or
@@ -1850,6 +1939,12 @@ list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
 uncheck it. All six commands appear on both the Format menu and
 the right-click menu.
+
+To nest tasks, select the lines and choose **Format → Increase indent**
+or press Alt+O, then C. Each line moves in two spaces. **Decrease indent**
+(Alt+O, then D) removes up to two spaces or one tab. In a block quote,
+the indentation follows the quote marker. Ctrl+Z restores all the lines
+in one step.
 
 For a heading, put the caret anywhere on the line. Press Alt+O,
 then 1, 2 or 3 to choose a level. Repeat the same command to remove

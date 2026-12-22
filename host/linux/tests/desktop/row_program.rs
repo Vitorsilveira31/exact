@@ -386,10 +386,10 @@ fn seeded_live_rows_preserve_a_table_until_the_committed_list_changes() {
     assert_eq!(a.fill(0), 0x445566ff);
     assert_eq!(b.fill(0), 0xff0000ff);
     assert_eq!(c.fill(1), 0xff0000ff);
-    assert_eq!(c.rows[0].name(), "Book Room 1");
-    assert_eq!(c.rows[79].name(), "Book Room 0");
-    assert_eq!(a.rows[0].name(), "Book Room 0");
-    assert_eq!(a.rows[79].name(), "Book Room 79");
+    assert_eq!(c.rows.at(0).name(), "Book Room 1");
+    assert_eq!(c.rows.at(79).name(), "Book Room 0");
+    assert_eq!(a.rows.at(0).name(), "Book Room 0");
+    assert_eq!(a.rows.at(79).name(), "Book Room 79");
 }
 
 #[gtk4::test]
@@ -481,7 +481,7 @@ fn reorder_during_input(phase: u8, joins_press: bool) {
         if phase == 1 {
             input("released");
             assert!(
-                matches!(rx.try_recv(),Ok(Action::Jump(j)) if j.owner==owner && j.index==50 && j.data.rows[50].name()=="Book Room 50")
+                matches!(rx.try_recv(),Ok(Action::Jump(j)) if j.owner==owner && j.index==50 && j.data.rows.at(50).name()=="Book Room 50")
             );
         }
     }
@@ -494,7 +494,7 @@ fn reorder_during_input(phase: u8, joins_press: bool) {
         .as_ref()
         .unwrap()
         .clone();
-    assert_eq!(data.rows[50].name(), "Book Room 51");
+    assert_eq!(data.rows.at(50).name(), "Book Room 51");
     show(newer);
     if phase == 2 {
         input("released");
@@ -572,7 +572,8 @@ fn seeded_live_rows_refuse_a_queued_press_from_another_visit() {
             .program
             .as_ref()
             .unwrap()
-            .rows[0]
+            .rows
+            .at(0)
             .name(),
         "Book Room 0"
     );
@@ -745,7 +746,7 @@ fn assert_replay(make: fn() -> Host) {
             .as_ref()
             .unwrap();
         assert_eq!(view.fill(50), 0xff0000ff);
-        assert_eq!(view.rows[50].name(), "Book Room 51");
-        assert_eq!(view.rows[49].name(), "Book Room 50");
+        assert_eq!(view.rows.at(50).name(), "Book Room 51");
+        assert_eq!(view.rows.at(49).name(), "Book Room 50");
     }
 }

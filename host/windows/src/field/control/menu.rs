@@ -21,13 +21,15 @@ const STYLES: [(Format, PCWSTR); 6] = [
     ),
 ];
 #[cfg(feature = "field-markdown")]
-const PARAGRAPHS: [(Format, PCWSTR); 6] = [
+const PARAGRAPHS: [(Format, PCWSTR); 8] = [
     (Format::Heading(1), w!("Heading &1")),
     (Format::Heading(2), w!("Heading &2")),
     (Format::Heading(3), w!("Heading &3")),
     (Format::Bullet, w!("B&ulleted list")),
     (Format::Ordered, w!("&Numbered list")),
     (Format::Quote, w!("Block &quote")),
+    (Format::Indent, w!("In&crease indent")),
+    (Format::Outdent, w!("&Decrease indent")),
 ];
 #[cfg(feature = "field-markdown")]
 const FORMAT: u32 = 4;

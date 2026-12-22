@@ -27,6 +27,20 @@ pub(crate) fn block_margins(
     }
     resolve_margins(style, basis, calc).map(physical_sides)
 }
+/// The distance from the container's start edge to a horizontal ltr box: its start
+/// margin, or its automatic margins' share of the room it leaves (CSS 2 §10.3.3).
+#[inline]
+pub(super) fn margin_start(s: &BoxStyle, m: LayoutSides, inner: U, width: U) -> U {
+    if s.margin[3] != LengthValue::Auto {
+        return m.left;
+    }
+    let spare = ((inner - m.right).max(Z) - width).max(Z);
+    if s.margin[1] == LengthValue::Auto {
+        U::from_raw(spare.raw() / 2)
+    } else {
+        spare
+    }
+}
 #[inline]
 pub(super) fn plain_align(a: GridAlignment) -> bool {
     matches!(
@@ -42,7 +56,6 @@ pub(super) fn plain_placement(s: &BoxStyle) -> bool {
         && s.float == FloatSide::None
         && s.clear == ClearSide::None
         && s.writing == Writing::default()
-        && !s.margin.contains(&LengthValue::Auto)
         && plain_align(s.grid_item.justify_self)
 }
 

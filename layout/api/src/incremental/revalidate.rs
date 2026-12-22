@@ -47,16 +47,19 @@ impl LayoutJob {
             if !self.tree.contains(r) {
                 continue;
             }
-            let deps = self.tree.deps(r);
-            let hints = self.tree.hints(r);
-            let mut root_space = space.clone();
-            root_space.layout_root = true;
-            let space_id = self.state.arena.intern_space_for(&root_space, deps, hints);
             let changed = match self.state.accepted_roots.get(&r) {
                 None => true,
-                Some(&(old_space, old_solver, _)) => old_space != space_id || old_solver != solver,
+                Some(&(old_space, old_solver, _)) => {
+                    if old_solver != solver {
+                        true
+                    } else {
+                        let mut root_space = *space;
+                        root_space.layout_root = true;
+                        root_space.normalize_in_place(self.tree.deps(r), self.tree.hints(r));
+                        self.state.arena.space(old_space) != root_space
+                    }
+                }
             };
-            self.state.arena.release_space(space_id);
             if changed {
                 self.state.txn.mark_dirty(r);
             }
@@ -67,55 +70,70 @@ impl LayoutJob {
         self.ensure_txn_turn();
         let mut heap = core::mem::take(&mut self.state.txn.scratch_heap);
         heap.clear();
-        // The queue takes its room once, a place for each edited box, so a box queued
-        // moves none before it.
-        heap.reserve(self.state.txn.dirty.len());
-        // The edited boxes are read from the last: the queue orders them by depth and
-        // box, whatever order they enter it in.
         // Only a turn of distinct source replacements has a saved source for each
         // dirty node in the same order. A repeated post or another edit takes the full path.
         let posts =
             !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
-        while let Some(node) = self.state.txn.dirty.pop() {
-            if self.state.txn.dirty.len() % 32 == 0 {
-                slices.charge().await;
-            }
-            if !self.tree.contains(node) {
-                continue;
-            }
-            if posts && self.isolates(node, slices).await {
-                let leaves = self.tree.leaves.as_ref().unwrap();
-                let old = leaves.saved(self.state.txn.dirty.len());
-                if let Some(size) = old.text_offer(None).map_err(LayoutRefusal::Leaf)? {
-                    slices.charge().await;
-                    let new = self.tree.measured_leaf(node).unwrap();
-                    if new.text_offer(Some(size[0])).map_err(LayoutRefusal::Leaf)? == Some(size) {
-                        continue;
-                    }
+        let mut single_root = None;
+        if self.state.txn.dirty.len() == 1 && !posts {
+            let node = self.state.txn.dirty.pop().unwrap();
+            if self.tree.contains(node) {
+                if roots.iter().any(|(r, ..)| *r == node) {
+                    single_root = Some(node);
+                } else if self.state.txn.scratch_queued.insert(node) {
+                    let depth = self.depth_of(node, slices).await;
+                    heap.push((depth, node));
                 }
             }
-            // A newly mounted child has no accepted question to revalidate.
-            // Its dirty parent will ask for the first answer in source order.
-            if self.state.txn.inserted(node)
-                && self.tree.epoch(node) == self.tree.turn()
-                && self.state.caches.observation(&node).is_none()
-                && self.tree.parent(node).is_some_and(|p| {
-                    self.state.txn.dirty_set.contains(&p) && self.tree.epoch(p) == self.tree.turn()
-                })
-                && !roots.iter().any(|(r, ..)| *r == node)
-            {
-                continue;
-            }
-            // Every push marks the node for the whole flush, even after it
-            // leaves the heap. Rollback or retirement clears abandoned marks.
-            if self.state.txn.scratch_queued.insert(node) {
-                let depth = self.depth_of(node, slices).await;
-                heap.push((depth, node));
+        } else {
+            // The queue takes its room once, a place for each edited box, so a box queued
+            // moves none before it.
+            heap.reserve(self.state.txn.dirty.len());
+            // The edited boxes are read from the last: the queue orders them by depth and
+            // box, whatever order they enter it in.
+            while let Some(node) = self.state.txn.dirty.pop() {
+                if self.state.txn.dirty.len() % 32 == 0 {
+                    slices.charge().await;
+                }
+                if !self.tree.contains(node) {
+                    continue;
+                }
+                if posts && self.isolates(node, slices).await {
+                    let leaves = self.tree.leaves.as_ref().unwrap();
+                    let old = leaves.saved(self.state.txn.dirty.len());
+                    if let Some(size) = old.text_offer(None).map_err(LayoutRefusal::Leaf)? {
+                        slices.charge().await;
+                        let new = self.tree.measured_leaf(node).unwrap();
+                        if new.text_offer(Some(size[0])).map_err(LayoutRefusal::Leaf)? == Some(size)
+                        {
+                            continue;
+                        }
+                    }
+                }
+                // A newly mounted child has no accepted question to revalidate.
+                // Its dirty parent will ask for the first answer in source order.
+                if self.state.txn.inserted(node)
+                    && self.tree.epoch(node) == self.tree.turn()
+                    && self.state.caches.observation(&node).is_none()
+                    && self.tree.parent(node).is_some_and(|p| {
+                        self.state.txn.dirty_set.contains(&p)
+                            && self.tree.epoch(p) == self.tree.turn()
+                    })
+                    && !roots.iter().any(|(r, ..)| *r == node)
+                {
+                    continue;
+                }
+                // Every push marks the node for the whole flush, even after it
+                // leaves the heap. Rollback or retirement clears abandoned marks.
+                if self.state.txn.scratch_queued.insert(node) {
+                    let depth = self.depth_of(node, slices).await;
+                    heap.push((depth, node));
+                }
             }
         }
         self.state.txn.dirty_set.reclaim(&self.state.arena);
         let result: Result<(), LayoutRefusal> = async {
-            while let Some((_, node)) = heap.pop() {
+            while let Some(node) = single_root.take().or_else(|| heap.pop().map(|(_, n)| n)) {
                 slices.charge().await;
                 if !self.tree.contains(node) {
                     continue;
@@ -124,14 +142,14 @@ impl LayoutJob {
                 if let Some((_, space, solver)) = roots.iter().find(|(k, ..)| *k == node) {
                     self.touch_local_with_undo(node);
                     let old_root = self.state.accepted_roots.get(&node).map(|&(_, _, f)| f);
-                    let mut root_space = space.clone();
+                    let mut root_space = *space;
                     root_space.layout_root = true;
                     let solver = *solver;
                     let new_frag = match self
                         .run_isolated(
                             node,
                             solver,
-                            QuestionKind::Layout(root_space.clone()),
+                            QuestionKind::Layout(root_space),
                             slices,
                             &mut out,
                         )
@@ -152,13 +170,22 @@ impl LayoutJob {
                         slices,
                     )
                     .await;
-                    consumed.push(node);
-                    self.consume_patched_live(consumed, slices).await;
-                    let space_id = self.state.arena.intern_space_for(
-                        &root_space,
-                        self.tree.deps(node),
-                        self.tree.hints(node),
-                    );
+                    if !self.state.patched_live.is_empty() {
+                        consumed.push(node);
+                        self.consume_patched_live(consumed, slices).await;
+                    }
+                    let space_id = if !self.tree.has_measured_leaf(node)
+                        && !(solver == Solver::Grid
+                            && root_space.available[1] == Available::MinContent)
+                    {
+                        self.state.arena.retain_fragment_space(new_frag)
+                    } else {
+                        self.state.arena.intern_space_for(
+                            &root_space,
+                            self.tree.deps(node),
+                            self.tree.hints(node),
+                        )
+                    };
                     self.save_accepted_root_for_txn(node);
                     self.state.arena.retain(new_frag);
                     if let Some((old_s, _, old_f)) = self

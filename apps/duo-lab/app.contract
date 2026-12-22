@@ -1,4 +1,4 @@
-use More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
+use More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FittedScreen, FittedSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
 use ScrollPolicies, MovingEdge from "./scroll-policies.contract"
 use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
@@ -21,6 +21,8 @@ routes nav:
     sheet-detents "/safe-areas/sheet-detents":
       custom-cover "/safe-areas/sheet-detents/sheet" modal detents="300 large" undimmed="300" edgeAttached=true scrollExpands=false widthFollowsPreferredContentSize=true
       medium-cover "/safe-areas/sheet-detents/medium" modal detents="medium large" edgeAttached=true
+    sheet-fitted "/safe-areas/sheet-fitted":
+      fitted-cover "/safe-areas/sheet-fitted/sheet" modal detents="fit-content"
     sheet-form "/safe-areas/sheet-form":
       form-cover "/safe-areas/sheet-form/sheet" modal sizing="form"
     sheet-nested "/safe-areas/sheet-nested":
@@ -215,6 +217,10 @@ component DuoLab:
     nav = push(nav, path("custom-cover"))
   action presentMedium:
     nav = push(nav, path("medium-cover"))
+  action openFittedScreen:
+    nav = push(nav, path("sheet-fitted"))
+  action presentFitted:
+    nav = push(nav, path("fitted-cover"))
   action openFormScreen:
     nav = push(nav, path("sheet-form"))
   action presentForm:
@@ -300,7 +306,7 @@ component DuoLab:
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
             for entry, i in t.stack key=entry.id:
               if t.name == "keyboard":
-                column navigationKey=`${entry.id}` navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" && returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" || entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`:
+                column navigationKey=`${entry.id}` navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" data-keyboard-screen=entry.name class=Screen background-color=((entry.name == "keyboard" || entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`:
                   header class=Head display="flex" align-items="center" gap=8:
                     text (entry.name == "keyboard" ? "Keyboard Check" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading"
                       aria-level=2
@@ -340,7 +346,7 @@ component DuoLab:
                           text "Native returning focus"
                         row:
                           input id="keyboard-return"
-                            hatch="keyboard-field"
+                            hatch="keyboard-field" data-focus-on-show=(returnFocus ? "return" : "")
                             value=checkText
                             input=checkWrite
                             placeholder="Returning field"
@@ -389,7 +395,7 @@ component DuoLab:
                       column class=ReadingBody gap=16:
                         text "Type sample text. Try a cancelled swipe, a completed swipe, and the native Back button."
                         input id="keyboard-editor"
-                          hatch="keyboard-field"
+                          hatch="keyboard-field" data-focus-on-show="editor"
                           value=checkEditor
                           input=checkWriteEditor
                           placeholder="Type here"
@@ -519,6 +525,10 @@ component DuoLab:
                 DetentScreen(routeKey=`${entry.id}`, custom=presentCustom, medium=presentMedium)
               if entry.name == "custom-cover" || entry.name == "medium-cover":
                 DetentSheet(routeKey=`${entry.id}`, custom=(entry.name == "custom-cover"), close=back)
+              if entry.name == "sheet-fitted":
+                FittedScreen(routeKey=`${entry.id}`, open=presentFitted)
+              if entry.name == "fitted-cover":
+                FittedSheet(routeKey=`${entry.id}`, viewportHeight=viewport.height, close=back)
               if entry.name == "sheet-form":
                 FormScreen(routeKey=`${entry.id}`, open=presentForm)
               if entry.name == "form-cover":
@@ -569,6 +579,7 @@ component DuoLab:
                         button "Full Screen" press=openFullScreen buttonStyle="bordered" testId="open-fullscreen"
                         button "Sheet detents" press=openDetentScreen buttonStyle="bordered" testId="open-sheet-detents"
                         button "Nested sheets" press=openNestedSheets buttonStyle="bordered" testId="open-sheet-nested"
+                        button "Fitted sheet" press=openFittedScreen buttonStyle="bordered" testId="open-sheet-fitted"
                         button "Form sheet" press=openFormScreen buttonStyle="bordered" testId="open-sheet-form"
                         button "Page sheet" press=openPageScreen buttonStyle="bordered" testId="open-sheet-page"
                         button "Status bar" press=openStatusBar buttonStyle="bordered" testId="open-status-bar"

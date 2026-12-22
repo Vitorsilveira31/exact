@@ -839,6 +839,20 @@ impl<const SELECT: u32> Sites<SELECT> {
                     );
                 }
             }
+            if extended.is_some_and(|e| e.ignores_bottom())
+                && row
+                    .properties
+                    .string(StringProperty::NavigationKey)
+                    .is_some()
+            {
+                let policy = sides
+                    .controller_margins
+                    .entry(node.into())
+                    .or_insert_with(|| {
+                        (exact_scene::ControllerMargins::new(node, 0), String::new())
+                    });
+                policy.0.ignores_bottom = 1;
+            }
         }
         let computed_style = (SELECT & exact_core_plan::STYLE_MASK != 0)
             .then(|| core.computed_style(row.id))

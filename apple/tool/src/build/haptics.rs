@@ -34,9 +34,7 @@ impl Patterns {
             && !exact_core_plan::haptic_commands_required(plan)
             && !crate::selection::press_haptics(plan)
             && !super::swift_hooks::needs_gesture_bridge(plan)
-            && super::publication::worlds(manifest)
-                .map_err(|e| e.to_string())?
-                .is_empty() =>
+            && super::publication::worlds(manifest)?.is_empty() =>
             "apple.haptics needs a haptic action, press cue, gesture or game world to play its cues".into());
         Ok(patterns)
     }

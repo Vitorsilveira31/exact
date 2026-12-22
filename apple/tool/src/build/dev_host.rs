@@ -77,11 +77,11 @@ fn emit_pack(
     let host = &mut manifest.hosts[0];
     let bundle_dst = out.join(&host.bundle_dir);
     if bundle_dst.exists() {
-        fs::remove_dir_all(&bundle_dst).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(&bundle_dst)?;
     }
     resident::copy(bundle, &bundle_dst)?;
     if bundle_dst.join("_CodeSignature").exists() {
-        fs::remove_dir_all(bundle_dst.join("_CodeSignature")).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(bundle_dst.join("_CodeSignature"))?;
     }
     // Strip placeholder per-app payloads; the stamper writes the target app's own plan,
     // development tables, and baked vectors, and `verify-payload` admits only the host
@@ -94,7 +94,7 @@ fn emit_pack(
     ] {
         let p = bundle_dst.join(placeholder);
         if p.is_file() {
-            fs::remove_file(&p).map_err(|e| e.to_string())?;
+            fs::remove_file(&p)?;
         }
     }
     // The local simulator product is ad hoc signed. The signature is also
@@ -109,10 +109,10 @@ fn emit_pack(
         )?;
     }
     let executable = bundle_dst.join(&host.executable_name);
-    let exec_bytes = fs::read(&executable).map_err(|e| e.to_string())?;
+    let exec_bytes = fs::read(&executable)?;
     host.host_bytes = exec_bytes.len() as u64;
     host.executable_sha256 = sha256_hex(&exec_bytes);
-    let link_map = fs::read(link_map).map_err(|e| e.to_string())?;
+    let link_map = fs::read(link_map)?;
     let base_ledger = ledger::of_link_map(&link_map, host.host_bytes)?;
     let ledger_rel = format!("apple/{}/ledger.json", host.id);
     write_pretty(out.join(&ledger_rel), &base_ledger)?;

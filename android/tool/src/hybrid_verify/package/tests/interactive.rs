@@ -66,6 +66,92 @@ fn seeded_source_counter() {
     }
 }
 
+const EDITOR: &str = r##"component Editor:
+  state draft = ""
+  state rows = ["One", "Two"]
+  action edit(value: string):
+    draft = value
+  view:
+    column padding=24 gap=12 background-color="#ffffff":
+      input value=draft input=edit placeholder="Name" aria-label="Name" testId="name" width=280 height=60
+      for row in rows key=row:
+        text `${row}: ${draft}` color="#101010" font-size=24
+"##;
+
+#[test]
+fn seeded_source_negative_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    write_contract(dir.path(), &EDITOR.replace(r#"["One", "Two"]"#, "[-1, 2]"));
+    android::compile(dir.path(), None, true).unwrap();
+}
+
+#[test]
+fn seeded_source_nested_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let nested = EDITOR.replace(
+        "for row in rows key=row:\n        ",
+        "for outer in rows key=outer:\n        for row in rows key=row:\n          ",
+    );
+    write_contract(dir.path(), &nested);
+    android::compile(dir.path(), None, true).unwrap();
+    write_contract(dir.path(), &nested.replace("key=row", "key=outer"));
+    assert!(android::compile(dir.path(), None, true)
+        .unwrap_err()
+        .contains("host-pack"));
+}
+
+#[test]
+fn seeded_source_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_contract(app, EDITOR);
+    let plan = android::compile(app, None, true).unwrap();
+    assert!(!exact_core_plan::lists::places(&plan));
+    assert!(!exact_core_plan::needs_date_picker(&plan));
+    assert!(!exact_core_link::plan_uses_field_commands(&plan));
+    assert!(!exact_core_link::plan_uses_growing_textarea(&plan));
+    assert!(!exact_core_link::plan_uses_element_scroll(&plan));
+    let mut session = exact_core_link::boot(
+        &plan,
+        1,
+        Default::default(),
+        exact_core_plan::StyleColumn::Material,
+    )
+    .unwrap();
+    let field = session.target("name").unwrap();
+    for value in ["Ada", "Bea"] {
+        session
+            .dispatch(field, EventKind::Input, Some(exact_plan::Value::str(value)))
+            .unwrap();
+        let reader = session.reader();
+        let texts: Vec<_> = (0..)
+            .map_while(|i| reader.node_at(i))
+            .map(|node| node.text.try_string().unwrap())
+            .filter(|text| text.contains(": "))
+            .collect();
+        assert_eq!(texts, [format!("One: {value}"), format!("Two: {value}")]);
+    }
+    for seed in [
+        EDITOR.replace("input value", "input type=\"password\" value"),
+        EDITOR.replace("value=draft", "value=\"fixed\""),
+        EDITOR.replace("key=row", "key=draft"),
+        EDITOR.replace("key=row", "key=`${row}:${draft}`"),
+        EDITOR.replace("input=edit", "change=edit"),
+    ] {
+        write_contract(app, &seed);
+        let error = android::compile(app, None, true).unwrap_err();
+        assert!(error.contains("host-pack"), "{error}\n{seed}");
+    }
+}
+
+#[test]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
+fn source_build_packages_editor_from_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    write_contract(dir.path(), EDITOR);
+    export_apk(&package_source(dir.path()), "EXACT_ANDROID_EDITOR_APK");
+}
+
 #[test]
 fn seeded_conditional_inline_background() {
     for branch in ["", "        text \"old\"\n      else:\n"] {
