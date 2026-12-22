@@ -1,3 +1,24 @@
+struct ExactSceneVideoMedia { let flags, fit: UInt32, volume, rate, position: Float }
+enum SceneTable: UInt32 { case videomedia }
+
+/// A scene with one video, whose source the probe installs itself.
+struct Snapshot {
+  let raw: UnsafeRawPointer? = nil
+  let media: ExactSceneVideoMedia
+  func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneVideoMedia? { media }
+  func name(_ id: UInt32) -> String { "" }
+}
+
+func exact_snapshot_side_text(
+  _ raw: UnsafeRawPointer?, _ table: UInt32, _ node: UInt64, _ count: UnsafeMutablePointer<Int>
+) -> UnsafePointer<UInt8>? { nil }
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
+
+@MainActor final class SessionView {
+  var snapshot: Snapshot?
+  var views: [UInt32: UIView] = [:]
+}
+
 extension SceneVideoView {
   private func waitFor(_ message: String, _ ready: () -> Bool) {
     let deadline = Date(timeIntervalSinceNow: 10)
@@ -22,10 +43,13 @@ extension SceneVideoView {
     installPlayer(url, seekTo: nil)
     guard let player else { fatalError("missing player") }
     waitFor("the clip did not load") { player.currentItem?.status == .readyToPlay }
+    let session = SessionView()
+    session.views[1] = self
     func author(_ flags: UInt32, _ volume: Float, _ rate: Float, _ position: Float) {
-      configure(
-        source: source, flags: flags, fit: 0, label: "", volume: volume, rate: rate,
-        position: position)
+      session.snapshot = Snapshot(
+        media: ExactSceneVideoMedia(
+          flags: flags, fit: 0, volume: volume, rate: rate, position: position))
+      session.syncVideoFace(1)
     }
     author(1 | 4, 0.5, 2, 4)
     precondition(player.volume == 0.5 && player.rate == 0, "a new speed started a paused video")

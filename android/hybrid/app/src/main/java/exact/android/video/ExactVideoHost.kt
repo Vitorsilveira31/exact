@@ -73,7 +73,7 @@ internal class ExactVideoHost(
         var appliedLoop: Boolean = false
         var appliedMuted: Boolean = false
         var appliedRate: Float = 1f
-        /** Set by [start] and cleared by a pause or the end. On a stream `isPlaying` can lag. */
+        /** The host asked for playback. On a stream `isPlaying` can lag behind a pause. */
         var started: Boolean = false
         var appliedPaused: Boolean = true
         var appliedLifecyclePaused: Boolean = false
@@ -601,7 +601,7 @@ internal class ExactVideoHost(
         val mp = binding.player
         if (mp == null || !binding.prepared) return
         try {
-            if (mp.isPlaying) {
+            if (binding.started) {
                 binding.userPausedOverride = true
                 pause(binding)
             } else {
@@ -767,7 +767,7 @@ internal class ExactVideoHost(
                     binding.completed = false
                     mp.seekTo(0)
                 }
-                if (!mp.isPlaying) start(binding, mp)
+                if (!binding.started) start(binding, mp)
             }
         } catch (_: Throwable) {
         }
@@ -910,7 +910,7 @@ internal class ExactVideoHost(
                     if (plan.seekToMs != null) {
                         player.seekTo(plan.seekToMs.toLong(), MediaPlayer.SEEK_CLOSEST)
                     }
-                    if (plan.shouldStart && !player.isPlaying) {
+                    if (plan.shouldStart) {
                         start(binding, player)
                     }
                     binding.controls?.syncState()

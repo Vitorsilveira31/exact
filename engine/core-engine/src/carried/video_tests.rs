@@ -60,14 +60,15 @@ fn playback_values_keep_htmls_defaults_and_the_players_limits() {
     use exact_core_plan::vocab::PropId::{self, CurrentTime, PlaybackRate, Volume};
     let write = link(|_, _| unreachable!()).write;
     let number = |n: f64| Value::Float(n.to_bits());
-    let read = |values: &[(PropId, Value)]| {
+    let media = |values: &[(PropId, Value)], audio| {
         let mut held = None;
         write(&mut held, PropId::Muted as u16, Some(&Value::Bool(true))).unwrap();
         for (id, value) in values {
             write(&mut held, *id as u16, Some(value)).unwrap();
         }
-        super::playback(held.as_deref().unwrap())
+        super::video_playback(held.as_deref().unwrap(), audio)
     };
+    let read = |values: &[(PropId, Value)]| media(values, false);
     assert_eq!(read(&[]), [1., 1., -1.]);
     let authored = [
         (Volume, number(0.2)),
@@ -75,9 +76,10 @@ fn playback_values_keep_htmls_defaults_and_the_players_limits() {
         (CurrentTime, number(30.5)),
     ];
     assert_eq!(read(&authored), [0.2, 2., 30.5]);
+    assert_eq!(media(&authored, true), [1., 1., -1.], "an audio's levels");
     let high = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(1e300)));
     assert_eq!(read(&high), [1., 4., f32::MAX]);
-    let low = [Volume, PlaybackRate, CurrentTime].map(|id| (id, Value::Int(-9)));
+    let low = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(-0.5)));
     assert_eq!(read(&low), [0., 0.25, -1.]);
     let unusable = [Volume, PlaybackRate, CurrentTime].map(|id| (id, number(f64::NAN)));
     assert_eq!(read(&unusable), [1., 1., -1.]);

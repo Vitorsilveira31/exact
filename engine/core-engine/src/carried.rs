@@ -154,16 +154,19 @@ pub(super) fn publish_media(
     let Some(set) = properties.carried() else {
         return Ok(());
     };
-    let [volume, rate, position] = playback(set.as_ref());
-    if properties
+    let audio = properties
         .string(StringProperty::SemanticTag)
-        .is_some_and(|tag| tag == "audio")
-    {
+        .is_some_and(|tag| tag == "audio");
+    if audio {
         #[cfg(not(exact_audio))]
         return Ok(());
         #[cfg(exact_audio)]
-        crate::publication::side(sides, exact_scene::AudioPlayback::new(node, volume, rate));
+        {
+            let [volume, rate] = levels(set.as_ref());
+            crate::publication::side(sides, exact_scene::AudioPlayback::new(node, volume, rate));
+        }
     }
+    let [volume, rate, position] = video_playback(set.as_ref(), audio);
     let src = match set.get(PropId::Src as u16) {
         Some(Value::Str(s)) => s.try_string()?,
         _ => String::new(),
@@ -174,15 +177,27 @@ pub(super) fn publish_media(
     Ok(())
 }
 
-/// The volume, the speed and the second to seek to, or -1 without a `currentTime`.
+/// The volume and the speed.
 #[cfg(any(test, exact_native))]
-fn playback(set: &dyn Set) -> [f32; 3] {
-    let value = |id, unset, min, max| number(set, id).unwrap_or(unset).clamp(min, max) as f32;
+fn levels(set: &dyn Set) -> [f32; 2] {
+    let level = |id, min, max| number(set, id).unwrap_or(1.).clamp(min, max) as f32;
     [
-        value(PropId::Volume, 1., 0., 1.),
-        value(PropId::PlaybackRate, 1., 0.25, 4.),
-        value(PropId::CurrentTime, -1., -1., f32::MAX.into()),
+        level(PropId::Volume, 0., 1.),
+        level(PropId::PlaybackRate, 0.25, 4.),
     ]
+}
+
+/// The levels and the second to seek to, or -1 without a usable `currentTime`. An audio's
+/// player reads AudioPlayback, so a new level there leaves its VideoMedia row unchanged.
+#[cfg(any(test, exact_native))]
+fn video_playback(set: &dyn Set, audio: bool) -> [f32; 3] {
+    if audio {
+        return [1., 1., -1.];
+    }
+    let [volume, rate] = levels(set);
+    let time = number(set, PropId::CurrentTime).filter(|n| *n >= 0.);
+    let position = time.map_or(-1., |n| n.min(f32::MAX.into()) as f32);
+    [volume, rate, position]
 }
 
 #[cfg(any(test, exact_native))]
