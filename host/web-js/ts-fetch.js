@@ -30,7 +30,7 @@ export function fetchReply(promise, call = currentContext()) {
 // the next part before the file module loads. Every other option is still read from the object given, when it is needed.
 function bodyFromRead(options) {
   let from = options?.exactBodyFrom;
-  if (from === undefined) return options;
+  if (from === undefined && (Object(options) !== options || !('exactBodyFrom' in options))) return options;
   if (from !== null && typeof from === 'object') {
     const { path, start, end } = from;
     if (!Number.isSafeInteger(start) || start < 0 || end !== undefined && (!Number.isSafeInteger(end) || end < start))

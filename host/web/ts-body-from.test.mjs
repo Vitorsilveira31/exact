@@ -78,6 +78,10 @@ test('an exactBodyFrom range is captured at the call and handed to the file stor
     Object.assign(next, { start: 6, end: 8 });
     await last;
     expect(globalThis.uploads.slice(3)).toEqual(Array(3).fill(['PUT', JSON.stringify([path, [2, 3]]), undefined]));
+    // An option that was undefined when read stays so
+    let asked = 0;
+    await appFetch('https://x.test/part', { method: 'PUT', body: new Blob(['own']), get exactBodyFrom() { return asked++ ? path : undefined; } });
+    expect(globalThis.uploads.slice(6)).toEqual([['PUT', 'own', undefined]]);
   } finally { delete globalThis.uploads; delete globalThis.location; rmSync(dir, { recursive: true, force: true }); }
 });
 
