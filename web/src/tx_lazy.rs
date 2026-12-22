@@ -539,6 +539,12 @@ fn build_lazy_door_body(
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
+    // A checkbox is already toggled during click capture. Keep that value through boot and
+    // let the click finish. A click cancelled before the shared script loaded needs native
+    // activation again so the browser toggles the field and sends input and change.
+    let controls = crate::projection::nodes::controlled(plan);
+    let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
+    let button = pick(controls, "t.localName!=='input'&&");
     use crate::tx_wake::{HELD_EDITS, NOTE_EDIT, REPLAY_EDITS};
     let tail = format!(
         "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),sig={{capture:1,signal:ac.signal}},\
@@ -550,14 +556,14 @@ function wake(){{if(aw)return api;aw=1;ac.abort();\
 api=_boot(1,iu);\
 {REPLAY_EDITS}\
 for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
-if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t.{click};}}\
+if(k)ev(t,'submit');else if({button}t._door&&t._press)t._door(e);else t.{click};}}\
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 {keydown}\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}wake();}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
 on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
 const nv=globalThis.navigation;\
 if(nv){{\
