@@ -20,7 +20,7 @@ pub(super) struct Dispatch {
 pub(super) struct Completion {
     #[cfg(feature = "data-actor")]
     actor: Option<(ActorOperation, Lease, Ticket)>,
-    ticket: u64,
+    pub(super) ticket: u64,
     id: u64,
     result: Option<ModuleResult>,
 }
@@ -90,7 +90,7 @@ impl Jobs {
                 answers.push((call.capability, reply));
                 continue;
             }
-            let Some(ibex) = runtime.ibex.as_ref().ok().and_then(|vm| vm.carrier()) else {
+            let Ok(ibex) = &runtime.ibex else {
                 answers.push((
                     call.capability,
                     Runtime::unavailable("app worker did not start"),
@@ -102,6 +102,8 @@ impl Jobs {
                 answers.extend(self.actor.start(ibex, call, &lease, &self.dispatch));
                 continue;
             }
+            #[cfg(any(exact_app_http, test))]
+            super::Calls::enter(&runtime.http, Interim::info(&call.capability).ticket);
             let job = ibex.start_local_answer(&call, call.capability.info().kind());
             self.resume(call.capability, job, &mut answers);
         }

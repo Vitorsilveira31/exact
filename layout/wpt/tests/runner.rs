@@ -3,7 +3,7 @@
 
 use crate::{
     ahem::{FaceSizes, Font},
-    compare::{Checks, Reading, StagedGrids},
+    compare::{Checks, Progress, Reading},
     document::{metadata, Child, Document},
     input::Files,
     model::{self, LaidOut},
@@ -19,7 +19,7 @@ use std::{
 // check-layout-th.js registers a test for each selected node but accumulates
 // checkedLayout across the whole call. Grids waiting for their first edit
 // must still be visited, then checked by the same query after that edit.
-fn staged_grids(doc: &Document<'_>, case: &model::Case) -> Option<StagedGrids> {
+fn staged_grids(doc: &Document<'_>, case: &model::Case) -> Option<BTreeSet<usize>> {
     if doc.calls < 2 || doc.inline_call {
         return None;
     }
@@ -87,10 +87,7 @@ fn staged_grids(doc: &Document<'_>, case: &model::Case) -> Option<StagedGrids> {
                 .into_iter()
                 .eq(edited.iter().copied())
         })
-        .then_some(StagedGrids {
-            pending: edited,
-            progress_body: None,
-        })
+        .then_some(edited)
 }
 
 /// Execute a scripted WPT document (with `doc.actions` non-empty) using real
@@ -112,6 +109,7 @@ pub fn evaluate_scripted(
         model::convert_with_overrides(doc, path, files, font, &inline_overrides, &mut faces)?;
     let area = initial_case.area;
     let mut grids = staged_grids(doc, &initial_case);
+    let mut after_first = false;
     let initial_reading = std::mem::take(&mut initial_case.reading);
     let html_reading = crate::reading::html(doc, &initial_reading);
     let nodes = initial_case.nodes.clone();
@@ -269,7 +267,7 @@ pub fn evaluate_scripted(
             }
         }
         *hidden = updated.hidden;
-        laid.unverified_rows = updated.unverified_rows;
+        laid.lines = updated.lines;
         *rtl = updated.rtl;
         Ok(())
     }
@@ -439,8 +437,8 @@ pub fn evaluate_scripted(
                 value,
             } => {
                 let idx = resolve_target(target)?;
-                if let Some(series) = &mut grids {
-                    series.pending.remove(&idx);
+                if let Some(pending) = &mut grids {
+                    pending.remove(&idx);
                 }
                 // CSSOM leaves the previous inline value intact on a parse error.
                 if prop == "grid-auto-flow" && crate::css::invalid_auto_flow(value) {
@@ -600,13 +598,12 @@ pub fn evaluate_scripted(
             &hidden,
             &visit_lists,
             &attr_overrides,
-            grids.as_ref(),
+            Progress::Script {
+                pending: grids.as_ref(),
+                after_first,
+            },
         )?;
-        if let Some(series) = &mut grids {
-            if series.progress_body.is_none() {
-                series.progress_body = Some(nodes[resolve_target(&ElementRef::Body)?]);
-            }
-        }
+        after_first = true;
         let step = checks.compare(doc, &nodes, &hidden, rtl, &laid, &select)?;
         total.elements += step.elements;
         total.expectations += step.expectations;

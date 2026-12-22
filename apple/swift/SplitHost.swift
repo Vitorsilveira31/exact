@@ -52,27 +52,37 @@ final class SplitHost {
 
   // UIKit ends editing when the old stack detaches its page. Keep the app's
   // editing subtree in the same window until the new stack mounts that page.
-  private func carryEditor(_ page: UIViewController, in host: SessionView) -> (() -> Void)? {
+  static func carryEditor(_ page: UIViewController, in host: SessionView)
+    -> (body: UIView, input: UIView, restore: () -> Void)?
+  {
     guard let root = page.viewIfLoaded as? SceneContent, let window = host.window,
       root.window === window
     else {
       return nil
     }
+    var input: UIView?
     func editing(_ view: UIView) -> Bool {
-      if view.isFirstResponder && (view is UITextField || view is UITextView) { return true }
+      if view.isFirstResponder && (view is UITextField || view is UITextView) {
+        input = view
+        return true
+      }
       return view.subviews.contains(where: editing)
     }
     let children = root.subviews
-    guard let index = children.firstIndex(where: editing) else { return nil }
+    guard let index = children.firstIndex(where: editing), let input else { return nil }
     let body = children[index]
-    host.addSubview(body)
-    return {
-      // A new split can attach its navigation controller on the next layout.
-      if root.window == nil, let nav = page.navigationController {
-        columnContainer(nav).view.layoutIfNeeded()
+    host.insertSubview(body, at: 0)
+    return (
+      body, input,
+      { [weak host] in
+        guard let host, body.superview === host else { return }
+        // A new split can attach its navigation controller on the next layout.
+        if root.window == nil, let nav = page.navigationController {
+          columnContainer(nav).view.layoutIfNeeded()
+        }
+        root.insertSubview(body, at: min(index, root.subviews.count))
       }
-      root.insertSubview(body, at: min(index, root.subviews.count))
-    }
+    )
   }
 
   func syncColumns(
@@ -89,7 +99,7 @@ final class SplitHost {
       let top = nav(outlet: outlet, column: previous, in: view)?.topViewController,
       top === buildController(detail)
     {
-      restore = carryEditor(top, in: view)
+      restore = Self.carryEditor(top, in: view)?.restore
     }
     defer { restore?() }
     guard entries.contains(where: { $0.column != 0 }) else {

@@ -45,6 +45,49 @@ component App:
 }
 
 #[test]
+fn a_video_on_a_route_carries_its_controlled_properties() {
+    let source = r#"routes nav:
+  home "/"
+  film "/film"
+
+component App:
+  state playing = false
+  action play:
+    playing = !playing
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
+        link "Film" href="/film"
+      if top(nav).name == "film":
+        video src="/film.mp4" paused=!playing playbackRate=(playing ? 2 : 1) currentTime=(playing ? 3 : 0) volume=(playing ? 0.5 : 1)
+        button "Play" press=play
+"#;
+    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    for development in [false, true] {
+        request.development = development;
+        let site = crate::prepare(&request).unwrap();
+        for path in ["index.html", "film/index.html"] {
+            let page = std::str::from_utf8(&site.files[path]).unwrap();
+            let (media, _) = page
+                .split_once(",media:{")
+                .and_then(|(_, row)| row.split_once('}'))
+                .unwrap_or_else(|| {
+                    panic!("missing media row in {path}, development={development}")
+                });
+            for prop in ["src", "paused", "playbackRate", "currentTime", "volume"] {
+                assert!(
+                    media.contains(&format!("{prop}:")),
+                    "{path} lost {prop} in {media}"
+                );
+            }
+            assert!(page.contains("mediaSync(node,row.media)"), "{path}");
+        }
+    }
+}
+
+#[test]
 fn release_buttons_scan_for_handlers_and_route_input_once_per_plan() {
     for count in [4, 32] {
         let mut source = String::from(

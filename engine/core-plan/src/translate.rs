@@ -233,7 +233,9 @@ fn binding_in<const SELECT: u32>(
             let column = if !binding.written
                 && links.style_column == Some(crate::StyleColumn::Web)
                 && links.admission_host() == crate::AdmissionHost::UIKit
-                && (id == StylePropId::FONT_SIZE || grouped)
+                && (id == StylePropId::FONT_SIZE
+                    || grouped
+                    || original.as_str() == Some("-exact-grouped-list-bottom"))
             {
                 Some(crate::StyleColumn::Ios)
             } else {

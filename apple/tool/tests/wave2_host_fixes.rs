@@ -818,9 +818,21 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     for (name, anchor, replacement, expected) in [
         (
             "lost_title",
-            "return CGRect(x: rect.minX, y: 0, width: rect.width, height: edge)",
-            "return rect",
+            "return CGRect(x: original.minX, y: 0, width: original.width, height: edge)",
+            "return original",
             "selected list stopped below the large title",
+        ),
+        (
+            "short_sheet",
+            "sheet || !viewportCover",
+            "!viewportCover",
+            "sheet list tracked the collapsed safe top",
+        ),
+        (
+            "sheet_sibling",
+            "snapshot.children(route).filter({ $0 != row.header }) == [id]",
+            "true",
+            "sheet moved a sibling under the bar",
         ),
         (
             "short_clip",
@@ -842,8 +854,8 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
         ),
         (
             "ignored_gap",
-            "!viewportCover, rect.minY == parent.safeAreaInsets.top,",
-            "!viewportCover,",
+            "rect.minY == parent.safeAreaInsets.top,",
+            "true,",
             "authored gap was removed",
         ),
         (
@@ -1269,8 +1281,8 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     let probe = root.join("apple/tool/tests/navigation/SpringLinkProbe.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("spring_link");
-    let path = root.join("apple/swift/LocalDrop.swift");
-    let drop = root.join("apple/swift/DropLinks.swift");
+    let path = root.join("apple/motion/LocalDrop.swift");
+    let drop = root.join("apple/motion/DropLinks.swift");
     compile_swift(
         &[&source, &hit, &offer, &preview, &lift, &path, &drop, &probe],
         &["REPORTS"],

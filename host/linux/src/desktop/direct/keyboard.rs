@@ -1,6 +1,6 @@
 //! The compositor supplies both the keymap and its modifier state.
 use std::{ffi::c_void, os::fd::OwnedFd, os::unix::fs::FileExt};
-// The three constructors may fail. A live XKB handle is never null.
+// Constructors may fail. A live XKB handle is never null.
 type Handle = std::ptr::NonNull<c_void>;
 #[link(name = "libxkbcommon.so.0", kind = "dylib", modifiers = "+verbatim")]
 unsafe extern "C" {
@@ -107,3 +107,133 @@ impl Keyboard {
         }
     }
 }
+
+unsafe extern "C" {
+    fn xkb_compose_table_new_from_locale(
+        ctx: Handle,
+        locale: *const std::ffi::c_char,
+        flags: u32,
+    ) -> Option<Handle>;
+    fn xkb_compose_table_unref(table: Handle);
+    fn xkb_compose_state_new(table: Handle, flags: u32) -> Option<Handle>;
+    fn xkb_compose_state_unref(state: Handle);
+    fn xkb_compose_state_feed(state: Handle, symbol: u32) -> u32;
+    fn xkb_compose_state_get_status(state: Handle) -> u32;
+    fn xkb_compose_state_reset(state: Handle);
+    fn xkb_compose_state_get_utf8(state: Handle, out: *mut u8, len: usize) -> i32;
+}
+
+#[derive(Default)]
+pub(super) struct Compose {
+    state: Option<Handle>,
+    accent: Option<char>,
+}
+
+impl Drop for Compose {
+    fn drop(&mut self) {
+        if let Some(state) = self.state {
+            // SAFETY: the editor owns one reference to a live state.
+            unsafe { xkb_compose_state_unref(state) }
+        }
+    }
+}
+
+impl Compose {
+    pub(super) fn cancel(&mut self) {
+        self.accent = None;
+        if let Some(state) = self.state {
+            // SAFETY: reset this editor's prefix without reloading its table.
+            unsafe { xkb_compose_state_reset(state) }
+        }
+    }
+
+    fn load() -> Option<Handle> {
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .into_iter()
+            .filter_map(|k| std::env::var(k).ok())
+            .find(|v| !v.is_empty())
+            .unwrap_or_else(|| "C".to_owned());
+        let locale = std::ffi::CString::new(locale).ok()?;
+        // SAFETY: XKB retains the context and table it needs and copies
+        // the locale. Release each intermediate reference on either result.
+        unsafe {
+            let ctx = xkb_context_new(0)?;
+            let table = xkb_compose_table_new_from_locale(ctx, locale.as_ptr(), 0);
+            xkb_context_unref(ctx);
+            let table = table?;
+            let state = xkb_compose_state_new(table, 0);
+            xkb_compose_table_unref(table);
+            state
+        }
+    }
+
+    // None continues keyboard dispatch. A prefix has no committed text.
+    pub(super) fn feed(&mut self, key: &Key) -> Option<String> {
+        let symbol = key.symbol;
+        // Only a dead key or Multi_key pays for the locale table.
+        let prefix = matches!(symbol, 0xfe50..=0xfe6f | 0xfe80..=0xfe93 | 0xff20);
+        if prefix && self.state.is_none() {
+            self.state = Self::load();
+        }
+        let state = self.state?;
+        // SAFETY: the editor holds the state exclusively. XKB reports the
+        // needed byte count without the final NUL, then honors the buffer size.
+        unsafe {
+            let continuing = xkb_compose_state_get_status(state) == 1;
+            if !prefix && !continuing {
+                return None;
+            }
+            if xkb_compose_state_feed(state, symbol) == 0 {
+                return None;
+            }
+            let accent = self.accent.take();
+            match xkb_compose_state_get_status(state) {
+                0 => None,
+                1 => {
+                    if !continuing {
+                        self.accent = dead_accent(symbol);
+                    }
+                    Some(String::new())
+                }
+                2 => {
+                    let n = xkb_compose_state_get_utf8(state, std::ptr::null_mut(), 0);
+                    let mut bytes = vec![0; usize::try_from(n).ok()? + 1];
+                    let written =
+                        xkb_compose_state_get_utf8(state, bytes.as_mut_ptr(), bytes.len());
+                    xkb_compose_state_reset(state);
+                    if written != n {
+                        return None;
+                    }
+                    bytes.pop();
+                    String::from_utf8(bytes).ok()
+                }
+                _ => {
+                    xkb_compose_state_reset(state);
+                    if let Some((ch, mark)) = key.text.zip(accent) {
+                        use gtk4::glib::{normalize, NormalizeMode};
+                        let text = normalize(format!("{ch}{mark}"), NormalizeMode::DefaultCompose);
+                        return Some(text.into());
+                    }
+                    (key.text.is_some() || matches!(symbol, 0xff08 | 0xff1b)).then(String::new)
+                }
+            }
+        }
+    }
+}
+
+// A locale may have no precomposed letter for a single dead accent.
+// XKB orders these symbols from dead_grave through dead_ogonek.
+fn dead_accent(symbol: u32) -> Option<char> {
+    let mark = match symbol {
+        0xfe50..=0xfe54 => 0x300 + symbol - 0xfe50,
+        0xfe55..=0xfe57 => 0x306 + symbol - 0xfe55,
+        0xfe58..=0xfe5a => 0x30a + symbol - 0xfe58,
+        0xfe5b..=0xfe5c => 0x327 + symbol - 0xfe5b,
+        _ => return None,
+    };
+    char::from_u32(mark)
+}
+
+#[cfg(test)]
+#[path = "keyboard_tests.rs"]
+mod tests;

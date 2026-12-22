@@ -24,6 +24,7 @@ pub(super) struct Editor {
     pub cursor: usize,
     pub anchor: usize,
     pub scroll: std::cell::Cell<i32>,
+    pub compose: keyboard::Compose,
     pub mark: Option<composition::Mark>,
     pub reset: bool,
     pub caret: std::cell::Cell<Rect>,
@@ -32,6 +33,7 @@ pub(super) struct Editor {
 impl Editor {
     pub(super) fn select(&mut self, anchor: usize, cursor: usize) -> bool {
         let changed = (self.anchor, self.cursor) != (anchor, cursor);
+        self.compose.cancel();
         self.anchor = anchor;
         self.cursor = cursor;
         changed
@@ -140,6 +142,7 @@ impl Model {
         if let Some(edit) = self.editor.as_mut() {
             if let Some(c) = available(edit.target) {
                 if self.frame.edit >= edit.sent && c.title != edit.value {
+                    edit.compose.cancel();
                     edit.mark = None;
                     edit.reset = true;
                     edit.value.clone_from(&c.title);
@@ -359,6 +362,7 @@ impl Model {
             let _ = self.input.send(Action::Editor(e.target, e.session, false));
             // Tab can return before the worker has seen the preceding keystroke.
             if keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target)) {
+                e.compose = Default::default();
                 e.mark = None;
                 self.drafts.insert(e.target, e);
             }
@@ -385,6 +389,7 @@ impl Model {
             anchor: resume.map_or(value.len(), |e| e.anchor),
             scroll: resume.map(|e| e.scroll.clone()).unwrap_or_default(),
             value: saved.map_or_else(|| c.title.clone(), |e| e.value),
+            compose: Default::default(),
             mark: None,
             reset: false,
             caret: Default::default(),
@@ -613,6 +618,9 @@ impl Model {
         let Some(map) = &self.keyboard else { return };
         let k = map.translate(code);
         if k.reserved {
+            if let Some(e) = &mut self.editor {
+                e.compose.cancel();
+            }
             #[cfg(feature = "wayland-routes")]
             if self.routed
                 && k.symbol == 0xff51
@@ -635,6 +643,16 @@ impl Model {
                 if k.symbol == 0xff1b {
                     return;
                 }
+            }
+        }
+        if let Some(e) = self.editor.as_mut().filter(|e| e.mark.is_none()) {
+            if k.control {
+                e.compose.cancel();
+            } else if let Some(text) = e.compose.feed(&k) {
+                if !text.is_empty() {
+                    self.commit_text((0, 0), Some(&text));
+                }
+                return;
             }
         }
         match k.symbol {

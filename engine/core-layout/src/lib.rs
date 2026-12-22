@@ -1085,6 +1085,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let switched = self.is_tier2_text(kind, &meta.style) != self.is_tier2_text(kind, style);
         let remeasure = self.uses_measured_leaf(kind, style)
             && (meta.leaf_stale
+                || exact_core::style_ir::ANDROID_IMAGE_SIZES
+                    && kind == LayoutKind::Image
+                    && meta.style.needs_image_size() != style.needs_image_size()
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || font_size(kind, &meta.style) != font_size(kind, style)
                 || if self.typography.is_some() {

@@ -7,7 +7,7 @@ use exact_game_durable::Store;
 pub use exact_game_session::Held;
 use exact_game_session::{At, Bindings, DeviceEvent, Pad, PointerButton};
 use exact_game_session::{PlayerSettings, Reader, Session, Turn, Unread};
-use exact_gpu_device::Frame;
+use exact_gpu_device::{Frame, Presentation};
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -49,6 +49,9 @@ fn next_deadline(previous: Option<Duration>, now: Duration, period: Duration) ->
             .saturating_add(period.saturating_mul(expired)),
     )
 }
+
+/// How long the end of a timing run waits to hear of its last frames.
+const SETTLES: Duration = Duration::from_millis(100);
 
 /// The one view a native host draws.
 pub const VIEW: ViewId = ViewId(0);
@@ -117,7 +120,17 @@ pub struct Timed {
     pub phase: f32,
     /// Width and height of the drawable in pixels.
     pub pixels: [u32; 2],
+    /// The display's number for the submission that presented the frame.
+    pub submission: u64,
+    /// The display's reply, or `None` if the run ended before it arrived.
+    pub outcome: Option<Presentation>,
+    /// Since the previous frame the view was hidden or a turn had nothing to draw.
+    pub after_still: bool,
 }
+
+/// The latest submission number and the presentation replies since the last call.
+/// Each reply carries its own submission number and can arrive out of order.
+pub type Presents<'a> = (u64, std::vec::Drain<'a, (u64, Presentation)>);
 
 /// What a live world did, for a timing report. Only a timing run (`--seconds`)
 /// keeps each frame's times; the rest are counts.
@@ -238,6 +251,12 @@ pub trait Display {
     fn configured(&self) -> u64 {
         0
     }
+    /// Start recording on the first call and drain replies on each call. Submission
+    /// numbers increase across device recoveries. When `ended`, poll the device for
+    /// late replies. Return `None` for a display without presentation feedback.
+    fn presents(&mut self, _ended: bool) -> Option<Presents<'_>> {
+        None
+    }
     /// The adapter and the surface, for a report.
     fn describe(&self) -> String;
     /// Whether the display's device compiles shader source; one that does not is
@@ -287,6 +306,8 @@ pub enum Next {
 struct On {
     /// A frame was drawn that did not reach the screen.
     owed: bool,
+    /// Whether to omit the interval to the next frame of a timing run.
+    still: bool,
     covered: bool,
     minimised: bool,
     suspended: bool,
@@ -763,6 +784,8 @@ impl World {
             }
         }
         if self.on.visible() != was_visible {
+            // Both edges can arrive during a single wait for a drawable.
+            self.on.still |= self.timing && was_visible;
             self.display.set_visible(self.on.visible())?;
         }
         Ok(())
@@ -974,23 +997,34 @@ impl World {
         let (due, phase, wants) = (turn.ticks, turn.phase, turn.draw);
         let (mut shown, mut encoded) = (None, Duration::ZERO);
         if draws && shows && !failed && (owed || wants) {
+            if self.timing && self.summary.times.is_empty() {
+                self.display.presents(false);
+            }
             shown = Some(self.draw(phase, false, &mut |_| encoded = started.elapsed())?);
         }
         let done = matches!(shown, Some(Shown::Done(_)));
         let assumed = self.is(Seed::PresentAssumed);
         self.on.owed = (self.on.owed || shown.is_some()) && !done && !assumed;
-        if done && self.timing {
-            let (ticks, encode) = ([read, self.sim().tick().0], encoded);
-            let (read, presented) = (now, now);
-            self.summary.times.push(Timed {
-                start,
-                read,
-                presented,
-                encode,
-                ticks,
-                phase,
-                pixels: self.session.view(VIEW)?.size_pixels(),
-            });
+        if self.timing && shown.is_some() {
+            let ticks = [read, self.sim().tick().0];
+            let replies = self.display.presents(false);
+            if done {
+                self.summary.times.push(Timed {
+                    start,
+                    read: now,
+                    presented: now,
+                    encode: encoded,
+                    ticks,
+                    phase,
+                    pixels: self.session.view(VIEW)?.size_pixels(),
+                    submission: replies.as_ref().map_or(0, |r| r.0),
+                    outcome: replies.is_none().then_some(Presentation::NotReported),
+                    after_still: std::mem::take(&mut self.on.still),
+                });
+            }
+            if let Some(batch) = replies {
+                Self::answered(&mut self.summary.times, batch);
+            }
         }
         if !done {
             self.skip(|| match shown {
@@ -1022,7 +1056,35 @@ impl World {
     /// Ordinary play never evaluates the reason or allocates a counter.
     fn skip(&mut self, why: impl FnOnce() -> &'static str) {
         if self.timing {
-            *self.summary.skipped.entry(why()).or_default() += 1;
+            let why = why();
+            self.on.still |= why == "nothing to draw";
+            *self.summary.skipped.entry(why).or_default() += 1;
+        }
+    }
+
+    /// Gives each frame the reply to its submission. A reply to a rejected
+    /// submission has no frame and is dropped.
+    fn answered(times: &mut [Timed], (_, answers): Presents<'_>) {
+        for (submission, outcome) in answers {
+            if let Ok(at) = times.binary_search_by_key(&submission, |t| t.submission) {
+                times[at].outcome.get_or_insert(outcome);
+            }
+        }
+    }
+
+    /// Allow up to [`SETTLES`] for replies after the last turn.
+    fn settle(&mut self) {
+        let until = Instant::now() + SETTLES;
+        let times = &mut self.summary.times;
+        while Instant::now() < until {
+            let Some(batch) = self.display.presents(true) else {
+                break;
+            };
+            Self::answered(times, batch);
+            if times.iter().rev().all(|t| t.outcome.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -1166,6 +1228,9 @@ impl World {
                 ));
             }
             self.summary.script_hash = Some(self.session.hash()?);
+        }
+        if self.timing {
+            self.settle();
         }
         self.summary.ticks = self.session.next_tick().map_or(0, |t| t.0);
         self.summary.period = self.on.period;

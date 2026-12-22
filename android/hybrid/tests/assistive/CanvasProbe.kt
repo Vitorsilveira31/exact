@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -20,6 +21,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.widget.EditText
+import android.widget.FrameLayout
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -116,6 +118,12 @@ class CanvasProbe : Instrumentation() {
             onMain {
                 checkBoxClips(targetContext)
                 checkDefaultSheetDrag(targetContext)
+                val inkErrors = mutableListOf<String>()
+                for (dpi in listOf(160, 240, 320, 420, 560)) {
+                    val config = Configuration().apply { densityDpi = dpi }
+                    checkInputInk(targetContext.createConfigurationContext(config), inkErrors)
+                }
+                check(inkErrors.isEmpty()) { inkErrors.joinToString("\n") }
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
@@ -489,6 +497,104 @@ internal fun checkDefaultSheetDrag(context: Context) {
     check(requests == 1)
 }
 
+private fun checkInputInk(context: Context, errors: MutableList<String>) {
+    val density = context.resources.displayMetrics.density
+    val root = FrameLayout(context)
+    val node = SceneNode(1).apply {
+        kind = KIND_FIELD
+        text = "Ấn Độ gyp"
+        fontSize = 16f
+        width = 240f
+    }
+    val scene = SceneState().apply {
+        roots = intArrayOf(node.id)
+        nodes[node.id] = node
+        editableIds.add(node.id)
+    }
+    val host = ExactFieldHost(
+        context, context.packageName, root, scene, null,
+        onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
+        onDispatchSubmit = { _, _, _, _, _, _ -> error("unexpected submit") },
+        onDispatchFocus = { _, _, _, _ -> },
+    )
+    fun exact(dp: Float) = View.MeasureSpec.makeMeasureSpec((dp * density).roundToInt(), View.MeasureSpec.EXACTLY)
+    fun layout(hints: FieldHints, height: Float): EditText {
+        node.fieldHints = hints
+        node.height = height
+        host.sync(false)
+        root.measure(exact(node.width), exact(node.height))
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        return (root.getChildAt(0) as EditText).also { it.onPreDraw() }
+    }
+    val size = FloatArray(3)
+    val measurer = TextMeasurer(density)
+    measurer.measure(node.text, node.fontSize, 400, 0, false, 0f, 0f, false, 120f, 1, size)
+    fun checkLine(hints: FieldHints, height: Float = size[1] + hints.top + hints.bottom): EditText {
+        val edit = layout(hints, height)
+        // Leave space beyond the frame so the reference never clips an overhanging accent.
+        fun frame() = Bitmap.createBitmap(edit.width, edit.height + 2 * edit.lineHeight, Bitmap.Config.ARGB_8888)
+        fun canvas(bitmap: Bitmap) = Canvas(bitmap).apply { translate(0f, edit.lineHeight.toFloat()) }
+        val actual = frame()
+        root.draw(canvas(actual))
+        val expected = frame()
+        val reference = canvas(expected)
+        edit.background.draw(reference)
+        reference.drawText(node.text, hints.left * density, edit.baseline.toFloat(), edit.paint)
+        if (edit.scrollY != 0 || !actual.sameAs(expected)) {
+            errors += "Input ink at density=$density hints=$hints frame=${edit.height} line=${edit.layout.height} scroll=${edit.scrollY}"
+        }
+        actual.recycle()
+        expected.recycle()
+        return edit
+    }
+    val baseline = checkLine(FieldHints(0, 0), 32f).baseline
+    checkLine(FieldHints(0, 0, top = 40f, right = 40f, bottom = 40f, left = 40f))
+    checkLine(FieldHints(0, 0, bottom = 40f))
+    checkLine(FieldHints(0, 0, top = 40f))
+    val short = FieldHints(0, 0, top = 8f, right = 8f, bottom = 8f, left = 8f)
+    checkLine(short)
+    val editor = checkLine(short, 32f)
+    if (editor.baseline != baseline) errors += "Short input changed the baseline at density=$density"
+    check(editor.requestFocus())
+    editor.isCursorVisible = false
+    editor.setSelection(editor.length())
+    checkLine(short, 32f)
+    editor.clearFocus()
+    editor.isCursorVisible = true
+
+    node.fontSize = 14f
+    node.radiusTL = 8f
+    node.borderTop = 1f
+    node.borderColorTop = Color.RED
+    measurer.measure("jg", node.fontSize, 400, 0, false, 0f, 0f, false, 120f, 1, size)
+    for (value in listOf("jg", "")) {
+        node.text = value
+        val edit = layout(FieldHints(0, 0, top = 1f, right = 1f, bottom = 1f, left = 1f), size[1] + 2f)
+        if (value.isEmpty()) {
+            check(edit.requestFocus())
+            edit.onPreDraw()
+        }
+        val actual = Bitmap.createBitmap(edit.width, edit.height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(actual))
+        val background = Bitmap.createBitmap(edit.width, edit.height, Bitmap.Config.ARGB_8888)
+        edit.background.draw(Canvas(background))
+        var first = edit.width
+        var leaks = 0
+        for (y in 0 until edit.height) for (x in 0 until edit.width) {
+            val base = background.getPixel(x, y)
+            if (base == actual.getPixel(x, y)) continue
+            first = minOf(first, x)
+            if (base == Color.RED || base == Color.TRANSPARENT) leaks++
+        }
+        check(edit.compoundPaddingLeft == density.roundToInt())
+        if (first == edit.width || (value.isEmpty() && first != edit.paddingLeft) || leaks != 0) {
+            errors += "Rounded input at density=$density value='$value' ink starts at $first and crosses $leaks border or outside pixels"
+        }
+        actual.recycle()
+        background.recycle()
+    }
+}
+
 internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
@@ -503,11 +609,12 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     }
     scene.nodes[1] = port
     scene.scrollableIds.add(1)
+    val hints = FieldHints(0, 0, scrollMarginBottom = 20f)
     scene.nodes[2] = SceneNode(2).apply {
         kind = KIND_FIELD
         parentId = 1
         text = "Editor"
-        fieldHints = FieldHints(0, 0, scrollMarginBottom = 20f)
+        fieldHints = hints.copy(top = 3f, right = 7f, bottom = 5f, left = 40f)
         y = if (sheet) 4f else 240f
         width = 280f
         height = 48f
@@ -584,8 +691,18 @@ internal fun checkFieldScrolling(context: Context, sheet: Boolean = false) {
     layout()
     val edit = content.getChildAt(1) as EditText
     check(edit !== covered && edit.isFocused)
+    check(!edit.includeFontPadding)
+    check(edit.paddingLeft == px(40) && edit.paddingRight == px(47) - px(40))
+    check(edit.paddingTop == px(3) && edit.paddingBottom == px(8) - px(3))
+    scene.nodes.getValue(2).fieldHints = hints
+    scene.revision++
+    fields.sync(false)
+    layout()
+    check(content.getChildAt(1) === edit && edit.isFocused && edit.maxLines == 1)
+    check(edit.includeFontPadding)
+    check(edit.paddingLeft == 0 && edit.paddingRight == 0 && edit.paddingTop == 0 && edit.paddingBottom == 0)
     check(edit.selectionStart == 6 && edit.selectionEnd == 3) {
-        "Remount collapsed the backward selection"
+        "Remount or padding change collapsed the backward selection"
     }
     check(edit.requestFocus())
     class Stroke(val y: Float) {

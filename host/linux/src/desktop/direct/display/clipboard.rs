@@ -117,9 +117,10 @@ impl Clipboard {
         if !host.window_active || map.modifiers() != super::super::keyboard::CONTROL {
             return false;
         }
-        let Some(e) = host.editor.as_ref().filter(|e| e.mark.is_none()) else {
+        let Some(e) = host.editor.as_mut().filter(|e| e.mark.is_none()) else {
             return false;
         };
+        e.compose.cancel();
         match map.translate(code).symbol {
             symbol @ (67 | 99 | 88 | 120) => {
                 let text = &e.value[e.anchor.min(e.cursor)..e.anchor.max(e.cursor)];

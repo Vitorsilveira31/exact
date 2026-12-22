@@ -147,6 +147,31 @@ fn empty_log(doc: &Document<'_>, styles: &[Resolved], body: usize, i: usize) -> 
         && doc.unique_id("log") == Some(i)
 }
 
+pub struct LineChecks {
+    pub unverified_rows: Vec<usize>,
+    pub plain_progress: bool,
+}
+
+pub(super) fn line_checks(
+    doc: &Document<'_>,
+    styles: &[Resolved],
+    generated: bool,
+    unverified_rows: Vec<usize>,
+) -> LineChecks {
+    // Later viewport checks reserve a single line of default serif text.
+    let plain_progress = doc.harness_log().is_none_or(|log| {
+        !generated
+            && inline_spacing::plain_block(&styles[0])
+            && ElementRef::Body
+                .resolve(doc)
+                .is_some_and(|body| styles[body].only_margins && empty_log(doc, styles, body, log))
+    });
+    LineChecks {
+        unverified_rows,
+        plain_progress,
+    }
+}
+
 fn independent_width(style: &Resolved, computed: &parity::Computed) -> bool {
     let width = computed.style.size[0];
     style.normal_flow_path

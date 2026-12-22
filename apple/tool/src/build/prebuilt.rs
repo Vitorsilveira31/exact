@@ -193,6 +193,7 @@ impl Recipe {
             (shared || app.markdown, "exact_apple_markdown"),
             (development && canvas, "exact_canvas_measure"),
             (development, IOS_DEVELOPMENT),
+            (app.app_http, "exact_app_http"),
             (app.images, "exact_canvas_images"),
             (app.field_events, "exact_canvas_field_events"),
             (app.field_keys, "exact_key_routes"),

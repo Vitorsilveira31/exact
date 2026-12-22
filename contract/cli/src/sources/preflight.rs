@@ -685,7 +685,7 @@ impl Loader<'_, '_> {
             }
         }
         if let Some(module) = data_module.filter(|_| primary) {
-            if let Err(errors) = self.load_data_packages(module) {
+            if let Err(errors) = self.load_data_packages(module, target) {
                 self.edge_errors.extend(errors);
             }
         }

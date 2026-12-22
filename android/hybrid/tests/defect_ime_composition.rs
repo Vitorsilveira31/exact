@@ -32,7 +32,7 @@ component App:
   action toggle:
     shown = !shown
   action edit(value: string):
-    query = value
+    query = value.slice(0, 2)
   action onEdit(v: string):
     draft = v
     edits = edits + 1
@@ -367,6 +367,28 @@ fn field_width_follows_the_published_reset() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn unchanged_bound_value_settles_after_the_last_edit() {
+    let mut field = FieldReconcileState::default();
+    assert!(field.on_engine_text("abcd"));
+    assert!(field.on_user_type("abcde"));
+    assert!(field.on_post_complete(false));
+    assert_eq!(field.live_text, "abcd");
+
+    // A later edit returns to the original value while an earlier reply is held.
+    assert!(field.on_user_type("abcde"));
+    assert!(field.on_user_type("abcdef"));
+    assert!(!field.on_engine_text("other"));
+    assert!(!field.on_post_complete(true));
+    assert!(!field.on_engine_text("abcd"));
+    field.composing = true;
+    assert!(!field.on_post_complete(false));
+    assert_eq!(field.live_text, "abcdef");
+    assert!(field.on_composition_ended());
+    assert_eq!(field.live_text, "abcd");
+    assert!(!field.on_user_type("abcd"));
+}
+
 fn run_e9_composition_journey(seed: CompositionSeed) -> Result<(), String> {
     // 1. Active IME composition holds concurrent engine text updates instead of clobbering
     //    marked text (mirroring `ExactFieldHost.kt` `reconcileEngineText`).
@@ -538,7 +560,7 @@ fn android_real_ime_composition_and_seeded_regressions() {
       dialog id="editor" closedby="any" width=320 height=200:
         column:
           input id="other" aria-label="Other" height=48
-          input id="query" aria-label="Query" testId="query" height=48
+          input id="query" input=edit aria-label="Query" testId="query" height=48
           row:
             button "Hide keyboard" press=dismissKeyboard testId="hide-keyboard"
             button "Blur query" press=blurQuery testId="blur-query"
@@ -628,6 +650,16 @@ fn android_real_ime_composition_and_seeded_regressions() {
             find_by_id(nodes, "search").is_some_and(|n| n.text == expected && n.focused)
         })
         .expect("the newly mounted Search field should receive typing");
+        if expected == "77" {
+            let (ok, out, err) = adb(&serial, &["shell", "input", "keyevent", "KEYCODE_MOVE_END"]);
+            assert!(ok, "move to the end of the remounted field: {out} {err}");
+            let (ok, out, err) = adb(&serial, &["shell", "input", "text", "89"]);
+            assert!(ok, "adb input text failed: {out} {err}");
+            wait_for_tree(&serial, Duration::from_secs(10), |nodes| {
+                find_by_id(nodes, "search").is_some_and(|n| n.text == "77" && n.focused)
+            })
+            .expect("Search must discard the suffix even when the action leaves query unchanged");
+        }
         let (x, y) = find_by_id(&shown, "toggle").unwrap().center();
         tap(&serial, x, y);
         tree = wait_for_tree(&serial, Duration::from_secs(10), |nodes| {
@@ -645,6 +677,10 @@ fn android_real_ime_composition_and_seeded_regressions() {
         ("blur-query", "query", false),
         ("done", "ime-field", true),
     ] {
+        if button == "hide-keyboard" {
+            let (ok, out, err) = adb(&serial, &["shell", "input", "text", "123"]);
+            assert!(ok, "adb input text failed: {out} {err}");
+        }
         let (x, y) = find_by_id(&tree, button)
             .expect("missing dialog action")
             .center();
@@ -660,6 +696,13 @@ fn android_real_ime_composition_and_seeded_regressions() {
                     })
         })
         .unwrap_or_else(|last| panic!("focus and keyboard after {button}: {last:#?}"));
+        if button == "hide-keyboard" {
+            assert_eq!(
+                find_by_id(&tree, editor).unwrap().text,
+                "123",
+                "the same action must leave an unbound editor alone"
+            );
+        }
     }
 
     let field = find_by_id(&tree, "ime-field").expect("ime-field EditText");

@@ -70,6 +70,25 @@ internal fun SceneState.applyTextMetadata(tag: Int, traits: Int = 0, right: Floa
     applyDelta(buf.array().copyOf(buf.position()))
 }
 
+internal fun testDrawPaintDecorations() {
+    val measurer = TextMeasurer(1f)
+    val label = SceneNode(1).apply { kind = KIND_TEXT }
+    fun paint(flags: Int): Paint {
+        label.textFlags = flags
+        return measurer.drawPaintFor(label, -1)
+    }
+    val plain = paint(0)
+    val strike = paint(8)
+    val under = paint(4)
+    val both = paint(12)
+    // A cached layout retains its paint while other labels draw in the same face and ink.
+    check(!plain.isUnderlineText && !plain.isStrikeThruText)
+    check(!strike.isUnderlineText && strike.isStrikeThruText)
+    check(under.isUnderlineText && !under.isStrikeThruText)
+    check(both.isUnderlineText && both.isStrikeThruText)
+    check(paint(0) === plain)
+}
+
 internal fun testLabelInsets() {
     val scene = SceneState()
     val label = SceneNode(1).apply {

@@ -288,60 +288,97 @@ extension SessionView {
       return CGFloat(clip.width) == size.width && CGFloat(clip.height) == size.height
     }
 
+    private func roundedTitleBoundary(_ id: UInt32) -> Bool {
+      guard let paint: ExactScenePaint = snapshot?.row(id, .paint) else { return false }
+      return paintRadii(paint).contains(where: isRounded)
+    }
+
     // UIKit drives both title sizes from the list under the bar. Extend only
     // at aligned safe edges so the adjusted inset keeps the rows in place.
-    func titleBacking(_ id: UInt32, _ parent: UIView, _ rect: CGRect) -> CGRect {
-      guard rect.minY > 0, parent is SceneContent, let route = UInt32(exactly: parent.tag),
-        let row = chrome(route), row.large == 1, row.scroll == id, row.bar != 2, row.mode != 2,
-        !viewportCover, rect.minY == parent.safeAreaInsets.top,
+    func titleBacking(_ node: UInt32, _ container: UIView, _ original: CGRect) -> CGRect {
+      let box = container as? SceneBox
+      guard let parent = (box?.superview ?? container) as? SceneContent,
+        let route = UInt32(exactly: parent.tag), let row = chrome(route)
+      else { return original }
+      let id = node == route ? row.scroll : node
+      guard row.large == 1, row.scroll == id, row.bar != 2, row.mode != 2 else { return original }
+      let rect = box == nil ? original : placement(route)?.1 ?? .zero
+      guard rect.minY > 0, rect.minY == parent.safeAreaInsets.top,
         let clip: ExactSceneClipRect = snapshot?.row(id, .cliprect),
         fullListClip(id, clip)
-      else { return rect }
-      if (parent.next as? UIViewController)?.inPresentedSheet == true { return rect }
-      if (snapshot?.row(id, .scrollpolicy) as ExactSceneScrollPolicy?) != nil { return rect }
-      if let paint: ExactScenePaint = snapshot?.row(id, .paint),
-        paintRadii(paint).contains(where: isRounded)
-      {
-        return rect
+      else { return original }
+      let sheet = (parent.next as? UIViewController)?.inPresentedSheet == true
+      guard sheet || !viewportCover else { return original }
+      let wrapped = node == route || box != nil
+      if (sheet || wrapped) && snapshot?.role(id) != .list { return original }
+      // A route painting its own ground sits between the list and UIKit.
+      // Both need the same backing height for automatic adjustment to reach the list.
+      if wrapped {
+        guard container.tag == parent.tag, let snapshot,
+          let root = snapshot.node(route), let list = snapshot.node(id),
+          list.frame == CGRect(origin: .zero, size: root.frame.size),
+          snapshot.children(route).filter({ $0 != row.header }) == [id],
+          (snapshot.row(route, .cliprect) as ExactSceneClipRect?) == nil,
+          !roundedTitleBoundary(route)
+        else { return original }
       }
+      if (snapshot?.row(id, .scrollpolicy) as ExactSceneScrollPolicy?) != nil { return original }
+      if roundedTitleBoundary(id) { return original }
       let bottom = parent.bounds.height
       // At 3x, adding the snapped origin and height can round differently
       // from subtracting the safe inset, even at the same physical pixel.
       let safeBottom = bottom - parent.safeAreaInsets.bottom
       let edge = abs(rect.maxY - safeBottom) <= bottom.ulp ? bottom : rect.maxY
-      return CGRect(x: rect.minX, y: 0, width: rect.width, height: edge)
+      return CGRect(x: original.minX, y: 0, width: original.width, height: edge)
     }
 
     // The choice of a navigation list and its clip can change with no layout delta.
     func addTitleFrames(_ revision: Revision, _ frames: inout [UInt32]) {
+      func select(_ row: ExactSceneChrome?) {
+        guard let row, row.large == 1, row.scroll != 0 else { return }
+        frames.append(row.scroll)
+        if views[row.node] is SceneBox {
+          frames.append(row.node)
+        }
+      }
       func candidate(_ id: UInt32) {
-        guard let list = views[id] as? SceneScroll, let parent = list.superview as? SceneContent,
-          let route = UInt32(exactly: parent.tag), let row = chrome(route),
-          row.large == 1, row.scroll == id
+        if entryByNode[id] != nil, views[id] is SceneBox {
+          return select(chrome(id))
+        }
+        guard let list = views[id] as? SceneScroll, let parent = list.superview,
+          parent is SceneContent || parent.superview is SceneContent,
+          let route = UInt32(exactly: parent.tag), let row = chrome(route), row.scroll == id
         else { return }
-        frames.append(id)
+        select(row)
       }
       for row in revision.chrome {
         let old = chrome(row.node)
         if let old,
-          (old.large, old.bar, old.mode, old.scroll) == (row.large, row.bar, row.mode, row.scroll)
+          (old.large, old.bar, old.mode, old.scroll, old.header) == (
+            row.large, row.bar, row.mode, row.scroll, row.header
+          )
         {
           continue
         }
-        if let old, old.large == 1, old.scroll != 0 { frames.append(old.scroll) }
-        if row.large == 1 && row.scroll != 0 { frames.append(row.scroll) }
+        select(old)
+        select(row)
       }
       for row in revision.clips { candidate(row.node) }
       for row in revision.paints { candidate(row.node) }
       for row in revision.scroll_policies { candidate(row.node) }
+      for row in revision.roles { candidate(row.node) }
       for row in revision.removals {
         let id = UInt32(truncatingIfNeeded: row.key)
         switch SceneTable(rawValue: row.table) {
-        case .chrome:
-          if let old = chrome(id), old.large == 1, old.scroll != 0 { frames.append(old.scroll) }
-        case .cliprect, .paint, .scrollpolicy: candidate(id)
+        case .chrome: select(chrome(id))
+        case .cliprect, .paint, .scrollpolicy, .authored: candidate(id)
         default: break
         }
+      }
+      // A sibling or gap can change without resizing the route itself.
+      for node in revision.nodes
+      where node.flags & SceneFlag.scrolls != 0 || entryByNode[node.node] != nil {
+        candidate(node.node)
       }
     }
   #endif
@@ -368,7 +405,11 @@ extension SessionView {
     let radii = painted.map(paintRadii) ?? []
     let rounded = radii.contains(where: isRounded)
     #if NAV_CHROME && VIEWPORT && SCROLL
-      if !rounded, scroll?.superview is SceneContent, fullListClip(id, r) {
+      if !rounded, let parent = scroll?.superview,
+        parent is SceneContent
+          || (parent.superview is SceneContent && parent.tag == parent.superview?.tag),
+        fullListClip(id, r)
+      {
         if clipToBounds { return clearMask() }
         // The backing scroll view extends under the navigation bar.
         r.width = Float(view.bounds.width)

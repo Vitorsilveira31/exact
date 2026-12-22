@@ -663,6 +663,7 @@ fn assert_replay(make: fn() -> Host) {
             16.,
             Instant::now(),
             Channels {
+                opening: None,
                 scale: 1,
                 drain_on_close: false,
                 system: Default::default(),

@@ -142,9 +142,11 @@ pub(super) fn refresh_assets(
     Ok(())
 }
 
+const SESSION_HEADER: &str = include_str!("../../../include/Session.h");
+
 /// The image consumer has the same C surface, selected by its generated host registry.
 pub(super) fn image_api(admission: bool) -> Result<(String, String)> {
-    image_api_from(include_str!("../../../include/Session.h"), admission)
+    image_api_from(SESSION_HEADER, admission)
 }
 fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
     for implementation in [
@@ -194,7 +196,13 @@ fn image_api_from(source: &str, admission: bool) -> Result<(String, String)> {
             declaration
         };
         header.push('\n');
-        swift += &format!("let {name} = {image}\n");
+        if name.starts_with("exact_snapshot_visit_") {
+            // Swift infers a closure for an untyped alias, but visitors cross back into C.
+            header += &format!("typedef __typeof__(&{image}) {name}_fn;\n");
+            swift += &format!("let {name}: {name}_fn = {image}\n");
+        } else {
+            swift += &format!("let {name} = {image}\n");
+        }
     }
     Ok((header, swift))
 }
@@ -208,7 +216,7 @@ mod tests {
     use super::*;
     #[test]
     fn seeded_image_api_hooks_refuse_missing_and_duplicate_declarations() {
-        let source = include_str!("../../../include/Session.h");
+        let source = SESSION_HEADER;
         image_api_from(source, true).unwrap();
         let anchor = "void *exact_snapshot_create(void);";
         assert_eq!(source.matches(anchor).count(), 1);
@@ -232,8 +240,43 @@ mod tests {
                 assert_eq!(header.contains(&name), admission);
                 assert_eq!(swift.contains(&name), admission);
             }
-            assert!(header.contains("exact_images_snapshot_visit_reorders"));
+            assert!(header.contains(
+                "void exact_images_snapshot_visit_reorders(const void *, void *, ExactReorderRowEmit);"
+            ));
+            assert!(swift.contains("exact_images_snapshot_visit_reorders"));
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn image_snapshot_visitors_are_c_callbacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let (scene, _) = scene_headers::scene_headers(true, false, true, true, true, false);
+        let (header, swift) = image_api(true).unwrap();
+        fs::write(dir.path().join("Scene.h"), scene).unwrap();
+        fs::write(
+            dir.path().join("Bridge.h"),
+            format!("{SESSION_HEADER}\n{header}{GESTURE_BRIDGE_C_HEADER}"),
+        )
+        .unwrap();
+        let callbacks = "
+let reorder: ExactReorderVisit = exact_snapshot_visit_reorders
+let titles: @convention(c) (
+  UnsafeRawPointer?, UnsafeMutableRawPointer?, ExactVisitTitleEmit?
+) -> Void = exact_snapshot_visit_titles
+";
+        fs::write(dir.path().join("Links.swift"), swift + callbacks).unwrap();
+        let args = strings(&[
+            "swiftc",
+            "-typecheck",
+            "-parse-as-library",
+            "-Xcc",
+            "-DSCENE_ADMISSION",
+            "-import-objc-header",
+            "Bridge.h",
+            "Links.swift",
+        ]);
+        crate::run_in(dir.path(), "xcrun", &args).unwrap();
     }
 
     #[test]

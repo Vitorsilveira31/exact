@@ -10,6 +10,8 @@ Use these instructions for a checkout of [expo/exact](https://github.com/expo/ex
 Build the Hello example in a new directory. Open the generated page and verify that it displays Hello world. Tell me which file to edit and how to rebuild it.
 ```
 
+To build something of your own, copy the prompt for [an app](start.md) or [a website](../../@main/web/AUTHORING.md). Both have the agent check, test and verify its work.
+
 ## Choose where code goes
 
 Write each part of an app in the first layer that can express it:
@@ -75,7 +77,21 @@ It offers three read-only tools:
 
 It reads no file outside that directory and no source over 16,384 bytes, and a session answers at most 1,024 tool calls. `exact-agent-mcp manifest <app-dir>` prints the routes, query parameters (`query_params`), shapes and declared `tools` the app exposes, as JSON.
 
-This server runs on your machine. The docs site's own server, `https://exact.expo.dev/mcp`, searches these guides with `search_docs`, `get_page_markdown` and `get_site_overview`.
+This server runs on your machine. To search these guides, use the docs site's own server.
+
+## Search these docs
+
+An agent can search the docs without a checkout or a key:
+
+- **MCP:** `https://exact.expo.dev/mcp` is a read-only server with the tools `search_docs`, `get_page_markdown` and `get_site_overview`. Its server card, `https://exact.expo.dev/mcp/server-card`, lists the protocol versions it supports.
+- **HTTP:** `https://exact.expo.dev/ask` answers a keyword search with up to 10 matching sections as JSON, in the [NLWeb](https://github.com/nlweb-ai/website/blob/main/NLWEBSPEC.md) format. Every word except English stop words must match, so send keywords rather than long questions.
+- **WebMCP:** in a browser that supports `document.modelContext`, each page offers the tools `search_docs`, `get_page_markdown`, `get_page_info`, `get_site_overview`, `list_sections` and `navigate_page`.
+
+```sh
+curl -fsSL 'https://exact.expo.dev/ask?query=haptics'
+```
+
+The [agent catalog](https://exact.expo.dev/.well-known/ai-catalog.json) lists the server card, `/ask`, the agent guides and the Markdown indexes. `/.well-known/ard.json` serves the same file.
 
 ## Markdown pages
 
@@ -95,7 +111,7 @@ curl -fsSL -H 'Accept: text/markdown' https://exact.expo.dev/docs/start
 
 ## Terminal lookups
 
-After [building the CLI](start.md), run `target/debug/exact help` in the checkout. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error.
+After [installing the CLI](start.md#install-exact), run `exact help` to list its commands. Use `exact help build` to inspect build options, `exact ops build --json` for schemas and `exact explain` followed by a diagnostic ID to look up an error.
 
 ## Feedback
 

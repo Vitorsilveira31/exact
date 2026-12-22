@@ -154,6 +154,11 @@ void exact_mac_calls_close(void *);
             else "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n");
         return;
     }
+    if archive.app_http {
+        header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
+    }
     let worker = crate::links::optional(selected.worker_engine, "worker_");
     bindings! { header, swift, "exact_";
         true, "bool", format_args!("{worker}mac_calls_pump"), "void *, void *" => "let pumpMacSessionCalls";

@@ -1283,7 +1283,7 @@ fn apple_ios_host_lifecycle_safety_and_parity_contracts_hold() {
     let disk = include_str!("../image-pipeline/ImageDiskCache.swift");
     let video = include_str!("../video/VideoView.swift");
     let wake = include_str!("../swift/Wake.swift");
-    assert!(loader.contains("scheduler.updatePriority(jobId, to: nextPriority)"));
+    assert!(sched.contains("scheduler.updatePriority(jobId, to: nextPriority)"));
     assert!(loader.contains("let traits = UITraitCollection.current"));
     assert!(loader.contains("compatibleWith: traits"));
     assert!(img_view.contains("if Thread.isMainThread { cancel() }"));

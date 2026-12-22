@@ -28,6 +28,8 @@ const val FLAG_FOCUSABLE = 1 shl 2
 const val FLAG_SCROLLS = 1 shl 3
 const val FLAG_DISABLED = 1 shl 4
 const val FLAG_FIELD_POLICY = 1 shl 5
+const val FLAG_FIELD_LITERAL = 1 shl 6
+const val FLAG_FIELD_COMPUTED = 1 shl 7
 const val FLAG_FIELD_READONLY = 1 shl 9
 const val FLAG_FIELD_INPUT = 1 shl 10
 const val FLAG_FIELD_CHANGE = 1 shl 11
@@ -796,7 +798,7 @@ class SceneState : PlacementOwner() {
                         oldExposable != CanvasAccessibility.isExposableNode(node) ||
                         oldParent != node.parentId ||
                         oldInert != node.inert ||
-                        ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS)) != 0 ||
+                        ((oldFlags xor node.flags) and (FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_AX_HIDDEN or FLAG_SCROLLS or INLINE_AX_FLAGS)) != 0 ||
                         opacityChanged ||
                         ((oldBg ushr 24) >= OPAQUE_ALPHA_THRESHOLD) != ((node.bgColor ushr 24) >= OPAQUE_ALPHA_THRESHOLD) ||
                         (EXACT_NATIVE_VIEWS_ENABLED && (oldRTL != node.radiusTL || oldRTR != node.radiusTR || oldRBR != node.radiusBR || oldRBL != node.radiusBL)) ||
@@ -1350,8 +1352,8 @@ class SceneState : PlacementOwner() {
         var steps = 0
         while (steps < MAX_SCENE_DEPTH) {
             cur.renderDirty = true
-            // The paragraph owns the layout even when only one leaf changed.
-            if (INLINE_PARAGRAPHS && cur.kind == KIND_TEXT && cur.children.isNotEmpty()) cur.cachedLayout = null
+            if (INLINE_CONTROLS) invalidateInlineLayout(cur)
+            else if (INLINE_PARAGRAPHS && cur.kind == KIND_TEXT && cur.children.isNotEmpty()) cur.cachedLayout = null
             val pid = cur.parentId
             if (pid == 0) break
             val parent = nodes[pid] ?: break

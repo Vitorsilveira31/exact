@@ -20,6 +20,8 @@ type Table = file::Document;
 
 const ROOT_GRID: Option<&str> = Some("selection");
 const INPUTS: usize = 2;
+#[cfg(feature = "button-access")]
+const LIST_BUTTONS: bool = false;
 const FIND_KEYS: bool = false;
 const CTRL_ENTER: Option<(&str, &str)> = Some(("draft", "commit"));
 const INPUT: &str = "tableText";

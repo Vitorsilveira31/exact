@@ -725,9 +725,15 @@ impl<'a> Layout<'a> {
         match ty {
             TypeExpr::Named(..) => start + 1,
             TypeExpr::Enum(..) | TypeExpr::Id(..) => {
-                if let Some(open) = self.tokens.get(start + 1) {
-                    self.type_angles.insert(open.span);
-                }
+                // A named enum resolves to this type but is spelled as one name.
+                let Some(open) = self
+                    .tokens
+                    .get(start + 1)
+                    .filter(|open| open.kind == TokenKind::Punct("<"))
+                else {
+                    return start + 1;
+                };
+                self.type_angles.insert(open.span);
                 let Some(end) = (start + 2..self.tokens.len())
                     .find(|&i| self.tokens[i].kind == TokenKind::Punct(">"))
                 else {

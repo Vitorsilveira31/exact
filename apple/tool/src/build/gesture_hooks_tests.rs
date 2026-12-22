@@ -134,3 +134,54 @@ fn only_gesture_products_with_commit_handlers_dispatch_to_native_input() {
         }
     }
 }
+
+#[test]
+fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
+    for (view, gesture, reorder) in [
+        ("view", false, false),
+        (r#"view gesture="long-press""#, true, false),
+        (r#"view heightDragFor="sheet""#, true, false),
+        (r#"view reorderFor="cards""#, true, true),
+        (
+            r#"list id="cards" virtualized=true height=200 reorderdrop=moved:
+      for card in cards key=card:
+        text card"#,
+            true,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state cards = ["a", "b"]
+  state last = ""
+  action moved(item: string, before: string?):
+    last = item
+  view:
+    {view}
+"#
+        ))
+        .unwrap();
+        for reloadable in [false, true] {
+            let mut hooks = SwiftHooks {
+                gestures: super::super::needs_gesture_bridge(&plan),
+                ..Default::default()
+            };
+            let mut sources = Vec::new();
+            hooks.attach_optional_bridges(
+                &crate::root(),
+                false,
+                &plan,
+                reloadable,
+                &mut String::new(),
+                &mut sources,
+            );
+            let linked = |file: &str| sources.iter().any(|path| path.ends_with(file));
+            assert_eq!(linked("GestureBridge.swift"), gesture);
+            let grips = gesture && (reloadable || reorder);
+            assert_eq!(linked("GestureEvents.swift"), gesture);
+            assert_eq!(linked("AppleReorder.swift"), grips);
+            assert_eq!(linked("ReorderGesture.swift"), grips);
+            assert_eq!(linked("NoReorder.swift"), gesture && !grips);
+        }
+    }
+}

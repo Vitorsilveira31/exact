@@ -9,12 +9,24 @@ mod desktop;
 #[cfg(all(windows, feature = "documents"))]
 mod files;
 
+#[cfg(all(windows, feature = "documents"))]
+fn companion() -> Result<Option<exact_windows_form::FormPlan>, String> {
+    let path = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_extension("plan");
+    match std::fs::read(&path) {
+        Ok(bytes) => exact_windows_form::FormPlan::decode(&bytes).map(Some),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 #[cfg(windows)]
 fn launch() -> Result<(), String> {
     use exact_windows_form::{AppPlan, FormPlan};
 
     #[cfg(feature = "documents")]
-    if let Some(plan) = files::companion()? {
+    if let Some(plan) = companion()? {
         return files::launch(plan);
     }
 

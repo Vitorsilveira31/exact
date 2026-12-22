@@ -3,6 +3,40 @@ use crate::sites::{node_bindings, BindingKey};
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
+/// Inspect the whole plan, including inactive branches (LLP 1263.003).
+pub fn plan_uses_transfers(p: &Plan) -> bool {
+    use EventKind::*;
+    p.bindings.iter().any(|b| {
+        b.kind == BindingKind::Prop && PropId::from_wire(b.id).is_some_and(transfer_property)
+    }) || p.handlers.iter().any(|h| {
+        matches!(
+            h.event,
+            Dragstart | Dragend | Dragenter | Dragover | Dragleave | Drop
+        )
+    })
+}
+
+pub fn transfer_property(prop: PropId) -> bool {
+    use PropId::*;
+    matches!(
+        prop,
+        Springload
+            | Draggable
+            | LiftInset
+            | LiftRadius
+            | LiftBackground
+            | TransferText
+            | TransferHtml
+            | TransferPictures
+            | TransferFiles
+            | TransferNames
+            | TransferType
+            | TransferData
+            | DropAccept
+            | DropReject
+    )
+}
+
 /// Ordinals of the lift background on a native DragOffer (LLP 1263.003).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
@@ -1041,4 +1075,27 @@ pub fn workspace_columns(
         return Err((row, "put one selection button in a body cell"));
     }
     Ok(ids.into_iter().map(alloc::string::String::from).collect())
+}
+
+/// Two specified values among width, height and ratio determine the image box.
+#[inline]
+pub fn uses_image_sizes(plan: &Plan) -> bool {
+    use crate::Declaration::Set;
+    use exact_core::style_ir::{image_needs_measurement, specifies_image_size};
+    use exact_schema::StyleId::{AspectRatio, Height, Width};
+    plan.nodes.iter().any(|node| {
+        let specified = |key| {
+            let bindings = node_bindings(plan, &node).filter(|b| b.is_style(key));
+            bindings.last().is_some_and(|b| {
+                // A numeric ratio can be zero. Only widths and heights are fixed by type.
+                key != AspectRatio && !crate::may_return_unit(plan, &b, "")
+                    || crate::lists::every_value(plan, &b, |v| {
+                        let parsed = crate::parse_scalar_open(plan, &b, v);
+                        matches!(parsed, Some(Set(v)) if specifies_image_size(v))
+                    })
+            })
+        };
+        node.node_type == NodeType::Image as u8
+            && image_needs_measurement([Width, Height, AspectRatio].map(specified))
+    })
 }

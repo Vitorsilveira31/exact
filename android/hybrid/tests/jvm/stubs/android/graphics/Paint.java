@@ -15,6 +15,8 @@ public class Paint {
         STROKE
     }
 
+    private boolean underline;
+    private boolean strike;
     private int color;
     private Style style = Style.FILL;
     private Xfermode xfermode;
@@ -23,6 +25,22 @@ public class Paint {
     public Paint() {}
 
     public Paint(int flags) {}
+
+    public boolean isUnderlineText() {
+        return underline;
+    }
+
+    public void setUnderlineText(boolean value) {
+        underline = value;
+    }
+
+    public boolean isStrikeThruText() {
+        return strike;
+    }
+
+    public void setStrikeThruText(boolean value) {
+        strike = value;
+    }
 
     public void setColor(int color) {
         this.color = color;

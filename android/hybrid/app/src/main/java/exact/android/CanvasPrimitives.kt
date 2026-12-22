@@ -51,10 +51,10 @@ internal inline fun Canvas.drawLabel(
  * `StaticLayout` Tier-1 text.
  */
 internal class CanvasPrimitives(
-    private val density: Float,
+    val density: Float,
     val measurer: TextMeasurer,
     private val vectors: ExactVectorRenderer,
-    private val themeState: ExactThemeState,
+    val themeState: ExactThemeState,
 ) {
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rectFillPaint = Paint().apply { style = Paint.Style.FILL }
@@ -477,8 +477,8 @@ internal class CanvasPrimitives(
         }
         val source = content()
         val text = if (source is String) node.layoutText(source) else source
-        // Without ellipsis, setMaxLines alone still lays out wrapped lines. Give an
-        // unclamped nowrap label its natural advance and let the canvas clip its ink.
+        if (INLINE_CONTROLS) drawPaint.density = density
+        // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
         val lineWidth = if (node.singleLine && !node.ellipsize) {
             maxOf(widthInt, ceil(Layout.getDesiredWidth(text, drawPaint)).toInt())
         } else widthInt

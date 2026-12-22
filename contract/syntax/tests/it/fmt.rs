@@ -328,6 +328,22 @@ fn typed_states_keep_their_types_in_components_and_members() {
     }
 }
 
+/// A named enum resolves to the type `enum<…>` spells, but it is one name:
+/// a later `>` or `=` keeps its spaces.
+#[test]
+fn a_named_enum_type_spaces_like_any_name() {
+    for (ty, value) in [
+        ("Sort", "\"a\""),
+        ("Sort[]", "[]"),
+        ("option<Sort>", "none"),
+    ] {
+        let src = format!(
+            "enum Sort = \"a\" | \"b\"\ncomponent App:\n  state s: {ty} = {value}\n  state n = 2\n  derive big = n > 1\n  action pick(v: Sort):\n    n = 1\n  view:\n    text (big ? \"y\" : \"n\")\n"
+        );
+        assert_eq!(preserved(&src), src);
+    }
+}
+
 #[test]
 fn nested_list_types_keep_their_brackets_tight() {
     for ty in [

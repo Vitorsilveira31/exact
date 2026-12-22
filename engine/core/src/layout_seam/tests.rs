@@ -1261,3 +1261,114 @@ fn check_prepared_mounts(prepend: bool) {
     assert_eq!(s.layout.row(first).unwrap().rect.height, 31 * 64);
     assert_eq!(s.layout.row(second).unwrap().rect.height, 18 * 64);
 }
+
+#[test]
+fn a_text_only_undo_survives_promotion_and_refusal() {
+    for style_first in [false, true] {
+        let mut session = CoreSession::new(1);
+        session.set_layout_driver(Some(Box::new(MockDriver::default())));
+        let id = session
+            .turn(|t| {
+                t.layout_node(
+                    "old",
+                    None,
+                    LayoutKind::Text,
+                    Constraints::new(6400, 6400),
+                    StyleSite::default(),
+                )
+            })
+            .unwrap();
+        let before = session.layout.row(id).unwrap().clone();
+        let old = session.reader().get(id).unwrap();
+        let site = StyleSite::new(
+            StyleIr::compile(&[StyleRule {
+                selector: Selector::default(),
+                specificity: 1,
+                order: 0,
+                property: StylePropId::HEIGHT,
+                operand: StyleOperand::Value(StyleValue::Length(4096)),
+            }])
+            .unwrap(),
+        );
+        session.limits().committed_effects = 0;
+        let verdict = session.turn(|t| {
+            t.propose_effect(1)?;
+            if style_first {
+                t.set_layout_style(id, site.clone())?;
+            }
+            t.set_text(id, "changed")?;
+            if !style_first {
+                assert_eq!(
+                    t.session.scratch.journal.layout_rows_len(),
+                    0,
+                    "text copied the whole box"
+                );
+            }
+            let records = t.session.scratch.journal.records_len();
+            t.set_text(id, "second")?;
+            assert_eq!(t.session.scratch.journal.records_len(), records);
+            if !style_first {
+                t.set_layout_style(id, site)?;
+            }
+            t.set_text(id, "third")?;
+            t.into_view(|q| {
+                assert_eq!(q.layout(id)?.rect.height, 4096);
+                Ok(())
+            })
+        });
+        assert_eq!(
+            verdict,
+            Err(CoreVerdict::Refused(RefusalCause::Fault(
+                CoreFault::AllocationRefused
+            )))
+        );
+        assert_eq!(session.layout.row(id).unwrap(), &before);
+        assert_eq!(session.reader().get(id).unwrap(), old);
+        session.turn(|t| t.set_text(id, "next")).unwrap();
+        assert_eq!(session.layout.row(id).unwrap().text, "next");
+        assert_eq!(session.reader().get(id).unwrap().text, "next");
+    }
+}
+
+#[test]
+fn text_and_box_undo_rearm_at_nested_savepoints() {
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = s
+        .turn(|t| {
+            t.layout_node(
+                "start",
+                None,
+                LayoutKind::Text,
+                Constraints::new(6400, 6400),
+                StyleSite::default(),
+            )
+        })
+        .unwrap();
+    let before = s.layout.row(id).unwrap().clone();
+    let outer = s.text("outer").unwrap();
+    let inner = s.text("inner").unwrap();
+    let mut journal = core::mem::take(&mut s.scratch.journal);
+    journal.begin(crate::journal::DedupStamp(99));
+    s.layout
+        .set_text(id, &outer, &mut journal, &mut None)
+        .unwrap();
+    let saved = s.layout.row(id).unwrap().clone();
+    s.scratch.journal = journal;
+    let checkpoint = s.scratch.mark();
+    let mut journal = core::mem::take(&mut s.scratch.journal);
+    for _ in 0..2 {
+        s.layout
+            .set_text(id, &inner, &mut journal, &mut None)
+            .unwrap();
+        s.layout.edit(id, &mut journal).unwrap().rect.height = 8192;
+        journal.replay(checkpoint.records, &mut s).unwrap();
+        assert_eq!(s.layout.row(id).unwrap(), &saved);
+        assert_eq!(journal.layout_rows_len(), 0);
+    }
+    s.scratch.journal = journal;
+    s.scratch.reset(checkpoint);
+    let mut journal = core::mem::take(&mut s.scratch.journal);
+    journal.replay(0, &mut s).unwrap();
+    assert_eq!(s.layout.row(id).unwrap(), &before);
+}

@@ -70,10 +70,17 @@ test('a display-p3 canvas records Display P3 bytes, as the Rust recorder does', 
   ctx._.env.p3 = true;
   ctx.fillStyle = 'red'; ctx.fillRect(0, 0, 1, 1);
   ctx.fillStyle = 'color(display-p3 1 0 0)'; ctx.fillRect(0, 0, 1, 1);
+  for (const red of [0.49999999, 0.50000001]) {
+    ctx.fillStyle = `color(display-p3 ${red} 0 0)`;
+    expect(ctx.fillStyle).toBe('color(display-p3 0.5 0 0)');
+    ctx.fillRect(0, 0, 1, 1);
+  }
   ctx.putImageData(new ImageData(new Uint8ClampedArray([255, 0, 0, 255]), 1), 0, 0);
   expect(ctx.createImageData(1, 1).colorSpace).toBe('display-p3');
   const r = records(ctx._.take()[0]);
-  expect(r.filter(([c]) => c === 10).map(([, k]) => k)).toEqual([[234, 51, 35, 1], [255, 0, 0, 1]]);
+  expect(r.filter(([c]) => c === 10).map(([, k]) => k)).toEqual([
+    [234, 51, 35, 1], [255, 0, 0, 1], [127, 0, 0, 1], [128, 0, 0, 1],
+  ]);
   const pixel = r.find(([c]) => c === 72)[1][4];
   expect([pixel >>> 24, (pixel >>> 16) & 255, (pixel >>> 8) & 255, pixel & 255]).toEqual([234, 51, 35, 255]);
 });

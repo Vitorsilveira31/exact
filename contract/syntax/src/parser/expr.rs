@@ -17,6 +17,11 @@ pub(crate) const MAX_TREE_DEPTH: usize = 100;
 impl Parser<'_> {
     #[inline(never)]
     pub(super) fn record_expression(&mut self, start: usize, expr: &mut Expr) {
+        // `.toggle(x)` without a cap desugars to a `let`, which takes no id,
+        // as the one inside a capped toggle's `slice` takes none.
+        if matches!(expr, Expr::Let { .. } | Expr::Typed(..)) {
+            return;
+        }
         let range = (self.tokens[start].span, self.tokens[self.pos - 1].span);
         if let Some(id) = expr.expression_id() {
             self.expression_ranges[id.get() as usize - 1] = range;

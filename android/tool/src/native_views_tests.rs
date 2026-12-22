@@ -164,14 +164,28 @@ component App:
     assert_eq!(read("bindings_0.kt"), body);
     std::fs::write(
         fragment,
-        "<manifest><application><receiver/></application></manifest>",
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application>
+                <service android:name="example.RecorderService"/>
+                <receiver/>
+            </application>
+        </manifest>"#,
     )
     .unwrap();
-    assert!(
-        stage_android_native_views(&plan, &app, &tmp.path().join("bad"))
-            .unwrap_err()
-            .contains("unsupported Android contribution")
-    );
+    let bad = tmp.path().join("bad");
+    let report = stage_android_native_views(&plan, &app, &bad).unwrap_err();
+    assert_eq!(crate::check_manifests(&plan, &app, 29).unwrap_err(), report);
+    for child in ["service example.RecorderService", "receiver"] {
+        assert!(
+            report
+                .lines()
+                .any(|line| line.contains("local/two -> AndroidManifest.xml")
+                    && line.contains(child)
+                    && line.contains("LLP 1172.008.003 D2–D3")),
+            "{report}"
+        );
+    }
+    assert!(!bad.exists());
 }
 
 #[test]
