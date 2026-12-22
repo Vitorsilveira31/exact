@@ -1015,6 +1015,7 @@ class ExactActivity : PageActivity() {
             dispatchWindowIntents(this, intents, appHandle, isPrimaryWindow)
         }
         if (ExactClipboardWriter.selected) clipboard?.drain()
+        if (HAPTIC_COMMANDS) drainHaptics(h) { activityResumed && !activityDestroyed && sessionHandle == h }
         if (EXACT_OPEN_URL) drainOpenUrls(h, appHandle) {
             activityResumed && !activityDestroyed && sessionHandle == h
         }

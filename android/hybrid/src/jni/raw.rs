@@ -1,9 +1,9 @@
-//! Exceptions and byte arrays at the JNI boundary. A call that leaves a Java exception
+//! Exceptions, byte arrays and int arrays at the JNI boundary. A call that leaves a Java exception
 //! pending ends the native method: nothing else reaches the VM until it returns.
 
-#[cfg(any(exact_dynamic_colours, exact_material_type))]
-use super::JIntArray;
-use super::{delete_local_ref, env_fn, JBoolean, JByte, JByteArray, JClass, JInt, JNIEnv, JSize};
+use super::{
+    delete_local_ref, env_fn, JBoolean, JByte, JByteArray, JClass, JInt, JIntArray, JNIEnv, JSize,
+};
 use std::ffi::{c_char, CString};
 use std::{ptr, slice};
 
@@ -11,11 +11,13 @@ const FN_FIND_CLASS: usize = 6;
 const FN_THROW_NEW: usize = 14;
 const FN_GET_ARRAY_LENGTH: usize = 171;
 const FN_NEW_BYTE_ARRAY: usize = 176;
+const FN_NEW_INT_ARRAY: usize = 179;
 const FN_GET_BYTE_ARRAY_ELEMENTS: usize = 184;
 const FN_RELEASE_BYTE_ARRAY_ELEMENTS: usize = 192;
 #[cfg(any(exact_dynamic_colours, exact_material_type))]
 const FN_GET_INT_ARRAY_REGION: usize = 203;
 const FN_SET_BYTE_ARRAY_REGION: usize = 208;
+const FN_SET_INT_ARRAY_REGION: usize = 211;
 const FN_EXCEPTION_CHECK: usize = 228;
 const JNI_ABORT: JInt = 2;
 
@@ -104,6 +106,24 @@ pub(super) unsafe fn new_byte_array(env: JNIEnv, data: &[u8]) -> JByteArray {
     let arr = mk(env, len);
     if !arr.is_null() && len > 0 {
         set(env, arr, 0, len, data.as_ptr().cast());
+    }
+    arr
+}
+
+/// A new `int[]` holding `data`. Null when `data` is empty, or when the VM left an exception
+/// pending.
+pub(super) unsafe fn new_int_array(env: JNIEnv, data: &[JInt]) -> JIntArray {
+    if data.is_empty() {
+        return ptr::null_mut();
+    }
+    let len = data.len() as JSize;
+    let mk: extern "C" fn(JNIEnv, JSize) -> JIntArray =
+        std::mem::transmute(env_fn(env, FN_NEW_INT_ARRAY));
+    let arr = mk(env, len);
+    if !arr.is_null() {
+        let set: extern "C" fn(JNIEnv, JIntArray, JSize, JSize, *const JInt) =
+            std::mem::transmute(env_fn(env, FN_SET_INT_ARRAY_REGION));
+        set(env, arr, 0, len, data.as_ptr());
     }
     arr
 }

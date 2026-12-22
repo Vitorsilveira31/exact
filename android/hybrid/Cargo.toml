@@ -95,4 +95,5 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_field_sizing)',
   'cfg(exact_wall_clock)',
   'cfg(exact_page)',
+  'cfg(exact_haptic_commands)',
 ] }

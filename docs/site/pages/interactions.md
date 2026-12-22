@@ -351,4 +351,4 @@ component Talk:
 
 Call `haptic(kind)` in an action to request feedback after the action commits. Use `"selection"`, an impact such as `"impact-light"`, or an outcome such as `"success"`, `"warning"` or `"error"`.
 
-On iOS the command plays a haptic. On the web it uses `navigator.vibrate` when available. Selection and impacts request one pulse, success and warning request two, and error requests three. The browser and device decide whether to vibrate.
+On iOS the command plays a haptic. On Android it plays the closest system effect, which needs no permission and follows the touch feedback setting. On the web it uses `navigator.vibrate` when available. Selection and impacts request one pulse, success and warning request two, and error requests three. The browser and device decide whether to vibrate.

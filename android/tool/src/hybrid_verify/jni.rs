@@ -3,8 +3,8 @@ use exact_core_plan::{lists, needs_date_picker, open_url_required, wakelock_requ
 use exact_plan::Plan;
 
 pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
-    let placement = lists::places(plan);
-    let settings = plan.root_settings_required();
+    let (placement, settings) = (lists::places(plan), plan.root_settings_required());
+    let haptics = exact_core_plan::haptic_commands_required(plan);
     let wall_clock = exact_origin_state::time::reads_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
@@ -21,6 +21,7 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("ExactPageStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),
         ("OpenUrlNative", open_url_required(plan), &["take"]),
+        ("HapticNative", haptics, &["take"]),
     ];
     let exports: HashSet<_> = symbols
         .lines()

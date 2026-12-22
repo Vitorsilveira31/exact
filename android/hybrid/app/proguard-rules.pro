@@ -30,6 +30,9 @@
 -keep class exact.android.PageNative {
     public static native <methods>;
 }
+-keep class exact.android.HapticNative {
+    public static native <methods>;
+}
 -keep class exact.android.ClipboardNative {
     public static native <methods>;
 }

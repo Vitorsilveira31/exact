@@ -1,11 +1,11 @@
 //! Gesture and drag-to-reorder JNI entry points for the Android hybrid host.
 
-use super::raw::read_byte_array;
+use super::raw::{new_int_array, read_byte_array};
 use super::{
     env_fn, new_string_array, read_jstring, JArray, JBoolean, JByteArray, JClass, JDouble,
     JDoubleArray, JInt, JIntArray, JLong, JLongArray, JNIEnv, JObjectArray, JSize, JString,
-    FN_GET_ARRAY_LENGTH, FN_GET_LONG_ARRAY_REGION, FN_NEW_DOUBLE_ARRAY, FN_NEW_INT_ARRAY,
-    FN_SET_DOUBLE_ARRAY_REGION, FN_SET_INT_ARRAY_REGION, FN_SET_LONG_ARRAY_REGION,
+    FN_GET_ARRAY_LENGTH, FN_GET_LONG_ARRAY_REGION, FN_NEW_DOUBLE_ARRAY, FN_SET_DOUBLE_ARRAY_REGION,
+    FN_SET_LONG_ARRAY_REGION,
 };
 use crate::gestures::HybridGestureSession;
 use std::ffi::c_void;
@@ -145,19 +145,7 @@ session_jni!(Java_exact_android_Native_gestureHandoffBounds(
 session_jni!(Java_exact_android_Native_gestureTakeHaptics(
     env, session: &mut HybridGestureSession
 ) -> JIntArray, fallback(ptr::null_mut()) {
-    let codes = session.take_haptics();
-    if codes.is_empty() {
-        return ptr::null_mut();
-    }
-    let mk: extern "C" fn(JNIEnv, JSize) -> JIntArray =
-        std::mem::transmute(env_fn(env, FN_NEW_INT_ARRAY));
-    let arr = mk(env, codes.len() as JSize);
-    if !arr.is_null() {
-        let set: extern "C" fn(JNIEnv, JIntArray, JSize, JSize, *const JInt) =
-            std::mem::transmute(env_fn(env, FN_SET_INT_ARRAY_REGION));
-        set(env, arr, 0, codes.len() as JSize, codes.as_ptr());
-    }
-    arr
+    new_int_array(env, &session.take_haptics())
 });
 
 session_jni!(Java_exact_android_Native_gestureTakeCommits(

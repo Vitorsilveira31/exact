@@ -117,30 +117,37 @@ fn launch_facts_need_both_sides_for_time_or_installed_version() {
 }
 
 #[test]
-fn open_url_requires_both_sides_of_the_bridge_and_hello_links_neither() {
-    let open = contract::compile(
-        "component App:\n  action go:\n    openURL(\"app-settings:\")\n  view:\n    button press=go:\n      text \"Settings\"\n",
-    ).unwrap();
+fn open_url_and_haptic_require_both_sides_of_their_bridge_and_hello_links_neither() {
     let hello = contract::compile_path(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hello/app.contract"),
     )
     .unwrap();
-    for (plan, required) in [(&open, true), (&hello, false)] {
-        for class in [false, true] {
-            let classes = class
-                .then(|| "exact.android.OpenUrlNative".to_owned())
-                .into_iter()
-                .collect();
-            for exported in [false, true] {
-                let symbol = if exported {
-                    "00000100 T Java_exact_android_OpenUrlNative_take"
-                } else {
-                    ""
-                };
-                assert_eq!(
-                    verify(plan, false, &classes, symbol).is_ok(),
-                    required == class && required == exported
-                );
+    for (bridge, call) in [
+        ("OpenUrlNative", "openURL(\"app-settings:\")"),
+        ("HapticNative", "haptic(\"success\")"),
+    ] {
+        let calls = contract::compile(&format!(
+            "component App:\n  action go:\n    {call}\n  view:\n    button press=go:\n      text \"Go\"\n"
+        ))
+        .unwrap();
+        for (plan, required) in [(&calls, true), (&hello, false)] {
+            for class in [false, true] {
+                let classes = class
+                    .then(|| format!("exact.android.{bridge}"))
+                    .into_iter()
+                    .collect();
+                for exported in [false, true] {
+                    let symbol = if exported {
+                        format!("00000100 T Java_exact_android_{bridge}_take")
+                    } else {
+                        String::new()
+                    };
+                    assert_eq!(
+                        verify(plan, false, &classes, &symbol).is_ok(),
+                        required == class && required == exported,
+                        "{bridge}"
+                    );
+                }
             }
         }
     }

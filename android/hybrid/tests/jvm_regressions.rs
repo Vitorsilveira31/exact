@@ -141,6 +141,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/HapticCommandsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListRevealsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/Wave3AccessibilityTest.kt"));
@@ -359,6 +360,7 @@ object PlainStubParityTest {
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("OpenUrlStubKt.class")).unwrap();
+    fs::remove_file(android.join("HapticCommandsStubKt.class")).unwrap();
     fs::remove_file(android.join("ExactGradientsStubKt.class")).unwrap();
     fs::remove_file(android.join("ScrollSnapStubKt.class")).unwrap();
     assert!(!android.join("SettingsNative.class").exists());
@@ -397,6 +399,7 @@ object PlainStubParityTest {
         let host = classes.join("exact/android");
         for name in [
             "GrowingEditText.class",
+            "HapticNative.class",
             "OpenUrlNative.class",
             "PageNative.class",
         ] {
@@ -411,6 +414,11 @@ object PlainStubParityTest {
         );
         assert_eq!(activity.contains("OpenUrlKt.drainOpenUrls:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
+        assert_eq!(
+            activity.contains("HapticCommandsKt.drainHaptics:"),
+            selected
+        );
+        assert!(!activity.contains("HapticCommandsStubKt."));
         assert_eq!(activity.contains("exact.android.PageActivity"), selected);
         assert_eq!(activity.contains("Method bindPage"), selected);
         assert!(!activity.contains("ExactPageStubKt."));
@@ -576,6 +584,14 @@ object PlainStubParityTest {
             .arg(&run_cp)
             .arg("exact.android.ListPlacementTest"),
         "java ListPlacementTest",
+    );
+    run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&run_cp)
+            .arg("exact.android.HapticCommandsTest")
+            .args(exact_plan::HAPTIC_KINDS),
+        "java HapticCommandsTest",
     );
     let video_stdout = run_checked(
         jdk.command("java")
