@@ -5000,30 +5000,35 @@ function, or its timer, while the answer has not given its value or been let go.
 On the web build one made elsewhere (a plain `.then` callback, module
 initialization) is refused, saying so.
 
-To send part of an app file, give `fetch` both `exactBodyFrom` and `exactBodyRange`.
-For example, this sends the second 5 MiB of a file as one multipart upload part.
+To send part of an app file, give `exactBodyFrom` its path and the range as
+`{ path, start, end }`. For example, this sends one 5 MiB part of a multipart
+upload, or what is left of the file when that is less:
 
 ```ts
 await fetch(partUrl, {
   method: "PUT",
-  exactBodyFrom: path,
-  exactBodyRange: { offset: 5 * 1024 * 1024, length: 5 * 1024 * 1024 },
+  exactBodyFrom: { path, start, end: Math.min(start + 5 * 1024 * 1024, size) },
 });
 ```
 
-The host sends `length` bytes starting at the zero-based byte `offset`.
-`Content-Length` and the upload progress `total` both use `length`. Each part
-is a separate request, so you can retry a single part. Both numbers must be
-nonnegative integers whose sum is at most 9007199254740991. An invalid range
-or a range without `exactBodyFrom` rejects with a `TypeError`. If the sum
-exceeds the file size when the host opens it, the request fails before sending
-(`FetchError`, kind `Refused`). A zero-length range at the end is valid.
+The body is the bytes from `start` to before `end`, as in `Blob.slice`; without
+`end` it runs to the end of the file. `Content-Length` and the upload progress
+`total` are the range's length. Each part is a separate request, so you can
+retry a single part. The object is read once, at the call.
 
-Native hosts read just the range. The asynchronous executor buffers up to
-64 MiB per range. The web host slices a stored Blob directly. For a file
-stored as bytes, it first reads the whole file, up to 64 MiB. A module that
-names `exactBodyRange` needs `typescriptRuntime` 29 because an older prelude
-would send the whole file.
+Unlike `Blob.slice`, a range is never clamped. `start` and `end` are integers
+with 0 <= `start` <= `end` <= 9007199254740991, and anything else rejects with a
+`TypeError`. If the range goes past the end of the file when the host opens it,
+the request fails before sending (`FetchError`, kind `Refused`). An empty range
+is valid, even at the end of the file.
+
+Native hosts read just the range. Where a host limits the body to 64 MiB, the
+limit applies to the range's length: the asynchronous executor buffers the
+range, and the web host copies it from a file the app wrote, which the browser
+reads whole first. A range of any other file on the web is a slice of its Blob,
+with no limit. A module needs `typescriptRuntime` 29 for an `exactBodyFrom` that
+is not plainly a string (a string or template literal written at the option),
+because an older runtime refuses the object.
 
 An **upload** that tells its progress (LLP 1016.000 D10) is a stream with
 `exactUploadProgress: true` beside its body, for a percentage the view draws

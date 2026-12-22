@@ -44,8 +44,11 @@ fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
         needs(b"fetch(u, {cache: 'default', exactIdleTimeout: n})"),
         15
     );
-    assert_eq!(needs(b"fetch(u, {exactBodyFrom: p})"), 1);
-    assert_eq!(needs(b"fetch(u, {exactBodyTo: p, exactBodyFrom: q})"), 4);
+    assert_eq!(needs(b"fetch(u, {exactBodyFrom: 'app:/tmp/a'})"), 1);
+    assert_eq!(
+        needs(b"fetch(u, {exactBodyTo: p, exactBodyFrom: 'app:/tmp/a'})"),
+        4
+    );
     assert_eq!(needs(b"fetch(u, {signal: AbortSignal.timeout(5e3)})"), 5);
     assert_eq!(
         needs(b"fetch(u, {method:\"POST\",exactUploadProgress:!0,exactStream:m})"),
@@ -91,7 +94,6 @@ fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
     assert_eq!(needs(b"socket.notifyWhenLow(4096)"), 25);
     assert_eq!(needs(b"await storage.fs.readRange(p, 0, 1024)"), 26);
     assert_eq!(needs(b"fetch(u, {keepalive: true})"), 27);
-    assert_eq!(needs(b"fetch(u, {exactBodyFrom, exactBodyRange})"), 29);
     assert_eq!(
         needs(b"new Request(u, {credentials: 'omit'}).credentials"),
         28
@@ -114,4 +116,32 @@ fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
     assert_eq!(with("fs.read app:/data\n  sqlite.open app:/data"), 10);
     assert_eq!(with("# sqlite.open app:/data/a.db\nfs.read app:/data"), 0);
     assert_eq!(with("fs.write app:/data/sqlite.open"), 0);
+}
+
+/// `exactBodyFrom` takes `{path, start, end}` since 29, and an older prelude refuses it. Only a value that is plainly
+/// a string goes to an older binary.
+#[test]
+fn a_body_from_that_may_be_a_range_needs_the_runtime_that_reads_one() {
+    let needs = |bundle: &str| super::typescript_runtime_of(bundle.as_bytes(), "");
+    for path in [
+        r#"fetch(u,{method:"PUT",exactBodyFrom:"app:/tmp/a"})"#,
+        r#"const o = { "exactBodyFrom" : 'app:/tmp/it\'s', method: 'PUT' }"#,
+        "fetch(u, {\n  exactBodyFrom: `app:/tmp/${name}.jpg`,\n})",
+    ] {
+        assert_eq!(needs(path), 1, "{path}");
+    }
+    for unknown in [
+        "fetch(u, {exactBodyFrom: {path: 'app:/tmp/a', start: 0, end: 5}})",
+        "fetch(u, {exactBodyFrom: part})",
+        "fetch(u, {method, exactBodyFrom})",
+        "fetch(u, {exactBodyFrom: 'app:/tmp/' + name})",
+        "fetch(u, {exactBodyFrom: 'a' ? part : path})",
+        "fetch(u, {exactBodyFrom: `app:/tmp/${f(`,`)}` && part})",
+        "init.exactBodyFrom = 'app:/tmp/a'",
+        "set(init, whole ? \"exactBodyFrom\" : \"body\", part)",
+        "fetch(u, {exactBodyFrom: 'app:/tmp/a'}); fetch(v, {exactBodyFrom: part})",
+        "fetch(u, {exactBodyFrom: 'app:/tmp/a",
+    ] {
+        assert_eq!(needs(unknown), 29, "{unknown}");
+    }
 }

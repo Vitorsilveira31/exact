@@ -41,15 +41,13 @@ function fetchInCall(input, options) {
   let kept;
   try {
     kept = fetchTarget.keepaliveOf(input, options);
-    // The caller may reuse a range object for the next part before the file module loads.
-    const range = options?.exactBodyRange;
-    if (range !== undefined) {
-      const exactBodyFrom = options.exactBodyFrom;
-      if (exactBodyFrom === undefined) throw new TypeError('exactBodyRange: a range is of an exactBodyFrom file');
-      const { offset, length } = range !== null && typeof range === 'object' ? range : {};
-      if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0 || !Number.isSafeInteger(offset + length))
-        throw new TypeError('exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991');
-      options = fileOptions(options, kept, { exactBodyFrom, exactBodyRange: { offset, length } });
+    // The caller may reuse `{path, start, end}` for the next part before the file module loads.
+    const from = options?.exactBodyFrom;
+    if (from !== null && typeof from === 'object') {
+      const { path, start, end } = from;
+      if (!Number.isSafeInteger(start) || start < 0 || end !== undefined && (!Number.isSafeInteger(end) || end < start))
+        throw new TypeError('exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991');
+      options = fileOptions(options, kept, { exactBodyFrom: { path, start, end } });
     }
   } catch (error) { return Promise.reject(error); }
   if (options?.exactLongPoll !== undefined && options.exactStream === undefined)
@@ -214,7 +212,7 @@ function captured(options, kept) {
 }
 // What a file's fetch reads of its options when it is called (`fetchOf`), read now: its own fields stay own and
 // the inherited ones inherited, as the check of a file's request tells them apart.
-const INHERITED = ['exactBodyFrom', 'exactBodyRange', 'exactBodyTo', 'exactIndependentHttp', 'method', 'body', 'exactStream', 'signal', 'exactTimeout', 'cache', 'keepalive'];
+const INHERITED = ['exactBodyFrom', 'exactBodyTo', 'exactIndependentHttp', 'method', 'body', 'exactStream', 'signal', 'exactTimeout', 'cache', 'keepalive'];
 function fileOptions(options, kept, values = {}, skip = []) {
   const own = ownWithout(options, [...skip, ...Object.keys(values), ...(kept !== undefined ? ['keepalive'] : [])]);
   Object.assign(own, values);

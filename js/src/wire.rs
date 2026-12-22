@@ -119,9 +119,9 @@ pub(crate) fn request_from_json(t: &str, body: Option<&[u8]>) -> Result<(Request
             Some(Json::String(path)) => Some(path.clone()),
             Some(_) => return Err("exactBodyFrom must be an app:/ path".into()),
         },
-        // `exactBodyRange`: the part of that file the body is, `[offset, length]`.
+        // The part of that file `{path, start, end}` names: `[start, end]`, `end` null for the file's end.
         body_range: serde_json::from_value(j["body_range"].clone())
-            .map_err(|_| "invalid exactBodyRange")?,
+            .map_err(|_| "invalid exactBodyFrom range")?,
         // `exactBodyTo`: the path alone; the host writes a 2xx body there.
         body_to: match j.get("body_to") {
             None | Some(Json::Null) => None,

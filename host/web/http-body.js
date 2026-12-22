@@ -672,7 +672,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   }
   const keepaliveWhy = keepaliveRefusal(keepaliveBytes ? { ...op, bodyBytes: keepaliveBytes } : op, url);
   if (keepaliveWhy) return failed(2, keepaliveWhy);
-  if (op.bodyRange != null && op.bodyFrom == null) return failed(2, 'exactBodyRange: a range is of an exactBodyFrom file');
+  if (op.bodyRange != null && op.bodyFrom == null) return failed(2, 'exactBodyFrom: a range needs a path');
   // An upload is an http: or https: request (LLP 1016.000 D10), whatever the scheme otherwise means here.
   if (op.upload && /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)) return failed(2, /^wss?:/i.test(url) ? 'exactUploadProgress: a WebSocket sends no body' : 'exactUploadProgress: an upload is an http: or https: request');
   const native = url === 'exact-native:';
@@ -939,8 +939,11 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     if (body || bytes) return failed(2, 'fetch: a request has one body: body or exactBodyFrom');
     if (/^(GET|HEAD)$/i.test(method)) return failed(2, 'fetch: a GET or HEAD request cannot have a body');
     if (typeof op.bodyFrom !== 'string' || !op.bodyFrom.startsWith('app:/')) return failed(2, 'exactBodyFrom must be an app:/ path');
-    if (op.bodyRange != null && !(Array.isArray(op.bodyRange) && op.bodyRange.length === 2 && op.bodyRange.every(n => Number.isSafeInteger(n) && n >= 0) && Number.isSafeInteger(op.bodyRange[0] + op.bodyRange[1])))
-      return failed(2, 'exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991');
+    if (op.bodyRange != null) {
+      const [start, end = NaN] = op.bodyRange; // `end` null: the file's end
+      if (!Number.isSafeInteger(start) || start < 0 || end !== null && (!Number.isSafeInteger(end) || end < start))
+        return failed(2, 'exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991');
+    }
     if (new TextEncoder().encode(op.bodyFrom).length > 4096 || /(^|\/)\.\.?(\/|$)|\0/.test(op.bodyFrom.slice(5))) return failed(2, `exactBodyFrom ${op.bodyFrom.slice(0, 256)}: an app:/ path has no . or .. segment, and is at most 4096 bytes`);
     // Refused before the storage adapters load, which an app without file grants does not ship.
     if (!coversPath(effective, 'fs.read', op.bodyFrom))

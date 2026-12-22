@@ -29,7 +29,7 @@
     var toBase64 = binary.toBase64,
       longPollOf = binary.longPollOf,
       fileRefusal = binary.fileRefusal,
-      bodyRangeOf = binary.bodyRange,
+      bodyFileOf = binary.bodyFile,
       uploadOf = binary.uploadOf;
     var idleRefusal = binary.idleRefusal,
       streamOpenOf = binary.streamOpenOf,
@@ -215,7 +215,7 @@
     var REPORTS = 16,
       reporting = 0;
     var NOT_PLAIN = ["exactStream", "exactStreamOpen", "exactLongPoll", "exactHeld", "exactUploadProgress", "exactBodyFrom",
-      "exactBodyRange", "exactBodyTo", "exactPreload", "exactPrefetch"];
+      "exactBodyTo", "exactPreload", "exactPrefetch"];
     // What a plain request reads of its options: each read once, into the copy the request is made from.
     var PLAIN = ["method", "headers", "body", "signal", "redirect", "cache", "keepalive", "exactTimeout", "exactIdleTimeout",
       "exactIndependentHttp", "exactProtocols"];
@@ -403,6 +403,18 @@
       } catch (e) {
         return refusedWith(e);
       }
+      // A body from an app file (LLP 1108 D6 R2): only the path and the range
+      // go to the host, which streams the file from disk when it runs the
+      // request, under `fs.read` (LLP 1133.008.000 D4). The bytes never enter
+      // JavaScript. A missing file or a denied path rejects the fetch before it
+      // is sent.
+      var file;
+      try {
+        file = bodyFileOf(init ? init.exactBodyFrom : undefined);
+      } catch (e) {
+        return optionRefused(e);
+      }
+      var bodyFrom = file.path;
       var credentials = "same-origin", renderOrigin;
       if (!listen && !own && !child) {
         try { var asked = init ? init.credentials : undefined; if (asked !== undefined) credentials = String(asked); }
@@ -411,22 +423,17 @@
           return optionRefused(new TypeError("credentials must be omit, same-origin or include"));
         renderOrigin = host(12, "render-origin", "");
         // Only a browser's bundled asset GET keeps its authored path for the host.
-        var asset = pageBase && streamOption === undefined && !(init && (init.exactPrefetch || init.exactBodyFrom !== undefined)) && method === "GET" && raw == null && !Array.from(headers.entries()).length &&
+        var asset = pageBase && streamOption === undefined && !(init && (init.exactPrefetch || bodyFrom !== undefined)) && method === "GET" && raw == null && !Array.from(headers.entries()).length &&
           /^\/assets\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+$/.test(url);
         try { if (!asset) url = fetchURL(url, renderOrigin === undefined ? undefined : host(12, "render-base", "")); }
         catch (error) { return refusedWith(error); }
       }
       var bytes = extracted.bytes,
         body = extracted.text;
-      // A body from an app file (LLP 1108 D6 R2): only the path goes to the
-      // host, which streams the file from disk when it runs the request, under
-      // `fs.read` (LLP 1133.008.000 D4). The bytes never enter JavaScript. A
-      // missing file or a denied path rejects the fetch before it is sent.
       // A body to an app file (`exactBodyTo`, 2026-10-26): the host writes a
       // 2xx body there as it arrives, under `fs.write`, at most the ceiling or
       // 1 GiB, and the file appears only whole; any other reply is read as usual.
-      var bodyFrom = init ? init.exactBodyFrom : undefined,
-        bodyTo = init ? init.exactBodyTo : undefined;
+      var bodyTo = init ? init.exactBodyTo : undefined;
       // `keepalive` (Fetch; `Request::keepalive_refusal`): plain HTTP whose body is at most 64 KiB.
       var keepalive;
       try {
@@ -445,13 +452,7 @@
         if ((blob ? blobSize.call(blob) : bytes ? bytes.byteLength : binary.utf8Length(body)) > 65536)
           return optionRefused(new TypeError("keepalive: request body exceeds 64 KiB"));
       }
-      var bodyRange;
-      try {
-        bodyRange = bodyRangeOf(init ? init.exactBodyRange : undefined, bodyFrom);
-      } catch (e) {
-        return optionRefused(e);
-      }
-      var fileWhy = fileRefusal(bodyFrom, bodyTo, streamOption, method, url, raw);
+      var fileWhy = fileRefusal(bodyFrom, bodyTo, streamOption, method, url, raw); // binary.js
       if (fileWhy) return optionRefused(new TypeError(fileWhy));
       // LLP 1041 §8.4: an explicit promise about both operation and settlement.
       // Browsers ignore this native scheduling hint; their admission is unchanged.
@@ -592,7 +593,7 @@
         timeout_ms: timeout,
         idle_timeout_ms: idle,
         body_from: bodyFrom,
-        body_range: bodyRange,
+        body_range: file.range,
         body_to: bodyTo,
         redirect: redirect,
         cache: cache,

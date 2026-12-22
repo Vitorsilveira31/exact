@@ -704,33 +704,40 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
       return {text: r.status + " " + await r.text()};
     } catch (e:any) { return {text: e.name + " " + e.kind + " " + e.message}; }
   }
-  // `exactBodyRange`: one part of the file, `value` being `path offset length`.
+  // `exactBodyFrom: {path, start, end}`: one part of the file, `value` being `path start end`, or `path start` for
+  // the rest of it. The option and its fields are read once, at the call.
   if (op === "upload-part") {
-    const [path, offset, length] = value.split(" ");
+    const [path, start, end] = value.split(" ");
     try {
-      // A second read would send the whole file.
       let reads = 0;
-      const r = await fetch("https://example.test/upload", {
-        method: "PUT", exactBodyFrom: path,
-        get exactBodyRange() {
-          return reads++ ? undefined : { offset: Number(offset), length: Number(length) };
-        }
+      const from: any = { path, start: Number(start), end: end && Number(end) };
+      const sent = fetch("https://example.test/upload", {
+        method: "PUT",
+        get exactBodyFrom() { return reads++ ? undefined : from; }
       } as any);
+      from.path = "app:/data/other"; from.start = 1; from.end = 2;
+      const r = await sent;
       return {text: r.status + " " + await r.text()};
     } catch (e:any) { return {text: e.name + " " + e.kind + " " + e.message}; }
   }
   // What `fetch` itself refuses of a range, before any request: each a TypeError.
   if (op === "upload-range-refusals") {
-    const url = "https://example.test/upload", data = storage.fs.directories.data, out: string[] = [];
-    const inits: any[] = [
-      { method: "PUT", exactBodyRange: { offset: 0, length: 1 } },
-      { method: "PUT", exactBodyFrom: data + "/photo.jpg", exactBodyRange: { offset: -1, length: 1 } },
-      { method: "PUT", exactBodyFrom: data + "/photo.jpg", exactBodyRange: { offset: 0, length: 1.5 } },
-      { method: "PUT", exactBodyFrom: data + "/photo.jpg", exactBodyRange: { offset: 2 ** 52, length: 2 ** 52 } },
-      { method: "PUT", exactBodyFrom: data + "/photo.jpg", exactBodyRange: [0, 1] },
+    const url = "https://example.test/upload", path = storage.fs.directories.data + "/photo.jpg", out: string[] = [];
+    const froms: any[] = [
+      { start: 0, end: 1 },
+      { path: 42, start: 0, end: 1 },
+      { path },
+      { path, end: 1 },
+      { path, start: -1, end: 1 },
+      { path, start: 0, end: -1 },
+      { path, start: 0, end: 1.5 },
+      { path, start: 2, end: 1 },
+      { path, start: 0, end: 2 ** 53 },
+      { path, start: 0, end: null },
+      [path, 0, 1],
     ];
-    for (const init of inits) {
-      try { await fetch(url, init); out.push("sent"); } catch (e:any) { out.push(e.name + ": " + e.message); }
+    for (const exactBodyFrom of froms) {
+      try { await fetch(url, { method: "PUT", exactBodyFrom } as any); out.push("sent"); } catch (e:any) { out.push(e.name + ": " + e.message); }
     }
     return {text: out.join("\n")};
   }

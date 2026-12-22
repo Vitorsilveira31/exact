@@ -184,13 +184,13 @@ pub struct Request {
     /// then empty. Set by TypeScript's `fetch(url, {exactBodyFrom})` and
     /// [`Request::body_from`] (LLP 1108 D6 R2, LLP 1133.008.000 D4).
     pub body_from: Option<String>,
-    /// With [`Request::body_from`], only this part of the file: `(offset,
-    /// length)` in bytes, sent with `length` as its `Content-Length`. A range
-    /// that ends past the file's length when the host opens it refuses the
-    /// request before anything is sent. Set by TypeScript's
-    /// `fetch(url, {exactBodyFrom, exactBodyRange: {offset, length}})` and
+    /// With [`Request::body_from`], only this part of the file: `(start,
+    /// end)` in bytes, `end` exclusive as in `Blob.slice`, or `None` for the
+    /// file's end. A bound past the file's size when the host opens it refuses
+    /// the request before anything is sent. Set by TypeScript's
+    /// `fetch(url, {exactBodyFrom: {path, start, end}})` and
     /// [`Request::body_range`].
-    pub body_range: Option<(u64, u64)>,
+    pub body_range: Option<(u64, Option<u64>)>,
     /// A 2xx reply's body is written to this app file (`app:/…`) by the
     /// host as it arrives, under the `fs.write` grant, and never crosses the
     /// source: the [`Response`] then has an empty body and names the bytes

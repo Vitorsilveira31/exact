@@ -263,16 +263,14 @@
     if (utf8Length(path) > 4096) return name + ": a path is at most 4096 bytes";
     if (/(^|\/)\.\.?(\/|$)|\0/.test(path.slice(5))) return name + ": an app:/ path has no . or .. segment";
   }
-  // Read the pair once so the wire carries the same values the prelude validated.
-  function bodyRange(range, from) {
-    if (range === undefined) return undefined;
-    if (from === undefined) throw new TypeError("exactBodyRange: a range is of an exactBodyFrom file");
-    var plain = range !== null && typeof range === "object";
-    var offset = plain ? range.offset : undefined, length = plain ? range.length : undefined;
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0 ||
-      !Number.isSafeInteger(offset + length))
-      throw new TypeError("exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991");
-    return [offset, length];
+  // What `exactBodyFrom` names: its path and, of `{path, start, end}`, the range as the wire carries it (`end` null
+  // for the file's end). Each field is read once, so the wire carries the values checked here.
+  function bodyFile(from) {
+    if (from === null || typeof from !== "object") return { path: from };
+    var path = from.path, start = from.start, end = from.end;
+    if (!Number.isSafeInteger(start) || start < 0 || (end !== undefined && (!Number.isSafeInteger(end) || end < start)))
+      throw new TypeError("exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991");
+    return { path: path === undefined ? null : path, range: [start, end === undefined ? null : end] };
   }
   function fileRefusal(from, to, stream, method, url, raw) {
     var why;
@@ -1415,7 +1413,7 @@
     bytesFromHost: bytesFromHost,
     copyBytes: copyBytes,
     fileRefusal: fileRefusal,
-    bodyRange: bodyRange,
+    bodyFile: bodyFile,
     cacheMode: cacheMode,
     prefetch: function (init, read) {
       var value = init ? init.exactPrefetch : undefined;

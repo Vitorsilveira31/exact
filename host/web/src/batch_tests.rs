@@ -260,12 +260,15 @@ fn cases() -> Vec<(&'static str, String)> {
         ),
         (
             "request-body-range",
+            // The first range starts past 4 GiB.
             one(|b| {
-                let mut part = Request::get("https://api.example/part")
-                    .body_from("app:/tmp/a.mp4")
-                    .body_range(5242880, 5242880);
-                part.method = "PUT".into();
-                b.request(&request(48, part, false))
+                for end in [Some(5373952000), None] {
+                    let mut part = Request::get("https://api.example/part")
+                        .body_from("app:/tmp/a.mp4")
+                        .body_range(5368709120, end);
+                    part.method = "PUT".into();
+                    b.request(&request(48, part, false));
+                }
             }),
         ),
         (
@@ -491,7 +494,7 @@ const GOLDEN: &[(&str, &str)] = &[
     ),
     (
         "request-body-range",
-        r#"{"ops":[{"op":"request","ticket":48,"target":"feed \"home\"","scope":null,"method":"PUT","url":"https://api.example/part","headers":[],"bodyFrom":"app:/tmp/a.mp4","bodyRange":[5242880,5242880],"body":""}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"request","ticket":48,"target":"feed \"home\"","scope":null,"method":"PUT","url":"https://api.example/part","headers":[],"bodyFrom":"app:/tmp/a.mp4","bodyRange":[5368709120,5373952000],"body":""},{"op":"request","ticket":48,"target":"feed \"home\"","scope":null,"method":"PUT","url":"https://api.example/part","headers":[],"bodyFrom":"app:/tmp/a.mp4","bodyRange":[5368709120,null],"body":""}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "request-manual-redirect",

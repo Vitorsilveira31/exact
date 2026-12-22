@@ -5,7 +5,7 @@ import { streamed } from './http-body.js';
 import { answering, answers, isSignal, letGo, ownSignal, SOCKET_AND_FETCH } from './ts-fetch.js';
 import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them: rt-link.js)
 import { failureCode, failureReason } from './shape.js';
-import { bodyFromRefusal, bodyRangeOf, methodOf, readBodyFile } from './ts-body-from.js';
+import { bodyFile, bodyFromRefusal, methodOf, readBodyFile } from './ts-body-from.js';
 import { refuseStreamBody } from './uploads.js';
 
 // The runner's journal line (rt.js `say`).
@@ -19,9 +19,8 @@ function request(input, init, redirect, protocols) {
   if (independent !== undefined && (!Number.isInteger(independent) || independent <= 0 || independent > 67108864))
     throw new TypeError('exactIndependentHttp.maxResponseBytes must be an integer from 1 to 67108864');
   // `exactBodyFrom` (LLP 1108 D6 R2): read as the stream opens (http-body.js).
-  const bodyFrom = init.exactBodyFrom === undefined ? undefined : init.exactBodyFrom, refusal = bodyFrom === undefined ? null : bodyFromRefusal(input, init);
+  const { path: bodyFrom, range: bodyRange } = bodyFile(init.exactBodyFrom), refusal = init.exactBodyFrom === undefined ? null : bodyFromRefusal(input, init);
   if (refusal) throw new TypeError(refusal);
-  const bodyRange = bodyRangeOf(init);
   // The transport takes a complete body, as Hermes's does.
   const body = init.body;
   refuseStreamBody(body);
@@ -386,7 +385,7 @@ export function open({ input, init, redirect, protocols, origin }, conv, grantSe
     if (!r || typeof r.then !== 'function') outerFinish(r);
     else controller.asyncMapper?.(r.then(v => outerFinish(v), e => outerFinish(failed(e))));
   };
-  return streamed(req, grantSet, timed, controller, (path, set, range) => readBodyFile(path, set, controller, range), protocol)
+  return streamed(req, grantSet, timed, controller, (path, set, range) => readBodyFile({ path, range }, set, controller), protocol)
     .then(o => finishEnd(o))
     .finally(() => heard?.removeEventListener('abort', abort));
 }

@@ -66,7 +66,8 @@
 /// 26: `storage.fs.readRange(path, position, length, options?)` stateless bounded range read (#3640).
 /// 27: `fetch`'s `keepalive` validation and `Request.keepalive` parity (LLP 1016 D4, LLP 1162, #3606).
 /// 28: the effective credentials mode is preserved by Request and native fetch.
-/// 29: An older prelude ignores `exactBodyRange` and sends the whole file.
+/// 29: `exactBodyFrom`'s `{path, start, end}`, which an older prelude refuses. The value can come from anywhere, so
+/// a bundle needs 29 unless each `exactBodyFrom` it names is plainly given a string ([`body_from_is_a_string`]).
 pub(crate) const TYPESCRIPT_RUNTIME: u32 = 29;
 
 /// What each runtime past the first added that a bundle names to use (see
@@ -77,9 +78,8 @@ pub(crate) const TYPESCRIPT_RUNTIME: u32 = 29;
 /// (`globalThis.Response`, a `clone` taken apart and called through `.call`).
 /// `Response` now needs 8, as do constructors whose readable side can become
 /// a request body. `structuredClone` names none of them. 10 is read from the
-/// grants, not the bundle.
-const RUNTIME_OPTIONS: [(u32, &str); 49] = [
-    (29, "exactBodyRange"),
+/// grants, not the bundle, and 29 from what `exactBodyFrom` is given.
+const RUNTIME_OPTIONS: [(u32, &str); 48] = [
     (28, "credentials"),
     (27, "keepalive"),
     (26, "readRange"),
@@ -148,6 +148,50 @@ pub fn typescript_host_work(bundle: &[u8]) -> bool {
     HOST_WORK_NAMES.iter().any(|name| text.contains(name))
 }
 
+/// Whether every `exactBodyFrom` in a bundle's `text` is a property whose whole value is a string or template
+/// literal. Anything else (a variable, a shorthand, an assignment, an expression) may be `{path, start, end}`.
+fn body_from_is_a_string(text: &str) -> bool {
+    const NAME: &str = "exactBodyFrom";
+    text.match_indices(NAME).all(|(at, _)| {
+        let (mut before, mut after) = (&text[..at], &text[at + NAME.len()..]);
+        if let Some(key) = before.strip_suffix(['"', '\'']) {
+            (before, after) = (key, after.get(1..).unwrap_or(""));
+        }
+        before.trim_end().ends_with(['{', ','])
+            && after
+                .trim_start()
+                .strip_prefix(':')
+                .and_then(|value| after_string(value.trim_start()))
+                .is_some_and(|rest| rest.trim_start().starts_with([',', '}']))
+    })
+}
+
+/// What follows the string or template literal `text` opens with. None without one, or when a template's
+/// substitution holds a brace or another literal, whose end this does not look for.
+fn after_string(text: &str) -> Option<&str> {
+    let mut chars = text.char_indices();
+    let (_, quote) = chars
+        .next()
+        .filter(|(_, c)| matches!(c, '"' | '\'' | '`'))?;
+    let mut substitution = false;
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '{' | '"' | '\'' | '`' if substitution => return None,
+            '}' if substitution => substitution = false,
+            '$' if quote == '`' && text[at..].starts_with("${") => {
+                chars.next();
+                substitution = true;
+            }
+            c if c == quote => return Some(&text[at + 1..]),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The lowest runtime a TypeScript `bundle` needs: the newest whose option
 /// it names anywhere (a property name survives bundling), else none. A push
 /// records it, so a module that uses nothing newer still goes to a binary
@@ -163,6 +207,11 @@ pub fn typescript_runtime_of(bundle: &[u8], grants: &str) -> u32 {
         .iter()
         .find(|(_, option)| text.contains(option))
         .map_or(0, |(runtime, _)| *runtime);
+    let named = if body_from_is_a_string(&text) {
+        named
+    } else {
+        named.max(29)
+    };
     grants.lines().fold(named, |runtime, line| {
         match line.split_whitespace().next() {
             Some("browser.automation") => runtime.max(18),

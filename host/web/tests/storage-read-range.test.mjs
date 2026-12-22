@@ -764,7 +764,7 @@ chromeTest('real IndexedDB, OPFS SQLite, and storage-request readRange across Bl
       const READ_BYTES = ${READ_BYTES};
       globalThis.exact = {};
       await import('/documents-glue.js');
-      const { createFileSystem, createFileStore, holdLock, mutationLock, poolLock } = await import('/storage-fs.js');
+      const { createFileSystem, createFileStore, holdLock, mutationLock, poolLock, requestBody } = await import('/storage-fs.js');
       const { createSqlite } = await import('/storage-sqlite.js');
       const { createStorageRequests } = await import('/storage-request.js');
       const { createStorage } = await import('/storage.js');
@@ -877,6 +877,14 @@ chromeTest('real IndexedDB, OPFS SQLite, and storage-request readRange across Bl
       const closedTail = new Uint8Array(await fs.readRange('app:/data/opfs.db', fullDb.length - 10, 100));
       const closedTailMatch = sameBytes(closedTail, fullDb.subarray(fullDb.length - 10));
       const closedEof = (await fs.readRange('app:/data/opfs.db', fullDb.length, 16)).byteLength;
+      // A request's body reads its range the same way, and may take more than readRange answers at once.
+      const bodyRange = (path, start, end) => requestBody(appId, grants, path, [start, end]);
+      const bodyMidMatch = sameBytes(new Uint8Array(await (await bodyRange('app:/data/opfs.db', 100, 70_100)).arrayBuffer()), fullDb.subarray(100, 70_100));
+      const bodyPast = await bodyRange('app:/data/opfs.db', fullDb.length + 1, null).catch(e => e.code);
+      const large = await sqlite.open('app:/data/large.db');
+      await large.execute('CREATE TABLE items AS SELECT zeroblob(13000000) AS body');
+      await large.close();
+      const bodyLarge = (await bodyRange('app:/data/large.db', 16, 13_000_000)).size;
       await setForbidExport(false);
       toggle.close();
 
@@ -984,7 +992,7 @@ chromeTest('real IndexedDB, OPFS SQLite, and storage-request readRange across Bl
         openHeader, openMidMatch, openZero, openZeroNoRead, openEofNoRead, openChanged,
         openStaleMtime: openStaleMtime.startsWith('Unavailable:ECHANGED:'),
         closedStaleMtime: closedStaleMtime.startsWith('Unavailable:ECHANGED:'),
-        closedZeroNoRead, closedMidMatch, closedTailMatch, closedEof,
+        closedZeroNoRead, closedMidMatch, closedTailMatch, closedEof, bodyMidMatch, bodyPast, bodyLarge,
         oldTabExports, oldTabSawRange, oldTabAfterRelease, badReplyErr, shortReplyErr, longReplyErr, unexpectedChangedErr, raceErr,
       });
     })()`;
@@ -1017,6 +1025,9 @@ chromeTest('real IndexedDB, OPFS SQLite, and storage-request readRange across Bl
       closedStaleMtime: true,
       closedZeroNoRead: 0,
       closedMidMatch: true,
+      bodyMidMatch: true,
+      bodyPast: 'range',
+      bodyLarge: 12_999_984,
       closedTailMatch: true,
       closedEof: 0,
       oldTabExports: 0,

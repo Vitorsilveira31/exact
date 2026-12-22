@@ -492,11 +492,13 @@ impl Module {
                 Json::String(path) => request.body_from = Some(path.clone()),
                 _ => return Err(unavailable("exactBodyFrom must be an app:/ path")),
             }
-            // `exactBodyRange`: the part of that file the page sends, `[offset, length]`.
-            let pair = r["body_range"].as_array().filter(|p| p.len() == 2);
-            request.body_range = pair.and_then(|p| p[0].as_u64().zip(p[1].as_u64()));
+            // The part of that file `{path, start, end}` names: `[start, end]`, `end` null for the file's end.
+            let pair = r["body_range"]
+                .as_array()
+                .filter(|p| p.len() == 2 && (p[1].is_null() || p[1].as_u64().is_some()));
+            request.body_range = pair.and_then(|p| Some((p[0].as_u64()?, p[1].as_u64())));
             if request.body_range.is_none() && !r["body_range"].is_null() {
-                return Err(unavailable("exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991"));
+                return Err(unavailable("invalid exactBodyFrom range"));
             }
             // `exactBodyTo`: the page writes a 2xx body to the file, at most
             // the ceiling the fetch names (else 1 GiB).

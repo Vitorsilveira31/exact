@@ -519,6 +519,18 @@ export function createFileStore(appId, timers = ownTimers) {
         ? [version ?? pool, modifiedMs, new DataView(data).getUint32(24)].join('/') : version;
       return { blob, modifiedMs, version: stamp };
     },
+    // Trusted host only: bytes `start` to `end` (null: the file's end) as an untyped Blob, for a request's body.
+    // A stored Blob is sliced where it is. `maxBytes` bounds a range of an entry of bytes, which is copied; of a
+    // database only the range is read.
+    async blobRange(path, [start, end], maxBytes) {
+      const range = { position: start, length: Math.min((end ?? Infinity) - start, maxBytes) };
+      const { contents: data, blob, ranged, size = data.size ?? data.byteLength } = await imageEntry(await lookup(normalizePath(path)), false, Infinity, true, false, range);
+      const stop = end ?? size;
+      if (Math.max(start, stop) > size) throw failure(`the range reaches byte ${end ?? start}, past the file's ${size}`, 'range');
+      if (data instanceof Blob) return data.slice(start, stop, '');
+      if (stop - start > maxBytes && !blob) throw failure(`too-large: ${stop - start} bytes is over ${maxBytes}`, 'too-large');
+      return new Blob([ranged ? data : new Uint8Array(data, start, stop - start)]);
+    },
     // Trusted host only: a picked file's entry, backed by the browser's File
     // rather than bytes read into memory (LLP 1069.002 D5).
     putBlob: (path, blob, refusal) => putBlobs([{ path, blob }], refusal),
@@ -766,10 +778,10 @@ const imagePaths = (from, to, open) => typeof from === 'string' && typeof to ===
  * sliced with no type so the browser adds no Content-Type (the author's header
  * is the only one). A byte entry, a file the app wrote, is the record
  * IndexedDB already read whole, wrapped, so it keeps a bound of 64 MiB (LLP
- * 1133.008.000 D4). `range`, `[offset, length]` (`exactBodyRange`), sends
- * only that part, a slice of the same Blob; one that ends past the file is
- * refused. Every refusal names the path and why, as the native executor's
- * does. Trusted host only. */
+ * 1133.008.000 D4). `range`, `[start, end]` (`{path, start, end}`, `end` null
+ * for the file's end), sends only that part, and the bound is the part's.
+ * Every refusal names the path and why, as the native executor's does.
+ * Trusted host only. */
 export const MAX_WRITTEN_BODY_BYTES = 64 * 1024 * 1024;
 export async function requestBody(appId, grants, path, range) {
   const named = (why, code) => Object.assign(new Error(`exactBodyFrom ${path}: ${why}`), { kind: 'Unavailable', code });
@@ -783,18 +795,14 @@ export async function requestBody(appId, grants, path, range) {
   try {
     // The size is checked before a Blob is made; a byte entry's record is
     // read whole by IndexedDB first, as for any operation on it.
-    const { blob } = await store.blob(normalized, '', MAX_WRITTEN_BODY_BYTES, 'exactBodyFrom', true).catch(error => {
+    const reading = range ? store.blobRange(normalized, range, MAX_WRITTEN_BODY_BYTES)
+      : store.blob(normalized, '', MAX_WRITTEN_BODY_BYTES, 'exactBodyFrom', true).then(({ blob }) => blob.type ? blob.slice(0, blob.size, '') : blob);
+    return await reading.catch(error => {
       const why = error.code === 'EISDIR' ? 'not a file'
-        : error.code === 'too-large' ? `too-large: an app-written file is read whole on the web, at most ${MAX_WRITTEN_BODY_BYTES} bytes`
+        : error.code === 'too-large' ? `too-large: ${range ? 'a range of an app-written file' : 'an app-written file'} is read whole on the web, at most ${MAX_WRITTEN_BODY_BYTES} bytes`
         : String(error.message).replace(/^filesystem: (exactBodyFrom: )?/, '');
       throw named(why, error.code);
     });
-    if (range) {
-      const [offset, length] = range;
-      if (offset + length > blob.size) throw named(`the range ends at byte ${offset + length}, past the file's ${blob.size}`, 'range');
-      return blob.slice(offset, offset + length, '');
-    }
-    return blob.type ? blob.slice(0, blob.size, '') : blob;
   } finally { store.close(); }
 }
 

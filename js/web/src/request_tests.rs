@@ -45,8 +45,8 @@ fn a_fetch_keeps_its_redirect_cache_and_long_poll() {
         .is_err());
 }
 
-/// `exactBodyRange` reaches the request beside its file as `[offset, length]`;
-/// a range of any other shape is refused, not dropped.
+/// `exactBodyFrom`'s range reaches the request beside its path as `[start, end]`;
+/// one of any other shape is refused, not dropped.
 #[test]
 fn a_fetch_keeps_its_body_range() {
     let mut module = Module::new("test", "", "revision");
@@ -61,18 +61,26 @@ fn a_fetch_keeps_its_body_range() {
             r#"{{"tag":1,"call":3,"ticket":1,"request":{{"method":"PUT","url":"https://example.test/part","headers":[],"body":"","body_from":"app:/data/a.mp4","body_range":{range}}}}}"#
         )
     };
-    let part = turn("[5242880,5242880]");
-    let Ok(Answer::Later(request)) = module.step(&mut store, "feed", key(), part.as_bytes()) else {
-        panic!("a request")
-    };
-    assert_eq!(request.body_from.as_deref(), Some("app:/data/a.mp4"));
-    assert_eq!(request.body_range, Some((5_242_880, 5_242_880)));
+    for (wire, range) in [
+        ("[5242880,10485760]", (5_242_880, Some(10_485_760))),
+        ("[5242880,null]", (5_242_880, None)),
+    ] {
+        let part = turn(wire);
+        let Ok(Answer::Later(request)) = module.step(&mut store, "feed", key(), part.as_bytes())
+        else {
+            panic!("a request")
+        };
+        assert_eq!(request.body_from.as_deref(), Some("app:/data/a.mp4"));
+        assert_eq!(request.body_range, Some(range));
+    }
     for wrong in [
-        "[9007199254740991,1]",
+        "[0,9007199254740992]",
+        "[2,1]",
         "[1]",
+        "[null,1]",
         "[-1,2]",
         "[0,1.5]",
-        r#"{"offset":0,"length":1}"#,
+        r#"{"start":0,"end":1}"#,
     ] {
         let refused = module.step(&mut store, "feed", key(), turn(wrong).as_bytes());
         assert!(refused.is_err(), "{wrong}");

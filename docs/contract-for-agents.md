@@ -4191,7 +4191,8 @@ HDR and metadata where the host can and says what it wrote
 {"content-type": "image/jpeg"}, exactBodyFrom: path})`, not `readFile` then `body`: the host
 streams the file from disk as it sends (under `fs.read`, with no size bound except 64 MiB on the
 web for a file the app wrote itself), so a 2 MB photo never passes through the answer's 100 ms step
-and a long video costs no memory; a missing or denied file rejects the fetch, naming why. To show an
+and a long video costs no memory; a missing or denied file rejects the fetch, naming why. One part of a file is
+`exactBodyFrom: {path, start, end}`, its bytes from `start` to before `end`. To show an
 upload's percentage while the person goes on, make it a resource's stream with `exactUploadProgress: true`
 (put the body in `init`, as `body` or `exactBodyFrom`; on the web such a stream refuses a
 `Request` that carries its own body, which the browser holds as a ReadableStream):

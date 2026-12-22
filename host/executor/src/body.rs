@@ -172,21 +172,22 @@ fn open_file(
 }
 
 /// The part of a file of `size` bytes a body sends, `(start, length)`: the
-/// whole file, or `range` when it ends within it. A range past the file's
-/// end refuses the request, naming both, before anything is sent.
+/// whole file, or its `range` (`start`, and `end` or the file's end). A bound
+/// past the file's size refuses the request, naming both, before anything is
+/// sent.
 pub(super) fn within(
-    range: Option<(u64, u64)>,
+    range: Option<(u64, Option<u64>)>,
     size: u64,
     path: &str,
 ) -> Result<(u64, u64), Outcome> {
-    let (offset, length) = range.unwrap_or((0, size));
-    let end = offset.saturating_add(length);
-    if end > size {
+    let (start, end) = range.unwrap_or((0, None));
+    let bound = end.unwrap_or(start);
+    if bound > size {
         return Err(refused(format!(
-            "exactBodyFrom {path}: the range ends at byte {end}, past the file's {size}"
+            "exactBodyFrom {path}: the range reaches byte {bound}, past the file's {size}"
         )));
     }
-    Ok((offset, length))
+    Ok((start, end.unwrap_or(size) - start))
 }
 
 /// What one step of a read takes, and what one reader hands over at a time.
@@ -675,10 +676,10 @@ pub(super) fn read_at_most(
         .map_err(|e| Some(named(path, e)))?;
     let fs_error =
         |e: std::io::Error| Some(refused(format!("exactBodyFrom {path}: filesystem: {e}")));
-    if let Some(offset) = from {
+    if let Some(start) = from {
         // The file may have changed while the upload waited for space.
         let size = file.metadata().map_err(fs_error)?.len();
-        within(Some((offset, cap)), size, path).map_err(Some)?;
+        within(Some((start, Some(start + cap))), size, path).map_err(Some)?;
     }
     let limit = cap as usize + usize::from(from.is_none());
     let mut bytes = Vec::with_capacity(limit);

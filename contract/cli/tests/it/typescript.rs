@@ -172,14 +172,13 @@ import type { StreamEvent } from './app.contract.d.ts';
 
 async function valid(url: string, path: string, track: boolean, plain: RequestInit) {
   const r1: Response = await fetch(url, { method: 'PUT', exactBodyFrom: path });
-  const exactBodyRange = { offset: 1, length: 2 };
-  const r2: Response = await fetch(url, { method: 'PUT', exactBodyFrom: path, exactBodyRange, exactUploadProgress: false });
+  const part = { path, start: 1, end: 3 };
+  const r2: Response = await fetch(url, { method: 'PUT', exactBodyFrom: part, exactUploadProgress: false });
   const r3: Response = await fetch(url, { method: 'PUT', exactBodyFrom: path, exactUploadProgress: undefined });
   const r4: Response = await fetch(url, plain);
   const ok: boolean = await fetch(url, {
     method: 'PUT',
-    exactBodyFrom: path,
-    exactBodyRange,
+    exactBodyFrom: { path, start: 1 },
     exactUploadProgress: true,
     exactStream: (e: StreamEvent) => e.type === 'load' && e.status === 200,
   });
@@ -202,8 +201,8 @@ async function valid(url: string, path: string, track: boolean, plain: RequestIn
 }
 
 async function rejected(url: string, path: string, track: boolean) {
-  // @ts-expect-error a file range needs both an offset and a length
-  await fetch(url, { method: 'PUT', exactBodyFrom: path, exactBodyRange: { offset: 0 } });
+  // @ts-expect-error a range of a file says where it starts
+  await fetch(url, { method: 'PUT', exactBodyFrom: { path, end: 3 } });
   // @ts-expect-error #3913: exactUploadProgress: true requires exactStream
   await fetch(url, { method: 'PUT', exactBodyFrom: path, exactUploadProgress: true });
   // @ts-expect-error a dynamic boolean exactUploadProgress without exactStream is refused

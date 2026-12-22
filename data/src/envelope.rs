@@ -546,7 +546,7 @@ fn request_from(json: &Json) -> Result<Request, DataError> {
             _ => return Err(unavailable("turn reply: an invalid exactBodyFrom")),
         },
         body_range: serde_json::from_value(json["body_range"].clone())
-            .map_err(|_| unavailable("turn reply: an invalid exactBodyRange"))?,
+            .map_err(|_| unavailable("turn reply: an invalid exactBodyFrom range"))?,
         body_to: match &json["body_to"] {
             Json::Null => None,
             Json::String(path) => Some(path.clone()),
@@ -701,17 +701,21 @@ mod tests {
 
     #[test]
     fn a_file_range_crosses_a_module_turn_without_rounding() {
-        let mut request = Request::get("https://example.test")
-            .body_from("app:/data/video")
-            .body_range((1 << 53) - 4, 3);
+        let mut request = Request::get("https://example.test").body_from("app:/data/video");
         request.method = "PUT".into();
-        let mut wire = request_json(&request);
-        assert_eq!(request_from(&wire).unwrap(), request);
+        let mut wire = Json::Null;
+        for end in [Some((1 << 53) - 1), None] {
+            request = request.body_range((1 << 53) - 4, end);
+            wire = request_json(&request);
+            assert_eq!(request_from(&wire).unwrap(), request);
+        }
         for bad in [
             json!([1]),
+            json!([null, 1]),
             json!([1, -1]),
             json!([1, 2, 3]),
-            json!([1_u64 << 52, 1_u64 << 52]),
+            json!([2, 1]),
+            json!([0, 1_u64 << 53]),
         ] {
             wire["body_range"] = bad;
             assert!(request_from(&wire).is_err());

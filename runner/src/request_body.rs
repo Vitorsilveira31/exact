@@ -1,9 +1,9 @@
 //! A request body read from an app file, and a reply written to one (LLP 1108 D6 R2).
 use super::{Request, MAX_BODY_FROM_PATH};
 
-/// The largest end of a [`Request::body_range`] (its offset plus its length):
-/// JavaScript's largest safe integer, so a range a module names is exact.
-const MAX_BODY_RANGE_END: u64 = (1 << 53) - 1;
+/// The largest bound of a [`Request::body_range`]: JavaScript's largest safe
+/// integer, so a range a module names is exact.
+const MAX_BODY_RANGE: u64 = (1 << 53) - 1;
 
 impl Request {
     /// With its body read from the app file `path` when the host runs it
@@ -13,31 +13,30 @@ impl Request {
         self
     }
 
-    /// With only `length` bytes of its [`Request::body_from`] file, from
-    /// `offset` (see [`Request::body_range`]): `fetch(url, {exactBodyFrom,
-    /// exactBodyRange: {offset, length}})`.
-    pub fn body_range(mut self, offset: u64, length: u64) -> Self {
-        self.body_range = Some((offset, length));
+    /// With only the bytes of its [`Request::body_from`] file from `start` up
+    /// to `end`, or to the file's end (see [`Request::body_range`]):
+    /// `fetch(url, {exactBodyFrom: {path, start, end}})`.
+    pub fn body_range(mut self, start: u64, end: Option<u64>) -> Self {
+        self.body_range = Some((start, end));
         self
     }
 
     /// Why this request's [`Request::body_from`] is refused, if it is: a
-    /// path that is not `app:/`, a [`Request::body_range`] without one or
-    /// ending past 2^53 - 1, a body beside it, a `GET` or `HEAD`, or work
+    /// path that is not `app:/`, a [`Request::body_range`] without one, out of
+    /// order or past 2^53 - 1, a body beside it, a `GET` or `HEAD`, or work
     /// that is not HTTP. The path's grant and the file are the host's to check.
     pub fn body_from_refusal(&self) -> Option<&'static str> {
         let Some(path) = self.body_from.as_deref() else {
             return self
                 .body_range
                 .is_some()
-                .then_some("exactBodyRange: a range is of an exactBodyFrom file");
+                .then_some("exactBodyFrom: a range needs a path");
         };
-        if self.body_range.is_some_and(|(offset, length)| {
-            offset
-                .checked_add(length)
-                .is_none_or(|end| end > MAX_BODY_RANGE_END)
+        if self.body_range.is_some_and(|(start, end)| {
+            let end = end.unwrap_or(start);
+            start > end || end > MAX_BODY_RANGE
         }) {
-            return Some("exactBodyRange is {offset, length}, two integers from 0 whose sum is at most 9007199254740991");
+            return Some("exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991");
         }
         if !path.starts_with("app:/") {
             Some("exactBodyFrom must be an app:/ path")
