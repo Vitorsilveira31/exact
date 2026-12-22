@@ -123,6 +123,18 @@ fn llp1259_list_helpers_bounded() {
       button "Flip" press=flip(1)
 "#;
     contract::compile(src).expect("compile bounded list prepend and toggle");
+
+    let src = r#"component App:
+  state tags: string[] = []
+  derive flipped = tags.toggle("b")
+  action flip(x: string):
+    tags = tags.toggle(x)
+  view:
+    column:
+      text flipped.length
+      button "Flip" press=flip("a")
+"#;
+    contract::compile(src).expect("compile toggle without a cap");
 }
 
 #[test]

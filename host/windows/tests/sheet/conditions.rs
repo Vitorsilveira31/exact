@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn seeded_percent_binds_before_division_and_keeps_skipped_branches_lazy() {
+    let app = open(
+        "25\t=A1%\t=5/A1%\t=(A1+25)%\t=1-15%\n\
+         =-10%\t=SUM(A1:A1)%\t=IF(1,50%,1/0%)\t=IF(0,%1,2)\t=100%%\n\
+         =1/0%\t=ROUND(1.25,1)%\t=IF(50%>B1,1,0)\t=IF(0,A3%,2)\t=5%2",
+    );
+    for (cell, expected) in [
+        ("B1", "0.25"),
+        ("C1", "20"),
+        ("D1", "0.5"),
+        ("E1", "0.85"),
+        ("A2", "-0.1"),
+        ("B2", "0.25"),
+        ("C2", "0.5"),
+        ("D2", "#ERROR!"),
+        ("E2", "0.01"),
+        ("A3", "#DIV/0!"),
+        ("B3", "0.013"),
+        ("C3", "1"),
+        ("D3", "2"),
+        ("E3", "#ERROR!"),
+    ] {
+        assert_eq!(
+            app.host.text(&format!("value-{cell}")).as_deref(),
+            Some(expected),
+            "{cell}"
+        );
+    }
+}
+
+#[test]
 fn seeded_round_checks_decimal_ties_and_evaluates_only_the_chosen_branch() {
     let app = open(
         "=ROUND(1.005,2)\t=ROUND(-1.005,2)\t=ROUND(125,-1)\t=ROUND(-150,-2)\t=ROUND(0.00000015,7)\n\
@@ -36,8 +67,8 @@ fn seeded_round_checks_decimal_ties_and_evaluates_only_the_chosen_branch() {
 fn seeded_round_fills_and_reopens_each_fee_before_summing() {
     let original = include_str!("../../../../apps/sheet/Tickets.tsv").trim_end();
     let input = original
-        .replace("=ROUND(D3*4.5/100,2)", "")
-        .replace("=ROUND(D4*4.5/100,2)", "");
+        .replace("=ROUND(D3*4.5%,2)", "")
+        .replace("=ROUND(D4*4.5%,2)", "");
     let (mut app, rx) = open_with_wake(&input);
     click(&mut app, "E2");
     for _ in 0..2 {

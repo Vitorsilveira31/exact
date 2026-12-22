@@ -97,3 +97,70 @@ fn seeded_automation_duplicate_titles_follow_their_track_when_queued_next() {
     click(&mut app, "undo-order");
     assert_eq!(names(), [old[1], old[0]]);
 }
+
+#[test]
+fn seeded_number_keys_jump_in_tenths_without_starting_playback() {
+    let root = tempfile::tempdir().unwrap();
+    let queue = Playlist::open(&songs(root.path(), 1)).unwrap();
+    let mut app = Display::with_calls(plan().unwrap(), queue, (640, 480), 96, || {}).unwrap();
+    let show = |frame, _| Ok(frame);
+    app.dispatch(Input::Expose, show).unwrap();
+    let track = app.host.companion().audio.values().next().unwrap().clone();
+    let send = |app: &mut Display<Playlist>, event| {
+        app.host.audio_event(&track, event).unwrap();
+        app.dispatch(Input::Tick, show).unwrap();
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.host.on_media_seek(move |_, s| tx.send(s).unwrap());
+    let plain = Held::default();
+    let half = Input::Stroke("5", plain, false);
+    app.dispatch(half, show).unwrap();
+    send(&mut app, AudioEvent::DurationChange(125.));
+    for input in [
+        Input::Stroke("5", plain, true),
+        Input::Stroke(
+            "5",
+            Held {
+                control: true,
+                ..plain
+            },
+            false,
+        ),
+        Input::Stroke(
+            "5",
+            Held {
+                shift: true,
+                ..plain
+            },
+            false,
+        ),
+        Input::Stroke(
+            "5",
+            Held {
+                meta: true,
+                ..plain
+            },
+            false,
+        ),
+        Input::Stroke("5", Held { alt: true, ..plain }, false),
+        Input::Stroke("12", plain, false),
+    ] {
+        app.dispatch(input, show).unwrap();
+    }
+    assert!(rx.try_recv().is_err());
+    app.dispatch(half, show).unwrap();
+    assert_eq!(rx.try_recv().unwrap(), 62.);
+    app.dispatch(Input::Stroke("2", plain, false), show)
+        .unwrap();
+    app.dispatch(Input::Stroke("9", plain, false), show)
+        .unwrap();
+    assert_eq!(app.host.text("time").as_deref(), Some("1:52 / 2:05"));
+    assert!(rx.try_recv().is_err());
+    send(&mut app, AudioEvent::TimeUpdate(62.));
+    assert_eq!(rx.try_recv().unwrap(), 112.);
+    send(&mut app, AudioEvent::TimeUpdate(112.));
+    app.dispatch(Input::Stroke("0", plain, false), show)
+        .unwrap();
+    assert_eq!(rx.try_recv().unwrap(), 0.);
+    assert!(app.host.companion().audio[&track.node].paused);
+}

@@ -68,6 +68,8 @@ struct ExactSceneNode {
   var generation: UInt32
   var flags: UInt32 = 0
   var frame: CGRect = CGRect(x: 0, y: 0, width: 40, height: 40)
+  var x: CGFloat { frame.minX }
+  var y: CGFloat { frame.minY }
 }
 
 struct ExactSceneImageSource {
@@ -179,7 +181,8 @@ final class Snapshot {
   }
 
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func parent(_ id: UInt32) -> Int64 { -1 }
+  var parents: [UInt32: Int64] = [:]
+  func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func pixelRect(_ box: CGRect, in parent: Int64) -> CGRect { box }
   func name(_ id: UInt32) -> String { names[id] ?? "" }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
@@ -211,6 +214,8 @@ final class SessionView: UIView {
   var sizeReports: [[(UInt32, Float, Float, String)]] = []
   var refusals: [String] = []
 
+  func startNearbyImages(_ scroll: UIScrollView, _ delta: Double) {}
+  func renewNearbyImages() {}
   func configureImageMountProbe(_ view: SceneImageView) {}
   func sessionError() -> String { "" }
   func refuse(_ msg: String) { refusals.append(msg) }
@@ -329,6 +334,73 @@ struct ImageLoadMain {
 
   static func pump() {
     RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+  }
+
+  static func checkImageJump() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    host.contentRect = host.bounds
+    let scroll = UIScrollView(frame: host.bounds)
+    scroll.contentSize = CGSize(width: 320, height: 4000)
+    host.addSubview(scroll)
+    let snap = host.snapshot!
+    let photo = SceneImageView()
+    host.views = [1: scroll, 3: photo]
+    for id in UInt32(1)...3 { snap.nodes[id] = ExactSceneNode(node: id, generation: 1) }
+    snap.parents = [3: 2, 2: 1]
+    snap.nodes[2]?.frame.origin.y = 2000
+    snap.setSource(3, kind: 0, source: "")
+    let distance = Double(scroll.bounds.height + 2 * ImagePriority.overscan)
+    startNearbyImagesHook(host, scroll, distance)
+    host.imageFace(3)
+    check(photo.mountPriority == .visible, "an idle loader changed the initial rank")
+    let url = URL(fileURLWithPath: "/held")
+    host.imageLoader.flights[url] = ImageLoader.Flight()
+    startNearbyImagesHook(host, scroll, distance - 1)
+    host.imageFace(3)
+    check(photo.mountPriority == .visible, "overlapping motion changed the initial rank")
+    startNearbyImagesHook(host, scroll, distance)
+    host.imageFace(3)
+    check(photo.mountPriority == .lookahead, "detached image ignored its new row")
+    snap.nodes[3]?.flags = SceneFlag.imageLazy
+    host.imageFace(3)
+    check(photo.mountPriority == .visible, "lazy image used the jump hint")
+    snap.nodes[3]?.flags = 0
+    host.views[2] = UIScrollView()
+    host.imageFace(3)
+    check(photo.mountPriority == .visible, "jump crossed a nested scroll port")
+    let parent = UIView()
+    parent.transform = CGAffineTransform(rotationAngle: .pi / 8)
+    host.views[2] = parent
+    host.imageFace(3)
+    check(photo.mountPriority == .visible, "jump crossed a rotated ancestor")
+    host.views[2] = nil
+    let missing = snap.nodes.removeValue(forKey: 2)
+    host.imageFace(3)
+    check(photo.mountPriority == .visible, "jump crossed a missing ancestor")
+    snap.nodes[2] = missing
+    scroll.contentOffset.y = 1
+    host.imageFace(3)
+    check(photo.mountPriority == .visible, "jump ignored a changed port")
+    snap.header.revision += 1
+    renewNearbyImagesHook(host)
+    scroll.contentOffset.y = 0
+    host.imageFace(3)
+    check(photo.mountPriority == .visible, "jump reused repeated bounds after publication")
+    scroll.contentOffset.y = 2000
+    scroll.addSubview(photo)
+    host.resetRecycledImage(3, photo)
+    startNearbyImagesHook(host, scroll, -distance)
+    host.imageFace(3)
+    check(photo.mountPriority == .visible && !photo.recycledImage, "recycled image used its old row")
+    renewNearbyImagesHook(host)
+    check(host.imageLoader.landing == nil, "jump survived publication")
+    startNearbyImagesHook(host, scroll, distance + 1)
+    host.refreshImages()
+    check(host.imageLoader.landing == nil, "jump survived refresh")
+    check(host.imageLoader.flights.count == 1, "rank change added a flight")
+    host.imageLoader.flights[url] = nil
   }
 
   static func main() {
@@ -813,6 +885,7 @@ struct ImageLoadMain {
       hero.resetRecycledImage()
       check(hero.image == nil && hero.imageEdges == 0 && hero.subviews.isEmpty, "recycled edge")
     }
+    checkImageJump()
     print("IMAGE_LOAD_RUNTIME_PASSED")
     exit(0)
   }
@@ -904,6 +977,17 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
         );
     }
 
+    let runtime_view = tmp.path().join("ImageView.swift");
+    let view = fs::read_to_string(&image_view).unwrap();
+    let hooks = include_str!("../../swift/ImageLookahead.swift")
+        .split_once("extension SessionView")
+        .unwrap()
+        .0;
+    fs::write(
+        &runtime_view,
+        format!("{view}\nextension SceneImageView {{ var mountPriority: ImagePriority {{ loadPriority }} }}\n{hooks}"),
+    ).unwrap();
+
     // Compile helper for runtime simulator binary.
     let compile = |dir: &Path, host_src: &str, load_src: &str, name: &str| -> PathBuf {
         let host_path = dir.join(format!("{name}_ImageHost.swift"));
@@ -936,7 +1020,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
                 stubs_path.to_str().unwrap(),
                 host_path.to_str().unwrap(),
                 load_path.to_str().unwrap(),
-                image_view.to_str().unwrap(),
+                runtime_view.to_str().unwrap(),
                 image_loader.to_str().unwrap(),
                 decode_sched.to_str().unwrap(),
                 disk_cache.to_str().unwrap(),

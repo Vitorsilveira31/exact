@@ -579,8 +579,6 @@ impl<const SELECT: u32> PublicationState<SELECT> {
     pub(super) fn delta_allowed(&self, allowed: bool, #[cfg(test)] seed: Seed) -> bool {
         #[cfg(test)]
         let allowed = allowed && seed != Seed::FullProjection;
-        #[cfg(exact_native)]
-        let allowed = allowed && !self.sites.snap && !self.sites.reorder;
         // A one-node projection already visits only the affected leaf.
         !cfg!(exact_text_root) && allowed && !self.status.recovering()
     }

@@ -1,5 +1,4 @@
-//! Navigation-keyed projection helpers, back-guard scans, and scene extent accounting
-//! (split from `publication.rs` to stay under the 1,500-line source cap).
+//! Navigation keys, back guards, scene extent and native rows that depend on several nodes.
 use super::*;
 
 // An unpainted box normally has no UIView. Give a local region reader a
@@ -279,5 +278,74 @@ impl Staged {
             last.tables.sides.remove(*r);
         }
         last.tables.sides.merge(rows);
+    }
+}
+
+#[cfg(exact_native)]
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(crate) fn scene_wide(&self) -> bool {
+        self.snap || self.reorder
+    }
+
+    /// A handle depends on its mounted list and row. A snap area depends on every
+    /// ancestor up to its nearest scroller. Read both after assigning host numbers.
+    pub(crate) fn publish_scene_wide(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &NodeNumbers,
+        tables: &mut Tables,
+    ) {
+        if !self.scene_wide() {
+            return;
+        }
+        let sides = &mut tables.sides;
+        let reader = core.reader();
+        if self.reorder {
+            sides.reorders.clear();
+            crate::reorder::publish_reorder(
+                core,
+                &reader,
+                numbers,
+                |id| self.site(core, id),
+                sides,
+            );
+        }
+        if !self.snap {
+            return;
+        }
+        let emit = self
+            .native
+            .and_then(|t| t.snap)
+            .expect("selected snap publisher");
+        sides.snapports.clear();
+        sides.snapareas.clear();
+        let bits = |id| core.reader_extended(id).map_or(0, |e| e.snap);
+        for item in &tables.items {
+            let node = item.node.node;
+            let slot = numbers.id(node).expect("published node");
+            let snap = bits(slot);
+            if snap == 0 {
+                continue;
+            }
+            let row = reader.get(slot).expect("mounted snap node");
+            let frame = core.host_frame(&row);
+            let port = || {
+                let mut at = row.layout?.parent?;
+                let [mut x, mut y, ..] = frame;
+                loop {
+                    let (kind, _) = self.site(core, at)?;
+                    if kind.flags() & exact_scene::flag::SCROLLS != 0 {
+                        return Some((numbers.held(at)?, bits(at) & 0x0f, [x, y]));
+                    }
+                    let parent = reader.get(at)?;
+                    let [dx, dy, ..] = core.host_frame(&parent);
+                    x += dx;
+                    y += dy;
+                    at = parent.layout?.parent?;
+                }
+            };
+            let owner = (snap >> 4 != 0).then(port).flatten();
+            emit(core, slot, node, snap, frame, owner, sides);
+        }
     }
 }

@@ -349,8 +349,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut dialogs = crate::native::Dialogs::default();
         #[cfg(exact_native)]
         let native_links = self.native.copied();
-        #[cfg(exact_native)]
-        let mut snap_nodes = Vec::new();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
             let host = record.map_err(fault)?;
             let row_key = host.key.or_else(|| {
@@ -392,20 +390,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                     stacking.visit(inputs);
                 }
             }
-            #[cfg(exact_native)]
-            if self.snap && native_links.and_then(|t| t.snap).is_some() {
-                let snap = core.reader_extended(host.row.id).map_or(0, |e| e.snap);
-                if snap != 0 {
-                    let parent = host.row.layout.and_then(|l| l.parent);
-                    snap_nodes.push((
-                        host.row.id,
-                        host.node,
-                        snap,
-                        core.host_frame(&host.row),
-                        parent,
-                    ));
-                }
-            }
             tables
                 .items
                 .push(self.row_with_site(core, host, site_pair, &mut tables.sides)?);
@@ -418,37 +402,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 |slot, allow_pop| self.guards_back(core, slot, allow_pop),
                 &mut tables.sides.entries,
             );
-        }
-        #[cfg(exact_native)]
-        if let Some(emit) = native_links.and_then(|t| t.snap) {
-            for (slot, node, snap, frame, parent) in snap_nodes {
-                let port = (snap >> 4 != 0)
-                    .then(|| {
-                        let (mut dx, mut dy) = (frame[0], frame[1]);
-                        let mut at = parent;
-                        while let Some(parent_id) = at {
-                            let Some(parent_row) = reader.get(parent_id) else {
-                                break;
-                            };
-                            let scrolls = self
-                                .site(core, parent_id)
-                                .is_some_and(|(k, _)| k.flags() & exact_scene::flag::SCROLLS != 0);
-                            if scrolls {
-                                let owner = numbers.held(parent_id)?;
-                                let owner_type =
-                                    core.reader_extended(parent_id).map_or(0, |e| e.snap & 0x0f);
-                                return Some((owner, owner_type, [dx, dy]));
-                            }
-                            let parent_frame = core.host_frame(&parent_row);
-                            dx += parent_frame[0];
-                            dy += parent_frame[1];
-                            at = parent_row.layout.and_then(|l| l.parent);
-                        }
-                        None
-                    })
-                    .flatten();
-                emit(core, slot, node, snap, frame, port, &mut tables.sides);
-            }
         }
         #[cfg(exact_native)]
         if let Some(tree) = &mut navigation {
@@ -466,15 +419,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             dialogs.publish(&mut tables, native_links, numbers, &rows, &reader, core)?;
         }
         #[cfg(exact_native)]
-        if self.reorder {
-            crate::reorder::publish_reorder(
-                core,
-                &reader,
-                numbers,
-                |slot| self.site(core, slot),
-                &mut tables.sides,
-            );
-        }
+        self.publish_scene_wide(core, numbers, &mut tables);
         if SELECT & exact_core_plan::PAINT_ORDER != 0 {
             if let Some(stacking) = stacking {
                 stacking.publish(&mut tables, core);
@@ -496,10 +441,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         })
     }
 
-    /// Whether a structural delta changes no node's paint-order contribution: none of the
-    /// removed nodes carried an effective stacking input or paint-order row, every updated
-    /// node keeps its stacking inputs, and every created node has neutral stacking inputs.
-    /// Returns any created dynamic stacking-capable sites to record in `stacking_inputs`.
+    /// Keep ranks when updated inputs agree, no edited parent held a stacking
+    /// descendant and all new inputs are neutral. Retain new dynamic inputs.
     pub(super) fn structure_keeps_stacking(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
@@ -511,17 +454,36 @@ impl<const SELECT: u32> Sites<SELECT> {
             return Some(Vec::new());
         }
         self.check_stacking_updates(core, None, last, &change.updated)?;
-        for &id in &change.removed {
-            let eff = last
-                .stacking_inputs
-                .as_ref()
-                .and_then(|m| m.get(&id))
-                .is_some_and(|i| i.has_effect());
-            let held = numbers
-                .held(id)
-                .is_some_and(|n| last.tables.sides.stacking.contains_key(&u64::from(n)));
-            if eff || held {
-                return None;
+        // A positioned descendant can isolate a later sibling of its wrapper.
+        // Each such source has a paint row even if its wrapper has none. The old
+        // subtree includes any removed or moved child. New children are checked below.
+        let ranks = &last.tables.sides.stacking;
+        if !ranks.is_empty() {
+            for &parent in &change.parents {
+                let start = last.rows.index(parent)?;
+                let mut end = start;
+                while let Some(&node) = last.tables.items[end].children.last() {
+                    end = last.rows.index(numbers.id(node)?)?;
+                }
+                // Items are in preorder. Probe the smaller of this interval and
+                // the sparse paint table, without fetching any retained core row.
+                let descendants = &last.tables.items[start + 1..end + 1];
+                if descendants.len() <= ranks.len() {
+                    for item in descendants {
+                        core.table_work().count(|c| c.entries_compared += 1);
+                        if ranks.contains_key(&u64::from(item.node.node)) {
+                            return None;
+                        }
+                    }
+                } else {
+                    for &key in ranks.keys() {
+                        core.table_work().count(|c| c.entries_compared += 1);
+                        let at = last.rows.index(numbers.id(key as u32)?)?;
+                        if start < at && at <= end {
+                            return None;
+                        }
+                    }
+                }
             }
         }
         let reader = core.reader();
@@ -623,6 +585,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             next.dialogs
                 .publish(tables, self.native.copied(), numbers, rows, &reader, core)?;
         }
+        #[cfg(exact_native)]
+        self.publish_scene_wide(core, numbers, &mut next.tables);
         Ok(next)
     }
 

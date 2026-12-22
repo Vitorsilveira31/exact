@@ -649,7 +649,6 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         let reported = scrollTermsHook(self, revision, id)
         if usesScrollTerms(self) && reported == nil { return }
         let terms = reported ?? ExactScrollTerms()
-        var overlap = terms.overlap
         let old = scrollInsets.applied[id] ?? .init()
         let policy = scrollPolicyHook(self, id)
         let modeChanged = policy?.mode != old.policy?.mode
@@ -673,7 +672,10 @@ func rotatesViewport(from old: CGSize, to size: CGSize, transform: CGAffineTrans
         var returning =
           updatePolicy || modeChanged
           ? setScrollPolicy(scroll, id, route, positions[id], policy?.mode, modeChanged) : nil
+        var overlap = terms.overlap
         #if NAV_CHROME
+          // Before the first sheet report this is the presenting window's overlap.
+          if scroll.window == nil, awaitingSheetBounds(route) { overlap = .init() }
           // A sheet can report its insets before it has received its width.
           // Only the attached column can recover travel from clearance alone.
           let attached =

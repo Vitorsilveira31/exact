@@ -1011,3 +1011,78 @@ component App
         }
     }
 }
+
+#[test]
+fn keyed_siblings_gain_and_lose_isolation_after_a_positioned_descendant_moves() {
+    let plan = contract::compile(
+        r#"component App
+  state items = ["plain", "wrap"]
+  action swap
+    items = items.slice(1).concat(items.slice(0, 1))
+  view
+    column
+      button "Swap" press=swap testId="swap"
+      column
+        for item in items key=item
+          column width=10 height=10 testId=item
+            if item == "wrap"
+              box position="relative" width=10 height=10
+"#,
+    )
+    .unwrap();
+    let mut live = booted(&plan);
+    let mut whole = booted(&plan);
+    whole.engine.tests.seed = Seed::FullProjection;
+    let plain = live.node("plain");
+    for isolated in [true, false] {
+        for host in [&mut live, &mut whole] {
+            assert_eq!(host.apply(&Op::Press("swap")), "(Queued, Accepted)");
+            settle(host).unwrap();
+        }
+        assert_eq!(live.scene.tables(), whole.scene.tables());
+        assert_eq!(
+            live.scene
+                .row::<exact_scene::PaintOrder>(plain)
+                .is_some_and(|(row, _)| row.isolated != 0),
+            isolated
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn unrelated_opacity_does_not_reread_the_rows_of_a_keyed_move() {
+    let src = r#"component App
+  state items = ["a", "b", "c", "d"]
+  action rotate
+    items = items.slice(1).concat(items.slice(0, 1))
+  view
+    column
+      button "Move" press=rotate testId="move"
+      box width=10 height=10 STYLE
+      column
+        for item in items key=item
+          column width=10 height=10
+            box width=8 height=8
+"#;
+    let reads = |style| {
+        let plan = contract::compile(&src.replace("STYLE", style)).unwrap();
+        let mut host = booted(&plan);
+        let rows = |h: &Host| {
+            h.engine
+                .session
+                .as_ref()
+                .unwrap()
+                .core()
+                .counters()
+                .reader_row_reads
+        };
+        let before = rows(&host);
+        assert_eq!(host.apply(&Op::Press("move")), "(Queued, Accepted)");
+        settle(&mut host).unwrap();
+        rows(&host) - before
+    };
+    let plain = reads("");
+    assert!(plain > 0);
+    assert_eq!(reads("opacity=0.6"), plain);
+}

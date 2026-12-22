@@ -13,8 +13,14 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 92] {
+) -> [(PathBuf, &'static str, bool); 93] {
     [
+        (
+            "sheet_window_overlap",
+            "if scroll.window == nil, awaitingSheetBounds(route) { overlap = .init() }",
+            "",
+            "detached sheet borrowed the window overlap",
+        ),
         (
             "fixed_sheet_presenter",
             "if previous != size { sampleSheetPresenter(self) }",

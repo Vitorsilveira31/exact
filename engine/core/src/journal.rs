@@ -20,6 +20,12 @@ pub(crate) struct TouchStamp {
     watermark: usize,
 }
 
+impl<T> Pages<T> {
+    fn restore(&mut self, slot: u32, old: T) -> Result<(), CoreFault> {
+        *self.get_mut(slot).ok_or(CoreFault::OutOfBounds)? = old;
+        Ok(())
+    }
+}
 pub(crate) enum Undo {
     Ticket(crate::door::TicketPreimage),
     Keyed(crate::keyed::Collections, TouchStamp),
@@ -27,6 +33,7 @@ pub(crate) enum Undo {
     Binding(u64, Vec<CellId>),
     Demand(CellId, TouchStamp),
     Layout(u32, TouchStamp),
+    LayoutText(SlotId, TouchStamp, Text),
     LayoutPage(u32),
     Body(crate::style_ir::BodyFont),
     Named(u32),
@@ -232,22 +239,27 @@ impl TxnJournal {
     }
     #[cfg(test)]
     pub(crate) fn drop_layout_records(&mut self) {
-        self.records
-            .retain(|r| !matches!(r, Undo::Layout(..) | Undo::LayoutPage(_)));
+        self.records.retain(|r| {
+            !matches!(
+                r,
+                Undo::Layout(..) | Undo::LayoutText(..) | Undo::LayoutPage(_)
+            )
+        });
     }
     #[cfg(test)]
     pub(crate) fn drop_style_records(&mut self) {
         self.records.retain(|r| !matches!(r, Undo::Style(..)));
     }
-    pub(crate) fn before_body(&mut self, old: crate::style_ir::BodyFont) -> Result<(), CoreFault> {
-        self.records.try_reserve(1)?;
-        self.records.push(Undo::Body(old));
+    fn push(&mut self, undo: Undo) -> Result<(), CoreFault> {
+        self.reserve_one()?;
+        self.record(undo);
         Ok(())
     }
+    pub(crate) fn before_body(&mut self, old: crate::style_ir::BodyFont) -> Result<(), CoreFault> {
+        self.push(Undo::Body(old))
+    }
     pub(crate) fn before_insets(&mut self, values: [i32; 4]) -> Result<(), CoreFault> {
-        self.records.try_reserve(1)?;
-        self.records.push(Undo::Insets(values));
-        Ok(())
+        self.push(Undo::Insets(values))
     }
     pub(crate) fn before_layout_env(
         &mut self,
@@ -258,9 +270,7 @@ impl TxnJournal {
         Ok(())
     }
     pub(crate) fn before_font_viewport(&mut self, old: [f32; 2]) -> Result<(), CoreFault> {
-        self.records.try_reserve(1)?;
-        self.records.push(Undo::FontViewport(old));
-        Ok(())
+        self.push(Undo::FontViewport(old))
     }
     pub(crate) fn before_inset_reader(
         &mut self,
@@ -268,20 +278,31 @@ impl TxnJournal {
         before: u8,
         after: u8,
     ) -> Result<(), CoreFault> {
-        self.records.try_reserve(1)?;
-        self.records.push(Undo::InsetReader(id, before, after));
-        Ok(())
+        self.push(Undo::InsetReader(id, before, after))
     }
     /// Before the box in `slot` is marked as named or unmarked.
     pub(crate) fn before_named(&mut self, slot: u32) -> Result<(), CoreFault> {
-        self.records.try_reserve(1)?;
-        self.records.push(Undo::Named(slot));
-        Ok(())
+        self.push(Undo::Named(slot))
     }
     pub(crate) fn node_touched(&self, slot: u32) -> bool {
         self.node_marks
             .get(slot)
             .is_some_and(|m| m.turn == self.stamp.turn)
+    }
+    // A text write also stages a node write. Only a later box change needs a
+    // full preimage and a layout visit. Record offsets fit in isize, so their
+    // complements never name a real savepoint.
+    pub(crate) fn before_layout_text(&mut self, id: SlotId, text: &Text) -> Result<(), CoreFault> {
+        if let Some(mark) = Self::first(&mut self.layout_marks, id.slot, self.stamp)? {
+            let mut stamp = self.stamp;
+            stamp.watermark = !stamp.watermark;
+            if *mark != stamp {
+                self.records.try_reserve(1)?;
+                self.records.push(Undo::LayoutText(id, *mark, text.clone()));
+                *mark = stamp;
+            }
+        }
+        Ok(())
     }
     pub(crate) fn before_layout(
         &mut self,
@@ -384,10 +405,12 @@ impl TxnJournal {
                         false => None,
                     };
                     session.layout.rollback_row(slot, old)?;
-                    *self
-                        .layout_marks
-                        .get_mut(slot)
-                        .ok_or(CoreFault::OutOfBounds)? = previous;
+                    self.layout_marks.restore(slot, previous)?;
+                }
+                Undo::LayoutText(id, previous, text) => {
+                    let rows = &mut session.layout.rows;
+                    rows.get_mut(id).ok_or(CoreFault::StaleSlot)?.text = text;
+                    self.layout_marks.restore(id.slot, previous)?;
                 }
                 Undo::LayoutPage(slot) => session.layout.rollback_page(slot)?,
                 Undo::Body(old) => session.layout.body = old,
@@ -415,27 +438,13 @@ impl TxnJournal {
                 }
                 Undo::MetaPage(slot) => session.arena.rows.discard_page(slot)?,
                 Undo::Meta(slot, old, previous) => {
-                    *session
-                        .arena
-                        .rows
-                        .get_mut(slot)
-                        .ok_or(CoreFault::OutOfBounds)? = old;
-                    *self
-                        .meta_marks
-                        .get_mut(slot)
-                        .ok_or(CoreFault::OutOfBounds)? = previous;
+                    session.arena.rows.restore(slot, old)?;
+                    self.meta_marks.restore(slot, previous)?;
                 }
                 Undo::NodePage(slot) => session.nodes.rows.discard_page(slot)?,
                 Undo::Node(slot, old, previous) => {
-                    *session
-                        .nodes
-                        .rows
-                        .get_mut(slot)
-                        .ok_or(CoreFault::OutOfBounds)? = old;
-                    *self
-                        .node_marks
-                        .get_mut(slot)
-                        .ok_or(CoreFault::OutOfBounds)? = previous;
+                    session.nodes.rows.restore(slot, old)?;
+                    self.node_marks.restore(slot, previous)?;
                 }
             }
         }

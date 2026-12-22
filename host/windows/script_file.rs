@@ -58,6 +58,10 @@ impl Document {
 }
 
 impl Sources for Document {
+    #[cfg(feature = "button-access")]
+    const COMMAND_BUTTONS: bool = super::LIST_BUTTONS;
+    #[cfg(feature = "button-access")]
+    const SCROLL_BUTTONS: bool = super::LIST_BUTTONS;
     #[cfg(feature = "paired-arrows")]
     const ROOT_GRID: Option<&'static str> = super::ROOT_GRID;
     const TEXT_EXPORT: bool = true;

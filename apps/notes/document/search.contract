@@ -87,7 +87,7 @@ component SearchNotes:
       focus("reading-page")
   action openNote(id: string):
     if id != "" && current.id == id:
-      accepted = byName ? id : `${id}:${line}`
+      accepted = byName ? id : `${id}:${count == 0 ? 0 : prefix.length}`
       close()
   action newNote:
     if canCreate:
@@ -204,4 +204,4 @@ component SearchNotes:
               button "Preview" press=readNote(occurrence) testId="preview" aria-keyshortcuts="Control+R" width=100 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#e5e8e1, #344542)" color="light-dark(#364d48, #edede4)"
           if current.id != "":
             for choice in [current] key=`${choice.id}:${reading}:${page}:${occurrence}:${term}`:
-              button "Open note" id="open" testId="open" press=openNote(choice.id) aria-label=(line > 0 ? `Open ${choice.name} at line ${line}` : `Open ${choice.name} for editing`) width=120 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#285b49, #abdbc7)" color="light-dark(#ffffff, #162d26)"
+              button "Open note" id="open" testId="open" press=openNote(choice.id) aria-label=(count > 1 ? `Open ${choice.name} at line ${line}, match ${occurrence + 1} of ${count}` : line > 0 ? `Open ${choice.name} at line ${line}` : `Open ${choice.name} for editing`) width=120 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#285b49, #abdbc7)" color="light-dark(#ffffff, #162d26)"

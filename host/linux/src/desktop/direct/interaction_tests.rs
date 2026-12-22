@@ -40,6 +40,7 @@ fn seeded_field_selection_only_invalidates_changed_endpoints() {
         anchor: 3,
         cursor: 3,
         scroll: Default::default(),
+        compose: Default::default(),
         mark: None,
         reset: false,
         caret: Default::default(),

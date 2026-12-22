@@ -3770,6 +3770,10 @@ grow = [
   [49, "Offer Format for Markdown documents and bind the choice to the focused selection (LLP 1197 D6)."],
   [71, "Offer Save As without losing a pending autosave or opening a second picker during recovery (LLP 1197 D6)."],
   [214, "Share native Find with Replace, confirm bounded whole-note edits and flush the change for autosave (LLP 1197 D2)."],
+  [2, "Expose visible Notes results and commands alongside the search field (LLP 1197 D1 and D5)."],
+  [5, "Share the Windows build diagnostics for Notes search and Profile (LLP 1197 D1)."],
+  [4, "Map a Notes search result to its original UTF-16 position across Unicode case expansions (LLP 1197 D6)."],
+  [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
 ]
 
 [[piece]]
@@ -3979,6 +3983,13 @@ grow = [
   [2, "Test the Win32 virtual key mapping at the boundary and forward Control with every letter while preserving AltGr (LLP 1197 D1)."],
   [115, "Route system track changes to a minimized queue and reject queued skips after restore, stop, failure or close (LLP 1197 D1)."],
   [141, "Measure and paint the shared Markdown runs with DirectWrite and validate their displayed UTF-16 ranges before presenting (LLP 1197 D3)."],
+  [21, "Order file commands after pending text and refuse commands during composition or a menu (LLP 1197 D5)."],
+  [7, "Opt Chat history into visible message commands without exposing commands in a shared Sheet build (LLP 1197 D5)."],
+  [2, "Accept a picker result on button invocation while keeping focus changes inert (LLP 1197 D1 and D5)."],
+  [3, "Pass the existing modification time to Contract for sorting and labeling files on the current page (LLP 1197 D1)."],
+  [9, "Forward unmodified keypad digits and check number row keys against the active layout for display shortcuts (LLP 1197 D1)."],
+  [2, "Expose visible Local Chat commands and model choices through the Windows button provider (LLP 1197 D5)."],
+  [18, "Identify the authored Contract, manifest and TypeScript inputs in Windows build errors (LLP 1197 D1)."],
 ]
 
 [[piece]]
@@ -4250,6 +4261,7 @@ grow = [
   [75, "Restore a surviving field after the window regains keyboard focus and expose the window focus to assistive clients (LLP 1231.000 D3)."],
   [24, "Choose the direct Wayland presenter per window in builds with command support and verify that command windows stay on GTK (LLP 1231.000 D3)."],
   [327, "Transfer plain text without blocking Wayland input and refuse stale pastes after a field or selection change (LLP 1231.000 D3)."],
+  [93, "Compose local accents and multi-key text in Wayland fields and cancel stale prefixes on editor changes (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

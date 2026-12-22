@@ -1205,6 +1205,21 @@ impl crate::CoreSession {
         })?
     }
 
+    /// Compare frames across all edits since the last publication. A new
+    /// node has no original frame, even if it was edited again in that time.
+    pub fn pending_height_change(&self, id: SlotId) -> bool {
+        let edits = &self.scene.pending.edits;
+        edits.at(id.slot, |h| {
+            let record = edits.read_row(h);
+            let old = record.original.borrow();
+            let (Some(old), StoredEdit::Updated(new)) = (&*old, &record.edit) else {
+                return false;
+            };
+            let row = new.get();
+            row.id == id && row.frame()[3] != old.get().frame()[3]
+        }) == Some(true)
+    }
+
     /// Whether the next delta can be taken without waiting for a receipt.
     pub fn has_revision(&self) -> bool {
         self.scene.flight.is_none() && self.scene.pending.any()

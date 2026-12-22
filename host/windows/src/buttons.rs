@@ -85,7 +85,7 @@ impl Watch {
 
 pub(super) struct Request {
     id: Id,
-    focus: bool,
+    pub(super) focus: bool,
 }
 
 impl Request {
@@ -128,7 +128,7 @@ impl Viewport {
             return;
         }
         #[cfg(feature = "fields")]
-        if C::INPUTS != 0 {
+        if C::INPUTS > 1 {
             return;
         }
         let Some(slot) = self

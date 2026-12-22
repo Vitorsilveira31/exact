@@ -210,6 +210,47 @@ fn seeded_hold_copy_or_save_while_changing_messages() {
 }
 
 #[test]
+fn seeded_chat_buttons_follow_the_preview_and_expire_on_filter() {
+    let messages = serde_json::json!({"messages":[
+        {"role":"user","content":"First"},
+        {"role":"assistant","content":"The\n  茶","images":["cmVk"]},
+        {"role":"user","content":"Last"},
+        {"role":"assistant","content":"","images":["cmVk"]},
+        {"role":"user","content":"  "}
+    ]});
+    let mut app = open(&messages.to_string());
+    let show = |frame, _| Ok(frame);
+    let watch = app.targets().watch_buttons();
+    app.dispatch(Input::Expose, show).unwrap();
+    let row = |name: &str| {
+        watch
+            .current()
+            .iter()
+            .find(|button| button.name == name)
+            .map(|button| button.id)
+            .expect(name)
+    };
+    row("Assistant, message 4, Image");
+    row("You, message 5, Empty message");
+    let last = row("You, message 3, Last");
+    let photo = row("Assistant, message 2, Image · The 茶");
+    app.deliver(watch.invoke(photo).unwrap(), show).unwrap();
+    assert_eq!(app.host.text("body").as_deref(), Some("The\n  茶"));
+    row("Assistant, message 2, Image · The 茶, selected");
+
+    let queued = watch.invoke(last).unwrap();
+    let (face, shown) = app.input_face().unwrap();
+    let mut field = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let edit = field.replace(0..0, "First").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    app.deliver(queued, show).unwrap();
+    assert!(watch.invoke(last).is_none());
+    assert!(watch.focus(photo).is_none());
+    row("You, message 1, First, selected");
+    assert_eq!(app.host.text("body").as_deref(), Some("First"));
+}
+
+#[test]
 fn seeded_contract_history_preserves_messages_and_keyboard_selection() {
     let entries = (0..1200)
         .map(|i| {

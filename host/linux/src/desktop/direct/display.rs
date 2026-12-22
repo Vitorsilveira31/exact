@@ -1,4 +1,4 @@
-use super::{paint::Ground, Model, Rect, ONE};
+use super::{Model, Rect, ONE};
 use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_manager_v3, zwp_text_input_v3,
 };
@@ -49,7 +49,7 @@ struct Buffers {
     each: [(wl_buffer::WlBuffer, bool); 3],
 }
 
-type Footprint = (usize, [u8; 4], Rect);
+type Footprint = (usize, u64, Rect);
 fn span(a: Rect, b: Rect) -> Rect {
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
     Rect::new(
@@ -61,26 +61,28 @@ fn span(a: Rect, b: Rect) -> Rect {
 }
 fn redraw(last: Option<Footprint>, next: Option<Footprint>) -> Option<Rect> {
     let (page, bg, old) = last?;
-    let (free, color, new) = next?;
-    (page == free && bg == color).then(|| span(old, new))
+    let (free, revision, new) = next?;
+    (page == free && bg == revision).then(|| span(old, new))
+}
+
+fn controls(views: &[super::Placed], header: Rect) -> Option<Rect> {
+    views
+        .iter()
+        .map(|p| p.clip)
+        .chain([header])
+        .filter(|r| !r.is_empty())
+        .reduce(span)
 }
 
 impl Model {
     // Every control, including focus and scroll indicators, paints inside its clip.
     fn footprint(&self, page: usize) -> Option<Footprint> {
-        if self.first.is_some() || self.scale != ONE || self.bar_height() != 0 {
+        if self.first.is_some() || self.scale != ONE {
             return None;
         }
-        let Ground::Solid(color) = self.ground else {
-            return None;
-        };
-        let area = self
-            .placed
-            .iter()
-            .map(|p| p.clip)
-            .filter(|r| !r.is_empty())
-            .reduce(span)?;
-        Some((page, color, area))
+        let header = Rect::new(0, 0, self.viewport.0 as i32, self.bar_height());
+        let area = controls(&self.placed, header)?;
+        Some((page, self.ground_revision, area))
     }
 }
 
@@ -252,7 +254,12 @@ pub(super) fn run(
                         m.receive(host, *event);
                     }
                 }
-                Input::Map(map) => host.keyboard = map,
+                Input::Map(map) => {
+                    if let Some(e) = &mut host.editor {
+                        e.compose = Default::default();
+                    }
+                    host.keyboard = map;
+                }
                 Input::Modifiers(d, l, k, g) => {
                     if let Some(map) = &mut host.keyboard {
                         map.masks(d, l, k, g)

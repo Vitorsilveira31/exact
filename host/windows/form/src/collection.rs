@@ -136,23 +136,29 @@ pub(super) fn choose(folder: bool) -> Result<Option<crate::files::Document>, Str
 }
 
 fn resolve(notes: Vec<SelectedNote>, choice: &str) -> Option<(SelectedNote, usize)> {
-    let (id, line) = choice.split_once(':')?;
+    let (id, position) = choice.split_once(':')?;
     let note = notes.into_iter().nth(id.parse().ok()?)?;
-    // A name match returns zero. Text Services counts UTF-16 units
-    // from the first visible character, after any byte order mark.
-    let caret = match line.parse::<usize>().ok()? {
-        0 | 1 => 0,
-        n => {
-            let (end, _) = note.text().match_indices('\n').nth(n - 2)?;
-            note.text()[..=end].encode_utf16().count()
+    // Contract searches lowercase text. Count its UTF-16 units back to
+    // the original scalar, including matches inside expansions such as İ.
+    let mut remaining = position.parse::<usize>().ok()?;
+    let mut caret = 0;
+    for ch in note.text().chars() {
+        for lower in ch.to_lowercase() {
+            if remaining == 0 {
+                return Some((note, caret));
+            }
+            remaining = remaining.checked_sub(lower.len_utf16())?;
         }
-    };
-    Some((note, caret))
+        caret += ch.len_utf16();
+    }
+    (remaining == 0).then_some((note, caret))
 }
 
 impl Sources for Selection {
     const NAMES: &'static [&'static str] = &["selectedNotes"];
     const SINGLE_INPUT: bool = true;
+    const COMMAND_BUTTONS: bool = true;
+    const SCROLL_BUTTONS: bool = true;
     const PICKER_SHORTCUT: Option<&'static (char, &'static str)> = Some(&('n', "new"));
 }
 

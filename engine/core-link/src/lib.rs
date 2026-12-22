@@ -225,7 +225,7 @@ const DYNAMIC_LITERAL_COLOURS: Links = Links {
 const APPKIT_LITERAL_COLOURS: Links = Links {
     styles: Some(&StyleUnit {
         metric: Some(style::appkit_metric),
-        parse: style::parse_literal_colours,
+        parse: |p, b, v| style::product_literal(p, b, v, StyleColumn::Mac, true),
         ..DYNAMIC_STYLES
     }),
     ..DYNAMIC_LITERAL_COLOURS
@@ -274,13 +274,13 @@ fn parse_in<const COLUMN: usize>(
 /// decides is read in that one, at boot and at each later mount, and nothing reads the
 /// process's switch (`exact_kernel_style::style::metrics::set_column`).
 pub const fn dynamic(column: StyleColumn) -> Links {
-    dynamic_for::<BOUND_ROWS>(column)
+    column_links::<BOUND_ROWS, false>(column)
 }
 
 /// Dynamic links for hosts whose scene catalogue admits image nodes even without
 /// `--cfg exact_canvas_images` (such as Apple companion image archives).
 pub const fn dynamic_images(column: StyleColumn) -> Links {
-    dynamic_for::<IMAGE_ROWS>(column)
+    column_links::<IMAGE_ROWS, false>(column)
 }
 
 /// Android can answer account calls in an Auth Tab without opening a partition.
@@ -291,8 +291,14 @@ pub fn android_accounts(mut links: Links, plan: &Plan) -> Links {
     links
 }
 
-const fn dynamic_for<const ROWS: u32>(column: StyleColumn) -> Links {
-    const fn unit<const COLUMN: usize, const ROWS: u32>() -> StyleUnit {
+const fn column_links<const ROWS: u32, const PRODUCT: bool>(column: StyleColumn) -> Links {
+    const fn unit<const COLUMN: usize, const ROWS: u32, const PRODUCT: bool>() -> StyleUnit {
+        if PRODUCT {
+            return StyleUnit {
+                parse: |p, b, v| style::product_literal(p, b, v, METRIC_COLUMNS[COLUMN], false),
+                ..PRODUCT_STYLES
+            };
+        }
         StyleUnit {
             parse: parse_in::<COLUMN>,
             line_height: Some(exact_core_plan::LineHeights::with_theme(parse_in::<COLUMN>)),
@@ -301,12 +307,12 @@ const fn dynamic_for<const ROWS: u32>(column: StyleColumn) -> Links {
         }
     }
     let styles: &'static StyleUnit = match column {
-        StyleColumn::Web => &const { unit::<0, ROWS>() },
-        StyleColumn::Ios => &const { unit::<1, ROWS>() },
-        StyleColumn::Mac => &const { unit::<2, ROWS>() },
-        StyleColumn::Neutral => &const { unit::<3, ROWS>() },
-        StyleColumn::Material => &const { unit::<4, ROWS>() },
-        StyleColumn::Terminal => &const { unit::<5, ROWS>() },
+        StyleColumn::Web => &const { unit::<0, ROWS, PRODUCT>() },
+        StyleColumn::Ios => &const { unit::<1, ROWS, PRODUCT>() },
+        StyleColumn::Mac => &const { unit::<2, ROWS, PRODUCT>() },
+        StyleColumn::Neutral => &const { unit::<3, ROWS, PRODUCT>() },
+        StyleColumn::Material => &const { unit::<4, ROWS, PRODUCT>() },
+        StyleColumn::Terminal => &const { unit::<5, ROWS, PRODUCT>() },
     };
     Links {
         style_column: Some(column),
@@ -510,13 +516,10 @@ fn link_product<const EMIT: bool>(
         (true, _, _) => (terminal(), StyleColumn::Terminal),
         // Computed choices use the parser directly. Give it the same column as the Android session.
         (_, false, AdmissionHost::AndroidCanvas) => (dynamic(StyleColumn::Web), StyleColumn::Web),
-        (_, false, _) => (
-            Links {
-                styles: Some(&PRODUCT_STYLES),
-                ..DYNAMIC
-            },
-            exact_kernel_style::style::metrics::column(),
-        ),
+        (_, false, _) => {
+            let column = exact_kernel_style::style::metrics::column();
+            (column_links::<BOUND_ROWS, true>(column), column)
+        }
         (_, true, AdmissionHost::AppKit) => (APPKIT_LITERAL_COLOURS, StyleColumn::Web),
         _ => (DYNAMIC_LITERAL_COLOURS, StyleColumn::Web),
     };

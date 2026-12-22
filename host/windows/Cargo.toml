@@ -48,7 +48,7 @@ bench = false
 
 [features]
 follow-end = ["display/follow-end"]
-local-chat = ["follow-end", "dep:exact-core-link", "script-file", "local-stream", "text-export", "range-text", "before-unload", "post-attention"]
+local-chat = ["button-access", "follow-end", "dep:exact-core-link", "script-file", "local-stream", "text-export", "range-text", "before-unload", "post-attention"]
 post-attention = ["local-form", "display/post-attention"]
 local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_System_IO"]
 local-form = ["fields", "loopback", "display/loopback-post"]
@@ -135,7 +135,7 @@ paired-fields = ["fields"]
 sheet = ["paired-fields", "paired-arrows", "new-document", "range-text", "script-file", "list-seek", "text-export", "before-unload"]
 list-seek = ["display/list-seek"]
 shortcut-menu = ["display/shortcut-menu"]
-chat = ["file-picker", "fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
+chat = ["button-access", "file-picker", "fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
 embedded-pictures = ["picture-preview", "dep:base64"]
 picture-preview = ["dep:exact-linux-api", "dep:getrandom", "dep:image", "display/smooth-pictures"]
 local-photos = ["picture-preview", "exact-linux-api/local-photos"]
@@ -152,6 +152,7 @@ script-file = [
 folder-drop = ["windows/Win32_UI_Shell", "windows/Win32_UI_WindowsAndMessaging"]
 paired-arrows = ["display/paired-arrows"]
 files = [
+    "button-access",
     "file-picker",
     "paired-arrows",
     "folder-drop",

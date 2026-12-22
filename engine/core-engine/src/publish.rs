@@ -185,8 +185,11 @@ where
         let (change, structural, stacking) =
             self.view
                 .pending_projection::<EDITS>(core, &self.view.numbers, based);
-        let direct_structural =
-            based && self.view.scene.based() && !self.receiver.needs_text_comparison();
+        // A direct delta compares only the edited nodes. Snap and reorder rows can change elsewhere.
+        let direct_structural = based
+            && self.view.scene.based()
+            && !self.view.sites.scene_wide()
+            && !self.receiver.needs_text_comparison();
         #[cfg(exact_host_appkit)]
         let history = self.view.sites.history_policy || self.view.entries.history.is_some();
         // A structural change can replace a guard without touching the root.
@@ -321,6 +324,9 @@ where
                             &self.view.entries.pushed,
                             &self.view.sites.plan,
                         )?;
+                        self.view
+                            .sites
+                            .publish_scene_wide(core, &numbers, &mut next.tables);
                         if self.view.sites.navigation {
                             self.view.sites.publish_tab_bars(
                                 &core.reader(),

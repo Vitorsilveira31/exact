@@ -425,6 +425,56 @@ fn seeded_tall_table_finds_a_total_beyond_three_digit_rows() {
 }
 
 #[test]
+fn seeded_find_errors_skips_literal_labels_and_returns_to_the_draft() {
+    let mut rows = vec![vec![""; 12]; 512];
+    rows[0][1] = "#DIV/0!";
+    rows[1][0] = "=IF(0,1/0,7)";
+    rows[510][11] = "=1/0";
+    rows[511][1] = "=L511";
+    let text = rows
+        .iter()
+        .map(|row| row.join("\t"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut app = open(&text);
+    assert_eq!(app.host.text("matches").as_deref(), Some("2 errors"));
+    let (draft, frame) = app.input_face().unwrap();
+    let mut doc = Document::new(draft.field, frame, "").unwrap();
+    let edit = doc.replace(0..0, "Keep me").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+    key(&mut app, "F3", false);
+    at(&app, "L511", "Error 1 of 2");
+    assert!(app.host.find("apply").is_none());
+    key(&mut app, "F5", false);
+    key(&mut app, "F3", true);
+    at(&app, "B512", "Error 2 of 2");
+    click(&mut app, "next-match");
+    at(&app, "L511", "Error 1 of 2");
+    key(&mut app, "Escape", false);
+    at(&app, "A1", "2 errors");
+    assert_eq!(app.host.field_text(draft.field.node), "Keep me");
+    search(&mut app, "#DIV/0!");
+    at(&app, "B1", "1 of 1");
+}
+
+#[test]
+fn seeded_find_errors_refreshes_after_recalculation_and_undo() {
+    let (mut app, wake) = open_with_wake("=Z1\n2\n3\n=1/0\n=A4");
+    click(&mut app, "previous-match");
+    at(&app, "A5", "Error 3 of 3");
+    key(&mut app, "ArrowUp", false);
+    click(&mut app, "clear-cells");
+    settle(&mut app, &wake);
+    assert_eq!(app.host.text("matches").as_deref(), Some("1 error"));
+    key(&mut app, "F3", false);
+    at(&app, "A1", "Error 1 of 1");
+    click(&mut app, "undo");
+    settle(&mut app, &wake);
+    key(&mut app, "F3", true);
+    at(&app, "A5", "Error 3 of 3");
+}
+
+#[test]
 fn seeded_find_reveals_both_axes_wraps_and_returns_to_the_draft() {
     let mut rows = vec![vec![""; 12]; 512];
     rows[510][11] = "Joanna";
@@ -597,4 +647,58 @@ fn seeded_find_from_the_draft_and_escape_from_a_miss() {
         .unwrap();
     app.deliver(next, show).unwrap();
     at(&app, "A1", "1 of 2");
+}
+
+#[test]
+fn seeded_column_totals_share_one_edit_and_require_every_destination() {
+    let data = "Day\tSales\tCosts\nMon\t12\t5\nTue\t9\t4";
+    for last in ["", "\nTotal\t\t", "\nTotal\t\t0", "\nTotal\t=1-1\t"] {
+        let source = format!("{data}{last}");
+        let (mut app, rx) = open_with_wake(&source);
+        click(&mut app, "C3");
+        key(&mut app, "ArrowUp", true);
+        key(&mut app, "ArrowLeft", true);
+        assert_eq!(app.host.text("range").as_deref(), Some("B2:C3"));
+        if last.ends_with('0') || last.contains('=') {
+            assert!(app.host.find("sum").is_none());
+            assert_eq!(export(&mut app), source);
+            continue;
+        }
+        click(&mut app, "sum");
+        settle(&mut app, &rx);
+        at(&app, "B4", "Values");
+        assert_eq!(app.host.text("value-B4").as_deref(), Some("21"));
+        assert_eq!(app.host.text("value-C4").as_deref(), Some("9"));
+        let label = if last.is_empty() { "" } else { "Total" };
+        let expected = format!("{data}\n{label}\t=SUM(B2:B3)\t=SUM(C2:C3)");
+        assert_eq!(export(&mut app), expected);
+        click(&mut app, "undo");
+        settle(&mut app, &rx);
+        assert_eq!(export(&mut app), source);
+        click(&mut app, "redo");
+        settle(&mut app, &rx);
+        assert_eq!(export(&mut app), expected);
+    }
+}
+
+#[test]
+fn seeded_column_totals_reach_offscreen_columns_but_skip_single_cells() {
+    let mut single = open("2");
+    click(&mut single, "column-A");
+    assert!(single.host.find("sum").is_none());
+
+    let row = "2\t".repeat(25) + "2";
+    let (mut app, rx) = open_with_wake(&format!("{row}\n{row}"));
+    click(&mut app, "all");
+    assert!(app.host.find("Z2").is_none());
+    click(&mut app, "sum");
+    settle(&mut app, &rx);
+    at(&app, "A3", "Values");
+    let formulas = ('A'..='Z')
+        .map(|c| format!("=SUM({c}1:{c}2)"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        export(&mut app).lines().last().unwrap(),
+        formulas.join("\t")
+    );
 }

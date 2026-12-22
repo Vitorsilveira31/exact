@@ -6,7 +6,7 @@ type Row = { index: number, cells: Cell[] }
 type FillLimit = { row: number, column: number, lastRow: number, lastColumn: number }
 type Sheet = {
   start: number, firstFormula: number, firstForward: number, columns: string[], rows: Row[],
-  limits: FillLimit[], formulas: number, error: string, tsv: string,
+  limits: FillLimit[], formulas: number, errors: number[], error: string, tsv: string,
 }
 
 const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -167,12 +167,17 @@ function formula(
     if (!decimal.test(token)) throw "#ERROR!"
     return Number(token)
   }
+  function factor(depth: number, evaluate: boolean): number {
+    let value = atom(depth, evaluate)
+    while (take("%")) value /= 100
+    return value
+  }
   function product(depth: number, evaluate: boolean): number {
-    let n = atom(depth, evaluate)
+    let n = factor(depth, evaluate)
     while (true) {
-      if (take("*")) n *= atom(depth, evaluate)
+      if (take("*")) n *= factor(depth, evaluate)
       else if (take("/")) {
-        const d = atom(depth, evaluate)
+        const d = factor(depth, evaluate)
         if (evaluate && d === 0) throw "#DIV/0!"
         if (evaluate) n /= d
       } else return n
@@ -322,7 +327,7 @@ function csvRow(line: string, row: number): string[] {
 
 export function calculate(input: string, edits: readonly Edit[], csv: boolean, boundary: readonly Row[], replay: number): Sheet {
   const empty = (error: string): Sheet => ({
-    start: 0, firstFormula: 0, firstForward: 0, columns: [], rows: [], limits: [], formulas: 0, error, tsv: "",
+    start: 0, firstFormula: 0, firstForward: 0, columns: [], rows: [], limits: [], formulas: 0, errors: [], error, tsv: "",
   })
   if (input.length > 65536) return empty("Open a smaller table (64 KiB maximum).")
   if (input.includes("\u0000")) return empty("Remove null characters before opening this table.")
@@ -453,6 +458,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const limits: FillLimit[] = []
   const results = new Map<number, number | string>()
   const ranges = new Map<number, Summary>()
+  const errors: number[] = []
   let formulas = 0
   let reads = 0
   let firstForward = data.length
@@ -509,6 +515,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
           const n = read(r, c, 0)
           if (r >= start) result = typeof n === "number" ? String(Number(n.toPrecision(12))) : n
         } catch (e) {
+          errors.push(r * width + c)
           issue = true
           result = typeof e === "string" ? e : "#ERROR!"
         }
@@ -546,5 +553,5 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const bytes = rows[rows.length - 1].cells[width - 1].sourceBytes - 1 + byteLength(prefix) + suffix.length
   const tsv = bytes > 65536 ? ""
     : prefix + data.map(row => row.join("\t") + "\t".repeat(width - row.length)).join("\n") + suffix
-  return { start, firstFormula, firstForward, columns, rows, limits, formulas, error: "", tsv }
+  return { start, firstFormula, firstForward, columns, rows, limits, formulas, errors, error: "", tsv }
 }

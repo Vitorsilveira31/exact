@@ -4,6 +4,7 @@ type Entry = {
   folder: bool,
   file: bool,
   size: number,
+  modified: number,
   index: number,
   line: number,
   excerpt: string,
@@ -32,19 +33,19 @@ type Visit = {
   term: string,
   filter: string,
   descending: bool,
-  largest: bool,
+  pageOrder: string,
 }
 
 fn firstVisit(visits: Visit[]) -> Visit:
   match visits.at(0) {
     case some(visit) => visit,
-    case none => Visit(child="", page=0, term="", filter="", descending=false, largest=false)
+    case none => Visit(child="", page=0, term="", filter="", descending=false, pageOrder="")
   }
 
 fn entryAt(entries: Entry[], index: number) -> Entry:
   match entries.at(index) {
     case some(item) => item,
-    case none => Entry(id="", name="", folder=false, file=false, size=0, index=-1, line=0, excerpt="")
+    case none => Entry(id="", name="", folder=false, file=false, size=0, modified=0, index=-1, line=0, excerpt="")
   }
 
 fn moveTo(key: string, index: number, count: number) -> number:
@@ -64,6 +65,9 @@ fn fileSize(bytes: number) -> string:
 
 fn byteCount(size: number) -> string:
   `${size} ${size == 1 ? "byte" : "bytes"}`
+
+fn modifiedAt(ms: number) -> string:
+  ms == 0 ? "Date unknown" : `${formatDate(ms, 0, "iso")} ${formatTime(ms, 0, "short")} UTC`
 
 fn entryLabel(item: Entry) -> string:
   `${item.name}, ${item.folder ? "folder" : item.file ? byteCount(item.size) : "unavailable"}`
@@ -90,7 +94,7 @@ component Files:
   state search = ""
   state inText = false
   state descending = false
-  state largest = false
+  state pageOrder = ""
   state choice = ""
   state rangeFrom = ""
   state rangeTo = ""
@@ -106,7 +110,8 @@ component Files:
   derive nameFilter = overview && query != listing.term ? query.toLowerCase() : ""
   derive names = nameFilter == "" ? directoryNames : directoryNames.filter(name => name.toLowerCase().includes(nameFilter))
   derive wholePage = needle == "" || query == listing.term
-  derive ordered = largest ? sortBy(listing.entries, item => item.file ? item.size : item.folder ? -1 : -2, "desc") : listing.entries
+  derive newest = pageOrder == "newest"
+  derive ordered = pageOrder == "" ? listing.entries : sortBy(listing.entries, item => item.file ? (newest ? item.modified : item.size) : item.folder ? -1 : -2, "desc")
   derive entries = wholePage ? ordered : ordered.filter(item => item.name.toLowerCase().includes(needle))
   derive crossed = returning && pageStep != 0
   derive edge = pageStep > 0 && listing.page == page ? 0 : entries.length - 1
@@ -193,33 +198,33 @@ component Files:
     browse(folderId, listing.page + delta, listing.term)
     pageStep = delta
     returning = true
-  action orderBySize:
+  action sortPage(mode: string):
     let keep = multiple || cursor < 0 ? "" : picked
     clearRange()
     returning = false
     choice = keep
-    largest = !largest
+    pageOrder = pageOrder == mode ? "" : mode
     if keep != "":
       scrollIntoView("entries", keep, block="nearest")
   action reverseOrder:
-    largest = false
+    pageOrder = ""
     descending = !descending
     browse(folderId, 0, listing.term)
   action openFolder(id: string):
     future = []
-    largest = false
+    pageOrder = ""
     if id == "":
       parents = []
     filtering = false
     inText = false
     browse(id, 0, "")
   action remember(child: string):
-    let visit = Visit(child=child, page=listing.page, term=listing.term, filter=filtering ? query : "", descending=descending, largest=largest)
+    let visit = Visit(child=child, page=listing.page, term=listing.term, filter=filtering ? query : "", descending=descending, pageOrder=pageOrder)
     parents = [visit].concat(parents.slice(0, 31))
   action restoreVisit(id: string, visit: Visit):
     filtering = query != "" && query == visit.filter
     descending = visit.descending
-    largest = visit.largest
+    pageOrder = visit.pageOrder
     inText = false
     browse(id, visit.page, visit.term)
   action descend(item: Entry):
@@ -234,7 +239,7 @@ component Files:
     let previous = firstVisit(parents)
     parents = parents.slice(1)
     if restore:
-      let visit = Visit(child=previous.child, page=inText ? 0 : listing.page, term=inText ? "" : listing.term, filter=filtering && !inText ? query : "", descending=descending, largest=largest)
+      let visit = Visit(child=previous.child, page=inText ? 0 : listing.page, term=inText ? "" : listing.term, filter=filtering && !inText ? query : "", descending=descending, pageOrder=pageOrder)
       future = [visit].concat(future.slice(0, 31))
       restoreVisit(listing.up, previous)
       returning = true
@@ -250,7 +255,7 @@ component Files:
   action findText:
     if !pending(listing) && !failed(listing) && canFind:
       filtering = true
-      largest = false
+      pageOrder = ""
       inText = true
       browse(folderId, 0, query)
   action choose(item: Entry, index: number, event: MouseEvent):
@@ -518,8 +523,9 @@ component Files:
             row height=24 align-items="center" gap=8 flex-shrink=0:
               text (showing && listing.term != "" ? `${listing.location}   ·   ${listing.term}` : listing.location) font-size=16 font-weight=600 color="light-dark(#147563, #79d7c0)" flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="location"
               if !showing:
-                if !inText && !pending(listing) && (listing.total > 1 || largest):
-                  button (largest ? "✓ Largest on page" : "Largest on page") press=orderBySize aria-label="Largest files first on this page" aria-pressed=largest width=132 height=24 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color=(largest ? "light-dark(#ffffff, #12312b)" : "light-dark(#1a594f, #97e4d9)") background-color=(largest ? "light-dark(#146657, #8cdeca)" : "light-dark(#e0eeec, #194b45)") testId="largest"
+                if !inText && !pending(listing) && (listing.total > 1 || pageOrder != ""):
+                  for mode in ["newest", "largest"] key=mode:
+                    button ((pageOrder == mode ? "✓ " : "") + (mode == "newest" ? "Newest on page" : "Largest on page")) press=sortPage(mode) aria-label=(mode == "newest" ? "Recently modified files first on this page" : "Largest files first on this page") aria-pressed=(pageOrder == mode) width=132 height=24 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color=(pageOrder == mode ? "light-dark(#ffffff, #12312b)" : "light-dark(#1a594f, #97e4d9)") background-color=(pageOrder == mode ? "light-dark(#146657, #8cdeca)" : "light-dark(#e0eeec, #194b45)") testId=mode
                 button (descending ? "Z–A" : "A–Z") press=reverseOrder aria-label=(descending ? "Name, descending. Sort ascending" : "Name, ascending. Sort descending") width=46 height=24 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)" testId="order"
             if canSearch || canFind || inText:
               row height=30 align-items="center" gap=8 flex-shrink=0:
@@ -555,10 +561,10 @@ component Files:
           if !showing && entries.length == 0:
             text (inText ? listing.total == 0 ? "No .md or .txt names in this folder." : hits > 0 ? "No results match the name filter." : listing.more ? "No hits on this page. Try Next." : "No hits on this page." : listing.total == 0 ? (listing.term == "" ? "This folder is empty." : "No names match this search. Change the filter or end the search.") : "No matches on this page. Change the filter or search the folder.") font-size=16 color="light-dark(#526374, #c1d2dd)" flex=1 testId="empty-filter"
           if !showing && !readingText && entries.length > 0:
-            for term in [needle] key=(largest ? `size-${term}` : `name-${term}`):
+            for term in [needle] key=`${pageOrder}-${term}`:
               list id="entries" virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=42 background-color="light-dark(#ffffff, #202b34)" testId="entries":
                 for item, i in entries key=item.id:
-                  button id=item.id appearance="none" text-align="start" keydown=navigate(i) press=choose(item, i) contextmenu=select(item) contextPopover="file-actions" padding=0 height=42 width="100%" aria-pressed=(marked.includes(item.id) ? "true" : "false") aria-label=(inText ? `${item.name}, line ${item.line}, ${item.excerpt}` : entryLabel(item)) testId=`open-${item.index}`:
+                  button id=item.id appearance="none" text-align="start" keydown=navigate(i) press=choose(item, i) contextmenu=select(item) contextPopover="file-actions" padding=0 height=42 width="100%" aria-pressed=(marked.includes(item.id) ? "true" : "false") aria-label=(inText ? `${item.name}, line ${item.line}, ${item.excerpt}` : newest && item.file ? `${entryLabel(item)}, modified ${modifiedAt(item.modified)}` : entryLabel(item)) testId=`open-${item.index}`:
                     row width="100%" height=42 align-items="center" gap=12 box-sizing="border-box" padding-left=16 padding-right=18 background-color=(picked == item.id ? "light-dark(#daeee9, #194b45)" : multiple && marked.includes(item.id) ? "light-dark(#e6f4f1, #223f40)" : "light-dark(#ffffff, #202b34)"):
                       column width=20 height=20 justify-content="center" flex-shrink=0:
                         if item.folder:
@@ -574,6 +580,8 @@ component Files:
                           text `${item.line} · ${item.excerpt}` color="light-dark(#425765, #c0cdd4)" font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId=`line-${item.index}`
                       if multiple && marked.includes(item.id):
                         text "✓" font-weight=600 font-size=16 color="light-dark(#146657, #8cdeca)" testId=`check-${item.index}`
+                      if newest && item.file:
+                        text modifiedAt(item.modified) testId=`modified-${item.index}` font-size=13 color="light-dark(#49616b, #adc7d3)" white-space="nowrap"
                       text (item.folder ? "Folder   ›" : item.file ? fileSize(item.size) : "Unavailable") testId=`size-${item.index}` font-size=13 color="light-dark(#49616b, #adc7d3)" white-space="nowrap"
           if multiple:
             row height=32 flex-shrink=0 align-items="center" gap=8:

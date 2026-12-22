@@ -96,6 +96,8 @@ struct ExactSceneHeader { var session: UInt64 = 7; var revision: UInt64 = 1; var
 struct ExactSceneNode {
   var node: UInt32 = 0; var generation: UInt32 = 1; var kind: UInt32 = 3; var flags: UInt32 = 0
   var frame = CGRect.zero
+  var x: CGFloat { frame.minX }
+  var y: CGFloat { frame.minY }
 }
 struct ExactSceneSlop { var top: Float = 0; var left: Float = 0; var bottom: Float = 0; var right: Float = 0 }
 struct ExactSceneImageSource { var kind: UInt32 = 0 }
@@ -121,9 +123,15 @@ func classifyImagePriority(frame: CGRect, contentRect: CGRect, inWindow: Bool) -
 final class ImageLoader {
   var flights: [Int: Int] = [:]
   var priorityRebalancePending = false
+  weak var landing: UIScrollView?
+  var landingBounds = CGRect.zero
 }
 final class SceneImageView: UIView {
-  var hasDeferredLazyLoad = false
+  var checks = 0
+  var hasDeferredLazyLoad: Bool {
+    checks += 1
+    return false
+  }
   var hasActiveImageInterest = false
   var recycledImage = false
   var listSymbol = false
@@ -264,6 +272,16 @@ struct ButtonFaceSizeMain {
     window.addSubview(host)
     window.isHidden = false
     let snap = host.snapshot!
+
+    let prior = SessionView()
+    let photo = SceneImageView()
+    prior.views[1] = photo
+    prior.imageLoader.flights[1] = 1
+    prior.scheduleImagePriorityRebalance()
+    check(prior.imageLoader.priorityRebalancePending, "active image reprioritization was skipped")
+    prior.imageLoader.flights.removeAll()
+    prior.scheduleImagePriorityRebalance()
+    check(photo.checks == 0, "repeated scroll scanned a view before its pending update")
 
     // Case 1: padding=0, gap=4, font-size=12 clock.arrow.circlepath + 13.005pt wrapping caption.
     let btn1 = SceneButton(type: .system)

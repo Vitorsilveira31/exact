@@ -27,9 +27,17 @@ Android `image` decodes raster files only. The build fails with
 `android-svg-image` when a reachable `image` names a literal `.svg`
 path under `assets/`. Use an inline `svg` or a PNG asset instead.
 An iOS build draws each such `.svg` asset to a PNG and keeps the
-original file. It draws static shapes and gradients but no text, and
-loads no external resources or embedded images. The build fails when it
-cannot draw the file or the drawing's longest edge exceeds 4096 pixels.
+original file. It also draws complete `.svg` paths under `assets/` that
+an `image` source names in the arms of an enum or option `match`, or
+takes from a literal list through `for` or a `match` on `.at()`. Write
+the list in place or in a `state` or `derive`: the build does not follow
+a `data` list. It also does not draw a path held in a string `state`,
+read from a record field or interpolated from a list item, such as
+`` `assets/icons/${name}.svg` ``. The build draws static shapes and
+gradients but no text, and loads no external resources or embedded
+images. For a path written directly or in a ternary, the build fails
+when it cannot draw the file or the drawing's longest edge exceeds 4096
+pixels. It skips such a file when only a `match` or a list selects it.
 
 ```sh
 out="$HOME/exact-release"

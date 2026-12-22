@@ -17,6 +17,8 @@ impl Session {
 impl Sources for Session {
     const NAMES: &'static [&'static str] = &["transcript"];
     const SINGLE_INPUT: bool = true;
+    const COMMAND_BUTTONS: bool = true;
+    const SCROLL_BUTTONS: bool = true;
     const TEXT_EXPORT: bool = true;
     const POST_ATTENTION: Option<(&'static str, &'static str)> = Some(("flash", "complete"));
 

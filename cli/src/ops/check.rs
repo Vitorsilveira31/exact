@@ -157,13 +157,9 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
     if hosts.is_empty() {
         return None;
     }
-    let buffer = if stdin {
-        match check_stdin() {
-            Ok(text) => Some(text),
-            Err(out) => return Some(out),
-        }
-    } else {
-        None
+    let buffer = match stdin.then(check_stdin).transpose() {
+        Ok(text) => text,
+        Err(out) => return Some(out),
     };
     let run = |host| {
         let mut check = request.clone();
@@ -421,10 +417,17 @@ pub(super) fn check_source(
         }
         let app_dir = map.compiled_app_root();
         let manifest_file;
-        if host == "android" {
-            if let Some((manifest, bytes)) = map.admitted_manifest() {
-                let world = manifest.json.pointer("/worlds/world").is_some();
-                if let Err(message) = exact_android_tool::minimum_sdk(&manifest.json, world) {
+        if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
+            let world = manifest.json.pointer("/worlds/world").is_some();
+            match exact_android_tool::minimum_sdk(&manifest.json, world) {
+                // Packaging checks these alongside the libraries produced by Gradle.
+                Ok(api) if request.verb == "check" || request.flags.get("plan") == Some(&true) => {
+                    if let Err(message) = exact_android_tool::check_manifests(&plan, app_dir, api) {
+                        findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                    }
+                }
+                Ok(_) => {}
+                Err(message) => {
                     manifest_file = app_dir.join("app.json");
                     let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
                     finding.range =

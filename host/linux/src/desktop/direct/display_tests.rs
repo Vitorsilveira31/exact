@@ -51,14 +51,35 @@ fn seeded_edit_reply_can_follow_the_local_field_frame() {
 
 #[test]
 fn seeded_redraw_erases_old_controls_only_on_matching_pages() {
-    let old = Some((0, [0; 4], Rect::new(20, 5, 80, 10)));
+    let old = Some((0, 8, Rect::new(20, 5, 80, 10)));
     let moved = Rect::new(10, 20, 50, 20);
-    let next = Some((0, [0; 4], moved));
+    let next = Some((0, 8, moved));
     assert_eq!(redraw(old, next), Some(Rect::new(10, 5, 90, 35)));
-    assert_eq!(redraw(old, Some((1, [0; 4], moved))), None);
-    assert_eq!(redraw(old, Some((0, [1; 4], moved))), None);
+    assert_eq!(redraw(old, Some((1, 8, moved))), None);
+    assert_eq!(redraw(old, Some((0, 9, moved))), None);
     assert_eq!(redraw(old, None), None);
     assert_eq!(redraw(None, next), None);
+}
+
+#[test]
+fn seeded_damage_includes_the_header_and_the_visible_part_of_each_control() {
+    use super::super::Placed;
+    let header = Rect::new(0, 0, 800, 34);
+    let field = Placed {
+        index: 1,
+        rect: Rect::new(-20, 34, 440, 60),
+        clip: Rect::new(0, 34, 420, 34),
+    };
+    let hidden = Placed {
+        index: 2,
+        rect: Rect::new(0, 650, 20, 80),
+        clip: Rect::new(0, 650, 20, 0),
+    };
+    assert_eq!(controls(&[], Rect::default()), None);
+    assert_eq!(
+        controls(&[field, hidden], header),
+        Some(Rect::new(0, 0, 800, 68))
+    );
 }
 
 delegate_noop!(Surface: ignore wl_registry::WlRegistry);

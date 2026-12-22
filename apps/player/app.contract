@@ -128,9 +128,14 @@ component Player:
       scrollIntoView("tracks", track.id, block="nearest")
     expanded = !expanded
   action transport(key: string, event: KeyboardEvent):
-    if seekable && (key == "ArrowLeft" || key == "ArrowRight") && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && !event.repeat:
-      jump(cursor + (key == "ArrowRight" ? 10 : -10))
-      preventDefault()
+    if seekable && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && !event.repeat:
+      let tenth = key.length == 1 ? "0123456789".indexOf(key) : -1
+      if tenth >= 0:
+        jump(floor(duration * tenth / 10))
+        preventDefault()
+      elif key == "ArrowLeft" || key == "ArrowRight":
+        jump(cursor + (key == "ArrowRight" ? 10 : -10))
+        preventDefault()
     if key == "k" && event.ctrlKey && !event.altKey && !event.metaKey:
       if !event.repeat:
         if event.shiftKey:
