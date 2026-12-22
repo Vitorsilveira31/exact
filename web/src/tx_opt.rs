@@ -446,7 +446,9 @@ fn subtree_static_pure(plan: &Plan, id: usize, allow_local_item: bool) -> bool {
     let node = plan.node(node_id);
     let kind = NodeType::from_wire(node.node_type);
     if matches!(kind, Some(Head | Canvas | Control | Video | NativeView))
-        || node.handlers.len > 0
+        // Repeated boxes need the row key that adoption adds to the static site key.
+        || (allow_local_item && route_scroll::is_scroller(plan, id, &node))
+        || !node.handlers.is_empty()
         || crate::control::row_kind(plan, id, &node) != 0
         || crate::list_window::pitch(plan, node_id).is_some()
         || crate::mode::has_pin(plan, node_id)
@@ -512,12 +514,10 @@ pub(crate) fn defer_nav_eligible(
 
 /// The cold session owns the key. The deferred router needs the privacy rules after it.
 fn split_scope(session: &str) -> Result<(&str, &str), String> {
-    let (_, scope) = session
+    session
         .split_once("const scopeKey=")
-        .ok_or("defer_nav: missing scopeKey")?;
-    scope
-        .split_once(';')
-        .ok_or_else(|| "defer_nav: unterminated scopeKey".into())
+        .and_then(|(_, scope)| scope.split_once(';'))
+        .ok_or_else(|| "defer_nav: expected a complete scopeKey declaration".into())
 }
 
 /// Emit the minimal inline cold route-session core (~1.1 KB raw / ~530 B br) that preserves

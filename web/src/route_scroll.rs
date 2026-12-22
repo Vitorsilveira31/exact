@@ -200,31 +200,32 @@ r.addEventListener('load',()=>{if(routeScrollWaiting)routeScrollRestore(true);},
 "#;
 
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
-    use crate::{mode::style, projection::props, routes::split::literal_value};
-    use exact_kernel_style::{NodeType, Overflow, PropId, StyleId};
     plan.nodes
         .iter()
         .enumerate()
-        .filter(|(site, node)| {
-            if NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default) {
-                return true;
-            }
-            let axis = |id| match style(plan, node, id) {
-                None => Some(Overflow::Visible),
-                Some(b) => literal_value(plan, b.expr).and_then(Overflow::from_name),
-            };
-            let (Some(x), Some(y)) = (axis(StyleId::OverflowX), axis(StyleId::OverflowY)) else {
-                return true;
-            };
-            let scrolls = |value, offset| match value {
-                Overflow::Clip | Overflow::Visible => false,
-                Overflow::Hidden => props::has_prop(plan, *site, offset),
-                _ => true,
-            };
-            scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
-        })
-        .map(|(i, _)| i)
+        .filter_map(|(i, node)| is_scroller(plan, i, &node).then_some(i))
         .collect()
+}
+
+pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow) -> bool {
+    use crate::{mode::style, projection::props, routes::split::literal_value};
+    use exact_kernel_style::{NodeType, Overflow, PropId, StyleId};
+    if NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default) {
+        return true;
+    }
+    let axis = |id| match style(plan, node, id) {
+        None => Some(Overflow::Visible),
+        Some(b) => literal_value(plan, b.expr).and_then(Overflow::from_name),
+    };
+    let (Some(x), Some(y)) = (axis(StyleId::OverflowX), axis(StyleId::OverflowY)) else {
+        return true;
+    };
+    let scrolls = |value, offset| match value {
+        Overflow::Clip | Overflow::Visible => false,
+        Overflow::Hidden => props::has_prop(plan, site, offset),
+        _ => true,
+    };
+    scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
 }
 
 /// The first link remembers the entry it leaves. The router that comes with it reads the places
@@ -234,11 +235,23 @@ pub(crate) fn leave(plan: &Plan) -> &'static str {
     pick(boxes, "r._left??=navigation.transition?.from;")
 }
 
-/// The scroll boxes and their parents. Their keys make the path that history keeps for a box.
+/// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.
+/// Keep the rest of each scroll path in case a static block skips its descendants.
 pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
-    let path = |site| crate::mode::ancestry(plan, Some(NodesId(site as u32)));
-    let sites = scroll_kinds(plan).into_iter().flat_map(path);
-    sites.map(|id| id.0).collect()
+    let mut kept = std::collections::BTreeSet::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        if !is_scroller(plan, site, &node) || plan.repeated(node.arm) {
+            continue;
+        }
+        let mut id = NodesId(site as u32);
+        while let Some(parent) = crate::mode::parent(plan, &plan.node(id)) {
+            if !plan.node(parent).handlers.is_empty() || !kept.insert(id.0) {
+                break;
+            }
+            id = parent;
+        }
+    }
+    kept
 }
 
 pub(crate) fn capture_nodes(

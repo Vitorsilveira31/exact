@@ -462,6 +462,10 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
         "        column:\n",
         "          column:\n",
+        "            scroll height=120 testId=\"public\":\n",
+        "              text \"Public\"\n",
+        "        column:\n",
+        "          column:\n",
         "            for name in [\"a\", \"b\"] key=name:\n",
         "              scroll height=200:\n",
         "                column:\n",
@@ -504,10 +508,12 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
             .collect();
         assert!(!page.contains("function routeMove("));
         assert_eq!(router.len(), 1);
-        // The page is published without its keys, and the router needs them once it has woken. A
-        // static block wakes as one row, so both scroll boxes and their three parents keep theirs.
+        // The outer column gets a row. Only its inner column and static box need keys
+        // in the markup. Repeated boxes get distinct keys when their rows are adopted.
         let keys = page.matches(" data-k=\"n").count();
-        assert_eq!(keys, if boxes { 5 } else { 0 });
+        assert_eq!(keys, if boxes { 2 } else { 0 });
+        let about = std::fs::read_to_string(out.join("about/index.html")).unwrap();
+        assert!(!about.contains(" data-k=\"n"));
         assert!(chunks
             .concat()
             .contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
