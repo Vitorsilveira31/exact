@@ -529,7 +529,7 @@ impl FragmentArena {
         }
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
-        s.fragments.insert_fresh_cap(id, 64, || (f, 1));
+        s.fragments.insert_fresh_with(id, || (f, 1));
         id
     }
     /// Interns `space` (normalized against `deps` and `hints`), stamps `f.key = (space_id, epoch)`,
@@ -564,7 +564,7 @@ impl FragmentArena {
         }
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
-        s.fragments.insert_fresh_cap(id, 64, || (f, 1));
+        s.fragments.insert_fresh_with(id, || (f, 1));
         id
     }
     /// Interns `space` (normalized against `deps` and `hints`) and constructs a simple leaf
@@ -599,7 +599,7 @@ impl FragmentArena {
             width: size.width,
             height: size.height,
         };
-        s.fragments.insert_fresh_cap(id, 64, || {
+        s.fragments.insert_fresh_with(id, || {
             (
                 Fragment {
                     node,
@@ -836,6 +836,36 @@ impl FragmentArena {
     pub(crate) fn retain_space(&self, id: SpaceId) {
         self.store.borrow_mut().retain_space_inner(id);
     }
+    #[inline]
+    pub(crate) fn retain_fragment_space(&self, frag: FragmentId) -> SpaceId {
+        let mut s = self.store.borrow_mut();
+        let id = s.fragments.get(&frag).expect("unknown fragment").0.key.0;
+        s.retain_space_inner(id);
+        id
+    }
+    #[inline]
+    pub(crate) fn drain_releases_direct(&self, limit: usize) -> usize {
+        let mut storage = self.store.borrow_mut();
+        if storage.pending.is_empty() {
+            return 0;
+        }
+        for i in 0..limit {
+            let Some(work) = storage.pending.pop_front() else {
+                return i;
+            };
+            if let Release::Items(mut items) = work {
+                drop(storage);
+                let more = items.step();
+                storage = self.store.borrow_mut();
+                if more {
+                    storage.pending.push_back(Release::Items(items));
+                }
+            } else {
+                storage.release_one(work);
+            }
+        }
+        limit
+    }
     pub fn intern_exclusions(&self, v: ExclusionSpace) -> Option<ExclusionSpaceId> {
         self.store.borrow_mut().exclusions.intern(v)
     }
@@ -1044,23 +1074,7 @@ impl ReleaseQueue {
         self.0.store.borrow().pending.is_empty()
     }
     pub fn drain(&mut self, limit: usize) -> usize {
-        let mut storage = self.0.store.borrow_mut();
-        for i in 0..limit {
-            let Some(work) = storage.pending.pop_front() else {
-                return i;
-            };
-            if let Release::Items(mut items) = work {
-                drop(storage);
-                let more = items.step();
-                storage = self.0.store.borrow_mut();
-                if more {
-                    storage.pending.push_back(Release::Items(items));
-                }
-            } else {
-                storage.release_one(work);
-            }
-        }
-        limit
+        self.0.drain_releases_direct(limit)
     }
 }
 

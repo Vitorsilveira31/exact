@@ -55,18 +55,27 @@ where
     /// Offer one absolute adjustment to a visible slider without moving focus.
     /// Return whether the engine delivered an input or change handler.
     pub fn set_slider_value(&mut self, node: u32, value: f64) -> Result<bool, String> {
-        if self.stale()
-            || self.awaiting_display
-            || self.unshown.is_some()
-            || self.pointer_pressed()
-            || self
-                .range_control(node)
-                .is_none_or(|c| c.rect.intersect(c.clip).is_empty())
-            || !self.slider_value(node).is_some_and(|v| v.accepts(value))
-        {
+        if !self.slider_ready(node) || !self.slider_value(node).is_some_and(|v| v.accepts(value)) {
             return Ok(false);
         }
         self.adjust(node, value)
+    }
+
+    /// Use keyboard focus and its visible indicator for an accessible slider.
+    pub fn focus_slider(&mut self, node: u32) {
+        if self.slider_ready(node) {
+            self.focus_by_key(node);
+        }
+    }
+
+    fn slider_ready(&self, node: u32) -> bool {
+        !self.stale()
+            && !self.awaiting_display
+            && self.unshown.is_none()
+            && !self.pointer_pressed()
+            && self
+                .range_control(node)
+                .is_some_and(|c| !c.rect.intersect(c.clip).is_empty())
     }
 
     fn range_control(&self, node: u32) -> Option<&Control> {

@@ -360,6 +360,67 @@ fn seeded_preview_copy_uses_only_the_visible_file_snapshot() {
 }
 
 #[test]
+fn seeded_markdown_reader_shows_a_label_but_offers_the_original_source() {
+    let (root, mut app, copies, wait) = listing(&["Trip.MD".into(), "Walk.txt".into()]);
+    let source = "# 朝 🚆\n\n- **Pack** [Lunch](station)\n";
+    for file in ["Trip.MD", "Walk.txt"] {
+        fs::write(root.path().join(file), source).unwrap();
+    }
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    let buttons = app.targets().watch_buttons();
+    key(&mut app, "Home", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    assert!(app.host.find("format").is_none());
+    key(&mut app, "Enter", ctrl);
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    let before = buttons.current();
+    let format = before
+        .iter()
+        .find(|b| b.name == "Reading view")
+        .expect("Markdown view switch");
+    assert_eq!(format.shortcuts, "Control+R");
+    fs::write(root.path().join("Trip.MD"), "next version").unwrap();
+    key(&mut app, "r", ctrl);
+    assert!(buttons.invoke(format.id).is_none());
+    let shown = app.host.text("content").unwrap();
+    assert!(shown.contains("朝 🚆") && shown.contains("•") && shown.contains("Pack Lunch"));
+    assert!(!shown.contains("station") && !shown.contains("**"));
+    assert_eq!(app.host.focus(), Some(app.host.find("reader").unwrap()));
+    assert!(buttons
+        .current()
+        .iter()
+        .any(|b| b.name == "Copy source of Trip.MD"));
+    press(&mut app, "copy-text");
+    assert_eq!(copies.try_recv().unwrap(), source);
+    let (x, y) = point(&app, "drag-text");
+    let show = |f, _| Ok(f);
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    let drag = app.host.take_drag_source((x as f32, y as f32)).unwrap();
+    assert_eq!(drag.text(), source);
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    press(&mut app, "format");
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    press(&mut app, "format");
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Enter", ctrl);
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+    key(&mut app, "Escape", plain);
+    key(&mut app, "Escape", plain);
+    key(&mut app, "End", plain);
+    key(&mut app, "Enter", plain);
+    settle(&mut app, &wait);
+    key(&mut app, "Enter", ctrl);
+    key(&mut app, "r", ctrl);
+    assert!(app.host.find("format").is_none());
+    assert_eq!(app.host.text("content").as_deref(), Some(source));
+}
+
+#[test]
 fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     let (root, mut app, copies, wait) = listing(&["Trip.md".into()]);
     let path = root.path().join("Trip.md");
@@ -412,6 +473,7 @@ fn seeded_text_reader_finds_each_matching_line_in_the_open_copy() {
     let preview = hit(&app, true, first);
     fs::write(&path, "Bridge only").unwrap();
     key(&mut app, "Enter", ctrl);
+    assert!(app.host.find("format").is_none());
     let start = hit(&app, false, first);
     assert_eq!(start, preview);
     key(&mut app, "F3", plain);

@@ -202,15 +202,28 @@ impl SimpleItem {
     // The leaf's min-content width is not measured yet: `nat_min_w` is zero and
     // `min_content_main` holds no automatic minimum until a shrinking line fills it.
     item_flag!(obs_flags, 3, min_deferred, set_min_deferred);
-    // A content-sized row item laid out at one of its bounds: its flex base size, which a
-    // shrinking line weighs, is unknown.
+    // A content-sized item laid out at its maximum: its flex base size, which a shrinking
+    // line weighs, is unknown.
     item_flag!(obs_flags, 4, base_clamped, set_base_clamped);
+    // A content-sized item whose subtree reads its main size once that size is definite:
+    // its probe resolved those lengths against an indefinite size, so it is laid out again.
+    item_flag!(obs_flags, 5, reads_definite_main, set_reads_definite_main);
 
     #[inline(always)]
     pub(super) fn clamp(&self, axis: usize, border: U) -> U {
         border
             .min(self.max[axis].unwrap_or(U::MAX))
             .max(self.min[axis])
+    }
+
+    /// Whether a content-sized container was measured held at its minimum: its flex base
+    /// size, which a line that grows it reads, is then unknown.
+    #[inline]
+    pub(super) fn base_held_at_minimum(&self, a: usize) -> bool {
+        self.is_container()
+            && !self.basis_definite()
+            && self.min[a] > self.edges[a]
+            && self.base + self.edges[a] <= self.min[a]
     }
 
     #[inline(always)]
@@ -568,12 +581,14 @@ pub(super) fn container_is_simple(tree: &dyn LayoutTree, node: NodeKey, s: &BoxS
         && (s.aspect_ratio.is_none() || block_has_only_abs_children(tree, tree.children(node)))
 }
 
-#[inline]
+#[inline(always)]
 pub(super) fn needs_general_sizing(s: &BoxStyle) -> bool {
     // An intrinsic block limit can depend on the distributed main size.
-    s.has_stretch_size()
+    s.uses_stretch(0)
+        || s.size[1].is_stretch()
+        || matches!(s.min_size[1], LengthValue::Keyword(_))
+        || matches!(s.max_size[1], LengthValue::Keyword(_))
         || matches!(s.flex_basis, LengthValue::Keyword(_))
-        || s.has_intrinsic_bounds(1)
 }
 
 #[inline]
@@ -654,9 +669,21 @@ pub(super) fn child_is_simple_inner(
     let simple_pos = cs.position == Position::Static || cs.position == Position::Relative;
     let has_kids = !cinfo.children.is_empty();
     let is_grid = matches!(cs.display, Display::Grid | Display::GridLanes);
+    let empty_grid = cs.display == Display::Grid
+        && !has_kids
+        && !cinfo.has_leaf
+        && !cs.is_scroll_container()
+        && cs.aspect_ratio.is_none()
+        && cs.grid.columns.is_empty()
+        && cs.grid.rows.is_empty()
+        && cs.grid_container.auto_repeat == [None, None]
+        && !cs.grid_container.projected_subgrid
+        && cs.gap[0].is_zero_px()
+        && cs.gap[1].is_zero_px();
     let blockified_inline = cs.display == Display::Inline && !has_kids;
     if (!matches!(cs.display, Display::Block | Display::Flex)
         && !blockified_inline
+        && !empty_grid
         && !(is_grid && has_kids))
         || !simple_pos
         || cs.order != 0
@@ -701,15 +728,6 @@ pub(super) fn child_is_simple_inner(
                 && !(a == 0
                     && cs.display == Display::Block
                     && block_has_only_abs_children(tree, cinfo.children)))
-            // A content-sized column item whose subtree reads percentages of its height
-            // declines once laid out if the column's height is definite (CSS Flexbox 1
-            // §9.8), which is often known only then; refusing it here spares its ancestors
-            // the work before that.
-            || (a == 1
-                && cs.size[1] == LengthValue::Auto
-                && cs.flex_basis == LengthValue::Auto
-                && (cinfo.deps.percentage[1] != 0 || cinfo.deps.calc[1] != 0)
-                && reads_incoming_percent(tree, ch, 1, 8))
         {
             return SubtreeCheck::No;
         }
@@ -778,6 +796,8 @@ pub(super) fn simple_childless_box(
             && style.aspect_ratio.is_none()
             && tree.text_style(node).properties.is_none()
             && crate::item::reusable_leaf(tree, node, style)
+    } else if style.display == Display::Grid {
+        allowed & ALLOW_GRID != 0
     } else {
         !matches!(style.display, Display::Block | Display::Inline) || allowed & ALLOW_BLOCK != 0
     };
@@ -943,61 +963,17 @@ pub(super) fn insert_childless(
 
 /// An item's max-content border-box width, read without a layout and held to its bounds.
 pub(super) fn held_max_content_width(
-    tree: &dyn LayoutTree,
     it: &SimpleItem,
     env: EnvRevision,
-    leaf_memos: &mut Pages<LeafMemo>,
-    intrinsic_memos: &mut Pages<(bool, MinMaxSizes)>,
-    depth: u8,
-) -> Option<U> {
-    simple_max_content_width(tree, it.node, env, leaf_memos, intrinsic_memos, depth)
-        .map(|w| it.clamp(0, w))
-}
-
-/// A grid child's max-content width, from the cold grid path's answer to an
-/// intrinsic question.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn cold_grid_max_content(
     ctx: &StepContext<'_>,
-    node: NodeKey,
-    epoch: Epoch,
-    env: EnvRevision,
-    percent_basis: [Option<U>; 2],
-    provisional: Option<EstimateRevision>,
-    ignore_inline_bounds: bool,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
+    depth: u8,
 ) -> Option<U> {
-    let child_ctx = StepContext {
-        prior: None,
-        tree: ctx.tree,
-        arena: ctx.arena,
-        node,
-        key: None,
-        child: None,
-        child_proof: None,
-        provisional,
-        shaping: &[],
-        inline_cache: None,
-    };
-    let q = QuestionKind::Intrinsic(IntrinsicInput {
-        writing: Writing::default(),
-        epoch,
-        env,
-        percent_basis,
-        ignore_inline_bounds,
-        max_content_only: true,
-        ..Default::default()
-    });
-    let Ok(FrameAnswer::Intrinsic(sz)) =
-        cold.try_answer(Solver::Grid, &q, &child_ctx, None, budget)?
-    else {
-        return None;
-    };
-    Some(sz.max_content)
+    simple_max_content_width(it.node, env, ctx, cold, budget, depth).map(|w| it.clamp(0, w))
 }
 
-pub(super) use crate::intrinsic::simple_max_content_width;
+pub(super) use crate::intrinsic::{cold_child_intrinsic, simple_max_content_width};
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -1172,11 +1148,13 @@ pub(super) fn child_layout_space(
 }
 
 /// Whether making `node`'s cross axis `axis` definite can be observed by any unshielded
-/// descendant percentage/calc length on `axis`.
+/// descendant percentage/calc length on `axis`. With `same_height`, `node` was laid out at
+/// its automatic height, no maximum held it below its content, and it keeps that height.
 pub(super) fn reads_incoming_percent(
     tree: &dyn LayoutTree,
     node: NodeKey,
     axis: usize,
+    same_height: bool,
     depth: u8,
 ) -> bool {
     let calc = tree.calc_table();
@@ -1187,16 +1165,34 @@ pub(super) fn reads_incoming_percent(
             node_s.flex_direction,
             FlexDirection::Column | FlexDirection::ColumnReverse
         );
+    // The only growing item of a line that does not overflow takes the space its siblings
+    // leave, whether its `0%` basis is its content height or zero (CSS Flexbox 1 §9.7).
+    let sole_grower = same_height
+        && col_flex
+        && node_s.flex_wrap == FlexWrap::Nowrap
+        && tree
+            .children(node)
+            .iter()
+            .filter(|&&c| grows(tree, c))
+            .count()
+            == 1;
     for &ch in tree.children(node) {
         let d = tree.deps(ch);
         if d.percentage[axis] == 0 && d.calc[axis] == 0 && !col_flex {
             continue;
         }
         let cs = tree.style(ch);
-        if cs.display == Display::None {
+        // An absolute box resolves percentages against its containing block's final size.
+        if cs.display == Display::None
+            || matches!(cs.position, Position::Absolute | Position::Fixed)
+        {
             continue;
         }
-        if col_flex && cs.flex_basis.reads_basis(calc) {
+        let fills = sole_grower
+            && cs.flex_grow >= 1.
+            && cs.flex_basis.is_percentage()
+            && resolve_length(cs.flex_basis, Some(U::MAX), calc) == Ok(Some(ZERO));
+        if col_flex && !fills && cs.flex_basis.reads_basis(calc) {
             return true;
         }
         if d.percentage[axis] == 0 && d.calc[axis] == 0 {
@@ -1206,7 +1202,7 @@ pub(super) fn reads_incoming_percent(
             return true;
         }
         let reads = if axis == 1 {
-            own_reads_block_basis(cs, col_flex, calc)
+            own_reads_block_basis(cs, col_flex && !fills, calc)
         } else {
             let own = cs.dependencies(calc);
             own.percentage[0] != 0 || own.calc[0] != 0
@@ -1226,11 +1222,16 @@ pub(super) fn reads_incoming_percent(
         {
             continue;
         }
-        if depth == 0 || reads_incoming_percent(tree, ch, axis, depth - 1) {
+        if depth == 0 || reads_incoming_percent(tree, ch, axis, false, depth - 1) {
             return true;
         }
     }
     false
+}
+
+fn grows(tree: &dyn LayoutTree, item: NodeKey) -> bool {
+    let s = tree.style(item);
+    s.flex_grow > 0. && s.display != Display::None && crate::fast_path::in_flow(s)
 }
 
 /// Measure or reuse a `natural_block_is_final()` leaf item's cross size and baseline
@@ -1329,24 +1330,18 @@ pub(super) fn measure_leaf_cross(
 /// Fill exact automatic content minimums for shrinking row container items.
 pub(super) fn fill_container_minimums(
     line: &mut [SimpleItem],
-    tree: &dyn LayoutTree,
     env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
-    intrinsic_memos: &mut Pages<(bool, MinMaxSizes)>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
     depth: u8,
 ) -> Option<()> {
     for it in line.iter_mut() {
         if !it.needs_auto_min() || factor(it.shrink) == 0. || !it.is_container() {
             continue;
         }
-        let min_w = crate::intrinsic::simple_min_content_width(
-            tree,
-            it.node,
-            env,
-            memos,
-            intrinsic_memos,
-            depth,
-        )?;
+        let min_w =
+            crate::intrinsic::simple_min_content_width(it.node, env, ctx, cold, budget, depth)?;
         let sugg = min_w
             .min(it.size[0].unwrap_or(U::MAX))
             .min(it.max[0].unwrap_or(U::MAX));

@@ -102,6 +102,7 @@ component Files:
   state selectionVersion = 0
   state reading = ""
   state expanded = false
+  state formatted = false
   state matchIndex = 0
   state photoPage = 0
   resource listing = folder(folderId, page, search, inText, descending, revision, revealName) as shape Directory else empty()
@@ -138,6 +139,8 @@ component Files:
   derive showing = photoPage > 0
   derive viewing = expanded && reading != "" && picture
   derive readingText = expanded && reading != "" && !picture
+  derive markdown = readingText && !inText && selected.name.toLowerCase().endsWith(".md")
+  derive styled = markdown && formatted
   derive canSearch = !showing && query != "" && (inText || query != listing.term)
   derive canFind = !showing && query.trim() != "" && (!inText || query != listing.term)
   derive hits = listing.entries.length
@@ -360,7 +363,11 @@ component Files:
       expanded = false
       matchIndex = 0
       reading = reading == "" ? picked : ""
+  action toggleFormat:
+    formatted = !formatted
+    focus("reader")
   action toggleReader:
+    formatted = false
     if viewing && showing:
       photoPage = floor(position / 4) + 1
       expanded = false
@@ -625,12 +632,15 @@ component Files:
                   text (readingText ? selected.name : searchCopy ? positionText : "Text preview") testId="preview-match" flex=1 font-weight=600 font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#147563, #79d7c0)"
                   if !pending(content) && !failed(content):
                     if content != "":
-                      link href="#reader" id=`drag-text-${reading}` testId="drag-text" press=readPreview draggable=true dataTransfer=DataTransfer(text=content) aria-label=`Drag text of ${selected.name} or open the reader` display="flex" align-items="center" justify-content="center" gap=6 width=92 height=28:
+                      link href="#reader" id=`drag-text-${reading}` testId="drag-text" press=readPreview draggable=true dataTransfer=DataTransfer(text=content) aria-label=(styled ? `Drag source of ${selected.name}` : `Drag text of ${selected.name} or open the reader`) display="flex" align-items="center" justify-content="center" gap=6 width=(styled ? 106 : 92) height=28:
                         row height=12 gap=2:
                           box width=2 height=12 background-color="light-dark(#688982, #95b8ae)"
                           box width=2 height=12 background-color="light-dark(#688982, #95b8ae)"
-                        text "Drag text" font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)"
-                      button "Copy text" id=`copy-text-${reading}` press=copyPreview aria-label=`Copy text of ${selected.name}` aria-keyshortcuts="Control+Shift+C" testId="copy-text" width=96 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
+                        text (styled ? "Drag source" : "Drag text") font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)"
+                      button (styled ? "Copy source" : "Copy text") id=`copy-text-${reading}` press=copyPreview aria-label=(styled ? `Copy source of ${selected.name}` : `Copy text of ${selected.name}`) aria-keyshortcuts="Control+Shift+C" testId="copy-text" width=96 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
+                      if markdown:
+                        for next in [formatted ? "Source" : "Reading view"] key=`${reading}-${next}`:
+                          button next press=toggleFormat aria-keyshortcuts="Control+R" testId="format" width=110 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                     button (readingText ? "Back to list" : "Expand") press=toggleReader aria-keyshortcuts="Control+Enter" testId="expand" width=108 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                 if pending(content):
                   text "Reading…" color="light-dark(#49616b, #adc7d3)"
@@ -652,8 +662,11 @@ component Files:
                             text `${n + 1}` width=46 font-size=14 color="light-dark(#47635f, #b9d5cf)"
                             text line testId=`reader-line-${n + 1}` flex=1 min-width=0 font-size=15 white-space="pre-wrap" color="light-dark(#19313e, #e5f4fc)"
                     else:
-                      scroll flex=1 min-height=0 width="100%" padding=(readingText ? 6 : 0) box-sizing="border-box" tabindex=(readingText ? 0 : -1) aria-label=`Text preview of ${selected.name}` testId="reader":
-                        text (content == "" ? "This file is empty." : content) font-size=15 white-space="pre-wrap" color="light-dark(#19313e, #e5f4fc)" testId="content"
+                      scroll flex=1 min-height=0 width="100%" padding=(readingText ? 6 : 0) box-sizing="border-box" tabindex=(readingText ? 0 : -1) aria-label=(styled ? `Reading view of ${selected.name}` : `Text preview of ${selected.name}`) testId="reader":
+                        if styled:
+                          text content markup="markdown" width="100%" flex-shrink=0 font-size=16 white-space="pre-wrap" color="light-dark(#19313e, #e5f4fc)" testId="content"
+                        else:
+                          text (content == "" ? "This file is empty." : content) font-size=15 white-space="pre-wrap" color="light-dark(#19313e, #e5f4fc)" testId="content"
             row height=32 flex-shrink=0 align-items="center" gap=8:
               text (selected.folder ? `${selected.name}    /    ${returning && !crossed ? "Folder" : "Enter to open"}` : selected.file ? `${selected.name}    /    ${byteCount(selected.size)}` : "This item is unavailable.") color="light-dark(#1a594f, #97e4d9)" flex=1 min-width=0 font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="detail"
               if showing:

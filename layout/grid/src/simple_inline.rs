@@ -195,6 +195,7 @@ impl ItemSolvers {
 
 /// Only a matching slot in the previous grid can skip a new observation.
 /// A patch can also supply a prior child for recursive layout on a cache miss.
+#[inline]
 fn layout_container(
     ctx: &StepContext<'_>,
     (node, info): (NodeKey, &NodeInfo<'_>),
@@ -353,7 +354,7 @@ fn try_answer_cold_grid_intrinsic(
     Some(Ok(FrameAnswer::Intrinsic(out)))
 }
 
-#[inline(never)]
+#[inline(always)]
 fn try_answer_cold_grid_inner(
     kind: &QuestionKind,
     ctx: &StepContext<'_>,
@@ -508,7 +509,9 @@ fn try_answer_cold_grid_inner(
     let nrows = s.grid.rows.len().max(max_row + 1);
     let mut rows_buf = SmallBuf::<Track, 12>::from_elem(Track::collapsed(), nrows);
     let rows: &mut [Track] = &mut rows_buf;
-    if s.grid.rows.is_empty() && s.grid_container.auto_tracks[1].len() <= 1 {
+    if s.grid.rows.is_empty() && s.grid_container.auto_tracks[1].is_empty() {
+        rows.fill(Track::simple(Breadth::Auto, Breadth::Auto));
+    } else if s.grid.rows.is_empty() && s.grid_container.auto_tracks[1].len() == 1 {
         rows.fill(geom.simple_row(s, 0, calc)?);
     } else {
         for (r, slot) in rows.iter_mut().enumerate() {

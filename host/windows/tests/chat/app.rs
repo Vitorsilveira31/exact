@@ -370,6 +370,85 @@ fn seeded_refuse_incomplete_or_non_text_conversations() {
 }
 
 #[test]
+fn seeded_read_at_a_match_follows_the_original_lines_and_keeps_the_source() {
+    let source = format!(
+        "{}By the BENCH 🥭\r\n{}Bench at dusk\r{}",
+        "İ\n".repeat(90),
+        "水\r".repeat(80),
+        "Sea\n".repeat(40)
+    );
+    let input = serde_json::json!({"messages":[{"role":"assistant","content":source}]});
+    let mut app = open(&input.to_string());
+    let (copy, copied) = mpsc::channel();
+    app.host
+        .on_copy(move |body| copy.send(body.to_owned()).unwrap());
+    let (face, shown) = app.input_face().unwrap();
+    let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+    let show = |f, _| Ok(f);
+    let edit = draft.replace(0..0, "bench").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    let press = |app: &mut Display<History>, id| {
+        app.host
+            .press(app.host.find(id).unwrap_or_else(|| panic!("missing {id}")))
+            .unwrap();
+        app.dispatch(Input::Tick, show).unwrap();
+    };
+    let reveal = |app: &mut Display<History>| {
+        let deadline = app.host.deadline().expect("schedule the new line");
+        app.host.wake(deadline).unwrap();
+        app.dispatch(Input::Tick, show).unwrap();
+        assert!(app.host.deadline().is_none());
+    };
+    let position = |app: &Display<History>| {
+        let pane = app.host.find("detail").unwrap();
+        app.host
+            .presented()
+            .unwrap()
+            .scrollers
+            .iter()
+            .find(|s| s.node == pane)
+            .unwrap()
+            .offset
+    };
+    assert_eq!(position(&app), 0.);
+    press(&mut app, "read-here");
+    reveal(&mut app);
+    assert_eq!(app.host.focus(), app.host.find("detail"));
+    assert_eq!(
+        app.host.text("matched-line").as_deref(),
+        Some("By the BENCH 🥭")
+    );
+    assert_eq!(app.host.text("match-place").as_deref(), Some("Line 91"));
+    let first = position(&app);
+    assert!(first > 0.);
+    app.dispatch(Input::Stroke("F3", Held::default(), false), show)
+        .unwrap();
+    reveal(&mut app);
+    assert_eq!(
+        app.host.text("matched-line").as_deref(),
+        Some("Bench at dusk")
+    );
+    assert_eq!(app.host.text("match-place").as_deref(), Some("Line 172"));
+    assert!(position(&app) > first);
+    press(&mut app, "next-hit");
+    reveal(&mut app);
+    assert_eq!(position(&app), first);
+    press(&mut app, "copy");
+    assert_eq!(copied.try_recv().unwrap(), source);
+    press(&mut app, "read-here");
+    assert_eq!(position(&app), 0.);
+    assert_eq!(app.host.text("body").as_ref(), Some(&source));
+    assert!(app.host.find("matched-line").is_none());
+
+    press(&mut app, "read-here");
+    let edit = draft.replace(0..draft.units(), "sea").unwrap().unwrap();
+    app.deliver(app.targets().edit(edit), show).unwrap();
+    assert!(app.host.deadline().is_none());
+    assert_eq!(app.host.text("body"), Some(source));
+    assert_eq!(position(&app), 0.);
+}
+
+#[test]
 fn seeded_passages_reveal_late_hits_and_stay_with_the_selected_message() {
     let body = format!(
         "{}\nMango by the sea 🥭\n{}\nSecond MANGO at dusk",

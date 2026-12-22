@@ -62,6 +62,15 @@ test('chapters with the same title after numbering is removed have distinct path
   ]);
 });
 
+test('skipped sections resolve numbered chapter anchors to the overview and refuse subheadings inside skipped sections', () => {
+  const md = '# Guide\n\n## 1. Contents\n\n### Quick links\n\n## 2. Setup\n';
+  const { anchors } = splitDocHeadings(marked.lexer(md, { gfm: true }), '/docs/guide', true, plain);
+  const skipped = new Set(['contents']);
+  expect(resolveAnchor('/docs/guide', true, anchors, '1-contents', skipped)).toEqual({ href: '/docs/guide', ok: true });
+  expect(resolveAnchor('/docs/guide', true, anchors, 'quick-links', skipped)).toEqual({ href: '/docs/guide#quick-links', ok: false });
+  expect(resolveAnchor('/docs/guide', true, anchors, '2-setup', skipped)).toEqual({ href: '/docs/guide/setup', ok: true });
+});
+
 test('slugger avoids empty/dash IDs, keeps numbered suffixes unique, skips H1, distinguishes camel-cased split routes, and runs in linear time', () => {
   const slug = slugger();
   // Emoji- and punctuation-only headings never become "" or "-".

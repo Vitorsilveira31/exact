@@ -383,20 +383,6 @@ impl Layout {
             Phase::Collect
         }
     }
-    fn restart(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> Result<(), UnitDiagnostic> {
-        let scratch = self.take_scratch();
-        *self = Self::new_with_scratch(
-            ctx.node,
-            parent,
-            self.space.clone(),
-            ctx,
-            self.mode,
-            None,
-            self.children.restarted(ctx.node),
-            scratch,
-        )?;
-        Ok(())
-    }
     fn add_to_line(&mut self, parent: &BoxStyle, s: &BoxStyle) {
         let item = self.items.last().unwrap();
         let c = &self.c;
@@ -437,6 +423,7 @@ impl Layout {
         parent: &BoxStyle,
         style: &BoxStyle,
         fitted_inline: Option<U>,
+        walk_budget: u16,
     ) -> Option<Question> {
         let item = self.items.last().unwrap();
         if item.needs_base_measurement(style) {
@@ -462,7 +449,14 @@ impl Layout {
                 && (self.c.definite[0]
                     || !item.stretch
                     || natural_width_item(ctx.tree, ctx.arena, item.node, style))
-                && natural_height_item(ctx.tree, ctx.arena, item.node, style);
+                && natural_height_column_item(
+                    ctx.tree,
+                    ctx.arena,
+                    item.node,
+                    style,
+                    !fitted_cross && ctx.prior.is_none(),
+                    walk_budget,
+                );
             let single_pass_row = self.c.main == 0
                 && matches!(parent.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
                 && self.space.fragmentainer.is_none()
@@ -508,6 +502,7 @@ impl Layout {
                         unreachable!("a block-axis flex basis needs a block measurement")
                     };
                     space.ignore_own_size[1] = false;
+                    space.ignore_own_bounds[1] &= fitted_cross || ctx.prior.is_some();
                     q.kind = QuestionKind::Layout(space);
                 }
                 q
@@ -1125,7 +1120,17 @@ impl Layout {
                         }
                         self.phase = Phase::BaseFitAnswer(offer, fitted_minimum, max_first);
                         finish_return!(FrameStep::Ask(question));
-                    } else if let Some(q) = self.measure_base(ctx, parent, s, None) {
+                    } else if let Some(q) = self.measure_base(
+                        ctx,
+                        parent,
+                        s,
+                        None,
+                        if ctx.prior.is_none() && budget.remaining >= 4096 {
+                            4096
+                        } else {
+                            64
+                        },
+                    ) {
                         finish_return!(FrameStep::Ask(q));
                     }
                 } else {

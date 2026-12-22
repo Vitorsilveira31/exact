@@ -494,6 +494,17 @@ impl ReceiptDiffJob {
         above: &Pages<u32>,
         slices: &LayoutCheckpoints,
     ) -> (LayoutReceipt, Vec<NodeKey>) {
+        if base.is_none() && live.is_empty() {
+            if let Some(receipt) = slices
+                .advance(|budget| {
+                    let store = arena.store.borrow();
+                    Some(Self::emit_fresh_tree(&store, root, budget))
+                })
+                .await
+            {
+                return (receipt, Vec::new());
+            }
+        }
         let mut diff = Self::new(arena, base, root);
         let mut consumed = Vec::new();
         let mut patches = (!live.is_empty()).then_some(DiffOverrides {
@@ -505,6 +516,95 @@ impl ReceiptDiffJob {
             .advance(|budget| diff.step_patched(budget, &mut patches))
             .await;
         (receipt, consumed)
+    }
+
+    #[inline(never)]
+    fn emit_fresh_tree(
+        store: &crate::fragment::Storage,
+        root: FragmentId,
+        budget: &mut Budget,
+    ) -> Option<LayoutReceipt> {
+        let cap = store.fragments.len();
+        if budget.remaining < 64 || (budget.remaining as usize) < cap {
+            return None;
+        }
+        let mut ops = Vec::with_capacity(cap);
+        let rf = frag(store, root);
+        ops.push(ReceiptOp::Insert {
+            key: key(rf),
+            record: SceneRecord {
+                geometry: Geometry::from(rf),
+                placement: Placement::default(),
+            },
+        });
+        if !rf.children.is_empty() {
+            const INLINE_DEPTH: usize = 16;
+            let mut cur_list = &rf.children;
+            let mut cur_pkey = key(rf);
+            let mut idx = 0usize;
+            let mut inline_stack = [(cur_list, cur_pkey, 0usize); INLINE_DEPTH];
+            let mut inline_len = 0usize;
+            let mut overflow: Vec<(&ChildList, SceneKey, usize)> = Vec::new();
+            loop {
+                let len = cur_list.len();
+                let mut descended = None;
+                while idx < len {
+                    let (slice, start) = child_slice(cur_list, idx);
+                    let run = (slice.len() - start).min(len - idx);
+                    for ch in &slice[start..start + run] {
+                        let ordinal = idx;
+                        idx += 1;
+                        let f = frag(store, ch.fragment);
+                        let fk = key(f);
+                        ops.push(ReceiptOp::Insert {
+                            key: fk,
+                            record: SceneRecord {
+                                geometry: Geometry::from(f),
+                                placement: Placement {
+                                    parent: Some(cur_pkey),
+                                    ordinal,
+                                    offset: ch.offset,
+                                },
+                            },
+                        });
+                        if !f.children.is_empty() {
+                            descended = Some((&f.children, fk));
+                            break;
+                        }
+                    }
+                    if descended.is_some() {
+                        break;
+                    }
+                }
+                if let Some((child_list, child_key)) = descended {
+                    if idx < len {
+                        if inline_len < INLINE_DEPTH {
+                            inline_stack[inline_len] = (cur_list, cur_pkey, idx);
+                            inline_len += 1;
+                        } else {
+                            overflow.push((cur_list, cur_pkey, idx));
+                        }
+                    }
+                    cur_list = child_list;
+                    cur_pkey = child_key;
+                    idx = 0;
+                } else if let Some(next) = overflow.pop() {
+                    (cur_list, cur_pkey, idx) = next;
+                } else if inline_len > 0 {
+                    inline_len -= 1;
+                    (cur_list, cur_pkey, idx) = inline_stack[inline_len];
+                } else {
+                    break;
+                }
+            }
+        }
+        let charges = ops.len().div_ceil(256).max(1) as u32;
+        budget.charge(charges);
+        Some(LayoutReceipt {
+            base_root: None,
+            new_root: root,
+            ops,
+        })
     }
 
     #[inline(always)]

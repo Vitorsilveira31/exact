@@ -346,23 +346,14 @@ impl<V> Pages<V> {
     /// the destination slot to avoid intermediate stack copies of large fragments.
     #[inline]
     pub(crate) fn insert_fresh_with<K: PageKey>(&mut self, key: K, make: impl FnOnce() -> V) {
-        self.insert_fresh_cap(key, 0, make);
-    }
-    #[inline]
-    pub(crate) fn insert_fresh_cap<K: PageKey>(
-        &mut self,
-        key: K,
-        page0_cap: usize,
-        make: impl FnOnce() -> V,
-    ) {
         let slot = key.slot();
         if K::U32_KEY {
             let s = slot as u32;
             let pnum = u128::from(s >> 8);
             let at = (s & 255) as usize;
-            let i = self.primary_index(pnum).unwrap_or_else(|| {
-                self.push_page_with_cap(pnum, if pnum == 0 { page0_cap } else { 0 })
-            });
+            let i = self
+                .primary_index(pnum)
+                .unwrap_or_else(|| self.push_page(pnum));
             let page = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK];
             if at == page.slots.len() {
                 page.slots.push(Some(make()));
@@ -377,9 +368,9 @@ impl<V> Pages<V> {
             return;
         }
         if let Some((pnum, at, tag)) = split_primary(slot) {
-            let i = self.primary_index(pnum).unwrap_or_else(|| {
-                self.push_page_with_cap(pnum, if pnum == 0 { page0_cap } else { 0 })
-            });
+            let i = self
+                .primary_index(pnum)
+                .unwrap_or_else(|| self.push_page(pnum));
             let page = &mut self.chunks[i / PAGES_PER_CHUNK][i % PAGES_PER_CHUNK];
             if at == page.slots.len() {
                 page.slots.push(Some(make()));
@@ -499,11 +490,14 @@ impl<V> Pages<V> {
     }
 }
 
-/// Membership marks for a turn. Low node indices use chunked generation-tagged pages
-/// so recycled generations stay O(1); colliding generations and high indices fall back
-/// to the chunked 64-bit radix tree without rehashing.
+/// Membership marks for a turn. Up to `INLINE_MARKS` keys live inline with no
+/// heap allocation; larger sets spill to chunked generation-tagged pages so
+/// recycled generations stay O(1), with a 64-bit radix tree for colliding
+/// generations and high indices.
 #[derive(Default)]
 pub struct NodeMarks {
+    inline: [NodeKey; INLINE_MARKS],
+    inline_len: u8,
     dense: Vec<Option<Box<MarkPage>>>,
     touched: Vec<u8>,
     chunks: Vec<Vec<Mark>>,
@@ -511,6 +505,8 @@ pub struct NodeMarks {
     count: usize,
 }
 
+const INLINE_MARKS: usize = 8;
+const INLINE_SPILLED: u8 = u8::MAX;
 const MARKS_PER_CHUNK: usize = 256;
 const DENSE_MARK_PAGES: usize = 256;
 
@@ -555,8 +551,40 @@ impl NodeMarks {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn spill_inline(&mut self) {
+        let len = usize::from(self.inline_len);
+        self.inline_len = INLINE_SPILLED;
+        self.count = 0;
+        for i in 0..len {
+            let k = self.inline[i];
+            self.insert_spilled(k);
+        }
+    }
+
     #[inline]
     pub fn insert(&mut self, key: NodeKey) -> bool {
+        if self.inline_len != INLINE_SPILLED {
+            let len = usize::from(self.inline_len);
+            for &k in &self.inline[..len] {
+                if k == key {
+                    return false;
+                }
+            }
+            if len < INLINE_MARKS {
+                self.inline[len] = key;
+                self.inline_len = (len + 1) as u8;
+                self.count += 1;
+                return true;
+            }
+            self.spill_inline();
+        }
+        self.insert_spilled(key)
+    }
+
+    #[inline]
+    fn insert_spilled(&mut self, key: NodeKey) -> bool {
         let p = (key.index >> 8) as usize;
         if p < DENSE_MARK_PAGES {
             if p >= self.dense.len() {
@@ -644,6 +672,9 @@ impl NodeMarks {
 
     #[inline]
     pub fn contains(&self, key: &NodeKey) -> bool {
+        if self.inline_len != INLINE_SPILLED {
+            return self.inline[..usize::from(self.inline_len)].contains(key);
+        }
         let p = (key.index >> 8) as usize;
         if let Some(Some(page)) = self.dense.get(p) {
             let at = (key.index & 255) as usize;
@@ -666,8 +697,20 @@ impl NodeMarks {
         self.count == 0
     }
 
+    #[inline]
     pub fn clear(&mut self) {
+        let spilled = self.inline_len == INLINE_SPILLED;
+        self.inline_len = 0;
         self.count = 0;
+        if !spilled {
+            return;
+        }
+        self.clear_spilled();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn clear_spilled(&mut self) {
         self.entries = 0;
         for p in self.touched.drain(..) {
             if let Some(Some(page)) = self.dense.get_mut(usize::from(p)) {
@@ -686,8 +729,20 @@ impl NodeMarks {
         }
     }
 
-    #[inline(never)]
+    #[inline]
     pub fn reclaim(&mut self, arena: &crate::FragmentArena) {
+        let spilled = self.inline_len == INLINE_SPILLED;
+        self.inline_len = 0;
+        self.count = 0;
+        if !spilled {
+            return;
+        }
+        self.reclaim_spilled(arena);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reclaim_spilled(&mut self, arena: &crate::FragmentArena) {
         if self.dense.len() > 8 {
             self.touched.clear();
             arena.retire_values(core::mem::take(&mut self.dense));
@@ -695,23 +750,19 @@ impl NodeMarks {
         if self.chunks.len() > 8 {
             arena.retire_list(core::mem::take(&mut self.chunks));
         }
-        self.clear();
+        self.clear_spilled();
     }
 }
 
 impl<V> Pages<V> {
     fn push_page(&mut self, number: u128) -> usize {
-        self.push_page_with_cap(number, 0)
-    }
-
-    fn push_page_with_cap(&mut self, number: u128, min_cap: usize) -> usize {
         let index = self.pages;
         if self.chunks.len() == index / PAGES_PER_CHUNK {
             let cap = if index == 0 { 4 } else { PAGES_PER_CHUNK };
             self.chunks.push(Vec::with_capacity(cap));
         }
         let cap = if self.pages == 0 {
-            usize::from(self.first_cap).max(min_cap)
+            usize::from(self.first_cap)
         } else if self
             .chunks
             .last()
@@ -720,7 +771,7 @@ impl<V> Pages<V> {
         {
             PAGES_PER_CHUNK
         } else {
-            min_cap
+            0
         };
         let slots = Vec::with_capacity(cap);
         self.chunks.last_mut().unwrap().push(Page {

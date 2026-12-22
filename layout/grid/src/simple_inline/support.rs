@@ -210,21 +210,40 @@ pub(super) fn init_simple_cols(
     let allow_flex = basis_x.is_some();
     let (mut any_auto_min, mut any_auto) = (false, false);
     for (c, spec) in columns.iter().enumerate() {
-        let (tr, cyclic) = Track::new(c as i64, (ncols, Some(spec)), &[], basis_x, calc).ok()?;
-        let ok = !cyclic
-            && ((matches!(tr.min, Breadth::Fixed(_))
-                && (matches!(tr.max, Breadth::Fixed(_))
-                    || (allow_flex && matches!(tr.max, Breadth::Flex(_)))
-                    || (!allow_flex && tr.max == Breadth::Auto)))
-                || (tr.min == Breadth::Auto
-                    && (tr.max == Breadth::Auto
-                        || (allow_flex && matches!(tr.max, Breadth::Flex(_)))))
-                || (tr.min == Breadth::MinContent && tr.max == Breadth::Auto));
-        if !ok {
-            return None;
-        }
-        any_auto_min |= tr.min == Breadth::Auto && matches!(tr.max, Breadth::Flex(_));
-        any_auto |= tr.max == Breadth::Auto;
+        let tr = match spec {
+            GridTrackSize::Auto => {
+                any_auto = true;
+                Track::simple(Breadth::Auto, Breadth::Auto)
+            }
+            GridTrackSize::MinMax(pair)
+                if matches!(
+                    pair.as_ref(),
+                    (GridTrackSize::MinContent, GridTrackSize::Auto)
+                ) =>
+            {
+                any_auto = true;
+                Track::simple(Breadth::MinContent, Breadth::Auto)
+            }
+            _ => {
+                let (tr, cyclic) =
+                    Track::new(c as i64, (ncols, Some(spec)), &[], basis_x, calc).ok()?;
+                let ok = !cyclic
+                    && ((matches!(tr.min, Breadth::Fixed(_))
+                        && (matches!(tr.max, Breadth::Fixed(_))
+                            || (allow_flex && matches!(tr.max, Breadth::Flex(_)))
+                            || (!allow_flex && tr.max == Breadth::Auto)))
+                        || (tr.min == Breadth::Auto
+                            && (tr.max == Breadth::Auto
+                                || (allow_flex && matches!(tr.max, Breadth::Flex(_)))))
+                        || (tr.min == Breadth::MinContent && tr.max == Breadth::Auto));
+                if !ok {
+                    return None;
+                }
+                any_auto_min |= tr.min == Breadth::Auto && matches!(tr.max, Breadth::Flex(_));
+                any_auto |= tr.max == Breadth::Auto;
+                tr
+            }
+        };
         out[c] = tr;
     }
     Some((any_auto_min, any_auto))

@@ -652,6 +652,9 @@ impl SpaceInterner {
 
     #[inline]
     fn lookup_compact(&self, compact: [u64; 4]) -> Option<SpaceId> {
+        if self.last_id != EMPTY_SPACE_SLOT && self.last_compact == compact {
+            return Some(self.last_id);
+        }
         let hash = hash_compact(compact);
         let (h, id) = self.recent[(hash as usize) & RECENT_SPACES_MASK];
         if h == hash && id != EMPTY_SPACE_SLOT {
@@ -680,6 +683,13 @@ impl SpaceInterner {
     #[inline]
     pub fn intern_normalized(&mut self, value: &ConstraintSpace) -> SpaceId {
         if let Some(compact) = value.pack_compact() {
+            if self.last_id != EMPTY_SPACE_SLOT && self.last_compact == compact {
+                self.values
+                    .get_mut(&self.last_id.0)
+                    .expect("unknown space")
+                    .refs += 1;
+                return self.last_id;
+            }
             let hash = hash_compact(compact);
             let slot = (hash as usize) & RECENT_SPACES_MASK;
             let (h, id) = self.recent[slot];
@@ -687,11 +697,13 @@ impl SpaceInterner {
                 if let Some(entry) = self.values.get_mut(&id.0) {
                     if entry.compact == compact {
                         entry.refs += 1;
+                        self.last_id = id;
+                        self.last_compact = compact;
                         return id;
                     }
                 }
             }
-            return self.intern_entry_slow(
+            let id = self.intern_entry_slow(
                 hash,
                 slot,
                 |entry| entry.compact == compact,
@@ -702,6 +714,9 @@ impl SpaceInterner {
                     value: *value,
                 },
             );
+            self.last_id = id;
+            self.last_compact = compact;
+            return id;
         }
         self.intern_hashed(*value, fast_hash(value))
     }

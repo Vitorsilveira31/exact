@@ -199,18 +199,14 @@ pub(super) fn place_simple_abs_children(
                 if !shrinks_to_max_content(cs) {
                     return None;
                 }
-                let max_w = simple_max_content_width(
-                    tree,
-                    ch,
-                    env,
-                    cold.leaf_memos,
-                    cold.intrinsic_memos,
-                    depth,
-                )?;
-                if max_w > room[0] {
-                    return None;
+                let mut w = simple_max_content_width(ch, env, ctx, cold, budget, depth)?;
+                if w > room[0] {
+                    w = crate::intrinsic::simple_min_content_width(
+                        ch, env, ctx, cold, budget, depth,
+                    )?
+                    .max(room[0]);
                 }
-                child_space.available[0] = Available::Definite(max_w);
+                child_space.available[0] = Available::Definite(w);
                 shrunk = true;
             }
             let csolver = cs.display.child_solver();

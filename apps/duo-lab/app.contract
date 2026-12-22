@@ -300,7 +300,7 @@ component DuoLab:
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
             for entry, i in t.stack key=entry.id:
               if t.name == "keyboard":
-                column navigationKey=`${entry.id}` navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" && returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" || entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`:
+                column navigationKey=`${entry.id}` navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" data-keyboard-screen=entry.name class=Screen background-color=((entry.name == "keyboard" || entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`:
                   header class=Head display="flex" align-items="center" gap=8:
                     text (entry.name == "keyboard" ? "Keyboard Check" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading"
                       aria-level=2
@@ -340,7 +340,7 @@ component DuoLab:
                           text "Native returning focus"
                         row:
                           input id="keyboard-return"
-                            hatch="keyboard-field"
+                            hatch="keyboard-field" data-focus-on-show=(returnFocus ? "return" : "")
                             value=checkText
                             input=checkWrite
                             placeholder="Returning field"
@@ -389,7 +389,7 @@ component DuoLab:
                       column class=ReadingBody gap=16:
                         text "Type sample text. Try a cancelled swipe, a completed swipe, and the native Back button."
                         input id="keyboard-editor"
-                          hatch="keyboard-field"
+                          hatch="keyboard-field" data-focus-on-show="editor"
                           value=checkEditor
                           input=checkWriteEditor
                           placeholder="Type here"

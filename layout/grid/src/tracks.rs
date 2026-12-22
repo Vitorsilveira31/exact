@@ -146,6 +146,20 @@ pub(crate) struct Track {
 }
 
 impl Track {
+    #[inline]
+    pub const fn simple(min: Breadth, max: Breadth) -> Self {
+        Self {
+            min,
+            max,
+            base: LayoutUnit::ZERO,
+            limit: None,
+            start: 0,
+            collapsed: false,
+            fr_frozen: false,
+            growing_limit_group: 0,
+        }
+    }
+
     pub fn new(
         index: i64,
         explicit: (usize, Option<&GridTrackSize>),

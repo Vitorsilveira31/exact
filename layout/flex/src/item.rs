@@ -1282,6 +1282,16 @@ fn natural_width_flex(
         if cs.display == Display::None {
             continue;
         }
+        if cs.position == Position::Absolute {
+            if s.position == Position::Static
+                || cs.writing.mode != WritingMode::HorizontalTb
+                || tree.has_measured_leaf(c)
+                || !(tree.children(c).is_empty() && tree.text(c).is_empty())
+            {
+                return false;
+            }
+            continue;
+        }
         if cs.display == Display::Contents
             || !matches!(cs.position, Position::Static | Position::Relative)
             || cs.float != FloatSide::None
@@ -1301,8 +1311,7 @@ fn natural_width_flex(
         } else if tree.children(c).is_empty() && tree.text(c).is_empty() {
             block_ok && matches!(cs.display, Display::Block | Display::Flex)
         } else {
-            !is_block
-                && cs.display == Display::Flex
+            cs.display == Display::Flex
                 && cs.flex_wrap == FlexWrap::Nowrap
                 && !cs.gap[0].reads_basis(calc)
                 && tree.text(c).is_empty()

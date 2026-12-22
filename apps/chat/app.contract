@@ -32,11 +32,14 @@ fn messageLabel(item: Message, selected: bool) -> string:
   let label = `${item.author}, message ${item.number}, ${summary(item)}`
   selected ? `${label}, selected` : label
 
+fn messageLines(body: string) -> string[]:
+  body.includes("\u000d") ? body.split("\u000d\n").join("\n").split("\u000d").join("\n").split("\n") : body.split("\n")
+
 fn passageStart(prefix: string, at: number) -> string:
   prefix.length <= 12 || prefix.length == at ? prefix : "… " + prefix.slice(prefix.indexOf(" ") + 1)
 
 fn passage(body: string, at: number) -> string:
-  (passageStart(body.slice(max(0, at - 13), at).split("\n").at(-1) ?? "", at) + (body.slice(at, at + 96).split("\n").at(0) ?? "")).trim()
+  (passageStart(messageLines(body.slice(max(0, at - 13), at)).at(-1) ?? "", at) + (messageLines(body.slice(at, at + 96)).at(0) ?? "")).trim()
 
 fn filtered(items: Message[], onlyReplies: bool, onlyImages: bool) -> Message[] =
   !onlyReplies && !onlyImages ? items : items.filter(m => (!onlyReplies || m.author == "Assistant") && (!onlyImages || m.images.length > 0))
@@ -44,6 +47,7 @@ fn filtered(items: Message[], onlyReplies: bool, onlyImages: bool) -> Message[] 
 component Chat:
   state cursor = 0
   state hit = 0
+  state followingMatch = false
   state reading = false
   state formatted = false
   state query = ""
@@ -67,8 +71,18 @@ component Chat:
   derive occurrences = parts.length - 1
   derive offset = occurrences == 0 ? 0 : parts.slice(0, hit + 1).join(needle).length
   derive excerpt = occurrences == 0 ? "" : passage(lower.length == chosen.body.length ? chosen.body : lower, offset)
+  derive canLocate = occurrences > 0 && picture == 0 && (chosen.body.includes("\n") || chosen.body.includes("\u000d"))
+  derive locating = followingMatch && canLocate
+  derive activeLine = canLocate ? messageLines(lower.slice(0, offset)).length - 1 : 0
   derive data = picture == 0 ? "" : match chosen.images.at(picture - 1) { case some(bytes) => bytes, case none => "" }
   resource photo = embeddedPicture(data) when picture > 0 as shape Photo
+  task matchLine when locating key=`${chosen.number}-${hit}`:
+    change(revealLine)
+  action revealLine:
+    scrollIntoView("passage-lines", activeLine, block="start", offset=-24)
+  action readHere:
+    followingMatch = !followingMatch
+    focus("detail")
   action formatReply:
     if canFormat:
       formatted = !formatted
@@ -87,6 +101,7 @@ component Chat:
       refresh thread
   action search(value: string):
     query = value
+    followingMatch = false
     formatted = false
     hit = 0
     reading = false
@@ -125,6 +140,7 @@ component Chat:
       cursor = number - 1
     focus("detail")
   action filterResults(onlyReplies: bool, onlyImages: bool):
+    followingMatch = false
     formatted = false
     let next = filtered(searched, onlyReplies, onlyImages)
     scrollIntoView("timeline", messageAt(next, 0).number, block="start")
@@ -136,6 +152,7 @@ component Chat:
   action selectMessage(index: number):
     formatted = false
     if !inContext:
+      followingMatch = false
       hit = 0
     picture = 0
     cursor = index
@@ -265,17 +282,25 @@ component Chat:
                       if occurrences > 0:
                         column width="100%" gap=4 padding=10 box-sizing="border-box" flex-shrink=0 border-radius=6 background-color="light-dark(#fff3d8, #47371f)":
                           row align-items="center" gap=6 height=26:
-                            text "In this message" font-size=13 font-weight=600 color="light-dark(#75420d, #ffe3ad)" flex=1
+                            text (canLocate ? `Line ${activeLine + 1}` : "In this message") testId="match-place" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" font-size=13 font-weight=600 color="light-dark(#75420d, #ffe3ad)" flex=1
+                            if canLocate:
+                              button (locating ? "From top" : "Read here") press=readHere aria-label=(locating ? "Read message from the top" : "Read from the matching line") testId="read-here" height=26 width=84 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#ffe3ad, #75420d)" color="light-dark(#633805, #fff4db)" border-radius=5
                             text `${hit + 1} of ${occurrences}` testId="hit-count" font-size=13 color="light-dark(#75420d, #ffe3ad)"
                             if occurrences > 1:
                               button "Next" press=nextHit testId="next-hit" aria-label="Next match in this message" height=26 width=54 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#75420d, #ffe3ad)" color="light-dark(#ffffff, #47371f)" border-radius=5
                           text excerpt testId="passage" width="100%" font-size=15 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#432809, #fff4db)"
                       for revision in [page] key=revision:
-                        scroll flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label=`${chosen.author}, message ${chosen.number}` testId="detail":
-                          if formatted:
-                            text chosen.body markup="markdown" color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId="body"
-                          else:
-                            text chosen.body color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId="body"
+                        if locating:
+                          list id="passage-lines" testId="detail" tabindex=0 aria-label=`${chosen.author}, message ${chosen.number}, match on line ${activeLine + 1}` virtualized=true listStyle="none" estimated-item-height=24 flex=1 min-height=0 width="100%":
+                            for line, i in messageLines(chosen.body) key=i:
+                              row min-height=24 width="100%" padding="1px 6px" box-sizing="border-box" background-color=(i == activeLine ? "light-dark(#ffe3ad, #75420d)" : "light-dark(#ffffff, #242633)"):
+                                text line testId=(i == activeLine ? "matched-line" : `source-${i}`) flex=1 min-width=0 font-size=16 white-space="pre-wrap" color="light-dark(#252942, #efeff5)"
+                        else:
+                          scroll flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label=`${chosen.author}, message ${chosen.number}` testId="detail":
+                            if formatted:
+                              text chosen.body markup="markdown" color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId="body"
+                            else:
+                              text chosen.body color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId="body"
                     else:
                       column flex=1 min-height=0 width="100%" gap=8:
                         row align-items="center" gap=8 height=22 flex-shrink=0:
