@@ -8,7 +8,7 @@
 //! Wake-Up Door that loads and adopts the live single session on first interaction or SPA
 //! navigation while preserving typed drafts and replaying the triggering gesture in order.
 use crate::{plan::Plan, region_tx::TxDoc, regions};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Result of deferring a cold `tx_split` document's activation script into an SRI-verified
 /// wake-up module `regions/<boot-hash>.js`.
@@ -85,15 +85,16 @@ return verifiedRegion(path,i);}};"
     let mut out = String::with_capacity(patched.len() - (script_end - script_start) + door.len());
     let prefix = &patched[..script_start];
     let (a, b) = prefix
-        .find(EARLY_RECORDER_HEAD)
-        .and_then(|s| {
-            prefix[s..]
-                .find(EARLY_RECORDER_TAIL)
-                .map(|e| (&prefix[..s], &prefix[s + e + EARLY_RECORDER_TAIL.len()..]))
-        })
+        .split_once(EARLY_RECORDER_HEAD)
+        .and_then(|(a, rest)| Some((a, rest.split_once(EARLY_RECORDER_TAIL)?.1)))
         .unwrap_or((prefix, ""));
-    push_stripped_cold_data_k(a, &mut out);
-    push_stripped_cold_data_k(b, &mut out);
+    // The router finds a scroll box by the keys on the way to it.
+    let boxes = crate::route_scroll::scroll_kinds(plan);
+    let path = |id| crate::mode::ancestry(plan, Some(exact_plan::NodesId(id as u32)));
+    let kept = boxes.into_iter().flat_map(path).map(|id| id.0.to_string());
+    let kept = kept.collect();
+    push_stripped_cold_data_k(a, &kept, &mut out);
+    push_stripped_cold_data_k(b, &kept, &mut out);
     out.push_str(door);
     out.push_str(&patched[script_end..]);
     Ok(Some(DeferredBoot {
@@ -114,9 +115,9 @@ fn eligible(plan: &Plan, boot: &crate::tx_lazy::Boot, doc: &TxDoc) -> bool {
         && !crate::events::root_capture(plan)
 }
 
-/// Append `html` with ` data-k="n<digits>"` stripped inside opening HTML tags.
-/// When the session wakes, `coldPatch` adopts children by index and stamps `node.dataset.k = row.key`.
-fn push_stripped_cold_data_k(html: &str, out: &mut String) {
+/// Append `html` with ` data-k="n<digits>"` stripped inside opening HTML tags, unless `kept`
+/// holds the digits. When the session wakes, `coldPatch` adopts children by index.
+fn push_stripped_cold_data_k(html: &str, kept: &BTreeSet<String>, out: &mut String) {
     let (bytes, mut i, mut copied, mut in_tag, mut quote) = (html.as_bytes(), 0, 0, false, None);
     while i < bytes.len() {
         let b = bytes[i];
@@ -135,7 +136,7 @@ fn push_stripped_cold_data_k(html: &str, out: &mut String) {
             while j < bytes.len() && bytes[j].is_ascii_digit() {
                 j += 1;
             }
-            if j > i + 10 && bytes.get(j) == Some(&b'"') {
+            if j > i + 10 && bytes.get(j) == Some(&b'"') && !kept.contains(&html[i + 10..j]) {
                 out.push_str(&html[copied..i]);
                 i = j + 1;
                 copied = i;

@@ -722,6 +722,29 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
     }
+
+    // 4. A script follows the first link before any pointer or key event. It adds one entry, and
+    // one Back finds the scroll box where it was. Then the page loads again, and its entry holds
+    // the first place.
+    currentRoot = join(dir, 'boxes');
+    for (const [from, box, to] of [['/', 'home', '/secret'], ['/secret', 'b', '/']]) {
+      const {targetId, evaluate} = await openPage(from);
+      try {
+        const node = `document.querySelector('[data-testid="${box}"]')`;
+        for (const top of [600, 300]) {
+          const index = await evaluate('navigation.currentEntry.index');
+          await evaluate(`${node}.scrollTop = ${top}; document.querySelector('a').click()`);
+          await fixtureReady({evaluate}, `${from} to ${to}`, `location.pathname === '${to}' && !${node}`);
+          expect(await evaluate('navigation.currentEntry.index'), from).toBe(index + 1);
+          await evaluate('history.back()');
+          await fixtureReady({evaluate}, `Back to ${from}`, `location.pathname === '${from}' && ${node}?.scrollTop === ${top}`);
+          await evaluate('window.__OLD = 1; location.reload()');
+          await fixtureReady({evaluate}, `${from} again`, `!window.__OLD && document.readyState === 'complete'`);
+        }
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
   } finally {
     await browser?.close();
     server?.stop(true);

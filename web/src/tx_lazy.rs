@@ -592,9 +592,8 @@ mod tests {
             wrap_document(&plan, &big_html).expect("large coldPatch script must wrap");
         assert!(ext.is_none());
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
-        assert!(wrapped.contains("on(r,'pointerdown'"));
-        // Only a session that has started can put the page at its place.
-        assert!(wrapped.contains("e.intercept({") && !wrapped.contains("scroll:'manual'"));
+        // The browser puts the page that a first link opens at its top.
+        assert!(wrapped.contains("on(r,'pointerdown'") && !wrapped.contains("scroll:'manual'"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
 
         // Startup route-request documents extract to SRI-verified external `<script defer>`.

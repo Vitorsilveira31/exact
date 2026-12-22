@@ -313,6 +313,56 @@ fn build_tx_split_browser_fixtures() {
     });
     assert_eq!(r3.exit_code, 0, "imgs build failed: {:?}", r3.findings);
 
+    // 4. A scroll box on a page that sleeps, and in the rows of a page with a password.
+    let boxes_app = base.join("_src_boxes");
+    std::fs::create_dir_all(&boxes_app).unwrap();
+    let pad: String = (0..45)
+        .map(|i| format!("        text \"Paragraph {i}, long enough for a file of its own.\"\n"))
+        .collect();
+    std::fs::write(
+        boxes_app.join("app.json"),
+        r#"{"name":"Boxes","app":{"id":"test.boxestx","name":"Boxes"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        boxes_app.join("app.contract"),
+        [
+            "routes nav:\n",
+            "  home \"/\"\n",
+            "  secret \"/secret\"\n",
+            "component App:\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            "      if top(nav).name == \"home\":\n",
+            "        link \"Secret\" href=\"/secret\"\n",
+            "        scroll height=200 testId=\"home\":\n",
+            "          column:\n",
+            "            for i in range(80) key=i:\n",
+            "              text `Row ${i}`\n",
+            &pad,
+            "      if top(nav).name == \"secret\":\n",
+            "        link \"Home\" href=\"/\"\n",
+            "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
+            "        for name in [\"a\", \"b\"] key=name:\n",
+            "          scroll height=200 testId=name:\n",
+            "            column:\n",
+            "              for i in range(80) key=i:\n",
+            "                text `Row ${i}`\n",
+            &pad,
+        ]
+        .concat(),
+    )
+    .unwrap();
+    let r4 = build(&Build {
+        app: boxes_app,
+        out: base.join("boxes"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(r4.exit_code, 0, "boxes build failed: {:?}", r4.findings);
+
     if std::env::var_os("EXACT_TX_BROWSER_OUT").is_none() {
         let _ = std::fs::remove_dir_all(&base);
     }

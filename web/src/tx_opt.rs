@@ -1,7 +1,7 @@
 //! Specialize initial documents and sibling modules for a shared route session.
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
-use crate::{active, plan::Plan};
+use crate::{active, plan::Plan, route_scroll};
 use exact_plan::{bytecode::Instruction, Opcode, Operand, Stdlib};
 use std::collections::BTreeSet;
 
@@ -494,8 +494,6 @@ pub(crate) fn defer_nav_eligible(
         && plan.route_guards.is_empty()
         && plan.redirects.is_empty()
         && plan.query_params.is_empty()
-        // A scroll box's place is saved before the first link leaves its page.
-        && crate::route_scroll::scroll_kinds(plan).is_empty()
         // A measured band retries restoration before the first navigation.
         && !matches!(crate::list_window::kept_ports(plan, true), Some((true, _)))
         && !needs_boot_url_parse(plan)
@@ -698,9 +696,12 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let owner_expr = crate::routes::link_owner(authored);
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
+    // The router reads the places of the scroll boxes when it loads. Remember their entry.
+    let boxes = !route_scroll::scroll_kinds(plan).is_empty();
+    let leave = pick(boxes, "regionRunLink.left??=navigation.transition?.from;");
     Ok(format!(
         "function routeInput(raw,owner){{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}\
-function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;routeScrollRestore?.(false);}}}})();}}\
+function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname];return (async()=>{{const seq=++regionNavSeq;traversing='link';try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;await nm.handleLink(event,url,owner,seq);}}catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}finally{{traversing=false;routeScrollRestore?.(false);}}}})();}}\
 function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
@@ -715,7 +716,6 @@ navigation.addEventListener('currententrychange',regionEntryChange);"
 /// the canonical `routes::prelude` + `routes::session` output, stripping only declarations
 /// already owned by `cold_nav_core` and assigning live router hooks back into the session context.
 pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
-    let prelude = crate::routes::prelude(plan, true, false);
     let full = crate::routes::session(
         plan,
         crate::routes::Session {
@@ -737,8 +737,11 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     };
     // The codec prelude supplies routeURL, routeRows, urlDecode and urlEncode.
     // Preserve any prefix before scopeKey and keep routeAncestor with routeMove.
-    let prefix = take(&["const scopeKey="], "scopeKey")?;
-    let codec_part = format!("{prelude}{prefix}");
+    let codec_part =
+        crate::routes::prelude(plan, true, false) + take(&["const scopeKey="], "scopeKey")?;
+    // In an app with a password, the rules that keep private rows out of history come next.
+    let scope_part = take(&["function routeShape(", "const routeRoot="], "routeRoot")?;
+    let (_, private_rules) = scope_part.split_once(';').unwrap_or_default();
     take(&["function routeMove("], "routeMove")?;
     let move_part =
         take(&["let nav="], "let nav")?.replacen("function routeMove(", "function _routeMove(", 1);
@@ -783,12 +786,17 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Use local `_routeMove` inside `onEntryChange` and elsewhere in nav module.
     tail_part = tail_part.replace("routeMove(", "_routeMove(");
 
-    let scroll_assign = pick(
-        tail_part.contains("function routeScrollRestore("),
-        "routeScrollRestore=_routeScrollRestore;",
-    );
-    if !scroll_assign.is_empty() {
+    let boxes = route_scroll::scroll_kinds(plan);
+    if !boxes.is_empty() {
         tail_part = tail_part.replace("routeScrollRestore(", "_routeScrollRestore(");
+        // The first link loads this module. The browser has left the page's entry by then, and
+        // the page is still there. Read its scroll boxes now, and record them on the return.
+        let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
+        let saved = format!("saved=restore&&(from===historyEntry()&&(from={save}(left)),1)&&");
+        tail_part.patch("saved=restore&&", &saved)?;
+        let node = "[routePath(n),n.scrollLeft,n.scrollTop,null]";
+        let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", node, false);
+        tail_part += &format!("routeScrollRestore=_routeScrollRestore;let from=regionRunLink.left;const left=from&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
     }
 
     let href_code = crate::routes::href_helper(plan)?.replacen(
@@ -798,8 +806,8 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     );
 
     Ok(format!(
-        "(()=>{{{codec_part}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
-routeMove=_routeMove;routeHref=_routeHref;routeCommitFn=_routeCommit;{scroll_assign}\
+        "(()=>{{{codec_part}{private_rules}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
+routeMove=_routeMove;routeHref=_routeHref;routeCommitFn=_routeCommit;\
 return {{async handleLink(event,url,owner,seq){{let destination;try{{destination=routeURL(url.pathname+url.search).url;}}catch(error){{event.preventDefault?.();routeInput(url.pathname+url.search,owner);return;}}const target=routeURL(destination).row.name;await regionLoad(target);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;routeInput(destination,owner);}},onEntryChange}};}})()"
     ))
 }

@@ -414,24 +414,25 @@ component App:
     );
 }
 
-/// A scroll box's place is saved as its page is left, so an app with one starts each page with
-/// the whole session. Any other app loads the session with its first link, and the browser
-/// scrolls to the top of the page that opens.
+/// The router arrives with the first link, in an app with scroll boxes too. The page then only
+/// remembers the entry that the link leaves.
 #[test]
-fn a_split_page_saves_its_scroll_boxes_before_its_first_link() {
+fn a_split_page_waits_for_its_first_link_to_load_the_router() {
     let paragraphs = |page: &str| -> String {
         (0..45)
             .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
             .collect()
     };
     let rows = concat!(
-        "        scroll height=200:\n",
-        "          column:\n",
-        "            for i in range(40) key=i:\n",
-        "              text `Row ${i}`\n",
+        "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
+        "        for name in [\"a\", \"b\"] key=name:\n",
+        "          scroll height=200:\n",
+        "            column:\n",
+        "              for i in range(40) key=i:\n",
+        "                text `Row ${i}`\n",
     );
     let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
-    for (scroller, whole_session) in [("", false), (rows, true)] {
+    for (scroller, boxes) in [("", false), (rows, true)] {
         let source = [
             "routes nav:\n  home \"/\"\n  about \"/about\"\n",
             "component App:\n",
@@ -451,15 +452,27 @@ fn a_split_page_saves_its_scroll_boxes_before_its_first_link() {
         .concat();
         let (dir, built) = build_app(manifest, &source, false);
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        assert!(built.result.get("regions").is_some());
         let out = dir.path().join("out");
-        let mut script = std::fs::read_to_string(out.join("index.html")).unwrap();
-        assert_eq!(script.contains("function routeCapture("), whole_session);
-        for file in std::fs::read_dir(out.join("regions")).unwrap() {
-            script.push_str(&std::fs::read_to_string(file.unwrap().path()).unwrap());
-        }
-        // Only the whole session can put the page at its place.
-        assert_eq!(script.contains("scroll:'manual'"), whole_session);
+        let page = std::fs::read_to_string(out.join("index.html")).unwrap();
+        let chunk = |file: std::io::Result<std::fs::DirEntry>| {
+            std::fs::read_to_string(file.unwrap().path()).unwrap()
+        };
+        let chunks: Vec<_> = std::fs::read_dir(out.join("regions"))
+            .unwrap()
+            .map(chunk)
+            .collect();
+        let router: Vec<_> = chunks
+            .iter()
+            .filter(|js| js.contains("async handleLink("))
+            .collect();
+        assert!(!page.contains("function routeMove("));
+        assert_eq!(router.len(), 1);
+        // With a password, the router keeps private rows out of history by rules of its own.
+        assert_eq!(router[0].contains("entryPaths="), boxes);
+        let all = page + &chunks.concat();
+        assert_eq!(all.contains("regionRunLink.left??="), boxes);
+        // The browser puts the page that opens at its top.
+        assert!(!all.contains("scroll:'manual'"));
     }
 }
 
