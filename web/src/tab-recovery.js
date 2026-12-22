@@ -16,20 +16,19 @@ const eligible=n=>!n.closest(':disabled,[inert],[aria-disabled=true],dialog:not(
 const state=new WeakMap();
 let focused=doc.activeElement;
 function update(p){
-    if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||
+    if(!rules[p?.role]||!p.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||
         p.closest('[data-exact-tabs]')!==mount)return;
-    const all=members(p),live=new Set(all.filter(eligible)),active=doc.activeElement;
+    const all=members(p),live=all.filter(eligible),active=doc.activeElement;
     const prev=state.get(p),old=prev?.stop;
-    const lost=old&&old===focused&&!live.has(old);
+    const lost=old&&old===focused&&!live.includes(old);
     const take=lost&&(!active||active===doc.body||active===old);
-    let stop=live.has(active)?active:null;
-    if(!stop&&p.role==='toolbar')stop=all.find(n=>live.has(n)&&n.tabIndex===0);
+    const chosen=live.find(n=>n.ariaSelected==='true'||n.ariaChecked==='true');
+    let stop=live.includes(active)?active:p.role==='toolbar'?live.find(n=>n.tabIndex===0):take?null:chosen;
     if(!stop&&old){
         const i=prev.all.indexOf(old);
-        stop=live.has(old)?old:prev.all.slice(i+1).find(n=>live.has(n))||
-            prev.all.slice(0,i).reverse().find(n=>live.has(n));
+        stop=[...prev.all.slice(i),...prev.all.slice(0,i).reverse()].find(n=>live.includes(n));
     }
-    stop??=all.find(n=>live.has(n)&&(n.ariaSelected==='true'||n.ariaChecked==='true'))||live.values().next().value;
+    stop??=chosen||live[0];
     state.set(p,{all,stop});
     for(const n of all){
         const index=n===stop?0:-1;
@@ -38,29 +37,29 @@ function update(p){
     if(lost)focused=null;
     if(take)stop?.focus();
 }
-root.addEventListener('focusin',e=>{
-    focused=e.target;
-    update(group(focused));
-});
-root.addEventListener('focusout',e=>{
-    if(e.relatedTarget)focused=null;
-    else queueMicrotask(()=>{
-        if(focused===e.target&&eligible(focused))focused=null;
+root.addEventListener('focusin',e=>update(group(focused=e.target)));
+root.addEventListener('focusout',({target,relatedTarget})=>{
+    if(relatedTarget)focused=null;
+    queueMicrotask(()=>{
+        if(focused===target&&eligible(target))focused=null;
+        update(group(target));
     });
 });
-function scan(node,dirty){
-    if(node.matches?.(groups))dirty.add(node);
-    node.querySelectorAll?.(groups).forEach(p=>dirty.add(p));
-}
+const scan=(node,each)=>[node,...(node.querySelectorAll?.(groups)??[])].forEach(each);
 new MutationObserver(records=>{
-    const dirty=new Set();
+    const dirty=new Set(),add=p=>dirty.add(p);
     for(const {target,addedNodes,attributeName} of records){
         const p=group(target);
-        if(p)dirty.add(p);
-        for(const n of addedNodes)scan(n,dirty);
-        if(attributeName&&!p&&target.childElementCount)scan(target,dirty);
+        add(p);
+        for(const n of addedNodes)scan(n,add);
+        if(attributeName&&!p&&target.childElementCount)scan(target,add);
     }
     dirty.forEach(update);
-}).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','inert','open','hidden','tabindex','style','class']});
-root.addEventListener('toggle',e=>e.target.querySelectorAll(groups).forEach(update),true);
-root.querySelectorAll(groups).forEach(update);
+}).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','aria-selected','aria-checked','inert','open','hidden','tabindex','style','class']});
+root.addEventListener('toggle',({target:p})=>{
+    scan(p,update);
+    const from=doc.activeElement;
+    if(p.role==='menu'&&p.popover==='auto'&&!p.contains(from)&&(from===doc.body||from?.popoverTargetElement===p))
+        state.get(p)?.all.find(eligible)?.focus();
+},true);
+scan(root,update);

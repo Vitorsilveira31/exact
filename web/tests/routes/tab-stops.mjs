@@ -126,6 +126,45 @@ const recovery = {
       assert.equal(await p.evaluate(`${menu}.matches(':popover-open')`),false);
     }
   },
+  async 'a menu takes focus from its button or the page when it opens'(p) {
+    const menu="document.querySelector('[role=menu]')";
+    await p.evaluate(`${menu}.popover='auto';${node('before')}.popoverTargetElement=${menu}`);
+    for(const [name,item] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save']]) {
+      await focus(p,'before');
+      await key(p,name);
+      await settle(p);
+      assert.equal(await active(p),item,name);
+      await stop(p,'menu',item);
+      await p.evaluate(`${menu}.hidePopover()`);
+      assert.equal(await active(p),'before');
+    }
+    await p.evaluate(`document.activeElement.blur();${menu}.showPopover()`);
+    await settle(p);
+    assert.equal(await active(p),'open');
+    await p.evaluate(`${menu}.hidePopover();${node('after')}.focus();${menu}.showPopover()`);
+    await settle(p);
+    assert.equal(await active(p),'after');
+    await stop(p,'menu','open');
+    await p.evaluate(`${menu}.hidePopover();${node('save')}.autofocus=true;${node('save')}.popoverTargetElement=${menu}`);
+    await focus(p,'before');
+    await key(p,'ArrowDown');
+    await settle(p);
+    assert.equal(await active(p),'save','autofocus keeps its item');
+  },
+  async 'a group is entered at its checked or selected member'(p) {
+    await focus(p,'blue');
+    await focus(p,'after');
+    await stop(p,'radiogroup','red');
+    await p.evaluate(`${node('red')}.ariaChecked='false';${node('blue')}.ariaChecked='true';
+      ${node('one')}.ariaSelected='false';${node('two')}.ariaSelected='true'`);
+    await stop(p,'radiogroup','blue');
+    await stop(p,'tablist','two');
+    await focus(p,'one');
+    await p.evaluate(`${node('two')}.ariaSelected='false';${node('three')}.ariaSelected='true'`);
+    await stop(p,'tablist','one');
+    await focus(p,'after');
+    await stop(p,'tablist','three');
+  },
   async 'radio arrows press and menu arrows only focus'(p) {
     await focus(p,'red');
     assert.equal(await canceled(p,'ArrowRight','blue'),true);
