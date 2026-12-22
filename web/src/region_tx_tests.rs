@@ -613,8 +613,9 @@ fn each_split_route_publishes_what_its_view_uses() {
         "  action copy:\n    copyText(\"ABC\")\n",
         "        button \"Copy\" press=copy\n",
     );
+    let package = exact_pkg_clipboard::PACKAGE_ID;
     assert!(
-        copy.contains(r#"moduleCommand,["@exact/clipboard""#),
+        copy.contains(&format!(r#"moduleCommand,["{package}""#)),
         "{copy}"
     );
     let video = template(
@@ -628,7 +629,7 @@ fn each_split_route_publishes_what_its_view_uses() {
         "",
         "style Tool:\n  :hover:\n    background-color=\"#ff0000\"\n",
         "",
-        "        button \"Tool\" class=Tool\n",
+        "        button \"Tool\" appearance=\"none\" class=Tool\n",
     );
     assert!(hover.contains("'data-exact-control'"), "{hover}");
     // These pages open with other values or commands than a patch by position can apply.

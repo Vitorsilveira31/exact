@@ -433,9 +433,10 @@ pub(crate) fn script(
     census.mode_children = false;
     census.list_windows = Default::default();
     let focus = crate::commands::selected(plan).focus;
+    let variable_address = f.tx_split && (census.pattern_shell || crate::url_inputs::in_view(plan));
     let cold_writer = !platform && !focus && !retire && (!restore_controls || controls.ordinary);
-    let keeps_static = cold_writer && crate::tx_opt::keeps_static(plan, census);
-    plan.facts.keeps_static.set(keeps_static);
+    f.keeps_static
+        .set(!variable_address && cold_writer && crate::tx_opt::keeps_static(plan, census));
     let view = view(plan, None, None, census, instances);
     if plan.facts.tx_split {
         census.list_windows.include_siblings(plan, cap_plan);
@@ -586,6 +587,7 @@ pub(crate) fn script(
         && !mode_sheet
         && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
     let cold_rows = !development
+        && !variable_address
         && !ordered
         && !mode_sheet
         && !plan.facts.range_selection.get()
@@ -610,7 +612,13 @@ pub(crate) fn script(
         let head = pick(crate::head::enabled(plan), "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);");
         let rows = crate::viewport_list::adopt_rows(plan, development, startup);
         let window = pick(page.window_baked, "&&row.windowPitch===undefined");
-        format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{window})adopt(node,row.children);}});}}")
+        // A different arm can have the same row count. Only extend the baked site's
+        // key with its instance path. Leave other sites to the keyed patch.
+        let site = pick(
+            variable_address,
+            "const key=node.dataset.k;if(key!==row.key&&!row.key.startsWith(key+'['))return;",
+        );
+        format!("function adopt(parent,rows){{{head}{rows}{site}node.dataset.k=row.key;{adopt_site}if(row.children{window})adopt(node,row.children);}});}}")
     };
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && data_module;
