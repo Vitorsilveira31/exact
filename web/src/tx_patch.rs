@@ -9,6 +9,8 @@ use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::resource::range_rows::{PRESS, WRITE_KEY};
 
+pub(crate) const REPEATED_KEY_GUARD: &str = "if(row.key.includes('['))";
+
 /// Wire single-pass settled cold activation (`coldPatch`), lazy `_door` allocation,
 /// dead-before-place keyed reconciliation, and in-place single-loop fresh specialization
 /// into `patch()`.
@@ -123,7 +125,7 @@ pub(crate) fn wire_cold_patch(
     // the repetition keys and the frame that owns the visit.
     let route_keys = optional(routed_rows, || {
         format!(
-            "if(row.key.includes('[')){key}\
+            "{REPEATED_KEY_GUARD}{key}\
          if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);"
         )
     });

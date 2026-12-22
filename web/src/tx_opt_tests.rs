@@ -477,6 +477,7 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         let source = [
             "routes nav:\n  home \"/\"\n  about \"/about\"\n",
             "component App:\n",
+            "  state example = \"if(row.key.includes('['))\"\n",
             "  derive page = top(nav).name\n",
             "  action follow(url: string):\n",
             "    nav = go(nav, url)\n",
@@ -484,6 +485,7 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
             "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
             "      if page == \"home\":\n",
             "        link \"About\" href=\"/about\"\n",
+            "        text example\n",
             scroller,
             &paragraphs("Home"),
             "      if page == \"about\":\n",
@@ -514,14 +516,15 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         assert_eq!(keys, if boxes { 2 } else { 0 });
         let about = std::fs::read_to_string(out.join("about/index.html")).unwrap();
         assert!(!about.contains(" data-k=\"n"));
-        assert!(chunks
-            .concat()
-            .contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
+        let scripts = chunks.concat();
+        // A string that resembles the row guard must survive activation.
+        assert!(scripts.contains(r#""if(row.key.includes('['))""#));
+        assert!(scripts.contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
         // With a password, the router keeps private rows out of history by rules of its own.
         assert_eq!(router[0].contains("entryPaths="), boxes);
         // Another link can come before the page wakes, so the sleeping page notes the entry too.
         assert_eq!(page.contains("r._left??="), boxes);
-        let all = page + &chunks.concat();
+        let all = page + &scripts;
         assert_eq!(all.matches("r._left??=").count() > 1, boxes);
         // The browser puts the page that opens at its top.
         assert!(!all.contains("scroll:'manual'"));

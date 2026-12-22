@@ -7,7 +7,7 @@
 //! leaving only a single-entry `<script type="importmap">` in `<head>` and a ~1.1 KB inline
 //! Wake-Up Door that loads and adopts the live single session on first interaction or SPA
 //! navigation while preserving typed drafts and replaying the triggering gesture in order.
-use crate::{events::Template, plan::Plan, region_tx::TxDoc, regions, routes::external_guard};
+use crate::{events::unique_hook, plan::Plan, region_tx::TxDoc, regions, routes::external_guard};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Result of deferring a cold `tx_split` document's activation script into an SRI-verified
@@ -79,9 +79,14 @@ return verifiedRegion(path,i);}};"
     boot_body.replace_range(end - loader.len()..end, &load_region_merkle);
     boot_body.push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange};");
     // This page's markup lacks most static keys. The router finds focus and scroll boxes by them.
-    boot_body
-        .patch("if(row.key.includes('['))", "")
-        .or_else(|_| boot_body.after("fresh=false;node._k=row.key;", "node.dataset.k=row.key;"))?;
+    // Only the guard at the adoption site belongs to the patcher. App text can contain it too.
+    let at = unique_hook(&boot_body, "fresh=false;node._k=row.key;")?.end;
+    let guard = crate::tx_patch::REPEATED_KEY_GUARD;
+    if boot_body[at..].starts_with(guard) {
+        boot_body.replace_range(at..at + guard.len(), "");
+    } else {
+        boot_body.insert_str(at, crate::resource::range_rows::WRITE_KEY.0);
+    }
     let boot_src = format!("export default function(r,verifiedRegion,initUrl){{{boot_body}}}");
     let boot_path = regions::chunk(files, boot_src);
     let boot_integrity = BTreeMap::from([(format!("/{boot_path}"), regions::sri_of(&boot_path))]);
