@@ -6,7 +6,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-scene-overflow --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version"
+            "usage: exact-core-link <app.plan> <core-links.rs> [--images] [--tier2] [--app-module-development] | --font-stacks <app.plan> <out.json> | <query>... <app.plan>\nqueries: --has-images --has-image-sizes --has-image-events --has-tier2 --has-clock --has-wall-clock --has-wakelock --has-root-settings --has-app-sources --has-video --has-video-controls --has-audio --has-transforms --has-gradients --has-scene-overflow --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement --has-clipboard-writer=<app.json> --has-hrefs --has-vectors --has-fonts --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-field-sizing --has-page --has-bundle-version"
         );
         process::exit(2);
     }
@@ -26,6 +26,7 @@ fn main() {
                 "--has-wall-clock" => exact_origin_state::time::reads_wall_clock(&plan),
                 "--has-video" => exact_core_link::plan_uses_video(&plan),
                 "--has-video-controls" => exact_core_link::plan_uses_video_controls(&plan),
+                "--has-audio" => native_tables::uses_audio(&plan),
                 "--has-transforms" => exact_core_link::plan_uses_android_transforms(&plan),
                 "--has-gradients" => exact_core_link::plan_uses_gradient(&plan),
                 "--has-scene-overflow" => exact_core_link::plan_uses_android_overflow(&plan),
@@ -84,13 +85,9 @@ fn main() {
         return;
     }
     if args.len() == 4 && args[1] == "--font-stacks" {
-        let plan = read_plan(&args[2]);
-        if let Some(json) = exact_core_link::serialize_custom_font_stacks(&plan) {
-            write(&args[3], json);
-            println!("1");
-        } else {
-            println!("0");
-        }
+        let stacks = exact_core_link::serialize_custom_font_stacks(&read_plan(&args[2]));
+        let written = stacks.map(|json| write(&args[3], json)).is_some();
+        println!("{}", u8::from(written));
         return;
     }
     let plan = read_plan(&args[1]);

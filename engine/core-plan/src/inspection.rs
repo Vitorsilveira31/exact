@@ -968,7 +968,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             if media.is_some() && !sound {
                 a.count_str("node.UnsupportedVideo", 1, true);
             }
-            if sound && (host != UIKit || !native_tables::foreground_audio(p, &n)) {
+            let plays = matches!(host, UIKit | AndroidCanvas);
+            if sound && !(plays && native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
             }
             if !preview && !matches!(host, UIKit | AppKit | AndroidCanvas) {

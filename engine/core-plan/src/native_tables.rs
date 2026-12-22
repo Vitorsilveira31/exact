@@ -946,10 +946,11 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
 }
 
-/// Only a per-app UIKit archive can carry the foreground player.
+/// Only an app that is built for this plan can carry the foreground player.
 pub fn foreground_audio(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     use crate::vocab::PropId::*;
-    cfg!(any(exact_audio, not(target_os = "ios")))
+    let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
+    (portable || cfg!(exact_audio))
         && node.handlers.is_empty()
         && node_bindings(plan, node).all(|b| {
             b.kind != BindingKind::Prop

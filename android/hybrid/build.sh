@@ -363,10 +363,10 @@ fi
 echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profile)..."
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
-    --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-transforms --has-gradients --has-scene-overflow --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
+    --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-audio --has-transforms --has-gradients --has-scene-overflow --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
     --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-image-sizes --has-page --has-bundle-version \
     "$stage/assets/app.plan" > "$stage/plan-flags"
-read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_transforms has_gradients has_scene_overflow has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
+read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_audio has_transforms has_gradients has_scene_overflow has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
     has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_image_sizes has_page has_bundle_version < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 if [ "$has_bundle_version" = "1" ]; then
@@ -437,6 +437,9 @@ if [ "$has_page" = "1" ]; then
 fi
 if [ "$has_video" = "1" ]; then
     rustflags="--cfg exact_video $rustflags"
+fi
+if [ "$has_audio" = "1" ]; then
+    rustflags="--cfg exact_audio $rustflags"
 fi
 if [ "$has_field_commands" = "1" ]; then
     rustflags="--cfg exact_field_commands $rustflags"
@@ -899,6 +902,9 @@ for f in "$host_dir"/*.kt; do
     if [ "$has_video" = "1" ] && [ "$base" = "ExactVideoHostStub.kt" ]; then
         continue
     fi
+    if [ "$has_audio" = "1" ] && [ "$base" = "ExactAudioHostStub.kt" ]; then
+        continue
+    fi
     if [ "$has_fonts" = "1" ] && [ "$base" = "ExactFontRegistryStub.kt" ]; then
         continue
     fi
@@ -939,12 +945,18 @@ fi
 if [ "$has_video" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"
-    [ "$has_images" = 1 ] || set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/images/AppFiles.kt"
     if [ "$has_video_controls" = "1" ]; then
         set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoControls.kt"
     else
         set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/video/ExactVideoControlsStub.kt"
     fi
+fi
+if [ "$has_audio" = "1" ]; then
+    set -- "$@" "$host_dir/audio/ExactAudioHost.kt"
+fi
+if [ "$has_video$has_audio" != "00" ]; then
+    set -- "$@" "$host_dir/media/MediaSource.kt"
+    [ "$has_images" = 1 ] || set -- "$@" "$host_dir/images/AppFiles.kt"
 fi
 if [ "$has_ibc" = "1" ]; then
     set -- "$@" "$root/android/hybrid/app/src/main/java/exact/android/ibex/ExactIbexBoot.kt"
@@ -1222,6 +1234,7 @@ compile_host() {
     if [ "$has_wall_clock" != "1" ]; then
         rm -f "$stage/classes/exact/android/ExactWallClockStubKt.class"
     fi
+    rm -f "$stage/classes/exact/android/ExactAudioHostStubKt.class"
     if [ "$has_page" != "1" ]; then
         rm -f "$stage/classes/exact/android/ExactPageStubKt.class"
     fi
@@ -1358,15 +1371,18 @@ if cleartext == '1':
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF
 
-if { [ "$has_images" = "1" ] || [ "$has_video" = "1" ] || [ "$has_fonts" = "1" ]; } && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
-    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" <<'PYEOF'
+if [ "$has_images$has_video$has_audio$has_fonts" != "0000" ] && [ -d "$app_dir/assets" ] && [ ! -L "$app_dir/assets" ]; then
+    python3 - "$app_dir/assets" "$stage/assets/app_assets" "$has_images" "$has_video" "$has_fonts" "$has_audio" <<'PYEOF'
 import os, shutil, sys
-src_root, dst_root, has_images, has_video, has_fonts = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4] == "1", sys.argv[5] == "1"
+src_root, dst_root, has_images, has_video, has_fonts, has_audio = sys.argv[1], sys.argv[2], *(arg == "1" for arg in sys.argv[3:7])
+AUDIO_EXT = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"}
 ALLOWED_EXT = set()
 if has_images:
     ALLOWED_EXT.update({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif"})
 if has_video:
     ALLOWED_EXT.update({".mp4", ".m4v"})
+if has_audio:
+    ALLOWED_EXT.update(AUDIO_EXT)
 if has_fonts:
     ALLOWED_EXT.update({".ttf", ".otf"})
 for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
@@ -1383,6 +1399,9 @@ for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
             raise SystemExit(f"bundled video `{fn}` must use lowercase `.mp4`/`.m4v` extension")
         if has_fonts and os.path.splitext(fn)[1].lower() in {".ttf", ".otf"} and os.path.splitext(fn)[1] not in {".ttf", ".otf", ".TTF", ".OTF"}:
             raise SystemExit(f"bundled font `{fn}` must use `.ttf`/`.otf` extension (no mixed case)")
+        ext = os.path.splitext(fn)[1]
+        if has_audio and ext.lower() in AUDIO_EXT and ext not in AUDIO_EXT:
+            raise SystemExit(f"bundled audio `{fn}` must use a lowercase `{ext.lower()}` extension")
         rel = os.path.relpath(full, src_root)
         dest = os.path.join(dst_root, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -1422,6 +1441,12 @@ fi
     -0 .m4v \
     -0 .MP4 \
     -0 .M4V \
+    -0 .mp3 \
+    -0 .m4a \
+    -0 .aac \
+    -0 .wav \
+    -0 .flac \
+    -0 .ogg \
     -0 .ttf \
     -0 .otf \
     -0 .TTF \

@@ -45,7 +45,6 @@ fn foreground_audio_agrees_at_check_and_build() {
         for host in [
             exact_core_plan::AdmissionHost::Portable,
             exact_core_plan::AdmissionHost::AppKit,
-            exact_core_plan::AdmissionHost::AndroidCanvas,
         ] {
             let admission = portable.admit_on(host, &plan, |_, _| {}).unwrap();
             assert!(admission.missing.contains_key("node.Audio"));

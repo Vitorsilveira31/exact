@@ -983,7 +983,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
         allow_cleartext: false,
     };
 
-    // Valid uncompressed .mp4 and .m4v assets under assets/app_assets/ pass.
+    // Valid uncompressed .mp4, .m4v and .wav assets under assets/app_assets/ pass.
     let ok_apk = build_zip(
         &[
             ("AndroidManifest.xml", b"manifest", 0),
@@ -1000,6 +1000,7 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
                 b"\x00\x00\x00\x18ftypM4V ",
                 0,
             ),
+            ("assets/app_assets/sounds/tone.wav", b"RIFF", 0),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
         ],
         true,
@@ -1013,26 +1014,29 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
     .expect("uncompressed .mp4/.m4v bundled assets must pass verify-hybrid");
     assert!(sizes.resources >= 24);
 
-    // Seed: compressed (method = 8) .mp4 fails closed (AssetManager.openFd requires stored).
-    let deflated = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
-            ("assets/app_assets/videos/demo.mp4", b"deflated-mp4", 8),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &deflated,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.video", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("stored uncompressed"), "{err}");
+    // Seed: a compressed (method = 8) clip fails closed (AssetManager.openFd requires stored).
+    for clip in ["videos/demo.mp4", "sounds/tone.wav"] {
+        let clip = format!("assets/app_assets/{clip}");
+        let deflated = build_zip(
+            &[
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex, 0),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
+                (&clip, b"deflated-clip", 8),
+                ("lib/arm64-v8a/libexact_android.so", &so, 0),
+            ],
+            true,
+        );
+        let err = verify_hybrid_with(
+            &deflated,
+            &HybridVerifyOptions::default(),
+            &exp,
+            &MockTools::plain("com.exact.video", false),
+        )
+        .unwrap_err();
+        assert!(err.contains("stored uncompressed"), "{err}");
+    }
 
     // Seed: empty .mp4 fails closed.
     let empty_mp4 = build_zip(

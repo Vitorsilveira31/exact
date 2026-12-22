@@ -48,6 +48,7 @@ const BUNDLED_IMAGE_EXTS: [&str; 8] = [
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif",
 ];
 const BUNDLED_VIDEO_EXTS: [&str; 2] = [".mp4", ".m4v"];
+const BUNDLED_AUDIO_EXTS: [&str; 6] = [".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg"];
 const BUNDLED_FONT_EXTS: [&str; 2] = [".ttf", ".otf"];
 const MIB: u64 = 1024 * 1024;
 /// A local-dev origin rewrite (`build.sh --origin`), admitted only with `--allow-cleartext`.
@@ -527,8 +528,8 @@ pub(crate) mod package;
 #[cfg(windows)]
 pub use package::{check_resource_plan, package_hybrid, package_hybrid_to};
 
-// Video and font payloads have independent per-entry and total budgets in MiB.
-fn check_media(item: &verify::Entry, video: &mut u64, font: &mut u64) -> Result<()> {
+// Video, audio and font payloads have independent per-entry and total budgets in MiB.
+fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
     let name = item.name;
     if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) {
         reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
@@ -536,16 +537,18 @@ fn check_media(item: &verify::Entry, video: &mut u64, font: &mut u64) -> Result<
         return Ok(());
     }
     let len = item.data.len() as u64;
-    let (kind, unit, [first, second], per_file, combined, total) =
+    let (kind, unit, extensions, per_file, combined, total): (_, _, &[&str], _, _, _) =
         if is_bundled_asset(name, &BUNDLED_VIDEO_EXTS) {
-            ("video", "clip", BUNDLED_VIDEO_EXTS, 10, 32, video)
+            ("video", "clip", &BUNDLED_VIDEO_EXTS, 10, 32, video)
+        } else if is_bundled_asset(name, &BUNDLED_AUDIO_EXTS) {
+            ("audio", "clip", &BUNDLED_AUDIO_EXTS, 10, 32, audio)
         } else if is_bundled_asset(name, &BUNDLED_FONT_EXTS) {
-            ("font", "file", BUNDLED_FONT_EXTS, 8, 24, font)
+            ("font", "file", &BUNDLED_FONT_EXTS, 8, 24, font)
         } else {
             bail!("unexpected hybrid APK entry {name}; remove v1 META-INF or unallowlisted assets");
         };
     reject_if!(item.method != 0 =>
-        "bundled {kind} asset {name} must be stored uncompressed (aapt2 -0 {first} -0 {second})");
+        "bundled {kind} asset {name} must be stored uncompressed (aapt2 -0 {})", extensions.join(" -0 "));
     reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
         "bundled {kind} asset {name} is empty");
     let single = per_file * MIB;
@@ -638,8 +641,7 @@ pub(crate) fn verify_hybrid_with(
 
     let mut entries = HashMap::with_capacity(dir.count);
     let mut core_entries = 0usize;
-    let mut video_bytes = 0u64;
-    let mut font_bytes = 0u64;
+    let mut media_bytes = [0u64; 3];
     let mut sizes = HybridSizes {
         apk: bytes.len() as u64,
         signature: block as u64,
@@ -757,7 +759,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.shaders += len;
             }
             _ => {
-                check_media(&item, &mut video_bytes, &mut font_bytes)?;
+                check_media(&item, &mut media_bytes)?;
                 sizes.resources += len;
                 continue;
             }

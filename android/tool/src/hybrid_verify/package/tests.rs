@@ -712,7 +712,7 @@ fn windows_compiles_selected_kotlin_in_private_storage() {
 }
 
 #[test]
-fn android_relink_refuses_video_and_generated_activity() {
+fn android_relink_refuses_media_and_generated_activity() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
     let check = |manifest: &str, node: &str, reason: &str| {
@@ -726,11 +726,10 @@ fn android_relink_refuses_video_and_generated_activity() {
         assert!(err.contains(reason), "{err}");
     };
     let hello = r#"{"app":{"id":"com.exact.hello","name":"Hello"}}"#;
-    check(
-        hello,
-        r#"video src="https://example.com/clip.mp4""#,
-        "text or images",
-    );
+    for media in ["video", "audio"] {
+        let node = format!("{media} src=\"https://example.com/clip.mp4\"");
+        check(hello, &node, "text or images");
+    }
     check(
         &hello.replacen('{', r#"{"orientation":"portrait","#, 1),
         r#"text "Hi""#,

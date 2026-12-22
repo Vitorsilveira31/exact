@@ -79,7 +79,7 @@ pub(crate) fn boot_with_plan(
 #[cfg(not(exact_core_product))]
 fn check_presenters(plan: &Plan) -> Result<(), String> {
     use exact_core_link as link;
-    use exact_core_plan::{needs_date_picker, open_url_required, presentation};
+    use exact_core_plan::{native_tables, needs_date_picker, open_url_required, presentation};
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"
@@ -89,6 +89,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android image handlers require --cfg exact_native"
     } else if !cfg!(exact_video) && link::plan_uses_video(plan) {
         "Android node.Video requires --cfg exact_video"
+    } else if !cfg!(exact_audio) && native_tables::uses_audio(plan) {
+        "Android node.Audio requires --cfg exact_audio"
     } else if !(native && cfg!(exact_date_input)) && needs_date_picker(plan) {
         "date inputs require --cfg exact_native --cfg exact_date_input"
     } else if let Err(error) =

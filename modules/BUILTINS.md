@@ -27,7 +27,7 @@ nothing.
 | `wakelock` attribute | No | Yes | Yes | Yes | No |
 | `orientationlock` attribute | No | Yes | No | No | No |
 | `video` element | Yes | Yes | Yes | Yes | No |
-| `audio` element | Yes | Standalone only | No | No | No |
+| `audio` element | Yes | Standalone only | Yes | No | No |
 | Live activities | No | Accepted | Accepted | Accepted | Yes |
 | Account sign-in | Yes | Yes | Yes | One window (unverified) | Yes |
 
@@ -447,7 +447,7 @@ web, iOS, Android and macOS. If the app declares an origin collection,
 literal `false`. On iOS, macOS and Android, remote videos use `http` or
 `https` URLs, and bundled video files must be `.mp4` or `.m4v`. A video
 can also play a file from the app's own storage, such as
-`app:/data/movie.mp4`. On iOS, `audio` can too.
+`app:/data/movie.mp4`. On iOS and Android, `audio` can too.
 
 ```contract
 component App:
@@ -459,11 +459,13 @@ component App:
 and Android keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The video jumps there each time the value changes.
 
-The `audio` element plays sound on the web and in standalone iOS apps.
-On iOS, playback pauses when the app enters the background. The only
-playback attributes are `src`, `paused`, `autoplay`, `loop`, `muted`,
-`volume` and `playbackRate`. Omit event handlers and either omit
-`controls` or set it to the literal `false`. `exact check ios` refuses
+The `audio` element plays sound on the web, on Android and in standalone
+iOS apps. On iOS and Android, playback pauses while the app is in the
+background or another page covers the element. There, the only playback
+attributes are `src`, `paused`, `autoplay`, `loop`, `muted`, `volume` and
+`playbackRate`. Omit event handlers and either omit `controls` or set it
+to the literal `false`. A bundled audio file on Android must be `.mp3`,
+`.m4a`, `.aac`, `.wav`, `.flac` or `.ogg`. `exact check ios` refuses
 `audio` if `host.ios.backgroundModes` lists `audio` or if the app cannot
 use [`wakelock`](#keep-the-screen-on).
 

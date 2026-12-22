@@ -64,6 +64,7 @@ class ExactActivity : PageActivity() {
     private lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
+    private var audioHost: AudioHostSlot? = null
     private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
     private var nativeViewHost: NativeViewHostSlot? = null
     private lateinit var dialogHost: ExactDialogHost
@@ -369,7 +370,11 @@ class ExactActivity : PageActivity() {
             ),
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
-        scene.videoTailHook = { buf -> videoHost.applyTail(buf) }
+        if (EXACT_AUDIO) audioHost = createAudioHost(this, preloadCache::rewriteOrigin)
+        scene.videoTailHook = { buf ->
+            videoHost.applyTail(buf)
+            if (EXACT_AUDIO) audioHost?.applyTail(buf)
+        }
         scene.videoClearHook = { hardReset -> if (hardReset) videoHost.resetAll() else videoHost.clear() }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewHost = createNativeViewHostSlot(
@@ -593,12 +598,14 @@ class ExactActivity : PageActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (EXACT_AUDIO) audioHost?.setOnScreen(true)
         worldHost.onStart()
         syncAuthFenceAsync()
     }
 
     override fun onStop() {
         worldHost.onStop()
+        if (EXACT_AUDIO) audioHost?.setOnScreen(false)
         super.onStop()
     }
 
@@ -1272,6 +1279,7 @@ class ExactActivity : PageActivity() {
             if (EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_CONTROLS_ENABLED) canvasView.setVideoTransformListener(null)
             videoHost.onDestroy()
         }
+        if (EXACT_AUDIO) audioHost?.close()
         worldHost.onDestroy()
         foldBridge?.stop()
         foldBridge = null

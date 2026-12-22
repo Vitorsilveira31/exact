@@ -15,6 +15,8 @@ use exact_scene::{FieldHints, Gesture, NativeEvent};
 use exact_scene::{Snapshot, Target};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[cfg(all(exact_native, exact_audio))]
+pub mod audio;
 mod core_engine;
 #[cfg(any(not(exact_core_product), exact_clock))]
 pub mod deadlines;
@@ -198,6 +200,8 @@ pub struct Session {
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
     pub(crate) live_videos: BTreeSet<u32>,
+    #[cfg(all(exact_native, exact_audio))]
+    pub(crate) sent_audio: Vec<u8>,
     #[cfg(exact_vectors)]
     pub(crate) live_vectors: BTreeSet<u32>,
     #[cfg(feature = "ibex-carrier")]
@@ -468,6 +472,8 @@ impl Session {
             tier2_delta: tier2_text::Tier2DeltaState::default(),
             #[cfg(all(exact_native, exact_video))]
             live_videos: BTreeSet::new(),
+            #[cfg(all(exact_native, exact_audio))]
+            sent_audio: Vec::new(),
             #[cfg(exact_vectors)]
             live_vectors: BTreeSet::new(),
             #[cfg(feature = "ibex-carrier")]

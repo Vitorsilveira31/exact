@@ -8,14 +8,11 @@ import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.MediaPlayer
-import android.net.Uri
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
-import exact.android.images.AppFiles
-import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import kotlin.math.abs
@@ -849,26 +846,9 @@ internal class ExactVideoHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             )
-            if (spec.bundled) {
-                val assetPath = normalizeBundledAssetPath(spec.src) ?: run {
-                    mp.release()
-                    return
-                }
-                context.assets.openFd(assetPath).use { afd ->
-                    mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                }
-            } else if (spec.src.startsWith("app:/")) {
-                val file = AppFiles.forApp(context.filesDir, context.cacheDir).path(spec.src) ?: run {
-                    mp.release()
-                    return
-                }
-                FileInputStream(file.toFile()).use { mp.setDataSource(it.fd) }
-            } else {
-                val uri = resolveRemoteUri(spec.src) ?: run {
-                    mp.release()
-                    return
-                }
-                mp.setDataSource(context, uri)
+            if (!mp.open(context, spec.src, spec.bundled, address)) {
+                mp.release()
+                return
             }
             mp.setSurface(surface)
             mp.setOnVideoSizeChangedListener { _, w, h ->
@@ -945,16 +925,6 @@ internal class ExactVideoHost(
                 }
             }
         }
-    }
-
-    private fun resolveRemoteUri(raw: String): Uri? {
-        val rewritten = address(raw).trim()
-        if (rewritten.isEmpty()) return null
-        val uri = Uri.parse(rewritten)
-        val scheme = uri.scheme?.lowercase() ?: return null
-        if (scheme != "https" && scheme != "http") return null
-        if (uri.host.isNullOrEmpty()) return null
-        return uri
     }
 
     private fun updateTransform(binding: VideoBinding, measuredW: Int = 0, measuredH: Int = 0) {
@@ -1378,21 +1348,6 @@ internal class ExactVideoHost(
                 shouldStart = true,
                 completed = false,
             )
-        }
-
-        fun normalizeBundledAssetPath(raw: String): String? {
-            var rel = raw.trim()
-            while (rel.startsWith("./")) rel = rel.substring(2)
-            while (rel.startsWith("/")) rel = rel.substring(1)
-            if (rel.startsWith("assets/")) rel = rel.substring("assets/".length)
-            if (rel.isEmpty() || rel.contains('\\')) return null
-            val parts = rel.split('/')
-            for (seg in parts) {
-                if (seg.isEmpty() || seg == "." || seg == ".." || seg.startsWith('.')) return null
-            }
-            val lower = rel.lowercase()
-            if (!lower.endsWith(".mp4") && !lower.endsWith(".m4v")) return null
-            return "app_assets/$rel"
         }
     }
 }

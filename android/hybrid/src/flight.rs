@@ -126,6 +126,8 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_video))]
         self.live_videos.clear();
+        #[cfg(all(exact_native, exact_audio))]
+        self.sent_audio.clear();
         #[cfg(exact_vectors)]
         self.live_vectors.clear();
         #[cfg(all(exact_native, exact_transforms))]

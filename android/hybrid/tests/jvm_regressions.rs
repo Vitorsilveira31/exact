@@ -434,6 +434,7 @@ object PlainStubParityTest {
         "exact/android/InlineControlsStubKt.class",
         "exact/android/VirtualHitTestStubKt.class",
         "exact/android/ExactWallClockStubKt.class",
+        "exact/android/ExactAudioHostStubKt.class",
         "exact/android/ExactPageStubKt.class",
         "exact/android/GrowingFieldStubKt.class",
     ] {
@@ -529,6 +530,7 @@ object PlainStubParityTest {
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/VideoGeometry.kt"));
     stub_video_kt
         .push(root.join("android/hybrid/app/src/main/java/exact/android/video/ExactVideoHost.kt"));
+    stub_video_kt.push(java.join("media/MediaSource.kt"));
     stub_video_kt.push(java.join("images/AppFiles.kt"));
     stub_video_kt.push(root.join("android/hybrid/tests/jvm/VideoCanvasTest.kt"));
     stub_video_kt.sort();
@@ -644,6 +646,47 @@ object PlainStubParityTest {
     assert!(
         video_controls_stdout.contains("VideoControlsTest: all 13 suites passed"),
         "unexpected VideoControlsTest output: {video_controls_stdout}"
+    );
+
+    // The players run against a `MediaPlayer` that records its calls.
+    let audio_classes = stage.0.join("audio-classes");
+    fs::create_dir(&audio_classes).unwrap();
+    let jvm = root.join("android/hybrid/tests/jvm");
+    let mut audio_stubs = vec![jvm.join("nv_stubs/android/util/Log.java")];
+    collect_files(&jvm.join("audio_stubs"), "java", None, &mut audio_stubs);
+    run_checked(
+        jdk.command("javac")
+            .args(["--release", "17", "-cp"])
+            .arg(&run_cp)
+            .arg("-d")
+            .arg(&audio_classes)
+            .args(&audio_stubs),
+        "javac audio stubs",
+    );
+    let audio_cp = std::env::join_paths(
+        std::iter::once(audio_classes.clone()).chain(std::env::split_paths(&run_cp)),
+    )
+    .unwrap();
+    run_checked(
+        kotlinc()
+            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+            .arg(&audio_cp)
+            .arg("-Xfriend-paths=".to_owned() + full_classes.to_str().unwrap())
+            .arg(jvm.join("AudioHostTest.kt"))
+            .arg("-d")
+            .arg(&audio_classes),
+        "kotlinc AudioHostTest",
+    );
+    let audio_stdout = run_checked(
+        jdk.command("java")
+            .arg("-cp")
+            .arg(&audio_cp)
+            .arg("exact.android.AudioHostTest"),
+        "java AudioHostTest",
+    );
+    assert!(
+        audio_stdout.contains("AudioHostTest passed"),
+        "unexpected AudioHostTest output: {audio_stdout}"
     );
 }
 

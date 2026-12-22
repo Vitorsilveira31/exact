@@ -1235,12 +1235,14 @@ fn video_controls_predicate_and_cli_query_gate_opt_in_linking() {
         let path = dir.join(format!("case-{idx}.plan"));
         std::fs::write(&path, plan.encode()).unwrap();
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
-            .args(["--has-video", "--has-video-controls"])
+            .args(["--has-video", "--has-video-controls", "--has-audio"])
             .arg(&path)
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        let expected = format!("{} {}\n", u8::from(*want_video), u8::from(*want_controls));
+        let sound = src.contains(" audio ");
+        let expected = [*want_video, *want_controls, sound].map(|on| if on { "1" } else { "0" });
+        let expected = expected.join(" ") + "\n";
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{src}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
