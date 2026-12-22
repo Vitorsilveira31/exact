@@ -174,13 +174,16 @@ fn align_hybrid_stores_only_selected_payloads_and_rejects_dex_gaps() {
 }
 
 fn write_app(app: &Path, body: &str) {
-    let entry = app.join("app.contract");
+    write_contract(app, &format!("component Hello:\n  view:\n    {body}\n"));
+}
+
+fn write_contract(app: &Path, source: &str) {
     fs::write(
         app.join("app.json"),
         r#"{"app":{"id":"com.exact.hello","name":"Hello"}}"#,
     )
     .unwrap();
-    fs::write(&entry, format!("component Hello:\n  view:\n    {body}\n")).unwrap();
+    fs::write(app.join("app.contract"), source).unwrap();
 }
 
 fn hello_plan(app: &Path, body: &str) -> Plan {
@@ -335,22 +338,9 @@ fn source_build_packages_paragraph_from_checkout() {
 }
 
 fn build_source_fixture(body: &str, export: &str) {
-    let (sdk, root) = crate::hybrid_sdk(true).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    write_app(app, body);
-    crate::windows_host::check_source(&root.unwrap(), &sdk, Some(app)).unwrap();
-    fs::create_dir(app.join("assets")).unwrap();
-    fs::write(
-        app.join("assets/sample.png"),
-        include_bytes!("../../../../../apps/apple-images/assets/sample.png"),
-    )
-    .unwrap();
-    let plan = android::compile(app, None, true).unwrap();
-    let assets = android::stage(app, app, &plan).unwrap();
-    let apk = app.join("app.apk");
-    let sizes = package_hybrid_to(None, app, &apk, Some(&plan), Some(&assets)).unwrap();
-    assert_eq!(sizes.plan, plan.encode().len() as u64);
+    write_app(dir.path(), body);
+    let apk = package_source(dir.path());
     let bytes = fs::read(&apk).unwrap();
     let zip = verify::zip_directory(Cursor::new(&bytes)).unwrap();
     let lib = zip
@@ -384,6 +374,27 @@ fn build_source_fixture(body: &str, export: &str) {
     ] {
         assert_eq!(bytes.windows(key.len()).any(|w| w == key), body == CARD);
     }
+    export_apk(&apk, export);
+}
+
+fn package_source(app: &Path) -> PathBuf {
+    let (sdk, root) = crate::hybrid_sdk(true).unwrap();
+    crate::windows_host::check_source(&root.unwrap(), &sdk, Some(app)).unwrap();
+    fs::create_dir(app.join("assets")).unwrap();
+    fs::write(
+        app.join("assets/sample.png"),
+        include_bytes!("../../../../../apps/apple-images/assets/sample.png"),
+    )
+    .unwrap();
+    let plan = android::compile(app, None, true).unwrap();
+    let assets = android::stage(app, app, &plan).unwrap();
+    let apk = app.join("app.apk");
+    let sizes = package_hybrid_to(None, app, &apk, Some(&plan), Some(&assets)).unwrap();
+    assert_eq!(sizes.plan, plan.encode().len() as u64);
+    apk
+}
+
+fn export_apk(apk: &Path, export: &str) {
     if let Some(output) = std::env::var_os(export) {
         let mut file = fs::File::create_new(output).unwrap();
         std::io::copy(&mut fs::File::open(apk).unwrap(), &mut file).unwrap();

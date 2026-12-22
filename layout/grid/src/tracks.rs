@@ -146,6 +146,20 @@ pub(crate) struct Track {
 }
 
 impl Track {
+    #[inline]
+    pub const fn simple(min: Breadth, max: Breadth) -> Self {
+        Self {
+            min,
+            max,
+            base: LayoutUnit::ZERO,
+            limit: None,
+            start: 0,
+            collapsed: false,
+            fr_frozen: false,
+            growing_limit_group: 0,
+        }
+    }
+
     pub fn new(
         index: i64,
         explicit: (usize, Option<&GridTrackSize>),
@@ -414,6 +428,7 @@ struct SpreadEntry {
 }
 
 pub(crate) enum SmallBuf<T, const N: usize> {
+    One(T),
     Inline { data: [T; N], len: usize },
     Heap(Vec<T>),
 }
@@ -440,7 +455,9 @@ impl<T: Copy, const N: usize> SmallBuf<T, N> {
     }
 
     pub fn from_elem(elem: T, len: usize) -> Self {
-        if len <= N {
+        if len == 1 {
+            Self::One(elem)
+        } else if len <= N {
             Self::Inline {
                 data: [elem; N],
                 len,
@@ -453,6 +470,18 @@ impl<T: Copy, const N: usize> SmallBuf<T, N> {
     #[inline]
     pub fn push(&mut self, value: T) {
         match self {
+            Self::One(first) => {
+                if N >= 2 {
+                    let mut data = [*first; N];
+                    data[1] = value;
+                    *self = Self::Inline { data, len: 2 };
+                } else {
+                    let mut vec = Vec::with_capacity(4);
+                    vec.push(*first);
+                    vec.push(value);
+                    *self = Self::Heap(vec);
+                }
+            }
             Self::Inline { data, len } if *len < N => {
                 data[*len] = value;
                 *len += 1;
@@ -470,6 +499,12 @@ impl<T: Copy, const N: usize> SmallBuf<T, N> {
     #[inline]
     pub fn clear(&mut self) {
         match self {
+            Self::One(v) => {
+                *self = Self::Inline {
+                    data: [*v; N],
+                    len: 0,
+                };
+            }
             Self::Inline { len, .. } => *len = 0,
             Self::Heap(vec) => vec.clear(),
         }
@@ -477,6 +512,7 @@ impl<T: Copy, const N: usize> SmallBuf<T, N> {
 
     pub fn into_vec(self) -> Vec<T> {
         match self {
+            Self::One(v) => vec![v],
             Self::Inline { data, len } => data[..len].to_vec(),
             Self::Heap(data) => data,
         }
@@ -486,8 +522,10 @@ impl<T: Copy, const N: usize> SmallBuf<T, N> {
 impl<T, const N: usize> Deref for SmallBuf<T, N> {
     type Target = [T];
 
+    #[inline]
     fn deref(&self) -> &[T] {
         match self {
+            Self::One(v) => core::slice::from_ref(v),
             Self::Inline { data, len } => &data[..*len],
             Self::Heap(data) => data,
         }
@@ -495,8 +533,10 @@ impl<T, const N: usize> Deref for SmallBuf<T, N> {
 }
 
 impl<T, const N: usize> DerefMut for SmallBuf<T, N> {
+    #[inline]
     fn deref_mut(&mut self) -> &mut [T] {
         match self {
+            Self::One(v) => core::slice::from_mut(v),
             Self::Inline { data, len } => &mut data[..*len],
             Self::Heap(data) => data,
         }

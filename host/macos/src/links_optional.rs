@@ -87,23 +87,18 @@ struct MacScrollGeometry {
         let worker = selected.worker_engine;
         let result = if worker { "bool" } else { "void" };
         let discard = optional(worker, "_ = ");
-        header.push_str(&format!(
-            "size_t {prefix}list_rows(void *, uint32_t, double *);\n\
-             bool {prefix}placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);\n\
-             {result} {prefix}place_lists(void *, double);\n"
-        ));
-        swift.push_str(&format!(
-            r#"let appListRows = {prefix}list_rows
-let appListPlaced = {prefix}placed
-typealias ListPlacementRow = ExactSceneScrollPlacement
+        bindings! { header, swift, prefix;
+            true, "size_t", "list_rows", "void *, uint32_t, double *" => "let appListRows";
+            true, "bool", "placed", "void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool" => "let appListPlaced";
+        }
+        writeln!(header, "{result} {prefix}place_lists(void *, double);").unwrap();
+        writeln!(swift, r#"typealias ListPlacementRow = ExactSceneScrollPlacement
 func appListPlacementRow(_ snapshot: Snapshot?, _ id: UInt32) -> ExactSceneScrollPlacement? {{ snapshot?.row(id, .scrollplacement) }}
 /// Core publishes placement requests once the host answers them, at this display's pixel.
 @MainActor func enableAppListPlacement(_ host: SessionView, _ session: UnsafeMutableRawPointer) {{
   let scale = host.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 0
   {discard}{prefix}place_lists(session, scale > 0 ? 1 / Double(scale) : 0)
-}}
-"#
-        ));
+}}"#).unwrap();
     } else {
         swift_sources!(swift; selected.scroll => [r#"@inline(__always) func appListRows(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ endSlack: UnsafeMutablePointer<Double>?) -> Int { 0 }
 @inline(__always) func appListPlaced(_ session: UnsafeMutableRawPointer, _ sessId: UInt64, _ pubGen: UInt32, _ target: UnsafePointer<ExactSceneTarget>, _ sequence: UInt32, _ epoch: UInt32, _ run: UInt32, _ applied: Double, _ offset: Double, _ cancelled: Bool) -> Bool { true }

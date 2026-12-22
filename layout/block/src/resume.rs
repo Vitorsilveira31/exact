@@ -102,6 +102,7 @@ pub(crate) fn reusable_row(s: &BoxStyle, scroll: bool) -> bool {
         && (s.position == Position::Static
             || scroll && s.position == Position::Sticky
             || scroll && s.position == Position::Relative && s.inset == [LengthValue::Auto; 4])
+        && !s.margin.contains(&LengthValue::Auto)
         && plain_placement(s)
 }
 

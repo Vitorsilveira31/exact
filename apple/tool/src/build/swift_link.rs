@@ -590,7 +590,7 @@ pub(super) fn compile_and_link(
             }
         }
     }
-    fs::write(ctx.out.join("Bridge.h"), bridge).map_err(|e| e.to_string())?;
+    fs::write(ctx.out.join("Bridge.h"), bridge)?;
     if hooks.vectors || hooks.sdui {
         let archive = vectors::swift(
             ctx.out,
@@ -770,9 +770,9 @@ pub fn compile_macos_release(
     let app_swift = has_app_swift(packages, has_launch_parts);
     let obj_dir = work.join("obj");
     if obj_dir.exists() {
-        fs::remove_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(&obj_dir)?;
     }
-    fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&obj_dir)?;
     let object = obj_dir.join("host_swift.o");
     args.extend(macos_release_swift_flags(app_swift));
     args.extend(["-o".into(), object.display().to_string()]);
@@ -1046,8 +1046,8 @@ fn link_and_finalize(
         "xcrun",
         &["nm".into(), ctx.executable.display().to_string()],
     )?;
-    fs::write(ctx.out.join("symbols.txt"), &symbols).map_err(|e| e.to_string())?;
-    let binary = fs::read(ctx.executable).map_err(|e| e.to_string())?;
+    fs::write(ctx.out.join("symbols.txt"), &symbols)?;
+    let binary = fs::read(ctx.executable)?;
     let index = selection::SymbolIndex::parse(&symbols)?;
     let image_roots = index.image_roots();
     reject_if!(!ctx.hooks.images && !ctx.hooks.vectors && !image_roots.is_empty() =>

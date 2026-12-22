@@ -156,11 +156,15 @@ impl BoxGeometry {
             }
         }
         let writing = space.writing;
-        let padding = physical_sides(resolve_nonneg_edges(
-            &style.padding,
-            space.padding_basis(),
-            calc,
-        )?);
+        let padding = if all_zero_edges(&style.padding) {
+            LayoutSides::default()
+        } else {
+            physical_sides(resolve_nonneg_edges(
+                &style.padding,
+                space.padding_basis(),
+                calc,
+            )?)
+        };
         let border = style.padding_edge_inset();
         let padding_sides = logical_sides(writing, padding);
         let border_sides = logical_sides(writing, border);
@@ -244,21 +248,25 @@ impl BoxGeometry {
             && !inline_kw
             && !inline_bound_kw
         {
-            if let Some(width) = geometry.basis[1].and_then(|h| geometry.transfer(0, h)) {
-                geometry.basis[0] = Some(geometry.clamp(0, width));
-                geometry.ratio_minimum[0] = style.automatic_content_minimum(0);
+            if geometry.ratio.is_some() {
+                if let Some(width) = geometry.basis[1].and_then(|h| geometry.transfer(0, h)) {
+                    geometry.basis[0] = Some(geometry.clamp(0, width));
+                    geometry.ratio_minimum[0] = style.automatic_content_minimum(0);
+                }
             }
             if geometry.basis[0].is_none()
                 && matches!(style.display, Display::Grid | Display::GridLanes)
             {
                 if let Available::Definite(width) = space.available[0] {
                     let mut width = (width - edges[0]).max(LayoutUnit::ZERO);
-                    if let Some(min) = geometry.transfer(0, limits[1][0]) {
-                        width = width.max(min);
-                    }
-                    if limits[1][1] != LayoutUnit::MAX {
-                        if let Some(max) = geometry.transfer(0, limits[1][1]) {
-                            width = width.min(max);
+                    if geometry.ratio.is_some() {
+                        if let Some(min) = geometry.transfer(0, limits[1][0]) {
+                            width = width.max(min);
+                        }
+                        if limits[1][1] != LayoutUnit::MAX {
+                            if let Some(max) = geometry.transfer(0, limits[1][1]) {
+                                width = width.min(max);
+                            }
                         }
                     }
                     geometry.basis[0] = Some(geometry.clamp(0, width));
@@ -277,8 +285,10 @@ impl BoxGeometry {
             }
         }
         // Only a table's finished columns establish the width to transfer.
-        if let Some(inline) = geometry.basis[0].filter(|_| style.display != Display::Table) {
-            geometry.fit_ratio_block(style, &space, inline, definite[0]);
+        if geometry.ratio.is_some() {
+            if let Some(inline) = geometry.basis[0].filter(|_| style.display != Display::Table) {
+                geometry.fit_ratio_block(style, &space, inline, definite[0]);
+            }
         }
         Ok(geometry)
     }
@@ -336,6 +346,15 @@ pub(crate) fn cyclic_baseline(
         && [style.size, style.min_size, style.max_size]
             .iter()
             .any(|size| depends_on_area(size[axis], calc))
+}
+
+pub(crate) fn default_item_alignment(parent: &BoxStyle) -> [(AlignSelf, bool); 2] {
+    let container = &parent.grid_container;
+    let w = parent.writing;
+    [
+        resolve_alignment(container.justify_items, AlignSelf::Normal, 0, w, w),
+        resolve_alignment(container.align_items, as_self(parent.align_items), 1, w, w),
+    ]
 }
 
 pub(crate) fn item_alignment(

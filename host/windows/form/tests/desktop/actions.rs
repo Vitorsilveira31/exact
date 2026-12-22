@@ -249,6 +249,7 @@ pub(super) unsafe fn check_save(
         ("B&ulleted list", "- "),
         ("&Numbered list", "1. "),
         ("Block &quote", "> "),
+        ("In&crease indent", "  "),
     ] {
         prepare()?;
         let id = command(format, label);
@@ -266,6 +267,10 @@ pub(super) unsafe fn check_save(
         }
         assert!(input.next().is_none());
     }
+    assert_ne!(
+        command(format, "In&crease indent"),
+        command(format, "&Decrease indent")
+    );
     let go = command(search, "\tCtrl+G");
     assert_eq!(go, u32::from(VK_G.0));
     let next = command(search, "\tCtrl+Page Down");

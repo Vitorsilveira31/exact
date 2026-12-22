@@ -5,13 +5,13 @@ use crate::incremental::finished;
 use crate::no_std_prelude::*;
 use crate::*;
 mod cold;
+mod registry;
 mod shaping;
 use crate::no_std_collections::HashMap;
 use alloc::{
     collections::{BTreeMap, LinkedList, VecDeque},
     rc::Rc,
 };
-use cold::InlineOutcome;
 pub use cold::{ColdContext, ColdObs};
 use core::cell::RefCell;
 pub(crate) use shaping::ShapeStore;
@@ -205,73 +205,6 @@ pub struct SolverRegistry {
     configured_active: Option<Box<dyn Fn() -> bool>>,
     leaf: Option<&'static LeafFactory>,
 }
-impl SolverRegistry {
-    #[inline]
-    pub(crate) fn is_default(&self) -> bool {
-        self.configured.is_none() || self.configured_active.as_ref().is_some_and(|a| !a())
-    }
-    #[inline]
-    pub(crate) fn has_leaf_factory(&self) -> bool {
-        self.leaf.is_some()
-    }
-    pub fn new(block: SolverFactory) -> Self {
-        Self {
-            block,
-            flex: |_, _| Err(LayoutRefusal::UnlinkedSolver("flex")),
-            grid: |_, _| Err(LayoutRefusal::UnlinkedSolver("grid")),
-            table: |_, _| Err(LayoutRefusal::UnlinkedSolver("table")),
-            sticky: |_, _| Err(LayoutRefusal::UnlinkedSolver("sticky")),
-            columns: |_, _| Err(LayoutRefusal::UnlinkedSolver("columns")),
-            shapes: |_, _| Err(LayoutRefusal::UnlinkedSolver("shapes")),
-            balance: |_, _| Err(LayoutRefusal::UnlinkedSolver("balance")),
-            configured: None,
-            configured_active: None,
-            leaf: None,
-        }
-    }
-    /// Supply per-job options and services for the questions that need them.
-    pub fn with_configured_factory(
-        mut self,
-        factory: impl Fn(&Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> + 'static,
-    ) -> Self {
-        self.configured = Some(Box::new(factory));
-        self
-    }
-
-    pub fn register_measured_leaves(&mut self) {
-        self.leaf = Some(&LeafFactory {
-            frame: crate::leaf::frame,
-            answer: crate::leaf::answer_inline,
-            apply_offer: crate::leaf::apply_block_offer,
-        });
-    }
-
-    fn configured_frame(
-        &self,
-        q: &Question,
-    ) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> {
-        self.configured.as_ref().and_then(|factory| factory(q))
-    }
-
-    fn frame_non_leaf(&self, q: &Question) -> Result<Box<dyn SolverFrame>, LayoutRefusal> {
-        self.configured_frame(q)
-            .unwrap_or_else(|| self.factory(q.solver)(q.node, &q.kind))
-    }
-
-    /// Public for tests.
-    pub fn factory(&self, solver: Solver) -> SolverFactory {
-        match solver {
-            Solver::Block => self.block,
-            Solver::Flex => self.flex,
-            Solver::Grid => self.grid,
-            Solver::Table => self.table,
-            Solver::Sticky => self.sticky,
-            Solver::Columns => self.columns,
-            Solver::Shapes => self.shapes,
-            Solver::Balance => self.balance,
-        }
-    }
-}
 impl From<UnitDiagnostic> for LayoutRefusal {
     fn from(error: UnitDiagnostic) -> Self {
         Self::InvalidLength(error)
@@ -392,7 +325,7 @@ pub(crate) struct Posting {
 
 type RetiredWork = Rc<RefCell<LinkedList<Box<Work>>>>;
 
-const MAX_POOLED_FRAMES: usize = 4;
+const MAX_POOLED_FRAMES: usize = 16;
 
 #[derive(Default)]
 pub(crate) struct Work {
@@ -409,10 +342,10 @@ pub(crate) struct Work {
     pub(crate) record_observations: bool,
     pub(crate) warm_same_space: bool,
     pub(crate) used_cold: bool,
-    pub(crate) builtin_solvers: [u8; 3],
     pub(crate) dirty_prev: Vec<(NodeKey, FragmentId)>,
     /// Nodes whose cold-inline path declined dynamically during this layout run.
     pub(crate) cold_declined: NodeMarks,
+    pub(crate) intrinsic_memos: crate::pages::Pages<(bool, MinMaxSizes)>,
     pub(crate) cold_obs: cold::ColdObsSink,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
@@ -559,6 +492,8 @@ pub(crate) struct JobState {
     pub(crate) last_root_run_serial: u64,
     pub(crate) current: Option<Box<Work>>,
     pub(crate) spare_work: Option<Box<Work>>,
+    pub(crate) cold_dispatch: [Option<Rc<dyn SolverFrame>>; 3],
+    pub(crate) builtin_solvers: [u8; 3],
     pub(crate) retired: RetiredWork,
     pub(crate) reclaim_next: bool,
     pub(crate) accepted: Option<FragmentId>,
@@ -686,61 +621,6 @@ impl<T: LayoutTree> LayoutJob<T> {
     }
 
     #[inline(never)]
-    fn finish_inline_answer(
-        &mut self,
-        work: &mut Work,
-        caller: Option<(NodeKey, Solver, Epoch, u64)>,
-        node: NodeKey,
-        solver: Solver,
-        input: CacheInput,
-        answer: FrameAnswer,
-    ) {
-        if !self.state.bookmarks.is_empty() {
-            self.state.bookmarks.remove(&self.state.arena, &node);
-        }
-        if !self.state.txn.isolated.is_empty() {
-            self.state.txn.isolated.remove(&node);
-        }
-        match (answer, input) {
-            (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
-                let cache = self.state.caches.cache_for(&self.state.arena, node);
-                let (proof, f_prov) = cache.store_finished(
-                    solver,
-                    kind,
-                    id,
-                    space,
-                    epoch,
-                    !self.state.txn.active && !work.record_observations,
-                );
-                if work.record_observations {
-                    let serial = self.drain_cold_observations(work, kind);
-                    if work.stack.is_empty() {
-                        self.state.last_root_run_serial = serial;
-                    } else {
-                        self.record_observation(caller, node, solver, input, answer, Some(serial));
-                    }
-                }
-                if let Some(parent) = work.stack.last_mut() {
-                    parent.provisional = parent.provisional.max(f_prov);
-                }
-                work.answer = Some(Ok(answer));
-                work.answer_proof = Some(proof);
-            }
-            (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
-                self.state
-                    .caches
-                    .cache_for(&self.state.arena, node)
-                    .store_intrinsic(solver, k, s);
-                if work.record_observations && !work.stack.is_empty() {
-                    self.record_observation(caller, node, solver, input, answer, Some(0));
-                }
-                work.answer = Some(Ok(answer));
-            }
-            _ => panic!("solver answered a different question"),
-        }
-    }
-
-    #[inline(never)]
     pub(crate) fn ask(
         &mut self,
         work: &mut Work,
@@ -773,9 +653,13 @@ impl<T: LayoutTree> LayoutJob<T> {
             q.solver = Solver::Columns;
         }
         let caller = work
-            .stack
-            .last()
-            .map(|f| (f.node, f.solver_id, self.tree.epoch(f.node), f.run_serial));
+            .record_observations
+            .then(|| {
+                work.stack
+                    .last()
+                    .map(|f| (f.node, f.solver_id, self.tree.epoch(f.node), f.run_serial))
+            })
+            .flatten();
         let kind = if matches!(q.kind, QuestionKind::Measure(_)) {
             CacheKind::Measure
         } else {
@@ -785,7 +669,11 @@ impl<T: LayoutTree> LayoutJob<T> {
             if !(work.preserve_layout_root && work.stack.is_empty()) {
                 space.layout_root = work.stack.is_empty();
             }
-            if let Some(leaf) = self.registry.leaf.filter(|_| self.tree.has_leaf_storage()) {
+            if let Some(leaf) = self
+                .registry
+                .leaf
+                .filter(|_| self.tree.has_measured_leaf(q.node))
+            {
                 (leaf.apply_offer)(&self.tree, q.node, space)?;
             }
         }
@@ -805,13 +693,15 @@ impl<T: LayoutTree> LayoutJob<T> {
                     } else {
                         deps
                     };
-                let norm = space.normalize_for(deps, self.tree.hints(q.node));
-                let hash = crate::space::fast_hash(&norm);
-                if let Some(cache) = self.state.caches.get(&q.node) {
-                    if let Some(id) = self.state.arena.lookup_space_hashed(&norm, hash) {
-                        let flex_measure_hit = kind == CacheKind::Measure
-                            && q.solver == Solver::Flex
-                            && self.has_builtin_solver(work, Solver::Flex);
+                space.normalize_in_place(deps, self.tree.hints(q.node));
+                let flex_measure_hit = kind == CacheKind::Measure
+                    && q.solver == Solver::Flex
+                    && self.has_builtin_solver(Solver::Flex);
+                if let Some(cache) = (!self.state.caches.is_empty())
+                    .then(|| self.state.caches.get(&q.node))
+                    .flatten()
+                {
+                    if let Some(id) = self.state.arena.lookup_normalized_space(space) {
                         let hit = cache.lookup(q.solver, kind, (id, epoch)).or_else(|| {
                             flex_measure_hit
                                 .then(|| cache.lookup(q.solver, CacheKind::Layout, (id, epoch)))
@@ -835,16 +725,13 @@ impl<T: LayoutTree> LayoutJob<T> {
                             return Ok(());
                         }
                         self.state.arena.retain_space(id);
-                        *space = norm;
                         CacheInput::Box(kind, id, epoch)
                     } else {
-                        let id = self.state.arena.intern_space_hashed(norm, hash);
-                        *space = norm;
+                        let id = self.state.arena.intern_normalized_space(space);
                         CacheInput::Box(kind, id, epoch)
                     }
                 } else {
-                    let id = self.state.arena.intern_space_hashed(norm, hash);
-                    *space = norm;
+                    let id = self.state.arena.intern_normalized_space(space);
                     CacheInput::Box(kind, id, epoch)
                 }
             }
@@ -948,7 +835,6 @@ impl<T: LayoutTree> LayoutJob<T> {
             self.state.enter(&self.tree, work);
             return Ok(());
         }
-        let mut prebuilt_frame = None;
         let save_root_cold = budget.is_none()
             && work.stack.is_empty()
             && self.registry.is_default()
@@ -962,26 +848,25 @@ impl<T: LayoutTree> LayoutJob<T> {
                         || (q.solver == Solver::Grid
                             && self.tree.style(q.node).display.is_grid_lanes()))
             }) {
-                match self.try_ask_inline(work, &q, input, budget) {
-                    Ok(InlineOutcome::Answered(Ok(answer))) => {
-                        self.finish_inline_answer(work, caller, q.node, q.solver, input, answer);
-                        return Ok(());
-                    }
-                    Ok(InlineOutcome::Answered(Err(e))) | Err(e) => {
-                        if let CacheInput::Box(_, id, _) = input {
-                            self.state.arena.release_space(id);
+                if let Some(outcome) = self.try_ask_inline(work, &q, input, budget) {
+                    match outcome {
+                        Ok(answer) => {
+                            self.finish_inline_answer(
+                                work, caller, q.node, q.solver, input, answer,
+                            );
+                            return Ok(());
                         }
-                        return Err(e);
-                    }
-                    Ok(InlineOutcome::Fallback(frame)) => {
-                        prebuilt_frame = frame;
+                        Err(e) => {
+                            if let CacheInput::Box(_, id, _) = input {
+                                self.state.arena.release_space(id);
+                            }
+                            return Err(e);
+                        }
                     }
                 }
             }
         }
-        let (frame, poolable) = if let Some(solver) = prebuilt_frame {
-            (Ok(solver), true)
-        } else if let Some(answer) = self.registry.configured_frame(&q) {
+        let (frame, poolable) = if let Some(answer) = self.registry.configured_frame(&q) {
             (answer, false)
         } else {
             let solver = work
@@ -1399,10 +1284,15 @@ impl JobState {
         }
         trim(&mut work.dirty_prev, 64);
         trim(&mut work.stack, 32);
+        for slot in &mut work.frame_pool {
+            slot.truncate(4);
+            if slot.capacity() > 16 {
+                slot.shrink_to(4);
+            }
+        }
         work.cold_declined.reclaim(&self.arena);
-        trim(&mut work.cold_obs.records, 64);
-        trim(&mut work.cold_obs.bookmarks, 32);
-        work.cold_obs.last_serial = 0;
+        work.cold_obs.recycle();
+        core::mem::take(&mut work.intrinsic_memos).retire(&self.arena);
         work.next_run = 0;
         work.requested = 0;
         work.received = 0;
@@ -1455,6 +1345,8 @@ impl JobState {
         Self {
             session,
             generation,
+            caches: Pages::with_first_page_capacity(64),
+            leaf_memos: Pages::with_first_page_capacity(64),
             ..Default::default()
         }
     }
@@ -1470,7 +1362,7 @@ impl JobState {
             }
             spent += 1;
         }
-        spent + self.arena.release_queue().drain(limit - spent)
+        spent + self.arena.drain_releases_direct(limit - spent)
     }
 }
 

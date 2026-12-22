@@ -76,7 +76,7 @@ pub(super) fn add_launch_sources(
     if options.reference {
         let hooks = swift_hooks::launch_hooks(false, false, false, false, options.simulator)
             .replace(swift_hooks::OPEN_APP_SESSION, "");
-        fs::write(out.join("Links.swift"), hooks).map_err(|e| e.to_string())?;
+        fs::write(out.join("Links.swift"), hooks)?;
         sources.push(out.join("Links.swift"));
     }
     if launch_marks {
@@ -121,8 +121,8 @@ pub(super) struct Output<'a> {
 
 impl<'a> Output<'a> {
     pub(super) fn claim(path: &'a Path) -> Result<Self> {
-        fs::create_dir_all(path).map_err(|e| e.to_string())?;
-        let lock = fs::File::open(path).map_err(|e| e.to_string())?;
+        fs::create_dir_all(path)?;
+        let lock = fs::File::open(path)?;
         lock.try_lock().map_err(|e| {
             format!("resident output {} is unavailable: {e}; wait for its owning session or use another output directory", path.display())
         })?;
@@ -397,7 +397,7 @@ pub(super) fn stage_font_stacks(bundle: &Path, plan: &exact_plan::Plan) -> Resul
         let _ = fs::remove_file(&stacks_file);
     }
     if let Some(stacks_json) = exact_apple_stamp::plist::serialize_custom_font_stacks(plan) {
-        fs::write(&stacks_file, stacks_json).map_err(|e| e.to_string())?;
+        fs::write(&stacks_file, stacks_json)?;
     }
     Ok(())
 }
@@ -421,7 +421,7 @@ pub(super) fn measure_product(
     executable: PathBuf,
     identifier: String,
 ) -> Result<Product> {
-    let executable_bytes = fs::metadata(&executable).map_err(|e| e.to_string())?.len();
+    let executable_bytes = fs::metadata(&executable)?.len();
     let ledger = ledger::of_bundle(&out.join("link.map"), &bundle, &executable)?;
     let bundle_bytes = directory_bytes(&bundle)?;
     Ok(Product {
@@ -459,26 +459,25 @@ pub(super) fn record_product(
     if let Some(entitlements) = device {
         let nested_code =
             exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
-        fs::write(out.join("entitlements.plist"), entitlements.plist(false))
-            .map_err(|e| e.to_string())?;
+        fs::write(out.join("entitlements.plist"), entitlements.plist(false))?;
         receipt["signing_inputs"] = serde_json::to_value(exact_apple_stamp::stamp::SigningInputs {
             entitlements,
             nested_code,
         })
         .unwrap();
     }
-    fs::write(record, serde_json::to_vec_pretty(&receipt).unwrap()).map_err(|e| e.to_string())?;
+    fs::write(record, serde_json::to_vec_pretty(&receipt).unwrap())?;
     Ok(product)
 }
 
 fn directory_bytes(path: &Path) -> Result<u64> {
     let mut bytes = 0;
-    for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
         bytes += if entry.path().is_dir() {
             directory_bytes(&entry.path())?
         } else {
-            entry.metadata().map_err(|e| e.to_string())?.len()
+            entry.metadata()?.len()
         };
     }
     Ok(bytes)
@@ -506,26 +505,7 @@ fn scan_executable_markers(binary: &[u8]) -> [bool; 5] {
         b"org.exact.skeleton",
         b"exact-launch-mark",
     ];
-    let mut found = [false; 5];
-    let mut remaining = 5u8;
-    for (i, &b) in binary.iter().enumerate() {
-        let check: &[usize] = match b {
-            b'-' => &[0],
-            b'o' => &[1, 3],
-            b'a' => &[2],
-            b'e' => &[4],
-            _ => continue,
-        };
-        let tail = &binary[i..];
-        for &slot in check {
-            if !found[slot] && tail.starts_with(NEEDLES[slot]) {
-                found[slot] = true;
-                remaining -= 1;
-                return_if!(remaining == 0 => found);
-            }
-        }
-    }
-    found
+    NEEDLES.map(|marker| memchr::memmem::find(binary, marker).is_some())
 }
 
 pub(super) fn verify_executable_markers(
@@ -608,9 +588,9 @@ pub(super) fn prepare_bundle(bundle: &Path) -> Result<()> {
         || bundle.join("Frameworks").is_dir()
         || bundle.join("Assets.car").is_file()
     {
-        fs::remove_dir_all(bundle).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(bundle)?;
     }
-    fs::create_dir_all(bundle).map_err(|e| e.to_string())?;
+    fs::create_dir_all(bundle)?;
     Ok(())
 }
 
@@ -624,7 +604,7 @@ pub(super) fn finalize_bundle(
     device: Option<exact_apple_stamp::plist::Entitlements>,
 ) -> Result<Product> {
     crate::run("xcrun", &["strip".into(), executable.display().to_string()])?;
-    fs::write(bundle.join("Info.plist"), plist).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("Info.plist"), plist)?;
     if device.is_none() {
         native_views::sign_frameworks(&bundle, "-", false)?;
         sign_simulator(&bundle)?;

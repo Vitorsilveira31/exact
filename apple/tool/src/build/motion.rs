@@ -87,7 +87,7 @@ pub(super) fn emit_wire_sources(
     ] {
         if selected {
             let file = out.join(name);
-            fs::write(&file, text).map_err(|e| e.to_string())?;
+            fs::write(&file, text)?;
             sources.push(file);
         }
     }

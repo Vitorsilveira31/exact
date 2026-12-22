@@ -221,7 +221,7 @@ fn build_request_from(
     prebuild: fn(bool) -> Result<PathBuf>,
 ) -> Outcome {
     let result = (|| {
-        target(request, "build")?;
+        target(request)?;
         let options = build::Options {
             simulator: request.flag("simulator"),
             development: request.flag("development"),
@@ -232,35 +232,28 @@ fn build_request_from(
     result.unwrap_or_else(Failure::outcome)
 }
 
-/// The M0 Apple rows take only hello on ios.
-fn target(request: &Request, verb: &str) -> Result<()> {
+/// The M0 Apple build takes only hello on ios.
+fn target(request: &Request) -> Result<()> {
     if request.host != Some("ios") {
         return Err(Failure::usage(
             ids::CLI_HOST_UNSUPPORTED,
-            format!("the M0 Apple {verb} runs on ios; use exact {verb} ios hello"),
+            "the M0 Apple build runs on ios; use exact build ios hello",
         ));
     }
     match request.target.as_deref() {
         Some(other) if other != "hello" => Err(Failure::usage(
             ids::CLI_UNEXPECTED_ARGUMENT,
-            format!("the M0 Apple {verb} target is hello, not {other}; use exact {verb} ios hello"),
+            format!("the M0 Apple build target is hello, not {other}; use exact build ios hello"),
         )),
         _ => Ok(()),
     }
-}
-
-/// Handler for the proposed `test ios hello` operation-table row.
-pub fn test_request(request: &Request) -> Outcome {
-    target(request, "test")
-        .and_then(|()| qualify())
-        .unwrap_or_else(Failure::outcome)
 }
 
 /// Runs the single simulator qualification command and preserves its failing envelope.
 pub fn qualify() -> Result<Outcome> {
     let path = root().join("target/skelios/qualification-envelope.json");
     if path.exists() {
-        fs::remove_file(&path).map_err(|e| e.to_string())?;
+        fs::remove_file(&path)?;
     }
     let output = tool_command(SUITE[0])
         .args(&SUITE[1..])

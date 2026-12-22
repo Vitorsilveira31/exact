@@ -19,7 +19,7 @@ The source snapshot for this inventory is exact2
 `3ff4608c9ec9538a639d0df5b39ff49fbf5367ad`. Native hosts switched to content
 roots in `1131a8318a`. The safe-area smoke suite arrived in `89fa14b886`.
 The design reference is LLP 1123 at `c7d8e9962a28d2ca92757d7063f445793e6cd57b`
-in its design repository. The local LLP 1123 is a stub. The
+in its design repository. The local [LLP 1123](../llp/1123-content-owners-and-local-safe-areas.rfc.md) maps cases to checks. The
 [commit index](closed/20261212-duo-commit-index.md) lists the focused checks
 and the remaining work. Full screen comparisons are pending.
 
@@ -30,6 +30,38 @@ only `/safe-areas/scroll-policies` is in its route table. On the closed
 iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
+
+On 2026-12-22, Duo Lab declares 10 of the 40 screen URLs. They are
+`status-bar`, `more`, `moving-edge`, `scroll-policies`, `fullscreen`,
+`sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
+A route counts here even when some of its cases still need comparison.
+
+## Fitted sheet on 2026-12-22 (C24)
+
+Open Fitted sheet in Combinations. With the keyboard hidden, the release
+simulator build gave these controller heights in points. The same sheet
+stayed mounted through both edits. Done restored the opening control.
+
+| Simulator | Two rows | Four rows | Two again | Right inset | Bottom inset |
+|---|---:|---:|---:|---:|---:|
+| iPhone 17 Pro, iOS 26.5 | 509 | 565 | 509 | 0 | 34 |
+| iPhone SE, iOS 27.2 | 455 | 512 | 455 | 0 | 0 |
+| Duo open, iOS 27.2 | 488 | 545 | 488 | 0 | 34 |
+| Duo closed, iOS 27.2 | 489 | 546 | 489 | 76 | 34 |
+
+On the SE the sheet occupied 435.6 points in the window at a local height
+of 455. Use local bounds for the allocation. On the 17 Pro the bottom
+inset changed from 24 to 34 during presentation. Sample after presentation,
+then check for movement on subsequent frames.
+
+On the SE and closed Duo, add rows up to ten. Scroll to the last row,
+remove rows back to two and tap Done. The row list scrolls after reaching
+24 percent of the viewport height. The bottom checks remain visible.
+
+The original settlement check reads `exactSafeAreaUnsettled`. Duo Lab
+checks whether the next detent calculation gives the same height.
+The native test also requires one stable pair of guide and content frames
+after each edit. These checks leave the global pending count unverified.
 
 ## Measurements on 2026-12-12
 
@@ -265,8 +297,24 @@ bottoms in points from the top of a full-window session.
 
 The focused keyboard test also moves the guide to the left, resigns
 the editor and checks an unrelated first responder. The transition
-comparison exercises the host with native fields. The app’s own focus
-request and physical devices still need separate checks.
+comparison exercises the host with native fields.
+
+On the Duo cover, choose “Open editor; return focus here”. Type in
+the editor, cancel a Back swipe and type again. The editor received
+both edits. Complete the next swipe and type without tapping. The
+returning field received the edit and the keyboard remained visible
+at each stop. Plain Back and explicit dismissal both left it hidden.
+The simulator test `duo_keyboard_handoff` checks input delivery at
+each stop of the handoff. Physical devices still need a separate check.
+
+On an iPhone 17 Pro running iOS 26.5, Keyboard Check opens under More.
+The editor bar started 62 points below the window top. Cancelling a
+Back swipe exposed the outer bar too, moving the editor bar to 116
+points and leaving two Back buttons. Keep the outer bar hidden while
+the inner stack is interactive. The editor bar stayed at 62 after
+cancellation and the editor kept the next keystroke. Completing Back
+restored the More button at the root. Check the button count and the
+editor position within half a point in `duo_keyboard_handoff`.
 
 ## S3 acceptance case
 

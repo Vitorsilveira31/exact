@@ -101,12 +101,12 @@ fn stage_file_with(
     let_or_return!(Some(file_name) = source.file_name().and_then(|n| n.to_str()) =>
         Ok(source.to_path_buf()));
     return_if!(!reg.patches.iter().any(|p| p.file == file_name) => Ok(source.to_path_buf()));
-    let clean = fs::read_to_string(source).map_err(|e| e.to_string())?;
+    let clean = fs::read_to_string(source)?;
     let patched = reg.apply_to_source(file_name, &clean, selection)?;
     return_if!(patched == clean => Ok(source.to_path_buf()));
-    fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out_dir)?;
     let staged = out_dir.join(file_name);
-    fs::write(&staged, patched).map_err(|e| e.to_string())?;
+    fs::write(&staged, patched)?;
     Ok(staged)
 }
 

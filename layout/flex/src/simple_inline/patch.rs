@@ -12,6 +12,7 @@ use exact_layout::*;
 
 /// Resolve a nested container flex item: try `prev` verbatim reuse, then `TX` cache lookup,
 /// then synchronous cold-inline solve. Updates `it.obs_serial` and `it.obs_reused_prev`.
+/// `again` is the item's fragment from earlier in this run.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_flex_child_container(
@@ -20,6 +21,7 @@ pub(super) fn resolve_flex_child_container(
     child_space: &ConstraintSpace,
     provisional: Option<EstimateRevision>,
     prev: Option<FragmentId>,
+    again: Option<FragmentId>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -61,9 +63,12 @@ pub(super) fn resolve_flex_child_container(
             return Some(cached);
         }
     }
-    let child_prev = prev
-        .and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
-        .map(|(id, _)| id);
+    // Laid out again in a run that records nothing, the item reuses what its layout
+    // earlier in the run can.
+    let child_prev = again.filter(|_| !cold.recording_obs()).or_else(|| {
+        prev.and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
+            .map(|(id, _)| id)
+    });
     let id = solve_child_container(
         ch,
         it.child_display,
@@ -245,9 +250,10 @@ pub(super) fn auto_min_for_opt_base(
     max: [Option<U>; 2],
     cross_known: Option<U>,
     leaf_src: Option<&dyn MeasureLeaf>,
-    tree: &dyn LayoutTree,
     env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
     depth: u8,
 ) -> Option<(U, Option<U>)> {
     if a == 1 {
@@ -255,110 +261,19 @@ pub(super) fn auto_min_for_opt_base(
     }
     if let Some(src) = leaf_src {
         let known_b = cross_known.map(|v| (v - edges[1]).max(ZERO));
-        let (min_w, _, _, _) = measure_leaf_cached(tree, ch, src, env, [None, known_b], memos)?;
+        let (min_w, _, _, _) =
+            measure_leaf_cached(ctx.tree, ch, src, env, [None, known_b], cold.leaf_memos)?;
         let sugg = (min_w + edges[0])
             .min(size[0].unwrap_or(U::MAX))
             .min(max[0].unwrap_or(U::MAX));
         return Some(((sugg - edges[0]).max(ZERO), None));
     }
-    let min_w = simple_min_content_width(tree, ch, env, memos, depth)?;
+    let min_w = crate::intrinsic::simple_min_content_width(ch, env, ctx, cold, budget, depth)?;
     let sugg = min_w
         .min(size[0].unwrap_or(U::MAX))
         .min(max[0].unwrap_or(U::MAX));
     let bound = (sugg - edges[0]).max(ZERO);
     Some((ZERO, (bound > base).then_some(bound)))
-}
-
-/// Simple upper bound on a flex item's min-content inline width when it is a plain
-/// vertical flex/block container holding empty boxes or measured leaves.
-fn simple_min_content_width(
-    tree: &dyn LayoutTree,
-    node: NodeKey,
-    env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
-    depth: u8,
-) -> Option<U> {
-    if depth == 0 {
-        return None;
-    }
-    let info = tree.node_info(node);
-    let s = info.style;
-    if s.min_size[0] != LengthValue::Auto && !s.min_size[0].is_zero_px() {
-        return None;
-    }
-    let calc = tree.calc_table();
-    let pad = if all_zero_edges(&s.padding) {
-        [ZERO; 4]
-    } else {
-        resolve_nonneg_edges(&s.padding, None, calc).ok()?
-    };
-    let edges_x = pad[3] + pad[1] + s.border.left + s.border.right;
-    if let Some(w) = (s.size[0] != LengthValue::Auto)
-        .then(|| resolve_border_axis(s.size[0], None, s.box_sizing, edges_x, calc))
-        .flatten()
-        .flatten()
-    {
-        return Some(w);
-    }
-    if info.children.is_empty() {
-        if info.has_leaf {
-            let src = tree.leaf_source(node).flatten()?;
-            let (min_w, _, _, _) =
-                measure_leaf_cached(tree, node, src.as_ref(), env, [None, None], memos)?;
-            return Some(min_w + edges_x);
-        }
-        return Some(edges_x);
-    }
-    if s.display == Display::Block
-        || (s.display == Display::Flex && s.flex_direction == FlexDirection::Column)
-    {
-        let mut max_child = ZERO;
-        for &ch in info.children {
-            let cs = tree.style(ch);
-            if cs.display == Display::None || cs.position == Position::Absolute {
-                continue;
-            }
-            if cs.margin.iter().any(|m| *m == LengthValue::Auto) {
-                return None;
-            }
-            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
-            let mx = cm[3].unwrap_or(ZERO) + cm[1].unwrap_or(ZERO);
-            let cw = simple_min_content_width(tree, ch, env, memos, depth - 1)?;
-            max_child = max_child.max(cw + mx);
-        }
-        return Some(max_child + edges_x);
-    }
-    if s.display == Display::Flex && s.flex_direction == FlexDirection::Row {
-        // A single line's min-content width is the sum of its items' min-content
-        // contributions, and a wrapping one's their largest; the sum bounds both. As in
-        // browsers, an unshrinkable item contributes its min-content width, not CSS
-        // Flexbox 1 §9.9.1's flex base size.
-        let gap = resolve_length(s.gap[0], None, calc)
-            .ok()?
-            .unwrap_or(ZERO)
-            .max(ZERO);
-        let mut sum = 0i64;
-        let mut count = 0i64;
-        for &ch in info.children {
-            let cs = tree.style(ch);
-            if cs.display == Display::None || cs.position == Position::Absolute {
-                continue;
-            }
-            if cs.flex_basis != LengthValue::Auto
-                || cs.margin.iter().any(|m| *m == LengthValue::Auto)
-            {
-                return None;
-            }
-            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
-            let mx = cm[3].unwrap_or(ZERO) + cm[1].unwrap_or(ZERO);
-            let cw = simple_min_content_width(tree, ch, env, memos, depth - 1)?;
-            sum += i64::from((cw + mx).max(ZERO).raw());
-            count += 1;
-        }
-        sum += (count - 1).max(0) * i64::from(gap.raw());
-        return Some(LayoutSum::from_raw(sum).saturate_to_unit() + edges_x);
-    }
-    None
 }
 
 #[inline]
@@ -1025,7 +940,8 @@ fn patch_row_wrap_flex(
             return None;
         }
         if cs.automatic_content_minimum(0) {
-            let min_w = simple_min_content_width(tree, ch, space.env, cold.leaf_memos, 4)?;
+            let min_w =
+                crate::intrinsic::simple_min_content_width(ch, space.env, ctx, cold, budget, 4)?;
             if min_w > fb_w {
                 return None;
             }

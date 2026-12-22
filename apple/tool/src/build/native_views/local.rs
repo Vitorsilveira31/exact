@@ -615,13 +615,11 @@ impl Packages {
                 // A default argument in one file can capture another file's
                 // location. Keep the whole provider on real paths in that case.
                 for source in &self.legacy {
-                    let text = fs::read_to_string(source).map_err(|e| e.to_string())?;
+                    let text = fs::read_to_string(source)?;
                     return_if!(text.contains("#file") || text.contains("#sourceLocation") =>
                         Ok(None));
                 }
-                return SimulatorJobs::share(cache, id, root, out)
-                    .map(Some)
-                    .map_err(|e| e.to_string().into());
+                return Ok(Some(SimulatorJobs::share(cache, id, root, out)?));
             }
         }
         Ok(None)
@@ -646,8 +644,7 @@ impl Packages {
         sources: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>, String> {
         return_if!(!self.can_reuse_host() => self.attach(ctx, sources));
-        let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))
-            .map_err(|e| e.to_string())?;
+        let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
         self.attach_swift(ctx, sources, Some(&help))
     }
 

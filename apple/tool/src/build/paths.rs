@@ -60,8 +60,7 @@ pub fn fold_sdk_source(sdk: &str) -> Result<PathBuf> {
 /// app's own data, answered at once.
 pub(super) fn list_fixtures(app_dir: &Path) -> Result<String> {
     let row = |prefix: &str, file: &str| -> Result<serde_json::Value> {
-        let body =
-            fs::read_to_string(app_dir.join("data").join(file)).map_err(|e| e.to_string())?;
+        let body = fs::read_to_string(app_dir.join("data").join(file))?;
         Ok(serde_json::json!({"prefix": prefix, "method": "GET", "body": body}))
     };
     let mut rows = (1..=4)

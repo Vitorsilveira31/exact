@@ -24,6 +24,17 @@ type Summary = {
   count: number, sum: number, min: number, max: number,
 }
 
+type Rectangle = { row: number, col: number, height: number, width: number }
+type Group = {
+  keys: Rectangle, amounts: Rectangle, op: string | undefined, target: number | string,
+  count: number, total: number,
+}
+type Summaries = {
+  ranges: Map<number, Summary>,
+  counts?: Group,
+  amounts?: Group,
+}
+
 // Shift the decimal point in the shortest spelling. Multiplying by a
 // power of ten first can turn 1.005 into a value just below 100.5.
 function round(value: number, precision: number): number {
@@ -47,12 +58,21 @@ function round(value: number, precision: number): number {
   return value < 0 ? -result : result
 }
 
+function compare(left: number, op: string | undefined, right: number): boolean {
+  if (op === "=") return left === right
+  if (op === "<") return left < right
+  if (op === ">") return left > right
+  if (op === "<=") return left <= right
+  if (op === ">=") return left >= right
+  return left !== right
+}
+
 function formula(
   source: string,
   rows: number,
   columns: number,
   read: (row: number, col: number) => number | string,
-  ranges: Map<number, Summary> | undefined,
+  summaries: Summaries | undefined,
 ): number {
   const text = source.toUpperCase()
   const conditional = text.includes("IF(")
@@ -78,7 +98,7 @@ function formula(
     if (evaluate && (row >= rows || col < 0 || col >= columns)) throw "#REF!"
     return [row, col]
   }
-  function range(evaluate: boolean) {
+  function range(evaluate: boolean): Rectangle {
     const first = address(evaluate)
     if (!take(":")) throw "#ERROR!"
     const last = address(evaluate)
@@ -103,35 +123,61 @@ function formula(
     const cell = address(evaluate)
     return evaluate ? read(cell[0], cell[1]) : 0
   }
-  function grouped(count: boolean, evaluate: boolean): number {
+  function grouped(kind: "count" | "sum" | "average", evaluate: boolean): number {
     const keys = range(evaluate)
     if (!take(",")) throw "#ERROR!"
-    const value = criterion(evaluate)
-    const amounts = !count && take(",") ? range(evaluate) : keys
+    let target = criterion(evaluate)
+    const amounts = kind !== "count" && take(",") ? range(evaluate) : keys
     if (!take(")")) throw "#ERROR!"
     if (!evaluate) return 0
     if (keys.height < 1 || keys.width < 1 ||
         keys.height !== amounts.height || keys.width !== amounts.width) throw "#REF!"
-    let target = value
+    let op: string | undefined
     if (typeof target === "string") {
-      target = target.trim().toUpperCase()
-      if (/^[<>=]|[?*~]/.test(target)) throw "#VALUE!"
-      if (decimal.test(target)) target = Number(target)
+      const label = target.trim().toUpperCase()
+      op = comparisons.find(token => label.startsWith(token))
+      const operand = op ? label.slice(op.length).trim() : label
+      if (decimal.test(operand)) target = Number(operand)
+      else if (op || /[?*~]/.test(label)) throw "#VALUE!"
+      else target = label
     }
-    let total = 0
-    for (let r = 0; r < keys.height; r++) {
+    if (typeof target === "number" && !Number.isFinite(target)) throw "#NUM!"
+    // COUNTIF counts matching labels too. SUMIF and AVERAGEIF share
+    // the sum and count of numeric amounts, in the original row order.
+    const saved = kind === "count" ? summaries?.counts : summaries?.amounts
+    const prefix = saved && saved.op === op && saved.target === target &&
+      saved.keys.row === keys.row && saved.keys.col === keys.col &&
+      saved.keys.width === keys.width && saved.keys.height <= keys.height &&
+      saved.amounts.row === amounts.row && saved.amounts.col === amounts.col ? saved : undefined
+    let total = prefix?.total ?? 0
+    let count = prefix?.count ?? 0
+    for (let r = prefix?.keys.height ?? 0; r < keys.height; r++) {
       for (let c = 0; c < keys.width; c++) {
         const key = read(keys.row + r, keys.col + c)
-        if ((typeof key === "number" ? key : key.toUpperCase()) !== target) continue
-        if (count) {
-          total++
-        } else {
-          const amount = amounts === keys ? key : read(amounts.row + r, amounts.col + c)
-          if (typeof amount === "number") total += amount
+        const match = typeof target === "number"
+          ? typeof key === "number" && compare(key, op || "=", target)
+          : typeof key === "string" && key.toUpperCase() === target
+        if (!match) continue
+        if (kind === "count") {
+          count++
+          continue
+        }
+        const amount = amounts === keys ? key : read(amounts.row + r, amounts.col + c)
+        if (typeof amount === "number") {
+          total += amount
+          count++
         }
       }
     }
-    return total
+    if (summaries && prefix?.keys.height !== keys.height) {
+      const group = { keys, amounts, target, op, total, count }
+      if (kind === "count") summaries.counts = group
+      else summaries.amounts = group
+    }
+    if (kind === "count") return count
+    if (kind === "sum") return total
+    if (!count) throw "#DIV/0!"
+    return total / count
   }
   function condition(depth: number, evaluate: boolean): boolean {
     const left = expression(depth, evaluate)
@@ -139,12 +185,7 @@ function formula(
     const right = op ? expression(depth, evaluate) : 0
     if (!evaluate) return false
     if (!Number.isFinite(left) || !Number.isFinite(right)) throw "#NUM!"
-    if (op === "=") return left === right
-    if (op === "<") return left < right
-    if (op === ">") return left > right
-    if (op === "<=") return left <= right
-    if (op === ">=") return left >= right
-    return left !== right
+    return compare(left, op, right)
   }
   function atom(depth: number, evaluate: boolean): number {
     if (depth > 24) throw "#DEPTH!"
@@ -171,8 +212,9 @@ function formula(
       if (!take(")")) throw "#ERROR!"
       return evaluate ? round(value, places) : 0
     }
-    if (conditional && take("COUNTIF(")) return grouped(true, evaluate)
-    if (conditional && take("SUMIF(")) return grouped(false, evaluate)
+    if (conditional && take("COUNTIF(")) return grouped("count", evaluate)
+    if (conditional && take("SUMIF(")) return grouped("sum", evaluate)
+    if (conditional && take("AVERAGEIF(")) return grouped("average", evaluate)
     const aggregate = aggregates.find(name => take(name + "("))
     if (aggregate) {
       const a = address(evaluate)
@@ -184,7 +226,7 @@ function formula(
       // Keep one completed prefix per column span. Extend in row order so
       // a running total rounds exactly as it would on a fresh scan.
       const span = a[1] * columns + b[1]
-      const saved = ranges?.get(span)
+      const saved = summaries?.ranges.get(span)
       const prefix = saved && saved.first === a[0] && saved.last <= b[0] ? saved : undefined
       let count = prefix?.count ?? 0
       let sum = prefix?.sum ?? 0
@@ -201,7 +243,7 @@ function formula(
         }
       }
       if (prefix?.last !== b[0]) {
-        ranges?.set(span, { first: a[0], last: b[0], count, sum, min, max })
+        summaries?.ranges.set(span, { first: a[0], last: b[0], count, sum, min, max })
       }
       if (aggregate === "MIN") return min
       if (aggregate === "MAX") return max
@@ -518,7 +560,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const rows: Row[] = []
   const limits: FillLimit[] = []
   const results = new Map<number, number | string>()
-  const ranges = new Map<number, Summary>()
+  const summaries: Summaries = { ranges: new Map<number, Summary>() }
   const errors: number[] = []
   let formulas = 0
   let reads = 0
@@ -539,7 +581,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
     results.set(index, "#CYCLE!")
     try {
       const n = source.startsWith("=")
-        ? formula(source, data.length, width, (r, c) => read(r, c, depth + 1), depth < maxDepth ? ranges : undefined)
+        ? formula(source, data.length, width, (r, c) => read(r, c, depth + 1), depth < maxDepth ? summaries : undefined)
         : Number(source)
       if (!Number.isFinite(n)) throw "#NUM!"
       results.set(index, n)

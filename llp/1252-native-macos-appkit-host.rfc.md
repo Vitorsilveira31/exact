@@ -711,18 +711,27 @@ toolbar and lets a fitted form regain its height after a window grows.
 Ignore width-only changes. Stop observing on dismissal or a native
 height override.
 
-Only `fit-content` follows changes to the intrinsic page height. Use the
-placed root and the same settled pane callback that measures safe edges.
-Add vertical clearance for a contained page. A covering page consumes
-that space itself. Round once to the backing grid. Keep the native width
-and stop fitting if AppKit or the user has chosen another height. Leave
-the window alone while another page occupies the sheet.
+Only `fit-content` follows the bottom edge of the positioned page.
+Measure it in the sheet during the settled pane callback. The local
+origin includes the page’s top margin and any top clearance it uses.
+Before the first sheet sample, leave out the document origin. Add the
+bottom inset for a contained page unless the route takes that edge
+(LLP 1123 D4). A covering page uses the full pane.
+Round once to the backing grid. Keep the native width and stop fitting
+if AppKit or the user has chosen another height. Leave the window alone
+while another page occupies the sheet.
 
-In `mail::dialog::route_heights` exercise both engine placements. With a
-240 point form add 9 points above and 17 below. Grow the form to 288,
-remove only the bottom inset and clear the rest. Check the last button
-against the safe edge each time. Toggle window cover and check the
-form against the full pane. Limit the fitted form to a 210 point
+In `mail::dialog::route_heights` exercise both engine placements. Give a
+240-point form 9 points of clearance above and 17 below. Take only
+the bottom edge and return it. Require sheet heights of 266, 249 and
+266 points. Preserve the left and top insets throughout. Add a 22-point
+top margin without changing the form’s height. The sheet must grow from
+266 to 288 points. Switch to cover and require 262 points. Remove the
+margin and require 240 points. Check the last button against the safe
+edge or the full pane edge each time.
+
+Return to contained layout. Grow the form to 288 points, remove only
+the bottom inset and clear the rest. Limit the fitted form to a 210-point
 presenter and restore it to 288. Reduce the sheet width by 80 points
 and open a half-height sheet on the form. Require 144 points. Return
 and shrink the form. Keep the narrower width. Resize the sheet height
