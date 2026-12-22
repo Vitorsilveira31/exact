@@ -36,7 +36,7 @@ export const sections: NavSection[] = [
         path: '/',
         source: 'site/pages/root.md',
         landing: true,
-        description: 'Build exactly what you want. Ultra high speed native apps across web, iOS, macOS, Android, Windows, Linux, and more. Complete control over every detail. Built for agents.',
+        description: 'Build exactly what you want. Ultra high speed native apps for web, iOS, macOS, Android, Windows, Linux and more. Control every detail. Built for agents.',
       },
     ],
   },
@@ -348,7 +348,7 @@ export const sections: NavSection[] = [
         description: 'Find an error by its diagnostic ID and compare failing and corrected examples.',
         split: true,
         sectionDescriptions: {
-          'command-line': 'Refusals from the command parser, output and internal CLI errors, and the IDs that explain, governs and feedback report, each with a failing command and its fix.',
+          'command-line': 'Refusals from the command parser, output and internal errors, and the IDs that explain, governs and feedback report, each with a failing command and its fix.',
           compiler: 'Contract compiler findings: a read after an assignment, controls with no accessible name, press on a non-control, list-step limits and inherited Forma dials.',
           'checks-and-fixes': 'What check, fmt, fix and verify report: compiler errors and warnings, unformatted files, fixes that cannot apply and facts the app does not hold.',
           sessions: 'Refusals from a running session: no app or session, a missing test ID or selection, a stale or refused edit, a missed wait and checkpoint replays.',
@@ -393,11 +393,11 @@ export const sections: NavSection[] = [
         description: 'Find a Contract compiler error by its ID and see a program the compiler refuses with it.',
         split: true,
         sectionDescriptions: {
-          syntax: 'Parse errors: unquoted values with units, misplaced provide, slot and task forms, duplicate declarations, retired keywords and method forms, and expressions nested too deep.',
-          types: 'Type errors: unknown names, fields and functions, wrong argument counts and types, records, persisted slots, task keys, callbacks, let bindings and branches that disagree.',
+          syntax: 'Parse errors: unquoted values with units, misplaced provide, slot and task forms, duplicate declarations, retired keywords, and expressions nested too deep.',
+          types: 'Type errors: unknown names, fields and functions, wrong argument counts and types, persisted slots, task keys, callbacks, and branches that disagree.',
           analysis: 'Analysis errors: an unknown action, handler and action arity, props or routes outside the root, and task gates or sequences that read the clock.',
           routes: 'Route errors: duplicate, shadowed and invalid patterns, a parent parameter a route cannot supply, the first tab root, unknown routes and computed paths.',
-          lowering: 'Lowering errors: unknown tags, attributes and classes, attribute values and types, timers, styles and keyframes, route placement, iframes, tables and resource options.',
+          lowering: 'Lowering errors: unknown tags, attributes and classes, attribute values, timers, styles and keyframes, route placement, iframes, tables and resource options.',
           'imports-and-blocks': 'Imports of files that are not Contract or that need their own path, and the bodies of task, sequence and style blocks.',
           'first-frame': 'Errors from baking the first frame: a declared field that exactViewport, exactPage, exactTransport or a MIDI port does not answer.',
         },
@@ -483,8 +483,8 @@ export const sections: NavSection[] = [
 export const searchSuggestions: { title: string; routes: string[] }[] = [
   { title: 'Get started', routes: ['startHere', 'startHereSite', 'migration'] },
   { title: 'Learn', routes: ['contractForHumans', 'packages', 'testing', 'platforms', 'data', 'interactions', 'forma', 'motion', 'modules'] },
-  { title: 'Reference', routes: ['commands', 'diagnostics', 'elements', 'controls'] },
-  { title: 'For AI agents', routes: ['agents'] },
+  { title: 'Reference', routes: ['commands', 'appManifest', 'contractFunctions', 'elements', 'controls', 'webBuild', 'diagnostics', 'compilerDiagnostics', 'security'] },
+  { title: 'For AI agents', routes: ['agents', 'contractCard'] },
 ];
 
 export const headTitles: Record<string, string> = {
@@ -545,6 +545,8 @@ export const homeCards: { route: string; path: string; title: string; descriptio
 
 export const agentRows: { title: string; detail: string; anchor: string }[] = [
   { title: 'Start prompt', detail: 'The one file to read first', anchor: 'start-prompt' },
+  { title: 'Contract lookup card', detail: 'Every function, tag and test step', anchor: 'look-up-the-language' },
+  { title: 'Search these docs', detail: 'MCP server, /ask and WebMCP tools', anchor: 'search-these-docs' },
   { title: 'Markdown pages', detail: 'Add .md to any page URL', anchor: 'markdown-pages' },
   { title: 'llms.txt', detail: 'Every page in one index', anchor: 'llmstxt' },
   { title: 'sitemap.md', detail: 'Pages with type and prerequisites', anchor: 'sitemapmd' },

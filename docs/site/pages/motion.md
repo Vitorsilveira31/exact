@@ -269,7 +269,7 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 
 ## Haptic patterns on iOS
 
-On iOS, `apple.haptics` in `app.json` binds a cue to a Core Haptics pattern, an AHAP file under `haptics/`. The pattern plays wherever its cue plays: a `haptic` action, a press haptic, a gesture or a game. The other hosts ignore `apple.haptics`.
+On iOS, `apple.haptics` in `app.json` binds a cue to a [Core Haptics pattern](ios-haptics.md), an AHAP file under `haptics/`. The pattern plays wherever its cue plays: a `haptic` action, a press haptic, a gesture or a game. The other hosts ignore `apple.haptics`.
 
 ```json
 {

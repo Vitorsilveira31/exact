@@ -6,7 +6,7 @@
 
 [Docs](./home.md)
 
-Build for iOS, macOS, Android, Windows, and Linux.
+Build for the web, iOS, macOS, Android, Windows, Linux, and the terminal.
 
 ```prompt Copy trial prompt
 Help me run the Exact Hello example on the web. Read https://exact.expo.dev/docs/start.md first.

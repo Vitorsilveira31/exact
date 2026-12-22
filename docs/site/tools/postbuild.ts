@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { nonPageRules, redirects } from '../constants/redirects.ts';
 import { ogSiteName, ogTitle, site } from '../constants/site.ts';
 import { archivedVersions, LATEST_VERSION, type ArchivedVersion } from '../constants/versions.ts';
+import { ASK_PATH } from '../worker/ask.ts';
 import { SERVER, SERVER_CARD_PATH } from '../worker/mcp.ts';
 import { bySection, checkSitemapSectionTypes, SITEMAP_SECTION_TYPES, siteOverview, versionOverview } from './page-lists.ts';
 import type { AnchorTarget } from './headings.ts';
@@ -244,8 +245,10 @@ const WEBSITE = {
 };
 const graph = (...nodes: object[]) => ({ '@context': 'https://schema.org', '@graph': [...nodes, WEBSITE, EXPO] });
 
+const isArticle = (p: Page) => p.path !== '/' && p.path !== '/docs';
+
 function structuredData(p: Page): object {
-  if (p.path === '/' || p.path === '/docs') return graph();
+  if (!isArticle(p)) return graph();
   const article = {
     '@type': 'TechArticle',
     headline: p.title,
@@ -281,7 +284,7 @@ function shareMetaFor(p: Page | undefined): string {
   const siteName = ogSiteName(path);
   const shareTitle = p ? ogTitle(p.path, p.headTitle) : `Page Not Found - ${site.name}`;
   const description = p?.description ?? 'No page of the Exact docs is at this address.';
-  const ogType = 'website';
+  const ogType = p && isArticle(p) ? 'article' : 'website';
   const imageUrl = ORIGIN ? ORIGIN + site.shareImage : '';
   const tags = [
     `<meta property="og:type" content="${ogType}">`,
@@ -380,16 +383,22 @@ writeFileSync(
 checkSitemapSectionTypes(latestPages.map(p => p.section));
 const parentOf = (p: Page) => latestPages.filter(q => q.path !== '/' && q.path !== '/docs' && p.path.startsWith(`${q.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
 const start = latestPages.find(p => p.path === '/docs/start');
-const startSite = latestPages.find(p => p.path === '/docs/start-site');
-const game = latestPages.find(p => p.path === '/docs/learn/games');
-const WEB_GUIDE_PAGES = new Set(['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input']);
+const latestPaths = new Set(latestPages.map(p => p.path));
+const READ_BEFORE: Record<string, string[]> = {
+  '/docs/start-site': ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input'],
+  '/docs/learn/games': ['/docs/learn/games-3d', '/docs/learn/aseprite', '/docs/learn/two-finger-input', '/docs/reference/replay'],
+  '/docs/platforms/ios': ['/docs/learn/ios-haptics'],
+  '/docs/platforms/terminal': ['/docs/examples/terminal-harness'],
+};
+const unknownReadBefore = Object.entries(READ_BEFORE).flatMap(([guide, targets]) =>
+  [guide, ...targets].filter(path => !latestPaths.has(path))
+);
+if (unknownReadBefore.length) throw new Error(`READ_BEFORE names unknown paths: ${unknownReadBefore.join(', ')}`);
+const guideBefore = (p: Page) => latestPages.find(q => READ_BEFORE[q.path]?.includes(p.path));
+const startBefore = (p: Page) => (['Home', 'Get started', 'For AI agents'].includes(p.section) ? undefined : start);
 function prerequisites(p: Page): string {
-  const parent = parentOf(p);
-  if (parent) return `[${parent.title}](${mdUrl(parent)})`;
-  if (game && (p.path === '/docs/learn/games-3d' || p.path === '/docs/learn/aseprite')) return `[${game.title}](${mdUrl(game)})`;
-  if (startSite && WEB_GUIDE_PAGES.has(p.path)) return `[${startSite.title}](${mdUrl(startSite)})`;
-  if (!start || ['Home', 'Get started', 'For AI agents'].includes(p.section)) return 'None';
-  return `[${start.title}](${mdUrl(start)})`;
+  const first = parentOf(p) ?? guideBefore(p) ?? startBefore(p);
+  return first ? `[${first.title}](${mdUrl(first)})` : 'None';
 }
 const llms = siteOverview(latestPages, ORIGIN, site, archivedVersions);
 for (const file of ['llms.txt', 'assets/llms.txt']) writeFileSync(join(DIST, file), llms);
@@ -461,14 +470,17 @@ if (ORIGIN) {
   const host = new URL(ORIGIN).host;
   const entry = (name: string, displayName: string, type: string, url: string, description: string, representativeQueries: string[]) =>
     ({ identifier: `urn:air:${host}:docs:${name}`, displayName, type, url, description, representativeQueries });
-  const agents = latestPages.find(p => p.path === '/docs/agents');
+  const pageEntry = (name: string, path: string, representativeQueries: string[]) =>
+    latestPages.filter(p => p.path === path).map(p => entry(name, p.title, 'text/markdown', mdUrl(p), p.description, representativeQueries));
   const catalog = {
     specVersion: '1.0',
     host: { displayName: site.name },
     entries: [
       entry('llms-txt', `${site.name} index`, 'text/plain', `${ORIGIN}/llms.txt`, site.description, ['How do I build a website with Exact?', 'What is Contract?', 'Which platforms does Exact run on?']),
       entry('sitemap', `${site.name} sitemap`, 'text/markdown', `${ORIGIN}/sitemap.md`, SITEMAP_SUMMARY, ['Which page do I read before building an app-owned module?', 'Which docs pages changed recently?']),
-      ...(agents ? [entry('agents', agents.title, 'text/markdown', mdUrl(agents), agents.description, ['How do I give my coding agent the Exact docs?', 'How can an agent read a docs page as Markdown?'])] : []),
+      ...pageEntry('agents', '/docs/agents', ['How do I give my coding agent the Exact docs?', 'How can an agent read a docs page as Markdown?']),
+      ...pageEntry('contract-card', '/docs/agents/contract-card', ['Which functions and tags does Contract have?', 'Which steps can a Contract test use?']),
+      entry('ask', `${site.name} search`, 'application/json', `${ORIGIN}${ASK_PATH}`, 'Answers a keyword search with up to 10 matching sections of the docs, as NLWeb JSON. Every word except English stop words must match. Send GET /ask?query=<keywords>, or POST {"query": {"text": "<keywords>"}}.', ['What is Core Haptics on iOS?', 'How do I persist a setting?']),
       {
         ...entry('docs', `${site.name} MCP server`, 'application/mcp-server-card+json', `${ORIGIN}${SERVER_CARD_PATH}`, SERVER.description, ['Which Exact docs page answers my question?', 'How do I read an Exact docs page as Markdown?']),
         identifier: `urn:air:${host}:mcp:docs`,

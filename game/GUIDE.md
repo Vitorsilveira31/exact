@@ -709,7 +709,7 @@ What goes wrong: a recorder refuses speculative observation as “observe requir
 
 ## 12. Saves, checkpoints, and replays
 
-A save is canonical durable bytes and may be loaded by a compatible build. A checkpoint shares pages with one live history and is for cheap rollback; it is not a save. `restore` stays in the same history, while `checkpoint.open()` starts a new one. A replay capsule starts from a save or arguments and records confirmed input plus periodic hashes; `Replay` validates identity, schema, input shapes, chance mix, and tick rate before playback.
+A save is canonical durable bytes and may be loaded by a compatible build. A checkpoint shares pages with one live history and is for cheap rollback; it is not a save. `restore` stays in the same history, while `checkpoint.open()` starts a new one. A replay capsule starts from a save or arguments and records confirmed input plus periodic hashes; `Replay` validates identity, schema, input shapes, chance mix, and tick rate before playback. The [replay reference](replay/REPLAY.md) describes the capsule format and each refusal.
 
 `Registration::continues(current, old, steps)` lists a direct route from a saved identity to this build. Each old identity is listed once, and every list targets the same current identity. Lists never chain: if release A changes a `u32` from seconds to ticks in B, and B changes ticks to milliseconds in C, C's list for A must include both conversions. C's separate list for B contains only the second. Registering A to B beside B to C is refused, as are duplicate sources and an identity continuing itself.
 

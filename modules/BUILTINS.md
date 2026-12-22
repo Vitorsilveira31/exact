@@ -371,6 +371,9 @@ vibrate.
 On Android, the command plays the closest system effect. It needs no
 permission and follows the phone's touch feedback setting.
 
+On iOS, you can [bind a cue to your own Core Haptics
+pattern](../docs/site/pages/ios-haptics.md) in `app.json`.
+
 ```contract
 component App:
   action done:

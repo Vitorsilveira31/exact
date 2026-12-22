@@ -196,6 +196,21 @@ test('a page nests below a guide only when it is one of the pages the guide was 
   expect(bySection(listed, p => p.path, () => '')).toBe('## Home\n\n- [/](/)'.concat('\n- [/docs](/docs)\n\n## Learn\n\n- [/guide](/guide)\n    - [/guide/install](/guide/install)\n- [/guide/faq](/guide/faq)'));
 });
 
+test('every Latest guide has a link from another Latest page in Markdown', async () => {
+  const guides = latestPages.filter(page => page.path.startsWith('/docs/'));
+  const unlinked = new Set(guides.map(page => `${siteConfig.origin}${page.path}.md`));
+  for (const { path } of latestPages) {
+    const file = path === '/' ? 'index.md' : `${path.slice(1)}.md`;
+    const markdown = await Bun.file(resolve(site, 'dist.pages', file)).text();
+    marked.walkTokens(marked.lexer(markdown), token => {
+      if (token.type !== 'link') return;
+      const target = token.href.split('#')[0];
+      if (target !== `${siteConfig.origin}/${file}`) unlinked.delete(target);
+    });
+  }
+  expect([...unlinked]).toEqual([]);
+});
+
 test('every recipe has a Markdown prompt that names its source', async () => {
   const problems: string[] = [];
   for (const page of pages.filter(page => page.version === 'exact2' && page.section === 'Recipes')) {
@@ -330,19 +345,22 @@ test('root serves exact.expo.dev OG tags while /docs and /docs/* serve Exact Doc
     metaOf(rootHtml, 'property="og:site_name"'),
     metaOf(rootHtml, 'property="og:title"'),
     metaOf(rootHtml, 'name="twitter:title"'),
-  ]).toEqual(['Exact', 'exact.expo.dev', 'exact.expo.dev', 'exact.expo.dev']);
+    metaOf(rootHtml, 'property="og:type"'),
+  ]).toEqual(['Exact', 'exact.expo.dev', 'exact.expo.dev', 'exact.expo.dev', 'website']);
   expect([
     titleOf(docsHtml),
     metaOf(docsHtml, 'property="og:site_name"'),
     metaOf(docsHtml, 'property="og:title"'),
     metaOf(docsHtml, 'name="twitter:title"'),
-  ]).toEqual([siteConfig.homeTitle, 'Exact Documentation', 'Exact Documentation', 'Exact Documentation']);
+    metaOf(docsHtml, 'property="og:type"'),
+  ]).toEqual([siteConfig.homeTitle, 'Exact Documentation', 'Exact Documentation', 'Exact Documentation', 'website']);
   expect([
     titleOf(startHtml),
     metaOf(startHtml, 'property="og:site_name"'),
     metaOf(startHtml, 'property="og:title"'),
     metaOf(startHtml, 'name="twitter:title"'),
-  ]).toEqual(['Run your first Exact app - Exact Docs', 'Exact Documentation', 'Run your first Exact app', 'Run your first Exact app']);
+    metaOf(startHtml, 'property="og:type"'),
+  ]).toEqual(['Run your first Exact app - Exact Docs', 'Exact Documentation', 'Run your first Exact app', 'Run your first Exact app', 'article']);
 });
 
 test("content-named scripts and fonts are cached for a year, and unhashed files under /assets/ get the host's default", async () => {
@@ -370,13 +388,16 @@ test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog 
   const body = await ard.json();
   expect(await catalog.json()).toEqual(body);
   expect(body.specVersion).toBe('1.0');
-  expect(body.entries.map((entry: { identifier: string }) => entry.identifier.split(':').slice(-2).join(':'))).toEqual(['docs:llms-txt', 'docs:sitemap', 'docs:agents', 'mcp:docs']);
+  expect(body.entries.map((entry: { identifier: string }) => entry.identifier.split(':').slice(-2).join(':'))).toEqual(['docs:llms-txt', 'docs:sitemap', 'docs:agents', 'docs:contract-card', 'docs:ask', 'mcp:docs']);
   expect(body.entries[1].representativeQueries).toContainEqual(expect.stringContaining('app-owned module'));
   for (const entry of body.entries) {
     expect(entry.identifier).toMatch(/^urn:air:[a-z0-9.-]+:(docs|mcp):[a-z0-9-]+$/);
     expect([typeof entry.displayName, typeof entry.type, typeof entry.description, entry.representativeQueries.length >= 2]).toEqual(['string', 'string', 'string', true]);
-    expect((await fetch(origin + new URL(entry.url).pathname)).status).toBe(200);
+    const { pathname } = new URL(entry.url);
+    expect([pathname, (await fetch(origin + pathname)).status]).toEqual([pathname, pathname === '/ask' ? 400 : 200]);
   }
+  expect(body.entries[3]).toMatchObject({ type: 'text/markdown', url: `${siteConfig.origin}/docs/agents/contract-card.md` });
+  expect(body.entries[4]).toMatchObject({ type: 'application/json', url: `${siteConfig.origin}/ask`, description: expect.stringContaining('stop words') });
   expect(body.entries.at(-1)).toMatchObject({ type: 'application/mcp-server-card+json', url: `${siteConfig.origin}/mcp/server-card` });
 });
 
@@ -416,8 +437,18 @@ test("sitemap.md gives each page its section's type and names what to read first
   for (const path of ['/docs/learn/data', '/docs/learn/interactions', '/docs/platforms']) {
     expect(entry(path)).toContain(` | Prerequisites: [${start.title}](${siteConfig.origin}/docs/start.md)`);
   }
-  for (const path of ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web']) {
+  for (const path of ['/docs/learn/data-on-the-web', '/docs/learn/browser-interactions', '/docs/reference/elements', '/docs/reference/web', '/docs/reference/game-input']) {
     expect(entry(path)).toContain(` | Prerequisites: [${startSite.title}](${siteConfig.origin}/docs/start-site.md)`);
+  }
+  for (const [path, before] of [
+    ['/docs/learn/games-3d', '/docs/learn/games'],
+    ['/docs/learn/aseprite', '/docs/learn/games'],
+    ['/docs/learn/two-finger-input', '/docs/learn/games'],
+    ['/docs/reference/replay', '/docs/learn/games'],
+    ['/docs/learn/ios-haptics', '/docs/platforms/ios'],
+    ['/docs/examples/terminal-harness', '/docs/platforms/terminal'],
+  ]) {
+    expect([path, entry(path)?.split(' | Prerequisites: ')[1]]).toEqual([path, expect.stringContaining(`](${siteConfig.origin}${before}.md)`)]);
   }
   expect(() => checkSitemapSectionTypes(['Core', 'Modules', 'Games', 'CLI & config', 'Language & UI', 'Web & games'])).not.toThrow();
   expect([

@@ -60,7 +60,7 @@ cargo build --locked -p contract
 target/debug/contract build apps/web-fixture/counter/counter.contract --json
 ```
 
-An empty array (`[]`) means that the file compiles with no errors and no warnings. Each diagnostic has an `id` and a message naming the rule and fix; [the diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover CLI diagnostics and selected compiler diagnostics (such as `analyze-read-after-assign` and `lower-termination-bound`). `contract vocab <name>` prints the compiler's own notes on a tag, an attribute, a function or a concept, such as `contract vocab modal` (some cards still show the colon-less form).
+An empty array (`[]`) means that the file compiles with no errors and no warnings. Each diagnostic has an `id` and a message naming the rule and fix. Look up a compiler ID in the [compiler diagnostic reference](../../@main/contract/reference/DIAGNOSTICS.md). [The diagnostics reference](../../@main/diag/REFERENCE.md) and `exact explain <id>` cover CLI diagnostics and selected compiler diagnostics (such as `analyze-read-after-assign` and `lower-termination-bound`). `contract vocab <name>` prints the compiler's own notes on a tag, an attribute, a function or a concept, such as `contract vocab modal` (some cards still show the colon-less form).
 
 ### Check which hosts run a file
 
@@ -78,7 +78,7 @@ The web check also reads the folder's `app.json` manifest (see [Files, indentati
 
 ## Files, indentation and literals
 
-An app is a folder with an `app.json` manifest and an `app.contract` entry file. The first `component` in `app.contract` is the root of the app. Other files hold more declarations, and the entry file imports them with `use`. A minimal `app.json` for checking or building an app looks like this:
+An app is a folder with an `app.json` manifest and an `app.contract` entry file. The first `component` in `app.contract` is the root of the app. Other files hold more declarations, and the entry file imports them with `use`. The [app manifest reference](../../@main/contract/reference/APP-JSON.md) lists every top-level key of `app.json`. A minimal one for checking or building an app looks like this:
 
 ```json app.json
 {
@@ -349,7 +349,7 @@ component App:
       text(cheap ? "Something is under $5" : "Nothing is under $5")
 ```
 
-Contract has no `sort`, `reduce`, `pow` or `parseInt`. `sortBy(xs, x => key)` sorts by a key, and `contract vocab <name>` tells you what to use for a name that Contract does not have. `contract vocab --all` lists every function.
+Contract has no `sort`, `reduce`, `pow` or `parseInt`. `sortBy(xs, x => key)` sorts by a key, and `contract vocab <name>` tells you what to use for a name that Contract does not have. `contract vocab --all` lists every function, and [Contract function rules](../../@main/contract/reference/docs/contract-grammar.md) gives each one's result and an example.
 
 ## State, derives and actions
 
@@ -490,7 +490,7 @@ component App:
 - A style with parameters, such as `tone(urgent: bool)`, computes its values.
 - `-exact-label`, `-exact-secondary-background` and `-exact-system-red` are color roles: each host draws its own color for the role, in light and dark mode. A fixed hex color stays the same in dark mode, so the compiler warns about it (`lower-colour-one-scheme`).
 
-[Elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) lists the tags, attributes and styles that the web compiler accepts.
+[Styles, fonts and icons](styles.md) covers style states, parts, fonts and symbols on each host. [Elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) lists the tags, attributes and styles that the web compiler accepts.
 
 ### Long lists
 
