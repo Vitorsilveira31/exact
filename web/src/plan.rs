@@ -462,7 +462,7 @@ impl Facts {
         target.view.clone_from(&self.view);
     }
 
-    pub(crate) fn copy_to_selection(&self, target: &mut Self, development: bool) {
+    fn copy_to_selection(&self, target: &mut Self, development: bool) {
         target.development = development;
         target.mounted_refs = self.mounted_refs;
         target.embed_non_doc.set(self.embed_non_doc.get());
@@ -640,6 +640,13 @@ impl<'p> Plan<'p> {
         plan
     }
 
+    /// A route writer needs the app's capabilities as well as the selected view.
+    pub(crate) fn route_selection(&self, development: bool) -> Plan<'p> {
+        let mut plan = self.selection();
+        self.facts.copy_to_selection(&mut plan.facts, development);
+        plan
+    }
+
     pub(crate) fn for_projection<'a>(source: &Plan<'a>, booted: &'a exact_plan::Plan) -> Plan<'a> {
         let mut out = Plan::new(booted);
         source.facts.share_view_with(&mut out.facts);
@@ -672,7 +679,7 @@ impl<'p> Plan<'p> {
     }
 
     pub(crate) fn select_timers<'a>(&'a self, ids: &'a [usize]) -> Plan<'a> {
-        let mut plan = self.selection();
+        let mut plan = self.route_selection(false);
         plan.timers.selected = Some(ids);
         plan
     }

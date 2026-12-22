@@ -585,70 +585,90 @@ fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
 #[test]
 fn each_split_route_publishes_what_its_view_uses() {
     let manifest = r#"{"app":{"id":"test.store","name":"Store"},"grants":["clipboard.write"]}"#;
-    let template = |tab: &str, declarations: &str, state: &str, body: &str| {
-        let source = two_pages(tab, declarations, state, body);
-        let (dir, built) = crate::tests::build_app(manifest, &source, false);
-        assert_eq!(built.exit_code, 0, "{body}: {:?}", built.findings);
+    let template = |source: &str| {
+        let (dir, built) = crate::tests::build_app(manifest, source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let out = dir.path().join("out");
-        let mut files = vec![out.join("index.html"), out.join("second/index.html")];
-        let regions = std::fs::read_dir(out.join("regions")).unwrap();
-        files.extend(regions.map(|file| file.unwrap().path()));
-        let mut template = None;
-        for file in files {
-            let script = std::fs::read_to_string(&file).unwrap();
+        let regions = &built.result["regions"];
+        let read =
+            |file: &str| std::fs::read_to_string(out.join(file.trim_start_matches('/'))).unwrap();
+        for (file, entry) in regions["entries"].as_object().unwrap() {
+            let script = read(entry["boot"].as_str().unwrap_or(file));
             assert!(
                 !script.contains("keep:1") || script.contains("if(row.keep)"),
-                "{body}: {file:?} leaves out rows that its patch needs"
+                "{file} leaves out rows that its patch needs"
             );
-            if file.starts_with(out.join("regions")) && script.contains("Second paragraph 44") {
-                template = Some(script);
-            }
         }
-        template.expect(body)
+        let template = read(regions["templates"]["second"].as_str().unwrap());
+        assert!(
+            !template.contains("keep:1"),
+            "a template must create every row"
+        );
+        template
     };
 
-    let copy = template(
+    let copy = two_pages(
         "",
         "",
         "  action copy:\n    copyText(\"ABC\")\n",
         "        button \"Copy\" press=copy\n",
     );
+    let (dir, denied) = crate::tests::build_app(
+        r#"{"app":{"id":"test.store","name":"Store"}}"#,
+        &copy,
+        false,
+    );
+    assert!(!dir.path().join("out").exists());
+    assert_eq!(denied.findings.len(), 1, "{:?}", denied.findings);
+    assert!(denied.findings[0].message.contains("clipboard.write"));
+    assert!(denied.findings[0].range.is_some());
+    let copy = template(&copy);
     assert!(
         copy.contains(r#"moduleCommand,["@exact/clipboard""#),
         "{copy}"
     );
-    let video = template(
+    let video = template(&two_pages(
         "",
         "",
         "  state playing = false\n  action play:\n    playing = !playing\n",
         "        video src=\"/movie.mp4\" paused=!playing\n        button \"Play\" press=play\n",
-    );
-    assert!(video.contains("media:{src:"), "{video}");
-    let hover = template(
+    ));
+    assert!(video.contains("media:{src:"));
+    let hover = template(&two_pages(
         "",
-        "style Tool:\n  :hover:\n    background-color=\"#ff0000\"\n",
-        "",
-        "        button \"Tool\" class=Tool\n",
-    );
-    assert!(hover.contains("'data-exact-control'"), "{hover}");
-    // These pages open with other values or commands than a patch by position can apply.
-    template(
+        "type Window = { pointer: string }\nstyle Tool:\n  :hover:\n    background-color=\"#ff0000\"\n",
+        "  resource viewport = exactViewport() as shape Window\n",
+        "        text \"Pointer\" color=(viewport.pointer == \"coarse\" ? \"red\" : \"blue\")\n        button \"Tool\" appearance=\"none\" class=Tool\n",
+    ));
+    assert!(hover.contains("'data-exact-control'"));
+    assert!(hover.contains("'data-exact-pointer'"));
+    // Restoration and focus both require complete rows.
+    template(&two_pages(
         "",
         "",
         "  state saved = 0 persist\n  action save:\n    saved = saved + 1\n",
         "        button \"Save\" press=save\n        text `saved ${saved}`\n",
-    );
-    template(
+    ));
+    template(&two_pages(
         "",
         "",
         "  state mail = \"\"\n  action edit(v: string):\n    mail = v\n  action jump:\n    focus(\"mail\")\n",
         "        input id=\"mail\" aria-label=\"Mail\" value=mail input=edit\n        button \"Go\" press=jump\n",
-    );
+    ));
     // In tabs a list of numbers can have its own patch, which reads every row.
-    template(
+    template(&two_pages(
         "tab ",
         "",
         "  state count = 0\n  action next:\n    count = count + 1\n",
         "        button \"Next\" press=next\n        column:\n          for i in range(5) key=i:\n            text `row ${i} of ${count}`\n",
+    ));
+    let mut selection = two_pages(
+        "tab ",
+        "",
+        "  state count = 5\n  state selected = 0\n  action next:\n    selected = selected + 1\n",
+        "        button \"Next\" press=next\n",
     );
+    // A variable range can use the selection patch only outside the route guard.
+    selection.push_str("      column:\n        for i in range(count) key=i:\n          text (selected == i ? \"Selected\" : \"Other\")\n");
+    assert!(template(&selection).contains("pickRange("));
 }
