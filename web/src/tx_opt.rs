@@ -642,9 +642,7 @@ pub(crate) fn cold_nav_init(
         let mut next = tabs.clone().count();
         js.push_str("routeShape({tabs:[");
         for (id, (idx, row)) in tabs.enumerate() {
-            if id > 0 {
-                js.push(',');
-            }
+            js.push_if(id > 0, ",");
             let name = plan.str(row.name);
             write!(js, "[{},[", q(name)).unwrap();
             visit(&mut js, id, idx, name);
@@ -661,9 +659,7 @@ pub(crate) fn cold_nav_init(
     } else {
         js.push_str("{stack:[");
         for (id, &idx) in chain.iter().enumerate() {
-            if id > 0 {
-                js.push(',');
-            }
+            js.push_if(id > 0, ",");
             visit(&mut js, id, idx, root_name);
         }
         write!(js, "],next:{}}}", chain.len()).unwrap();

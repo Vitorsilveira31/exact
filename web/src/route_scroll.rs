@@ -238,20 +238,13 @@ pub(crate) fn leave(plan: &Plan) -> &'static str {
 /// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.
 /// Keep the rest of each scroll path in case a static block skips its descendants.
 pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
-    let mut kept = std::collections::BTreeSet::new();
-    for (site, node) in plan.nodes.iter().enumerate() {
-        if !is_scroller(plan, site, &node) || plan.repeated(node.arm) {
-            continue;
-        }
-        let mut id = NodesId(site as u32);
-        while let Some(parent) = crate::mode::parent(plan, &plan.node(id)) {
-            if !plan.node(parent).handlers.is_empty() || !kept.insert(id.0) {
-                break;
-            }
-            id = parent;
-        }
-    }
-    kept
+    use crate::mode::{ancestry, parent};
+    let quiet = |id: NodesId| plan.node(id).handlers.is_empty();
+    let unkeyed = |id: &NodesId| parent(plan, &plan.node(*id)).is_some_and(quiet);
+    let boxes = scroll_kinds(plan).into_iter().map(|i| NodesId(i as u32));
+    let single = boxes.filter(|id| !plan.repeated(plan.node(*id).arm));
+    let paths = single.flat_map(|id| ancestry(plan, Some(id)).take_while(unkeyed));
+    paths.map(|id| id.0).collect()
 }
 
 pub(crate) fn capture_nodes(
