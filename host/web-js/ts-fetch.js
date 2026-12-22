@@ -41,13 +41,14 @@ function fetchInCall(input, options) {
   let kept;
   try {
     kept = fetchTarget.keepaliveOf(input, options);
-    // The caller may reuse `{path, start, end}` for the next part before the file module loads.
+    // `{path, start, end}` is read now: the caller may reuse it for the next part before the file module loads. Every
+    // other option stays as given, own or inherited.
     const from = options?.exactBodyFrom;
     if (from !== null && typeof from === 'object') {
       const { path, start, end } = from;
       if (!Number.isSafeInteger(start) || start < 0 || end !== undefined && (!Number.isSafeInteger(end) || end < start))
         throw new TypeError('exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991');
-      options = fileOptions(options, kept, { exactBodyFrom: { path, start, end } });
+      options = Object.create(Object.getPrototypeOf(options), { ...Object.getOwnPropertyDescriptors(options), exactBodyFrom: { value: { path, start, end }, enumerable: true } });
     }
   } catch (error) { return Promise.reject(error); }
   if (options?.exactLongPoll !== undefined && options.exactStream === undefined)
@@ -140,7 +141,7 @@ function fetchNow(input, options, protocols, wait, seq = 0, kept = undefined) {
       // The request is the one `fetch` was given: what it reads of its options is read now, as a mutation's always is.
       let target, init;
       try {
-        init = options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined ? captured(options, kept) : fileOptions(options, kept);
+        init = options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined ? captured(options, kept) : held(options, kept);
         // A `Request` is copied: its headers can change and its body be read meanwhile. The signal stays the one
         // given, since a copy's is another, whose `AbortSignal.timeout` deadline `signalDeadline` does not know.
         // One whose body was read or is held by a reader cannot be copied. It is a request only when the options
@@ -213,12 +214,9 @@ function captured(options, kept) {
 // What a file's fetch reads of its options when it is called (`fetchOf`), read now: its own fields stay own and
 // the inherited ones inherited, as the check of a file's request tells them apart.
 const INHERITED = ['exactBodyFrom', 'exactBodyTo', 'exactIndependentHttp', 'method', 'body', 'exactStream', 'signal', 'exactTimeout', 'cache', 'keepalive'];
-function fileOptions(options, kept, values = {}, skip = []) {
-  const own = ownWithout(options, [...skip, ...Object.keys(values), ...(kept !== undefined ? ['keepalive'] : [])]);
-  Object.assign(own, values);
-  const inherited = {};
+function held(options, kept) {
+  const own = ownWithout(options, kept !== undefined ? ['keepalive'] : []), inherited = {};
   for (const key of [...INHERITED, 'redirect']) {
-    if (skip.includes(key)) continue;
     if (key === 'keepalive' && kept !== undefined) { if (kept !== null) inherited.keepalive = !!kept; continue; }
     if (!Object.hasOwn(own, key)) inherited[key] = options[key];
   }
@@ -248,7 +246,13 @@ function fetchOf(input, options, call, protocols, wait, seq = 0, kept = undefine
     let init, ms, signal;
     try {
       // Keep inherited validation fields inherited, but take their values now.
-      init = fileOptions(options, kept, {}, ['redirect', 'exactPreload', 'exactPrefetch']);
+      const own = ownWithout(options, ['redirect', 'exactPreload', 'exactPrefetch', ...(kept !== undefined ? ['keepalive'] : [])]);
+      const inherited = {};
+      for (const key of INHERITED) {
+        if (key === 'keepalive' && kept !== undefined) { if (kept !== null) inherited.keepalive = !!kept; continue; }
+        if (!Object.hasOwn(own, key)) inherited[key] = options[key];
+      }
+      init = Object.assign(Object.create(inherited), own);
       ms = init.exactTimeout;
       if (ms !== undefined && (!Number.isInteger(ms) || ms < 1 || ms > 3600000)) throw new TypeError('exactTimeout must be an integer number of milliseconds from 1 to 3600000');
       signal = init.signal !== undefined ? init.signal : typeof Request === 'function' && input instanceof Request ? input.signal : null;
