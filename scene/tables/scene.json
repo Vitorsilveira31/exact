@@ -3520,7 +3520,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list."
+        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler."
       }
     },
     {
@@ -4654,6 +4654,14 @@
     {
       "name": "ControllerMargins",
       "rows": "controller_margins",
+      "native_fields": [
+        [
+          "ignores_bottom",
+          "u32",
+          [0, 1],
+          "A fitted route takes the container’s bottom edge independently of keyboard clearance (LLP 1123 D4)."
+        ]
+      ],
       "feature": "native",
       "presented": true,
       "key": [

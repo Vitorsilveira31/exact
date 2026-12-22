@@ -92,8 +92,8 @@ fn simctl_until(mut command: Command, stage: &str, limit: Duration) -> Result<Ou
     let mut stdout = capture()?;
     let mut stderr = capture()?;
     let mut child = command
-        .stdout(stdout.try_clone().map_err(|e| e.to_string())?)
-        .stderr(stderr.try_clone().map_err(|e| e.to_string())?)
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
         .spawn()
         .map_err(|e| {
             Failure::environment(format!("cannot start simctl {stage}: {e}; check Xcode"))
@@ -437,7 +437,7 @@ impl Simulator {
         let id = match allow_borrowed.then(|| std::env::var("EXACT_TEST_BOOTED_SIMULATOR")) {
             Some(Ok(id)) => {
                 let raw = simctl(&["list", "devices", "-j"])?;
-                let inventory: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let inventory: Value = serde_json::from_str(&raw)?;
                 pin.validate_booted(&inventory, &id)?;
                 id
             }
@@ -557,7 +557,7 @@ impl Simulator {
         for stale in [name, &format!("after-{name}"), &format!("{name}.free")] {
             let path = documents.join(stale);
             if path.exists() {
-                fs::remove_file(path).map_err(|e| e.to_string())?;
+                fs::remove_file(path)?;
             }
         }
         let pid = self.start(product, &[&["--tree", name], arguments].concat())?;
@@ -576,7 +576,7 @@ impl Simulator {
         let docs = self.documents(product)?;
         let report = docs.join(name);
         if report.exists() {
-            fs::remove_file(report).map_err(|e| e.to_string())?;
+            fs::remove_file(report)?;
         }
         let pid = self.start(product, arguments)?;
         let identity = || exact_session_host::lease::process_identity(pid as u32);
@@ -604,10 +604,10 @@ impl Simulator {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(30) {
             if let Ok(bytes) = fs::read(&path) {
-                let value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                let value = serde_json::from_slice(&bytes)?;
                 let out = root().join("target/skelios/evidence");
-                fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-                fs::write(out.join(name), bytes).map_err(|e| e.to_string())?;
+                fs::create_dir_all(&out)?;
+                fs::write(out.join(name), bytes)?;
                 return Ok(value);
             }
             std::thread::sleep(Duration::from_millis(20));

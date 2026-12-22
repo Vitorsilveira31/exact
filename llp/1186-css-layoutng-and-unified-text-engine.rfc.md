@@ -330,6 +330,11 @@ size. With one fixed it returns the corresponding size on the other axis. The
 reply distinguishes natural size from default object size and includes both
 axes’ min-content and max-content contributions, the optional inline-to-block
 ratio and the optional baseline from content block-start.
+Flex can reuse a leaf's natural block size at the measured width only when
+the source guarantees that fixing the height preserves its size and baseline.
+Both the natural width check and the fast path exclude replaced content
+and controls whose size comes from their font.
+
 A plain text source can supply its unwrapped width, height and baseline alone
 for an automatic inline size at max-content with no competing bounds, ratio
 or scrolling. The layout keeps the maximum separately. A later intrinsic or

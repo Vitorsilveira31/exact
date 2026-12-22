@@ -57,6 +57,8 @@ struct MacKeyChord: Hashable {
       ?? event.characters(byApplyingModifiers: modifiers.contains(.shift) ? [.shift] : []) ?? ""
     // AppKit gives keypad Enter a different character from Return.
     if event.keyCode == 76 && raw == "\u{3}" { return MacKeyChord(key: "\r", modifiers: modifiers) }
+    // And Shift+Tab the back-tab character (`NSBackTabCharacter`) in place of Tab.
+    if raw == "\u{19}" { return MacKeyChord(key: "\t", modifiers: modifiers) }
     guard !raw.isEmpty else { return nil }
     if raw.utf8.count == 1, let b = raw.utf8.first, b < 128 {
       let lower = (65...90).contains(b) && !modifiers.contains(.shift)

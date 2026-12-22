@@ -50,11 +50,14 @@ fn seeded_click_maps_the_visible_composition_to_the_stored_selection() {
     assert_eq!(committed_hit("ac", "ac", None, 1), Some(1));
 }
 
-fn text_run(id: u64) -> (accesskit::NodeId, accesskit::Node) {
-    (
-        accesskit::NodeId(id),
-        accesskit::Node::new(accesskit::Role::TextRun),
-    )
+fn placed(layout: &pango::Layout, value: &str) -> Vec<(usize, accesskit::Node)> {
+    Field {
+        layout: layout.clone(),
+        x: -8,
+        y: 3,
+    }
+    .locate(value)
+    .unwrap_or_default()
 }
 
 #[test]
@@ -65,8 +68,8 @@ fn seeded_long_words_place_each_run_from_its_own_leading_edge() {
     for (letter, rtl) in [("H", false), ("א", true)] {
         let value = letter.repeat(256);
         layout.set_text(&value);
-        let mut runs = [text_run(1), text_run(2)];
-        locate(&mut runs, &value, &layout, -8, 3);
+        let runs = placed(&layout, &value);
+        assert_eq!(runs.len(), 2);
         for ((_, run), count) in runs.iter().zip([255, 1]) {
             let positions = run.character_positions().unwrap();
             assert_eq!(positions.len(), count);
@@ -83,14 +86,14 @@ fn seeded_long_words_place_each_run_from_its_own_leading_edge() {
 }
 
 #[test]
-fn seeded_accessible_characters_reject_old_text_and_visual_reordering() {
+fn seeded_accessible_characters_respect_direction_and_reject_old_text() {
     let canvas = cairo::ImageSurface::create(cairo::Format::Rgb24, 240, 40).unwrap();
     let ctx = Canvas::new(&canvas).unwrap();
     let layout = layout(&ctx);
     for (value, rtl) in [("abcé", false), ("שלום", true)] {
         layout.set_text(value);
-        let mut runs = [text_run(1)];
-        locate(&mut runs, value, &layout, -8, 3);
+        let runs = placed(&layout, value);
+        assert_eq!(runs.len(), 1);
         let run = &runs[0].1;
         assert_eq!(run.bounds().unwrap().x0, -8.);
         assert_eq!(run.character_widths().unwrap().len(), value.chars().count());
@@ -104,11 +107,8 @@ fn seeded_accessible_characters_reject_old_text_and_visual_reordering() {
         );
     }
     layout.set_text("abcאב");
-    for value in ["old", "abcאב"] {
-        let mut runs = [text_run(1)];
-        locate(&mut runs, value, &layout, 0, 0);
-        assert!(runs[0].1.bounds().is_none());
-    }
+    assert!(placed(&layout, "old").is_empty());
+    assert!(placed(&layout, "abcבא").is_empty());
 }
 
 #[test]
@@ -302,5 +302,57 @@ fn seeded_row_slots_share_analysis_but_keep_caption_state_local() {
         first.layout.context().changed();
         assert_ne!(first.layout.context().serial(), first.serial);
         assert_eq!(other.layout.context().serial(), other.serial);
+    }
+}
+
+#[test]
+fn seeded_accessible_characters_place_both_directions_on_one_line() {
+    let canvas = cairo::ImageSurface::create(cairo::Format::Rgb24, 240, 40).unwrap();
+    let ctx = Canvas::new(&canvas).unwrap();
+    let layout = layout(&ctx);
+    let value = "abcאב";
+    layout.set_text(value);
+    let runs = placed(&layout, value);
+    assert_eq!(runs.iter().map(|r| r.0).collect::<Vec<_>>(), [0, 3]);
+    let left = &runs[0].1;
+    let right = &runs[1].1;
+    assert_eq!(left.bounds().expect("Latin range").x0, -8.);
+    assert_eq!(left.bounds().unwrap().x1, right.bounds().unwrap().x0);
+    assert_eq!(left.character_widths().unwrap().len(), 3);
+    assert_eq!(right.character_widths().unwrap().len(), 2);
+    assert_eq!(
+        left.text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+    assert_eq!(
+        right.text_direction(),
+        Some(accesskit::TextDirection::RightToLeft)
+    );
+}
+
+#[test]
+fn seeded_scaled_ground_covers_the_outer_pixels_on_every_repaint() {
+    let pixel = 0xff74285du32.to_ne_bytes();
+    let pixels = pixel.repeat(16);
+    let ground = Ground::new(Background::Pixels(pixels), (4, 4)).unwrap();
+    for n in [4, 5, 6, 8] {
+        let canvas = ImageSurface::create(Rgb24, n, n).unwrap();
+        let ctx = Canvas::new(&canvas).unwrap();
+        ctx.scale(f64::from(n) / 4., f64::from(n) / 4.);
+        for old in [0xff00ffff, 0xffffffff] {
+            color(&ctx, old);
+            ctx.paint().unwrap();
+            ground.paint(&ctx, 0).unwrap();
+            canvas
+                .with_data(|data| {
+                    for px in data.chunks_exact(4) {
+                        assert_eq!(
+                            u32::from_ne_bytes(px.try_into().unwrap()) & 0xffffff,
+                            0x74285d
+                        );
+                    }
+                })
+                .unwrap();
+        }
     }
 }

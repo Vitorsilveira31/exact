@@ -131,7 +131,7 @@ fn bytesAt(rows: SheetRow[], r: number, c: number, formulas: bool) -> number:
   r < 0 || c < 0 ? 0 : formulas ? readCell(rows, r, c).sourceBytes : readCell(rows, r, c).valueBytes
 
 fn fitsTable(rows: number, columns: number) -> bool:
-  rows <= 1024 && columns <= 26 && rows * columns <= 6144
+  rows <= 4096 && columns <= 26 && rows * columns <= 6144
 
 fn reveal(start: number, column: number, count: number) -> number:
   min(column, max(start, column + 1 - count))
@@ -139,11 +139,14 @@ fn reveal(start: number, column: number, count: number) -> number:
 fn textAt(items: string[], index: number) -> string:
   match items.at(index) { case some(item) => item, case none => "" }
 
+type Viewport = { width: number }
+
 component SheetApp:
   state activeRow = 0
   state activeColumn = 0
-  state firstColumn = 0
-  state visibleCount = 6
+  state columnStart = 0
+  state browseWidth = 0
+  state wider = false
   state anchorRow = 0
   state anchorColumn = 0
   state whole = ""
@@ -165,6 +168,7 @@ component SheetApp:
   state retained: SheetRow[] = []
   state resume = 0
   state replay = 0
+  resource viewport = exactViewport() as shape Viewport
   resource input = tableText() as shape TableSource else empty()
   resource sheet = calculate(input.text, revisions.slice(0, applied), input.csv, retained.slice(max(0, resume - 1), resume), replay) when !pending(input) && !failed(input) as shape Sheet else empty()
   derive tableRows = sheet.start == 0 ? sheet.rows : retained.slice(0, sheet.start).concat(sheet.rows)
@@ -183,6 +187,9 @@ component SheetApp:
   derive protectedDraft = visiting && origin.protectDraft
   derive showReturn = visiting && (protectedDraft || draft == "" || appliedDraft)
   derive returnAddress = readCell(tableRows, origin.row, origin.column).address
+  derive visibleCount = wider ? max(3, floor((viewport.width - 72) / 188)) : max(6, floor((viewport.width - 72) / 94))
+  derive start = browseWidth == visibleCount ? columnStart : reveal(columnStart, activeColumn, visibleCount)
+  derive firstColumn = min(max(0, sheet.columns.length - visibleCount), start)
   derive visible = sheet.columns.slice(firstColumn, firstColumn + visibleCount)
   derive labels = showHeadings ? visible.map((letter, i) => heading(letter, displayed(readCell(tableRows, 0, firstColumn + i)).trim())) : visible
   derive outside = activeColumn < firstColumn || activeColumn >= firstColumn + visibleCount
@@ -203,7 +210,7 @@ component SheetApp:
   derive historyRoom = 32768 + 256 * (applied + 1) - revisions.slice(0, applied).map(edit => edit.text).join("").length
   derive fits = rectangular && !longCell && last.address != "" && (!multiple || (height == bottom - top + 1 && width == right - left + 1))
   derive alreadyMatches = fits && (width * height == 1 ? active.source == replacement : tableRows.slice(top, top + height).every((line, i) => line.cells.slice(left, left + width).map(cell => cell.source).join("\t") == textAt(block, i)))
-  derive pasteLimit = !withinGrid ? "Paste up to 1,024 rows, 26 columns and 6,144 cells." : longCell ? "Keep each cell within 256 UTF-16 units." : !alreadyMatches && replacement.length > historyRoom ? `Paste up to ${historyRoom} UTF-16 units or save a copy and reopen.` : ""
+  derive pasteLimit = !withinGrid ? "Paste up to 4,096 rows, 26 columns and 6,144 cells." : longCell ? "Keep each cell within 256 UTF-16 units." : !alreadyMatches && replacement.length > historyRoom ? `Paste up to ${historyRoom} UTF-16 units or save a copy and reopen.` : ""
   derive interrupted = failed(input) || failed(sheet)
   derive keepDraft = draft != "" && draft != active.source && !appliedDraft
   derive canEdit = !protectedDraft && active.address != "" && !multiple && !interrupted && !pending(sheet) && applied < 128 && !keepDraft
@@ -288,7 +295,6 @@ component SheetApp:
     anchorRow = first
     anchorColumn = start - first * stride
     visiting = true
-    firstColumn = reveal(firstColumn, c, visibleCount)
     scrollIntoView("grid", r, block="nearest")
   action goTo:
     if canGo:
@@ -314,12 +320,11 @@ component SheetApp:
     findCell(false)
   action returnToSelection:
     activeRow = origin.row
-    activeColumn = origin.column
+    followColumn(origin.column)
     anchorRow = origin.anchorRow
     anchorColumn = origin.anchorColumn
     whole = origin.whole
     visiting = false
-    firstColumn = reveal(firstColumn, origin.column, visibleCount)
     scrollIntoView("grid", origin.row, block="nearest")
     focus("selection")
   action typeValue(value: string):
@@ -336,15 +341,16 @@ component SheetApp:
     showHeadings = !showHeadings
     focus("selection")
   action changeWidth:
-    let count = visibleCount == 6 ? 3 : 6
-    firstColumn = min(max(0, sheet.columns.length - count), reveal(firstColumn, activeColumn, count))
-    visibleCount = count
+    columnStart = firstColumn
+    browseWidth = 0
+    wider = !wider
     focus("selection")
   action browse(delta: number):
-    firstColumn = max(0, min(firstColumn + delta, sheet.columns.length - visibleCount))
+    columnStart = max(0, min(firstColumn + delta, sheet.columns.length - visibleCount))
+    browseWidth = visibleCount
     focus("selection")
   action showActive:
-    firstColumn = reveal(firstColumn, activeColumn, visibleCount)
+    browseWidth = 0
     scrollIntoView("grid", activeRow, block="nearest")
     focus("selection")
   action retry:
@@ -368,12 +374,11 @@ component SheetApp:
     revisions = revisions.slice(0, applied).concat([change])
     applied = applied + 1
   action commit(change: Edit):
+    browseWidth = 0
     record(change)
-    firstColumn = reveal(firstColumn, activeColumn, visibleCount)
     focus("selection")
   action place(r: number, c: number, source: string, kind: string, columns: number):
     record(Edit(row=r, column=c, text=source, fill=kind, height=1, width=columns))
-    firstColumn = reveal(firstColumn, c, visibleCount)
     if kind == "":
       scrollIntoView("grid", r, block="nearest")
     choose(r, c)
@@ -405,7 +410,7 @@ component SheetApp:
         let r = recent.row - (recent.fill == "expandDown" ? 1 : 0)
         let c = recent.column - (recent.fill == "expandRight" ? 1 : 0)
         choose(r, c)
-        firstColumn = max(0, c + 1 - visibleCount)
+        columnStart = max(0, c + 1 - visibleCount)
       prepare(recent)
       applied = applied - 1
       focus("selection")
@@ -426,11 +431,15 @@ component SheetApp:
     anchorRow = r
     anchorColumn = c
     extendTo(r, c)
+  action followColumn(c: number):
+    columnStart = reveal(firstColumn, c, visibleCount)
+    browseWidth = 0
+    activeColumn = c
   action extendTo(r: number, c: number):
     sorting = false
     whole = ""
     activeRow = r
-    activeColumn = c
+    followColumn(c)
     focus("selection")
   action selectLine(kind: string, r: number, c: number):
     choose(r, c)
@@ -442,7 +451,8 @@ component SheetApp:
     visiting = false
     sorting = false
     whole = ""
-    firstColumn = 0
+    browseWidth = 0
+    columnStart = 0
     activeRow = 0
     activeColumn = 0
     anchorRow = tableRows.length - 1
@@ -480,7 +490,7 @@ component SheetApp:
       showActive()
       anchorRow = activeRow
       anchorColumn = activeColumn
-    if tableRows.length > 0 && (key == "Home" || key == "End" || key == "ArrowRight" || key == "ArrowLeft" || key == "ArrowDown" || key == "ArrowUp"):
+    elif tableRows.length > 0 && (key == "Home" || key == "End" || key == "ArrowRight" || key == "ArrowLeft" || key == "ArrowDown" || key == "ArrowUp"):
       sorting = false
       whole = ""
       let jumping = event.ctrlKey && !event.altKey && !event.metaKey
@@ -493,13 +503,12 @@ component SheetApp:
         anchorRow = r
         anchorColumn = c
       activeRow = r
-      activeColumn = c
-      firstColumn = reveal(firstColumn, c, visibleCount)
+      followColumn(c)
       focus("selection")
       scrollIntoView("grid", r, block="nearest")
       preventDefault()
   view:
-    column beforeunload=requestClose keydown=move width="100%" height="100%" padding=16 box-sizing="border-box" gap=10 background-color="light-dark(#f4f6f9, #171e28)":
+    column beforeunload=requestClose keydown=move width="100%" height="100%" padding="12px 16px" box-sizing="border-box" gap=7 background-color="light-dark(#f4f6f9, #171e28)":
       head title=(applied == 0 ? "Sheet" : "Sheet — Unsaved changes")
       if confirming:
         row height=44 align-items="center" gap=8 flex-shrink=0 background-color="light-dark(#fff1d8, #49372a)" border-radius=6 padding=6 box-sizing="border-box":
@@ -528,7 +537,7 @@ component SheetApp:
         if active.address != "" && !interrupted:
           button (showHeadings ? "Letters" : "Headers") press=changeHeadings testId="headings" aria-label=(showHeadings ? "Show column letters only" : "Use row 1 as column headers") appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=76 height=32 font-size=14 font-weight=600
         if sheet.columns.length > 3:
-          button (visibleCount == 6 ? "Wider" : "Compact") press=changeWidth testId="width" aria-label=(visibleCount == 6 ? "Show three wider columns" : "Show up to six compact columns") appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=74 height=32 font-size=14 font-weight=600
+          button (wider ? "Compact" : "Wider") press=changeWidth testId="width" aria-label=(wider ? "Show compact columns" : "Show wider columns") appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#dee8fc, #2a466d)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=74 height=32 font-size=14 font-weight=600
         if active.address != "" && !interrupted:
           button (sheet.tsv == "" ? "Over 64 KiB" : input.csv ? "Save TSV" : "Save a copy") id=`export-${applied}` press=saveCopy aria-keyshortcuts="Control+Shift+S" disabled=(sheet.tsv == "" || pending(sheet)) testId="export" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=98 height=32 font-size=14 font-weight=600
           button (multiple ? "Copy range" : "Copy cell") id=`copy-${applied}-${rangeAddress}-${showFormulas ? "source" : "value"}` press=copyCell disabled=(tooLarge || pending(sheet)) aria-keyshortcuts="Control+C" testId="copy" appearance="none" display="flex" justify-content="center" align-items="center" background-color="light-dark(#ffffff, #283447)" color="light-dark(#254d92, #c5dcff)" border-radius=5 width=96 height=32 font-size=14 font-weight=600
@@ -561,7 +570,7 @@ component SheetApp:
             text sheet.error testId="error" color="light-dark(#a33025, #ffafa9)"
           else:
             row height=36 align-items="center" gap=12 flex-shrink=0 background-color="light-dark(#ffffff, #283447)" border-radius=5 padding-left=12:
-              box display="flex" width=52 height=28 border-radius=4 justify-content="center" align-items="center" tabindex=0 testId="selection" aria-label=`Cell ${active.address}, ${displayed(active)}`:
+              box display="flex" width=(tableRows.length >= 1000 ? 64 : 52) height=28 border-radius=4 justify-content="center" align-items="center" tabindex=0 testId="selection" aria-label=`Cell ${active.address}, ${displayed(active)}`:
                 text active.address color="light-dark(#244996, #b3d1ff)" font-size=16 font-weight=700 testId="address"
               if bottom > top:
                 button "Fill down" press=fill("down") disabled=(!canFillDown) testId="fill-down" aria-keyshortcuts="Control+D" aria-label=`Fill down from row ${top + 1} through row ${bottom + 1}` appearance="none" display="flex" justify-content="center" align-items="center" height=28 width=88 border-radius=4 font-size=14 font-weight=600 color=(canFillDown ? "light-dark(#244996, #b3d1ff)" : "light-dark(#526384, #a3b1ca)") background-color="light-dark(#e4ebf6, #38475c)"

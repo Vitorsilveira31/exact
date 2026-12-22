@@ -299,3 +299,28 @@ fn material_children_follow_recycled_containers() -> Result<()> {
         },
     )
 }
+
+#[test]
+#[ignore = "remounts two glass controls inside a retained UIKit group"]
+fn glass_group_survives_recycled_ancestors() -> Result<()> {
+    let source = contract_source("glass-group", include_str!("glass-group.contract"))?;
+    check_products(
+        "glass-group",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(
+                device,
+                product,
+                "glass-group.json",
+                &["--glass-group"],
+                None,
+            )?;
+            let changes = &tree["groupChanges"];
+            if *changes != 128 {
+                return Err(format!("verified {changes} of 128 glass group changes").into());
+            }
+            Ok(())
+        },
+    )
+}

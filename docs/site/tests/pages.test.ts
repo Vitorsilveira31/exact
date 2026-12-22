@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { marked } from 'marked';
+import { nonPageRules } from '../constants/redirects.ts';
 import { site as siteConfig } from '../constants/site.ts';
 import { archivedVersions, CURRENT_DOCS_VERSION, LATEST_VERSION } from '../constants/versions.ts';
 import pages from '../content/pages.json';
@@ -82,6 +83,7 @@ test('a page answers at its path, and every other spelling of it redirects there
     expect(await get(`/docs/learn/${guide}`)).toEqual(page);
   }
   expect(await get('/docs/reference/controls')).toEqual(page);
+  expect(await get('/docs/reference/contract-grammar')).toEqual(page);
   expect(await get('/docs/exact2/reference/controls')).toEqual(page);
   expect(await get('/docs/start/')).toMatchObject({ status: 301, location: '/docs/start' });
   expect(await get('/docs/start.html')).toMatchObject({ status: 308, location: '/docs/start' });
@@ -100,6 +102,8 @@ test('a page answers at its path, and every other spelling of it redirects there
 test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its archived copy', async () => {
   for (const [oldPath, target] of [
     ['/reference/controls', '/docs/reference/controls'],
+    ['/reference/contract-grammar/events', '/docs/reference/contract-grammar/events'],
+    ['/docs/reference/contract-grammar/keys', '/docs/reference/contract-grammar/events#keys'],
     ['/docs/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
     ['/reference/pitfalls/porting-a-mobile-app', '/docs/exact2/reference/pitfalls/porting-a-mobile-app'],
     ['/docs/recipes/game', '/docs/learn/games'],
@@ -109,18 +113,31 @@ test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its ar
     ['/docs/recipes/forma', '/docs/learn/forma'],
     ['/recipes/forma', '/docs/learn/forma'],
     ['/recipes/eas-android', '/docs/store'],
-    ['/docs/recipes/dates-and-days', '/docs/learn/contract-for-humans/time-and-localization#the-date'],
-    ['/recipes/dates-and-days', '/docs/learn/contract-for-humans/time-and-localization#the-date'],
+    ['/docs/recipes/timers', '/docs/learn/contract-for-humans/time-and-localization#timers'],
+    ['/recipes/timers', '/docs/learn/contract-for-humans/time-and-localization#timers'],
+    ['/recipes/tabs', '/docs/recipes/tabs'],
     ['/docs/recipes/foldables', '/docs/learn/styles#foldables'],
     ['/docs/recipes/foldables/', '/docs/learn/styles#foldables'],
     ['/docs/recipes/foldables.md', '/docs/learn/styles.md#foldables'],
     ['/docs/reference/developer/contract-evaluation-limits', '/docs/learn/contract-for-humans/state-derives-and-actions#evaluation-limits'],
     ['/docs/learn/contract-for-agents/the-drivers-operations', '/docs/agents#drive-the-app'],
-    ['/docs/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
-    ['/recipes/porting-and-release', '/docs/exact2/recipes/porting-and-release'],
+    ['/docs/recipes/nfc', '/docs/exact2/recipes/nfc'],
+    ['/recipes/nfc', '/docs/exact2/recipes/nfc'],
   ]) {
     expect([oldPath, await get(oldPath)]).toMatchObject([oldPath, { status: 301, location: target }]);
   }
+});
+
+test('Exact 3 recipes serve HTML and Markdown, redirect legacy aliases, and rewrite redirected recipe links', async () => {
+  expect(await get('/docs/recipes')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/docs/recipes/tabs')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes/tabs.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/recipes')).toMatchObject({ status: 301, location: '/docs/recipes' });
+  expect(await get('/recipes/corner-overlay')).toMatchObject({ status: 301, location: '/docs/recipes/corner-overlay' });
+  const listRowsMd = await Bun.file(resolve(site, 'dist.pages/docs/recipes/list-rows.md')).text();
+  expect(listRowsMd).toContain(`${siteConfig.origin}/docs/learn/data.md#save-a-small-value`);
+  expect(listRowsMd).not.toContain('github.com/expo/exact/blob/');
 });
 
 test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md, while /docs serves Markdown', async () => {
@@ -168,8 +185,7 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
   expect(foldablesFallback).toContain('content="0; url=/docs/learn/styles?from=%2Fdocs%2Frecipes%2Ffoldables#foldables"');
   const redirectsText = await Bun.file(resolve(site, 'dist.pages/_redirects')).text();
   const redirectCount = redirectsText.split('\n').filter(line => line.trim() && !line.startsWith('#')).length;
-  expect(redirectCount).toBeGreaterThan(0);
-  expect(redirectCount).toBeLessThanOrEqual(2000);
+  expect(redirectCount).toBe(3 * archivedVersions.length + nonPageRules.length);
   const sitemapXml = await Bun.file(resolve(site, 'dist.pages/sitemap.xml')).text();
   const locs = [...sitemapXml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
   expect(locs).toContain(`${siteConfig.origin}/`);
@@ -181,6 +197,21 @@ test('static redirect fallbacks carry canonical /docs/... and noindex, and sitem
 test('a path that is not a page redirects by its rule in constants/redirects.ts', async () => {
   expect(await get('/llms-full.txt')).toMatchObject({ status: 301, location: '/llms.txt' });
   expect(await get('/llms.txt')).toEqual({ status: 200, type: 'text/plain', location: null });
+});
+
+test('a redirect the worker answers is the one Pages gives for a rule in _redirects', async () => {
+  const localHeaders = ['date', 'x-server-env'];
+  const answered = async (path: string, init: RequestInit) => {
+    const response = await fetch(origin + path, { ...init, redirect: 'manual' });
+    const headers = Object.fromEntries([...response.headers].filter(([name]) => !localHeaders.includes(name)));
+    return { status: response.status, headers, body: await response.text() };
+  };
+  for (const init of [{}, { method: 'HEAD' }, { method: 'POST' }, { headers: { Accept: 'application/json' } }]) {
+    const byPages = await answered('/developers?utm=1', init);
+    expect(byPages).toMatchObject({ status: 301, headers: { location: '/docs/start?utm=1', 'x-llms-txt': '/llms.txt' } });
+    expect(await answered('/start?utm=1', init)).toEqual(byPages);
+    expect(await answered('/docs/start/?utm=1', init)).toEqual(byPages);
+  }
 });
 
 test('contract vocab DOC_LINKS point to live docs sections matching contract-functions.md', async () => {
@@ -449,6 +480,13 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(await textOf(4, 'get_page_markdown', { path: '/docs' })).toBe(await (await fetch(`${origin}/docs.md`)).text());
   expect(await textOf(5, 'get_page_markdown', { path: '/docs/recipes/foldables' })).toBe(await (await fetch(`${origin}/docs/learn/styles.md`)).text());
   expect(await textOf(6, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
+  const info = JSON.parse(await textOf(9, 'get_page_info', { path: '/docs/reference/web/lengths-and-paint' }));
+  expect(info.headings.map((heading: { section?: string }) => heading.section)).toEqual([undefined, 'lengths-and-insets', 'repeating-tiles', 'box-shadows', 'browser-layout-and-style-defaults']);
+  const shadows = await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' });
+  expect(shadows).toStartWith('# Lengths and paint\n## Box shadows\n');
+  expect(await textOf(12, 'get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' })).toBe(shadows);
+  expect(await textOf(13, 'get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' })).toStartWith('# A page\n');
+  expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
   expect([card.status, card.headers.get('Content-Type'), (await card.json()).remotes[0].url]).toEqual([200, 'application/mcp-server-card+json', `${origin}/mcp`]);
@@ -457,6 +495,32 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   const named = [...JSON.stringify([handshake.instructions, listed.tools, refusals]).matchAll(/\/docs\/[\w/-]+/g)].map(([path]) => path);
   expect(named.length).toBeGreaterThan(0);
   expect(named.filter(path => !latestPages.some(page => page.path === path))).toEqual([]);
+});
+
+test('a bookmark that moved from a split guide opens a page with its heading', async () => {
+  const forwarded = pages.flatMap(({ path, movedHeadings = [] }: { path: string; movedHeadings?: [string, { path: string; fragment: string }][] }) =>
+    movedHeadings.map(([anchor, target]) => ({ bookmark: `${path}#${anchor}`, ...target })));
+  expect(forwarded.map(({ bookmark }: { bookmark: string }) => bookmark)).toContain('/docs/learn/games#14-a-page');
+  for (const { bookmark, path, fragment } of forwarded) {
+    const file = Bun.file(resolve(site, 'dist.pages', `${path.slice(1)}.html`));
+    expect([bookmark, await file.exists() && (!fragment || (await file.text()).includes(` id="${fragment}"`))]).toEqual([bookmark, true]);
+  }
+});
+
+test("an article's section slugs are the IDs of its headings, in order", async () => {
+  const articles = pages.filter(({ path }: { path: string }) => path !== '/' && path !== '/docs');
+  for (const { path, route } of articles) {
+    const { headings } = await Bun.file(resolve(site, `dist.pages/assets/markdown/tools/${route}.json`)).json();
+    const html = await Bun.file(resolve(site, 'dist.pages', path === '/' ? 'index.html' : `${path.slice(1)}.html`)).text();
+    let at = 0;
+    const missing = headings.filter(({ id }: { id: string }) => {
+      const next = id ? html.indexOf(` id="${id}"`, at) : at;
+      if (next < 0) return true;
+      at = next;
+      return false;
+    });
+    expect([path, missing]).toEqual([path, []]);
+  }
 });
 
 test("sitemap.md gives each page its section's type and names what to read first", async () => {

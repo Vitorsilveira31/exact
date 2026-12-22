@@ -603,6 +603,7 @@ fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
     driver.set_covered(label, true).unwrap();
     driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
     while !driver.commit() {}
+    driver.settle();
     let before = driver.state_text();
     let references = |d: &crate::CoreLayoutDriver| {
         (
@@ -842,6 +843,7 @@ fn text_offers_cannot_alias_saved_rows_across_flushes() {
     }
     driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
     while !driver.commit() {}
+    driver.settle();
     let post = |driver: &mut crate::CoreLayoutDriver, id, text: &str| {
         let (_, key) = driver.solver_box(id).unwrap();
         let leaf = CoreLeaf::new(

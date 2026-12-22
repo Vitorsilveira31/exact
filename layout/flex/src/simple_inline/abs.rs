@@ -1,9 +1,10 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
-use super::solve_child_container;
+use super::patch::solve_child_container;
 use super::support::{
-    all_zero_edges, prebuilt_info, resolve_border_axis, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
-    ALLOW_LEAF,
+    all_zero_edges, insert_childless, prebuilt_info, resolve_border_axis, simple_childless_box,
+    simple_max_content_width, SubtreeCheck, ALLOW_BLOCK, ALLOW_GRID,
 };
+use crate::alignment::{cross_packing, Packing};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -24,8 +25,7 @@ pub(super) fn abs_child_is_simple(
     if (!matches!(cs.display, Display::Block | Display::Flex) && !(is_grid && has_kids))
         || !cs.has_simple_absolute_sizing()
         || cinfo.has_text
-        || (cs.inset[3] == LengthValue::Auto && cs.inset[1] == LengthValue::Auto)
-        || (cs.inset[0] == LengthValue::Auto && cs.inset[2] == LengthValue::Auto)
+        || !(0..2).all(|axis| placed_without_room(cs, cinfo, axis))
         || cinfo.deps.nan_lengths != 0
     {
         return SubtreeCheck::No;
@@ -40,7 +40,8 @@ pub(super) fn abs_child_is_simple(
             || cinfo.has_leaf
             || !non_scrolling_overflow(cs)
             || (cs.size[0] == LengthValue::Auto
-                && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto))
+                && (cs.inset[3] == LengthValue::Auto || cs.inset[1] == LengthValue::Auto)
+                && !shrinks_to_max_content(cs))
         {
             return SubtreeCheck::No;
         }
@@ -49,31 +50,8 @@ pub(super) fn abs_child_is_simple(
         } else {
             SubtreeCheck::Yes(1)
         }
-    } else if cinfo.has_leaf {
-        if (allowed & ALLOW_LEAF) != 0
-            && !cs.is_scroll_container()
-            && matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip)
-            && matches!(cs.overflow[1], Overflow::Visible | Overflow::Clip)
-            && tree.text_style(ch).properties.is_none()
-            && !cs.leaf_sizing.is_replaced()
-            && !matches!(cs.leaf_sizing, LeafSizing::Block { .. })
-            && tree
-                .leaf_source(ch)
-                .flatten()
-                .is_some_and(|src| src.natural_block_is_final())
-        {
-            SubtreeCheck::Yes(0)
-        } else {
-            SubtreeCheck::No
-        }
-    } else if (cs.display != Display::Block || (allowed & ALLOW_BLOCK) != 0)
-        && !cs.is_scroll_container()
-        && matches!(cs.overflow[0], Overflow::Visible | Overflow::Clip)
-        && matches!(cs.overflow[1], Overflow::Visible | Overflow::Clip)
-    {
-        SubtreeCheck::Yes(0)
     } else {
-        SubtreeCheck::No
+        simple_childless_box(tree, ch, cinfo, allowed)
     }
 }
 
@@ -87,14 +65,14 @@ pub(super) fn place_simple_abs_children(
     parent: &BoxStyle,
     env: EnvRevision,
     parent_size: LayoutSize,
-    parent_border: LayoutSides,
+    [parent_padding, parent_border]: [LayoutSides; 2],
     kids: &[NodeKey],
     provisional: Option<EstimateRevision>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
-    placed: &mut ChildList,
+    placed: &mut PlacedChildren<'_>,
     bounds: &mut ScrollContent,
 ) -> Option<()> {
     let tree = ctx.tree;
@@ -127,11 +105,6 @@ pub(super) fn place_simple_abs_children(
         let child_slot = abs_start + abs_idx;
         abs_idx += 1;
         let insets = resolve_lengths(cs.inset, inset_basis, calc).ok()?;
-        if (insets[3].is_none() && insets[1].is_none())
-            || (insets[0].is_none() && insets[2].is_none())
-        {
-            return None;
-        }
         let margin = if all_zero_edges(&cs.margin) {
             [ZERO; 4]
         } else {
@@ -182,6 +155,24 @@ pub(super) fn place_simple_abs_children(
         }
         let clamp = |axis: usize, v: U| v.min(max[axis].unwrap_or(U::MAX)).max(min[axis]);
 
+        let at_static = |axis: usize, extent: U| {
+            let content = LayoutRect {
+                x: cb.x + parent_padding.left,
+                y: cb.y + parent_padding.top,
+                width: cb.width - parent_padding.left - parent_padding.right,
+                height: cb.height - parent_padding.top - parent_padding.bottom,
+            };
+            static_offset(
+                parent,
+                ch,
+                cs,
+                content,
+                cb,
+                axis,
+                extent,
+                physical_sides(margin),
+            )
+        };
         let room = simple_positioned_room(cb, insets, margin);
         let [stretch_x, stretch_y] = [0, 1].map(|axis| {
             let [lo, hi] = [[3, 1], [0, 2]][axis];
@@ -198,9 +189,25 @@ pub(super) fn place_simple_abs_children(
             ..Default::default()
         };
 
+        // Whether the width is the content's max-content width, which the parent then
+        // depends on beyond the child's layout.
+        let mut shrunk = false;
         if !cinfo.children.is_empty() {
             if size[0].is_none() && stretch_x.is_none() {
-                return None;
+                // The shrink-to-fit width is the max-content width when that fits
+                // (CSS Positioned Layout 3 §5.1); otherwise it reads min-content too.
+                if !shrinks_to_max_content(cs) {
+                    return None;
+                }
+                let mut w = simple_max_content_width(ch, env, ctx, cold, budget, depth)?;
+                if w > room[0] {
+                    w = crate::intrinsic::simple_min_content_width(
+                        ch, env, ctx, cold, budget, depth,
+                    )?
+                    .max(room[0]);
+                }
+                child_space.available[0] = Available::Definite(w);
+                shrunk = true;
             }
             let csolver = cs.display.child_solver();
             let reused = if cold.has_patched(ch) {
@@ -262,18 +269,12 @@ pub(super) fn place_simple_abs_children(
             let x = match (insets[3], insets[1]) {
                 (Some(lo), _) => cb.x + lo + margin[3],
                 (None, Some(hi)) => cb.x + cb.width - hi - w - margin[1],
-                (None, None) => {
-                    ctx.arena.release(cid);
-                    return None;
-                }
+                (None, None) => at_static(0, w),
             };
             let y = match (insets[0], insets[2]) {
                 (Some(lo), _) => cb.y + lo + margin[0],
                 (None, Some(hi)) => cb.y + cb.height - hi - h - margin[2],
-                (None, None) => {
-                    ctx.arena.release(cid);
-                    return None;
-                }
+                (None, None) => at_static(1, h),
             };
             let offset = LayoutPoint { x, y };
             if cold.recording_obs() {
@@ -287,7 +288,7 @@ pub(super) fn place_simple_abs_children(
                     child_run,
                     fragment: cid,
                     space: sp_id,
-                    ineligible: false,
+                    ineligible: shrunk,
                     measure_unconstrained_block: false,
                     intrinsic_sizes: None,
                     max_content_only: false,
@@ -297,13 +298,10 @@ pub(super) fn place_simple_abs_children(
                 width: w,
                 height: h,
             };
-            placed.push_retained(
-                ctx.arena,
-                PlacedChild {
-                    offset,
-                    fragment: cid,
-                },
-            );
+            placed.push_retained(PlacedChild {
+                offset,
+                fragment: cid,
+            });
             if let Some(port) = port {
                 bounds.include_positioned(ov, offset, child_size, port, [false, false]);
             } else {
@@ -435,12 +433,12 @@ pub(super) fn place_simple_abs_children(
         let x = match (insets[3], insets[1]) {
             (Some(lo), _) => cb.x + lo + margin[3],
             (None, Some(hi)) => cb.x + cb.width - hi - w - margin[1],
-            (None, None) => return None,
+            (None, None) => at_static(0, w),
         };
         let y = match (insets[0], insets[2]) {
             (Some(lo), _) => cb.y + lo + margin[0],
             (None, Some(hi)) => cb.y + cb.height - hi - h - margin[2],
-            (None, None) => return None,
+            (None, None) => at_static(1, h),
         };
         let offset = LayoutPoint { x, y };
         let bls = Baselines {
@@ -451,15 +449,13 @@ pub(super) fn place_simple_abs_children(
             width: w,
             height: h,
         };
-        let cid = ctx.arena.insert_leaf_in_space(
+        let cid = insert_childless(
+            ctx.arena,
             &child_space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
+            &cinfo,
             ch,
             child_size,
-            physical_sides(pad),
-            border,
+            [physical_sides(pad), border],
             bls,
             (!is_leaf && cs.display == Display::Block).then_some(ZERO),
             cproof,
@@ -482,13 +478,10 @@ pub(super) fn place_simple_abs_children(
                 max_content_only: false,
             });
         }
-        placed.push_retained(
-            ctx.arena,
-            PlacedChild {
-                offset,
-                fragment: cid,
-            },
-        );
+        placed.push_retained(PlacedChild {
+            offset,
+            fragment: cid,
+        });
         let child_ov = LayoutRect {
             width: w,
             height: h,
@@ -530,7 +523,7 @@ pub(super) fn solve_abs_only_flex(
     };
     let rec_obs = cold.recording_obs();
     let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
-    let mut placed = ChildList::with_hint(abs_count);
+    let mut placed = PlacedChildren::with_hint(ctx.arena, abs_count);
     let mut bounds = ScrollContent::default();
     place_simple_abs_children(
         node,
@@ -538,7 +531,7 @@ pub(super) fn solve_abs_only_flex(
         s,
         space.env,
         size,
-        c.metrics.border,
+        [c.metrics.padding, c.metrics.border],
         kids,
         provisional,
         ctx,
@@ -573,7 +566,7 @@ pub(super) fn solve_abs_only_flex(
         proof,
         padding: c.metrics.padding,
         border: s.border,
-        children: placed,
+        children: placed.finish(),
         provisional,
         ..Default::default()
     };
@@ -592,4 +585,70 @@ pub(super) fn solve_abs_only_flex(
         cold.set_last_serial(my_serial);
     }
     Some(id)
+}
+
+/// Whether a positioned box's automatic width is its max-content width whenever that
+/// fits: a block or flex container with no maximum width, a zero or automatic minimum (a bound
+/// changes the fit), no stretch keyword and no aspect ratio.
+fn shrinks_to_max_content(cs: &BoxStyle) -> bool {
+    matches!(cs.display, Display::Block | Display::Flex)
+        && (cs.min_size[0] == LengthValue::Auto || cs.min_size[0].is_zero_px())
+        && cs.max_size[0] == LengthValue::Auto
+        && !cs.uses_stretch(0)
+        && cs.aspect_ratio.is_none()
+}
+
+/// Whether a positioned box's size in `axis` cannot depend on the room its static position
+/// leaves: an inset places it, or its size is definite, or it has no content.
+fn placed_without_room(cs: &BoxStyle, cinfo: &NodeInfo<'_>, axis: usize) -> bool {
+    let [lo, hi] = [[3, 1], [0, 2]][axis];
+    cs.inset[lo] != LengthValue::Auto
+        || cs.inset[hi] != LengthValue::Auto
+        || cs.size[axis] != LengthValue::Auto
+        || (cinfo.children.is_empty() && !cinfo.has_leaf)
+}
+
+/// The border-box offset of a positioned box with both insets of `axis` automatic: the
+/// sole item of its flex container, aligned in the content box (CSS Flexbox 1 §4.1).
+#[allow(clippy::too_many_arguments)]
+fn static_offset(
+    parent: &BoxStyle,
+    node: NodeKey,
+    cs: &BoxStyle,
+    content: LayoutRect,
+    padding_box: LayoutRect,
+    axis: usize,
+    extent: U,
+    margins: LayoutSides,
+) -> U {
+    let a = usize::from(parent.flex_direction == FlexDirection::Column);
+    let mut align = [StaticAlignment::Near; 2];
+    align[a] = Packing::justify(parent.justify_content, false).static_alignment(false, false);
+    let cross = match cs.alignment_in(parent) {
+        AlignItems::Baseline => AlignItems::Start,
+        AlignItems::LastBaseline => AlignItems::End,
+        other => other,
+    };
+    align[1 - a] = cross_packing(cross, false).static_alignment(false, false);
+    let entry = OutOfFlow {
+        node,
+        static_position: LayoutPoint {
+            x: content.x,
+            y: content.y,
+        },
+        static_writing: Writing::default(),
+        static_rect: Some(StaticPositionRect {
+            size: LayoutSize {
+                width: content.width,
+                height: content.height,
+            },
+            align,
+        }),
+        containing_block: None,
+    };
+    let containing = PositioningContainer {
+        padding_box,
+        writing: Writing::default(),
+    };
+    entry.static_offset(axis, extent, margins, containing)
 }

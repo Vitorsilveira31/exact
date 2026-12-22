@@ -15,11 +15,24 @@ const decimal = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/
 const aggregates = ["SUM", "AVERAGE", "MIN", "MAX", "COUNT"]
 const comparisons = ["<>", "<=", ">=", "=", "<", ">"]
 const maxDepth = 32
-const maxRows = 1024
+const maxRows = 4096
+// One private-use UTF-16 unit per row keeps a full sort in one history entry.
+const orderBase = 0xe000
 
 type Summary = {
   first: number, last: number,
   count: number, sum: number, min: number, max: number,
+}
+
+type Rectangle = { row: number, col: number, height: number, width: number }
+type Group = {
+  keys: Rectangle, amounts: Rectangle, op: string | undefined, target: number | string,
+  count: number, total: number,
+}
+type Summaries = {
+  ranges: Map<number, Summary>,
+  counts?: Group,
+  amounts?: Group,
 }
 
 // Shift the decimal point in the shortest spelling. Multiplying by a
@@ -45,12 +58,21 @@ function round(value: number, precision: number): number {
   return value < 0 ? -result : result
 }
 
+function compare(left: number, op: string | undefined, right: number): boolean {
+  if (op === "=") return left === right
+  if (op === "<") return left < right
+  if (op === ">") return left > right
+  if (op === "<=") return left <= right
+  if (op === ">=") return left >= right
+  return left !== right
+}
+
 function formula(
   source: string,
   rows: number,
   columns: number,
   read: (row: number, col: number) => number | string,
-  ranges: Map<number, Summary> | undefined,
+  summaries: Summaries | undefined,
 ): number {
   const text = source.toUpperCase()
   const conditional = text.includes("IF(")
@@ -76,18 +98,94 @@ function formula(
     if (evaluate && (row >= rows || col < 0 || col >= columns)) throw "#REF!"
     return [row, col]
   }
+  function range(evaluate: boolean): Rectangle {
+    const first = address(evaluate)
+    if (!take(":")) throw "#ERROR!"
+    const last = address(evaluate)
+    return { row: first[0], col: first[1], height: last[0] - first[0] + 1, width: last[1] - first[1] + 1 }
+  }
+  function criterion(evaluate: boolean): string | number {
+    if (take('"')) {
+      const start = pos
+      while (true) {
+        pos = text.indexOf('"', pos)
+        if (pos < 0) throw "#ERROR!"
+        pos++
+        if (text.charAt(pos) !== '"') return text.slice(start, pos - 1).replace(/""/g, '"')
+        pos++
+      }
+    }
+    const literal = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)/.exec(text.slice(pos))
+    if (literal) {
+      pos += literal[0].length
+      return Number(literal[0])
+    }
+    const cell = address(evaluate)
+    return evaluate ? read(cell[0], cell[1]) : 0
+  }
+  function grouped(kind: "count" | "sum" | "average", evaluate: boolean): number {
+    const keys = range(evaluate)
+    if (!take(",")) throw "#ERROR!"
+    let target = criterion(evaluate)
+    const amounts = kind !== "count" && take(",") ? range(evaluate) : keys
+    if (!take(")")) throw "#ERROR!"
+    if (!evaluate) return 0
+    if (keys.height < 1 || keys.width < 1 ||
+        keys.height !== amounts.height || keys.width !== amounts.width) throw "#REF!"
+    let op: string | undefined
+    if (typeof target === "string") {
+      const label = target.trim().toUpperCase()
+      op = comparisons.find(token => label.startsWith(token))
+      const operand = op ? label.slice(op.length).trim() : label
+      if (decimal.test(operand)) target = Number(operand)
+      else if (op || /[?*~]/.test(label)) throw "#VALUE!"
+      else target = label
+    }
+    if (typeof target === "number" && !Number.isFinite(target)) throw "#NUM!"
+    // COUNTIF counts matching labels too. SUMIF and AVERAGEIF share
+    // the sum and count of numeric amounts, in the original row order.
+    const saved = kind === "count" ? summaries?.counts : summaries?.amounts
+    const prefix = saved && saved.op === op && saved.target === target &&
+      saved.keys.row === keys.row && saved.keys.col === keys.col &&
+      saved.keys.width === keys.width && saved.keys.height <= keys.height &&
+      saved.amounts.row === amounts.row && saved.amounts.col === amounts.col ? saved : undefined
+    let total = prefix?.total ?? 0
+    let count = prefix?.count ?? 0
+    for (let r = prefix?.keys.height ?? 0; r < keys.height; r++) {
+      for (let c = 0; c < keys.width; c++) {
+        const key = read(keys.row + r, keys.col + c)
+        const match = typeof target === "number"
+          ? typeof key === "number" && compare(key, op || "=", target)
+          : typeof key === "string" && key.toUpperCase() === target
+        if (!match) continue
+        if (kind === "count") {
+          count++
+          continue
+        }
+        const amount = amounts === keys ? key : read(amounts.row + r, amounts.col + c)
+        if (typeof amount === "number") {
+          total += amount
+          count++
+        }
+      }
+    }
+    if (summaries && prefix?.keys.height !== keys.height) {
+      const group = { keys, amounts, target, op, total, count }
+      if (kind === "count") summaries.counts = group
+      else summaries.amounts = group
+    }
+    if (kind === "count") return count
+    if (kind === "sum") return total
+    if (!count) throw "#DIV/0!"
+    return total / count
+  }
   function condition(depth: number, evaluate: boolean): boolean {
     const left = expression(depth, evaluate)
     const op = comparisons.find(token => take(token))
     const right = op ? expression(depth, evaluate) : 0
     if (!evaluate) return false
     if (!Number.isFinite(left) || !Number.isFinite(right)) throw "#NUM!"
-    if (op === "=") return left === right
-    if (op === "<") return left < right
-    if (op === ">") return left > right
-    if (op === "<=") return left <= right
-    if (op === ">=") return left >= right
-    return left !== right
+    return compare(left, op, right)
   }
   function atom(depth: number, evaluate: boolean): number {
     if (depth > 24) throw "#DEPTH!"
@@ -114,6 +212,9 @@ function formula(
       if (!take(")")) throw "#ERROR!"
       return evaluate ? round(value, places) : 0
     }
+    if (conditional && take("COUNTIF(")) return grouped("count", evaluate)
+    if (conditional && take("SUMIF(")) return grouped("sum", evaluate)
+    if (conditional && take("AVERAGEIF(")) return grouped("average", evaluate)
     const aggregate = aggregates.find(name => take(name + "("))
     if (aggregate) {
       const a = address(evaluate)
@@ -125,7 +226,7 @@ function formula(
       // Keep one completed prefix per column span. Extend in row order so
       // a running total rounds exactly as it would on a fresh scan.
       const span = a[1] * columns + b[1]
-      const saved = ranges?.get(span)
+      const saved = summaries?.ranges.get(span)
       const prefix = saved && saved.first === a[0] && saved.last <= b[0] ? saved : undefined
       let count = prefix?.count ?? 0
       let sum = prefix?.sum ?? 0
@@ -142,7 +243,7 @@ function formula(
         }
       }
       if (prefix?.last !== b[0]) {
-        ranges?.set(span, { first: a[0], last: b[0], count, sum, min, max })
+        summaries?.ranges.set(span, { first: a[0], last: b[0], count, sum, min, max })
       }
       if (aggregate === "MIN") return min
       if (aggregate === "MAX") return max
@@ -241,7 +342,7 @@ export function sortRows(values: readonly string[]): { ascending: string, descen
       const comparison = a.digits - b.digits || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
       return comparison * direction * (a.kind < 0 ? -1 : 1) || a.index - b.index
     })
-    return keys.every((key, i) => key.index === i) ? "" : keys.map(key => key.index).join(",")
+    return keys.every((key, i) => key.index === i) ? "" : keys.map(key => String.fromCharCode(orderBase + key.index)).join("")
   }
   return { ascending: order(1), descending: order(-1) }
 }
@@ -268,8 +369,10 @@ function replacedFill(fill: Edit, edits: readonly Edit[], index: number): boolea
 
 function shifted(source: string, down: number, right: number): string {
   if ((!down && !right) || !source.trim().startsWith("=")) return source
-  return source.replace(/(^|[=<>+\-*\/:,( ])(\$?)([a-zA-Z])(\$?)([1-9][0-9]{0,3})\b/g,
-    (_, before, fixedColumn, column, fixedRow, row) => {
+  // Adjacent quoted segments also protect doubled quotes inside a label.
+  return source.replace(/"[^"]*(?:"|$)|(^|[=<>+\-*\/:,( ])(\$?)([a-zA-Z])(\$?)([1-9][0-9]{0,3})\b/g,
+    (match, before, fixedColumn, column, fixedRow, row) => {
+      if (match.startsWith('"')) return match
       if (right && !fixedColumn) {
         const index = letters.indexOf(column.toUpperCase()) + right
         // Keep the source beyond Z so an out-of-table reference remains visible.
@@ -334,7 +437,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const lines = input.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n")
   if (lines.at(-1) === "") lines.pop()
   if (lines.length === 0) return empty("This table is empty.")
-  if (lines.length > maxRows) return empty("Open a table with at most 1,024 rows.")
+  if (lines.length > maxRows) return empty("Open a table with at most 4,096 rows.")
   const data: string[][] = []
   let width = 1
   for (const line of lines) {
@@ -383,11 +486,11 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
       if (!applyFills() || data.some(row => row.some(source => source.trim().startsWith("=")))) {
         return empty("Undo the sort. Sorting requires a table without formulas.")
       }
-      const order = edit.text.split(",").map(index => Number(index))
+      const order = edit.text.split("").map(unit => unit.charCodeAt(0) - orderBase)
       const height = edit.height
       if (edit.row < 0 || height < 2 || edit.row + height > data.length ||
           edit.column < 0 || edit.column >= width || order.length !== height ||
-          order.some(i => !Number.isInteger(i) || i < 0 || i >= height) ||
+          order.some(i => i < 0 || i >= height) ||
           new Set(order).size !== height) {
         return empty("Undo the invalid row order.")
       }
@@ -457,7 +560,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const rows: Row[] = []
   const limits: FillLimit[] = []
   const results = new Map<number, number | string>()
-  const ranges = new Map<number, Summary>()
+  const summaries: Summaries = { ranges: new Map<number, Summary>() }
   const errors: number[] = []
   let formulas = 0
   let reads = 0
@@ -478,7 +581,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
     results.set(index, "#CYCLE!")
     try {
       const n = source.startsWith("=")
-        ? formula(source, data.length, width, (r, c) => read(r, c, depth + 1), depth < maxDepth ? ranges : undefined)
+        ? formula(source, data.length, width, (r, c) => read(r, c, depth + 1), depth < maxDepth ? summaries : undefined)
         : Number(source)
       if (!Number.isFinite(n)) throw "#NUM!"
       results.set(index, n)

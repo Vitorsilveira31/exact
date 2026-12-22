@@ -64,14 +64,36 @@ struct Assertion {
     value: Expected,
 }
 
+fn offset_parent(
+    doc: &Document<'_>,
+    tree: &SimpleTree,
+    nodes: &[NodeKey],
+    index: usize,
+) -> Option<usize> {
+    let position = tree.style(nodes[index]).position;
+    if position == Position::Fixed {
+        return None;
+    }
+    doc.ancestors(index).find(|&parent| {
+        doc.elements[parent].name == "body"
+            || tree.style(nodes[parent]).position != Position::Static
+            || (position == Position::Static
+                && matches!(doc.elements[parent].name.as_str(), "table" | "td"))
+    })
+}
+
 pub struct Checks {
     by_element: Vec<(usize, Vec<Assertion>)>,
     progress_body: Option<NodeKey>,
 }
 
-pub struct StagedGrids {
-    pub pending: BTreeSet<usize>,
-    pub progress_body: Option<NodeKey>,
+#[derive(Clone, Copy)]
+pub enum Progress<'a> {
+    Static(Option<usize>),
+    Script {
+        pending: Option<&'a BTreeSet<usize>>,
+        after_first: bool,
+    },
 }
 
 pub fn may_check_offset(doc: &Document<'_>, include: impl Fn(usize) -> bool) -> bool {
@@ -460,7 +482,7 @@ impl Checks {
             &case.hidden,
             &doc.checked,
             &empty,
-            None,
+            Progress::Static(case.flex_progress),
         )?;
         checks.check_inline_white_space(doc, case)?;
         Ok(checks)
@@ -502,7 +524,7 @@ impl Checks {
             usize,
             std::collections::BTreeMap<String, String>,
         >,
-        grids: Option<&StagedGrids>,
+        progress: Progress<'_>,
     ) -> Result<Self, String> {
         let mut by_element = Vec::new();
         for visits in visit_lists {
@@ -516,19 +538,156 @@ impl Checks {
                 attr_overrides,
                 &mut by_element,
             )?;
-            if by_element.len() == before
-                && !matches!((grids, visits.as_slice()), (Some(series), [_, grid, ..]) if series.pending.contains(grid))
-            {
+            if by_element.len() != before {
+                continue;
+            }
+            let allowed = match (progress, visits.as_slice()) {
+                (
+                    Progress::Script {
+                        pending: Some(grids),
+                        ..
+                    },
+                    [_, grid, ..],
+                ) => grids.contains(grid),
+                (Progress::Static(Some(log)), [_, target]) => *target == log,
+                _ => false,
+            };
+            if !allowed {
                 return Err("unchecked target".into());
             }
         }
         if by_element.is_empty() {
             return Err("no checked expectations".into());
         }
-        Ok(Self {
+        // The browser samples the viewport on entry to each call. Static
+        // calls share one layout, while a script can resize between calls.
+        let log = doc.harness_log();
+        let visible = log.is_some_and(|i| !hidden[i]);
+        let reserve = match progress {
+            Progress::Static(_) => visible && doc.calls > 1,
+            Progress::Script {
+                pending,
+                after_first,
+            } => after_first && (visible || pending.is_some()),
+        };
+        let checks = Self {
             by_element,
-            progress_body: grids.and_then(|series| series.progress_body),
-        })
+            progress_body: if reserve {
+                Some(nodes[ElementRef::Body.resolve(doc).ok_or("harness log")?])
+            } else {
+                None
+            },
+        };
+        if let Some(log) = log {
+            let flex_widths = matches!(progress, Progress::Static(Some(i)) if i == log);
+            checks.check_log(doc, tree, nodes, log, hidden[log], flex_widths)?;
+        }
+        Ok(checks)
+    }
+
+    fn check_log(
+        &self,
+        doc: &Document<'_>,
+        tree: &SimpleTree,
+        nodes: &[NodeKey],
+        log: usize,
+        hidden: bool,
+        flex_widths: bool,
+    ) -> Result<(), String> {
+        // Clearing even a hidden log can detach an active stylesheet.
+        let replaced = |i| i == log || doc.ancestors(i).any(|p| p == log);
+        if self.by_element.iter().any(|&(i, _)| replaced(i))
+            || doc
+                .elements
+                .iter()
+                .enumerate()
+                .skip(log)
+                .any(|(i, node)| matches!(node.name.as_str(), "style" | "link") && replaced(i))
+        {
+            return Err("harness log".into());
+        }
+        if hidden || flex_widths {
+            return Ok(());
+        }
+        // Progress text can change the containing block or the sizes and
+        // positions of siblings on either side of a flex or grid item.
+        let block = |i: usize| {
+            let s = tree.style(nodes[i]);
+            s.display == Display::Block
+                && s.writing == Writing::default()
+                && s.position == Position::Static
+                && s.aspect_ratio.is_none()
+                && s.align_content == AlignContent::Normal
+                && !s.establishes_columns()
+                && !s.uses_intrinsic_keyword(0)
+        };
+        let Some(body) = doc.elements[log]
+            .parent
+            .filter(|&p| doc.elements[p].name == "body")
+        else {
+            return Err("harness log".into());
+        };
+        if !tree.contains(nodes[log]) || !block(0) || !block(body) {
+            return Err("harness log".into());
+        }
+        // A later block can gain width when the log pushes it past a
+        // float or the harness removes a float from the log itself.
+        let mut stable_x = true;
+        let mut adjoining = false;
+        for (i, &node) in nodes.iter().enumerate() {
+            if !tree.contains(node) {
+                continue;
+            }
+            let style = tree.style(node);
+            if style.float != FloatSide::None {
+                if i <= log || replaced(i) {
+                    return Err("harness log".into());
+                }
+                stable_x = false;
+            }
+            // The new line breaks margin collapse through an empty log.
+            if i >= log && (!style.margin[0].is_zero_px() || !style.margin[2].is_zero_px()) {
+                adjoining = true;
+            }
+        }
+        if !block(log) {
+            // Moving a sibling to the next line preserves the body's width
+            // offer, including the offer for a shrink-to-fit inline block.
+            let direct = stable_x
+                && tree.style(nodes[log]).display == Display::InlineBlock
+                && only_item_widths(doc, body)
+                && self.by_element.iter().all(|&(i, _)| {
+                    let s = tree.style(nodes[i]);
+                    matches!(s.display, Display::Flex | Display::InlineBlock)
+                        && s.position == Position::Static
+                });
+            if !direct {
+                return Err("harness log".into());
+            }
+        }
+        for &(i, ref checks) in &self.by_element {
+            if i == 0 || i == body {
+                return Err("harness log".into());
+            }
+            let moved = checks.iter().any(|check| match check.metric {
+                Metric::Offset(a) | Metric::Total(a) => a != 0 || !stable_x,
+                _ => false,
+            });
+            if !moved {
+                continue;
+            }
+            // Progress can change a sticky box's clamp at either end of
+            // its containing block. A later offset parent alone is no proof.
+            let stable = if i < log {
+                !adjoining
+            } else {
+                offset_parent(doc, tree, nodes, i).is_some_and(|p| p > log)
+            };
+            if !stable || tree.style(nodes[i]).position == Position::Sticky {
+                return Err("harness log".into());
+            }
+        }
+        Ok(())
     }
 
     fn visit(
@@ -661,7 +820,7 @@ impl Checks {
         // A baseline at least one em below the top clears the default
         // serif ascent. Its descent can still change the row's height
         // and the position of every later line.
-        for &i in &laid.unverified_rows {
+        for &i in &laid.lines.unverified_rows {
             let key = nodes[i];
             let em = crate::parity::unit(laid.job.tree().text_style(key).font.size);
             let lines = frames
@@ -676,6 +835,23 @@ impl Checks {
             {
                 return Err("font".into());
             }
+        }
+        // The inline edge can wrap independently of its neighbor in
+        // the original DOM. Require both anonymous runs to fit (CSS 2 §9.2.1.1).
+        for &i in &laid.lines.split_runs {
+            let f = &frames.get(&nodes[i]).ok_or("block in inline")?.fragment;
+            let width =
+                f.size.width - f.border.left - f.border.right - f.padding.left - f.padding.right;
+            if f.lines.is_some_and(|lines| {
+                laid.job.arena().with_lines(lines, |rows| {
+                    rows.len() > 2 || rows.iter().any(|row| row.used > width)
+                })
+            }) {
+                return Err("block in inline".into());
+            }
+        }
+        if self.progress_body.is_some() && !laid.lines.plain_progress {
+            return Err("harness log".into());
         }
         if unsupported_overflow(laid, &frames, rtl, self.progress_body) {
             return Err("scrollbar geometry".into());
@@ -916,22 +1092,38 @@ fn unsupported_overflow(
             return false;
         }
         let o = f.overflow_for_parent(style);
+        // The margin extends the border box. Descendant overflow can reach
+        // past that edge without moving it (CSS Overflow §2.2).
+        let margin = style.margin;
         let mut end = [
-            f.size.width.to_f64().max(o.x.to_f64() + o.width.to_f64()),
-            f.size.height.to_f64().max(o.y.to_f64() + o.height.to_f64()),
+            (f.size.width.to_f64() + margin_bound(laid, margin[1], widest))
+                .max(o.x.to_f64() + o.width.to_f64()),
+            (f.size.height.to_f64() + margin_bound(laid, margin[2], widest))
+                .max(o.y.to_f64() + o.height.to_f64()),
         ];
         if progress_body == Some(f.node) {
-            // The pinned status text fits one default serif line in the
-            // unstyled body, even with five digits in both counters.
+            // One em bounds each status character in the default serif face.
+            let extra_digits = crate::document::MAX_VISITS.ilog10() as usize;
+            let chars = "Running, 0 complete, 0 remain".len() + 2 * extra_digits;
+            if f.size.width.to_f64() < chars as f64 * 16. {
+                return true;
+            }
             let m = crate::ahem::line_metrics(crate::ahem::DEFAULT_SERIF);
             let line = f64::from(m.ascent + m.descent + m.line_gap);
-            end[1] = end[1].max(f.size.height.to_f64() + line);
+            // A line can split one collapsed margin. The largest positive
+            // margin bounds the extra space, including through empty blocks.
+            let mut separated = 0_f64;
+            for &node in frames.keys().filter(|&&node| node != f.node) {
+                let margin = laid.job.tree().style(node).margin;
+                for edge in [margin[0], margin[2]] {
+                    separated = separated.max(margin_bound(laid, edge, widest));
+                }
+            }
+            end[1] += line + separated;
         }
-        let margin = style.margin;
-        let past_end = [0, 1].into_iter().any(|axis| {
-            let trailing = margin_bound(laid, margin[1 + axis], widest);
-            frame.origin[axis] + end[axis] + trailing > f64::from(crate::VIEWPORT[axis])
-        });
+        let past_end = [0, 1]
+            .into_iter()
+            .any(|axis| frame.origin[axis] + end[axis] > f64::from(crate::VIEWPORT[axis]));
         let start = o.x.to_f64().min(0.) - margin_bound(laid, margin[3], widest);
         past_end || (rtl && frame.origin[0] + start < 0.)
     })
@@ -1066,15 +1258,7 @@ fn observe(
         if doc.elements[index].name == "body" {
             return Some(0.);
         }
-        if style.position == Position::Fixed {
-            return Some(round(frame.origin[axis]));
-        }
-        let parent = doc.ancestors(index).find(|&parent| {
-            doc.elements[parent].name == "body"
-                || tree.style(nodes[parent]).position != Position::Static
-                || (style.position == Position::Static
-                    && matches!(doc.elements[parent].name.as_str(), "table" | "td"))
-        });
+        let parent = offset_parent(doc, tree, nodes, index);
         let origin = match parent {
             Some(parent)
                 if doc.elements[parent].name == "body"

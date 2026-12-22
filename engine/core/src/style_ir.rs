@@ -1179,11 +1179,11 @@ impl ComputedStyle {
             | (align << 4)
     }
 
-    /// An image needs its file dimensions unless two of width, height and ratio are specified.
     #[inline]
     pub fn needs_image_size(&self) -> bool {
-        let auto = |v| matches!(v, StyleValue::Auto | StyleValue::Keyword(_));
-        auto(self.width) as u8 + auto(self.height) as u8 + self.aspect_ratio().0 as u8 >= 2
+        let ratio = self.extension(StylePropId::ASPECT_RATIO);
+        let size = [self.width, self.height, ratio.unwrap_or(StyleValue::Auto)];
+        image_needs_measurement(size.map(specifies_image_size))
     }
 
     /// Authored CSS `aspect-ratio` (`(auto, ratio)`). Initial value is `(true, None)`.
@@ -1447,6 +1447,28 @@ impl ComputedStyle {
         }
         Ok(())
     }
+}
+
+/// Two specified values among width, height and ratio determine an image's box.
+#[inline]
+pub fn image_needs_measurement([width, height, ratio]: [bool; 3]) -> bool {
+    !(width && height || ratio && (width || height))
+}
+
+#[inline]
+pub fn specifies_image_size(value: StyleValue) -> bool {
+    match value {
+        StyleValue::Ratio(pair) => valid_aspect_ratio(pair.map(f32::from_bits)),
+        StyleValue::Auto | StyleValue::AutoRatio(_) | StyleValue::Keyword(_) => false,
+        _ => true,
+    }
+}
+
+/// A degenerate ratio behaves as `auto` (CSS Sizing 4 §4.1).
+#[inline]
+pub fn valid_aspect_ratio([w, h]: [f32; 2]) -> bool {
+    let r = w / h;
+    w > 0. && h > 0. && r.is_finite() && r > 0.
 }
 
 pub mod admitted;

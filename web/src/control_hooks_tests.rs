@@ -1031,3 +1031,38 @@ component App:
         "routed range input must not emit click event metadata: {slice}"
     );
 }
+
+/// A routed release runs a lone `input=` handler as a press. Its action still takes the value
+/// of its control: a boolean from a checkbox, a number from a slider. A list makes the page
+/// print its rows in a flat view.
+#[test]
+fn a_lowered_input_hands_over_the_value_of_its_control() {
+    let page = concat!(
+        "routes nav\n  tab home \"/\"\n  tab other \"/other\"\n\n",
+        "component App\n",
+        "  state on = false\n",
+        "  state level = 1\n",
+        "  action flip(v: bool)\n    on = v\n",
+        "  action slide(v: number)\n    level = v\n",
+        "  view\n",
+        "    column\n",
+        "      input type=\"checkbox\" checked=on input=flip aria-label=\"On\"\n",
+        "      input type=\"range\" value=level min=0 max=9 input=slide aria-label=\"Level\"\n",
+    );
+    let list = "      for n in [1, 2] key=n\n        text `${n}`\n";
+    let manifest = r#"{"name":"Controls","app":{"id":"test.controls","name":"Controls"}}"#;
+    for source in [page.to_owned(), format!("{page}{list}")] {
+        let compiled = contract::compile(&source).unwrap();
+        let lowered = crate::routes::lowered_inputs(&Plan::new(&compiled), false);
+        assert_eq!(lowered.len(), 2);
+        let (dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        for payload in [
+            "const p0=e.target.checked;",
+            "const p0=controlNumber(e.target.value,e.target.step,e.target.min,e.target.max);",
+        ] {
+            assert_eq!(html.matches(payload).count(), 1, "{payload}: {html}");
+        }
+    }
+}

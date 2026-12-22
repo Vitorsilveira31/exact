@@ -27,6 +27,20 @@ pub(crate) fn block_margins(
     }
     resolve_margins(style, basis, calc).map(physical_sides)
 }
+/// The distance from the container's start edge to a horizontal ltr box: its start
+/// margin, or its automatic margins' share of the room it leaves (CSS 2 §10.3.3).
+#[inline]
+pub(super) fn margin_start(s: &BoxStyle, m: LayoutSides, inner: U, width: U) -> U {
+    if s.margin[3] != LengthValue::Auto {
+        return m.left;
+    }
+    let spare = ((inner - m.right).max(Z) - width).max(Z);
+    if s.margin[1] == LengthValue::Auto {
+        U::from_raw(spare.raw() / 2)
+    } else {
+        spare
+    }
+}
 #[inline]
 pub(super) fn plain_align(a: GridAlignment) -> bool {
     matches!(
@@ -42,7 +56,6 @@ pub(super) fn plain_placement(s: &BoxStyle) -> bool {
         && s.float == FloatSide::None
         && s.clear == ClearSide::None
         && s.writing == Writing::default()
-        && !s.margin.contains(&LengthValue::Auto)
         && plain_align(s.grid_item.justify_self)
 }
 
@@ -180,6 +193,11 @@ impl Metrics {
         }
     }
     fn fill_available_inline(&mut self, space: &ConstraintSpace) {
+        // An orthogonal offer limits the content fit. Only a fixed
+        // assignment can stretch the box before measuring its content.
+        if space.orthogonal_flow {
+            return;
+        }
         if let (None, Available::Definite(width)) = (self.size[0], space.available[0]) {
             self.size[0] = Some(self.clamp(0, width));
             self.definite[0] = true;
@@ -357,7 +375,7 @@ impl Metrics {
         calc: &CalcTable,
         intrinsic: MinMaxSizes,
     ) -> Result<(U, bool), UnitDiagnostic> {
-        if !style.uses_intrinsic_keyword(0) {
+        if !space.orthogonal_flow && !style.uses_intrinsic_keyword(0) {
             let w = if space.available[0] == Available::MinContent {
                 intrinsic.min_content
             } else {

@@ -464,6 +464,11 @@ fn seeded_name_open_stays_with_the_folder_that_was_listed() {
     let selected = &picked.notes[0];
     assert_eq!(selected.text(), "Selected");
     assert!(note_editor().bind_selected(selected).is_err());
+    let (_, again) = from_source(picked.names.unwrap().restore().unwrap());
+    let second = again.names.unwrap().filter("inside:name:0").unwrap();
+    let (_, next) = from_source(Source::Filtered(second));
+    assert_eq!(next.notes[0].text(), "Selected");
+    assert!(note_editor().bind_selected(&next.notes[0]).is_err());
     let note = single.names.unwrap().choose("name:0").unwrap();
     assert_eq!(note.text(), "Selected");
     let mut app = note_editor();
@@ -513,6 +518,7 @@ fn seeded_search_inside_validates_the_whole_group_before_reading() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
     let names = || Names {
+        all: None,
         entries: (0..33).map(|i| format!("Day {i}.md")).collect(),
         path: root.to_owned(),
         open: Box::new(|_| panic!("opened during validation")),
@@ -582,12 +588,32 @@ fn seeded_search_inside_validates_the_whole_group_before_reading() {
     assert_eq!(note.text(), "First\r\nFerry");
 
     let mut missing = names().filter("inside:name:32").unwrap();
-    missing.open = Box::new(|_| Err(io::ErrorKind::NotFound.into()));
-    let (view, picked) = from_source(Source::Filtered(missing));
-    assert!(picked.notes.is_empty() && !picked.can_create && picked.names.is_none());
+    let (tried, opened) = mpsc::channel();
+    missing.open = Box::new(move |name| {
+        tried.send(name.to_owned()).unwrap();
+        Err(io::ErrorKind::NotFound.into())
+    });
+    let (mut view, picked) = from_source(Source::Filtered(missing));
+    assert!(picked.notes.is_empty() && !picked.can_create);
     assert_eq!(view.host.text("skipped").as_deref(), Some("1 skipped"));
     assert!(view.host.find("choose-files").is_none());
     assert!(view.host.find("open").is_none());
+    assert!(
+        view.host.find("all-names").is_some(),
+        "no way back after a skipped note"
+    );
+    let [down, up] = pointer(&view, "all-names");
+    view.dispatch(down, show).unwrap();
+    assert!(!view.dispatch(up, show).unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some("all"));
+    let (again, picked) = from_source(picked.names.unwrap().restore().unwrap());
+    assert_eq!(again.host.text("scope").as_deref(), Some("Notes folder"));
+    assert!(again.host.find("all-names").is_none());
+    assert!(again.host.find("choose-files").is_some());
+    let restored = picked.names.unwrap();
+    assert_eq!(restored.entries, names().entries);
+    assert_eq!(opened.try_iter().collect::<Vec<_>>(), ["Day 32.md"]);
+    assert!(restored.restore().is_none());
 }
 
 #[test]
@@ -622,6 +648,7 @@ fn seeded_search_keeps_typing_and_traversal_while_the_file_opens() {
     fs::write(&path, "Pier\nFerry").unwrap();
     let (finish, blocked) = mpsc::channel();
     let names = Names {
+        all: None,
         path: folder.path().to_owned(),
         entries: vec!["Plan.md".into()],
         open: Box::new(move |_| {
@@ -655,10 +682,22 @@ fn seeded_search_keeps_typing_and_traversal_while_the_file_opens() {
 
 #[test]
 fn seeded_closing_the_search_stops_before_the_next_open() {
+    close_after_first_open(Source::Filtered);
+    close_after_first_open(|list| {
+        Source::Search(Search {
+            list,
+            phrase: "ferry".into(),
+            next: 0,
+        })
+    });
+}
+
+fn close_after_first_open(source: impl FnOnce(Names) -> Source) {
     let (opened, attempts) = mpsc::channel();
     let (finish, blocked) = mpsc::channel();
     let timeout = Duration::from_secs(10);
     let names = Names {
+        all: None,
         path: PathBuf::new(),
         entries: vec!["First.md".into(), "Second.md".into()],
         open: Box::new(move |name| {
@@ -667,7 +706,7 @@ fn seeded_closing_the_search_stops_before_the_next_open() {
             Err(io::ErrorKind::NotFound.into())
         }),
     };
-    let (view, picked, _) = begin(Source::Filtered(names));
+    let (view, picked, _) = begin(source(names));
     assert_eq!(attempts.recv_timeout(timeout).unwrap(), "First.md");
     drop(view);
     finish.send(()).unwrap();
@@ -773,6 +812,70 @@ fn seeded_reader_keeps_the_last_marker_at_the_search_limit() {
         assert!(view.dispatch(input, |f, _| Ok(f)).unwrap());
     }
     assert_eq!(view.host.text("source-0").as_deref(), Some("- x"));
+}
+
+#[test]
+fn seeded_preview_visits_only_readable_hits_and_opens_the_last_choice() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let last = root.join("Trip.md");
+    let before = format!("{}🌊 İ ", "Boarding\r\n".repeat(100));
+    fs::write(root.join("Ferry.md"), "").unwrap();
+    fs::write(root.join("Ferry2.md"), "x".repeat(16385)).unwrap();
+    fs::write(root.join("Map.md"), "Port").unwrap();
+    fs::write(&last, format!("{before}Ferry and ferry")).unwrap();
+    let (mut view, picked) = scope(vec![root.to_owned()], true);
+    search_field(&view)(&mut view, "ferry");
+    click(&mut view, "preview");
+    let jump = |view: &mut Display<Selection>, key| {
+        let held = Held {
+            control: true,
+            ..Held::default()
+        };
+        assert!(view
+            .dispatch(Input::Stroke(key, held, false), |f, _| Ok(f))
+            .unwrap());
+    };
+    jump(&mut view, "ArrowUp");
+    assert_eq!(view.host.text("filename").as_deref(), Some("Ferry.md"));
+    let [down, up] = pointer(&view, "open");
+    let show = |f, _| Ok(f);
+    view.dispatch(down, show).unwrap();
+    jump(&mut view, "ArrowDown");
+    assert_eq!(view.host.text("filename").as_deref(), Some("Trip.md"));
+    assert_eq!(
+        view.host.text("note-position").as_deref(),
+        Some("2 of 2 · Ctrl+↑ ↓")
+    );
+    assert!(view.dispatch(up, show).unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some(""));
+    assert_eq!(view.host.focus(), Some(view.host.find("reader").unwrap()));
+    assert_eq!(
+        view.host.text("source-100").as_deref(),
+        Some("🌊 İ Ferry and ferry")
+    );
+    key(&mut view, "ArrowRight");
+    click(&mut view, "read");
+    click(&mut view, "previous-note");
+    assert_eq!(view.host.text("filename").as_deref(), Some("Ferry.md"));
+    assert!(view.host.find("position").is_none());
+    assert_eq!(view.host.presented().unwrap().scrollers[0].offset, 0.);
+    click(&mut view, "next-note");
+    jump(&mut view, "ArrowDown");
+    assert_eq!(
+        view.host.text("position").as_deref(),
+        Some("1 of 2 · Line 101")
+    );
+    key(&mut view, "Escape");
+    assert_eq!(view.host.text("line-2").as_deref(), Some("Line 101"));
+    assert_eq!(view.host.focus(), Some(view.host.find("open").unwrap()));
+    assert!(!view
+        .dispatch(Input::Stroke("Enter", Held::default(), false), show)
+        .unwrap());
+    let choice = view.host.root_string("accepted").unwrap();
+    let (note, caret) = resolve(picked.notes, choice).unwrap();
+    assert_eq!(note.path(), last);
+    assert_eq!(caret, before.encode_utf16().count());
 }
 
 #[test]
@@ -1118,4 +1221,183 @@ fn seeded_note_search_matches_the_disk_snapshot_and_returns_only_an_explicit_cho
     assert_eq!(chosen.path(), paths[1]);
     assert_eq!(caret, "# Travel 🌊\r\n".encode_utf16().count());
     assert!(!folder.path().join("Sea.md.exact-lock").exists());
+}
+
+#[test]
+fn seeded_journal_search_needs_a_fresh_confirmation_even_with_no_name_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = Names {
+        all: None,
+        entries: (0..730).map(|i| format!("Day {i:03}.md")).collect(),
+        path: dir.path().to_owned(),
+        open: Box::new(|_| panic!("typing or reviewing opened a child")),
+    };
+    let (mut view, picked) = from_source(Source::Restored(list));
+    let mut filter = search_field(&view);
+    assert!(view.host.find("search-folder").is_none());
+    filter(&mut view, "Ferry");
+    click(&mut view, "search-folder");
+    assert_eq!(
+        view.host.text("scan-limit").as_deref(),
+        Some("Up to 730 names · 16 KiB per note · 32 matches")
+    );
+    let [down, up] = pointer(&view, "confirm-search");
+    let show = |f, _| Ok(f);
+    view.dispatch(down, show).unwrap();
+    filter(&mut view, "  İ ΟΣ  ");
+    assert!(view.dispatch(up, show).unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some(""));
+    assert!(view.host.find("confirm-search").is_none());
+    click(&mut view, "search-folder");
+    assert_eq!(view.host.text("scan-term").as_deref(), Some("İ ΟΣ"));
+    let [down, up] = pointer(&view, "confirm-search");
+    view.dispatch(down, show).unwrap();
+    assert!(!view.dispatch(up, show).unwrap());
+    assert_eq!(view.host.root_string("accepted"), Some("scan:İ ΟΣ"));
+    assert!(picked.notes.is_empty());
+}
+
+fn journal(
+    names: usize,
+    open: impl Fn(&str) -> io::Result<fs::File> + Send + std::panic::UnwindSafe + 'static,
+) -> Picked {
+    from_source(Source::Restored(Names {
+        entries: (0..names).map(|i| format!("Ferry {i}.md")).collect(),
+        all: None,
+        path: PathBuf::from("notes"),
+        open: Box::new(open),
+    }))
+    .1
+}
+
+#[test]
+fn seeded_journal_search_confirms_saved_text_and_resumes_after_the_last_hit() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.md");
+    let other = dir.path().join("other.md");
+    let large = dir.path().join("large.md");
+    fs::write(&first, "\u{feff}🌊 İ\nİ ΟΣ Ferry").unwrap();
+    fs::write(&other, "Quiet").unwrap();
+    fs::write(&large, "İ ΟΣ Ferry".repeat(2000)).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let picked = journal(730, move |name| {
+        tx.send(name.to_string()).unwrap();
+        match name {
+            "Ferry 0.md" => fs::File::open(&large),
+            "Ferry 1.md" => Err(io::ErrorKind::NotFound.into()),
+            "Ferry 2.md" => fs::File::open(&other),
+            _ => fs::File::open(&first),
+        }
+    });
+    let (mut view, picked) = from_source(picked.search("scan:İ ΟΣ Ferry").unwrap());
+    assert_eq!(
+        rx.try_iter().collect::<Vec<_>>(),
+        (0..35).map(|i| format!("Ferry {i}.md")).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        view.host.text("count").as_deref(),
+        Some("32 matches · Names 1–35 of 730")
+    );
+    assert_eq!(view.host.text("skipped").as_deref(), Some("2 skipped"));
+    assert_eq!(view.host.text("line-0").as_deref(), Some("Line 2"));
+    assert_eq!(
+        view.host.text("scan-phrase").as_deref(),
+        Some("Saved text · İ ΟΣ Ferry")
+    );
+    assert!(picked.names.is_none());
+    assert_eq!(picked.notes.len(), 32);
+    let [down, up] = pointer(&view, "continue-search");
+    view.dispatch(down, |f, _| Ok(f)).unwrap();
+    assert!(!view.dispatch(up, |f, _| Ok(f)).unwrap());
+    let (mut view, picked) = from_source(
+        picked
+            .search(view.host.root_string("accepted").unwrap())
+            .unwrap(),
+    );
+    assert_eq!(view.host.text("name-0").as_deref(), Some("Ferry 35.md"));
+    assert_eq!(rx.try_iter().count(), 32);
+    click(&mut view, "preview");
+    assert!(view.host.find("continue-search").is_none());
+    let [down, up] = pointer(&view, "open");
+    view.dispatch(down, |f, _| Ok(f)).unwrap();
+    assert!(!view.dispatch(up, |f, _| Ok(f)).unwrap());
+    let (_, caret) = resolve(picked.notes, view.host.root_string("accepted").unwrap()).unwrap();
+    assert_eq!(caret, "🌊 İ\n".encode_utf16().count());
+}
+
+#[test]
+fn seeded_journal_search_bounds_failed_opens_and_restores_names_after_an_empty_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("last.md");
+    fs::write(&path, "No boat").unwrap();
+    let (tx, rx) = mpsc::channel();
+    let picked = journal(1025, move |name| {
+        tx.send(name.to_string()).unwrap();
+        if name == "Ferry 1024.md" {
+            return fs::File::open(&path);
+        }
+        Err(io::ErrorKind::NotFound.into())
+    });
+    let (view, picked) = from_source(picked.search("scan:Ferry").unwrap());
+    assert_eq!(rx.try_iter().count(), 1024);
+    assert_eq!(
+        view.host.text("count").as_deref(),
+        Some("0 matches · Names 1–1024 of 1025")
+    );
+    assert_eq!(view.host.text("skipped").as_deref(), Some("1024 skipped"));
+    assert!(view.host.find("continue-search").is_some());
+    let (view, picked) = from_source(picked.search("continue").unwrap());
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["Ferry 1024.md"]);
+    assert!(view.host.find("continue-search").is_none());
+    assert!(view.host.find("open").is_none());
+    assert!(view.host.find("all-names").is_some());
+    let (view, _) = from_source(picked.search("all").unwrap());
+    assert_eq!(
+        view.host.text("count").as_deref(),
+        Some("1025 of 1025 file names")
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn seeded_journal_search_discards_a_held_confirmation_before_restarting() {
+    let (tx, rx) = mpsc::channel();
+    let picked = journal(33, move |name| {
+        tx.send(name.to_owned()).unwrap();
+        Err(io::ErrorKind::NotFound.into())
+    });
+    let (mut view, picked) = from_source(picked.search("scan:winter").unwrap());
+    assert_eq!(rx.try_iter().count(), 33);
+    let watch = view.targets().watch_buttons();
+    let mut type_in = search_field(&view);
+    type_in(&mut view, "north");
+    let id = watch
+        .current()
+        .iter()
+        .find(|b| b.name == "Search folder")
+        .unwrap()
+        .id;
+    let queued = watch.invoke(id).unwrap();
+    let [down, up] = pointer(&view, "confirm-search");
+    let show = |f, _| Ok(f);
+    view.dispatch(down, show).unwrap();
+    type_in(&mut view, "south");
+    assert!(view.dispatch(up, show).unwrap());
+    assert!(view.deliver(queued, show).unwrap());
+    assert!(watch.invoke(id).is_none());
+    assert_eq!(view.host.root_string("accepted"), Some(""));
+    assert!(rx.try_recv().is_err());
+    let [down, up] = pointer(&view, "confirm-search");
+    view.dispatch(down, show).unwrap();
+    assert!(!view.dispatch(up, show).unwrap());
+    let (view, _) = from_source(
+        picked
+            .search(view.host.root_string("accepted").unwrap())
+            .unwrap(),
+    );
+    assert_eq!(
+        view.host.text("scan-phrase").as_deref(),
+        Some("Saved text · south")
+    );
+    assert_eq!(rx.try_iter().next().as_deref(), Some("Ferry 0.md"));
 }

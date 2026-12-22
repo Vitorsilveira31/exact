@@ -310,8 +310,7 @@ pub struct Document<'a> {
     pub calls: usize,
     pub ahem: AhemLoad,
     pub inline_call: bool,
-    /// The script creates this contiguous subtree or list of siblings in preorder.
-    pub constructed: std::ops::Range<usize>,
+    pub constructed: mutations::construct::Construction,
     html: Cow<'a, Html>,
 }
 
@@ -705,14 +704,16 @@ impl<'a> Document<'a> {
         })
     }
 
+    pub fn harness_log(&self) -> Option<usize> {
+        self.elements
+            .iter()
+            .position(|node| node.attrs.get("id").is_some_and(|id| id == "log"))
+    }
+
     /// Before checking the first node the harness replaces an existing log's
     /// contents or appends a log that can change sibling selectors.
     pub fn stable_when_logging(&self) -> bool {
-        !self.rules.iter().any(Rule::reads_later_siblings)
-            && !self
-                .elements
-                .iter()
-                .any(|node| node.attrs.get("id").is_some_and(|id| id == "log"))
+        !self.rules.iter().any(Rule::reads_later_siblings) && self.harness_log().is_none()
     }
 
     pub fn parse(html: &'a Html, source: &str, path: &str, files: &Files) -> Result<Self, String> {
@@ -731,7 +732,7 @@ impl<'a> Document<'a> {
             calls: 0,
             ahem: AhemLoad::Unavailable,
             inline_call: false,
-            constructed: 0..0,
+            constructed: Default::default(),
             html: Cow::Borrowed(html),
         };
         let mut stack = vec![(html.root_element(), 1)];
@@ -901,10 +902,10 @@ impl<'a> Document<'a> {
             }
             _ => None,
         };
-        if let Some((tree, selectors, range)) = constructed {
+        if let Some((tree, selectors, construction)) = constructed {
             result.push(tree.root_element(), None);
             result.html = Cow::Owned(tree);
-            result.constructed = range;
+            result.constructed = construction;
             inline_time = Some(When::Here);
             calls.push(Call {
                 selectors,
@@ -998,30 +999,19 @@ impl<'a> Document<'a> {
             if markers.iter().any(|name| !parsed.guards.contains(name)) {
                 return Err("script".into());
             }
-            let check_count = parsed
-                .actions
-                .iter()
-                .filter(|a| {
-                    matches!(
-                        a,
-                        ScriptAction::Check { .. } | ScriptAction::CheckTargets { .. }
-                    )
-                })
-                .count();
+            let mut check_count = 0;
+            let mut last_check_done = false;
+            for action in &parsed.actions {
+                last_check_done = match action {
+                    ScriptAction::Check { done, .. } => *done,
+                    ScriptAction::CheckTargets { .. } => false,
+                    _ => continue,
+                };
+                check_count += 1;
+            }
             if check_count == 0 {
                 return Err("script".into());
             }
-            // Verify harness completion matches testharness rules (either last checkLayout has done=true or explicit done()).
-            let last_check_done = parsed
-                .actions
-                .iter()
-                .rev()
-                .find_map(|a| match a {
-                    ScriptAction::Check { done, .. } => Some(*done),
-                    ScriptAction::CheckTargets { .. } => Some(false),
-                    _ => None,
-                })
-                .unwrap_or(false);
             if !last_check_done && !parsed.has_done_call {
                 return Err("checkLayout sequence".into());
             }
@@ -1030,6 +1020,11 @@ impl<'a> Document<'a> {
             }
             if scripts != HARNESS.len() {
                 return Err("script harness order".into());
+            }
+            for action in &parsed.actions {
+                if let ScriptAction::Check { selectors, .. } = action {
+                    selectors.check_replay()?;
+                }
             }
             result.calls = check_count;
             result.actions = parsed.actions;
@@ -1090,6 +1085,7 @@ impl<'a> Document<'a> {
         result.calls = calls.len();
         let mut visits = 0usize;
         for call in calls {
+            call.selectors.check_replay()?;
             for (index, _) in elements
                 .iter()
                 .enumerate()

@@ -28,6 +28,13 @@ impl ScrollUpdates {
     }
 }
 
+fn pressable(role: exact_scene::Role, name: &str) -> Node {
+    match role {
+        exact_scene::Role::Link => named(Role::Link, name),
+        _ => named(Role::Button, name),
+    }
+}
+
 fn named(role: Role, name: &str) -> Node {
     let mut node = Node::new(role);
     if role == Role::Label {
@@ -36,7 +43,7 @@ fn named(role: Role, name: &str) -> Node {
         node.set_label(name);
         node.add_action(Request::Focus);
     }
-    if role == Role::Button {
+    if matches!(role, Role::Button | Role::Link) {
         node.add_action(Request::Click);
     }
     node
@@ -80,6 +87,8 @@ impl accesskit::DeactivationHandler for Notify {
 // to the particular text and editor that were exposed to the reader.
 struct Field {
     run: NodeId,
+    // The byte start of each run, followed by the end of the value.
+    starts: Vec<usize>,
     session: Option<u64>,
     value: String,
 }
@@ -87,41 +96,47 @@ struct Field {
 // The reader narrows both word offsets and positions within a run to a byte.
 pub(super) const RUN: usize = u8::MAX as usize;
 
-fn selected_bytes(value: &str, run: NodeId, selection: TextSelection) -> Option<(usize, usize)> {
-    let len = value.chars().count();
-    let offset = |position: TextPosition| {
-        let index = usize::try_from(position.node.0.checked_sub(run.0)?).ok()?;
-        if index > len.saturating_sub(1) / RUN || position.character_index > RUN {
-            return None;
-        }
-        value
-            .char_indices()
-            .map(|(i, _)| i)
-            .chain([value.len()])
-            .nth(index * RUN + position.character_index)
-    };
-    Some((offset(selection.anchor)?, offset(selection.focus)?))
+fn unplaced(value: &str) -> Vec<(usize, Node)> {
+    std::iter::once(0)
+        .chain(value.char_indices().step_by(RUN).skip(1).map(|(i, _)| i))
+        .map(|i| (i, Node::new(Role::TextRun)))
+        .collect()
 }
 
 impl Field {
-    fn expose(&self, node: &mut Node, editor: Option<&Editor>, out: &mut Vec<(NodeId, Node)>) {
+    fn selected_bytes(&self, selection: TextSelection) -> Option<(usize, usize)> {
+        let offset = |position: TextPosition| {
+            let index = usize::try_from(position.node.0.checked_sub(self.run.0)?).ok()?;
+            let end = *self.starts.get(index.checked_add(1)?)?;
+            let mut chars = self.value[self.starts[index]..end].chars();
+            if position.character_index > 0 {
+                chars.nth(position.character_index - 1)?;
+            }
+            Some(end - chars.as_str().len())
+        };
+        Some((offset(selection.anchor)?, offset(selection.focus)?))
+    }
+
+    fn expose(
+        &self,
+        node: &mut Node,
+        editor: Option<&Editor>,
+        runs: Vec<(usize, Node)>,
+        out: &mut Vec<(NodeId, Node)>,
+    ) {
         let len = self.value.chars().count();
-        let mut starts = interaction::word_starts(&self.value, len);
-        let mut rest = self.value.as_str();
-        for first in (0..len.max(1)).step_by(RUN) {
-            let id = NodeId(self.run.0 + (first / RUN) as u64);
-            let end = (first + RUN).min(len);
-            let bytes = rest.char_indices().nth(RUN).map_or(rest.len(), |(i, _)| i);
-            let (part, tail) = rest.split_at(bytes);
-            rest = tail;
-            let mut text = Node::new(Role::TextRun);
+        let mut word_starts = interaction::word_starts(&self.value, len);
+        let mut first = 0;
+        for (index, (start, mut text)) in runs.into_iter().enumerate() {
+            let id = NodeId(self.run.0 + index as u64);
+            let part = &self.value[start..self.starts[index + 1]];
             text.set_value(part);
-            text.set_character_lengths(
-                part.chars().map(|c| c.len_utf8() as u8).collect::<Vec<_>>(),
-            );
+            let lengths = part.chars().map(|c| c.len_utf8() as u8);
+            text.set_character_lengths(lengths.collect::<Vec<_>>());
+            let end = first + text.character_lengths().len();
             let mut words = Vec::new();
-            while starts.last().is_some_and(|&i| i < end) {
-                words.push((starts.pop().unwrap() - first) as u8);
+            while word_starts.last().is_some_and(|&i| i < end) {
+                words.push((word_starts.pop().unwrap() - first) as u8);
             }
             text.set_word_starts(words);
             if first > 0 {
@@ -130,6 +145,7 @@ impl Field {
             if end < len {
                 text.set_next_on_line(NodeId(id.0 + 1));
             }
+            first = end;
             node.push_child(id);
             out.push((id, text));
         }
@@ -138,11 +154,11 @@ impl Field {
         }
         if let Some(editor) = editor {
             let position = |i| {
-                let at = self.value[..i].chars().count();
-                let index = at.min(len.saturating_sub(1)) / RUN;
+                let ends = &self.starts[1..self.starts.len() - 1];
+                let index = ends.partition_point(|&end| end <= i);
                 TextPosition {
                     node: NodeId(self.run.0 + index as u64),
-                    character_index: at - index * RUN,
+                    character_index: self.value[self.starts[index]..i].chars().count(),
                 }
             };
             node.set_text_selection(TextSelection {
@@ -221,19 +237,26 @@ impl Bridge {
                     let editor = model.editor.as_ref().filter(|e| e.target == target);
                     let value = node.value().unwrap_or_default();
                     let session = editor.map(|e| e.session);
+                    let placed = model.fields.borrow();
+                    let painted = placed
+                        .get(&target)
+                        .filter(|_| editor.is_none_or(|e| e.mark.is_none()));
+                    let runs = painted
+                        .and_then(|f| f.locate(value))
+                        .unwrap_or_else(|| unplaced(value));
+                    let mut starts = Vec::with_capacity(runs.len() + 1);
+                    starts.extend(runs.iter().map(|r| r.0));
+                    starts.push(value.len());
                     let field = fields
                         .remove(&target)
-                        .filter(|f| f.session == session && f.value == value)
+                        .filter(|f| f.session == session && f.value == value && f.starts == starts)
                         .unwrap_or_else(|| Field {
-                            run: allocate(value.chars().count().max(1).div_ceil(RUN)),
+                            run: allocate(runs.len()),
+                            starts,
                             value: value.to_owned(),
                             session,
                         });
-                    let start = nodes.len();
-                    field.expose(&mut node, editor, &mut nodes);
-                    if editor.is_none_or(|e| e.mark.is_none()) {
-                        model.locate_text(target, &field.value, &mut nodes[start..]);
-                    }
+                    field.expose(&mut node, editor, runs, &mut nodes);
                     self.fields.insert(target, field);
                 }
                 root.push_child(id);
@@ -252,7 +275,7 @@ impl Bridge {
                     let h = data.height;
                     let top = model.top(c.target);
                     for i in data.visible(top, p.rect.h) {
-                        let mut node = named(Role::Button, data.rows[i].name());
+                        let mut node = named(Role::Button, data.rows.at(i).name());
                         node.set_position_in_set(i + 1);
                         node.set_size_of_set(data.rows.len());
                         let r = Rect::new(p.rect.x, p.rect.y + i as i32 * h - top, p.rect.w, h);
@@ -267,7 +290,7 @@ impl Bridge {
                         field.set_value(model.field_value(c));
                         field
                     }
-                    Kind::Button | Kind::Pressable => named(Role::Button, name),
+                    Kind::Button | Kind::Pressable => pressable(c.role, name),
                     Kind::Text => named(Role::Label, name),
                     _ => continue,
                 };
@@ -328,8 +351,7 @@ impl Model {
                     Hit::Control(t),
                     Some(ActionData::SetTextSelection(s)),
                 ) => {
-                    let field = bridge.fields.get(&t);
-                    let range = field.and_then(|f| selected_bytes(&f.value, f.run, s));
+                    let range = bridge.fields.get(&t).and_then(|f| f.selected_bytes(s));
                     let Some((anchor, cursor)) = range else {
                         continue;
                     };

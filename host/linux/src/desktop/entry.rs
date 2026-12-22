@@ -86,15 +86,18 @@ impl Package {
         dev: bool,
         entry: &LaunchUrl,
     ) -> Result<(api::App, exact_plan::Plan), String> {
-        self.prepare(
-            |bytes| Self::read::<MOTION>(bytes, provider, dev, entry),
-            || {
-                gtk4::init().map_err(|e| e.to_string())?;
-                // The first widget would otherwise wait for GTK to load the theme.
-                let _ = gtk4::Settings::default();
-                Ok(())
-            },
-        )
+        let read = |bytes: &[u8]| Self::read::<MOTION>(bytes, provider, dev, entry);
+        #[cfg(feature = "wayland-desktop")]
+        if super::direct::try_root::<MOTION>(entry, dev) {
+            // Only the fallback needs a GTK display. Decide after validation.
+            return self.decode(read);
+        }
+        self.prepare(read, || {
+            gtk4::init().map_err(|e| e.to_string())?;
+            // The first widget would otherwise wait for GTK to load the theme.
+            let _ = gtk4::Settings::default();
+            Ok(())
+        })
     }
 
     // Only the caller touches GTK. Leave small packages on the ordinary

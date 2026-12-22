@@ -46,6 +46,13 @@ pub enum SsrInstanceStep {
     },
 }
 
+/// The steps that distinguish occurrences of one authored site in a document.
+/// Conditional arms have distinct sites. Equal row keys count from zero in their own list.
+pub enum SsrOccurrence<'a> {
+    Component(ComponentUsesId),
+    Row(RegionsId, &'a Value, usize),
+}
+
 /// One row of a virtualized `List` node projected for SSR.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SsrCollectionRow {
@@ -85,6 +92,7 @@ pub(super) enum FrameKind {
         item: Value,
         index: usize,
         key: String,
+        ordinal: usize,
         key_value: Value,
     },
     Bound {
@@ -93,6 +101,7 @@ pub(super) enum FrameKind {
         value: Value,
     },
     ComponentUse {
+        id: ComponentUsesId,
         carrier_region: u32,
         props: Box<[(u32, Code, Option<Value>)]>,
     },
@@ -699,6 +708,26 @@ impl DevStyleSnapshot {
         self.site_entry(view).map(|(site, _)| *site)
     }
 
+    /// Outer to inner, with each row's evaluated key.
+    /// Request row ordinals through [`project_document`] before comparing duplicate keys.
+    pub fn view_occurrences(
+        &self,
+        view: ViewId,
+    ) -> impl DoubleEndedIterator<Item = SsrOccurrence<'_>> {
+        self.site_entry(view).into_iter().flat_map(|(_, frames)| {
+            frames.iter().filter_map(|frame| match &frame.kind {
+                FrameKind::Row {
+                    region,
+                    key_value,
+                    ordinal,
+                    ..
+                } => Some(SsrOccurrence::Row(RegionsId(*region), key_value, *ordinal)),
+                FrameKind::ComponentUse { id, .. } => Some(SsrOccurrence::Component(*id)),
+                _ => None,
+            })
+        })
+    }
+
     /// Authored plan `NodesId` and lexical [`SsrInstanceStep`] path for a snapshot `ViewId`.
     pub fn view_site_path(&self, view: ViewId) -> Option<(NodesId, Vec<SsrInstanceStep>)> {
         self.site_entry(view)
@@ -971,8 +1000,10 @@ fn build_snapshot(
     eval: EvalState,
     journal: &[String],
     root_font: Option<f32>,
+    row_ordinals: bool,
 ) -> Result<DevStyleSnapshot, String> {
     let mut builder = Builder::new(&plan, index, &eval);
+    builder.row_ordinals = row_ordinals;
     builder.journal.extend_from_slice(journal);
     builder.build_roots();
     let mut tree = StyleTree::new();
@@ -1067,6 +1098,7 @@ where
             eval,
             session.journal(),
             Some(session.core().body_font().points()),
+            false,
         )?;
         let view_count = snap.sites.len();
 
@@ -1216,6 +1248,17 @@ pub fn project_static_snapshot_indexed(
     cached_routes: Option<Rc<Routes>>,
     slot_overrides: &[(&str, Value)],
 ) -> Result<DevStyleSnapshot, String> {
+    project_document(index, url, cached_routes, slot_overrides, false)
+}
+
+/// Request row ordinals for documents that compare published and opening occurrences.
+pub fn project_document(
+    index: &Rc<PlanIndex>,
+    url: &str,
+    cached_routes: Option<Rc<Routes>>,
+    slot_overrides: &[(&str, Value)],
+    row_ordinals: bool,
+) -> Result<DevStyleSnapshot, String> {
     let plan = &index.plan;
     let routes = cached_routes
         .map(Ok)
@@ -1263,7 +1306,7 @@ pub fn project_static_snapshot_indexed(
             row.late && !slot_overrides.iter().any(|(name, _)| overrides(row, name))
         });
     }
-    build_snapshot(Arc::clone(plan), index, eval, &[], None)
+    build_snapshot(Arc::clone(plan), index, eval, &[], None, row_ordinals)
 }
 
 /// Project a static [`Plan`] (at its initial state, or with explicit root slot overrides) into a

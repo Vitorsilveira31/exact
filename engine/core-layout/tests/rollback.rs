@@ -152,6 +152,7 @@ impl World {
         };
         world.layout().expect("the base tree lays out");
         assert!(world.job.commit_txn(&mut Budget::new(u32::MAX)));
+        world.job.settle();
         world
     }
 

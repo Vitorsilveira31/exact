@@ -220,6 +220,14 @@ fn txn_run(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> (Fragm
     txn_run_in(job, root, space(w), solver)
 }
 
+/// A first layout, its observations recorded as between turns: the fragments a later
+/// turn can reuse.
+fn settled_run(job: &mut LayoutJob, root: NodeKey, w: i32, solver: Solver) -> FragmentId {
+    txn_run(job, root, w, solver);
+    job.settle();
+    job.accepted_root().expect("accepted root")
+}
+
 fn txn_run_in(
     job: &mut LayoutJob,
     root: NodeKey,
@@ -690,7 +698,7 @@ fn placement_only_inset_edit_reuses_child_fragment_and_rolls_back() {
     );
 
     let mut job = new_session(t);
-    let (r0, _) = txn_run(&mut job, root, 400, Solver::Block);
+    let r0 = settled_run(&mut job, root, 400, Solver::Block);
     let rel_ep0 = job.tree().epoch(rel_box);
     let abs_ep0 = job.tree().epoch(abs_box);
     let rel_f0 = job
@@ -933,12 +941,14 @@ fn recycled_children_start_with_the_same_layout_work_as_appended_children() {
         let (changed, _) = txn_run(&mut job, root, 600, Solver::Block);
         assert_eq!(job.arena().get(changed).size.height, u(660));
         while !job.commit_txn(&mut Budget::new(1)) {}
+        job.settle();
+        let kept = job.accepted_root();
         job.begin_txn();
         job.txn_set_style(children[12], common::sized(100., 20.));
         let (edited, _) = txn_run(&mut job, root, 600, Solver::Block);
         assert_eq!(job.arena().get(edited).size.height, u(650));
         while job.rollback_txn(&mut Budget::new(1)).is_none() {}
-        assert_eq!(job.accepted_root(), Some(changed));
+        assert_eq!(job.accepted_root(), kept);
         assert_eq!(job.tree().style(children[12]).size[1], lpx(30.));
         charges
     }
@@ -965,7 +975,7 @@ fn a_flex_item_keeps_its_parent_for_intrinsic_sizing_on_later_edits() {
     let item = tree.insert(Some(root), style);
     tree.insert(Some(item), common::sized(40., 12.));
     let mut job = new_session(tree);
-    let (before, _) = txn_run(&mut job, root, 600, Solver::Flex);
+    let before = settled_run(&mut job, root, 600, Solver::Flex);
     assert_eq!(job.arena().get(before).size.height, u(12));
     job.begin_txn();
     job.txn_insert(Some(item), common::sized(60., 20.));

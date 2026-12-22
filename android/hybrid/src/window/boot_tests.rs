@@ -583,3 +583,56 @@ fn style_refusal_names_the_action_and_repair_without_echoing_values() {
     assert!(crate::style_warning("launch", "style-binding.computed").is_none());
     assert!(crate::style_warning("show", "Invalid `width` binding 7").is_none());
 }
+
+#[test]
+fn a_self_moving_inset_warns_on_the_refused_turn() {
+    use exact_engine_api::{Answered, Engine, Question, SafeAreaInsets};
+    let plan = contract::compile(
+        r#"component App:
+  state visible = false
+  action show:
+    visible = true
+  view:
+    main width="100%" height="100%" position="relative" viewport-fit="cover":
+      button "Show" testId="show" press=show
+      if visible:
+        view position="absolute" top="var(--exact-safe-area-inset-top)" width=80 height=40
+"#,
+    )
+    .unwrap()
+    .encode();
+    let window = Viewport {
+        width: 402.,
+        height: 874.,
+        font: 16.,
+    };
+    let bars = SafeAreaInsets {
+        top: 62.,
+        ..Default::default()
+    };
+    let mut session = Session::boot(&plan, 1, window, bars, crate::FixedMeasure).unwrap();
+    let mut sample = session.engine.viewport_sample();
+    sample.safe_area = bars;
+    session.engine.resize_with_sample(sample);
+    session.take_and_acknowledge_delta().unwrap();
+    let Answered::Node(Some(node)) = session
+        .engine
+        .sync(Question::Find {
+            test_id: "show".into(),
+        })
+        .unwrap()
+    else {
+        panic!("missing button");
+    };
+    let snapshot = session.snapshot();
+    let generation = snapshot.item(node).unwrap().node.generation;
+    let index = session.engine.next_turn_index();
+    assert!(!session.press(snapshot.header.revision, node, generation, 0));
+    assert_eq!(
+        session.engine.refusal(index),
+        Some("layout.unstable-insets")
+    );
+    let warning = crate::turn_warning(&session.engine, index).unwrap();
+    assert!(warning.starts_with("show refused."));
+    assert!(warning.contains("inset") && warning.contains("padding"));
+}

@@ -7,7 +7,23 @@ fn output(waiting: usize, urgent: bool) -> Output {
         viewport: None,
         waiting,
         urgent,
+        parallel: false,
     }
+}
+
+#[test]
+fn seeded_opening_keeps_the_first_worker_response_ready() {
+    let mut normal = output(0, false);
+    assert!(normal.request_frame(false));
+    assert!(normal.request_frame(true));
+    let mut parallel = output(0, false);
+    parallel.parallel = true;
+    assert!(!parallel.request_frame(true));
+    assert!(!parallel.request_frame(true));
+    assert!(!parallel.request_frame(false));
+    assert!(parallel.request_frame(false));
+    parallel.waiting = 2;
+    assert!(!parallel.request_frame(false));
 }
 
 #[test]
@@ -51,14 +67,33 @@ fn seeded_edit_reply_can_follow_the_local_field_frame() {
 
 #[test]
 fn seeded_redraw_erases_old_controls_only_on_matching_pages() {
-    let old = Some((0, 8, Rect::new(20, 5, 80, 10)));
+    let size = (800, 600);
+    let old = Some(((0, 8, size), Rect::new(20, 5, 80, 10)));
     let moved = Rect::new(10, 20, 50, 20);
-    let next = Some((0, 8, moved));
-    assert_eq!(redraw(old, next), Some(Rect::new(10, 5, 90, 35)));
-    assert_eq!(redraw(old, Some((1, 8, moved))), None);
-    assert_eq!(redraw(old, Some((0, 9, moved))), None);
-    assert_eq!(redraw(old, None), None);
-    assert_eq!(redraw(None, next), None);
+    let next = Some(((0, 8, size), moved));
+    assert_eq!(redraw(old, next, size), Some(Rect::new(10, 5, 90, 35)));
+    assert_eq!(redraw(old, Some(((1, 8, size), moved)), size), None);
+    assert_eq!(redraw(old, Some(((0, 9, size), moved)), size), None);
+    assert_eq!(redraw(old, None, size), None);
+    assert_eq!(redraw(None, next, size), None);
+}
+
+#[test]
+fn seeded_damage_covers_fractional_edges_and_rejects_a_changed_viewport() {
+    let key = (1, 7, (641, 479));
+    let a = Some((key, Rect::new(51, 33, 120, 77)));
+    let moved = Rect::new(17, 51, 22, 80);
+    let b = Some((key, moved));
+    let size = (802, 599);
+    let damage = redraw(a, b, size).unwrap();
+    assert!(damage.x <= 21 && damage.y <= 41);
+    assert!(damage.x + damage.w >= 214 && damage.y + damage.h >= 164);
+    assert!(damage.w < 200 && damage.h < 130);
+    let resized = Some(((1, 7, size), moved));
+    assert_eq!(redraw(a, resized, size), None);
+    let double = redraw(a, b, (1282, 958)).unwrap();
+    assert!(double.contains(34, 66) && double.contains(341, 261));
+    assert!(double.w < 320 && double.h < 204);
 }
 
 #[test]

@@ -337,13 +337,20 @@ pub struct Extended {
     pub snap: u8,
     /// Keep scroll presence and indicator policy in their wire bits. This leaves
     /// room for a frozen root size without growing the stored extension.
-    scroll_flags: u8,
+    edge_flags: u8,
 }
 // The reporting axis can change at identical bounds. Keep it for change
 // detection beside snap state, outside the layout wire format.
 const HORIZONTAL_SCROLL: u8 = 1 << 7;
+// Taking the bottom edge can leave a fitted route’s frame unchanged.
+const IGNORES_BOTTOM: u8 = 1 << 6;
 
 impl Extended {
+    #[cfg(exact_native)]
+    pub fn ignores_bottom(&self) -> bool {
+        self.edge_flags & IGNORES_BOTTOM != 0
+    }
+
     /// Extra fields kept beside the wire row for change detection and native projection.
     pub(crate) fn has_extra(&self) -> bool {
         #[cfg(exact_typography)]
@@ -351,7 +358,7 @@ impl Extended {
             return true;
         }
         self.snap != 0
-            || self.horizontal_scroll()
+            || self.edge_flags & (HORIZONTAL_SCROLL | IGNORES_BOTTOM) != 0
             || self.bounds.padding != [0; 4]
             || self.field_margin_units() != [0; 2]
     }
@@ -359,7 +366,7 @@ impl Extended {
     /// pointer events and root paint. Indicator width occupies bits 4–5 with no payload.
     pub(crate) fn bits(&self) -> u8 {
         u8::from(self.border.painted())
-            | (self.scroll_flags & !HORIZONTAL_SCROLL)
+            | (self.edge_flags & !(HORIZONTAL_SCROLL | IGNORES_BOTTOM))
             | u8::from(self.typography != Default::default()) << 2
             | u8::from(self.interactive.is_some()) << 3
             | u8::from(self.paint_body != 0) << 6

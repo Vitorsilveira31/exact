@@ -83,7 +83,7 @@ This server runs on your machine. To search these guides, use the docs site's ow
 
 An agent can search the docs without a checkout or a key:
 
-- **MCP:** `https://exact.expo.dev/mcp` is a read-only server with the tools `search_docs`, `get_page_markdown` and `get_site_overview`. Its server card, `https://exact.expo.dev/mcp/server-card`, lists the protocol versions it supports.
+- **MCP:** `https://exact.expo.dev/mcp` is a read-only server with the tools `search_docs`, `get_page_markdown`, `get_page_info`, `get_site_overview` and `list_sections`. To read part of a long page, call `get_page_info` for its headings, then `get_page_markdown` with a heading's `section`. The server card, `https://exact.expo.dev/mcp/server-card`, lists the protocol versions it supports.
 - **HTTP:** `https://exact.expo.dev/ask` answers a keyword search with up to 10 matching sections as JSON, in the [NLWeb](https://github.com/nlweb-ai/website/blob/main/NLWEBSPEC.md) format. Every word except English stop words must match, so send keywords rather than long questions.
 - **WebMCP:** in a browser that supports `document.modelContext`, each page offers the tools `search_docs`, `get_page_markdown`, `get_page_info`, `get_site_overview`, `list_sections` and `navigate_page`.
 

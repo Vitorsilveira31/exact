@@ -2,6 +2,26 @@
 
 # Spatial physics and pictures
 
+Use these with a game from [Write a game](../GUIDE.md).
+
+- [Build a compound and drive its load](#build-a-compound-and-drive-its-load): several colliders in one body, and a joint.
+- [Seal a mesh or hull](#seal-a-mesh-or-hull): check collision geometry and store it in the world.
+- [Light a native view](#light-a-native-view): calibrated light rigs and the effects that follow them.
+- [Cull static scenery per view](#cull-static-scenery-per-view): draw only what each camera can see.
+- [Lower the world resolution and keep the HUD sharp](#lower-the-world-resolution-and-keep-the-hud-sharp): scale the 3D picture alone.
+- [Draw a ripple at a world position](#draw-a-ripple-at-a-world-position): a post effect that reads depth.
+- [Share one mesh between near and distant views](#share-one-mesh-between-near-and-distant-views): two index ranges in one buffer.
+- [Pack static meshes for delivery](#pack-static-meshes-for-delivery): smaller model bakes.
+- [Catch a character walking in place](#catch-a-character-walking-in-place): test progress along a route.
+- [Layer a gesture over a run](#layer-a-gesture-over-a-run): two clips on one skeleton.
+- [Make a 3D scene look great](#make-a-3d-scene-look-great): lighting presets, shapes and effects.
+- [See which surfaces a post effect reaches](#see-which-surfaces-a-post-effect-reaches): paint the affected pixels.
+- [Compare several shots from one replay](#compare-several-shots-from-one-replay): grouped captures.
+- [Find the closest pass in an animation](#find-the-closest-pass-in-an-animation): clearance between moving parts.
+- [Check a boot between ticks](#check-a-boot-between-ticks): sample a joint during a tick.
+- [Draw a cable between two animated characters](#draw-a-cable-between-two-animated-characters): follow two joints each frame.
+- [Check the delivered pixels](#check-the-delivered-pixels): assert on a native screenshot.
+
 ## Build a compound and drive its load
 
 A body owns one entity per collider. For a deck and a rail, make two `BodyShape` values, offset the rail in the root's frame, and pass both to one `spawn_body`. With `exact_game_physics_3d` imported as `physics`, the placements look like this.
@@ -1030,7 +1050,7 @@ world Y as `t` goes from 0 to 1. Both ends stay on the grips.
 
 ## Check the delivered pixels
 
-A scenario can check an entity's projected size with `Look::entity(entity, 0).inside_view().at_least(width, height)`. Attach the game's producers to its renderer as in [chapter 13 of Write a game](../GUIDE.md#13-testing-a-game). To check actual pixels as well, pass a normal held command to the native runner.
+A scenario can check an entity's projected size with `Look::entity(entity, 0).inside_view().at_least(width, height)`. Attach the game's producers to its renderer as in [Testing a game](../GUIDE.md#13-testing-a-game). To check actual pixels as well, pass a normal held command to the native runner.
 
 ```rust
 use exact_game_core::Game;
@@ -1039,19 +1059,22 @@ use exact_game_native::{held, Command, Options};
 fn check_parcel<G: Game>(options: &Options<G>, input: &str, parcel: [u32; 2]) -> Result<(), String> {
     let flags = ["--held", "--ticks", "231", "--input", input, "--screenshot", "delivery.png"];
     let command = Command::parse(flags.map(String::from))?;
-    let (_world, drawn) = held::run(options, &command)?;
+    let (mut world, drawn) = held::run(options, &command)?;
     let [width, height] = drawn.report.pixels;
-    let rgba = drawn.picture.expect("screenshot requested");
+    let rgba = drawn.picture.as_deref().expect("screenshot requested");
     assert_eq!(rgba.len(), (width * height * 4) as usize);
     let [x, y] = parcel;
     assert!(x < width && y < height);
     let i = (4 * (y * width + x)) as usize;
     let [r, g, b] = [rgba[i], rgba[i + 1], rgba[i + 2]];
     assert!(r > 170 && r > g.saturating_add(30) && g > b.saturating_add(25), "gold parcel");
+    held::write(&command, &mut world, &drawn)?;
     Ok(())
 }
 ```
 
-Choose a pixel inside the expected parcel at the held viewport size. The first return value gives access to the same simulation through `sim()`. Check the colour of the parcel and its carrier in a region around their destination, and the carrier's absence at its starting location. The runner returns the readback in memory. The CLI's separate write step writes the PNG.
+Choose a pixel inside the expected parcel at the held viewport size. Check the colour of the parcel and its carrier in a region around their destination, and the carrier's absence at its starting location. Use `world.sim()` to inspect the same simulation.
+
+`held::run` returns the pixels in memory. Borrow them with `as_deref()` so `held::write` can still use `drawn` to write `delivery.png` in the current folder. Omit `held::write` if you only want to check the pixels. It also writes the files for `--report`, `--frames` and `--save`. The command line calls it after every held run.
 
 On Linux, “no adapter” can mean the Vulkan loader or driver is missing from the process's search path. An existing software Vulkan installation also works headlessly. Put its loader directory on `LD_LIBRARY_PATH` and point `VK_ICD_FILENAMES` at its ICD JSON for the run.

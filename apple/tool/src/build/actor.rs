@@ -17,11 +17,7 @@ pub fn link(request: &Request) -> super::Result<Outcome> {
         .string("out")
         .map(|p| request.cwd.join(p))
         .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(sdk.as_str()));
-    let options = Options {
-        simulator,
-        development: true,
-        reference: false,
-    };
+    let options = Options::development(simulator);
     let product = options.link_standalone(
         "actor",
         &request.cwd.join("app.contract"),

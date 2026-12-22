@@ -711,7 +711,9 @@ extension SessionView {
           attachedOrMoved = true
         }
       }
-      if attachedOrMoved && hasSurfaces { fitRouteContent(self, targetParent, id) }
+      if hasSurfaces && (attachedOrMoved || touched.contains(id)) {
+        fitRouteContent(self, targetParent, id)
+      }
       if node.kind == SceneKind.field.rawValue { fieldMaterials.place(view, node, snapshot) }
       if let box = view as? SceneBoxView, attachedOrMoved || whole || touched.contains(id) {
         applyAppBoxShadow(box, id, snapshot, self)

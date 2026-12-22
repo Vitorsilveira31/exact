@@ -194,7 +194,7 @@ impl LayoutRow {
             #[cfg(exact_typography)]
             decoration: style.effective_decoration(),
             snap: style.snap(),
-            scroll_flags: self.scroll_flags(),
+            edge_flags: self.edge_flags(style),
         };
         (e.bits() != 0 || e.has_extra()).then_some(e)
     }

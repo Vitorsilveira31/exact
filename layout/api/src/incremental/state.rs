@@ -42,7 +42,9 @@ impl LayoutJob {
             pass_serial: _,
             last_root_run_serial: _,
             current,
-            spare_work: _, // Non-owning reusable scratch frame pool.
+            spare_work: _,      // Non-owning reusable scratch frame pool.
+            cold_dispatch: _,   // Non-owning stateless dispatch handles for built-in solvers.
+            builtin_solvers: _, // Cached registry capability probe flags.
             retired,
             reclaim_next,
             accepted,
@@ -52,6 +54,7 @@ impl LayoutJob {
             shaper: _, // Session-local host shaper; holds no transactional tree state.
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
+            deferred: _, // Marks on caches and roots; holds no fragment.
             any_patched_descendant: _, // Conservative hint: false implies no observed node has has_patched_descendant.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");

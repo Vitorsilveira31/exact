@@ -16,12 +16,14 @@ use crate::{
 pub(crate) use controls::{field_metrics, select_size};
 use exact_layout::*;
 pub(crate) use grid_tracks::grid_area_parent;
+use inline_spacing::css_whitespace;
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
 };
 
 mod baseline;
+mod boxes;
 mod containment;
 mod controls;
 mod definite;
@@ -111,10 +113,11 @@ pub struct Case {
     tree: SimpleTree,
     quirks_percentage_heights: bool,
     buttons: BTreeMap<NodeKey, bool>,
-    pub unverified_rows: Vec<usize>,
+    pub lines: flow::LineChecks,
     pub nodes: Vec<NodeKey>,
     pub hidden: Vec<bool>,
     pub verified_font: Vec<bool>,
+    pub flex_progress: Option<usize>,
     pub reading: crate::reading::Styles,
     /// The root or the body is right-to-left, so the viewport can scroll leftward.
     pub rtl: bool,
@@ -1017,10 +1020,12 @@ pub fn convert_with_overrides(
             !styles[i].hidden && computed[i].style.position == Position::Sticky
         }),
         independent_text,
-        unverified_rows: Vec::new(),
+        flex_progress: None,
+        lines: flow::line_checks(doc, &styles, generated),
         styles: &styles,
         computed: &computed,
         before_boxes: &before_boxes,
+        split_sizes_only: !generated && boxes::split_sizes_only(doc, &styles, &computed),
         group_sizes_only: !generated && inline_spacing::group_sizes_only(doc, &styles, &computed),
         table_widths_only: !generated && tables::independent_widths(doc, &computed),
         leaves: &leaves,
@@ -1036,8 +1041,9 @@ pub fn convert_with_overrides(
     add.fixed_lines = add.baseline_lines().unwrap_or_default();
     add.atomic_tables = add.atomic_table_offsets().unwrap_or_default();
     add.validate_stretched_parts()?;
+    add.flex_progress = add.flex_progress_log();
     add.node(0, None, false)?;
-    let unverified_rows = add.unverified_rows;
+    let (lines, flex_progress) = (add.lines, add.flex_progress);
     controls::validate_box_sizing_edits(doc, &styles)?;
     trim::apply(doc, &styles, &nodes, &mut tree)?;
     subgrid::apply(doc, &styles, &nodes, &mut tree)?;
@@ -1068,10 +1074,11 @@ pub fn convert_with_overrides(
         tree,
         quirks_percentage_heights: doc.quirks,
         buttons,
-        unverified_rows,
+        lines,
         nodes,
         hidden,
         verified_font,
+        flex_progress,
         reading: crate::reading::Styles {
             elements,
             before: before_reading,
@@ -1089,10 +1096,12 @@ struct Build<'a, 'doc, 'font> {
     first_float: Option<usize>,
     checks_sticky_offset: bool,
     independent_text: BTreeSet<usize>,
-    unverified_rows: Vec<usize>,
+    flex_progress: Option<usize>,
+    lines: flow::LineChecks,
     styles: &'a [Resolved],
     computed: &'a [parity::Computed],
     before_boxes: &'a [Option<(parity::Computed, String)>],
+    split_sizes_only: bool,
     group_sizes_only: bool,
     table_widths_only: bool,
     leaves: &'a [Option<Rc<dyn MeasureLeaf>>],
@@ -1106,21 +1115,9 @@ struct Build<'a, 'doc, 'font> {
     atomic_tables: BTreeSet<usize>,
 }
 
-fn css_whitespace(text: &str) -> bool {
-    text.bytes()
-        .all(|c| matches!(c, b' ' | b'\n' | b'\t' | b'\r'))
-}
-
 mod breaks;
 
 impl Build<'_, '_, '_> {
-    fn insert_before_box(&mut self, index: usize, parent: NodeKey) {
-        if let Some((before, _)) = &self.before_boxes[index] {
-            let key = self.tree.insert(Some(parent), before.style.clone());
-            self.tree.set_text_style(key, before.text.clone());
-        }
-    }
-
     fn node(
         &mut self,
         index: usize,
@@ -1161,10 +1158,8 @@ impl Build<'_, '_, '_> {
             }
             return Ok(());
         }
-        // An in-flow block splits its inline parent into separate
-        // boxes (CSS 2 §9.2.1.1). The reader builds a single run.
         if style.display == Display::Inline && self.has_in_flow_block(index) {
-            return Err("block in inline".into());
+            return self.split_inline(index, key, parent);
         }
         self.insert_before_box(index, key);
         let maintained_space = matches!(
@@ -1187,7 +1182,8 @@ impl Build<'_, '_, '_> {
         {
             return Err("font".into());
         }
-        if !style.hidden && !verified_font && !atomic(style.display) {
+        let labels_fit = self.labels_fit(index);
+        if !style.hidden && !verified_font && !atomic(style.display) && !labels_fit {
             let line_height_zero = matches!(
                 style.font.line_height,
                 LineHeight::Factor(n) | LineHeight::Px(n) if n == 0.
@@ -1206,6 +1202,9 @@ impl Build<'_, '_, '_> {
                         && !is_br
                     {
                         if cs.display == Display::Inline && cs.replaced.is_none() {
+                            if self.split_sizes_only && self.has_in_flow_block(*id) {
+                                continue;
+                            }
                             needs_inline_font |=
                                 !independent_labels || !self.independent_text.contains(id);
                         } else {
@@ -1326,7 +1325,8 @@ impl Build<'_, '_, '_> {
                         self.fixed_grids[*id] =
                             grid_labels::independent(self.doc, self.computed, *id);
                     }
-                    self.node(*id, Some(key), local_scroll && self.plain_text_block(*id))?;
+                    let independent = labels_fit || local_scroll && self.plain_text_block(*id);
+                    self.node(*id, Some(key), independent)?;
                     if self.doc.elements[*id].name == "br"
                         && self.styles[*id].clear == ClearSide::None
                     {
@@ -1414,7 +1414,7 @@ impl Build<'_, '_, '_> {
 pub struct LaidOut {
     pub job: LayoutSession,
     pub root: FragmentId,
-    pub unverified_rows: Vec<usize>,
+    pub lines: flow::LineChecks,
 }
 
 impl Case {
@@ -1454,7 +1454,7 @@ impl Case {
         Ok(LaidOut {
             job,
             root: root_frag,
-            unverified_rows: self.unverified_rows,
+            lines: self.lines,
         })
     }
 }

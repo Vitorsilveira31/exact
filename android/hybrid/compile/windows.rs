@@ -17,7 +17,11 @@ pub(crate) struct Features {
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
+    inline_controls: bool,
+    decoration: bool,
+    rounded_clips: bool,
     gradients: bool,
+    child_order: bool,
     tier2: bool,
     colours: bool,
     material: Option<String>,
@@ -42,12 +46,16 @@ impl Features {
         let tier2 = link::plan_needs_tier2_text(plan);
         let colours = link::plan_uses_colour_roles(plan);
         let material = link::material_sp(plan);
+        let decoration = link::plan_uses_text_decoration(plan);
         let mut flags = vec!["--cfg=exact_android_canvas", "--cfg=exact_native"];
         if !colours {
             flags.push("--cfg=exact_no_scene_colours");
         }
         if tier2 || images || material.is_some() || link::plan_uses_android_typography(plan) {
             flags.push("--cfg=exact_typography");
+        }
+        if decoration {
+            flags.push("--cfg=exact_text_decoration");
         }
         if tier2 {
             flags.push("--cfg=exact_tier2_text");
@@ -67,7 +75,11 @@ impl Features {
             image_sizes,
             tier2,
             gradients: link::plan_uses_gradient(plan),
+            rounded_clips: link::plan_uses_android_rounded_clips(plan),
+            child_order: crate::needs_child_order(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
+            inline_controls: link::plan_uses_inline_controls(plan),
+            decoration,
             colours,
             material,
             link_flags: flags,
@@ -98,6 +110,14 @@ impl Features {
         } else if src.join("Tier2HostStub.kt").is_file() {
             sources.retain(|p| !p.ends_with("Tier2Shaper.kt"));
         }
+        if self.rounded_clips {
+            sources.retain(|p| !p.ends_with("RoundedClipsStub.kt"));
+            sources.push(src.join("scroll/RoundedClips.kt"));
+        }
+        if self.child_order {
+            sources.retain(|p| !p.ends_with("ChildOrderStub.kt"));
+            sources.push(src.join("order/ChildOrder.kt"));
+        }
         if self.gradients {
             sources.retain(|p| !p.ends_with("ExactGradientsStub.kt"));
             sources.push(src.join("gradients/ExactGradients.kt"));
@@ -109,6 +129,18 @@ impl Features {
         if self.paragraphs {
             sources.retain(|p| !p.ends_with("ParagraphStub.kt"));
             sources.push(src.join("paragraph/Paragraph.kt"));
+        }
+        if self.inline_controls {
+            sources.retain(|p| !p.ends_with("InlineControlsStub.kt"));
+            sources.push(src.join("paragraph/InlineControls.kt"));
+        }
+        if self.inline_controls || self.rounded_clips {
+            sources.retain(|p| !p.ends_with("VirtualHitTestStub.kt"));
+            sources.push(src.join("geometry/VirtualHitTest.kt"));
+        }
+        if self.decoration {
+            sources.retain(|p| !p.ends_with("TextDecorationStub.kt"));
+            sources.push(src.join("text/TextDecoration.kt"));
         }
         if let Some(samples) = &self.material {
             sources.retain(|p| !p.ends_with("WindowFont.kt"));
@@ -140,6 +172,7 @@ impl Features {
 
 pub(crate) fn check_host_api<'a>(
     entries: impl Iterator<Item = Result<crate::verify::Entry<'a>>>,
+    exports: &str,
     min_sdk: u32,
     from_jars: bool,
 ) -> Result<()> {
@@ -163,6 +196,7 @@ pub(crate) fn check_host_api<'a>(
     for &(_, bytes) in &dex {
         crate::game::collect_dex_classes(bytes, &mut classes)?;
     }
+    crate::plan::check_child_order(&classes, exports)?;
     check_host_dex(&classes, &dex, min_sdk, from_jars)
 }
 
@@ -310,6 +344,9 @@ pub(crate) fn compile_rust(
     if features.colours {
         flags.push("--cfg=exact_dynamic_colours");
     }
+    if features.child_order {
+        flags.push("--cfg=exact_android_child_order");
+    }
     if features.gradients {
         flags.push("--cfg=exact_gradients");
     }
@@ -356,23 +393,41 @@ pub fn check_installed(root: &Path, app: Option<&Path>) -> Result<()> {
             "Select a host with the app's minimum SDK. This Android host requires API {api}."
         ));
     }
-    compile_for(app, Some(&root.join("android")), true, true).map(drop)
-        .map_err(|e| format!("{e} The installed host fits Hello with a different app ID or label text. For a different plan, use --host-pack STAGE."))
+    compile_for(app, Some(&root.join("android")), true, true)
+        .map(drop)
+        .map_err(|e| {
+            format!("{e} Select a toolchain with a matching Android host or use --host-pack STAGE.")
+        })
 }
 
 pub fn compile(app: &Path, pack: Option<&Path>, relink: bool) -> Result<Plan> {
-    compile_for(app, pack, relink, false)
+    compile_for(app, pack, relink, false).map(|(plan, _)| plan)
 }
 
-fn compile_for(app: &Path, pack: Option<&Path>, relink: bool, installed: bool) -> Result<Plan> {
+fn compile_for(
+    app: &Path,
+    pack: Option<&Path>,
+    relink: bool,
+    installed: bool,
+) -> Result<(Plan, Option<PathBuf>)> {
     let source = app.join("app.contract");
     let Ok(contract::PortCompiled::Ordinary(plan, _)) =
         contract::compile_path_ported_for_target(&source, "android")
     else {
         return Err("The Windows Android builder requires a plain Contract app.".into());
     };
+    let pack = pack.map(|root| {
+        // The directory selects a candidate. Compatibility still requires the full plan check.
+        if installed && link::plan_uses_images(&plan) {
+            root.join("card")
+        } else if installed && !plan.handlers.is_empty() {
+            root.join("counter")
+        } else {
+            root.to_owned()
+        }
+    });
     if pack.is_some() && !relink {
-        return Ok(plan);
+        return Ok((plan, pack));
     }
     if pack.is_none() {
         crate::check_plain_app(app)?;
@@ -394,14 +449,13 @@ fn compile_for(app: &Path, pack: Option<&Path>, relink: bool, installed: bool) -
     if providers.exists() {
         return Err("Android resource linking does not support generated host providers.".into());
     }
-    crate::hybrid_verify::package::check_resources(pack, &plan, installed)?;
+    crate::hybrid_verify::package::check_resources(pack.as_deref(), &plan, installed)?;
     images(app, &plan, None)?;
-    Ok(plan)
+    Ok((plan, pack))
 }
 
 /// Validate before the CLI creates the output directory. Keep the checked plan
 /// for staging and the final APK comparison.
-#[cfg(windows)]
 pub fn prepare<'a>(
     app: &'a Path,
     pack: Option<&'a Path>,
@@ -410,12 +464,19 @@ pub fn prepare<'a>(
 ) -> Result<impl FnOnce(&Path) -> Result<()> + 'a> {
     let installed = pack.is_some() && !explicit;
     let relink = !explicit || link_resources;
-    let plan = compile_for(app, pack, relink, installed)?;
+    let (plan, pack) = compile_for(app, pack, relink, installed)?;
+    if installed
+        && pack
+            .as_ref()
+            .is_some_and(|dir| !dir.join("dex/classes.dex").is_file())
+    {
+        return Err("Missing installed Android DEX. Reinstall the Android builder.".into());
+    }
     Ok(move |apk: &Path| {
         let dir = apk.parent().ok_or("Missing APK output directory")?;
         let assets = relink.then(|| stage(app, dir, &plan)).transpose()?;
         crate::hybrid_verify::package::package(
-            pack,
+            pack.as_deref(),
             app,
             apk,
             Some(&plan),

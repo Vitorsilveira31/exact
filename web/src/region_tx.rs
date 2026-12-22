@@ -100,7 +100,8 @@ impl TxDoc {
                     .extend(split.shells.iter().map(|(_, file)| (file.clone(), script)));
             }
             document_files.extend(split.shells.iter().map(|(_, file)| file.clone()));
-        } else if tx_split && !tx_docs.is_empty() {
+        } else if tx_split && !tx_docs.is_empty() && census.refusals.is_empty() {
+            // A refused projection has no activation script for the splitter to read.
             split = split_tx(plan, routes, tx_docs, files, census, import_map, all_tabs)
                 .map_err(err("Restore the transactional region split boundary"))?;
         }
@@ -277,52 +278,34 @@ pub(crate) fn constant_derives(
     plan: &Plan,
     runner: &DevStyleSnapshot,
 ) -> crate::plan::ConstantDerives {
+    use Opcode::{LoadBound, LoadItem, LoadParam};
     let mut pure = Vec::new();
-    let mut serialized = vec![None; plan.derives.len()];
     let mut lengths = vec![0usize; plan.derives.len()];
-    for (i, d) in plan.derives.iter().enumerate() {
+    'derive: for (i, d) in plan.derives.iter().enumerate() {
         if d.owner.is_some() || d.unsettled || crate::derive::validation_candidate(plan, d.body) {
             continue;
         }
-        let (mut ok, mut deps) = (true, Vec::new());
+        let mut deps = BTreeSet::new();
         for ins in active::walk(plan, vec![d.body]) {
             if crate::tx_opt::needs_live_input(&ins)
-                || matches!(
-                    ins.op,
-                    Opcode::LoadParam | Opcode::LoadItem | Opcode::LoadBound
-                )
+                || matches!(ins.op, LoadParam | LoadItem | LoadBound)
             {
-                ok = false;
-                break;
+                continue 'derive;
             }
             if ins.op == Opcode::LoadDerive && ins.args[0] as usize != i {
-                deps.push(ins.args[0] as u32);
+                deps.insert(ins.args[0] as usize);
             }
         }
-        if ok {
-            deps.sort_unstable();
-            deps.dedup();
-            if let Some(val) = runner.derive(plan.str(d.name)).as_ref().and_then(js_value) {
-                lengths[i] = val.len();
-                serialized[i] = Some(val);
-            }
-            pure.push((i as u32, deps));
+        if let Some(lit) = runner.derive(plan.str(d.name)).as_ref().and_then(js_value) {
+            lengths[i] = lit.len();
+            pure.push((i as u32, deps, lit));
         }
     }
     let mut folded = BTreeMap::new();
-    for (id, deps) in pure {
-        if serialized[id as usize].is_none() {
-            continue;
-        }
-        let lit_len = lengths[id as usize];
-        let dep_bytes: usize = deps
-            .iter()
-            .filter_map(|&dep| lengths.get(dep as usize))
-            .sum();
-        if (deps.is_empty() && lit_len >= 512) || (dep_bytes > 0 && lit_len + 32 < dep_bytes) {
-            if let Some(lit) = serialized[id as usize].take() {
-                folded.insert(id, lit);
-            }
+    for (id, deps, lit) in pure {
+        let dep_bytes: usize = deps.iter().filter_map(|&dep| lengths.get(dep)).sum();
+        if (deps.is_empty() && lit.len() >= 512) || lit.len() + 32 < dep_bytes {
+            folded.insert(id, lit);
         }
     }
     crate::tx_opt::prune_constant_record_fields(plan, runner, &mut folded, js_value);
@@ -341,18 +324,10 @@ fn push_js_value(v: &Value, out: &mut String) -> bool {
         Value::Number(n) if !n.is_finite() => return false,
         Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
         Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
-        exact_plan::str_value!() => {
-            let s = v.text();
-            if s.bytes()
-                .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'\\' | b'<' | b'>'))
-            {
-                out.push('"');
-                out.push_str(s);
-                out.push('"');
-            } else {
-                out.push_str(&resource::quote(s));
-            }
+        exact_plan::str_value!() if v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) => {
+            out.push_str(&resource::quote(v.text()));
         }
+        exact_plan::str_value!() => exact_plan::value::quote_json(v.text(), out),
         Value::Option(None) => out.push_str("null"),
         Value::Option(Some(inner)) => return push_js_value(inner, out),
         Value::List(items) | Value::Record(items) => {
@@ -373,7 +348,7 @@ fn push_js_value(v: &Value, out: &mut String) -> bool {
 
 /// Build shared SRI-verified sibling route template ES modules and patch every
 /// single-session transactional cold document with its import map & lazy loader.
-pub(crate) fn split_tx(
+fn split_tx(
     plan: &Plan,
     documents: &[(String, String)],
     tx_docs: &[TxDoc],
@@ -383,9 +358,6 @@ pub(crate) fn split_tx(
     all_tabs: &tab_keys::Selection,
 ) -> Result<SplitOutcome, String> {
     let mut outcome = SplitOutcome::default();
-    if tx_docs.is_empty() {
-        return Ok(outcome);
-    }
 
     // 1. Collect one concrete sample URL per declared route.
     let samples = regions::samples(plan, documents);
@@ -462,18 +434,25 @@ pub(crate) fn split_tx(
     let mut any_dynamic_validators = false;
     let mut artwork = BTreeSet::new();
     let mut raw_templates = BTreeMap::new();
+    // Check only nodes with a binding or handler missing from the initial documents.
+    let mut unshown: Vec<_> = plan
+        .nodes
+        .iter()
+        .filter(|node| crate::census::sites(node).any(|key| !census.emitted.contains_key(&key)))
+        .collect();
     for (route_row, sample) in plan.routes.iter().zip(samples) {
         let name = plan.str(route_row.name).to_string();
         let Some((sample_url, _)) = sample else {
+            // A route without a sample could select any remaining site.
+            unshown.clear();
             continue;
         };
         let runner = plan.boot(sample_url).map_err(|d| d.message)?;
         let arms = regions::selection(plan, &runner);
         let tabs = tab_keys::select_arms(plan, arms.clone());
-        let mut selected_plan = plan.selection();
+        let mut selected_plan = plan.route_selection(false);
         selected_plan.facts.route_arms = Some(arms);
         selected_plan.facts.tx_split = true;
-        selected_plan.facts.motion.clone_from(&plan.facts.motion);
         selected_plan.facts.release_single_session = true;
         selected_plan.facts.authored_tab_keys = tabs.authored.clone();
         selected_plan.facts.derive_cache.set(derives_flag);
@@ -551,10 +530,14 @@ pub(crate) fn split_tx(
             Ok(format!("(()=>{{{css_install}{tab_install}{tables}{row_tables}{helpers}{derives}{val_install}{mut_install}{view_code}return ()=>({view_expr});}})()"))
         })();
         census.css_sheet = std::mem::take(&mut local.css_sheet);
+        unshown.retain(|node| !regions::emitted_node(&selected_plan, node));
         for (key, classes) in local.emitted {
             census.emitted.entry(key).or_default().extend(classes);
         }
         raw_templates.insert(name, emitted?);
+    }
+    for node in unshown {
+        census.unshown(&node);
     }
 
     const NAV_MODULE_KEY: &str = "__tx_nav__";

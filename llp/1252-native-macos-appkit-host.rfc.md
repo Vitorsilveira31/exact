@@ -303,7 +303,9 @@ release window and a virtualized list on the worker.
    - **Placeholders.** Reuse a styled placeholder while the text bytes, font, color, alignment and line break mode match. Clear the cached style when a recipient field leaves a draft. Prepare the prompt for a populated text area but attach it only when the text first becomes empty. A text area still updates visibility and placement when the style stays the same.
    - **Field fonts.** The field exercises check the subject font before and after focus and the fonts of message, password and address fields. In light and dark appearances, the right-aligned subject’s placeholder must draw the same pixels as text with the same font and translucent color (LLP 1253.000 D3).
    - **Field materials.** Mount the native effect immediately behind the field in the same parent. A child would cover the cell or move with the text. Use the placed field’s frame, transform, stacking order and appearance. Leave hits, selection and scrolling with AppKit. In both field window tests, check the 12-point radius, remove and restore the material, and change the filter’s appearance while editing. Closing the filter must detach its effect. Link this path only for apps using both fields and materials (LLP 1053.000).
-   - **Growing editors.** A controlled textarea can use the accepted value to size its frame in the edit revision (LLP 1245.001). Its native document keeps the caret visible at the height limit. A width change reflows the same value without another input event.
+   - **Growing editors.** A controlled textarea can use the accepted value to size its frame in the edit revision (LLP 1245.001). Its native document keeps the caret visible at the height limit. A width change reflows the same value without another input event. On a width change or a reduction in height, a focused text area follows an insertion point that was wholly visible before the resize. Let TextKit reveal the same range after reflow. Keep the reader's position when the caret was out of view. Leave a selected range to AppKit. Measure the text container against the native scroll view's content width, which can exclude a traditional scroller.
+
+     In the growing editor tests on both delivery paths, narrow a 240-point editor to 88 points with a 90-point height limit. Check the last line before the next keystroke and repeat after scrolling away. Lower the height limit from 90 to 50 points and restore it. Repeat the native resize during composition on the fourth line. Require the same marked range and caret, then convert the text. Resizing delivers no edit.
    - **Field alignment.** Check alignment through a preview, a change in recipient padding and the handoff of a password editor. Keep the draft, selection and marked range on a style change. The next draft can reuse the recipient field with natural alignment.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
@@ -319,7 +321,7 @@ release window and a virtualized list on the worker.
    - A scripted `contextmenu` step counts when the host accepts the request. A listener on the target or an ancestor can handle the event without opening a menu. Record a refused request in `script.missed` and continue. The packaged mailbox checks both cases and a menu on a parent row.
    - A scripted `focus` step counts when the host accepts the focus request, including for a field that already owns its editor. Record a refused request in `script.missed` and continue, so a later success cannot hide it. `seeded_probe_waits_only_for_the_named_mount` focuses an enabled field twice, then a disabled field and a text label.
    - A scripted `blur` counts only when the named control holds focus and AppKit accepts the change. Use the input window and deliver the same event as the app’s `blur()`. On refusal, record the step in `script.missed`, preserve the edit and continue. Use the same focus owner for `focused_test_id`. A native module owns its editor and a segmented control represents the selected item. A box, scroll view or game canvas owns focus only as first responder. `seeded_probe_waits_only_for_the_named_mount` checks an uncommitted draft, a module that can refuse to end editing and a tab row. `seeded_worker_probe_misses_text_a_person_cannot_type` checks refused, accepted and repeated blurs on the worker. The Plant Life probe checks focus on the canvas and on a button inside it.
-   - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert and display-only fields and a label, then a successful edit in a release app.
+   - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. Refuse a field with no `input` or `change` handler, since nothing would receive the text. UIKit writes scripted text into the editor and accepts it there. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert, display-only and unbound fields and a label, then a successful edit in a release app.
      Before posting a date or time to a worker, check the text against the displayed `FormControl` limits with Core’s parser. The script and socket can then report an unreadable value immediately. A missed step contributes no timing. Only worker apps with pickers link this check. If the bounds change before dispatch, Core drops a choice outside the new range. A handler failure still ends the worker session.
      Both packaged probes check unreadable dates and times. The worker probe also checks both bounds and a following edit. A read-only time input can still count because the scene omits its read-only flag.
    - A scripted `submit` step and the control socket’s `submit` command use the same mounted field and Return handler. Refuse while the editor holds marked text. Otherwise commit its draft, even when the field has no submit handler. Check that the original field generation still has an enabled single-line submit handler and that the scene accepts the target. The same editor policy as for `type` applies to disabled and inert fields, including toolbar search.
@@ -709,18 +711,27 @@ toolbar and lets a fitted form regain its height after a window grows.
 Ignore width-only changes. Stop observing on dismissal or a native
 height override.
 
-Only `fit-content` follows changes to the intrinsic page height. Use the
-placed root and the same settled pane callback that measures safe edges.
-Add vertical clearance for a contained page. A covering page consumes
-that space itself. Round once to the backing grid. Keep the native width
-and stop fitting if AppKit or the user has chosen another height. Leave
-the window alone while another page occupies the sheet.
+Only `fit-content` follows the bottom edge of the positioned page.
+Measure it in the sheet during the settled pane callback. The local
+origin includes the page’s top margin and any top clearance it uses.
+Before the first sheet sample, leave out the document origin. Add the
+bottom inset for a contained page unless the route takes that edge
+(LLP 1123 D4). A covering page uses the full pane.
+Round once to the backing grid. Keep the native width and stop fitting
+if AppKit or the user has chosen another height. Leave the window alone
+while another page occupies the sheet.
 
-In `mail::dialog::route_heights` exercise both engine placements. With a
-240 point form add 9 points above and 17 below. Grow the form to 288,
-remove only the bottom inset and clear the rest. Check the last button
-against the safe edge each time. Toggle window cover and check the
-form against the full pane. Limit the fitted form to a 210 point
+In `mail::dialog::route_heights` exercise both engine placements. Give a
+240-point form 9 points of clearance above and 17 below. Take only
+the bottom edge and return it. Require sheet heights of 266, 249 and
+266 points. Preserve the left and top insets throughout. Add a 22-point
+top margin without changing the form’s height. The sheet must grow from
+266 to 288 points. Switch to cover and require 262 points. Remove the
+margin and require 240 points. Check the last button against the safe
+edge or the full pane edge each time.
+
+Return to contained layout. Grow the form to 288 points, remove only
+the bottom inset and clear the rest. Limit the fitted form to a 210-point
 presenter and restore it to 288. Reduce the sheet width by 80 points
 and open a half-height sheet on the form. Require 144 points. Return
 and shrink the form. Keep the narrower width. Resize the sheet height
@@ -1572,7 +1583,9 @@ In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`, give a
 
 During a smooth reveal, AppKit owns each moving clip axis. Compare the animator’s destination with the clip’s current origin before saving or restoring a position on that axis. The two can differ before the first frame. Restoring the old card or row then causes a jump even when the reveal finishes at the right offset.
 
-In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`, start the same animation in a plain scroll view. Change the available space before the first frame and compare both clips immediately and at completion. Restore the gallery’s width during a reveal from 10 to 4. At 200% zoom, restore the toolbar while revealing a row at 650, then return the inspector to a sheet while revealing a row at 660. Check both automatic and fixed indicator margins.
+If AppKit aligns a clip to a backing pixel on first display, it cancels any bounds animation already in progress. Align the start with the scroll view’s `backingAlignedRect` before asking AppKit to animate. A fractional frame origin or page zoom can make rounding the offset alone disagree with AppKit. On each axis use the closest pixel inside the range. During elastic overscroll or when no pixel fits, keep AppKit’s nearest pixel. Clamping even one axis between pixels cancels motion on both. Align the clip once more after moving it. At a fractional zoom or inset the second alignment can differ from the first in the last digit, which is enough for AppKit to cancel the animation.
+
+In `appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`, compare a plain scroll view and the gallery before the first frame and at completion. Restore the gallery’s width during a reveal from 10 to 4. Repeat with three quarters of a backing pixel of extra content. Check both limits on both axes and a two-pixel elastic pull. At fractional page zooms, put a toolbar inset above the list and start from its end. Aligning the start again must not change it. Place a vertical list a quarter pixel from the window edge with no horizontal travel. A reveal from 40.06 must reach the top and report zero. At 200% zoom, restore the toolbar while revealing a row at 650, then return the inspector to a sheet while revealing a row at 660. Check both automatic and fixed indicator margins.
 
 Use the same constrained offset change that drives scroll reports to distinguish movement from an elastic bounce. A pair of `scrollBy` commands can move from 10 to 8 and back to 10 without a live gesture. On resizing the strip, the last card must follow the end to 78. A scripted scroll selects its reported axis just as a requested top or left selects that axis. Request the current limit while a live scroll is in progress. Keep that selection when travel returns, even if the request moved the clip by zero points. At 200% zoom remove 40 points of inspector clearance. The clip moves from 728 to 700. If the toolbar returns after a bounce, restore 728. If it returns during the gesture, leave placement to AppKit and compare the clip with a plain scroll view during and after the gesture. Check automatic and fixed indicator margins.
 

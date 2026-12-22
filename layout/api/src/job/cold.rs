@@ -90,6 +90,19 @@ impl ColdObsSink {
     }
 
     #[inline]
+    pub(crate) fn recycle(&mut self) {
+        self.records.clear();
+        if self.records.capacity() > 64 {
+            self.records = Vec::new();
+        }
+        self.bookmarks.clear();
+        if self.bookmarks.capacity() > 32 {
+            self.bookmarks = Vec::new();
+        }
+        self.last_serial = 0;
+    }
+
+    #[inline]
     pub(crate) fn clear(&mut self) {
         self.records.clear();
         self.bookmarks.clear();
@@ -108,14 +121,15 @@ impl ColdObsSink {
 }
 
 /// Mutable session context for synchronous cold inline fast paths.
-/// Uses the job's existing `SolverRegistry` and `Work::frame_pool`, so unused
-/// solvers link no code (P9).
+/// Uses the job's existing `SolverRegistry` and shared stateless dispatch frames,
+/// so unused solvers link no code (P9) and deep recursion allocates no frames.
 pub struct ColdContext<'a> {
     pub leaf_memos: &'a mut Pages<LeafMemo>,
+    pub intrinsic_memos: &'a mut Pages<(bool, MinMaxSizes)>,
     pub prev: Option<FragmentId>,
     cold_declined: &'a mut NodeMarks,
     transient_decline: bool,
-    pool: &'a mut [Vec<Box<dyn SolverFrame>>; 3],
+    dispatch: &'a mut [Option<Rc<dyn SolverFrame>>; 3],
     builtin: &'a mut [u8; 3],
     registry: &'a SolverRegistry,
     caches: Option<&'a Pages<NodeCache>>,
@@ -130,9 +144,10 @@ impl<'a> ColdContext<'a> {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         leaf_memos: &'a mut Pages<LeafMemo>,
+        intrinsic_memos: &'a mut Pages<(bool, MinMaxSizes)>,
         prev: Option<FragmentId>,
         cold_declined: &'a mut NodeMarks,
-        pool: &'a mut [Vec<Box<dyn SolverFrame>>; 3],
+        dispatch: &'a mut [Option<Rc<dyn SolverFrame>>; 3],
         builtin: &'a mut [u8; 3],
         registry: &'a SolverRegistry,
         caches: Option<&'a Pages<NodeCache>>,
@@ -143,10 +158,11 @@ impl<'a> ColdContext<'a> {
     ) -> Self {
         Self {
             leaf_memos,
+            intrinsic_memos,
             prev,
             cold_declined,
             transient_decline: false,
-            pool,
+            dispatch,
             builtin,
             registry,
             caches,
@@ -192,11 +208,17 @@ impl<'a> ColdContext<'a> {
         if !self.any_patched {
             return false;
         }
-        self.patched_live.is_some_and(|p| p.contains_key(&node))
-            || self.caches.is_some_and(|c| {
-                c.observation(&node)
-                    .is_some_and(|o| o.has_patched_descendant)
-            })
+        self.patched_live.is_some_and(|p| p.contains_key(&node)) || self.holds_patched(node)
+    }
+
+    /// True iff a boundary held below `node` since its answers were cached: they still
+    /// hold what the boundary replaced (`LayoutJob::retire_patched`).
+    fn holds_patched(&self, node: NodeKey) -> bool {
+        self.any_patched
+            && self
+                .caches
+                .and_then(|c| c.observation(&node))
+                .is_some_and(|o| o.has_patched_descendant)
     }
 
     /// True iff this cold-inline pass must record `TX` observations for incremental revalidation.
@@ -293,19 +315,21 @@ impl<'a> ColdContext<'a> {
         hints: SubtreeHints,
         epoch: Epoch,
     ) -> Option<FragmentId> {
+        if self.holds_patched(node) {
+            return None;
+        }
         let cache = self.caches?.get(&node)?;
         let norm = space.normalize_for(deps, hints);
-        let hash = crate::space::fast_hash(&norm);
-        let space_id = arena.lookup_space_hashed(&norm, hash)?;
+        let space_id = arena.lookup_normalized_space(&norm)?;
         let (frag_id, _) = cache.lookup(solver, CacheKind::Layout, (space_id, epoch))?;
         arena.retain(frag_id);
         Some(frag_id)
     }
 
     /// True if `node` already dynamically declined cold-inline during this layout run.
-    #[inline]
+    #[inline(always)]
     pub fn is_declined(&self, node: NodeKey) -> bool {
-        self.cold_declined.contains(&node)
+        !self.cold_declined.is_empty() && self.cold_declined.contains(&node)
     }
 
     /// Record that `node` dynamically declined cold-inline during this layout run.
@@ -329,14 +353,14 @@ impl<'a> ColdContext<'a> {
     /// True iff `solver` is registered with a built-in frame that permits
     /// synchronous inline child evaluation (never true for custom, reference,
     /// configured, or unlinked solvers).
-    #[inline]
+    #[inline(always)]
     pub fn has_builtin(&mut self, solver: Solver) -> bool {
-        check_builtin(self.registry, self.pool, self.builtin, solver)
+        check_builtin(self.registry, self.dispatch, self.builtin, solver)
     }
 
     /// True iff default measured leaves are registered with no configured
     /// per-job override.
-    #[inline]
+    #[inline(always)]
     pub fn has_builtin_leaf(&self) -> bool {
         self.registry.is_default() && self.registry.has_leaf_factory()
     }
@@ -355,26 +379,12 @@ impl<'a> ColdContext<'a> {
     ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
         if ctx.provisional.is_some()
             || !self.has_builtin(solver)
-            || self.cold_declined.contains(&ctx.node)
+            || (!self.cold_declined.is_empty() && self.cold_declined.contains(&ctx.node))
         {
             return None;
         }
         let slot = Work::pool_slot(solver)?;
-        let frame = match self.pool[slot].pop() {
-            Some(f) => f,
-            None => {
-                let q = Question {
-                    solver,
-                    node: ctx.node,
-                    kind: kind.clone(),
-                };
-                let mut f = self.registry.frame_non_leaf(&q).ok()?;
-                if !f.allows_cold_inline_dispatch() || !f.prepare_for_pool() {
-                    return None;
-                }
-                f
-            }
-        };
+        let frame = self.dispatch[slot].as_ref()?.clone();
         let saved_prev = core::mem::replace(&mut self.prev, prev);
         let saved_transient = core::mem::replace(&mut self.transient_decline, false);
         let obs_mark = self.obs_mark();
@@ -386,9 +396,6 @@ impl<'a> ColdContext<'a> {
         }
         if res.is_none() && !transient && can_memo_decline(kind) {
             self.cold_declined.insert(ctx.node);
-        }
-        if self.pool[slot].len() < MAX_POOLED_FRAMES {
-            self.pool[slot].push(frame);
         }
         res
     }
@@ -404,15 +411,10 @@ fn can_memo_decline(kind: &QuestionKind) -> bool {
     )
 }
 
-pub(crate) enum InlineOutcome {
-    Answered(Result<FrameAnswer, LayoutRefusal>),
-    Fallback(Option<Box<dyn SolverFrame>>),
-}
-
 #[inline]
 fn check_builtin(
     registry: &SolverRegistry,
-    pool: &mut [Vec<Box<dyn SolverFrame>>; 3],
+    dispatch: &mut [Option<Rc<dyn SolverFrame>>; 3],
     builtin: &mut [u8; 3],
     solver: Solver,
 ) -> bool {
@@ -425,36 +427,32 @@ fn check_builtin(
     if builtin[slot] != 0 {
         return builtin[slot] == 2;
     }
-    probe_builtin(registry, pool, builtin, solver, slot)
+    probe_builtin(registry, dispatch, builtin, solver, slot)
 }
 
 #[cold]
 #[inline(never)]
 fn probe_builtin(
     registry: &SolverRegistry,
-    pool: &mut [Vec<Box<dyn SolverFrame>>; 3],
+    dispatch: &mut [Option<Rc<dyn SolverFrame>>; 3],
     builtin: &mut [u8; 3],
     solver: Solver,
     slot: usize,
 ) -> bool {
-    let ok = if let Some(f) = pool[slot].last() {
-        f.allows_cold_inline_dispatch()
-    } else {
-        let q = Question {
-            solver,
-            node: NodeKey::default(),
-            kind: QuestionKind::Layout(ConstraintSpace::default()),
-        };
-        match registry.frame_non_leaf(&q) {
-            Ok(mut f) => {
-                let allowed = f.allows_cold_inline_dispatch();
-                if allowed && pool[slot].len() < MAX_POOLED_FRAMES && f.prepare_for_pool() {
-                    pool[slot].push(f);
-                }
-                allowed
+    let q = Question {
+        solver,
+        node: NodeKey::default(),
+        kind: QuestionKind::Layout(ConstraintSpace::default()),
+    };
+    let ok = match registry.frame_non_leaf(&q) {
+        Ok(mut f) => {
+            let allowed = f.allows_cold_inline_dispatch();
+            if f.prepare_for_pool() {
+                dispatch[slot] = Some(Rc::from(f));
             }
-            Err(_) => false,
+            allowed && dispatch[slot].is_some()
         }
+        Err(_) => false,
     };
     builtin[slot] = if ok { 2 } else { 1 };
     ok
@@ -462,11 +460,11 @@ fn probe_builtin(
 
 impl<T: LayoutTree> LayoutJob<T> {
     #[inline]
-    pub(crate) fn has_builtin_solver(&self, work: &mut Work, solver: Solver) -> bool {
+    pub(crate) fn has_builtin_solver(&mut self, solver: Solver) -> bool {
         check_builtin(
             &self.registry,
-            &mut work.frame_pool,
-            &mut work.builtin_solvers,
+            &mut self.state.cold_dispatch,
+            &mut self.state.builtin_solvers,
             solver,
         )
     }
@@ -606,10 +604,18 @@ impl<T: LayoutTree> LayoutJob<T> {
         q: &Question,
         input: CacheInput,
         budget: &mut Budget,
-    ) -> Result<InlineOutcome, LayoutRefusal> {
-        let Some(slot) = Work::pool_slot(q.solver) else {
-            return Ok(InlineOutcome::Fallback(None));
-        };
+    ) -> Option<Result<FrameAnswer, LayoutRefusal>> {
+        let slot = Work::pool_slot(q.solver)?;
+        if self.state.builtin_solvers[slot] == 0 {
+            probe_builtin(
+                &self.registry,
+                &mut self.state.cold_dispatch,
+                &mut self.state.builtin_solvers,
+                q.solver,
+                slot,
+            );
+        }
+        let frame = self.state.cold_dispatch[slot].as_ref()?.clone();
         let key = match input {
             CacheInput::Box(_, s, e) => Some((s, e)),
             _ => None,
@@ -639,8 +645,10 @@ impl<T: LayoutTree> LayoutJob<T> {
                 .find(|(n, _)| *n == q.node)
                 .map(|(_, id)| *id)
         };
-        let allow_cold =
-            (!work.record_observations || record_tx_cold) && !work.cold_declined.contains(&q.node);
+        let allow_cold = self.state.builtin_solvers[slot] == 2
+            && (!work.record_observations || record_tx_cold)
+            && (matches!(q.kind, QuestionKind::Intrinsic(_))
+                || !work.cold_declined.contains(&q.node));
         let ctx = StepContext {
             prior: None,
             tree: &self.tree,
@@ -654,11 +662,6 @@ impl<T: LayoutTree> LayoutJob<T> {
             inline_cache: None,
         };
         let any_patched = self.state.any_patched_descendant || !self.state.patched_live.is_empty();
-        let (frame, from_pool) = match work.frame_pool[slot].pop() {
-            Some(f) => (f, true),
-            None => (self.registry.frame_non_leaf(q)?, false),
-        };
-        let allow_cold = allow_cold && frame.allows_cold_inline_dispatch();
         if record_tx_cold && allow_cold {
             work.cold_obs.reset(self.state.pass_serial);
         } else {
@@ -666,10 +669,11 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
         let mut cold = ColdContext::new(
             &mut self.state.leaf_memos,
+            &mut work.intrinsic_memos,
             prev_for_node,
             &mut work.cold_declined,
-            &mut work.frame_pool,
-            &mut work.builtin_solvers,
+            &mut self.state.cold_dispatch,
+            &mut self.state.builtin_solvers,
             &self.registry,
             (!self.state.caches.is_empty()).then_some(&self.state.caches),
             Some(&self.state.patched_live),
@@ -697,18 +701,7 @@ impl<T: LayoutTree> LayoutJob<T> {
         } else {
             work.cold_obs.clear();
         }
-        if from_pool {
-            work.frame_pool[slot].push(frame);
-            Ok(match inline_res {
-                Some(res) => InlineOutcome::Answered(res),
-                None => InlineOutcome::Fallback(None),
-            })
-        } else if let Some(res) = inline_res {
-            work.recycle_frame(q.solver, frame);
-            Ok(InlineOutcome::Answered(res))
-        } else {
-            Ok(InlineOutcome::Fallback(Some(frame)))
-        }
+        inline_res
     }
 
     #[cold]
@@ -853,10 +846,11 @@ impl<T: LayoutTree> LayoutJob<T> {
         };
         let mut cold = ColdContext::new(
             &mut self.state.leaf_memos,
+            &mut w.intrinsic_memos,
             prev_root,
             &mut w.cold_declined,
-            &mut w.frame_pool,
-            &mut w.builtin_solvers,
+            &mut self.state.cold_dispatch,
+            &mut self.state.builtin_solvers,
             &self.registry,
             (!self.state.caches.is_empty()).then_some(&self.state.caches),
             is_tx_grid_box.then_some(&self.state.patched_live),
@@ -910,6 +904,61 @@ impl<T: LayoutTree> LayoutJob<T> {
                 w.stack.push(top);
                 None
             }
+        }
+    }
+
+    #[inline(never)]
+    pub(crate) fn finish_inline_answer(
+        &mut self,
+        work: &mut Work,
+        caller: Option<(NodeKey, Solver, Epoch, u64)>,
+        node: NodeKey,
+        solver: Solver,
+        input: CacheInput,
+        answer: FrameAnswer,
+    ) {
+        if !self.state.bookmarks.is_empty() {
+            self.state.bookmarks.remove(&self.state.arena, &node);
+        }
+        if !self.state.txn.isolated.is_empty() {
+            self.state.txn.isolated.remove(&node);
+        }
+        match (answer, input) {
+            (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
+                let cache = self.state.caches.cache_for(&self.state.arena, node);
+                let (proof, f_prov) = cache.store_finished(
+                    solver,
+                    kind,
+                    id,
+                    space,
+                    epoch,
+                    !self.state.txn.active && !work.record_observations,
+                );
+                if work.record_observations {
+                    let serial = self.drain_cold_observations(work, kind);
+                    if work.stack.is_empty() {
+                        self.state.last_root_run_serial = serial;
+                    } else {
+                        self.record_observation(caller, node, solver, input, answer, Some(serial));
+                    }
+                }
+                if let Some(parent) = work.stack.last_mut() {
+                    parent.provisional = parent.provisional.max(f_prov);
+                }
+                work.answer = Some(Ok(answer));
+                work.answer_proof = Some(proof);
+            }
+            (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
+                self.state
+                    .caches
+                    .cache_for(&self.state.arena, node)
+                    .store_intrinsic(solver, k, s);
+                if work.record_observations && !work.stack.is_empty() {
+                    self.record_observation(caller, node, solver, input, answer, Some(0));
+                }
+                work.answer = Some(Ok(answer));
+            }
+            _ => panic!("solver answered a different question"),
         }
     }
 }

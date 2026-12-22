@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(feature = "text-drag")]
+#[path = "transfer.rs"]
+mod transfer;
+
 #[test]
 fn pointer_and_keyboard_reach_the_visible_controls() {
     let mut display = boot();
@@ -143,4 +147,52 @@ fn seeded_command_access_alone_keeps_scrolling_content_private() {
     app.dispatch(Expose, |f, _| Ok(f)).unwrap();
     assert_eq!(buttons.current().len(), 1);
     assert_eq!(buttons.current()[0].name, "Clear");
+    #[cfg(feature = "slider")]
+    {
+        let source = source.replace(
+            "      text picked",
+            r#"      input type="range" value=5 aria-label="Level" testId="level""#,
+        );
+        let mut app = Display::with_calls(
+            contract::compile(&source).unwrap(),
+            Toolbar,
+            (640, 480),
+            96,
+            || {},
+        )
+        .unwrap();
+        let buttons = app.targets().watch_buttons();
+        app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+        let node = app.host.find("level").unwrap();
+        assert!(app.host.slider_value(node).is_some());
+        assert!(buttons.sliders().is_empty());
+        assert_eq!(buttons.current().len(), 1);
+    }
+}
+
+#[test]
+fn seeded_drag_offer_needs_a_native_transfer_presenter() {
+    let source = r#"component App:
+  state active = false
+  action hide:
+    active = false
+  view:
+    column:
+      if active:
+        link href="" draggable=true dataTransfer=DataTransfer(text="Harbor"):
+          text "Drag text"
+"#;
+    let plain = source.replace(
+        r#" draggable=true dataTransfer=DataTransfer(text="Harbor")"#,
+        "",
+    );
+    let open = |s| Display::boot(contract::compile(s).unwrap(), (320, 240), 96);
+    open(&plain).unwrap();
+    let target = plain.replace(
+        r#"link href="""#,
+        r#"row dropAccept="x-exact/item" drop=hide"#,
+    );
+    for invalid in [source, &target] {
+        assert!(open(invalid).err().unwrap().contains("drag and drop"));
+    }
 }

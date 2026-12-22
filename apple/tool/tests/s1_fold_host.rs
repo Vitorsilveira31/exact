@@ -1246,8 +1246,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
         include_str!("../../swift/ScrollGeometry.swift"),
     );
     let anim = include_str!("navigation/FoldLayoutAnimation.swift");
-    let (geometry, _) = include_str!("../../swift/GestureBridge.swift")
-        .split_once("@MainActor\nprivate func resizeHeightDrag")
+    let (geometry, _) = include_str!("../../motion/ReorderGesture.swift")
+        .split_once("@MainActor\nprivate func reorderLiftRect")
         .unwrap();
 
     let tmp = tempfile::tempdir().unwrap();
@@ -1353,8 +1353,8 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
     let cards = viewport_seed("cards", "position.right = false", "position.right = true");
     let follow_bin = viewport_seed(
         "follow_rows",
-        "position.bottom = false",
-        "position.bottom = true",
+        "if position.bottom && scroll.contentSize.height > height",
+        "if false && scroll.contentSize.height > height",
     );
     let stale_bin = viewport_seed(
         "stale_origin",

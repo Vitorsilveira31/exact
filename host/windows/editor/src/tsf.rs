@@ -583,6 +583,10 @@ impl Store {
         Ok(doc.text.slice(range).into())
     }
 
+    pub fn has_pending_edits(&self) -> bool {
+        !self.edits.try_borrow().is_ok_and(|edits| edits.is_empty())
+    }
+
     pub fn take_edits(&self) -> Vec<Edit> {
         self.edits.take()
     }

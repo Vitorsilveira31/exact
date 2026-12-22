@@ -12,6 +12,8 @@ mod ios;
 mod macos;
 #[path = "support/mobile.rs"]
 mod mobile;
+#[path = "table/recipes.rs"]
+mod recipes;
 #[path = "table/reference.rs"]
 mod reference;
 #[path = "table/signing.rs"]

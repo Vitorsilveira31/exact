@@ -1,9 +1,14 @@
 use super::{
-    atomic, css_whitespace, flow::only_child, inline, parity, BoxStyle, Build, Child, ClearSide,
-    Display, Document, FloatSide, FontStyle, LengthValue, LineHeight, Overflow, Position, Resolved,
-    VerticalAlign, WhiteSpace, Writing, DEFAULT_SERIF,
+    atomic, flow::only_child, inline, parity, BoxStyle, Build, Child, ClearSide, Display, Document,
+    FloatSide, FontStyle, LengthValue, LineHeight, Overflow, Position, Resolved, VerticalAlign,
+    WhiteSpace, Writing, DEFAULT_SERIF,
 };
 use crate::mutations::{ElementRef, ScriptAction};
+
+pub(super) fn css_whitespace(text: &str) -> bool {
+    text.bytes()
+        .all(|c| matches!(c, b' ' | b'\n' | b'\t' | b'\r'))
+}
 
 pub(super) fn plain_block(s: &Resolved) -> bool {
     s.unstyled && s.display == Display::Block && s.writing == Writing::default()
@@ -154,7 +159,7 @@ impl Build<'_, '_, '_> {
         {
             return Err("font".into());
         }
-        self.unverified_rows.push(index);
+        self.lines.unverified_rows.push(index);
         Ok(())
     }
 
@@ -317,7 +322,7 @@ impl Build<'_, '_, '_> {
             })
     }
 
-    fn serif_line(&self, i: usize) -> bool {
+    pub(super) fn serif_line(&self, i: usize) -> bool {
         let text = &self.computed[i].text;
         self.styles[i].writing == Writing::default()
             && text.font.font.at_size(text.font.size) == DEFAULT_SERIF
@@ -364,15 +369,107 @@ impl Build<'_, '_, '_> {
         }
     }
 
-    pub(super) fn serif_spaces(&self, index: usize, children: &[Child]) -> bool {
-        !self.doc.quirks
-            && self.doc.actions.is_empty()
-            && self.styles[index].display == Display::Block
-            && self.serif_line(index)
-            && children.iter().all(|child| match child {
-                Child::Text(t) => css_whitespace(t),
-                Child::Element(id) => self.baseline_atom(*id),
+    // Block flex containers get their width from the body or a fixed
+    // inline block. Moving that block to another line leaves the offer intact.
+    fn flex_widths(&self, body: usize) -> bool {
+        let doc = self.doc;
+        let flex = |i: usize| self.styles[i].display == Display::Flex;
+        let wrapper = |i: usize| {
+            let s = &self.computed[i].style;
+            s.display == Display::InlineBlock
+                && s.size[0].is_nonneg_finite_px()
+                && only_child(doc, i).is_some_and(flex)
+        };
+        let direct = |i: usize| doc.elements[i].parent == Some(body);
+        doc.elements[body].name == "body"
+            && !doc.quirks
+            && doc.single_static_check()
+            && plain_block(&self.styles[0])
+            && plain_block(&self.styles[body])
+            && !doc
+                .rules
+                .iter()
+                .any(|r| r.reads_later_siblings() || r.styles_first_line())
+            && self.before_boxes.iter().all(Option::is_none)
+            && !self.subtree_needs_text_metrics(body)
+            && self.computed.iter().all(|c| {
+                c.style.position == Position::Static
+                    && c.style.float == FloatSide::None
+                    && c.style.writing == Writing::default()
             })
+            && doc.elements[body]
+                .children
+                .iter()
+                .all(|child| match *child {
+                    Child::Text(ref t) => css_whitespace(t),
+                    Child::Element(i) => flex(i) || wrapper(i) || self.baseline_atom(i),
+                })
+            && crate::compare::only_subtree_geometry(
+                doc,
+                |i, axis| {
+                    axis == 0
+                        && flex(i)
+                        && (direct(i)
+                            || doc.elements[i]
+                                .parent
+                                .is_some_and(|p| direct(p) && wrapper(p)))
+                },
+                |_| false,
+            )
+    }
+
+    // check-layout-th.js counts the leading log as a test and accumulates
+    // expectations over the call. The status text fits on its own line,
+    // bounded by the body strut and the following block flex container.
+    pub(super) fn flex_progress_log(&self) -> Option<usize> {
+        let doc = self.doc;
+        let &[body, log] = doc.checked.first()?.as_slice() else {
+            return None;
+        };
+        let node = &doc.elements[log];
+        if doc.checked.len() < 2
+            || node.name != "div"
+            || node.attrs.len() != 1
+            || !node.children.is_empty()
+            || doc.unique_id("log") != Some(log)
+            || !self.flex_widths(body)
+        {
+            return None;
+        }
+        let mut siblings = doc.elements[body].children.iter().filter_map(|c| match c {
+            Child::Element(i) => Some(*i),
+            _ => None,
+        });
+        let rules = doc.cascades().nth(log)?.ok()?.physical(Writing::default());
+        (siblings.next() == Some(log)
+            && self.styles[siblings.next()?].display == Display::Flex
+            && self.styles[log].display == Display::InlineBlock
+            && matches!(self.styles[log].font.line_height,
+                LineHeight::Px(n) | LineHeight::Factor(n) if n == 0.)
+            && rules
+                .keys()
+                .all(|k| matches!(k.as_str(), "display" | "line-height")))
+        .then_some(log)
+    }
+
+    pub(super) fn serif_spaces(&self, index: usize, children: &[Child]) -> bool {
+        if self.doc.quirks
+            || !self.doc.actions.is_empty()
+            || self.styles[index].display != Display::Block
+            || !self.serif_line(index)
+        {
+            return false;
+        }
+        if children.iter().all(|child| match child {
+            Child::Text(t) => css_whitespace(t),
+            Child::Element(id) => self.baseline_atom(*id),
+        }) {
+            return true;
+        }
+        if self.doc.elements[index].name != "body" {
+            return false;
+        }
+        self.flex_progress.is_some() || self.doc.stable_when_logging() && self.flex_widths(index)
     }
 
     pub(super) fn atomic_gaps(&self, index: usize, children: &[Child]) -> bool {

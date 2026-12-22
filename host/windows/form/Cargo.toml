@@ -24,6 +24,7 @@ bench = false
 
 [features]
 note-search = ["documents", "dep:exact-fs", "exact-windows/file-picker", "exact-windows/picker-result", "exact-windows/button-access", "exact-windows/list-seek", "exact-windows/system-theme"]
+field-drop = ["documents", "exact-windows/field-drop"]
 format-bar = ["documents"]
 apps = []
 documents = ["markdown", "dep:tempfile", "windows/Win32_UI_Controls_Dialogs", "windows/Win32_Storage_FileSystem"]
