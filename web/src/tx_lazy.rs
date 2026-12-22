@@ -472,36 +472,6 @@ r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
 }
 
 #[cfg(test)]
-pub(crate) fn wrap_document(
-    plan: &Plan,
-    html: &str,
-) -> Option<(String, Option<(String, Vec<u8>)>)> {
-    let cand = analyze_document(plan, "", html, false, fixture_boot(html))?;
-    let payload = build_wrap_payload(
-        &html[cand.body.clone()],
-        cand.boot,
-        cand.is_startup,
-        None,
-        plan,
-    )?;
-    match payload {
-        BuiltWrap::External {
-            boot_path,
-            sri,
-            js_bytes,
-        } => {
-            let out = apply_external_wrap(html, &cand, &boot_path, &sri, None);
-            Some((out, Some((boot_path, js_bytes))))
-        }
-        BuiltWrap::Inline(door_body) => {
-            let mut out = html.to_owned();
-            out.replace_range(cand.body, &door_body);
-            Some((out, None))
-        }
-    }
-}
-
-#[cfg(test)]
 pub(crate) fn fixture_boot(html: &str) -> Boot {
     let (_, start, end, _) = find_main_iife_span(html).unwrap();
     let body = &html[start..end];
@@ -594,6 +564,17 @@ mod tests {
     use super::*;
     use crate::tests::{options, publish};
 
+    fn wrap_document(plan: &Plan, html: &str) -> (String, BTreeMap<String, Vec<u8>>) {
+        let opts = options(".".as_ref(), "out".as_ref());
+        let mut census = Census::default();
+        census.boots.insert("index.html".into(), fixture_boot(html));
+        let docs = BTreeSet::from(["index.html".to_owned()]);
+        let mut files = BTreeMap::from([("index.html".into(), html.as_bytes().to_vec())]);
+        maybe_wrap_documents(plan, &opts, &census, &docs, &mut files);
+        let page = String::from_utf8(files.remove("index.html").unwrap()).unwrap();
+        (page, files)
+    }
+
     #[test]
     fn seeded_tx_lazy_door_wraps_large_cold_patch_and_skips_small_apps() {
         let compiled = contract::compile("component App\n  state n = 0\n  action inc\n    n = n + 1\n  view\n    button press=inc\n      text `${n}`\n").unwrap();
@@ -604,9 +585,8 @@ mod tests {
         );
         big_html.push_str(&pad);
         big_html.push_str("})();</script></div></body></html>");
-        let (wrapped, ext) =
-            wrap_document(&plan, &big_html).expect("large coldPatch script must wrap");
-        assert!(ext.is_none());
+        let (wrapped, ext) = wrap_document(&plan, &big_html);
+        assert!(ext.is_empty());
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         assert!(wrapped.contains("on(r,'pointerdown'"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
@@ -617,15 +597,23 @@ mod tests {
         );
         startup_html.push_str(&pad);
         startup_html.push_str("})();</script></div></body></html>");
-        let (swrapped, sext) =
-            wrap_document(&plan, &startup_html).expect("large startup script must externalize");
-        let (path, js_bytes) = sext.expect("startup doc must emit external boot module");
+        let (swrapped, files) = wrap_document(&plan, &startup_html);
+        assert_eq!(files.len(), 1);
+        let (path, js_bytes) = files.first_key_value().unwrap();
         assert!(path.starts_with("regions/") && path.ends_with(".js"));
         assert!(swrapped.contains(&format!(
             "<script defer src=\"/{path}\" integrity=\"sha256-"
         )));
         assert!(swrapped.contains("r._eq=[]"));
-        let js_str = std::str::from_utf8(&js_bytes).unwrap();
+        let with_head = startup_html.replace("<body>", "<head><title>T</title></head><body>");
+        let (preloaded, _) = wrap_document(&plan, &with_head);
+        let (head, body) = preloaded.split_once("</head>").unwrap();
+        assert!(head.contains(&format!(
+            r#"<link rel="preload" as="script" fetchpriority="high" href="/{path}""#
+        )));
+        assert!(body.contains(&format!(r#"<script defer src="/{path}""#)));
+
+        let js_str = std::str::from_utf8(js_bytes).unwrap();
         assert!(js_str.contains(
             "const r=document.body,iu=location.pathname+location.search;function _boot(_s,initUrl){"
         ));
@@ -643,12 +631,14 @@ mod tests {
         )
         .unwrap();
         let keys = Plan::new(&keys);
-        assert!(can_wait_for_input(&keys));
-        assert!(wrap_document(&keys, &startup_html).is_none());
+        assert!(wrap_document(&keys, &big_html)
+            .0
+            .contains("on(self,'keydown',wake);"));
+        assert_eq!(wrap_document(&keys, &startup_html).0, startup_html);
 
         // Seeded small script (< MIN_LAZY_SCRIPT_BYTES) stays eager inline (P9).
         let small_html = "<!doctype html><html><body><div><button>0</button><script>(()=>{const r=document.currentScript.parentElement;let coldPatch=false;coldPatch=true;})();</script></div></body></html>";
-        assert!(wrap_document(&plan, small_html).is_none());
+        assert_eq!(wrap_document(&plan, small_html).0, small_html);
     }
 
     #[test]
@@ -730,35 +720,6 @@ component App
         assert!(
             wired.contains("parent.insertBefore(node,anchors[i])"),
             "coldHeads must insert at exact index via captured anchors"
-        );
-    }
-
-    #[test]
-    fn external_startup_lazy_boot_emits_high_priority_head_preload() {
-        let mut html = String::from(
-            "<!doctype html><html><head><title>T</title></head><body>\
-<script data-exact-route-requests></script>\
-<script>(()=>{const r=document.currentScript.parentElement;document.currentScript.remove();\
-let coldPatch=true;",
-        );
-        html.push_str(&" ".repeat(25_000));
-        html.push_str("if(!startupBoundary(activate))activate();})();</script></body></html>");
-        let compiled = contract::compile("component App\n  view\n    text \"ok\"\n").unwrap();
-        let plan = Plan::new(&compiled);
-        let (wrapped, ext) = wrap_document(&plan, &html).expect("wrapped external defer");
-        let (boot_path, _) = ext.expect("external defer module");
-        let preload = format!(
-            "<link rel=\"preload\" as=\"script\" fetchpriority=\"high\" href=\"/{boot_path}\""
-        );
-        let preload_pos = wrapped.find(&preload).expect("head preload link");
-        let head_end = wrapped.find("</head>").expect("closing head");
-        assert!(
-            preload_pos < head_end,
-            "preload link must appear inside <head>"
-        );
-        assert!(
-            wrapped.contains(&format!("<script defer src=\"/{boot_path}\"")),
-            "matching defer script must be emitted"
         );
     }
 
