@@ -20,6 +20,8 @@ pub enum Format {
     Bullet,
     Ordered,
     Quote,
+    Indent,
+    Outdent,
 }
 
 #[cfg(windows)]
@@ -536,6 +538,8 @@ impl Markdown {
             Format::Bullet => md::Command::Bullet,
             Format::Ordered => md::Command::Ordered,
             Format::Quote => md::Command::Quote,
+            Format::Indent => md::Command::Indent,
+            Format::Outdent => md::Command::Outdent,
         };
         let local = md::Range::new((at.start - base) as u32, (at.end - base) as u32);
         let edit = md::edit(&source, local, command);

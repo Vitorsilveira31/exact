@@ -90,7 +90,9 @@ button-access = [
     "windows/Win32_System_Variant",
     "windows/Win32_UI_Accessibility",
 ]
+full-screen = []
 player = [
+    "full-screen",
     "button-access",
     "paired-arrows",
     "file-picker",

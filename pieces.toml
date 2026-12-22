@@ -396,6 +396,7 @@ seeded = "cargo test -p exact-governs --test pieces seeded_"
 interface = "cli/op/src/lib.rs"
 ceiling = 7750
 grow = [
+  [37, "Report Windows packaging blockers and share the command for inspecting a build plan (LLP 1209.002 D1)."],
   [-46, "Fit Windows Android resource staging within the existing CLI budget (LLP 1209.002 D1)."],
   [46, "Stage Windows Android resources and check host compatibility before packaging (LLP 1209.002 D1)."],
   [41, "Check each configured app target and collect its diagnostics before verification (LLP 1258.003 D4.2)."],
@@ -3802,6 +3803,7 @@ seeded = "cargo test -p exact-windows-editor seeded_"
 interface = "host/windows/editor/src/lib.rs"
 ceiling = 4989
 grow = [
+  [4, "Map both indentation commands to shared Markdown edits (LLP 1197 D2)."],
   [3, "Refuse a text drop while the editor has undelivered changes (LLP 1197 D2)."],
   [36, "Locate the insertion marker in a visible editor without moving the selection during a drag (LLP 1197 D2)."],
   [6, "Capture the unlocked revision of an editable draft for a field command (LLP 1197 D2)."],
@@ -3879,6 +3881,8 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [94, "Let an opted-in window fill its monitor and restore its previous placement with F11 or Escape (LLP 1197 D1)."],
+  [2, "Let a document change indentation from the Format menu (LLP 1197 D2)."],
   [298, "Receive a bounded Unicode copy at the marked insertion point of an opted-in Windows field (LLP 1197 D2)."],
   [142, "Offer a blank document in the Windows Open dialog and start Sheet without reading a file (LLP 1197 D1)."],
   [16, "Honor one initial focus request in a display with permanent inputs and keep Escape available in a focused picker (LLP 1197 D2)."],

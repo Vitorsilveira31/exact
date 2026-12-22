@@ -304,7 +304,10 @@ impl Layout {
                 && (!empty || check_text)
                 && (ratio_inline_floor
                     || (c.inner[0].is_none()
-                        && (c.main == 0 || intrinsic_ratio || orthogonal_fit))));
+                        && (c.main == 0
+                            || intrinsic_ratio
+                            || orthogonal_fit
+                            || c.fits_widest_item(s, &space)))));
         let phase = if check_text {
             Phase::CheckText { inline_size }
         } else {

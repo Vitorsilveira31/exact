@@ -203,15 +203,7 @@ impl LayoutJob {
                             self.state.arena.release(old);
                         }
                     }
-                    self.record_observation(
-                        None,
-                        node,
-                        solver,
-                        CacheInput::Box(CacheKind::Layout, space_id, self.tree.epoch(node)),
-                        FrameAnswer::Layout(new_frag),
-                        (self.state.last_root_run_serial != 0)
-                            .then_some(self.state.last_root_run_serial),
-                    );
+                    self.record_root(node, solver, space_id, new_frag);
                     out.receive(heap.len(), (node, true, receipt));
                     continue;
                 }
@@ -379,7 +371,7 @@ impl LayoutJob {
                             }
                         }
                     }
-                    self.save_observed_for_txn(node);
+                    self.state.save_observed_for_txn(node);
                     let obs = self.state.caches.observation_mut(&node).unwrap();
                     // Replay replaces each answer in order, including the standing prefix.
                     updated.install_into(&mut obs.questions);

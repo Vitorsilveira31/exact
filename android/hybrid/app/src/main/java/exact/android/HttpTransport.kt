@@ -306,7 +306,9 @@ interface HttpBackend {
  * (`E18`), enforces streaming `maxBytes` (`E15`), and drains `errorStream` to keep HTTP/1.1
  * sockets reusable.
  */
-class PooledUrlConnectionBackend : HttpBackend {
+class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBackend {
+    constructor() : this(32)
+
     init {
         // Android's HttpURLConnection keep-alive pool defaults to 5 connections/host unless
         // raised before first use; lift to 32 for API 29-30 fallback parity with HttpEngine.
@@ -319,8 +321,8 @@ class PooledUrlConnectionBackend : HttpBackend {
     }
 
     private val pool: ExecutorService = ThreadPoolExecutor(
-        32,
-        32,
+        parallelism,
+        parallelism,
         30L,
         TimeUnit.SECONDS,
         LinkedBlockingQueue(),
@@ -418,11 +420,11 @@ class PooledUrlConnectionBackend : HttpBackend {
             if (body.isNotEmpty()) {
                 conn.doOutput = true
                 conn.setFixedLengthStreamingMode(body.size)
+                // disconnect() can have no effect until outputStream opens the connection.
+                if (cancelled.get()) return cancelledReply()
                 conn.outputStream.use { it.write(body) }
             }
-            if (cancelled.get()) {
-                return HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled", HTTP_FAIL_CATEGORY_CANCELLED)
-            }
+            if (cancelled.get()) return cancelledReply()
             val code = conn.responseCode
             if (code in 300..399 && code != 304) {
                 drainQuietly(conn)
@@ -458,16 +460,7 @@ class PooledUrlConnectionBackend : HttpBackend {
             var total = 0
             stream.use { input ->
                 while (true) {
-                    if (cancelled.get()) {
-                        return HttpReply(
-                            0,
-                            emptyList(),
-                            null,
-                            HTTP_FAIL_REFUSED,
-                            "cancelled",
-                            HTTP_FAIL_CATEGORY_CANCELLED,
-                        )
-                    }
+                    if (cancelled.get()) return cancelledReply()
                     val n = input.read(tmp)
                     if (n <= 0) break
                     total += n
@@ -499,6 +492,9 @@ class PooledUrlConnectionBackend : HttpBackend {
             }
         }
     }
+
+    private fun cancelledReply() =
+        HttpReply(0, emptyList(), null, HTTP_FAIL_REFUSED, "cancelled", HTTP_FAIL_CATEGORY_CANCELLED)
 
     private fun drainQuietly(conn: HttpURLConnection) {
         try {

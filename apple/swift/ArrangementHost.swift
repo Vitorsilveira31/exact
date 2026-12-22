@@ -220,10 +220,7 @@ private final class Arrangements {
     let payload = stringBytes {
       exact_snapshot_side_text(scene.raw, SceneTable.nativeviewdata.rawValue, UInt64(id), $0)
     }
-    let prefix = "arranged-panes\0"
-    guard payload.hasPrefix(prefix) else { return nil }
-    let data = Data(payload.dropFirst(prefix.count).utf8)
-    return try? JSONDecoder().decode(ArrangementSettings.self, from: data)
+    return ArrangementSettings.decode(payload, prefix: "arranged-panes\0")
   }
 
   private func remove(_ host: SessionView, _ id: UInt32, _ pair: Pair) {

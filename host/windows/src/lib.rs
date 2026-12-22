@@ -248,6 +248,9 @@ pub enum MediaFiles {
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// Let F11 toggle the window frame and Escape restore it.
+    #[cfg(feature = "full-screen")]
+    const FULL_SCREEN: bool = false;
     /// Expose visible command buttons outside scrolling content.
     #[cfg(feature = "button-access")]
     const COMMAND_BUTTONS: bool = false;

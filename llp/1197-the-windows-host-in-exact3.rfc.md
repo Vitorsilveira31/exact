@@ -25,6 +25,16 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
   in Contract. Keep TypeScript's per-file diagnostics for imported code.
+- **Full screen.** Link `full-screen` and set `Sources::FULL_SCREEN` for
+  a Windows display such as Player. With the display focused and no
+  pointer capture, plain F11 toggles the [window frame](https://devblogs.microsoft.com/oldnewthing/20100412-00/?p=14353).
+  Keep the current window and fit its client to its monitor. Save
+  [placement](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-windowplacement)
+  per window. Restore it on F11 or Escape before handling another
+  Escape in Contract. Ignore repeats of both plain keys. Keep the
+  queue, playback and picture size choice in Contract.
+  [Check](../host/windows/tests/desktop/player.rs) normal and
+  maximized windows and the original bounds after Restore.
 - **Keyboard focus.** Use the [two Windows focus borders](https://learn.microsoft.com/en-us/windows/apps/develop/input/guidelines-for-visualfeedback)
   for authored faces on a DirectWrite display. Keep the inversion
   of built-in button faces. Inset both strokes so a clipped row
@@ -313,6 +323,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Bind the filtered index on the button so Tab also changes the
   target. Use the stable entry key for both reveal and focus.
   Release the selected keys on a filter edit.
+  **Select same extension on page** in the shortcut menu replaces
+  the selection with files on the filtered page that share the
+  selected file’s final extension. Compare the lowercase suffixes
+  after the last dot. Require text before and after that dot and
+  at least two files. Keep the chosen file as the range anchor.
+  [Check a folder, a dotfile and a match outside the viewport](../host/windows/tests/files/selection.rs).
   Ctrl+A selects the current filtered page. Preserve
   native text selection in the filter. Resolve both ends by entry
   key in the same ordered page. Reveal the active end and show the
@@ -814,6 +830,14 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     Deliver the first completion to the window even while minimized.
     [Check](../host/windows/tests/player/turn.rs) replacement followed by
     replay of the original track and a duplicate completion.
+  - **Stop at end** applies to the current playback only. On completion,
+    show the finished track and pause before repeating or advancing.
+    Show **Stops here** and then **Finished** on the current row.
+    Omit the next track label until playback can advance again.
+    Preserve the repeat setting. Tie the control to the playback session
+    so a held command cannot follow a track change. Reordering preserves
+    the request. Replacing the track, a playback error or completion
+    clears it. [Check audio, video, reordering, cancellation and replay](../host/windows/tests/player/commands.rs).
   - With `Sources::MEDIA_VOLUME`, admit `volume` and `muted` on audio and
     video. Clamp volume to 0 through 1. Publish zero while muted and
     preserve the authored level. Send changes even when no pixels
@@ -956,7 +980,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     position survive expansion and resize. Move focus to the size
     button when hiding the queue. Keep playback controls reachable.
     Escape restores the playing row. Changing tracks reveals the new
-    row. Repeating a track keeps the chosen size.
+    row. Repeating a track keeps the chosen size. On wide displays,
+    [centre the controls](../apps/player/app.contract) and queue in
+    at most 960 layout pixels. Let the picture grow independently
+    and keep its dark surround when the queue is hidden.
+    [Check](../host/windows/tests/player/commands.rs) the picture
+    area, control bounds and pointer targets at 2,560 by 900.
 - **Tabular input.** [Open](../host/windows/sheet/main.rs) one regular
   UTF-8 table of at most 64 KiB at launch. Answer `tableText` from that
   snapshot. Keep the path out of the plan. Compile and check
@@ -1083,8 +1112,12 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
     the result in subsequent formulas. [Check individual charges,
     fill, undo and export](../host/windows/tests/sheet/conditions.rs)
     with [Tickets](../apps/sheet/Tickets.tsv).
-  - Evaluate `IF(test, yes, no)` with numeric arguments. The test
-    accepts one arithmetic expression or two joined by `=`, `<>`,
+  - Evaluate `IF(test, yes, no)` with numeric branches. A test with a
+    quoted label compares it to a cell or literal using `=` or `<>`.
+    Trim both labels and compare their uppercase forms. A blank
+    cell matches an empty label. Numbers never match labels.
+    [Check balances by payment status](../apps/sheet/Invoices.tsv).
+    A numeric test accepts one expression or two joined by `=`, `<>`,
     `<`, `<=`, `>` or `>=`. Zero alone is false. Compare finite
     values before display rounding. Parse the whole conditional
     before any reads. Count nested calls against the same syntax
@@ -4799,6 +4832,11 @@ dismissal against the picker window itself.
     replace a task marker. Keep the selection and restore the full
     source, including check marks, on undo. Reuse the field's
     captured edit target. [Check each menu command and its undo](../host/windows/form/tests/desktop/actions.rs).
+  - Offer **Increase indent** and **Decrease indent** on Format.
+    Apply the shared indentation command to the lines touched by the
+    selection. Keep Tab for focus navigation. [Check both directions
+    and undo](../host/windows/editor/tests/tsf.rs) on a partial
+    selection across checked and unchecked tasks.
   - In Markdown documents, add next and previous heading to Search.
     Ctrl+Page Down and Ctrl+Page Up move from the active caret, skip
     its line and wrap once. Ignore key repeats. Use the [shared heading

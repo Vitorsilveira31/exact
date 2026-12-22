@@ -59,14 +59,6 @@ pub(crate) fn intrinsic_row_bounds(style: &BoxStyle, kind: &QuestionKind) -> [bo
     [limits.minimum, limits.maximum]
 }
 
-pub(crate) fn border_box(size: LayoutSize) -> LayoutRect {
-    LayoutRect {
-        width: size.width,
-        height: size.height,
-        ..Default::default()
-    }
-}
-
 pub(crate) struct BoxGeometry {
     pub writing: Writing,
     pub text_orientation: TextOrientation,

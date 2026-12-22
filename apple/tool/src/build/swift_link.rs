@@ -199,21 +199,18 @@ pub(super) fn select_opt_in_hosts(
     sources: &mut Vec<PathBuf>,
     own: &core_product::Selected,
 ) -> Result<swift_hooks::SwiftHooks> {
-    sources.swift(own.config.audio, "video/Audio");
+    use exact_core_link as link;
+    let reloadable = resident || dynamic_core;
     let host = |used: bool, name: &str| -> Result<bool> {
         reject_if!(canvas && used => crate::admit::canvas_conflict(name).into());
         Ok(!canvas && (resident || used))
     };
-    let video = host(exact_core_link::plan_uses_video(plan), "<video>")?;
-    if video {
-        sources.push(root().join("apple/video/VideoView.swift"));
-        sources.swift(
-            resident || exact_core_link::plan_uses_video_controls(plan),
-            "video/PlaybackControls",
-        );
-    }
-    let reloadable = resident || dynamic_core;
-    let app_accent = exact_core_link::app_accent(plan);
+    let video = host(link::plan_uses_video(plan), "<video>")?;
+    let controls = video && (resident || link::plan_uses_video_controls(plan));
+    sources.swift(own.config.audio, "video/Audio");
+    sources.swift(video, "video/VideoView");
+    sources.swift(controls, "video/PlaybackControls");
+    let app_accent = link::app_accent(plan);
     let button = reloadable || selection::native(plan, "Button");
     let mut hooks = swift_hooks::SwiftHooks {
         video,
@@ -228,10 +225,7 @@ pub(super) fn select_opt_in_hosts(
         file_picker: selection::file_picker(plan, canvas, reloadable),
         date_picker: selection::DatePickers::select(plan, canvas, reloadable),
         radio_segments: reloadable || selection::radio_segments(plan),
-        material: host(
-            exact_core_link::plan_uses_material(plan),
-            "native glass/materials",
-        )?,
+        material: host(link::plan_uses_material(plan), "native glass/materials")?,
         uses_transform: selection::uses_box_transforms(plan),
         ..Default::default()
     };
@@ -260,27 +254,26 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
-    (hooks.box_shadow, hooks.transform, hooks.scroll_edge) =
-        swift_hooks::window_hooks::attach_effect_hosts(
-            plan,
-            canvas,
-            resident,
-            dynamic_core,
-            hooks.uses_transform,
-            sources,
-        );
-    hooks.motion = super::motion::select(plan, canvas, resident, dynamic_core, sources)?;
-    sources.swift(hooks.motion && hooks.box_shadow, "motion/ShadowExit");
-    hooks.refresh = host(exact_core_link::plan_uses_refresh(plan), "pull-to-refresh")?
-        || (!canvas && dynamic_core);
-    hooks.native_tab_bar = host(
-        exact_core_link::plan_uses_native_tab_bar(plan),
-        "native UITabBarController",
-    )?;
+    swift_hooks::window_hooks::attach_effect_hosts(&mut hooks, plan, canvas, reloadable, sources);
+    let motion = link::plan_uses_animations(plan) || link::plan_uses_press_feedback(plan);
+    reject_if!(canvas && motion => "UIKit motion is unavailable for Canvas plans");
+    hooks.motion = !canvas && (reloadable || motion);
+    if hooks.motion {
+        let tracks = ["KeyframeTracks", "MotionHost", "MotionKeyframes"];
+        sources.group("motion", &tracks);
+        sources.swift(hooks.box_shadow, "motion/ShadowExit");
+        hooks.keyframe_shadows =
+            hooks.box_shadow && (reloadable || super::motion::keyframe_shadows(plan));
+        sources.swift(hooks.keyframe_shadows, "motion/ShadowKeyframes");
+    }
+    hooks.refresh =
+        host(link::plan_uses_refresh(plan), "pull-to-refresh")? || (!canvas && dynamic_core);
+    let tabs = link::plan_uses_native_tab_bar(plan);
+    hooks.native_tab_bar = host(tabs, "native UITabBarController")?;
     hooks.app_fonts = exact_apple_stamp::plist::collect_bundled_fonts(app_dir, plan);
     let uses_custom_fonts = !hooks.app_fonts.is_empty()
-        || exact_core_link::plan_uses_custom_fonts(plan)
-        || exact_core_link::plan_uses_font_typography(plan);
+        || link::plan_uses_custom_fonts(plan)
+        || link::plan_uses_font_typography(plan);
     hooks.custom_fonts = reloadable || uses_custom_fonts;
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.native_tab_bar, "tabs/TabBarHost");

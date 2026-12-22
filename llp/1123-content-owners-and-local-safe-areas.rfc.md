@@ -173,6 +173,22 @@ padding floor. Require zero text measurements and zero solver work at
 82 and 47, where the used padding stays fixed. Narrowing the available
 width must still allow text to wrap.
 
+For a vertical bar the page supplies a preference. The navigation
+item specifies which controls to compress. Custom containers defer
+to the selected child. Read the resolved edge from the local trait
+and the resulting insets from the controller. A compression request
+does not predict the side or size of the bar.
+
+On iOS a final direct row with `role="toolbar"` and literal
+`toolbarPlacement="bottom"` supplies the page’s toolbar items. A plain
+empty view between or beside actions denotes flexible space. Use
+`view flex=1` to keep that spacing in the authored layout. Preserve
+the row when any visible child cannot project or there is no action.
+A projected action crosses only its own row’s cover. A disabled item
+and a spacer cannot dispatch. The navigation controller shows the
+destination’s toolbar and restores the source’s on cancellation.
+The scroller uses its automatic inset once.
+
 ### D13 — Reach and extension
 
 A background can extend into a band without moving its label or changing
@@ -252,15 +268,15 @@ animation, focus or pixels.
 | C1, C2, C3 | Portrait bands, landscape sides and status bar changes clear once. | LLP 1245.000 S3 root fit, including a visibility change at fixed width. |
 | C4, C5 | Rotation and tiled windows use coherent view bounds. | Rotate an open sheet and resize the containing window independently of the display. |
 | C6 | The embedder places the session and reserves space through the child controller. | In `s1_fold_host`, resize a child session inside a screen and vary the child controller’s insets at fixed size. Check the allocation, local edges and unchanged outer session. |
-| C7, C8, C9, C10 | Inline title, large title, cancelled pop and search preserve the visible row. | D12, LLP 1263.002 and LLP 1263.004. Sample the first and cancelled transition frames. |
-| C11, C11a, C11b | Tab placement, minimisation and a projected toolbar follow the selected controller. | Duo Lab Moving Edge. Repeat in a collapsed split. |
-| C12, C12a, C13, C14 | A projected header vacates its slot. A vertical bar, cover strip and inner bars clear the reported edge. | LLP 1245.000 S4. Change orientation and strip side independently. |
+| C7, C8, C9, C10 | Inline title, large title, cancelled pop and search preserve the visible row. | `moving_edge_applies_bar_settings_and_moves_the_first_row_once` checks the guide, mounted field and row through Back. Sample cancelled transitions separately under LLP 1263.002 and LLP 1263.004. |
+| C11, C11a, C11b | Tab placement, minimisation and a projected toolbar follow the selected controller. | Duo Lab Moving Edge and Bottom toolbar. Repeat in a collapsed split. |
+| C12, C12a, C13, C14 | A projected header vacates its slot. A vertical bar, cover strip and inner bars clear the reported edge. | Duo Lab Vertical bar and LLP 1245.000 S4. Change orientation and strip side independently. |
 | C14a, C15 | Active camera occlusion and fold segments have separate coordinates. | D16 checks controller-local activity through a fold. Camera activation still needs a separate observation. |
 | C16, C17, C23 | The document keeps its size during a cancelled drag on one segment and through dismissal. | `duo_page_sheet_keeps_the_document_allocation` checks that the page travels and returns while its scroll view follows the local guide. |
 | C18, C24a, C26 | Changing stops changes local bounds, background interaction and residual keyboard clearance. | `duo_sheet_detents_follow_the_live_presentation` checks the undimmed stop and types into the Medium sheet. Compare each scroll view with its own guide and the keyboard. |
 | C19, C20 | Floating and compact-height sheets follow their own guides. | `duo_form_sheet_follows_the_window_edge` and `duo_sheet_detents_follow_the_live_presentation` check floating placement and edge attachment through rotation. |
 | C21, C22 | Full-screen and nested presentations resolve the immediate owner. | `duo_fullscreen_clears_the_window_and_restores_the_presenter` and `duo_nested_sheets_follow_the_immediate_presenter`. |
-| C24, C24b, C24c | Content-sized sheets, adapting popovers and fitted panes settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` covers the sheet. Measure the popover arrow and fitted pane independently. |
+| C24, C24b, C24c | Content-sized sheets, adapting popovers and fitted panes settle against native placement. | `fit_sheet_measures_children_while_owner_updates_edges_and_width` checks layout. `duo_sheet_detents_follow_the_live_presentation` checks the mounted sheet after growth and shrinkage. Measure the popover arrow and fitted pane independently. |
 | C25, C27, C28, C29, C29a | Docked, floating and hardware keyboards preserve reveal, resize policy and tracking. | D7 and `geometry_keyboard_tracking_is_measured_independently_of_frame_and_depth`. Check caret visibility with each keyboard. |
 | C30, C31, C32 | Artwork can reach an edge while its controls honour an opt-out and minimum padding. | D4, D5 and LLP 1263.001. Compare the image and control frames separately. |
 | C33, C33a, C40 | Adjacent and contained scrollers keep content, tracks and effects independent. | D14 and LLP 1245.000 S3. Insert a composer and repeat at both ends. |

@@ -75,6 +75,8 @@ mod calculation;
 mod canonical;
 mod canonical_bytes;
 pub mod child_list;
+mod cold_child;
+pub use cold_child::{border_box, ChildSummary};
 pub mod fragment;
 mod host;
 pub use host::{HostAxis, HostBlock};

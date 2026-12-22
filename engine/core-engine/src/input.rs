@@ -1054,10 +1054,7 @@ where
             && exact_core_plan::native_tables::appkit_window_name(link_target)
             && url.starts_with('/')
             && !url.starts_with("//");
-        if !named
-            && !link_target.eq_ignore_ascii_case("_blank")
-            && !link_target.starts_with("_exact_")
-        {
+        if !named && !exact_core_plan::native_tables::new_window_target(link_target) {
             return None;
         }
         let session = self.session.as_ref()?;

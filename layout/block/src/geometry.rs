@@ -168,6 +168,16 @@ pub struct Metrics {
     contained_block: Option<U>,
 }
 impl Metrics {
+    /// Whether a box of this height whose content is measured has the height its style or
+    /// its parent gave it.
+    #[inline]
+    pub(super) fn block_proof(&self, height: U) -> HeightProof {
+        if self.definite[1] && self.size[1] == Some(height) {
+            HeightProof::Definite
+        } else {
+            HeightProof::Measured
+        }
+    }
     /// The border-box block bounds resolved in this layout offer.
     pub(crate) fn block_bounds(&self) -> [U; 2] {
         [self.min[1], self.max[1]]
@@ -617,27 +627,18 @@ pub(crate) fn try_answer_empty_block(
     let width = metrics.used(0, Z);
     let height = metrics.used(1, Z);
     let size = LayoutSize { width, height };
-    let proof = if metrics.size[1].is_some_and(|h| h == height) && metrics.definite[1] {
-        HeightProof::Definite
-    } else {
-        HeightProof::Measured
-    };
     let id = ctx.arena.insert(Fragment {
         node: ctx.node,
         key: ctx.key.unwrap(),
         size,
         padding: metrics.padding,
         border: s.border,
-        overflow: LayoutRect {
-            width,
-            height,
-            ..Default::default()
-        },
+        overflow: border_box(size),
         bfc_block_offset: Some(
             sp.bfc_offset
                 .map_or(sp.margin_strut.positive + sp.margin_strut.negative, |p| p.y),
         ),
-        proof,
+        proof: metrics.block_proof(height),
         provisional: ctx.provisional,
         ..Default::default()
     });

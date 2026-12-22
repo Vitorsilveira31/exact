@@ -11,7 +11,18 @@ tests need the signed-in desktop and run one at a time. Record
 
 ## Build an app from source
 
-Start with a working app. Each guide includes its build command.
+Run `exact build windows --plan --json` to check packaging offline.
+A successful check can report `state: blocked`. The toolchain has no
+Windows packager. For a plain preview with the Contract compiler and
+the Windows runner, run these commands in your app directory.
+
+```powershell
+contract build app.contract --target windows -o app.plan
+exact-windows app.plan
+```
+
+Apps with native integrations or TypeScript need their own host.
+Each guide below includes the build command.
 
 | App | Edit the interface | Edit the logic |
 | --- | --- | --- |
@@ -30,6 +41,11 @@ column 10 of the Contract file.
 ```text
 apps/local-chat/app.contract:3:10 [type-unknown-name] unknown name `missingValue`
 ```
+
+To split Windows text in Contract, write `"\u000d\n"` for CRLF.
+The string `"\\r"` matches a backslash followed by r.
+[Chat](../../apps/chat/app.contract) handles CRLF, LF and CR while
+keeping the original message for copying.
 
 Windows checks the whole plan before opening a window, including
 hidden branches. It supports [dragging plain text](#drag-text-to-an-editor)
@@ -54,6 +70,15 @@ the window the default title, **Exact**.
 [Files](../../apps/files/app.contract) includes the path within the chosen
 folder. [Sheet](../../apps/sheet/app.contract) marks applied changes as
 unsaved until you undo them all. Typing a draft leaves the title alone.
+
+## Toggle full screen
+
+Enable `full-screen` on `exact-windows` and set `Sources::FULL_SCREEN`
+to true. Press F11 with the display focused to fill its monitor.
+Press F11 again or Escape to restore the window. A maximized window
+returns maximized. The host keeps the same window and resizes its
+content. A native input keeps its own keys. Finish a pointer drag
+before switching.
 
 ## Protect a draft on close
 
@@ -304,8 +329,9 @@ directives, blank lines, leading and trailing spaces, `#` and `%`.
 Keep the list within 64 KiB. Player accepts LF or CRLF and an optional
 UTF-8 byte order mark. A missing or extra track prevents playback.
 
-Press Space to play or pause. Ctrl+Left and Ctrl+Right move through the
-queue. Once the duration appears, click the timeline or drag its thumb.
+Space activates the focused button. With no button focused, Space
+plays or pauses the track. Ctrl+Left and Ctrl+Right move through
+the queue. Once the duration appears, click the timeline or drag its thumb.
 Release to seek. Escape cancels a drag. With the timeline focused, use
 the arrows for one second at a time. Page Up goes forward about a tenth
 of the track. Page Down goes back. Home and End go to the ends.
@@ -322,9 +348,11 @@ can land nearby. Select a track title to play it. Playback continues
 while minimized and stops at the end of the queue by default.
 
 For video, choose **Expand** or press Ctrl+E to hide the queue.
-Resize the window to give the picture more room, even while paused.
-The timeline, volume and playback controls stay available. Press
-Escape or choose **Show queue** to return to the playing row.
+Press F11 to fill the monitor, even while paused. The video can
+use the extra space. The timeline, volume and playback controls
+stay together near the centre. Press Escape once
+to restore the window. Press it again or choose **Show queue**
+to return to the playing row.
 Changing tracks also brings the queue back. The picture scales
 from a frame of at most 960 by 540 pixels.
 
@@ -350,6 +378,13 @@ track after the last. Repeat one replays the current track until
 you change modes or select a different track. Next and Previous
 still work. A playback error stops even in repeat mode. Choose
 another track or press Play to retry.
+
+To finish the current track and stop, choose **Stop at end** or press
+Ctrl+Shift+R. **Cancel stop** or the same shortcut restores normal
+playback. A scheduled stop survives pausing and reordering the queue.
+The current row reads **Stops here** and then **Finished**. The track
+stops even with Repeat on. Press Play to replay it with your previous
+Repeat setting. Changing tracks or a playback error clears the stop.
 
 Choose **Move** beside a track. **First** and **Last** send it to
 either end of the queue. **Up** and **Down** move it one place.
@@ -1054,6 +1089,17 @@ Only the chosen expression reads cells. For example,
 syntax of both expressions. Comparisons use the underlying numbers
 before display rounding. Use whole units for exact comparisons.
 
+To track payments, open [Invoices.tsv](../../apps/sheet/Invoices.tsv).
+In E3, `=IF(B3="Paid",0,C3-D3)` subtracts the deposit from the bill
+until the status is Paid. Change B3 from Late to Paid. The amount due
+falls from 500 to 260 and the overdue amount falls from 400 to 160.
+Undo restores both totals.
+
+Use `=` or `<>` with a quoted label on either side of the test. Sheet
+ignores case and surrounding spaces. A blank cell matches `""`. A
+number differs from a quoted label, even if it looks the same. Double
+a quote inside a label. An asterisk matches only an asterisk.
+
 For a total below the prices, select C2 and press Shift+Down five
 times. Choose **Sum in C8** beside the range address. This enters
 `=SUM(C2:C7)` in C8 and selects the result. Ctrl+Z removes it.
@@ -1400,6 +1446,13 @@ reach the search controls.
 Click a folder to enter it or a file to see its byte count.
 Right-click a row to open a folder or preview a file. The menu also
 offers **Copy name** and **Refresh**. Files cannot change your files.
+
+To group files, select a file and press Shift+F10. Choose **Select
+same extension on page**. For example, selecting Walk.md also marks
+Winter.trip.MD. It skips folders, Walk.md.txt and files outside the
+filtered page. A leading dot alone gives no extension. The command
+needs at least two matches. Press Ctrl+C to copy their names in
+list order or Escape to clear the group.
 
 Select a nonempty `.md` file in a name listing. Press Enter to
 preview it and Ctrl+Enter to expand it. Press Ctrl+R for **Reading
@@ -1939,6 +1992,12 @@ list. Blank lines between tasks stay blank. Press the shortcut again
 to remove the boxes. Press Ctrl+Shift+Enter on a task to check or
 uncheck it. All six commands appear on both the Format menu and
 the right-click menu.
+
+To nest tasks, select the lines and choose **Format → Increase indent**
+or press Alt+O, then C. Each line moves in two spaces. **Decrease indent**
+(Alt+O, then D) removes up to two spaces or one tab. In a block quote,
+the indentation follows the quote marker. Ctrl+Z restores all the lines
+in one step.
 
 For a heading, put the caret anywhere on the line. Press Alt+O,
 then 1, 2 or 3 to choose a level. Repeat the same command to remove

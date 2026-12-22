@@ -37,29 +37,27 @@ component EdgeChecks:
     reference: Insets?
   derive measured = values(actual)
   derive expected = values(reference)
+  derive ready = available(actual) && available(reference)
   view:
     column gap=6:
-      text label font-weight=600
-      if available(actual) && available(reference):
-        row gap=6:
-          column flex=1 gap=3:
-            text "Top" font-size=14 color="-exact-secondary-label"
-            text `${round(measured.top * 10) / 10}` font-weight=600
-            text compare(measured.top, expected.top) font-size=14 testId=`${prefix}-top-verdict`
-          column flex=1 gap=3:
-            text "Right" font-size=14 color="-exact-secondary-label"
-            text `${round(measured.right * 10) / 10}` font-weight=600
-            text compare(measured.right, expected.right) font-size=14 testId=`${prefix}-right-verdict`
-          column flex=1 gap=3:
-            text "Bottom" font-size=14 color="-exact-secondary-label"
-            text `${round(measured.bottom * 10) / 10}` font-weight=600
-            text compare(measured.bottom, expected.bottom) font-size=14 testId=`${prefix}-bottom-verdict`
-          column flex=1 gap=3:
-            text "Left" font-size=14 color="-exact-secondary-label"
-            text `${round(measured.left * 10) / 10}` font-weight=600
-            text compare(measured.left, expected.left) font-size=14 testId=`${prefix}-left-verdict`
-      else:
-        text "Waiting for measurements"
+      text (ready ? label : "Waiting for measurements") font-weight=600
+      row gap=6:
+        column flex=1 gap=3:
+          text "Top" font-size=14 color="-exact-secondary-label"
+          text (ready ? `${round(measured.top * 10) / 10}` : "—") font-weight=600
+          text (ready ? compare(measured.top, expected.top) : "…") font-size=14 testId=`${prefix}-top-verdict`
+        column flex=1 gap=3:
+          text "Right" font-size=14 color="-exact-secondary-label"
+          text (ready ? `${round(measured.right * 10) / 10}` : "—") font-weight=600
+          text (ready ? compare(measured.right, expected.right) : "…") font-size=14 testId=`${prefix}-right-verdict`
+        column flex=1 gap=3:
+          text "Bottom" font-size=14 color="-exact-secondary-label"
+          text (ready ? `${round(measured.bottom * 10) / 10}` : "—") font-weight=600
+          text (ready ? compare(measured.bottom, expected.bottom) : "…") font-size=14 testId=`${prefix}-bottom-verdict`
+        column flex=1 gap=3:
+          text "Left" font-size=14 color="-exact-secondary-label"
+          text (ready ? `${round(measured.left * 10) / 10}` : "—") font-weight=600
+          text (ready ? compare(measured.left, expected.left) : "…") font-size=14 testId=`${prefix}-left-verdict`
 
 component RootChecks:
   props:
@@ -325,6 +323,77 @@ component PageSheet:
           RootChecks(name="sheet-page-sheet", box=box, chain=chain)
           PresenterChecks(name="sheet-page-sheet", title="Page", chain=chain, probe=probe)
 
+component FittedScreen:
+  props:
+    routeKey: string
+    open: action
+  resource chain = exactNativeChain("sheet-fitted-root") as shape Hierarchy
+  resource box = exactGeometry("sheet-fitted-root") as shape Reading
+  view:
+    column navigationKey=routeKey navigationScroll="sheet-fitted-root" class=Surface:
+      header testId="sheet-fitted-header":
+        text "Fitted sheet" role="heading" aria-level=1
+      scroll id="sheet-fitted-root" testId="sheet-fitted-scroll" flex=1 min-height=0:
+        column padding=16 gap=14:
+          text "Change the number of rows. The sheet should follow the content while the window stays the same size."
+          button "Open the fitted sheet" press=open buttonStyle="filled" testId="sheet-fitted-open"
+          RootChecks(name="sheet-fitted", box=box, chain=chain)
+
+component FittedSheet:
+  props:
+    routeKey: string
+    viewportHeight: number
+    close: action
+  state rows = 2
+  action more:
+    rows = rows + 2
+  action fewer:
+    rows = max(0, rows - 2)
+  resource chain = exactNativeChain("sheet-fitted-sheet") as shape Hierarchy
+  resource box = exactGeometry("sheet-fitted-sheet") as shape Reading
+  resource wide = exactGeometry("sheet-fitted-cqw") as shape Probe
+  resource tall = exactGeometry("sheet-fitted-cqh") as shape Probe
+  derive owner = entries(chain).at(0)
+  derive band = values(insets(owner))
+  derive measured = match box.ownerSize { case some(s) => s.height, case none => 0 }
+  derive expected = match box.frame { case some(f) => f.height + band.top + band.bottom, case none => 0 }
+  derive end = match box.frame { case some(f) => f.y + f.height, case none => 0 }
+  derive ready = available(insets(owner)) && measured > 0 && expected > 0
+  // The detent rounds the content up before UIKit adds its bottom inset.
+  derive edges = Insets(top=band.top, right=band.right, bottom=band.bottom + ceil(end) - end, left=band.left)
+  view:
+    column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" id="sheet-fitted-sheet" testId="sheet-fitted-sheet" position="absolute" left=0 top=0 width="100%":
+      column padding=16 gap=8:
+        text "Fitted sheet" font-weight=600 font-size=20
+        row gap=8 flex-wrap="wrap":
+          button "More rows" press=more buttonStyle="tinted" testId="sheet-fitted-more"
+          button "Fewer rows" press=fewer buttonStyle="tinted" testId="sheet-fitted-fewer"
+          button "Done" press=close buttonStyle="bordered" testId="sheet-fitted-done"
+        if rows > 0:
+          scroll max-height="24cqh" testId="sheet-fitted-rows":
+            column gap=8:
+              for n in range(rows) key=n:
+                text `Row ${n + 1}` font-variant-numeric="tabular-nums"
+      column width="100cqw" id="sheet-fitted-cqw" testId="sheet-fitted-cqw":
+        column height="10cqh" id="sheet-fitted-cqh" testId="sheet-fitted-cqh" padding-left=16 padding-right=16 justify-content="center" gap=4:
+          row gap=8:
+            text "100cqw uses sheet width" flex=1
+            text (match wide.frame { case some(w) => match box.frame { case some(f) => compare(w.width, f.width), case none => "Waiting" }, case none => "Waiting" }) testId="sheet-fitted-cqw-read-verdict"
+          row gap=8:
+            text "10cqh uses window height" flex=1
+            text (match tall.frame { case some(h) => compare(h.height, viewportHeight / 10), case none => "Waiting" }) testId="sheet-fitted-cqh-read-verdict"
+      column padding=16 gap=8:
+        row gap=8:
+          text `Sheet height  ${round(measured * 10) / 10}` flex=1 testId="sheet-fitted-height"
+          text (ready ? (measured >= expected && measured - expected <= 1 ? "holds" : "differs") : "Waiting") testId="sheet-fitted-allocation-verdict"
+        row gap=8:
+          text "Next fit keeps this height" flex=1
+          text (ready ? compare(ceil(end) + band.bottom, measured) : "Waiting") testId="sheet-fitted-settled-verdict"
+        column gap=8 testId="sheet-fitted-sheet-content-root":
+          text "Bottom includes detent rounding" color="-exact-secondary-label"
+          text `Controller  ${reading(insets(owner))}` testId="sheet-fitted-sheet-band"
+          EdgeChecks(prefix="sheet-fitted-sheet-root", label="Content edges", actual=distances(box), reference=(ready ? some(edges) : none))
+
 component FormScreen:
   props:
     routeKey: string
@@ -502,3 +571,183 @@ component DetentSheet:
             text "Try the grabber" font-weight=600
             text (custom ? "Drag the grabber up to expand. Drag back to 300 and tap the counter behind the sheet." : "Drag the grabber between Medium and Large. The sheet blocks the counter at both heights.")
             text "Hide the grabber and bring it back. The sheet should stay at the height you chose." color="-exact-secondary-label"
+
+type Observations = { safeArea: Insets? }
+type FirstRow = { frame: Frame?, observations: Observations? }
+
+type ScrollInsets = { adjustedContentInset: Insets }
+type Port = { frame: Frame?, ownerSize: Size?, scroll: ScrollInsets? }
+
+fn scrollEdges(row: Frame, port: Frame, size: Size, adjusted: Insets) -> Insets = Insets(top=port.y + adjusted.top, right=size.width - row.x - row.width, bottom=size.height - port.y - port.height + adjusted.bottom, left=row.x)
+
+component NavigationReadings:
+  props:
+    name: string
+    chain: Hierarchy
+    port: Port
+    first: FirstRow
+  derive band = insets(entries(chain).at(0))
+  derive observed = match first.observations { case some(o) => o.safeArea, case none => none }
+  derive edges = match port.scroll { case some(s) => match port.frame { case some(p) => match first.frame { case some(f) => match port.ownerSize { case some(size) => some(scrollEdges(f, p, size, s.adjustedContentInset)), case none => none }, case none => none }, case none => none }, case none => none }
+  view:
+    column gap=12 testId=`${name}-content-root`:
+      text "Top, right, bottom, left in points" color="-exact-secondary-label"
+      text `Controller  ${reading(band)}` testId=`${name}-band`
+      EdgeChecks(prefix=`${name}-root`, label="Content edges", actual=edges, reference=band)
+      row gap=8 testId=`${name}-first-top`:
+        text "First row starts at the content edge" flex=1
+        text (match first.frame { case some(f) => match port.frame { case some(p) => compare(f.y, p.y), case none => "Waiting" }, case none => "Waiting" }) testId=`${name}-first-top-verdict`
+      row gap=8:
+        text "No second top inset" flex=1
+        text (match observed { case some(i) => compare(i.top, 0), case none => "Waiting" }) testId=`${name}-first-observes-verdict`
+
+style NavigationSurface:
+  position="absolute"
+  inset=0
+  background-color="-exact-grouped-background"
+
+component InlineTitle:
+  props:
+    routeKey: string
+  resource chain = exactNativeChain("nav-inline-scroll") as shape Hierarchy
+  resource port = exactGeometry("nav-inline-scroll") as shape Port
+  resource first = exactGeometry("nav-inline-first") as shape FirstRow
+  view:
+    column navigationKey=routeKey navigationScroll="nav-inline-scroll" id="nav-inline-root" testId="nav-inline-root" class=NavigationSurface:
+      header testId="nav-inline-header":
+        text "Inline title" role="heading" aria-level=2
+      scroll id="nav-inline-scroll" testId="nav-inline-scroll" flex=1 min-height=0:
+        column id="nav-inline-first" testId="nav-inline-first" padding=16 gap=12:
+          text "The first row should start just below the inline title." testId="nav-inline-intro"
+          NavigationReadings(name="nav-inline", chain=chain, port=port, first=first)
+
+component LargeTitle:
+  props:
+    routeKey: string
+    next: action
+  resource chain = exactNativeChain("nav-large-scroll") as shape Hierarchy
+  resource port = exactGeometry("nav-large-scroll") as shape Port
+  resource first = exactGeometry("nav-large-first") as shape FirstRow
+  view:
+    column navigationKey=routeKey navigationScroll="nav-large-scroll" id="nav-large-root" testId="nav-large-root" class=NavigationSurface:
+      header testId="nav-large-header":
+        text "Large title" role="heading" aria-level=1
+        button "Next" press=next testId="nav-large-next"
+      scroll id="nav-large-scroll" testId="nav-large-scroll" flex=1 min-height=0:
+        column id="nav-large-first" testId="nav-large-first" padding=16 gap=12:
+          text "Scroll to collapse the title. Tap Next, then go back. The same row should stay in place." testId="nav-large-intro"
+          NavigationReadings(name="nav-large", chain=chain, port=port, first=first)
+          for n in range(24) key=n:
+            text `Row ${n + 1}` padding-top=12 padding-bottom=12 font-variant-numeric="tabular-nums" testId=`nav-large-row-${n}`
+
+component PushedTitle:
+  props:
+    routeKey: string
+  resource chain = exactNativeChain("nav-large-pushed-scroll") as shape Hierarchy
+  resource port = exactGeometry("nav-large-pushed-scroll") as shape Port
+  resource first = exactGeometry("nav-large-pushed-first") as shape FirstRow
+  view:
+    column navigationKey=routeKey navigationScroll="nav-large-pushed-scroll" id="nav-large-pushed-root" testId="nav-large-pushed-root" class=NavigationSurface:
+      header testId="nav-large-pushed-header":
+        text "Inline title" role="heading" aria-level=2
+      scroll id="nav-large-pushed-scroll" testId="nav-large-pushed-scroll" flex=1 min-height=0:
+        column id="nav-large-pushed-first" testId="nav-large-pushed-first" padding=16 gap=12:
+          text "The first row should start just below the inline title." testId="nav-large-pushed-intro"
+          NavigationReadings(name="nav-large-pushed", chain=chain, port=port, first=first)
+
+component HeaderSearch:
+  props:
+    routeKey: string
+  state query = ""
+  action edit(value: string):
+    query = value
+  resource chain = exactNativeChain("nav-search-scroll") as shape Hierarchy
+  resource port = exactGeometry("nav-search-scroll") as shape Port
+  resource first = exactGeometry("nav-search-first") as shape FirstRow
+  view:
+    column navigationKey=routeKey navigationScroll="nav-search-scroll" id="nav-search-root" testId="nav-search-root" class=NavigationSurface:
+      header testId="nav-search-header":
+        text "Search" role="heading" aria-level=1
+        input type="search" value=query input=edit placeholder="Search the rows" aria-label="Search the rows" testId="nav-search-field"
+      scroll id="nav-search-scroll" testId="nav-search-scroll" flex=1 min-height=0:
+        column id="nav-search-first" testId="nav-search-first" padding=16 gap=12:
+          text "Tap the search field and check that the first row stays clear." testId="nav-search-intro"
+          text `Query  ${query == "" ? "(empty)" : query}` testId="nav-search-query"
+          NavigationReadings(name="nav-search", chain=chain, port=port, first=first)
+          for n in range(24) key=n:
+            text `Row ${n + 1}` padding-top=12 padding-bottom=12 font-variant-numeric="tabular-nums" testId=`nav-search-row-${n}`
+
+component BottomToolbar:
+  props:
+    routeKey: string
+  state taps = 0
+  action countTap:
+    taps = taps + 1
+  resource chain = exactNativeChain("nav-toolbar-scroll") as shape Hierarchy
+  resource port = exactGeometry("nav-toolbar-scroll") as shape Port
+  resource first = exactGeometry("nav-toolbar-first") as shape FirstRow
+  resource last = exactGeometry("nav-toolbar-last") as shape FirstRow
+  derive bottom = match last.observations { case some(o) => o.safeArea, case none => none }
+  view:
+    column navigationKey=routeKey navigationScroll="nav-toolbar-scroll" id="nav-toolbar-root" testId="nav-toolbar-root" class=NavigationSurface:
+      header testId="nav-toolbar-header":
+        text "Toolbar" role="heading" aria-level=2
+      scroll id="nav-toolbar-scroll" testId="nav-toolbar-scroll" flex=1 min-height=0:
+        column id="nav-toolbar-first" testId="nav-toolbar-first" padding=16 gap=12:
+          text "Tap Press, then scroll to the end. The last row should rest above the toolbar." testId="nav-toolbar-intro"
+          row gap=8:
+            text "Presses"
+            text `${taps}` testId="nav-toolbar-taps"
+          NavigationReadings(name="nav-toolbar", chain=chain, port=port, first=first)
+          for n in range(16) key=n:
+            text `Row ${n + 1}` padding-top=12 padding-bottom=12 font-variant-numeric="tabular-nums"
+          row gap=8 id="nav-toolbar-last" testId="nav-toolbar-last":
+            text "No second bottom inset" flex=1
+            text (match bottom { case some(i) => compare(i.bottom, 0), case none => "Waiting" }) testId="nav-toolbar-last-observes-verdict"
+      row role="toolbar" toolbarPlacement="bottom" testId="nav-toolbar-tools":
+        view flex=1
+        button "Press" press=countTap testId="nav-toolbar-press"
+
+type BarTraits = { verticalBarEdge: string? }
+type BarGeometry = { chrome: BarTraits? }
+
+component VerticalBar:
+  props:
+    routeKey: string
+  state disabled = false
+  state compression = "automatic"
+  action toggle:
+    disabled = !disabled
+  action cycle:
+    compression = (compression == "automatic" ? "prefers-bar-items" : compression == "prefers-bar-items" ? "prefers-tab-bar" : "automatic")
+  resource chain = exactNativeChain("vertical-bar-scroll") as shape Hierarchy
+  resource port = exactGeometry("vertical-bar-scroll") as shape Port
+  resource root = exactGeometry("vertical-bar-root") as shape BarGeometry
+  resource first = exactGeometry("vertical-bar-first") as shape FirstRow
+  derive edge = match root.chrome { case some(c) => match c.verticalBarEdge { case some(e) => e, case none => "unavailable" }, case none => "unavailable" }
+  derive band = values(insets(entries(chain).at(0)))
+  derive side = band.right > band.left ? "trailing" : band.left > band.right ? "leading" : "unspecified"
+  derive behavior = disabled ? "disabled" : "automatic"
+  view:
+    column navigationKey=routeKey navigationScroll="vertical-bar-scroll" hatch="navigation-bar" data-vertical-bar=behavior data-vertical-bar-compression=compression id="vertical-bar-root" testId="vertical-bar-root" class=NavigationSurface:
+      header testId="vertical-bar-header":
+        text "Vertical bar" role="heading" aria-level=2
+        button "Compression" press=cycle testId="vertical-bar-compress"
+      scroll id="vertical-bar-scroll" testId="vertical-bar-scroll" flex=1 min-height=0:
+        column id="vertical-bar-first" testId="vertical-bar-first" padding=16 gap=12:
+          text "Switch bar layouts and check which edge UIKit reserves. Tap Compression to change which items get priority." testId="vertical-bar-intro"
+          button press=toggle buttonStyle="filled" aria-pressed=disabled align-self="flex-start" testId="vertical-bar-toggle":
+            text (disabled ? "Allow the vertical bar" : "Disable the vertical bar")
+          row gap=8:
+            text "Preference" flex=1
+            text behavior testId="vertical-bar-behavior"
+          row gap=8:
+            text "Compression" flex=1
+            text compression testId="vertical-bar-compression"
+          row gap=8:
+            text "Controller edge" flex=1
+            text edge testId="vertical-bar-edge"
+          row gap=8:
+            text "Content clears that edge" flex=1
+            text (edge == "unavailable" || edge == side ? "holds" : "differs") testId="vertical-bar-side-verdict"
+          NavigationReadings(name="vertical-bar", chain=chain, port=port, first=first)

@@ -19,7 +19,7 @@ The source snapshot for this inventory is exact2
 `3ff4608c9ec9538a639d0df5b39ff49fbf5367ad`. Native hosts switched to content
 roots in `1131a8318a`. The safe-area smoke suite arrived in `89fa14b886`.
 The design reference is LLP 1123 at `c7d8e9962a28d2ca92757d7063f445793e6cd57b`
-in its design repository. The local LLP 1123 is a stub. The
+in its design repository. The local [LLP 1123](../llp/1123-content-owners-and-local-safe-areas.rfc.md) maps cases to checks. The
 [commit index](closed/20261212-duo-commit-index.md) lists the focused checks
 and the remaining work. Full screen comparisons are pending.
 
@@ -30,6 +30,104 @@ only `/safe-areas/scroll-policies` is in its route table. On the closed
 iOS 27.1 Duo simulator, opening `/safe-areas/status-bar` keeps that URL
 but shows “Page not found”. The two Contract driver checks pass with
 those routes missing. The adapted C3 test below uses a separate app.
+
+On 2026-12-22, Duo Lab declares 15 of the 40 screen URLs. They are
+`status-bar`, `nav-inline`, `nav-large`, `nav-search`, `nav-toolbar`, `more`,
+`vertical-bar`,
+`moving-edge`, `scroll-policies`, `fullscreen`,
+`sheet-nested`, `sheet-page`, `sheet-form`, `sheet-detents` and `sheet-fitted`.
+A route counts here even when some of its cases still need comparison.
+
+## Vertical bar on 2026-12-22 (C12a)
+
+At `/safe-areas/vertical-bar` the Duo page initially reported disabled
+while UIKit still held an 84-point trailing inset. Updating the page
+alone left that space intact. Forwarding through the window and tab
+slot lets UIKit change the bar layout.
+
+| iOS 27.2 simulator | Automatic content width | Disabled width | Restored width |
+| --- | ---: | ---: | ---: |
+| Duo closed | 382 | 466 | 382 |
+| Duo open | 867 | 951 | 867 |
+| SE | 375 | 375 | 375 |
+
+On Duo, disabling clears the trailing inset and changes the bottom
+from 34 to 83 points. The named scroller and its first row follow
+the guide in both layouts. Back from disabled restores the trailing
+bar on Combinations. A standalone navigation item on the SE reads
+automatic after all three compression requests. On Duo it preserves
+all three. Check the native readback separately from the request.
+
+## Bottom toolbar on 2026-12-22 (C11b)
+
+At `/safe-areas/nav-toolbar`, the last row ends 16 points above the
+controller’s bottom guide. The offset is the document’s padding.
+The last row observes zero bottom inset. The controller and adjusted
+scroll insets agree before and after scrolling.
+
+| Simulator | Bottom inset | Guide bottom | Last row bottom |
+| --- | ---: | ---: | ---: |
+| iOS 26.5 phone | 86 | 788 | 772 |
+| iOS 27.2 SE | 86 | 581 | 565 |
+| iOS 27.2 Duo closed | 58 | 620 | 604 |
+| iOS 27.2 Duo open | 58 | 611 | 595 |
+
+On the three iOS 27.2 runs, tapping Press, cancelling an edge swipe and
+tapping again gives counts 1 and 2. The button keeps its frame. Back
+removes the button and returns to Combinations. A collapsed split and
+a change of posture during the gesture still need comparison.
+
+## Navigation bars on 2026-12-22 (C7–C10, C12)
+
+On the iOS 27.2 Duo simulator the vertical bar took 84 points on the
+right. Before the route named a literal scroll target, a 466-point page
+gave the introductory text 434 points. After the change its width was
+350 points inside a 382-point guide. Open, the text took 835 points
+inside a 867-point guide. Each side kept its 16 points of padding.
+
+Launching directly into Header search left the search controller attached
+and its editor outside the window. The mounted editor now ends at 126
+points against a guide starting at 136 on closed Duo. On the SE the
+corresponding edges are 170 and 180. On open Duo the editor sits in the
+bar. Check typing and returning from the pushed inline page separately.
+
+When the scroll view reattached, replacing the edge readings with a
+single line moved Row 6 by 40 points before it returned. Keep all four
+columns in place while the host supplies the current measurement.
+On closed Duo, drag Back from the leading edge about a quarter of the
+window width and hold. The moving inline page exposed the large title
+behind it. On cancellation the intro returned to (16, 98, 350, 41).
+Completing Back restored Row 6 at the same 186⅓-point origin as before
+the push. If an upward swipe hides Next, drag down a short distance
+to reveal the bar. Activating search and entering text moved the first
+row from 152 to 94 points. The field ended at 68 points.
+
+## Fitted sheet on 2026-12-22 (C24)
+
+Open Fitted sheet in Combinations. With the keyboard hidden, the release
+simulator build gave these controller heights in points. The same sheet
+stayed mounted through both edits. Done restored the opening control.
+
+| Simulator | Two rows | Four rows | Two again | Right inset | Bottom inset |
+|---|---:|---:|---:|---:|---:|
+| iPhone 17 Pro, iOS 26.5 | 509 | 565 | 509 | 0 | 34 |
+| iPhone SE, iOS 27.2 | 455 | 512 | 455 | 0 | 0 |
+| Duo open, iOS 27.2 | 488 | 545 | 488 | 0 | 34 |
+| Duo closed, iOS 27.2 | 489 | 546 | 489 | 76 | 34 |
+
+On the SE the sheet occupied 435.6 points in the window at a local height
+of 455. Use local bounds for the allocation. On the 17 Pro the bottom
+inset changed from 24 to 34 during presentation. Sample after presentation,
+then check for movement on subsequent frames.
+
+On the SE and closed Duo, add rows up to ten. Scroll to the last row,
+remove rows back to two and tap Done. The row list scrolls after reaching
+24 percent of the viewport height. The bottom checks remain visible.
+
+The original settlement check reads `exactSafeAreaUnsettled`. Duo Lab
+checks whether the next detent calculation gives the same height.
+The native test also requires one stable pair of guide and content frames
+after each edit. These checks leave the global pending count unverified.
 
 ## Measurements on 2026-12-12
 

@@ -45,6 +45,9 @@ pub(super) fn resolve_flex_child_container(
                 )
             }) {
                 it.set_obs_reused_prev(true);
+                let taken = cold.prev_holds_taken;
+                cold.answers_taken += u32::from(taken);
+                it.set_holds_taken_answer(cold.answers_generally() && taken);
                 it.obs_serial = 0;
                 return Some(reused);
             }
@@ -60,15 +63,26 @@ pub(super) fn resolve_flex_child_container(
             cinfo.epoch,
         ) {
             it.obs_serial = 0;
+            cold.answers_taken += 1;
+            it.set_holds_taken_answer(cold.answers_generally());
             return Some(cached);
         }
     }
     // Laid out again in a run that records nothing, the item reuses what its layout
     // earlier in the run can.
-    let child_prev = again.filter(|_| !cold.recording_obs()).or_else(|| {
+    let again = again.filter(|_| !cold.recording_obs());
+    if let Some(id) = again.filter(|_| it.holds_taken_answer()) {
+        // Boxes above that are laid out again ask this again: without the answer, each
+        // level would double the work.
+        cold.keep_layout(ch, it.child_display.child_solver(), id);
+    }
+    let outer = cold.prev_holds_taken;
+    cold.prev_holds_taken = again.map_or(outer, |_| it.holds_taken_answer());
+    let child_prev = again.or_else(|| {
         prev.and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
             .map(|(id, _)| id)
     });
+    let taken = cold.answers_taken;
     let id = solve_child_container(
         ch,
         it.child_display,
@@ -79,8 +93,11 @@ pub(super) fn resolve_flex_child_container(
         child_prev,
         budget,
         depth,
-        prev.is_none(),
-    )?;
+        prev.is_none() && !cold.answers_generally(),
+    );
+    cold.prev_holds_taken = outer;
+    let id = id?;
+    it.set_holds_taken_answer(cold.answers_generally() && cold.answers_taken != taken);
     it.obs_serial = if cold.recording_obs() {
         cold.last_serial()
     } else {
@@ -156,7 +173,8 @@ pub(super) fn flex_prev_keep_serial(
     ok.then(|| cold.prev_serial(node)).flatten()
 }
 
-#[inline]
+/// Out of line: a first layout records nothing.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record_flex_child_obs(
     node: NodeKey,
@@ -172,9 +190,6 @@ pub(super) fn record_flex_child_obs(
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
 ) {
-    if !cold.recording_obs() {
-        return;
-    }
     if prev_keep_serial.is_some() && it.obs_reused_prev() {
         return;
     }
@@ -216,9 +231,11 @@ pub(super) fn record_flex_child_obs(
         max_content: it.clamp(0, it.nat_w + it.edges[0]),
     });
     main_ok |= intrinsic_main;
+    // A container's fitted width comes from intrinsic widths this record cannot recheck.
+    let fitted_container = a == 1 && it.is_container() && !it.stretch() && !it.size[0].is_some();
     let cross_ok = final_space.fixed[b].is_none()
-        || it.cross_known.is_some()
-        || (single_line && c_inner[b].is_some());
+        || (!fitted_container
+            && (it.cross_known.is_some() || (single_line && c_inner[b].is_some())));
     cold.record_obs(ColdObs {
         parent: node,
         parent_solver: Solver::Flex,
@@ -1319,9 +1336,54 @@ fn patch_row_wrap_flex(
     Some(id)
 }
 
+/// Solves a nested container, or has the general solver answer it where the cold path
+/// declines, so the boxes above it stay on the cold path (LLP 1186.007 E7). A box whose
+/// width is not given yet is asked a question the general solver would not ask, so a
+/// decline there goes up to the first box whose width is.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_child_container(
+    child: NodeKey,
+    display: Display,
+    child_space: &ConstraintSpace,
+    provisional: Option<EstimateRevision>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    child_prev: Option<FragmentId>,
+    budget: &mut Budget,
+    depth: u8,
+    validated: bool,
+) -> Option<FragmentId> {
+    let held = cold.hold_general(child_space.fixed[0].is_none());
+    let general = cold.answers_generally() && !cold.general_held;
+    if depth > 0 || !general {
+        let solved = solve_cold_container(
+            child,
+            display,
+            child_space,
+            provisional,
+            ctx,
+            cold,
+            child_prev,
+            budget,
+            depth,
+            validated,
+        );
+        cold.general_held = held;
+        if solved.is_some() || !general {
+            return solved;
+        }
+    }
+    let kind = QuestionKind::Layout(*child_space);
+    match cold.answer_generally(child, display.child_solver(), kind, depth, budget)? {
+        FrameAnswer::Layout(id) => Some(id),
+        FrameAnswer::Intrinsic(_) => None,
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn solve_cold_container(
     child: NodeKey,
     display: Display,
     child_space: &ConstraintSpace,
