@@ -543,16 +543,10 @@ final class ImageDiskCache: @unchecked Sendable {
     return out
   }
 
-  static func decodeImage(_ source: CGImageSource?, limit: (CGSize) -> CGFloat) throws
-    -> (CGImage, CGSize)
-  {
-    try ImagePixels.decode(source, limit: limit)
-  }
-
   // Only a bundle lookup can fall back to a named UIKit asset.
   static func decodeAsset(_ name: String, appFile: Bool, bucket: Int) throws -> LoadedImage? {
     func decode(_ source: CGImageSource?, scale: CGFloat = 1) throws -> LoadedImage {
-      let (cg, size) = try decodeImage(source) {
+      let (cg, size) = try ImagePixels.decode(source) {
         min(CGFloat(bucket), max($0.width, $0.height))
       }
       let natural = CGSize(width: size.width / scale, height: size.height / scale)

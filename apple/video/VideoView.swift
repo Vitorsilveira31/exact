@@ -324,41 +324,17 @@ final class SceneVideoView: UIView {
       if source.hasPrefix("app:/") {
         return AppFiles(home: NSHomeDirectory(), mac: nil).url(source)
       }
-      guard let url = URL(string: source),
-        let scheme = url.scheme?.lowercased(),
-        scheme == "https" || scheme == "http",
-        let host = url.host, !host.isEmpty
+      guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
+        scheme == "https" || scheme == "http", url.host?.isEmpty == false
       else { return nil }
       return url
     }
     var rel = source.trimmingCharacters(in: .whitespacesAndNewlines)
     while rel.hasPrefix("./") { rel.removeFirst(2) }
     while rel.hasPrefix("/") { rel.removeFirst() }
-    guard !rel.isEmpty, !rel.contains("\\"), !rel.contains("%") else { return nil }
-    let segments = rel.split(separator: "/", omittingEmptySubsequences: false)
-    guard
-      !segments.contains(where: {
-        $0.isEmpty || $0 == "." || $0 == ".." || $0.hasPrefix(".")
-      })
-    else {
-      return nil
-    }
     let lower = rel.lowercased()
     guard lower.hasSuffix(".mp4") || lower.hasSuffix(".m4v") else { return nil }
-    let path = rel.hasPrefix("assets/") ? rel : "assets/\(rel)"
-    let assetsRoot = Bundle.main.bundleURL
-      .appendingPathComponent("assets")
-      .resolvingSymlinksInPath()
-      .standardizedFileURL
-    let candidate = Bundle.main.bundleURL
-      .appendingPathComponent(path)
-      .resolvingSymlinksInPath()
-      .standardizedFileURL
-    guard candidate.path.hasPrefix(assetsRoot.path + "/") else { return nil }
-    if FileManager.default.fileExists(atPath: candidate.path) {
-      return candidate
-    }
-    return nil
+    return AppFiles.bundledMedia(rel, in: Bundle.main.bundleURL)
   }
 
   private func installForegroundObserverIfNeeded() {

@@ -95,13 +95,15 @@ extension SceneVideoView {
     let kept = folder.appendingPathComponent("\(UUID().uuidString).mp4")
     defer { try? FileManager.default.removeItem(at: kept) }
     try! FileManager.default.copyItem(at: clip, to: kept)
-    source = "app:/tmp/\(kept.lastPathComponent)"
-    precondition(resolveURL()?.lastPathComponent == kept.lastPathComponent, "no kept file")
-    for name in ["missing.mp4", "../tmp/\(kept.lastPathComponent)", ""] {
-      source = "app:/tmp/\(name)"
-      precondition(resolveURL() == nil, "\(source) opened a file")
+    configure(source: "app:/tmp/\(kept.lastPathComponent)", flags: 6, fit: 0, label: "")
+    guard let queue = player else { fatalError("no player for saved video") }
+    waitFor("saved video did not play") {
+      queue.currentItem?.status == .readyToPlay && queue.rate > 0 && playerLayer.isReadyForDisplay
     }
-    source = ""
+    for name in ["missing.mp4", "../tmp/\(kept.lastPathComponent)", ""] {
+      configure(source: "app:/tmp/\(name)", flags: 5, fit: 0, label: "")
+      precondition(player == nil, "\(source) opened a file")
+    }
   }
 }
 

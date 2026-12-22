@@ -1,4 +1,4 @@
-use FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
+use StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
 use ScrollPolicies, MovingEdge from "./scroll-policies.contract"
 use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
@@ -13,6 +13,7 @@ routes nav:
   tab combos "/combos":
     note "/combos/note"
     scroll-policies "/safe-areas/scroll-policies"
+    status-bar "/safe-areas/status-bar"
     moving-edge "/safe-areas/moving-edge"
     sheet-page "/safe-areas/sheet-page":
       page-cover "/safe-areas/sheet-page/sheet" modal sizing="page" detents="large"
@@ -227,6 +228,8 @@ component DuoLab:
     nav = push(nav, path("fullscreen"))
   action presentFullScreen:
     nav = push(nav, path("fullscreen-cover"))
+  action openStatusBar:
+    nav = push(nav, path("status-bar"))
   action openMovingEdge:
     nav = push(nav, path("moving-edge"))
   action openScrollPolicies:
@@ -499,6 +502,8 @@ component DuoLab:
                 )
               if entry.name == "scroll-policies":
                 ScrollPolicies(routeKey=`${entry.id}`)
+              if entry.name == "status-bar":
+                StatusBar(routeKey=`${entry.id}`)
               if entry.name == "moving-edge":
                 MovingEdge(routeKey=`${entry.id}`)
               if entry.name == "sheet-page":
@@ -561,6 +566,7 @@ component DuoLab:
                         button "Nested sheets" press=openNestedSheets buttonStyle="bordered" testId="open-sheet-nested"
                         button "Form sheet" press=openFormScreen buttonStyle="bordered" testId="open-sheet-form"
                         button "Page sheet" press=openPageScreen buttonStyle="bordered" testId="open-sheet-page"
+                        button "Status bar" press=openStatusBar buttonStyle="bordered" testId="open-status-bar"
                         text `Draft so far: ${title == "" && draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo"
                           font-size=14
                           color="-exact-secondary-label"

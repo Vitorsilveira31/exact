@@ -2191,8 +2191,8 @@ Recycling, removing a view and closing a session release the old player
 even when another object still holds the view (LLP 1253.000 D1).
 
 The AppKit tests `mail::video::list_video_on_appkit` and
-`mail::video::list_video_on_main` decode a bundled clip, play and pause it,
-scroll to another clip and remove the list. They retain each departed
+`mail::video::list_video_on_main` decode a clip saved in `app:/data/`, play
+and pause it, scroll to a bundled clip and remove the list. They retain each departed
 view to check its player directly, including at shutdown.
 
 An internal link can name a window independently of the route's entity

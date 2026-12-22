@@ -22,8 +22,9 @@ use crate::diagnostics::{
     CANONICAL_OPS,
 };
 use crate::expr_parser::{checked_formula, checked_interp, child_formula, ParseCtx};
-use crate::math::compile_tex_to_wire;
+use crate::math::{compile_tex_to_wire, MAX_TEX_INPUT_BYTES};
 use exact_engine_wire::DecodeBudget;
+use exact_sdui_wire::math_layout::{MAX_MATH_DEPTH, MAX_MATH_NODES, MAX_MATRIX_DIM};
 use exact_sdui_wire::{
     cells::validate_expr, codec::try_seal_widget_skeleton, decode_x3wd,
     is_reserved_unrendered_kind_name, node_kind_from_rendered_name, try_encode_frame, AssignOp,
@@ -1184,7 +1185,11 @@ impl JsonlCompiler {
                         "tex",
                         "BUDGET_EXCEEDED",
                         "TeX math input exceeded budget or failed parse",
-                        None,
+                        Some(format!(
+                            "Use supported TeX with at most {MAX_TEX_INPUT_BYTES} bytes, \
+                             {MAX_MATH_NODES} nodes and nesting depth {MAX_MATH_DEPTH}. \
+                             Limit matrices to {MAX_MATRIX_DIM} rows and {MAX_MATRIX_DIM} cells per row."
+                        )),
                     )
                 })?;
                 attrs.push(NodeAttr::MathAst(bytes));
