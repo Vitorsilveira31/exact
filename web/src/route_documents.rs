@@ -108,7 +108,6 @@ pub(crate) fn project(
         census.mode_css.clone_from(shared.control_mode_css);
         let pattern_shell = shared.shells.contains(file) || file == "404.html";
         census.defer_route_links = pattern_shell && census.shared_region_url;
-        census.pattern_shell = shared.shells.contains(file);
         census.pattern_cover = pattern_shell || !plan.query_params.is_empty() && !url.contains('?');
         census.defer_cover = !shared.routed
             || shared.request_regions && (!shared.baked_stack || census.pattern_cover);
@@ -119,7 +118,8 @@ pub(crate) fn project(
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
         let starting = timed();
-        let runner = plan.boot(url);
+        let ordinals = shared.tx_split && (pattern_shell || url_inputs::needed(plan));
+        let runner = plan.boot_document(url, ordinals);
         crate::finish_edit(
             starting,
             "boot route",
@@ -252,6 +252,8 @@ pub(crate) fn project(
                 let mut tx_doc = None;
                 if split {
                     projection_plan.facts.tx_split = true;
+                    projection_plan.facts.variable_address = shared.shells.contains(file)
+                        || crate::url_inputs::in_view(&projection_plan);
                     let arms = route_arms.as_ref().unwrap();
                     let (derives, has_reactive_each, has_cold_handlers) =
                         split_facts.get(arms).cloned().unwrap_or_else(|| {

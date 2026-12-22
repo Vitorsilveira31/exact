@@ -137,6 +137,15 @@ pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]
 pub(crate) mod sources;
 pub(crate) use sources::decode;
+/// Match JSON.stringify for the three Contract key types, including exponent notation.
+pub(crate) fn row_key(key: &exact_plan::Value) -> String {
+    match key {
+        exact_plan::Value::Number(n) if n.is_finite() => exact_core_eval::format_number(*n),
+        exact_plan::Value::Bool(b) => b.to_string(),
+        _ => serde_json::to_string(&key.as_str()).unwrap(),
+    }
+}
+
 pub(crate) fn key_expr(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
     let value = lower(plan, code, scope)?;
     Ok(if guarded(plan, Some(code)) {
@@ -156,7 +165,7 @@ pub(crate) fn children(
 }
 
 pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
-    if session_selection && !plan.component_uses.is_empty() {
+    if plan.facts.variable_address || session_selection && !plan.component_uses.is_empty() {
         return true;
     }
     let joined = crate::routes::joined(plan);

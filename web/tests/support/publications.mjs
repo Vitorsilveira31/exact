@@ -38,11 +38,11 @@ async function storageChange(page, change) {
 }
 
 export function registerPublications(build, visit, read, cli) {
-  test('a split page opens with the rows and values selected by its address', async () => {
+  function splitPage(fields) {
     // The paragraphs split the publication. The item links make the home page start lazily.
     const fill = name => Array.from({length: 45}, (_, i) =>
       `        text "${name} paragraph ${i}, long enough for a separate document."`).join('\n');
-    const source = `routes nav:
+    return `routes nav:
   home "/"
   item "/item/:id"
   search "/search"
@@ -59,13 +59,7 @@ ${fill('Home')}
         text top(nav).params.id testId="item"
 ${fill('Item')}
       if top(nav).name == "search":
-        if searchParam(top(nav), "q") == "shoes":
-          link "Shoes" href="/item/7"
-        else:
-          text "No results"
-        text fragment(top(nav)) testId="section"
-        Field(name="First")
-        Field(name="Last")
+${fields}
 ${fill('Search')}
 component Field(name: string):
   view:
@@ -73,6 +67,16 @@ component Field(name: string):
       text name
       input aria-label=name
 `;
+  }
+
+  test('a split page opens with the rows and values selected by its address', async () => {
+    const source = splitPage(`        if searchParam(top(nav), "q") == "shoes":
+          link "Shoes" href="/item/7"
+        else:
+          text "No results"
+        text fragment(top(nav)) testId="section"
+        Field(name="First")
+        Field(name="Last")`);
     const {result, out} = build('split-address', source, false);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
@@ -110,6 +114,51 @@ component Field(name: string):
       if (path === '/item/7') return new Response(Bun.file(join(out, 'routes/1.html')));
       if (path === '/search') return new Response(Bun.file(join(out, 'search/index.html')));
       if (path.startsWith('/regions/')) return new Response(Bun.file(join(out, path)));
+    });
+  });
+
+  test('a split page reads a query passed only to a shared component', async () => {
+    const source = splitPage(`        Field(name=searchParam(top(nav), "q"))
+        Field(name="Last")`);
+    const {result, out} = build('split-arguments', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
+    await visit(readFileSync(join(out, 'search/index.html'), 'utf8'), async (page, url) => {
+      await page.goto(new URL('/search?q=First', url).href);
+      expect(await page.getByRole('textbox', {name: 'First'}).count()).toBe(1);
+    });
+  });
+
+  test('a split page keeps early edits with their keys when the query reorders fields', async () => {
+    const source = splitPage(`        for name in (searchParam(top(nav), "q") == "shoes" ? ["B", "A", "New", "A"] : ["A", "B", "A", "Old"]) key=name:
+          Field(name=name)
+        for key, i in ["a\\u000c", "a\\u000c"] key=key:
+          Field(name=\`control\${i}\`)
+        for n in [0.0000001] key=n:
+          Field(name="small")`);
+    const {result, out} = build('split-keys', source, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
+    await visit(readFileSync(join(out, 'search/index.html'), 'utf8'), async (page, url) => {
+      await page.addInitScript(() => new MutationObserver((_, seen) => {
+        if (!document.querySelector('input[aria-label="small"]')) return;
+        seen.disconnect();
+        document.querySelectorAll('input').forEach((field, i) => {
+          field.value = 'draft ' + i;
+        });
+        const b = document.querySelector('input[aria-label="B"]');
+        b.focus();
+        b.setSelectionRange(1, 4, 'backward');
+      }).observe(document, {childList: true, subtree: true}));
+      await page.goto(new URL('/search?q=shoes', url).href);
+      expect(await page.locator('input').evaluateAll(fields =>
+        fields.map(f => [f.ariaLabel, f.value]))).toEqual([
+          ['B', 'draft 1'], ['A', 'draft 0'], ['New', ''], ['A', 'draft 2'],
+          ['control0', 'draft 4'], ['control1', 'draft 5'], ['small', 'draft 6'],
+        ]);
+      expect(await page.getByLabel('B', {exact: true}).evaluate(f =>
+        [document.activeElement === f, f.selectionStart, f.selectionEnd, f.selectionDirection]))
+        .toEqual([true, 1, 4, 'backward']);
     });
   });
 

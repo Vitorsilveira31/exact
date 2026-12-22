@@ -26,42 +26,43 @@ pub(crate) type Input = (&'static str, Option<usize>);
 
 pub(crate) fn first_read(plan: &Plan, query_snapshot: bool) -> Option<Input> {
     *plan.facts.url_input[usize::from(query_snapshot)]
-        .get_or_init(|| first_read_in(plan, query_snapshot, |_, _| true))
+        .get_or_init(|| first_read_in(plan, query_snapshot, false))
 }
 
 /// Whether a row or region that this document can show reads its URL, query or fragment.
 pub(crate) fn in_view(plan: &Plan) -> bool {
-    needed(plan)
-        && first_read_in(plan, false, |parent, arm| {
-            crate::regions::included(plan, parent, arm)
-        })
-        .is_some()
+    needed(plan) && first_read_in(plan, false, true).is_some()
 }
 
-fn first_read_in(
-    plan: &Plan,
-    query_snapshot: bool,
-    shown: impl Fn(Option<NodesId>, Option<ArmsId>) -> bool,
-) -> Option<Input> {
+fn first_read_in(plan: &Plan, query_snapshot: bool, selected: bool) -> Option<Input> {
+    let shown = |parent, arm| !selected || crate::regions::included(plan, parent, arm);
     let mut analyzer = Analyzer::new(plan, query_snapshot);
     for (site, node) in plan.nodes.iter().enumerate() {
-        let arm = node.arm;
-        if !shown(node.parent, arm) {
+        if !shown(node.parent, node.arm) {
             continue;
         }
         for binding in node.bindings.iter() {
-            if let Some(input) = analyzer.reads(plan.binding(binding).expr, arm) {
+            if let Some(input) = analyzer.reads(plan.binding(binding).expr, node.arm) {
                 return Some((input, Some(site)));
             }
         }
     }
+    for site in &plan.component_uses {
+        if !shown(site.parent, site.arm) {
+            continue;
+        }
+        for a in site.args.iter() {
+            if let Some(input) = analyzer.reads(plan.arg(a).expr, plan.caller_arm(site)) {
+                return Some((input, site.parent.map(|id| id.0 as usize)));
+            }
+        }
+    }
     for (index, region) in plan.regions.iter().enumerate() {
-        let arm = region.arm;
-        if !shown(region.parent, arm) {
+        if !shown(region.parent, region.arm) {
             continue;
         }
         for code in [region.subject, region.key] {
-            if let Some(input) = analyzer.reads(code, arm) {
+            if let Some(input) = analyzer.reads(code, region.arm) {
                 let dependent = plan.nodes.iter().position(|node| {
                     node.arm
                         .is_some_and(|arm| plan.arms[arm.0 as usize].region.0 as usize == index)

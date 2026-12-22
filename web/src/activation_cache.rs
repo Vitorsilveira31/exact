@@ -137,7 +137,7 @@ impl ActivationCache {
             tx_constant_derives_hash: plan.facts.tx_constant_derives.hash(),
             flags: [
                 census.pattern_cover,
-                census.pattern_shell,
+                plan.facts.variable_address,
                 census.defer_cover,
                 census.defer_route_links,
                 census.development,

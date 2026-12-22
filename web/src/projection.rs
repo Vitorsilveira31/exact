@@ -3,6 +3,7 @@ use crate::{
     diagnostic::{refusal, STATIC},
     grouped, provenance,
 };
+use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::{NodeType, PropId, StyleId};
@@ -719,6 +720,22 @@ fn open(
             }
         }
     }
+    // Match the qualified paths from component factories and keyed loops.
+    let suffix = crate::control_emission::optional(plan.facts.variable_address, || {
+        let step = |part| match part {
+            Component(id) => format!(r#"["u",{}]"#, id.0),
+            Row(region, key, ordinal) => {
+                let key = crate::resource::row_key(key);
+                serde_json::to_string(&(region.0, format!("{key}:{ordinal}"))).unwrap()
+            }
+        };
+        let path = crate::resource::comma(runner.view_occurrences(node.id).map(step));
+        crate::control_emission::optional(!path.is_empty(), || escape(&format!("[{path}]")))
+    });
+    let live_key = |prefix: char| {
+        live.then(|| format!(" data-k=\"{prefix}{}{suffix}\"", site.0))
+            .unwrap_or_default()
+    };
     // The outlet adopts visits as direct children. A window rail would be
     // adopted as the first visit and leave its old row inside the new one.
     let cold_mount = *live
@@ -735,8 +752,7 @@ fn open(
         if census.split_regions {
             page.region_site(site);
         }
-        page.html
-            .push_str(&format!("<div data-k=\"n{}\"></div>", site.0));
+        page.html.push_str(&format!("<div{}></div>", live_key('n')));
         return Ok(None);
     }
     let range = ranges.range(site.0 as usize, app).map_err(unsupported)?;
@@ -898,10 +914,6 @@ fn open(
     if *live && census.split_regions {
         page.region_site(site);
     }
-    let live_key = |prefix: char| {
-        live.then(|| format!(" data-k=\"{prefix}{}\"", site.0))
-            .unwrap_or_default()
-    };
     let mut attrs = live_key('n') + if pressable { " type=\"button\"" } else { "" };
     let part = grouped::part(plan, site.0 as usize);
     let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
@@ -1298,7 +1310,7 @@ fn open(
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
         page.html.push_str(&format!(
-            "<option data-k=\"b{}\" data-control-blank role=\"none\" hidden disabled{}></option>",
+            "<option data-k=\"b{}{suffix}\" data-control-blank role=\"none\" hidden disabled{}></option>",
             site.0,
             if chosen.is_none() { " selected" } else { "" }
         ));
@@ -1426,17 +1438,14 @@ fn emit_window(
         let child = runner
             .view_node(row.root)
             .ok_or_else(|| unsupported("A baked row needs its authored root"))?;
-        let item = runner
-            .view_site_path(child.id)
-            .and_then(|(_, path)| {
-                path.into_iter().rev().find_map(|step| match step {
-                    SsrInstanceStep::Row { key, .. } => Some(key),
-                    SsrInstanceStep::Arm { .. } => None,
-                })
+        let key = runner
+            .view_occurrences(child.id)
+            .rev()
+            .find_map(|step| match step {
+                Row(_, key, _) => Some(crate::resource::row_key(key)),
+                Component(_) => None,
             })
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
-        let mut key = String::new();
-        exact_plan::value::untyped_json(&item, &mut key);
         let ordinal = occurrences.entry(key.clone()).or_insert(0);
         page.html.push_str(&format!(
             "<div role=\"listitem\" aria-posinset=\"{}\" aria-setsize=\"{total}\" data-window-item=\"{}:{ordinal}\"",

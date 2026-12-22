@@ -69,8 +69,6 @@ pub(crate) struct Census {
     pub boots: BTreeMap<String, crate::tx_lazy::Boot>,
     pub defer_cover: bool,
     pub pattern_cover: bool,
-    /// The document answers every value of its route's parameters.
-    pub pattern_shell: bool,
     pub development: bool,
     pub(crate) session_selection: bool,
     pub emitted_live: bool,

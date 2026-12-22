@@ -433,7 +433,7 @@ pub(crate) fn script(
     census.mode_children = false;
     census.list_windows = Default::default();
     let focus = crate::commands::selected(plan).focus;
-    let variable_address = f.tx_split && (census.pattern_shell || crate::url_inputs::in_view(plan));
+    let variable_address = f.variable_address;
     let cold_writer = !platform && !focus && !retire && (!restore_controls || controls.ordinary);
     f.keeps_static
         .set(!variable_address && cold_writer && crate::tx_opt::keeps_static(plan, census));
@@ -605,6 +605,13 @@ pub(crate) fn script(
     let fast_adopt = cold_rows && viewport_lists;
     let adoption = if cold_patch {
         String::new()
+    } else if variable_address {
+        let body = optional(!adopt_site.is_empty(), || {
+            let flatten = pick(viewport_lists, "rows=viewportFlatten(rows);");
+            let window = pick(page.window_baked, "&&row.windowPitch===undefined");
+            format!("{flatten}const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));for(const row of rows){{const node=old.get(row.key);if(!node)continue;{adopt_site}if(row.children{window})adopt(node,row.children);}}")
+        });
+        format!("function adopt(parent,rows){{{body}}}")
     } else if fast_adopt {
         crate::control_emission::parts(crate::viewport_list::COLD, &[("adopt-site", &adopt_site)])?
     } else {
@@ -612,14 +619,7 @@ pub(crate) fn script(
         let head = pick(crate::head::enabled(plan), "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);");
         let rows = crate::viewport_list::adopt_rows(plan, development, startup);
         let window = pick(page.window_baked, "&&row.windowPitch===undefined");
-        // A different arm can have the same row count. Only extend the baked site's
-        // key with its instance path, which never starts with a digit. Leave other
-        // sites to the keyed patch.
-        let site = pick(
-            variable_address,
-            r"const key=node.dataset.k;if(!row.key.startsWith(key)||/\d/.test(row.key[key.length]))return;",
-        );
-        format!("function adopt(parent,rows){{{head}{rows}{site}node.dataset.k=row.key;{adopt_site}if(row.children{window})adopt(node,row.children);}});}}")
+        format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{window})adopt(node,row.children);}});}}")
     };
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
     let cooperative = fast_adopt && data_module;
@@ -903,6 +903,7 @@ pub(crate) fn script(
     // placement of a focused row does not know.
     let stable = conditional && !viewport_lists;
     let mut row_hooks = controls.rows(&remove_tree, stable);
+    row_hooks.stable_focus |= variable_address && !viewport_lists;
     // A managed field stops accepting events at controlDrop. Deliver its blur
     // before retirement when the patch owns focus loss.
     if patch_guard && row_hooks.control_drop && !retire && focus_loss {
