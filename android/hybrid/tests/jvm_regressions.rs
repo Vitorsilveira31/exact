@@ -703,7 +703,7 @@ fn open_url_and_haptics_across_jni() {
     let mut ids = Vec::new();
     for (name, update) in [("command", ""), ("update", "    label = \"Done\"\n")] {
         let plan = contract::compile(&format!(
-            r#"
+            r##"
 routes nav
   home "/" Home
     when signedIn else redirect login
@@ -729,13 +729,17 @@ component Home
     haptic(label)
 {update}    openURL("https://example.com")
 {cues}
+    share(title="Exact", text="Hello 🚀", url="https://example.com")
+    share(text="Notes", url="FILE:///private")
+    share(url="")
+    share(files=["#open"])
     openURL("EDITOR://item/🚀")
     haptic("impact-heavy")
   inject
     signOut: action
   view
     column
-      button press=go testId="open"
+      button press=go id="open" testId="open"
         text label
       button press=signOut testId="sign-out"
         text "Sign Out"
@@ -749,7 +753,7 @@ component NotFound
     url: string
   view
     text url
-"#
+"##
         ))
         .unwrap();
         assert!(!plan.route_guards.is_empty());

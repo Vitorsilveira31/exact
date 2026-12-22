@@ -2,6 +2,7 @@ package exact.android
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.util.Log
 import android.view.HapticFeedbackConstants.*
 import android.view.Window
 import java.io.File
@@ -196,6 +197,7 @@ object OpenUrlTest {
                     val data = intent.data.text
                     if (data.startsWith("package:")) throw ActivityNotFoundException(data)
                     if (data.startsWith("https:")) throw SecurityException(data)
+                    if (intent.action == Intent.ACTION_CHOOSER) throw RuntimeException(data)
                 }
                 fun delta() = ByteBuffer.wrap(checkNotNull(Native.takeDelta(h))).order(ByteOrder.LITTLE_ENDIAN)
                 fun signOut(rev: Long) {
@@ -241,6 +243,8 @@ object OpenUrlTest {
                 val expected = listOf(
                     "android.settings.APPLICATION_DETAILS_SETTINGS" to "package:org.exact.settings",
                     "android.intent.action.VIEW" to "https://example.com",
+                    "android.intent.action.CHOOSER" to "android.intent.action.SEND text/plain " +
+                        "{TEXT=Hello 🚀 https://example.com, SUBJECT=Exact, TITLE=Exact}",
                     "android.intent.action.VIEW" to "editor://item/🚀",
                 )
                 val delivered = when (mode) {
@@ -250,6 +254,10 @@ object OpenUrlTest {
                     else -> expected
                 }
                 check(activity.launched == delivered) { "$mode delivered ${activity.launched}" }
+                // A file, an empty URL and a picture are refused in their place.
+                val refused = Log.lines.count { it.startsWith("Share refused.") }
+                check(refused == if (delivered.lastOrNull() == expected.last()) 3 else 0) { "$mode refused $refused" }
+                Log.lines.clear()
                 if (mode == "command") {
                     var time = 10L
                     checkResume(activity, h) { check(Native.press(h, rev, ids[0], ids[1], ++time)) }

@@ -135,7 +135,7 @@ fn press(session: &mut Session, time: u64) -> (u32, u32) {
 
 #[cfg(all(exact_android_open_url, exact_list_reveals))]
 #[test]
-fn a_row_reveal_keeps_urls_for_acknowledgement_and_command_only_turns() {
+fn a_row_reveal_keeps_launches_for_acknowledgement_and_command_only_turns() {
     let plan = contract::compile(
         r#"component App:
   state label = "Jump"
@@ -143,7 +143,7 @@ fn a_row_reveal_keeps_urls_for_acknowledgement_and_command_only_turns() {
     label = "Again"
     openURL("app-settings:")
     scrollIntoView("chapters", "five")
-    openURL("https://example.com")
+    share(title="Chapters", text="Five", url="https://example.com")
   view:
     column width=320 height="100%":
       button label press=go
@@ -156,12 +156,18 @@ fn a_row_reveal_keeps_urls_for_acknowledgement_and_command_only_turns() {
     .unwrap();
     let mut session = open_with_kept(&Store::default(), &plan, None);
     let (button, generation) = press(&mut session, 1);
-    let urls = ["app-settings:", "https://example.com"];
+    let launches = [
+        "openURL",
+        "app-settings:",
+        "share",
+        "Chapters",
+        "Five https://example.com",
+    ];
     session.take_delta().unwrap();
-    assert!(session.open_urls.1.is_empty());
+    assert!(session.launches.1.is_empty());
     assert!(session.acknowledge_in_flight());
-    assert_eq!(session.open_urls.1, urls);
-    session.open_urls.1.clear();
+    assert_eq!(session.launches.1, launches);
+    session.launches.1.clear();
 
     let revision = session.snapshot().header.revision;
     assert!(session.press(revision, button, generation, 2));
@@ -169,10 +175,10 @@ fn a_row_reveal_keeps_urls_for_acknowledgement_and_command_only_turns() {
         .take_delta()
         .expect("the mounted row still needs a reveal");
     assert_eq!(session.snapshot().header.revision, revision);
-    assert_eq!(session.open_urls.1, urls);
+    assert_eq!(session.launches.1, launches);
     assert!(session.acknowledge_in_flight());
     assert!(session.take_delta().is_none());
-    assert_eq!(session.open_urls.1, urls);
+    assert_eq!(session.launches.1, launches);
 }
 
 #[test]
@@ -185,6 +191,11 @@ fn action_commands_need_their_bridges_at_boot() {
         ),
         (
             r#"openURL("https://example.com")"#,
+            cfg!(exact_android_open_url),
+            "exact_android_open_url",
+        ),
+        (
+            r#"share(text="Hi")"#,
             cfg!(exact_android_open_url),
             "exact_android_open_url",
         ),
@@ -208,11 +219,17 @@ fn action_commands_need_their_bridges_at_boot() {
     }
 }
 
+/// Two commands that open another app, and what the Activity takes for them.
+#[cfg(exact_android_open_url)]
+const LAUNCH: &str = r#"openURL("https://example.com")
+    share(text="Hi")"#;
+#[cfg(exact_android_open_url)]
+const LAUNCHED: [&str; 5] = ["openURL", "https://example.com", "share", "", "Hi"];
+
 #[cfg(exact_android_open_url)]
 #[test]
-fn the_action_that_signs_out_cannot_open_a_url_in_the_next_epoch() {
+fn the_action_that_signs_out_cannot_open_another_app_in_the_next_epoch() {
     let reset = r#"nav = reset(nav, "/login")"#;
-    let launch = r#"openURL("https://example.com")"#;
     let guard = "      when signedIn else redirect login\n";
     let viewport = Viewport {
         width: 390.,
@@ -221,8 +238,8 @@ fn the_action_that_signs_out_cannot_open_a_url_in_the_next_epoch() {
     };
     for guarded in [true, false] {
         for action in [
-            format!("{launch}\n    {reset}"),
-            format!("{reset}\n    {launch}"),
+            format!("{LAUNCH}\n    {reset}"),
+            format!("{reset}\n    {LAUNCH}"),
         ] {
             let mut source = super::tests::ANDROID_MULTI_WINDOW_APP.replace(reset, &action);
             if !guarded {
@@ -246,13 +263,12 @@ fn the_action_that_signs_out_cannot_open_a_url_in_the_next_epoch() {
                 );
                 if guarded {
                     assert!(
-                        session.open_urls.1.is_empty(),
+                        session.launches.1.is_empty(),
                         "attached={attached}: {action}"
                     );
                 } else {
                     assert_eq!(
-                        session.open_urls.1,
-                        ["https://example.com"],
+                        session.launches.1, LAUNCHED,
                         "attached={attached}: {action}"
                     );
                 }
@@ -263,15 +279,17 @@ fn the_action_that_signs_out_cannot_open_a_url_in_the_next_epoch() {
 
 #[cfg(exact_android_open_url)]
 #[test]
-fn a_sign_out_retires_urls_waiting_for_a_frame() {
+fn a_sign_out_retires_launches_waiting_for_a_frame() {
     let source = super::tests::ANDROID_MULTI_WINDOW_APP
         .replace(
             "component Home",
-            r#"component Home
+            &format!(
+                r#"component Home
   state label = "Open"
   action launch
     label = "Sent"
-    openURL("https://example.com")"#,
+    {LAUNCH}"#
+            ),
         )
         .replace(
             "      text \"Home\"",
@@ -336,28 +354,30 @@ fn a_sign_out_retires_urls_waiting_for_a_frame() {
         }
         assert!(session.acknowledge_in_flight());
         assert!(
-            session.open_urls.1.is_empty(),
-            "old URL escaped, attached={attached}, sibling={sibling}, in_flight={in_flight}"
+            session.launches.1.is_empty(),
+            "old launch escaped, attached={attached}, sibling={sibling}, in_flight={in_flight}"
         );
 
         drop(session);
         let mut fresh = open();
         press(&mut fresh, 2);
         fresh.take_and_acknowledge_delta().unwrap();
-        assert_eq!(fresh.open_urls.0, u64::from(attached));
-        assert_eq!(fresh.open_urls.1, ["https://example.com"]);
+        assert_eq!(fresh.launches.0, u64::from(attached));
+        assert_eq!(fresh.launches.1, LAUNCHED);
     }
 }
 
 #[cfg(exact_android_open_url)]
 #[test]
-fn a_timer_after_a_sign_out_in_the_same_wake_opens_its_url() {
+fn a_timer_after_a_sign_out_in_the_same_wake_opens_another_app() {
     let source = super::tests::ANDROID_MULTI_WINDOW_APP.replace(
         "  provide\n",
-        r#"  action first
+        &format!(
+            r#"  action first
     openURL("https://example.com/old")
+    share(text="Old")
   action launch
-    openURL("https://example.com")
+    {LAUNCH}
   task firstLater mount
     after(50, first)
   task signOutLater mount
@@ -365,7 +385,8 @@ fn a_timer_after_a_sign_out_in_the_same_wake_opens_its_url() {
   task launchLater mount
     after(150, launch)
   provide
-"#,
+"#
+        ),
     );
     let plan = contract::compile(&source).unwrap();
     for separate in [true, false] {
@@ -391,11 +412,10 @@ fn a_timer_after_a_sign_out_in_the_same_wake_opens_its_url() {
         );
         let _ = session.take_and_acknowledge_delta();
         assert_eq!(session.engine().seen_auth_epoch(), 1, "separate={separate}");
-        assert_eq!(session.open_urls.0, 1, "separate={separate}");
+        assert_eq!(session.launches.0, 1, "separate={separate}");
         assert_eq!(
-            session.open_urls.1,
-            ["https://example.com"],
-            "post-reset timer URL dropped, separate={separate}"
+            session.launches.1, LAUNCHED,
+            "post-reset timer launch dropped, separate={separate}"
         );
     }
 }

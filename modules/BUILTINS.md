@@ -18,7 +18,7 @@ nothing.
 | `exactTime`, `exactViewport`, `exactPage` | Yes | Yes | Yes | Yes | Yes |
 | `exactDelivery` | Build fields | Yes | Build fields | Build fields | Yes |
 | `openURL` | Yes | Yes | Standalone only | Yes | No |
-| `share` | Yes | Yes | No | Yes | No |
+| `share` | Yes | Yes | Standalone only | Yes | No |
 | `copyText` | Yes | Yes | Yes | Yes | Yes |
 | `openWindow` | Yes | Yes | Yes | Yes | Yes |
 | `saveFile` | With an app module | No | No | Text only | No |
@@ -114,7 +114,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `platform` | `string` | All | |
 | `visibilityState` | `string` | Web, Android, macOS | `"visible"` |
 | `hasFocus` | `bool` | Web, Android, macOS, Linux | `true` |
-| `canShare` | `bool` | Web | `true` on iOS and macOS, `false` on Android and Linux |
+| `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
@@ -239,22 +239,27 @@ release reaches the app.
 `openURL(url)` asks the system to open a link. On the web, it opens
 only `http` and `https` links, from an action that a person starts.
 
-On Android, use the one-argument form in a standalone hybrid app.
-`exact check android` refuses `openURL` if the app declares an origin
+On Android, `openURL` and `share` need a standalone hybrid app.
+`exact check android` refuses both if the app declares an origin
 collection, uses a `canvas` element or has a nonempty `worlds` object in
-`app.json`. Use `openURL("app-settings:")` to open the app's settings.
+`app.json`. Use `openURL` with one argument. `openURL("app-settings:")`
+opens the app's settings.
 
 `share(title=, text=, url=, files=)` opens the system share sheet. Use
 `text=` for a message or `url=` for a link. On iOS and macOS, you can
 also share a picture of a visible element. Give it `id="card"` and pass
-`files=["#card"]`. The web rejects any `files=` argument.
+`files=["#card"]`. The web and Android reject any `files=` argument.
+
+On Android, the message and the link go to the other app as one text,
+with a space between them. Write a whole URL, such as
+`https://example.com`. Android refuses a `file` URL.
 
 On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in
 `files=`. If a computed value produces a path at run time, the host
 refuses the whole request, including any text or pictures.
 
-This example runs on the web, iOS and macOS.
+This example runs on the web, iOS, Android and macOS.
 
 ```contract
 component App:

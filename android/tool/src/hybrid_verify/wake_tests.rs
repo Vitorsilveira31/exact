@@ -125,6 +125,7 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
     for (command, bridge) in [
         (r#"haptic("impact-heavy")"#, "HapticNative"),
         (r#"openURL("app-settings:")"#, "OpenUrlNative"),
+        (r#"share(text="Hi")"#, "OpenUrlNative"),
     ] {
         let action = contract::compile(&format!(
             "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"

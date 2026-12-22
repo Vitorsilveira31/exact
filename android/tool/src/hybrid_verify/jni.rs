@@ -1,5 +1,7 @@
 use super::{parse_nm_symbol_line, HashSet, Result};
-use exact_core_plan::{lists, needs_date_picker, open_url_required, wakelock_required};
+use exact_core_plan::{
+    lists, needs_date_picker, open_url_required, share_required, wakelock_required,
+};
 use exact_plan::Plan;
 
 pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
@@ -26,7 +28,11 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
             &["take"],
         ),
         ("HapticsStubKt", false, &[]),
-        ("OpenUrlNative", open_url_required(plan), &["take"]),
+        (
+            "OpenUrlNative",
+            open_url_required(plan) || share_required(plan),
+            &["take"],
+        ),
     ];
     let exports: HashSet<_> = symbols
         .lines()

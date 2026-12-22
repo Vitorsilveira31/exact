@@ -154,8 +154,9 @@ pub struct Session {
     transport: QueueTransport,
     #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
     clipboard: clipboard::Writes,
+    // The account epoch, then each command that opens another app: its name and its strings.
     #[cfg(exact_android_open_url)]
-    open_urls: (u64, Vec<String>),
+    launches: (u64, Vec<String>),
     pub(crate) snapshot: Snapshot,
     pub(crate) roots: Vec<u32>,
     pub(crate) cover_roots: BTreeSet<u32>,
@@ -423,7 +424,7 @@ impl Session {
             #[cfg(all(target_os = "android", feature = "clipboard-writer"))]
             clipboard: Default::default(),
             #[cfg(exact_android_open_url)]
-            open_urls: Default::default(),
+            launches: Default::default(),
             snapshot: Snapshot::default(),
             roots: Vec::new(),
             cover_roots: BTreeSet::new(),

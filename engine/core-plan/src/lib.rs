@@ -91,13 +91,14 @@ mod queries;
 
 const MAC_TEXT_EXPORT: bool = cfg!(any(not(exact_core_product), exact_mac_text_export));
 
-/// The hybrid builder selects the same bridge for the emitter and the Android library.
+/// The hybrid builder selects the same bridge for the emitter and the Android library. It opens
+/// URLs and the share sheet.
 pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
     dialog_commands_required, haptic_commands_required, has_app_sources, list_seek_required,
-    needs_dialogs, never_wakes, open_url_required, root_font_command_required,
+    needs_dialogs, never_wakes, open_url_required, root_font_command_required, share_required,
     surface_resource_reads, uses_range_frame,
 };
 mod mounts;
@@ -601,7 +602,7 @@ impl Links {
                 })
                 .or_else(|| metadata(selected & HOST_COMMANDS != 0 && match key {
                     "command.saveFile.text" => appkit && MAC_TEXT_EXPORT,
-                    "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit),
+                    "command.share" => url_opener(host, matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit), false),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
                     "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.openURL" => url_opener(host, apple, preview),

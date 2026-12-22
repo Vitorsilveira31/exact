@@ -55,32 +55,58 @@ internal fun openUrlScheme(text: String): String? {
         else -> scheme.takeIf { it in openUrlGrants }
     }
 }
+
 internal fun ExactActivity.drainActions(handle: Long, app: Long, active: () -> Boolean) {
     if (HAPTIC_COMMANDS) drainHaptics(handle, active)
     val epoch = Native.appAuthEpoch(app)
-    val urls = OpenUrlNative.take(handle, epoch) ?: return
+    val commands = OpenUrlNative.take(handle, epoch)?.iterator() ?: return
     postOwnerResult {
-        for (text in urls) {
+        while (commands.hasNext()) {
             if (!active() || isDestroyed || isFinishing) return@postOwnerResult
             if (epoch != Native.appAuthEpoch(app)) return@postOwnerResult
-            val scheme = openUrlScheme(text)
-            if (scheme == null) {
-                Log.w("Exact", "URL refused. Check open_url.schemes in app.json.")
-                continue
-            }
-            val intent = if (scheme == "app-settings") {
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            if (commands.next() == "share") {
+                share(commands.next(), commands.next())
             } else {
-                Intent(Intent.ACTION_VIEW, Uri.parse(text).normalizeScheme())
-            }
-            // URLs and Android exception messages can contain credentials.
-            try {
-                startActivity(intent)
-            } catch (_: ActivityNotFoundException) {
-                Log.w("Exact", "No app handles the $scheme URL. Install a handler.")
-            } catch (_: SecurityException) {
-                Log.w("Exact", "Android refused the $scheme URL. Check handler permissions.")
+                openUrl(commands.next())
             }
         }
+    }
+}
+
+private fun ExactActivity.openUrl(text: String) {
+    val scheme = openUrlScheme(text)
+    if (scheme == null) {
+        Log.w("Exact", "URL refused. Check open_url.schemes in app.json.")
+        return
+    }
+    val intent = if (scheme == "app-settings") {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+    } else {
+        Intent(Intent.ACTION_VIEW, Uri.parse(text).normalizeScheme())
+    }
+    // URLs and Android exception messages can contain credentials.
+    try {
+        startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Log.w("Exact", "No app handles the $scheme URL. Install a handler.")
+    } catch (_: SecurityException) {
+        Log.w("Exact", "Android refused the $scheme URL. Check handler permissions.")
+    }
+}
+
+private fun ExactActivity.share(title: String, text: String) {
+    if (text.isEmpty()) {
+        Log.w("Exact", "Share refused. Pass text or a whole URL. Android cannot share pictures or files yet.")
+        return
+    }
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+    if (title.isNotEmpty()) {
+        // The first is an email's subject, the second the heading of the sheet.
+        send.putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TITLE, title)
+    }
+    try {
+        startActivity(Intent.createChooser(send, null))
+    } catch (_: RuntimeException) {
+        Log.w("Exact", "Android refused the share sheet. Share less text.")
     }
 }
