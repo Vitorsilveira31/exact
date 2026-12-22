@@ -1,4 +1,4 @@
-use StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
+use More, StatusBar, FullScreen, FullScreenCover, NestedSheets, OuterSheet, InnerSheet, PageScreen, PageSheet, FormScreen, FormSheet, DetentScreen, DetentSheet from "./safe-areas.contract"
 use ScrollPolicies, MovingEdge from "./scroll-policies.contract"
 use ArrangementScreen from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
@@ -13,6 +13,7 @@ routes nav:
   tab combos "/combos":
     note "/combos/note"
     scroll-policies "/safe-areas/scroll-policies"
+    more "/safe-areas/more"
     status-bar "/safe-areas/status-bar"
     moving-edge "/safe-areas/moving-edge"
     sheet-page "/safe-areas/sheet-page":
@@ -228,6 +229,8 @@ component DuoLab:
     nav = push(nav, path("fullscreen"))
   action presentFullScreen:
     nav = push(nav, path("fullscreen-cover"))
+  action openMore:
+    nav = push(nav, path("more"))
   action openStatusBar:
     nav = push(nav, path("status-bar"))
   action openMovingEdge:
@@ -502,6 +505,8 @@ component DuoLab:
                 )
               if entry.name == "scroll-policies":
                 ScrollPolicies(routeKey=`${entry.id}`)
+              if entry.name == "more":
+                More(routeKey=`${entry.id}`)
               if entry.name == "status-bar":
                 StatusBar(routeKey=`${entry.id}`)
               if entry.name == "moving-edge":
@@ -567,6 +572,7 @@ component DuoLab:
                         button "Form sheet" press=openFormScreen buttonStyle="bordered" testId="open-sheet-form"
                         button "Page sheet" press=openPageScreen buttonStyle="bordered" testId="open-sheet-page"
                         button "Status bar" press=openStatusBar buttonStyle="bordered" testId="open-status-bar"
+                        button "Controller insets" press=openMore buttonStyle="bordered" testId="open-more"
                         text `Draft so far: ${title == "" && draft == "" ? "(nothing)" : title + " / " + draft}` testId="draft-echo"
                           font-size=14
                           color="-exact-secondary-label"

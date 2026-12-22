@@ -437,7 +437,7 @@ fn try_patch_prev_grid_inner(
         cold.leaf_memos,
     )?;
 
-    let solvers = super::ItemSolvers::new(cold);
+    let solvers = super::ItemSolvers::new(cold, s);
     let mut dirty_flags = [(false, false); MAX_DIRTY];
     for (k, &di) in dirty.iter().enumerate() {
         let cinfo = tree.node_info(kids[di]);
