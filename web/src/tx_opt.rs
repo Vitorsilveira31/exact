@@ -781,8 +781,11 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
         let saved = format!("saved=restore&&(from===historyEntry()&&(from={save}(left)),1)&&");
         tail_part.patch("saved=restore&&", &saved)?;
-        let node = "[routePath(n),n.scrollLeft,n.scrollTop,null]";
-        let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", node, false);
+        // Back can recreate a visit with a new ID. Its frame identifies which key to update.
+        let frames = tail_part.contains("function routeOwner(");
+        let node =
+            crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
+        let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
         tail_part += &format!("routeScrollRestore=_routeScrollRestore;let from=r._left;const left=from&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
     }
 

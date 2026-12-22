@@ -247,6 +247,8 @@ pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
     paths.map(|id| id.0).collect()
 }
 
+pub(crate) const SCROLL_NODE: &str = "[routePath(n),n.scrollLeft,n.scrollTop,/*frame-record{*/routeOwner(n)/*}else{*/null/*}frame-record*/]";
+
 pub(crate) fn capture_nodes(
     plan: &Plan,
     kinds: &[usize],
@@ -347,13 +349,12 @@ pub(crate) fn scroll_session(
     // A second pass corrects the placement made in the traversal task.
     // Resetting the saved owner first would publish a second scroll event.
     let direct = single && task && !keep_rows && !document_window;
-    const NODE: &str = "[routePath(n),n.scrollLeft,n.scrollTop,/*frame-record{*/routeOwner(n)/*}else{*/null/*}frame-record*/]";
     let node = if keep_rows {
         format!(
-            "{{const s=windowLists.get(n),a=s?.leading;if(a!==void 0)s.heights.leading=a&&[key,...a];return {NODE};}}"
+            "{{const s=windowLists.get(n),a=s?.leading;if(a!==void 0)s.heights.leading=a&&[key,...a];return {SCROLL_NODE};}}"
         )
     } else {
-        NODE.into()
+        SCROLL_NODE.into()
     };
     let nodes = capture_nodes(plan, kinds, "routeScrollers()", &node, direct);
     let scroll = format!(

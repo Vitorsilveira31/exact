@@ -372,6 +372,47 @@ fn build_tx_split_browser_fixtures() {
     });
     assert_eq!(r4.exit_code, 0, "boxes build failed: {:?}", r4.findings);
 
+    let visits = base.join("_src_visits");
+    std::fs::create_dir_all(&visits).unwrap();
+    std::fs::write(
+        visits.join("app.json"),
+        r#"{"name":"Visits","app":{"id":"test.visits","name":"Visits"}}"#,
+    )
+    .unwrap();
+    let source = r#"routes nav:
+  tab home "/":
+    a "/a"
+    b "/b"
+  tab away "/away"
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link "Home" href="/"
+      link "B" href="/b"
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}`:
+          scroll height=180 testId=`box-${visit.name}`:
+            column:
+              for i in range(80) key=i:
+                text `Row ${i}`
+"#;
+    let pages: String = ["home", "a", "b"]
+        .map(|name| {
+            format!("      if top(nav).name == \"{name}\":\n        text#{name} \"{name}\"\n{pad}")
+        })
+        .concat();
+    std::fs::write(visits.join("app.contract"), source.to_owned() + &pages).unwrap();
+    let built = build(&Build {
+        app: visits,
+        out: base.join("visits"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+
     if std::env::var_os("EXACT_TX_BROWSER_OUT").is_none() {
         let _ = std::fs::remove_dir_all(&base);
     }

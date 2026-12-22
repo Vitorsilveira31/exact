@@ -723,6 +723,33 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
+    // Skipping Home on Back creates a new visit for A. Its box has a new row key.
+    currentRoot = join(dir, 'visits');
+    {
+      const {targetId, evaluate} = await openPage('/a');
+      try {
+        const box = `document.querySelector('[data-testid="box-a"]')`;
+        for (const top of [600, 477]) {
+          await evaluate(`window.sameDocument = true; ${box}.scrollTop = ${top}`);
+          const key = await evaluate(`${box}.dataset.k`);
+          await evaluate(`document.querySelector('a[href="/"]').click()`);
+          await fixtureReady({evaluate}, 'Home', "document.getElementById('home')");
+          await evaluate(`document.querySelector('a[href="/b"]').click()`);
+          await fixtureReady({evaluate}, 'B', "document.getElementById('b')");
+          await evaluate('history.go(-2)');
+          await fixtureReady({evaluate}, 'Return to A', `location.pathname === '/a' && ${box}?.scrollTop === ${top}`);
+          expect(await evaluate('!!window.sameDocument')).toBe(true);
+          expect(await evaluate(`${box}.dataset.k`)).not.toBe(key);
+          if (top === 600) {
+            await evaluate('location.reload()');
+            await fixtureReady({evaluate}, 'Reload A', "!window.sameDocument && document.readyState === 'complete'");
+          }
+        }
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
     // A second click on the same URL can replace the first entry. Use two destinations
     // so Back has to show the interrupted route before restoring the source.
     currentRoot = join(dir, 'boxes');
