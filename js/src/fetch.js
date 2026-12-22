@@ -304,7 +304,7 @@
               )
         );
       // A Request's body, used once the checks below pass (a report's request makes them for its caller's)
-      var take = reporter ? reporter.take : null;
+      var original = init, take = reporter ? reporter.take : null;
       if (env.blob) {
         try {
           var unwrapped = env.blob.unwrapRequest(url, init);
@@ -381,7 +381,7 @@
         call.socketConflict = true;
         return Promise.reject(new Error(SOCKET_AND_FETCH));
       }
-      var method = init && init.method ? String(init.method).toUpperCase() : "GET";
+      var givenMethod = init && init.method, method = givenMethod ? String(givenMethod).toUpperCase() : "GET";
       var headers = new global.Headers(init && init.headers);
       var raw = init ? init.body : undefined,
         blob = pageBlob(raw) ? raw : undefined,
@@ -410,7 +410,8 @@
       // is sent.
       var file;
       try {
-        file = bodyFileOf(init ? init.exactBodyFrom : undefined);
+        // A Request supplies defaults through a wrapper. An option getter needs the caller's receiver.
+        file = bodyFileOf(original ? original.exactBodyFrom : undefined);
       } catch (e) {
         return optionRefused(e);
       }

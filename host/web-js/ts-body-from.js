@@ -19,8 +19,8 @@ const pathRefusal = (name, path) => {
 // What `exactBodyFrom` names: its path and, of `{path, start, end}`, `[start, end]` (`end` null for the file's end),
 // which ts-fetch.js captured and checked at the call, before this module loaded.
 export const bodyFile = from => from !== null && typeof from === 'object' ? { path: from.path, range: [from.start, from.end ?? null] } : { path: from };
-export function bodyFromRefusal(input, init) {
-  const { path } = bodyFile(init.exactBodyFrom), method = methodOf(input, init), refused = pathRefusal('exactBodyFrom', path);
+export function bodyFromRefusal(input, init, path) {
+  const method = methodOf(input, init), refused = pathRefusal('exactBodyFrom', path);
   if (refused) return refused;
   if (method === 'GET' || method === 'HEAD') return `fetch: a ${method} request cannot have a body`;
   if (init.exactStream !== undefined && /^wss?:/i.test(typeof Request === 'function' && input instanceof Request ? input.url : String(input))) return 'exactBodyFrom: a WebSocket sends no body';
@@ -52,14 +52,14 @@ function openBodyTarget(path, grantSet, owner) {
 }
 /** In a render: the device's checks of a file body, then the refusal, which never answers (ts-data.js `refuseInRender`). */
 export function refusedFile(input, init, owner) {
-  const from = init.exactBodyFrom !== undefined;
-  const refusal = (from ? bodyFromRefusal(input, init) : null) ?? (init.exactBodyTo !== undefined ? bodyToRefusal(input, init) : null);
+  const from = init.exactBodyFrom === undefined ? null : bodyFile(init.exactBodyFrom);
+  const refusal = (from ? bodyFromRefusal(input, init, from.path) : null) ?? (init.exactBodyTo !== undefined ? bodyToRefusal(input, init) : null);
   if (refusal) return Promise.reject(new TypeError(refusal));
-  return from ? readBodyFile(bodyFile(init.exactBodyFrom), tsGrantSet, owner) : openBodyTarget(init.exactBodyTo, tsGrantSet, owner);
+  return from ? readBodyFile(from, tsGrantSet, owner) : openBodyTarget(init.exactBodyTo, tsGrantSet, owner);
 }
 export async function fromFile(input, init, redirect, started, origin = 'app', armed, forced, wait, seq = 0) {
-  const from = init.exactBodyFrom !== undefined, to = init.exactBodyTo !== undefined;
-  const refusal = (from ? bodyFromRefusal(input, init) : null) ?? (to ? bodyToRefusal(input, init) : null);
+  const from = init.exactBodyFrom === undefined ? null : bodyFile(init.exactBodyFrom), to = init.exactBodyTo !== undefined;
+  const refusal = (from ? bodyFromRefusal(input, init, from.path) : null) ?? (to ? bodyToRefusal(input, init) : null);
   if (refusal) throw new TypeError(refusal);
   const ms = init.exactTimeout, rawKeepalive = init.keepalive, rest = ownWithout(init, ['exactBodyFrom', 'exactBodyTo', 'redirect', 'keepalive', ...(to ? ['exactIndependentHttp'] : [])]);
   if (ms !== undefined && (!Number.isInteger(ms) || ms < 1 || ms > 3600000)) throw new TypeError('exactTimeout must be an integer number of milliseconds from 1 to 3600000');
@@ -87,7 +87,7 @@ export async function fromFile(input, init, redirect, started, origin = 'app', a
   const raced = work => { work.catch(() => {}); return Promise.race([work, ended]); };
   let body, target, opening;
   try {
-    if (from) body = await raced(readBodyFile(bodyFile(init.exactBodyFrom), tsGrantSet));
+    if (from) body = await raced(readBodyFile(from, tsGrantSet));
     if (to) target = await raced(opening = openBodyTarget(init.exactBodyTo, tsGrantSet));
   } catch (error) { opening?.then(t => t.close(), () => {}); throw error; }
   finally { stop(); }

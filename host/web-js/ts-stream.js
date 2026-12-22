@@ -13,13 +13,13 @@ const say = line => rt.journal.push(`t=${rt.clock.now} ${line}`);
 const KINDS = ['Response', 'Network', 'Refused', 'Unsupported', 'Aborted', , , , , , 'Timeout'], said = new TextDecoder(), utf8 = new TextEncoder();
 // Hermes's checks and words on `init` (js/src/fetch.js `request`): a
 // refusal ends the stream with that message, which fails the answer.
-function request(input, init, redirect, protocols) {
+function request(input, init, from, redirect, protocols) {
   if (typeof init.exactStream !== 'function') throw new TypeError('exactStream maps each event to the answer: (event) => value');
   const independent = init.exactIndependentHttp?.maxResponseBytes;
   if (independent !== undefined && (!Number.isInteger(independent) || independent <= 0 || independent > 67108864))
     throw new TypeError('exactIndependentHttp.maxResponseBytes must be an integer from 1 to 67108864');
   // `exactBodyFrom` (LLP 1108 D6 R2): read as the stream opens (http-body.js).
-  const { path: bodyFrom, range: bodyRange } = bodyFile(init.exactBodyFrom), refusal = init.exactBodyFrom === undefined ? null : bodyFromRefusal(input, init);
+  const { path: bodyFrom, range: bodyRange } = bodyFile(from), refusal = from === undefined ? null : bodyFromRefusal(input, init, bodyFrom);
   if (refusal) throw new TypeError(refusal);
   // The transport takes a complete body, as Hermes's does.
   const body = init.body;
@@ -249,9 +249,9 @@ function handle(transport, owner) {
 // (http-body.js `received`) through the mapper to the commit, and the stub
 // decode the mapper calls. A page with no agent has none of it.
 const gate = () => globalThis.exact?.streamGate;
-export function open({ input, init, redirect, protocols, origin }, conv, grantSet, deliver, controller, currentAsk) {
+export function open({ input, init, from, redirect, protocols, origin }, conv, grantSet, deliver, controller, currentAsk) {
   let req;
-  try { req = request(input, init, redirect, protocols); req.forced = !!controller.forced; req.origin = origin; } catch (e) { return Promise.resolve({ error: String(e?.message ?? e), code: failureCode(e), reason: failureReason(e) }); }
+  try { req = request(input, init, from, redirect, protocols); req.forced = !!controller.forced; req.origin = origin; } catch (e) { return Promise.resolve({ error: String(e?.message ?? e), code: failureCode(e), reason: failureReason(e) }); }
   // The caller's signal ends the stream too, before a body is read from a file
   // or after. The stream hears it, while it lasts, through a signal of its own
   // (ts-fetch.js `ownSignal`), whose abort event the app's listeners on the

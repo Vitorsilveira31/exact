@@ -715,19 +715,25 @@
       if (!s) return null;
       var given = init || {},
         options = Object.create(given);
-      var hasBody = given.body != null,
+      var body = given.body,
+        hasBody = body != null,
         taking = !hasBody && s.body !== null,
         givenCredentials = given.credentials,
         keepalive = given.keepalive;
       if (taking && s.used) throw new TypeError("fetch(): the Request's body was already read");
+      function option(key) {
+        var value = given[key];
+        if (value === undefined) value = key === "headers" ? copyHeaders(s.headers) : s[key];
+        return { value: value, enumerable: true };
+      }
       Object.defineProperties(options, {
-        method: { value: given.method === undefined ? s.method : given.method, enumerable: true },
-        headers: { value: given.headers === undefined ? copyHeaders(s.headers) : given.headers, enumerable: true },
-        body: { value: hasBody ? given.body : s.body === null ? undefined : sliceBytes(s.body, 0, s.body.byteLength), enumerable: true },
-        signal: { value: given.signal === undefined ? s.signal : given.signal, enumerable: true },
-        cache: { value: given.cache === undefined ? s.cache : given.cache, enumerable: true },
+        method: option("method"),
+        headers: option("headers"),
+        body: { value: hasBody ? body : s.body === null ? undefined : sliceBytes(s.body, 0, s.body.byteLength), enumerable: true },
+        signal: option("signal"),
+        cache: option("cache"),
         credentials: { value: givenCredentials === undefined ? s.credentials : givenCredentials, enumerable: true },
-        redirect: { value: given.redirect === undefined ? s.redirect : given.redirect, enumerable: true },
+        redirect: option("redirect"),
         keepalive: { value: keepalive === undefined ? s.keepalive : keepalive, enumerable: true },
       });
       // `take` uses the body, which fetch() calls once its checks have passed

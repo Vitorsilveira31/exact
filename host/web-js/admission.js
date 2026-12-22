@@ -20,9 +20,9 @@ export class FetchError extends Error {
 const refusal = capability => `outside the app's grants (${capability})`;
 // Keep the authored asset spelling for the host's bundled-file exception. Other inputs take
 // their URL at the call, before a stream, mutation or file read can wait for a different base.
-export function fetchTarget(input, init) {
+export function fetchTarget(input, init, file) {
   if (input instanceof Request) return input;
-  if (bundledAsset(input) && init?.exactStream === undefined && !init?.exactPrefetch && init?.exactBodyFrom === undefined &&
+  if (bundledAsset(input) && init?.exactStream === undefined && !init?.exactPrefetch && !file &&
       hostAsset(input, init ?? {}) && (!globalThis.__exactRender || globalThis.document?.URL)) return input;
   try { return fetchURL(String(input)); }
   catch (error) { throw new FetchError(error.kind ?? 'Network', error.message); }
@@ -121,13 +121,13 @@ export const requestBodies = new WeakMap();
  *  it to a Request input that has none, `false` when `init` clears it, else `{ body }`, the body sent in `init`'s
  *  place (`undefined` when it gives none, so a Request input's own goes). A request Fetch would not send keepalive is
  *  a TypeError now, before a hold, a fixture or the network takes it. */
-export function keepaliveOf(input, init) {
+export function keepaliveOf(input, init, file = init?.exactBodyFrom !== undefined) {
   const isRequest = input instanceof Request, asked = init?.keepalive;
   if (asked === undefined ? !(isRequest && input.keepalive) : !asked) return asked === undefined ? null : false;
   if (init?.exactStream !== undefined || init?.exactStreamOpen || init?.exactUploadProgress || init?.exactLongPoll !== undefined) throw new TypeError('keepalive: a stream cannot use keepalive');
   const url = isRequest ? input.url : String(input);
   if (/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)) throw new TypeError('keepalive: only HTTP takes keepalive');
-  if (init?.exactBodyFrom !== undefined) throw new TypeError('keepalive: cannot be combined with exactBodyFrom');
+  if (file) throw new TypeError('keepalive: cannot be combined with exactBodyFrom');
   if (init?.exactBodyTo !== undefined) throw new TypeError('keepalive: cannot be combined with exactBodyTo');
   // A body of `null` is none, so a Request input's own goes, as Fetch takes it.
   const given = init?.body, sent = given == null ? null : sentBody(given);
@@ -221,7 +221,7 @@ export async function fetchWith(set, input, init = {}, expires = null, redirect 
   if (unreached) throw new FetchError('Refused', `NotAllowedError: ${unreached}`);
   redirect = redirectFor(origin, redirect);
   try {
-    const rest = ownWithout(init, ['method', 'keepalive', ...(kept ? ['body'] : []), 'exactBodyTo', 'exactTimeout', 'exactIndependentHttp', 'exactPreload', 'exactPrefetch', 'redirect', 'signal']);
+    const rest = ownWithout(init, ['method', 'keepalive', ...(kept ? ['body'] : []), 'exactBodyFrom', 'exactBodyTo', 'exactTimeout', 'exactIndependentHttp', 'exactPreload', 'exactPrefetch', 'redirect', 'signal']);
     if (kept?.body !== undefined) rest.body = kept.body;
     if (suppliedMethod !== undefined) rest.method = method;
     // A forced ask reloads unless the request stores nothing; Fetch allows only-if-cached same-origin (LLP 1162 D4).

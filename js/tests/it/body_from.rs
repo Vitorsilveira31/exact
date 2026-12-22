@@ -314,6 +314,10 @@ fn a_body_range_sends_that_part_of_the_file_and_only_its_path_and_range_cross() 
             .unwrap();
         assert!(head.starts_with("PUT /upload "), "{head}");
         let sent = &bytes[start as usize..end.unwrap_or(size) as usize];
+        let content_range = end
+            .filter(|&end| end > start)
+            .map(|end| format!("bytes {start}-{}/*", end - 1));
+        assert_eq!(header(&head, "content-range"), content_range.as_deref());
         assert_eq!(
             header(&head, "content-length").unwrap(),
             sent.len().to_string()
@@ -355,7 +359,8 @@ fn a_body_range_fetch_refuses_is_a_type_error_before_any_request() {
     let path = "TypeError: exactBodyFrom must be an app:/ path";
     let shape = "TypeError: exactBodyFrom {path, start, end}: start and end are integers, 0 <= start <= end <= 9007199254740991";
     let mut expected = vec![path; 2];
-    expected.resize(11, shape);
+    expected.resize(13, shape);
+    expected.push("TypeError: fetch: a request has one body: body or exactBodyFrom");
     assert_eq!(refused.lines().collect::<Vec<_>>(), expected);
     assert_eq!(m.in_flight(), 0);
 }
