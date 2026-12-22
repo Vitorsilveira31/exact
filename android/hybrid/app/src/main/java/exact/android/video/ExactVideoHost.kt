@@ -636,10 +636,12 @@ internal class ExactVideoHost(
         mp.setVolume(volume, volume)
     }
 
-    /** MediaPlayer starts a paused video when it gets a speed, so a paused one waits for [start]. */
+    /** MediaPlayer starts a stopped video when it gets a speed, so such a video waits for [start]. */
     private fun applyRate(binding: VideoBinding, mp: MediaPlayer) {
         val rate = binding.spec.rate
-        if (binding.appliedRate == rate || !mp.isPlaying) return
+        // A streamed video can take a while to show its new state in `isPlaying`.
+        val stopped = pausedByLifecycle || effectivePaused(binding) || binding.completed
+        if (stopped || binding.appliedRate == rate) return
         mp.playbackParams = mp.playbackParams.setSpeed(rate)
         binding.appliedRate = rate
     }
