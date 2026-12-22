@@ -50,7 +50,6 @@ internal object VideoPlaybackTest {
             scene.roots = intArrayOf(1)
             host.sync()
             player = attach()
-            player.prepare()
         }
 
         fun row(flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f) {
@@ -128,15 +127,33 @@ internal object VideoPlaybackTest {
         clip.told("seek 3000 closest", "a new time after the end")
         clip.player.position = 3000
         clip.leaveAndReturn()
+        clip.player.prepare()
         clip.told("volume 1.0,1.0 seek 3000 closest", "back on screen")
         clip.row(PAUSED, position = 3f)
         clip.row(PLAYING, position = 3f)
         clip.told("start", "the next Play")
+        clip.player.complete()
+        clip.row(PLAYING, position = 5f)
+        clip.player.position = 5000
+        clip.leaveAndReturn()
+        clip.row(PAUSED, position = 5f)
+        clip.row(PLAYING, position = 5f)
+        clip.player.prepare()
+        clip.told("volume 1.0,1.0 seek 5000 closest start", "Play while the next player prepares")
+        clip.player.complete()
+        clip.player.position = 60_000
+        clip.leaveAndReturn()
+        clip.row(PAUSED, position = 5f)
+        clip.row(PLAYING, position = 5f)
+        clip.player.prepare()
+        clip.told("volume 1.0,1.0 start", "a finished video starts over")
     }
 
     private fun beforePreparation() {
         val clip = Clip()
-        clip.row(PLAYING, volume = 0.5f, rate = 4f, position = 7f)
+        clip.row(PAUSED, volume = 0.5f, rate = 4f, position = 7f)
+        // The app clears the time again as it starts playback.
+        clip.row(PLAYING, volume = 0.5f, rate = 4f)
         clip.told("", "a player that is not ready")
         clip.player.prepare()
         clip.told("volume 0.5,0.5 seek 7000 closest start speed 4.0", "ready")

@@ -70,7 +70,8 @@ extension SceneVideoView {
     // The clip has 8 seconds. Play starts at a frame just before the end.
     author(1 | 4, 1, 1, 7.96)
     waitFor("no seek to the last frame") { abs(player.currentTime().seconds - 7.96) < 0.01 }
-    author(4, 1, 1, 7.96)
+    // The app clears the time again as it starts playback.
+    author(4, 1, 1, -1)
     waitFor("the video did not end") {
       precondition(player.currentTime().seconds > 7, "Play went back to the start")
       return player.rate == 0

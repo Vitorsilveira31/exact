@@ -111,7 +111,9 @@ final class SceneVideoView: UIView {
     let explicitResume = self.isPaused && !paused
     let volumeChanged = self.volume != volume
     let rateChanged = self.rate != rate
-    let requested = CMTime(seconds: Double(position), preferredTimescale: 600)
+    // The update that starts playback can clear the time.
+    let requested = CMTime(
+      seconds: Double(position >= 0 ? position : self.position), preferredTimescale: 600)
     let seeks = position >= 0 && self.position != position
 
     (self.volume, self.rate, self.position) = (volume, rate, position)

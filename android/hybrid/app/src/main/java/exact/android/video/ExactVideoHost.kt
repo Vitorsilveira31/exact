@@ -219,6 +219,7 @@ internal class ExactVideoHost(
             val nextSpec = VideoSpec(flags, fit, src, volume, rate, position)
             val prevSpec = specs.put(nodeId, nextSpec)
             if (prevSpec == null) membershipChanged = true
+            if (prevSpec?.paused == true && !nextSpec.paused) savedPositions.play(nodeId)
             savedPositions.moveTo(nodeId, nextSpec)
             if (EXACT_VIDEO_CONTROLS_ENABLED) savedPositions.reconcileSpec(
                 nodeId = nodeId,
@@ -695,7 +696,9 @@ internal class ExactVideoHost(
         val srcChanged = !forceRebuild && (prev.src != spec.src || prev.bundled != spec.bundled)
         val explicitResume = prev.paused && !spec.paused
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
-        binding.spec = spec
+        // A player that is still preparing keeps the last requested time when the app clears it.
+        val waits = !binding.prepared && !srcChanged && spec.position < 0f
+        binding.spec = if (waits) spec.copy(position = prev.position) else spec
         if (srcChanged) savedPositions.remove(binding.nodeId)
         if (EXACT_VIDEO_CONTROLS_ENABLED && prev !== spec) {
             if (forceRebuild && spec.controls) {
@@ -815,6 +818,7 @@ internal class ExactVideoHost(
                 positionMs = posMs,
                 completed = completed,
                 ended = ended,
+                authoredPaused = spec.paused,
                 authoredPosition = spec.position,
                 current = specs[binding.nodeId],
             )
@@ -1048,7 +1052,7 @@ internal class ExactVideoHost(
         val bundled: Boolean,
         var positionMs: Int,
         var completed: Boolean,
-        val ended: Boolean,
+        var ended: Boolean,
         var userPausedOverride: Boolean? = null,
         var userMutedOverride: Boolean? = null,
         var authoredPaused: Boolean = true,
@@ -1094,6 +1098,7 @@ internal class ExactVideoHost(
                 authoredMuted = muted,
                 authoredPosition = authoredPosition,
             )
+            if (authoredPaused && !paused) play(nodeId)
             current?.let { moveTo(nodeId, it) }
         }
 
@@ -1123,6 +1128,14 @@ internal class ExactVideoHost(
             if (!controls || saved.authoredMuted != authoredMuted) saved.userMutedOverride = null
             saved.authoredPaused = authoredPaused
             saved.authoredMuted = authoredMuted
+        }
+
+        /** An authored Play leaves the end, and a finished video starts over. */
+        fun play(nodeId: Int) {
+            val saved = positions[nodeId] ?: return
+            if (saved.completed) saved.positionMs = 0
+            saved.completed = false
+            saved.ended = false
         }
 
         /** A new `currentTime` replaces the playhead kept while the video was off screen. */
