@@ -1163,8 +1163,13 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
         &source,
         r#"component App:
   state name = "Towering Peaks"
+  state automatic = true
   action edit(value: string):
     name = value
+  action setAutomatic(on: bool):
+    automatic = on
+  action mark:
+    name = "Pressed"
   view:
     main:
       column:
@@ -1176,11 +1181,11 @@ fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool:
         row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
           column flex=1:
             text "Automatic"
-          input type="checkbox" switch aria-label="Automatic"
+          input type="checkbox" switch checked=automatic change=setAutomatic aria-label="Automatic"
         row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
           column flex=1:
             text "Explicit"
-          input type="checkbox" switch width=63 aria-label="Explicit"
+          input type="checkbox" switch width=63 press=mark aria-label="Explicit"
 "#,
     )
     .unwrap();
@@ -1214,9 +1219,16 @@ final class FieldProbe: ExactNativeInstance {
     var fields = [UITextField]()
     var labels = [UILabel]()
     var switches = [CGRect]()
+    var failures = [String]()
     func visit(_ view: UIView) {
       if let toggle = view as? UISwitch {
         switches.append(toggle.convert(toggle.bounds, to: child))
+        let name = toggle.accessibilityLabel ?? "unnamed"
+        let events = toggle.allControlEvents
+        if !events.contains(.valueChanged) { failures.append("\(name) lost valueChanged") }
+        if events.contains(.touchUpInside) != (name == "Explicit") {
+          failures.append("\(name) has the wrong touchUpInside binding")
+        }
         return
       }
       if let field = view as? UITextField {
@@ -1228,7 +1240,6 @@ final class FieldProbe: ExactNativeInstance {
     }
     visit(window)
     fields.sort { $0.convert($0.bounds, to: window).minY < $1.convert($1.bounds, to: window).minY }
-    var failures = [String]()
     if fields.count != 3 || labels.count != 1 { failures.append("fields \(fields.count), labels \(labels.count)") }
     for (index, field) in fields.enumerated() {
       let native = UITextField()

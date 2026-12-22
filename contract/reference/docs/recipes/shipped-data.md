@@ -5,6 +5,8 @@ Pure-Contract apps declare build-time static `.json`, `.md`, or `.txt` files dir
 compile time, zero JavaScript runtime, works on every host and `--static-web` (including 0-JS
 `render=build pages=…` prerendering, `LLP 1235`).
 
+**Targets** Web, iOS, Android, macOS, Linux
+
 ```contract
 type City = {
   id: string

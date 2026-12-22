@@ -852,7 +852,8 @@ const movedHeadings = new Map<string, [string, AnchorTarget][]>();
 for (const doc of latestBuilt.docs) {
   const { path, source, split, movedSectionsFrom: from } = doc.nav;
   if (split && mainPath(source)) {
-    movedHeadings.set(path, [...doc.anchors].filter(([, target]) => target.fragment && target.path !== path));
+    const sectionPaths = new Set(doc.sections.map(({ anchor }) => `${path}/${anchor}`));
+    movedHeadings.set(path, [...doc.anchors].filter(([, target]) => sectionPaths.has(target.path)));
   }
   if (!from) continue;
   const current = latestBuilt.docs.find(d => d.nav.path === from);

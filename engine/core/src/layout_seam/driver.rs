@@ -360,6 +360,9 @@ pub trait LayoutDriver: core::any::Any {
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.
     fn set_text_source(&mut self, source: &TextSource);
+    /// Record what a first layout left out, between turns (LLP 1186.006 D3). The
+    /// session calls it when the host acknowledges a revision.
+    fn settle(&mut self) {}
     fn begin(&mut self);
     #[must_use]
     fn commit(&mut self) -> bool;

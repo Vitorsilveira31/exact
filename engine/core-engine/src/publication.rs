@@ -1117,20 +1117,22 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         {
-            // A file input can listen for cancellation without any carried properties.
+            // A listener alone needs a form row even without carried properties.
             let cancel = cfg!(any(not(exact_core_product), exact_file_cancel))
                 && kind == Kind::File
-                && self
-                    .plan
-                    .node(exact_plan::NodesId(site.declaration))
-                    .handlers
-                    .iter()
-                    .any(|id| self.plan.handler(id).event == exact_plan::EventKind::Cancel);
-            if SELECT & exact_core_plan::CARRIED != 0 || cancel {
+                && exact_core_plan::handles(
+                    &self.plan,
+                    &self.plan.node(exact_plan::NodesId(site.declaration)),
+                    exact_plan::EventKind::Cancel,
+                );
+            let switch_press = cfg!(any(not(exact_core_product), exact_switch_control))
+                && kind == Kind::Switch
+                && site.press;
+            if SELECT & exact_core_plan::CARRIED != 0 || cancel || switch_press {
                 if let Some(mut fc) =
                     crate::carried::form_control_row(node, kind, &row.properties, &mut state)
                 {
-                    fc.flags |= u32::from(cancel) << 6;
+                    fc.flags |= (u32::from(cancel) << 6) | (u32::from(switch_press) << 7);
                     side(sides, fc);
                 }
             }

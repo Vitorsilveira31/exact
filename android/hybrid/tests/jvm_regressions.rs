@@ -363,6 +363,7 @@ object PlainStubParityTest {
     }
     fs::remove_file(stub_classes.join("exact/android/FieldCommandsStubKt.class")).unwrap();
     let android = stub_classes.join("exact/android");
+    fs::remove_file(android.join("RoundedClipsStubKt.class")).unwrap();
     fs::remove_file(android.join("SceneCommandsKt.class")).unwrap();
     fs::remove_file(android.join("SettingsStubKt.class")).unwrap();
     fs::remove_file(android.join("HapticsStubKt.class")).unwrap();
@@ -388,6 +389,10 @@ object PlainStubParityTest {
                 "ExactGradientsStubKt",
                 "FieldCommandsStubKt",
                 "ListRevealsStubKt",
+                "RoundedClipsStubKt",
+                "outsideRoundedClip",
+                "clipRadii",
+                "exact/android/SceneNodes",
                 "TRACK_OVERFLOW",
                 "SceneOverflowStubKt",
                 "SceneOverflowIndex",

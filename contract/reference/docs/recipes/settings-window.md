@@ -5,8 +5,9 @@ A `link` to a route whose shortcut is `Meta+,` is the app menu's Settings…
 route, as `target="settings"` would, without your writing `target`: the route
 alone, no minimize or zoom, never a tab, its title the shown pane's heading,
 its frame kept. It reopens at the pane last shown, and ⌘, brings it forward as
-it stands. ⌘W closes it; Escape does not. On the web and other hosts the link
-navigates in place, as any link does.
+it stands. ⌘W closes it; Escape does not. This example uses the macOS window menu.
+
+**Targets** macOS
 
 ```contract
 routes nav

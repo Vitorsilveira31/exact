@@ -23,6 +23,8 @@ This timer uses `RoundButton` on iOS, macOS and Android. The centred column
 grows with the root font. A long [readout](numeric-readout.md) ends in an
 ellipsis. The row uses `align-self="stretch"` to spread the buttons apart.
 
+**Targets** iOS, Android, macOS
+
 ```contract
 use RoundButton from "exact:content"
 
@@ -44,6 +46,8 @@ component Stopwatch
 ```
 
 A quiz: one tile an answer, told in place.
+
+**Targets** Web, iOS, Android
 
 ```contract
 use AnswerTile from "exact:content"

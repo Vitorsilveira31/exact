@@ -871,6 +871,10 @@ impl LayoutDriver for CoreLayoutDriver {
         debug_assert!(self.text_saved.is_empty());
     }
 
+    fn settle(&mut self) {
+        self.job.settle();
+    }
+
     fn commit(&mut self) -> bool {
         self.commit_step(&mut Budget::new(1))
     }

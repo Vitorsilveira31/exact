@@ -226,3 +226,30 @@ fn import_in_rich_edit(
         Ok(String::from_utf16_lossy(&units[..len as usize]))
     }
 }
+
+#[cfg(all(windows, feature = "field-drop"))]
+#[test]
+fn seeded_drag_unicode_bounds_the_decoded_text_without_opening_the_clipboard() {
+    use windows::Win32::System::Memory::*;
+    let block = |s: &str| clipboard::unicode(std::iter::once(s)).unwrap();
+    unsafe {
+        let mixed = block("A\r\n界\n🚆\rB");
+        assert_eq!(clipboard::dropped(*mixed).unwrap(), "A\n界\n🚆\nB");
+        let lines = "\n".repeat(65_536);
+        assert_eq!(clipboard::dropped(*block(&lines)).unwrap(), lines);
+        for bad in ["".into(), "a".repeat(65_537), "界".repeat(21_846)] {
+            assert!(clipboard::dropped(*block(&bad)).is_err());
+        }
+        let bad = block("x");
+        for unit in [0xd800, 65] {
+            let data = GlobalLock(*bad).cast::<u16>();
+            assert!(!data.is_null());
+            data.write(unit);
+            if unit == 65 {
+                data.write_bytes(65, GlobalSize(*bad) / 2);
+            }
+            let _ = GlobalUnlock(*bad);
+            assert!(clipboard::dropped(*bad).is_err());
+        }
+    }
+}

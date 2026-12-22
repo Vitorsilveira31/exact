@@ -168,7 +168,7 @@ Contract refuses imports of standard package streams (`contract-module-stream-un
 | `ipc.listen` | `@exact/local-server` | `bindUnixSocket` |
 | `local-auth` | `@exact/local-auth` | `authenticate` and `canAuthenticate` |
 | `media.camera` | `@exact/media` | `takePhoto` and the `Viewfinder` view |
-| `media.microphone` | `@exact/media` | `startAudioRecording`, `stopAudioRecording` and the `pcmTap` stream |
+| `media.microphone` | `@exact/media` | `startAudioRecording` and `stopAudioRecording`. The schema also lists `pcmTap`, but Contract cannot import that live PCM stream on any beta target (`contract-module-stream-unsupported`). |
 | `net.listen.loopback` | `@exact/local-server` | `bindLoopback`, `closeListener` and the `requests` stream |
 | `notifications.deliver` | `@exact/notifications` | `scheduleLocal` and the `actions` stream |
 | `notifications.push` | `@exact/notifications` | `subscribePush`, `unsubscribePush` and the `silentPush` stream |
@@ -238,7 +238,9 @@ If the app uses a Rust data crate instead, return the literal from `grants()` in
 | `browser.automation` | None | Driving a partitioned web view for a module interface that requests it. |
 | `payment.apple-pay merchant.com.example.shop`, `payment.google-pay` | A merchant ID for Apple Pay, no target for Google Pay | Platform payment sheets for a module interface that requests them. |
 
-`exact check` warns when the app reaches a runner-gated device (`device.midi` through `exactMIDI()`, `requestMIDIAccess` or `sendMIDI`) without its line or with a purpose key missing from the strings table (`grant-device-missing`). It also warns when the app starts a program through `@exact/child-process` without a `process.spawn` line, or calls a native module that asks permission without the line its interface names (`grant-missing`). Each warning gives the line to add. A passing check does not validate every grant line.
+No beta target supports MIDI in Contract. For `exactMIDI()`, `requestMIDIAccess` or `sendMIDI`, `exact check` still warns if the `device.midi` grant or its purpose string is missing. Supplying both clears `grant-device-missing`. The target still refuses the app.
+
+`exact check` also warns when the app starts a program through `@exact/child-process` without a `process.spawn` line, or calls a native module that asks permission without the line its interface names (`grant-missing`). Each warning gives the line to add. A passing check does not validate every grant line.
 
 ### Require user presence
 

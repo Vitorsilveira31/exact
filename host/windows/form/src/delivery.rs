@@ -68,6 +68,12 @@ impl Queue {
         )
     }
 
+    #[cfg(feature = "field-drop")]
+    pub fn accepts_drop(&self) -> bool {
+        // A bounded insert fits in an empty backlog even if the channel is full.
+        self.waiting.is_empty()
+    }
+
     fn offer(&self, event: Event) -> Result<Option<Event>, &'static str> {
         match self.tx.try_send(event) {
             Ok(()) => Ok(None),

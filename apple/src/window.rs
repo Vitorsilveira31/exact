@@ -697,6 +697,8 @@ macro_rules! window_entries {
         $crate::window_entries!(@reports $prefix, $session, $export;
             exact_session_set_modal_bounds(modal_group: u32, width: f32, height: f32)
                 => "set_modal_bounds", 0, set_modal_container_bounds(modal_group, width, height);
+            exact_session_set_search_selection(visit: u64, field: $crate::ContentOwnerId, active: bool)
+                => "set_search_selection", -1, set_search_selection(visit, field, active);
             exact_session_attach_inspector(visit: u64, owner: $crate::ContentOwnerId, attached: bool)
                 => "attach_inspector", -1, attach_inspector(visit, owner, attached);
             exact_session_set_sheet_interaction(visit: u64, owner: $crate::ContentOwnerId, live: bool)

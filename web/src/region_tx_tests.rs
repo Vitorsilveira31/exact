@@ -671,3 +671,56 @@ fn each_split_route_publishes_what_its_view_uses() {
     selection.push_str("      column:\n        for i in range(count) key=i:\n          text (selected == i ? \"Selected\" : \"Other\")\n");
     assert!(template(&selection).contains("pickRange("));
 }
+
+/// Only the second route shows the resource, and it starts the request on entry.
+/// Neither route can show the Idle arm.
+#[test]
+fn a_split_publishes_a_resource_that_one_route_starts() {
+    let source = two_pages(
+        "",
+        r#"type Item = { name: string }
+source fetchItem(id: string) -> Item:
+  url "https://shop.example/items/{id}"
+"#,
+        r#"  resource item = fetchItem("7") when page == "second"
+  action retry:
+    refresh item
+"#,
+        r#"        match item:
+          Idle:
+            text "Not asked yet" testId="idle"
+            button "Retry" press=retry
+          Pending:
+            text "Loading"
+          Failed(e):
+            text "Failed"
+          Ok(x):
+            text x.name
+"#,
+    );
+    let manifest =
+        r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
+    let (dir, built) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let regions = &built.result["regions"];
+    assert_eq!(regions["single_session"], true);
+    let template = |name: &str| regions["templates"][name].as_str().unwrap();
+    assert_ne!(template("home"), template("second"));
+    let page = std::fs::read_to_string(dir.path().join("out/second/index.html")).unwrap();
+    assert!(page.contains("Loading") && !page.contains("Not asked yet"));
+
+    // With no sample for one route, the build cannot rule out the missing sites.
+    let incomplete = source.replace(
+        "component App:",
+        "  empty \"/empty/:slug\" render=build pages=[]\ncomponent App:",
+    );
+    let (_, refused) = crate::tests::build_app(manifest, &incomplete, false);
+    assert_ne!(refused.exit_code, 0);
+    let reason = &refused.findings[0].message;
+    assert!(
+        reason.starts_with("Unaccounted plan items")
+            && reason.contains("binding ")
+            && reason.contains("handler "),
+        "{reason}"
+    );
+}

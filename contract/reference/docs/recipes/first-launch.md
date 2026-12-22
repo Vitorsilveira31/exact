@@ -4,6 +4,8 @@ A welcome shown until the person taps Continue, then never again. The main scree
 root route; while a `persist` flag is unset, that route shows the welcome instead, as a
 UIKit app swaps its window's root view controller.
 
+**Targets** iOS, Android
+
 ```contract
 routes nav
   habits "/"
@@ -55,8 +57,7 @@ test "the welcome shows until Continue, then never again"
   root route (`lower-replace-root`). `push` puts the list over the welcome, with a Back.
 - **No move after launch.** A `task` that leaves the welcome is a timer, too late: the
   first frame already shows the welcome, at every launch. A `persist` state is read before
-  the first frame, so a relaunch opens on the list. On the web that holds for a route
-  rendered in the browser, the default: one rendered ahead (`render=build`) cannot read it.
+  the first frame, so a relaunch opens on the list.
 - On iOS, Continue swaps the screen in place, as `setViewControllers(_:animated:)` does
   without animation: the list has its large title and bar and nothing beneath it, so no
   Back, edge swipe or VoiceOver escape returns. `navigationBar="none"` gives the welcome no bar; its headline

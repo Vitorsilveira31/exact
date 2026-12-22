@@ -777,3 +777,51 @@ fn seeded_large_range_shares_the_parent_binding_cache() {
         }
     }
 }
+
+/// A document that answers several addresses can open with other values than the ones in its
+/// markup. Its first patch compares every value instead of taking the markup as it is.
+#[test]
+fn a_page_that_reads_its_address_compares_its_first_values() {
+    let fill = |page: &str| -> String {
+        (0..45)
+            .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+            .collect()
+    };
+    let source = [
+        "routes nav:\n",
+        "  home \"/\"\n",
+        "  item \"/item/:id\"\n",
+        "  search \"/search\"\n",
+        "  about \"/about\"\n",
+        "component App:\n",
+        "  derive page = top(nav).name\n",
+        "  action follow(url: string):\n",
+        "    nav = go(nav, url)\n",
+        "  view:\n",
+        "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+        "      if page == \"home\":\n",
+        "        link \"Item 7\" href=\"/item/7\"\n",
+        &fill("Home"),
+        "      if page == \"item\":\n",
+        "        text `Item ${top(nav).params.id}`\n",
+        &fill("Item"),
+        "      if page == \"search\":\n",
+        "        text `Query ${searchParam(top(nav), \"q\")}`\n",
+        &fill("Search"),
+        "      if page == \"about\":\n",
+        "        text `Section ${fragment(top(nav))}`\n",
+        &fill("About"),
+    ]
+    .concat();
+    let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
+    let (dir, built) = build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let takes_markup = |file: &str| {
+        let (_, script) = doc_script(dir.path(), file);
+        script.contains("coldPatch=true") || script.contains("keep:1")
+    };
+    assert!(takes_markup("index.html"));
+    for file in ["routes/1.html", "search/index.html", "about/index.html"] {
+        assert!(!takes_markup(file), "{file}");
+    }
+}

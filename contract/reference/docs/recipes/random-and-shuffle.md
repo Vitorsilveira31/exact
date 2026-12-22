@@ -7,6 +7,8 @@ question's answers from the game and the round. One stream for both deals every 
 same shuffle, its right answer in one place all game. Keep the right answer by identity
 (`correct`), never by index.
 
+**Targets** iOS, Android
+
 ```contract
 type Choice = {
   id: string,
@@ -42,13 +44,6 @@ component Quiz
 ```
 
 ```ts
-import type { Answer, Sources } from './app.contract.d.ts';
-
-export const grants = '';
-const QUESTIONS = [ // the right answer first
-  ['Largest planet?', 'Jupiter', 'Mars', 'Venus', 'Mercury'],
-  ['Capital of France?', 'Paris', 'Rome', 'Madrid', 'Berlin'],
-];
 const generator = (a: number) => () => {
   a = (a + 0x6d2b79f5) | 0;
   let t = Math.imul(a ^ (a >>> 15), 1 | a);
@@ -60,14 +55,15 @@ const stream = (seed: number, ...keys: number[]) =>
   generator(keys.reduce((a, k) => Math.imul(a ^ (k + 1), 0x9e3779b1) >>> 0, seed >>> 0));
 const shuffled = <T,>(xs: T[], next: () => number) =>
   xs.map((x) => [next(), x] as const).sort((p, q) => p[0] - q[0]).map(([, x]) => x);
-const sources: Sources = {
-  deal: ([game, round, seed]) => {
-    const [text, ...answers] = shuffled(QUESTIONS, stream(seed, game))[round % QUESTIONS.length];
-    const choices = answers.map((a, i) => ({ id: a, text: a, correct: i === 0 }));
-    return { text, choices: shuffled(choices, stream(seed, game, round)) };
-  },
-};
-export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
+export function deal(game: number, round: number, seed: number) {
+  const QUESTIONS = [ // the right answer first
+    ['Largest planet?', 'Jupiter', 'Mars', 'Venus', 'Mercury'],
+    ['Capital of France?', 'Paris', 'Rome', 'Madrid', 'Berlin'],
+  ];
+  const [text, ...answers] = shuffled(QUESTIONS, stream(seed, game))[round % QUESTIONS.length];
+  const choices = answers.map((a, i) => ({ id: a, text: a, correct: i === 0 }));
+  return { text, choices: shuffled(choices, stream(seed, game, round)) };
+}
 ```
 
 ```contract-test

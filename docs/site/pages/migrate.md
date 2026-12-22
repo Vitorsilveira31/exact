@@ -33,10 +33,12 @@ The remaining lines name files in your app, as in this output for an Exact 2 app
 ```text
 app.json#/rust: Use a value allowed by the manifest schema.
 app.contract: ready for `exact migrate --write`.
+drums.contract: the sampler, transport, MIDI and sequence playback are unavailable in the beta. Keep these features on Exact 2.
 ```
 
 - **`app.json`.** Each line names a field by its JSON pointer and says what Exact 3 expects there.
-- **Contract files.** The scan includes nested `.contract` files and labels each one ready, unchanged or in need of repair. It skips symbolic links, `.git`, `node_modules` and `target`. A line that gives a line and column needs a manual edit.
+- **Contract files.** The scan includes nested `.contract` files and skips symbolic links, `.git`, `node_modules` and `target`. A line and column point to a manual edit. **Ready** means the syntax can be rewritten. **Unchanged** means the rewriter found no edits. Check each target even when the rewrite succeeds.
+- **Unavailable in the beta.** Keep those parts on Exact 2 or remove them from the port. For example, no beta target plays a Contract `sequence` or accepts `exactTransport()` or `exactMIDI()`. A `device.midi` grant only clears a warning. The beta has no `@exact/media-capture` package, and Contract cannot import the live `pcmTap` stream from `@exact/media`.
 
 ## Check Siri and Shortcuts metadata on iOS
 
@@ -80,10 +82,10 @@ type Note = {
 }
 ```
 
-Then check the file. It reports what the migration left, such as an import from a package that Exact 3 does not have. Pass a host (such as `check web` or `check ios`) to also check target support.
+Then check the app for each platform you ship. A check without a host can pass even when every target refuses the app. For example, check the iOS build with this command.
 
 ```sh
-cargo run --locked -p exact-cli --bin exact -- check ../my-app/app.contract
+cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
 Exact 3 has 13 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.

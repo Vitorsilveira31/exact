@@ -19,7 +19,12 @@ struct ExactSceneChrome {
   let large: UInt32 = 0
   let scroll: UInt32 = 0
 }
+func exact_session_set_search_selection(
+  _ session: UnsafeMutableRawPointer, _ visit: UInt64, _ id: ExactContentOwnerId, _ active: Bool
+) -> Int32 { 0 }
+
 struct ExactSceneChromeItem {
+  let node: UInt32 = 12
   let route: UInt32 = 10
   var flags: UInt32 = 4
   let results: UInt32
@@ -34,10 +39,11 @@ final class Snapshot {
   var searchFlags: UInt32 = 4
   var presenterLive = true
   var generation: UInt32 = 1
+  var fieldGeneration: UInt32 = 1
   func children(_ id: UInt32) -> [UInt32] { [12] }
   func node(_ id: UInt32) -> ExactContentOwnerId? {
     ExactContentOwnerId(
-      node: id, generation: generation,
+      node: id, generation: id == 12 ? fieldGeneration : generation,
       flags: SceneFlag.editable | (searchFlags & 2 == 0 ? 0 : SceneFlag.disabled))
   }
   func row<T>(_ id: UInt32, _ table: Table) -> T? {
@@ -103,6 +109,8 @@ final class SessionView: UIView {
   func reportContentOwner(
     _ view: UIView, rect: CGRect, node: UInt32, generation: UInt32, session: UnsafeMutableRawPointer
   ) { reports.append(node) }
+  func sessionError() -> String { "search report" }
+  func refuse(_ reason: String) { preconditionFailure(reason) }
   func layoutEntries() { layoutSearchPanes(self) }
 }
 
@@ -112,6 +120,8 @@ final class Search: UISearchController {
     set { probeActive = newValue }
   }
   var probeActive = true
+  var dismissing = false
+  override var isBeingDismissed: Bool { dismissing }
 }
 
 typealias ExactSceneNode = ExactContentOwnerId
@@ -132,7 +142,7 @@ extension Snapshot {
   func nativeTarget(_ id: UInt32) -> UInt32? { id }
   func subtree(_ ids: [UInt32]) -> [UInt32] { fields }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    presenterLive && generation == self.generation && searchFlags & 2 == 0
+    presenterLive && generation == node(id)?.generation && searchFlags & 2 == 0
   }
 }
 struct Revision {
@@ -262,7 +272,7 @@ func checkSearchClear() {
   scene.searchFlags = 6
   applySearchGate(field, scene, scene.node(12)!)
   let forwarder = field.delegate!
-  scene.generation += 1
+  scene.fieldGeneration += 1
   prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
   precondition(field.delegate !== forwarder && host.views[12] !== field)
   precondition(forwarder.textFieldShouldClear?(field) == false, "retired field accepted Clear")
@@ -571,6 +581,13 @@ enum Probe {
       precondition(results.bounds.width == width, "results missed a native column resize")
     }
     precondition(coveredSearchRoots(host) == [40], "covered detail returned under results")
+    host.frame.size = CGSize(width: 400, height: 800)
+    host.layoutEntries()
+    precondition(
+      secondary.topViewController === pane && pane.parent === secondary,
+      "early fold restored the covered selection")
+    host.frame.size = CGSize(width: 800, height: 600)
+    host.layoutEntries()
     checkRoute()
     let destination = UIViewController()
     let pushed = ExactSceneEntry(node: 50, visit: 3, column: 1)
@@ -591,7 +608,13 @@ enum Probe {
     precondition(
       popped === destination && secondary.topViewController === pane
         && coveredSearchRoots(host) == [40], "Back restored the covered detail")
+    search.dismissing = true
     search.isActive = false
+    host.layoutEntries()
+    precondition(
+      searchDetailBase(pane) == detail.visit,
+      "dismissal restored the covered page before UIKit finished")
+    search.dismissing = false
     host.layoutEntries()
     precondition(
       secondary.viewControllers == [page] && secondary.isNavigationBarHidden

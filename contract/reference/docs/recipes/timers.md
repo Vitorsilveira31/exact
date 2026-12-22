@@ -5,6 +5,8 @@ Declare a `task` in the root or in [a child component](timer-in-a-component.md).
 the timer only while a condition holds. This countdown puts the readout and button in
 the list's first row.
 
+**Targets** iOS, Android
+
 ```contract
 routes nav
   home "/"
@@ -75,6 +77,8 @@ Deferrable work: `every(5000, tick, wait=scrollend, max=1000)` or `after(800, sa
 ## Retry with a changing delay
 
 On a task with `when` or `key=`, `after(expr, action)` reads the delay when the gate opens and when the key changes while the gate is open. A key without a gate arms the task at launch. Changing the delay alone leaves a pending deadline in place. Closing the gate cancels it.
+
+**Targets** Web, iOS, Android
 
 ```contract
 component Retrying:

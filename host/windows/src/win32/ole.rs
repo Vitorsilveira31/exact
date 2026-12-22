@@ -17,20 +17,10 @@ use windows::{
 struct Text(String);
 
 pub(super) fn data(text: String) -> Result<IDataObject> {
-    if text.is_empty() || text.len() > 64 * 1024 || text.contains('\0') {
+    if text.is_empty() || text.len() > clipboard::DRAG_BYTES || text.contains('\0') {
         return Err(E_INVALIDARG.into());
     }
     Ok(Text(text).into())
-}
-
-fn format() -> FORMATETC {
-    FORMATETC {
-        cfFormat: CF_UNICODETEXT.0,
-        dwAspect: DVASPECT_CONTENT.0,
-        lindex: -1,
-        tymed: TYMED_HGLOBAL.0 as u32,
-        ..Default::default()
-    }
 }
 
 impl IDataObject_Impl for Text_Impl {
@@ -68,7 +58,7 @@ impl IDataObject_Impl for Text_Impl {
         if direction != DATADIR_GET.0 as u32 {
             return Err(E_NOTIMPL.into());
         }
-        unsafe { SHCreateStdEnumFmtEtc(&[format()]) }
+        unsafe { SHCreateStdEnumFmtEtc(&[clipboard::drag_format()]) }
     }
 
     fn GetCanonicalFormatEtc(&self, _: *const FORMATETC, out: *mut FORMATETC) -> HRESULT {

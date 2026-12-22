@@ -7,6 +7,8 @@ On iPhone, request the decimal pad with `inputmode="decimal"` for Bill and the
 number pad with `inputmode="numeric"` for People. The field holds the text as
 typed. A derive parses it.
 
+**Targets** Web, iOS, Android, macOS
+
 ```contract
 fn amount(s: string) -> number = match parseNumber(s) { case some(n) => n, case none => -1 }
 

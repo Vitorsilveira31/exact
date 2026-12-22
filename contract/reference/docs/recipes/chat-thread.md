@@ -2,6 +2,8 @@
 
 A transcript open at its newest message, over a composer.
 
+**Targets** iOS, Android
+
 ```contract
 routes nav
   home "/"

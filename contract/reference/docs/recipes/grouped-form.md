@@ -3,6 +3,8 @@
 An entry or settings form: a grouped list with a text field, a quantity, a switch and
 a date picker. Save is disabled until the form is valid, saying why.
 
+**Targets** iOS, Android, macOS
+
 ```contract
 routes nav
   home "/"

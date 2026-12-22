@@ -2,6 +2,8 @@
 
 The iOS bar holds a title and buttons, not a photo: a chat's header is its own row.
 
+**Targets** iOS
+
 ```contract
 routes nav
   home "/"
@@ -43,17 +45,16 @@ component Chat
 ```
 
 ```ts
-import type { Answer, Result, Sources } from './app.contract.d.ts';
+import type { Message } from './app.contract.d.ts';
 
-export const grants = '';
-
-const day = 86400000, start = Date.UTC(2026, 0, 1);
-const messages: Result<'loadThread'> = [
-  { id: '1', body: 'See you', at: start - day, newDay: true },
-  { id: '2', body: 'At noon', at: start, newDay: true },
-];
-const sources: Sources = { loadThread: () => messages };
-export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
+export function loadThread(): Message[] {
+  const day = 86400000;
+  const start = Date.UTC(2026, 0, 1);
+  return [
+    { id: '1', body: 'See you', at: start - day, newDay: true },
+    { id: '2', body: 'At noon', at: start, newDay: true },
+  ];
+}
 ```
 
 ```contract-test
