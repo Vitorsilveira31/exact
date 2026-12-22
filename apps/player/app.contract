@@ -9,6 +9,14 @@ type Order = {
   tracks: Track[],
 }
 
+type Step = {
+  name: string,
+  target: number,
+}
+
+fn steps(index: number, last: number) -> Step[]:
+  [Step(name="First", target=0), Step(name="Up", target=max(0, index - 1)), Step(name="Down", target=min(last, index + 1)), Step(name="Last", target=last)]
+
 type Cue = {
   id: string,
   seconds: number,
@@ -38,6 +46,7 @@ component Player:
   state earlier: Order[] = []
   state later: Order[] = []
   state orderVersion = 0
+  state moving = ""
   state marks: Cue[] = []
   state shuffles = 0
   state position = 0
@@ -143,6 +152,10 @@ component Player:
         else:
           cycleSpeed()
       preventDefault()
+    elif key == "Escape" && moving != "" && !expanded:
+      focus(`grip-${moving}`)
+      moving = ""
+      preventDefault()
     elif key == "Escape" && expanded:
       togglePicture()
       preventDefault()
@@ -192,6 +205,11 @@ component Player:
       let following = unchanged ? rest.slice(1).concat(rest.slice(0, 1)) : mixed
       shuffles = (shuffles + 1) % 65536
       arrange([track].concat(following), track.id)
+  action toggleMove(id: string):
+    moving = moving == id ? "" : id
+  action shiftTrack(item: Track, target: number):
+    if moving == item.id && trackAt(tracks, target).id != item.id:
+      place(item, tracks.filter(song => song.id != item.id), target)
   action playNext(index: number):
     if index != position && index != position + 1:
       let picked = trackAt(tracks, index)
@@ -320,10 +338,12 @@ component Player:
                     text `${i + 1}` width=24 font-size=14 color="light-dark(#4d605f, #b1bebb)"
                     text item.title flex=1 min-width=0 font-size=15 font-weight=600 color="light-dark(#193731, #e7f4f2)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
                     text item.format color="light-dark(#4d605f, #b1bebb)" font-size=13
-                if i == position || i == position + 1 || (mode == "all" && i == 0 && position + 1 == tracks.length):
+                if moving == item.id:
+                  for step in steps(i, tracks.length - 1) key=step.name:
+                    button step.name press=shiftTrack(item, step.target) testId=`${step.name.toLowerCase()}-${i}` aria-label=`${step.name} · Move ${item.title} · ${item.format} from ${i + 1} to ${step.target + 1}` disabled=(step.target == i) width=54 height=30 appearance="none" font-size=14 font-weight=600 display="flex" align-items="center" justify-content="center" border-radius=5 background-color="light-dark(#e0eeec, #34494b)" color=(step.target == i ? "light-dark(#596967, #a1afa9)" : "light-dark(#1a554c, #bce6dc)")
+                elif i == position || i == position + 1 || (mode == "all" && i == 0 && position + 1 == tracks.length):
                   text (mode == "one" ? (i == position ? "Repeating" : "") : i == position ? "Current" : "Up next") width=88 text-align="center" font-size=14 font-weight=600 color="light-dark(#146558, #a7e3d2)"
                 else:
                   button "Play next" press=playNext(i) testId=`queue-${i}` aria-label=`Play ${item.title} · ${item.format} next` width=88 height=30 appearance="none" display="flex" justify-content="center" align-items="center" font-size=14 font-weight=600 border-radius=5 color="light-dark(#193e39, #cdf7ea)" background-color="light-dark(#e1ebe7, #29433f)"
                 if tracks.length > 1:
-                  box reorderFor="tracks" tabindex=0 testId=`move-${i}` aria-label=`Move ${item.title} · ${item.format} with Ctrl and Up or Down` touch-action="none" width=82 height=30 display="flex" justify-content="center" align-items="center" border-radius=5 background-color="light-dark(#edf3f1, #34494b)":
-                    text "Ctrl + ↑ ↓" font-size=14 font-weight=600 color="light-dark(#1a554c, #bce6dc)"
+                  button (moving == item.id ? "Done" : "Move") press=toggleMove(item.id) id=`grip-${item.id}` reorderFor="tracks" tabindex=0 testId=`move-${i}` aria-label=(moving == item.id ? `Done moving ${item.title} · ${item.format}` : `Move ${item.title} · ${item.format} with Ctrl and Up or Down`) touch-action="none" width=82 height=30 appearance="none" font-size=14 font-weight=600 display="flex" justify-content="center" align-items="center" border-radius=5 background-color=(moving == item.id ? "light-dark(#066755, #8ce2c7)" : "light-dark(#edf3f1, #34494b)") color=(moving == item.id ? "light-dark(#ffffff, #163832)" : "light-dark(#1a554c, #bce6dc)")

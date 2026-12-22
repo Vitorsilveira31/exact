@@ -167,23 +167,31 @@ fn seeded_copy_counts_the_last_blank_at_the_byte_limit() {
 
 #[test]
 fn seeded_expand_to_four_digit_rows_checks_the_draft_and_preserves_undo() {
-    let (mut app, rx) = open_with_wake("start");
-    let (face, frame) = app.input_face().unwrap();
-    let mut field = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
-    let data = format!("{}999\n", "100\n".repeat(1023));
-    for (text, fits) in [("1\n".repeat(1025), false), (data.clone(), true)] {
-        let change = field.replace(0..field.units(), &text).unwrap().unwrap();
+    for data in ["1\n".repeat(1025), "100\n".repeat(1024), "\n".repeat(4096)] {
+        let (mut app, rx) = open_with_wake("start\nend");
+        let (face, frame) = app.input_face().unwrap();
+        let mut field = exact_windows_editor::Document::new(face.field, frame, "").unwrap();
+        let change = field.replace(0..0, &data).unwrap().unwrap();
         app.deliver(app.targets().edit(change), |f, _| Ok(f))
             .unwrap();
-        assert_eq!(app.host.find("expand").is_some(), fits);
+        if data.starts_with('\n') {
+            click(&mut app, "A2");
+            assert!(app.host.find("expand").is_none(), "4,097 rows");
+            click(&mut app, "A1");
+        }
+        click(&mut app, "expand");
+        settle(&mut app, &rx);
+        let expected = if data.ends_with("\n\n") {
+            &data
+        } else {
+            data.trim_end()
+        };
+        assert_eq!(export(&mut app), expected);
+        click(&mut app, "undo");
+        settle(&mut app, &rx);
+        assert_eq!(export(&mut app), "start\nend");
+        assert_eq!(app.host.field_text(face.field.node), data);
     }
-    click(&mut app, "expand");
-    settle(&mut app, &rx);
-    assert_eq!(export(&mut app), data.trim_end());
-    click(&mut app, "undo");
-    settle(&mut app, &rx);
-    assert_eq!(export(&mut app), "start");
-    assert_eq!(app.host.field_text(face.field.node), data);
 }
 
 #[test]
@@ -234,7 +242,6 @@ fn seeded_large_drafts_check_cells_and_the_applied_prefix_before_recording() {
         format!("1\t{full}x"),
         format!("1\n{full}x"),
         "\t".repeat(4096),
-        "\n".repeat(4096),
     ] {
         replace(&mut app, &text);
         assert!(app.host.find("paste-limit").is_some());
@@ -639,9 +646,8 @@ fn seeded_grid_moves_from_launch_match_separate_presses() {
 #[test]
 fn seeded_grid_stops_when_the_second_move_changes_the_route() {
     let source = include_str!("../../../../apps/sheet/app.contract");
-    let offset = source
-        .find("              box display=\"flex\" width=52")
-        .unwrap();
+    let target = source.find(r#"testId="selection""#).unwrap();
+    let offset = source[..target].rfind('\n').unwrap() + 1;
     let selection = &source[offset..source.find("              if bottom > top:").unwrap()];
     let remounted = selection
         .lines()

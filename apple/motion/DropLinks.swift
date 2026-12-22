@@ -55,11 +55,10 @@ extension SessionView: UIDropInteractionDelegate {
     while let view = hit {
       if view is UITextField || view is UITextView { return DropPath(hitRoot: true) }
       let id = UInt32(clamping: view.tag)
-      if views[id] === view, scene.row(id, .droptarget) as ExactSceneDropTarget? != nil {
-        let local = view.convert(point, from: window)
-        let offset = CGPoint(x: local.x - view.bounds.minX, y: local.y - view.bounds.minY)
-        path.include(
-          id, scene, item, client: client, offset: offset, inside: view.bounds.contains(local))
+      if views[id] === view {
+        path.include(id, scene, item, client: client) {
+          DropPath.offset(view.convert(point, from: window), in: view.bounds)
+        }
       }
       if view === root { break }
       hit = view.superview
@@ -70,8 +69,9 @@ extension SessionView: UIDropInteractionDelegate {
   func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession)
     -> UIDropProposal
   {
-    guard let item = localItem(session), let scene = snapshot else {
-      localItem(session)?.exit(interaction)
+    let item = localItem(session)
+    guard let item, let scene = snapshot else {
+      item?.exit(interaction)
       return UIDropProposal(operation: .forbidden)
     }
     let path = localPath(interaction, session, item, scene)

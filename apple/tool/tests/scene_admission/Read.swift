@@ -35,6 +35,7 @@ final class SceneAdmissionObserver {
   private var firstHeadDepths: [Int] = []
   private var materialViews: [UInt32: UIView] = [:]
   private var materialChanges = 0
+  private var groupReads = 0
   private var innerHits = [Bool]()
   private var openedAlert = false
   private var settledScope = false
@@ -95,6 +96,41 @@ final class SceneAdmissionObserver {
         if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
       }
     #endif
+    if #available(iOS 26, *), CommandLine.arguments.contains("--glass-group"),
+      let session = controller.sessions.first, let button = control("Toggle", in: session)
+    {
+      let views = session.views
+      let open = groupReads % 2 == 1
+      guard (views[12] != nil) == open else { return true }
+      func effect(_ id: UInt32) -> UIVisualEffectView? {
+        views[id]?.subviews.first { $0 is UIVisualEffectView } as? UIVisualEffectView
+      }
+      func hit(_ view: UIView) -> UIView? {
+        let point = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        return window.hitTest(view.convert(point, to: window), with: nil)
+      }
+      let spacing: [CGFloat] = [8, 4, 4, 4, 5, 4, 8, 5]
+      // Box 7 can be recycled as 12 while row 8 still contains the group.
+      if let group = effect(11), let container = group.effect as? UIGlassContainerEffect,
+        container.spacing == spacing[groupReads % spacing.count],
+        views[8]?.superview === views[open ? 5 : 7],
+        group.contentView.subviews.map(\.tag) == (open ? [12, 13, 16] : [13, 16]),
+        let inner = views[14], inner.superview === effect(13)?.contentView, hit(inner) === inner,
+        let other = views[16], let target = effect(16)?.contentView.subviews.first as? UIControl,
+        hit(other) === target, !target.isAccessibilityElement,
+        groupReads == 0 || [8, 11, 13, 14, 16].allSatisfy({ views[$0] === materialViews[$0] })
+      {
+        if groupReads == 0 { materialViews = views }
+        groupReads += 1
+        if groupReads <= 16 * spacing.count {
+          (open ? button : target).sendActions(for: .touchUpInside)
+          return true
+        }
+      }
+      observer.write(name, controller)
+      observer.link?.invalidate()
+      return true
+    }
     if CommandLine.arguments.contains("--material-row"), let session = controller.sessions.first,
       let scroll = session.views[4] as? UIScrollView, let button = control("Toggle", in: session),
       let inner = session.views[15] as? UIControl
@@ -367,7 +403,9 @@ final class SceneAdmissionObserver {
     var row: [String: Any] = [
       "admission": session.admissionObservation(window), "rotationError": rotationError as Any,
     ]
-    if !materialViews.isEmpty {
+    if CommandLine.arguments.contains("--glass-group") {
+      row["groupChanges"] = groupReads - 1
+    } else if !materialViews.isEmpty {
       row["materialChanges"] = materialChanges
       row["innerHits"] = innerHits
       row["detached"] = (session.views[13] as? MaterialSibling)?.detached

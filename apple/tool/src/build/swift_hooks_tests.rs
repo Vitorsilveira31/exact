@@ -164,12 +164,6 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     assert!(super::GESTURE_BRIDGE_C_HEADER.contains(
         "bool exact_gesture_reorder_sync_snapshot(void *, const void *, ExactReorderVisit, double, void *, ExactReorderListQuery, ExactReorderHandleEmit);"
     ));
-    let (image_header, image_swift) = crate::build::images::image_api(false).unwrap();
-    assert!(image_header.contains(
-        "void exact_images_snapshot_visit_reorders(const void *, void *, ExactReorderRowEmit);"
-    ));
-    assert!(image_swift
-        .contains("let exact_snapshot_visit_reorders = exact_images_snapshot_visit_reorders"));
 
     let mut delivered = String::new();
     SwiftHooks {
@@ -1193,6 +1187,22 @@ fn plain_scroll_selects_reports_only_with_a_listener() {
     }
 }
 
+fn check_drag_hooks(plan: &exact_plan::Plan, drag: bool, drop: bool) {
+    let mut links = String::new();
+    SwiftHooks {
+        hrefs: crate::selection::hrefs(plan),
+        drag_links: crate::selection::drag_links(plan),
+        local_drops: crate::selection::local_drops(plan),
+        appearance: true,
+        ..Default::default()
+    }
+    .emit(&mut links);
+    assert_eq!(links.contains("UIDragInteractionDelegate"), drag);
+    assert_eq!(links.contains("UIDropInteractionDelegate"), drop);
+    assert_eq!(links.contains("struct DropPath"), drop);
+    assert_eq!(links.contains("func localDropHit("), drop);
+}
+
 #[test]
 fn draggable_link_is_opt_in() {
     for (attr, expected) in [
@@ -1214,19 +1224,11 @@ fn draggable_link_is_opt_in() {
             "component App:\n  view:\n    link href=\"/items\" {attr}:\n      text \"Items\"\n"
         ))
         .unwrap();
-        let hooks = SwiftHooks {
-            hrefs: crate::selection::hrefs(&plan),
-            drag_links: crate::selection::drag_links(&plan),
-            ..Default::default()
-        };
-        let mut links = String::new();
-        hooks.emit(&mut links);
-        assert_eq!(links.contains("UIDragInteractionDelegate"), expected);
+        check_drag_hooks(&plan, expected, false);
         assert_eq!(
             crate::selection::drag_assets(&plan),
             attr.contains("assets/")
         );
-        assert!(!links.contains("UIDropInteractionDelegate"));
     }
 }
 
@@ -1234,17 +1236,7 @@ fn draggable_link_is_opt_in() {
 fn local_drop_requires_a_destination_and_a_source() {
     let source = include_str!("../../tests/gestures/spring-links/app.contract");
     let plan = contract::compile(source).unwrap();
-    let hooks = SwiftHooks {
-        hrefs: crate::selection::hrefs(&plan),
-        drag_links: crate::selection::drag_links(&plan),
-        local_drops: crate::selection::local_drops(&plan),
-        appearance: true,
-        ..Default::default()
-    };
-    let mut links = String::new();
-    hooks.emit(&mut links);
-    assert!(links.contains("UIDropInteractionDelegate"));
-    assert!(links.contains("func localDropHit("));
+    check_drag_hooks(&plan, true, true);
     let without_offer = contract::compile(
         r#"component App:
   state count = 0
@@ -1258,6 +1250,7 @@ fn local_drop_requires_a_destination_and_a_source() {
     )
     .unwrap();
     assert!(!crate::selection::local_drops(&without_offer));
+    check_drag_hooks(&without_offer, false, false);
     for (extra, expected) in [
         ("", false),
         (r#", type="x-exact/landmark", data="42""#, true),
@@ -1275,6 +1268,7 @@ fn local_drop_requires_a_destination_and_a_source() {
         ))
         .unwrap();
         assert_eq!(crate::selection::local_drops(&observer), expected);
+        check_drag_hooks(&observer, true, expected);
     }
 }
 

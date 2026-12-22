@@ -386,12 +386,10 @@ pub(super) enum Ground {
 impl Ground {
     pub(super) fn new(background: Background, (w, h): (u32, u32)) -> Result<Self, String> {
         let data = match background {
-            Background::Pixels(p) => {
-                if let Ok(color) = p[..].try_into() {
-                    return Ok(Self::Solid(color));
-                }
-                p
-            }
+            Background::Pixels(p) => match p.as_slice().try_into() {
+                Ok(pixel) => return Ok(Self::Solid(pixel)),
+                Err(_) => p,
+            },
             Background::Fills(fills) => {
                 let mut dest = crate::Frame::new(w, h, 0xffffffff);
                 for q in fills {
@@ -406,6 +404,19 @@ impl Ground {
         ImageSurface::create_for_data(data, Rgb24, w as i32, h as i32, w as i32 * 4)
             .map(Self::Image)
             .map_err(|e| e.to_string())
+    }
+    fn paint(&self, ctx: &Canvas, top: i32) -> Result<(), String> {
+        match self {
+            Ground::Solid(pixel) => color(ctx, u32::from_ne_bytes(*pixel) << 8 | 255),
+            Ground::Image(image) => {
+                ctx.set_source_surface(image, 0., f64::from(top))
+                    .map_err(|e| e.to_string())?;
+                // The filter can sample beyond the image. Keep the edge opaque
+                // so the result never depends on the previous buffer contents.
+                ctx.source().set_extend(cairo::Extend::Pad);
+            }
+        }
+        ctx.paint().map_err(|e| e.to_string())
     }
 }
 
@@ -472,15 +483,6 @@ impl Model {
             ))
         .then_some((top, data.height))
     }
-    fn base(&self, ctx: &Canvas) -> Result<(), String> {
-        match &self.ground {
-            Ground::Solid(pixel) => color(ctx, u32::from_ne_bytes(*pixel) << 8 | 255),
-            Ground::Image(image) => ctx
-                .set_source_surface(image, 0., f64::from(self.bar_height()))
-                .map_err(|e| e.to_string())?,
-        }
-        ctx.paint().map_err(|e| e.to_string())
-    }
     #[cfg(feature = "wayland-routes")]
     fn draw_header(&self, ctx: &Canvas) -> Result<(), String> {
         let w = self.viewport.0 as i32;
@@ -530,7 +532,7 @@ impl Model {
             return ctx.status().map_err(|e| e.to_string());
         }
         if !covered {
-            self.base(ctx)?;
+            self.ground.paint(ctx, self.bar_height())?;
         }
         #[cfg(feature = "wayland-routes")]
         if self.routed {

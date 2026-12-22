@@ -48,12 +48,13 @@ pub use start::{default_store, Run, Start};
 pub use window::Overlay;
 pub use window::Side;
 pub use world::{
-    Capture, Consume, Consumer, Display, Event, Got, Held, Next, Note, Shown, Summary, Surface,
-    Time, Timed, Wake,
+    Capture, Consume, Consumer, Display, Event, Got, Held, Next, Note, Presents, Shown, Summary,
+    Surface, Time, Timed, Wake,
 };
 pub use world::{World, VIEW};
 
 use exact_game_core::Game;
+use exact_gpu_device::Presentation;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver};
@@ -466,6 +467,55 @@ fn turns_with_no_frame(summary: &Summary) -> Option<String> {
     Some(line)
 }
 
+/// Count each accepted frame and measure intervals on the display clock.
+fn on_display(times: &[Timed]) -> String {
+    if times.is_empty() {
+        return String::new();
+    }
+    let kinds = ["confirmed", "unconfirmed", "unmeasured", "pending"];
+    let mut counts = [0; 4];
+    let mut between = Vec::new();
+    let mut last = None;
+    for t in times {
+        if t.after_still {
+            last = None;
+        }
+        let kind = match t.outcome {
+            Some(Presentation::Presented { at }) => {
+                if let Some(previous) = last.replace(at) {
+                    between.push(at.saturating_sub(previous) as f64 / 1e6);
+                }
+                0
+            }
+            Some(Presentation::PresentSkipped) => 1,
+            Some(Presentation::NotReported) => 2,
+            None => 3,
+        };
+        counts[kind] += 1;
+    }
+    let told = kinds.iter().zip(counts).filter(|(_, n)| *n > 0);
+    let told: Vec<_> = told.map(|(kind, n)| format!("{kind} {n}")).collect();
+    let pacing = if !between.is_empty() {
+        spread("between confirmed frames, ms", between, "intervals")
+    } else if counts[2] == times.len() {
+        "display pacing unavailable: the target reports no presentation times".into()
+    } else if counts[0] < 2 {
+        "display pacing unavailable: fewer than two confirmed frames".into()
+    } else {
+        "display pacing unavailable: the picture was still between confirmed frames".into()
+    };
+    format!("frames on the display: {}\n{pacing}\n", told.join(", "))
+}
+
+/// One line of a report: `all` by percentile.
+fn spread(name: &str, mut all: Vec<f64>, what: &str) -> String {
+    all.sort_by(f64::total_cmp);
+    let at = |p: f64| all.get(((all.len().max(1) - 1) as f64 * p).round() as usize);
+    let [low, median, high, p99, max] =
+        [0.05, 0.5, 0.95, 0.99, 1.0].map(|p| at(p).copied().unwrap_or(f64::NAN));
+    format!("{name}: 5% {low:.3}, median {median:.3}, 95% {high:.3}, 99% {p99:.3}, max {max:.3}, {} {what}", all.len())
+}
+
 /// Prints what a live run measured. A world that stopped has said why already.
 pub(crate) fn report(note: Note, started: Instant) -> Result<(), String> {
     let Note::Closed(summary) = note else {
@@ -501,13 +551,10 @@ pub(crate) fn report(note: Note, started: Instant) -> Result<(), String> {
                 t.encode.as_secs_f64() * 1e3,
             ][span]
         };
-        let mut all: Vec<f64> = summary.times.iter().map(read).collect();
-        all.sort_by(f64::total_cmp);
-        let at = |p: f64| all.get(((all.len().max(1) - 1) as f64 * p).round() as usize);
-        let [low, median, high, p99, max] =
-            [0.05, 0.5, 0.95, 0.99, 1.0].map(|p| at(p).copied().unwrap_or(f64::NAN));
-        println!("{name}: 5% {low:.3}, median {median:.3}, 95% {high:.3}, 99% {p99:.3}, max {max:.3}, {} frames", all.len());
+        let all = summary.times.iter().map(read).collect();
+        println!("{}", spread(name, all, "frames"));
     }
+    print!("{}", on_display(&s.times));
     Ok(())
 }
 

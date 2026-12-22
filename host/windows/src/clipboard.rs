@@ -50,6 +50,18 @@ fn lf(units: impl Iterator<Item = u16>) -> impl Iterator<Item = u16> {
 /// Copy Unicode text, including the case where a chunk ends between CR and LF.
 /// The caller owns the window and decides whether the input may write.
 pub fn write<'a>(hwnd: HWND, chunks: impl Iterator<Item = &'a str> + Clone) -> Result<()> {
+    let block = unicode(chunks)?;
+    unsafe {
+        // Finish allocation and conversion before disturbing the clipboard.
+        let _clipboard = Clipboard::open(hwnd)?;
+        EmptyClipboard()?;
+        SetClipboardData(TEXT, Some(HANDLE(block.0)))?;
+        std::mem::forget(block);
+        Ok(())
+    }
+}
+
+pub(crate) fn unicode<'a>(chunks: impl Iterator<Item = &'a str> + Clone) -> Result<Owned<HGLOBAL>> {
     let mut size = 1;
     for unit in lf(chunks.clone().flat_map(str::encode_utf16)) {
         size += 1 + usize::from(unit == 10);
@@ -76,12 +88,7 @@ pub fn write<'a>(hwnd: HWND, chunks: impl Iterator<Item = &'a str> + Clone) -> R
             }
             Ok(())
         })?;
-        // Finish allocation and conversion before disturbing the clipboard.
-        let _clipboard = Clipboard::open(hwnd)?;
-        EmptyClipboard()?;
-        SetClipboardData(TEXT, Some(HANDLE(block.0)))?;
-        std::mem::forget(block);
-        Ok(())
+        Ok(block)
     }
 }
 

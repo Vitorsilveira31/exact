@@ -156,7 +156,7 @@ component Files:
   task previewMatch when searchCopy && !expanded && matches.length > 0 key=reading:
     change(revealMatch)
   action revealMatch:
-    scrollIntoView("reader", target, block="start")
+    scrollIntoView("reader", target, block="start", offset=-26)
   task returned when returning && !pending(listing) && !failed(listing) && !overview && revealKey != "" key=revision:
     change(revealFolder)
   action revealFolder:
@@ -325,6 +325,13 @@ component Files:
   action copyName:
     if cursor >= 0 && rangeFrom == "":
       copyText(selected.name)
+  action copyPreview:
+    copyText(content)
+  action readPreview:
+    if readingText:
+      focus("reader")
+    else:
+      toggleReader()
   action copyRange:
     if multiple && namesFit:
       copyText(copiedNames)
@@ -613,10 +620,17 @@ component Files:
                   else:
                     image photo.source width="100%" flex=1 min-height=0 object-fit="contain" aria-label=selected.name testId="photo"
             if reading == selected.id && !picture:
-              column min-height=128 flex=(readingText ? 1 : 0) width="100%" gap=8 padding=12 box-sizing="border-box" border-radius=6 background-color="light-dark(#ffffff, #202b34)":
+              column min-height=128 flex=(readingText ? 1 : 0) width="100%" gap=8 padding="7px 12px" box-sizing="border-box" border-radius=6 background-color="light-dark(#ffffff, #202b34)":
                 row height=28 align-items="center" gap=8 flex-shrink=0:
                   text (readingText ? selected.name : searchCopy ? positionText : "Text preview") testId="preview-match" flex=1 font-weight=600 font-size=14 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#147563, #79d7c0)"
                   if !pending(content) && !failed(content):
+                    if content != "":
+                      link href="#reader" id=`drag-text-${reading}` testId="drag-text" press=readPreview draggable=true dataTransfer=DataTransfer(text=content) aria-label=`Drag text of ${selected.name} or open the reader` display="flex" align-items="center" justify-content="center" gap=6 width=92 height=28:
+                        row height=12 gap=2:
+                          box width=2 height=12 background-color="light-dark(#688982, #95b8ae)"
+                          box width=2 height=12 background-color="light-dark(#688982, #95b8ae)"
+                        text "Drag text" font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)"
+                      button "Copy text" id=`copy-text-${reading}` press=copyPreview aria-label=`Copy text of ${selected.name}` aria-keyshortcuts="Control+Shift+C" testId="copy-text" width=96 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                     button (readingText ? "Back to list" : "Expand") press=toggleReader aria-keyshortcuts="Control+Enter" testId="expand" width=108 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                 if pending(content):
                   text "Reading…" color="light-dark(#49616b, #adc7d3)"

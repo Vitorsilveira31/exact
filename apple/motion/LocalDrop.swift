@@ -12,10 +12,8 @@ extension LocalLinkTransfer {
 
   // A preview reads only the app-local item. The engine checks the live exclusion
   // list again when it consumes the drop, even if the scene has not caught up.
-  func accepted(by id: UInt32, in scene: Snapshot) -> Bool {
-    guard let row: ExactSceneDropTarget = scene.row(id, .droptarget),
-      let node = scene.node(id), node.flags & SceneFlag.disabled == 0, !scene.inert(id)
-    else { return false }
+  func accepted(by row: ExactSceneDropTarget, in scene: Snapshot) -> Bool {
+    let id = row.node
     let effect: ExactSceneEffect? = scene.row(id, .effect)
     guard effect?.interactive != 0 else { return false }
     if row.type_end == 0 { return true }
@@ -41,8 +39,9 @@ extension LocalLinkTransfer {
     return begin == count
   }
 
-  func dropValue(client: CGPoint, offset: CGPoint) -> String {
-    "\(type)\n\(client.x)\n\(client.y)\n\(offset.x)\n\(offset.y)\n\(data)"
+  func dropValue(_ visit: DropPath.Visit) -> String {
+    let (client, offset) = (visit.client, visit.offset)
+    return "\(type)\n\(client.x)\n\(client.y)\n\(offset.x)\n\(offset.y)\n\(data)"
   }
 }
 
@@ -68,12 +67,17 @@ struct DropPath {
   private(set) var receiver: Visit?
   private(set) var listeners: [Visit] = []
 
+  static func offset(_ point: CGPoint, in bounds: CGRect, flipped: Bool = true) -> CGPoint? {
+    guard bounds.contains(point) else { return nil }
+    return CGPoint(
+      x: point.x - bounds.minX, y: flipped ? point.y - bounds.minY : bounds.maxY - point.y)
+  }
+
   mutating func include(
     _ id: UInt32, _ scene: Snapshot, _ item: LocalLinkTransfer,
-    client: CGPoint, offset: CGPoint, inside: Bool
+    client: CGPoint, offset: () -> CGPoint?
   ) {
-    guard let row: ExactSceneDropTarget = scene.row(id, .droptarget),
-      let generation = scene.node(id)?.generation
+    guard let row: ExactSceneDropTarget = scene.row(id, .droptarget), let node = scene.node(id)
     else { return }
     if row.type_end != 0 {
       if hasReceiver { return }
@@ -81,8 +85,10 @@ struct DropPath {
     }
     // A child may overflow an unclipped receiver. Its ancestor still
     // owns the decision even when the point lies outside its bounds.
-    guard inside, item.accepted(by: id, in: scene) else { return }
-    let visit = Visit(row: row, generation: generation, client: client, offset: offset)
+    guard let offset = offset(), node.flags & SceneFlag.disabled == 0, !scene.inert(id),
+      item.accepted(by: row, in: scene)
+    else { return }
+    let visit = Visit(row: row, generation: node.generation, client: client, offset: offset)
     if row.type_end != 0 { receiver = visit }
     if row.drag_enter != 0 || row.drag_over != 0 || row.drag_leave != 0 {
       listeners.append(visit)
@@ -114,8 +120,7 @@ final class LinkPreview: LocalPreview {
     guard let item, let host, let scene = host.snapshot, owns(host, scene),
       scene.node(visit.row.node)?.generation == visit.generation
     else { return }
-    let wire = item.dropValue(client: visit.client, offset: visit.offset)
-    _ = host.postLocalDrag(visit.row.node, kind, wire, scene)
+    _ = host.postLocalDrag(visit.row.node, kind, item.dropValue(visit), scene)
   }
 
   func update(_ next: [DropPath.Visit]) {
@@ -176,19 +181,14 @@ final class LinkPreview: LocalPreview {
 
 @MainActor
 extension LocalLinkTransfer {
-  func exit(_ root: AnyObject) {
-    if (preview as? LinkPreview)?.root === root { preview?.finish() }
+  func exit(_ root: AnyObject, hitRoot: Bool = false) {
+    if hitRoot || (preview as? LinkPreview)?.root === root { preview?.finish() }
   }
 
   func propose(_ path: DropPath, on host: SessionView, root: AnyObject, scene: Snapshot) {
     guard !ended else { return }
     guard !path.listeners.isEmpty else {
-      if path.hitRoot {
-        preview?.finish()
-      } else {
-        exit(root)
-      }
-      return
+      return exit(root, hitRoot: path.hitRoot)
     }
     let current: LinkPreview
     if let old = preview as? LinkPreview, old.owns(host, scene) {
@@ -208,12 +208,11 @@ extension LocalLinkTransfer {
     let current = end() as? LinkPreview
     defer { current?.finish() }
     guard let visit = path.receiver else { return false }
-    let wire = dropValue(client: visit.client, offset: visit.offset)
     let previewed =
       current?.owns(host, scene) == true
       && current?.listeners.contains(where: visit.matches) == true
     let kind: SceneNativeEvent = previewed ? .localdroppreviewed : .localdrop
-    guard host.postLocalDrag(visit.row.node, kind, wire, scene) else { return false }
+    guard host.postLocalDrag(visit.row.node, kind, dropValue(visit), scene) else { return false }
     // Once queued, the engine decides whether the receiver gets drop or leave.
     if previewed, let current {
       current.listeners.removeAll(where: visit.matches)

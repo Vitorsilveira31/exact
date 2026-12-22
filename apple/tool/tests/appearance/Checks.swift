@@ -556,7 +556,7 @@ final class AppearanceChecks {
           "nested link ink at \(offset)")
       }
       let guide = host.views.values.first { $0.accessibilityIdentifier == "guide" }
-      let title = (guide as? LinkTextControl)?.label.attributedText
+      let title = (guide as? TextControl)?.label.attributedText
       let base =
         title?.string == "Park guide"
         ? title?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor : nil

@@ -527,7 +527,7 @@ final class SessionView: UIView {
     func controlFace(_ id: UInt32) { buttonFace(id) }
     func textStyle(_ id: UInt32) -> ExactSceneTextStyle? { nil }
     func platformFont(_ id: UInt32) -> UIFont { .preferredFont(forTextStyle: .body) }
-    func styleText(_ label: UILabel, _ id: UInt32) {}
+    func applyLabel(_ label: UILabel, _ id: UInt32) {}
     func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { packedColour(light, dark) }
     @discardableResult func nativeInput(_ target: NativeTarget, _ event: SceneNativeEvent, value: String = "") -> Bool { true }
 
@@ -646,7 +646,7 @@ final class SessionView: UIView {
         check(window.hitTest(overlap, with: HoverEvent()) === front, "front scroller with hover yields to rear control")
     }
 
-    private func mountControls(in content: SceneContent, base: UInt32, s: Snapshot) -> (SceneButton, UITextField, LinkTextControl, SceneButton, UILabel, SceneBox, SceneButton) {
+    private func mountControls(in content: SceneContent, base: UInt32, s: Snapshot) -> (SceneButton, UITextField, TextControl, SceneButton, UILabel, SceneBox, SceneButton) {
         let btn = SceneButton(type: .system)
         btn.host = self; btn.tag = Int(base + 1)
         btn.frame = CGRect(x: 20, y: 120, width: 200, height: 44)
@@ -663,7 +663,7 @@ final class SessionView: UIView {
         content.addSubview(field)
         applyNativeAppearance(base + 2)
 
-        let link = LinkTextControl(frame: CGRect(x: 20, y: 240, width: 200, height: 44))
+        let link = TextControl(frame: CGRect(x: 20, y: 240, width: 200, height: 44))
         link.tag = Int(base + 3)
         link.label.text = "Hidden Link"
         s.add(base + 3, parent: Int64(base), kind: .text, flags: SceneFlag.pressable, frame: link.frame, opacity: 0, interactive: 1)
@@ -1171,7 +1171,7 @@ final class SessionView: UIView {
               "route opacity=0 UITextField unhittable: got \(String(describing: hitRouteField))")
         let hitRouteLink = window.hitTest(center(of: rLink, in: window), with: nil)
         check(hitRouteLink === rLink || hitRouteLink?.isDescendant(of: rLink) == true,
-              "route opacity=0 LinkTextControl unhittable: got \(String(describing: hitRouteLink))")
+              "route opacity=0 TextControl unhittable: got \(String(describing: hitRouteLink))")
         let hitRouteUnder = window.hitTest(center(of: rHover, in: window), with: nil)
         check(hitRouteUnder === rUnder || hitRouteUnder?.isDescendant(of: rUnder) == true,
               "route hover UILabel swallowed touch instead of hitting button behind: got \(String(describing: hitRouteUnder))")
@@ -1275,7 +1275,7 @@ final class SessionView: UIView {
                   "sheet opacity=0 UITextField unhittable: got \(String(describing: hitSheetField))")
             let hitSheetLink = window.hitTest(self.center(of: sLink, in: window), with: nil)
             check(hitSheetLink === sLink || hitSheetLink?.isDescendant(of: sLink) == true,
-                  "sheet opacity=0 LinkTextControl unhittable: got \(String(describing: hitSheetLink))")
+                  "sheet opacity=0 TextControl unhittable: got \(String(describing: hitSheetLink))")
             let hitSheetUnder = window.hitTest(self.center(of: sHover, in: window), with: nil)
             check(hitSheetUnder === sUnder || hitSheetUnder?.isDescendant(of: sUnder) == true,
                   "sheet hover UILabel swallowed touch instead of hitting button behind: got \(String(describing: hitSheetUnder))")
@@ -1429,6 +1429,8 @@ final class SessionView: UIView {
             source("glass/ButtonConfiguration.swift"),
             source("swift/Button.swift"),
             source("swift/Href.swift"),
+            source("controls/LinkFeedbackControl.swift"),
+            source("controls/TextControl.swift"),
             source("transform/TransitionTiming.swift"),
             source("transform/TransformHost.swift"),
             source("transform/LayoutPan.swift"),

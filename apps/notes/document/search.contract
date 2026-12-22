@@ -44,6 +44,9 @@ component SearchNotes:
   derive matches = batch.notes.filter(note => term == "" || note.name.toLowerCase().includes(term) || note.body.toLowerCase().includes(term))
   derive group = batch.namesOnly && matches.length > 0 && matches.length <= 32 ? matches.map(note => note.id).join(",") : ""
   derive current = selected(matches, cursor)
+  derive ids = reading ? matches.map(note => note.id) : []
+  derive previews = ids.filter(id => !id.startsWith("name:"))
+  derive place = previews.indexOf(current.id)
   derive byName = current.id.startsWith("name:")
   derive content = current.body.toLowerCase()
   derive parts = term == "" ? [""] : content.split(term)
@@ -73,14 +76,22 @@ component SearchNotes:
   action review:
     if current.id != "":
       pick(cursor)
+  action showMatch(index: number, head: string):
+    reading = true
+    page = false
+    occurrence = index
+    focus("reader")
+    scrollIntoView("reader", head.split("\n").length - 1, block="start", offset=-26)
   action readNote(index: number):
     if !byName && current.id != "" && index >= 0 && (index == 0 || index < count):
-      let target = count == 0 ? 0 : before(parts, term, index).split("\n").length
-      reading = true
-      page = false
-      occurrence = index
-      focus("reader")
-      scrollIntoView("reader", max(0, target - 1), block="start", offset=-26)
+      showMatch(index, count == 0 ? "" : before(parts, term, index))
+  action visit(index: number):
+    if reading && index >= 0 && index < previews.length:
+      let id = previews.at(index) ?? ""
+      let next = ids.indexOf(id)
+      let lower = selected(matches, next).body.toLowerCase()
+      cursor = next
+      showMatch(0, lower.slice(0, max(0, lower.indexOf(term))))
   action showPage:
     if reading && current.body != "":
       page = true
@@ -203,7 +214,12 @@ component SearchNotes:
           elif batch.folder && batch.notes.length == 0:
             button "Choose files…" press=chooseFiles testId="choose-files" width=146 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#285b49, #abdbc7)" color="light-dark(#ffffff, #162d26)"
           elif reading:
-            text (count > 1 ? "← →  Matches · PgUp PgDn  Read · Esc  Back" : "PgUp PgDn  Read · Esc  Back") font-size=14 color="light-dark(#455c55, #cedbd4)" flex=1
+            if previews.length > 1:
+              button "Previous note" press=visit(place - 1) testId="previous-note" disabled=(place == 0) aria-keyshortcuts="Control+ArrowUp" width=122 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#e5e8e1, #344542)" color=(place == 0 ? "light-dark(#737a75, #a1afa9)" : "light-dark(#364d48, #edede4)")
+              button "Next note" press=visit(place + 1) testId="next-note" disabled=(place + 1 >= previews.length) aria-keyshortcuts="Control+ArrowDown" width=102 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#e5e8e1, #344542)" color=(place + 1 >= previews.length ? "light-dark(#737a75, #a1afa9)" : "light-dark(#364d48, #edede4)")
+              text `${place + 1} of ${previews.length} · Ctrl+↑ ↓` testId="note-position" flex=1 font-size=14 color="light-dark(#455c55, #cedbd4)"
+            else:
+              text (count > 1 ? "← →  Matches · PgUp PgDn  Read · Esc  Back" : "PgUp PgDn  Read · Esc  Back") font-size=14 color="light-dark(#455c55, #cedbd4)" flex=1
           else:
             text (batch.skipped == 0 ? "Disk copies only · Ctrl+F to search" : "Some files could not be searched") font-size=14 color="light-dark(#455c55, #cedbd4)" flex=1
             if current.id != "":

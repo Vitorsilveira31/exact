@@ -191,6 +191,9 @@ impl SwiftHooks {
             || selection::moving_mounts(plan)
             || material_container && self.row_recycle;
         self.ordered_materials = material_container && self.moving_mounts;
+        self.recycled_glass_groups = self.ordered_materials
+            && self.row_recycle
+            && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
         self.shortcuts = reloadable || selection::shortcuts(plan);
         self.button_hints = reloadable || selection::button_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
@@ -325,6 +328,7 @@ pub(super) struct SwiftHooks {
     pub text_styles: bool,
     pub typography: bool,
     pub inline_controls: bool,
+    pub text_controls: bool,
     pub button: bool,
     pub button_face: bool,
     pub radio_segments: bool,
@@ -390,6 +394,7 @@ pub(super) struct SwiftHooks {
     pub row_recycle: bool,
     pub moving_mounts: bool,
     pub ordered_materials: bool,
+    pub recycled_glass_groups: bool,
     pub row_raster: bool,
     pub worker_engine: bool,
     pub scroll: bool,
@@ -850,6 +855,7 @@ impl SwiftHooks {
         swift_sources! { out;
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
+            self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
             self.shortcuts => [
                 include_str!("../../../swift/Shortcuts.swift"),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",

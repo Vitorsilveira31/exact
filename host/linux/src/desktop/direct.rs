@@ -251,6 +251,14 @@ impl Model {
     }
 }
 
+pub(super) fn requested(dev: bool) -> bool {
+    !dev && std::env::var_os("EXACT_WAYLAND").is_some_and(|s| s == "direct")
+}
+
+pub(super) fn try_root<const MOTION: bool>(entry: &LaunchUrl, dev: bool) -> bool {
+    !MOTION && entry.url() == "/" && requested(dev)
+}
+
 impl Options {
     pub(super) fn prepare_direct(&mut self, p: &exact_plan::Plan, app_id: &str) {
         let enabled = supports(p);

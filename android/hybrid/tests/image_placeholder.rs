@@ -100,6 +100,7 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
       image "assets/logo.webp" height=36 width=(fixed ? 150 : "AUTO") align-self="flex-start" testId="same"
       button "toggle" press=toggle testId="toggle"
       image "assets/logo.webp" height=36 aspect-ratio="2 / 1" align-self="flex-start" testId="ratio"
+      image "assets/logo.webp" height=36 aspect-ratio=(fixed ? "0 / 1" : "auto") align-self="flex-start" testId="changing"
 "#,
     )
     .unwrap();
@@ -125,6 +126,7 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
     assert_eq!(widths(&scene, fixed, first), [100., 100.]);
     let [logo, wide] = ["logo", "wide"].map(|id| scene.by_test_id(id).unwrap());
     let same = scene.by_test_id("same").unwrap();
+    let changing = scene.by_test_id("changing").unwrap();
     let revision = scene.revision;
     let record = |id, generation, source: &str| {
         let mut bytes = Vec::new();
@@ -134,11 +136,11 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
         bytes.extend(source.as_bytes());
         bytes
     };
-    let measured = [logo, wide, fixed, natural, zero, ratio, same]
+    let measured = [logo, wide, fixed, natural, zero, ratio, same, changing]
         .into_iter()
         .filter(|id| scene.nodes[id].flags & FLAG_IMAGE_SIZE != 0)
         .collect::<Vec<_>>();
-    assert_eq!(measured, [logo, wide, natural, zero, same]);
+    assert_eq!(measured, [logo, wide, natural, zero, same, changing]);
     let source = "assets/logo.webp";
     let generation = scene.nodes[&logo].generation;
     for stale in [
@@ -165,6 +167,7 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
     assert_eq!(widths(&scene, natural, second), [150., 50.]);
     assert_eq!(widths(&scene, zero, third), [100., 100.]);
     assert_eq!(scene.nodes[&ratio].frame[2..], [72., 36.]);
+    assert_eq!(scene.nodes[&changing].frame[2..], [150., 36.]);
 
     let toggle = scene.by_test_id("toggle").unwrap();
     for (expected, measure) in [([100., 100.], false), ([150., 50.], true)] {
@@ -175,6 +178,8 @@ fn only_unsized_images_contribute_a_natural_flex_minimum() {
         }
         assert_eq!(widths(&scene, natural, second), expected);
         assert_eq!(scene.nodes[&same].frame[2..], [150., 36.]);
+        assert_eq!(scene.nodes[&changing].frame[2..], [150., 36.]);
+        assert_ne!(scene.nodes[&changing].flags & FLAG_IMAGE_SIZE, 0);
         for id in [natural, same] {
             assert_eq!(scene.nodes[&id].flags & FLAG_IMAGE_SIZE != 0, measure);
         }

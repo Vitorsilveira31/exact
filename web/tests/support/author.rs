@@ -166,11 +166,24 @@ fn admission() -> String {
     table
 }
 
+fn within_guide_budget(text: &str) -> bool {
+    text.lines().count() <= 202
+}
+
+#[test]
+fn seeded_author_guide_over_budget() {
+    assert!(within_guide_budget(&"line\n".repeat(202)));
+    assert!(!within_guide_budget(&"line\n".repeat(203)));
+}
+
 #[test]
 fn author_admission_is_current() {
     let guide = guide();
-    let lines = guide.lines().count();
-    assert!(lines <= 202, "Website guide takes {lines} lines");
+    assert!(
+        within_guide_budget(&guide),
+        "Website guide takes {} lines. Move details to a linked reference to stay within 202.",
+        guide.lines().count()
+    );
     assert!(guide.contains(&format!("]({REFERENCE})")));
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(REFERENCE);
     let reference = fs::read_to_string(&path).unwrap();

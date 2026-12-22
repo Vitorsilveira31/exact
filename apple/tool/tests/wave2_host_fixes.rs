@@ -1281,8 +1281,8 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     let probe = root.join("apple/tool/tests/navigation/SpringLinkProbe.swift");
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("spring_link");
-    let path = root.join("apple/swift/LocalDrop.swift");
-    let drop = root.join("apple/swift/DropLinks.swift");
+    let path = root.join("apple/motion/LocalDrop.swift");
+    let drop = root.join("apple/motion/DropLinks.swift");
     compile_swift(
         &[&source, &hit, &offer, &preview, &lift, &path, &drop, &probe],
         &["REPORTS"],

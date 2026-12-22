@@ -17,6 +17,7 @@ pub(crate) struct Features {
     images: bool,
     image_sizes: bool,
     paragraphs: bool,
+    inline_controls: bool,
     decoration: bool,
     gradients: bool,
     tier2: bool,
@@ -73,6 +74,7 @@ impl Features {
             tier2,
             gradients: link::plan_uses_gradient(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
+            inline_controls: link::plan_uses_inline_controls(plan),
             decoration,
             colours,
             material,
@@ -115,6 +117,13 @@ impl Features {
         if self.paragraphs {
             sources.retain(|p| !p.ends_with("ParagraphStub.kt"));
             sources.push(src.join("paragraph/Paragraph.kt"));
+        }
+        if self.inline_controls {
+            sources.retain(|p| {
+                !p.ends_with("InlineControlsStub.kt") && !p.ends_with("VirtualHitTestStub.kt")
+            });
+            sources.push(src.join("paragraph/InlineControls.kt"));
+            sources.push(src.join("geometry/VirtualHitTest.kt"));
         }
         if self.decoration {
             sources.retain(|p| !p.ends_with("TextDecorationStub.kt"));

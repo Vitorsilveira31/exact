@@ -628,6 +628,7 @@ fn seeded_folder_reveal_cannot_edit_the_filter_copy_or_repeat() {
     for invalid in [
         source.replace("change(revealFolder)", "after(10, revealFolder)"),
         source.replace("change(revealFolder)", "change(copyName)"),
+        source.replacen("offset=-26", "offset=-matchIndex", 1),
         source.replace(scroll, r#"focus("filter")"#),
         source.replace(scroll, "choice = revealKey"),
         source.replace(scroll, &format!("{scroll}\n    copyName()")),

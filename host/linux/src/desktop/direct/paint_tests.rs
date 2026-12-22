@@ -329,3 +329,30 @@ fn seeded_accessible_characters_place_both_directions_on_one_line() {
         Some(accesskit::TextDirection::RightToLeft)
     );
 }
+
+#[test]
+fn seeded_scaled_ground_covers_the_outer_pixels_on_every_repaint() {
+    let pixel = 0xff74285du32.to_ne_bytes();
+    let pixels = pixel.repeat(16);
+    let ground = Ground::new(Background::Pixels(pixels), (4, 4)).unwrap();
+    for n in [4, 5, 6, 8] {
+        let canvas = ImageSurface::create(Rgb24, n, n).unwrap();
+        let ctx = Canvas::new(&canvas).unwrap();
+        ctx.scale(f64::from(n) / 4., f64::from(n) / 4.);
+        for old in [0xff00ffff, 0xffffffff] {
+            color(&ctx, old);
+            ctx.paint().unwrap();
+            ground.paint(&ctx, 0).unwrap();
+            canvas
+                .with_data(|data| {
+                    for px in data.chunks_exact(4) {
+                        assert_eq!(
+                            u32::from_ne_bytes(px.try_into().unwrap()) & 0xffffff,
+                            0x74285d
+                        );
+                    }
+                })
+                .unwrap();
+        }
+    }
+}

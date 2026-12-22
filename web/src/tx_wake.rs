@@ -147,6 +147,17 @@ fn push_stripped_cold_data_k(html: &str, out: &mut String) {
     out.push_str(&html[copied..]);
 }
 
+/// Notes each event a field receives while the page sleeps.
+pub(crate) const NOTE_EDIT: &str = "(dirty.get(t)??dirty.set(t,new Map()).get(t)).set(e.type,e);";
+
+/// Reads the fields before the session replaces their values.
+pub(crate) const HELD_EDITS: &str = "const vs=[...dirty].map(([n,k])=>{const p=n.type==='checkbox'||n.type==='radio'?'checked':'value';return[n,k,p,n[p]];});dirty.clear();";
+
+/// Gives each field its value back. A session that does not hold that value yet gets the events
+/// the field received. The event that woke the page can still be on its way to the field, and
+/// is not sent twice.
+pub(crate) const REPLAY_EDITS: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}";
+
 fn build_wake_door(plan: &Plan) -> String {
     let mouse = plan.takes_mouse_record();
     let script = "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
@@ -155,7 +166,7 @@ const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
 if(!q.ok)throw Error(p);\
 const u=URL.createObjectURL(new Blob([await q.arrayBuffer()],{type:'text/javascript'}));\
 try{return await import(u);}finally{URL.revokeObjectURL(u);}}\
-let mp,api,aw=0;const dirty=new Set(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
+let mp,api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
 on=(t,e,f)=>t.addEventListener(e,f,sig),\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:1,cancelable:1})),\
@@ -164,17 +175,15 @@ const load=()=>mp??=(async()=>{const m=document.querySelector('script[type=\"imp
 e=m&&Object.entries(JSON.parse(m.textContent).integrity||{})[0];\
 if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e;});\
 const wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;ac.abort();\
-const vs=[...dirty].map(n=>[n,n.type==='checkbox'||n.type==='radio'?n.checked:n.value]);dirty.clear();\
+/*held*/\
 api=fn(r,verifiedRegion,iu);\
-for(const[n,v]of vs){if(!r.contains(n))continue;\
-if(n.type==='checkbox'||n.type==='radio'){if(n.checked!==v)n.checked=v;if(n.model!==v)ev(n,'change');}\
-else{if(n.value!==v)n.value=v;if(n.model!==v)ev(n,n.localName==='select'?'change':'input');}}\
+/*replay*/\
 for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
 if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t./*click*/;}\
 return api;});\
 on(r,'pointerdown',e=>{/*warm*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
 on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{});});\
-const mk=e=>{const t=e.target;if(t?.matches?.(inp)){dirty.add(t);go();}};\
+const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go();}};\
 on(r,'input',mk);on(r,'change',mk);\
 on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;e.preventDefault();e.stopPropagation();q.push([0,t,e]);go();});\
 on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);go();});\
@@ -188,6 +197,9 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
 }else on(self,'popstate',()=>{if(!aw)wake().then(b=>b.onEntryChange({navigationType:'traverse'}),()=>location.reload());});\
 })();";
     let script = script
+        .replace("/*held*/", HELD_EDITS)
+        .replace("/*replay*/", REPLAY_EDITS)
+        .replace("/*note*/", NOTE_EDIT)
         .replace("/*native-link*/", crate::routes::NATIVE_LINK)
         .replace("/*click*/", crate::active::events::replay_click(mouse))
         .replace(

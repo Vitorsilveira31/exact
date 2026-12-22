@@ -49,7 +49,7 @@ struct Buffers {
     each: [(wl_buffer::WlBuffer, bool); 3],
 }
 
-type Footprint = (usize, u64, Rect);
+type Footprint = ((usize, u64, (u32, u32)), Rect);
 fn span(a: Rect, b: Rect) -> Rect {
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
     Rect::new(
@@ -59,10 +59,13 @@ fn span(a: Rect, b: Rect) -> Rect {
         (a.y + a.h).max(b.y + b.h) - y,
     )
 }
-fn redraw(last: Option<Footprint>, next: Option<Footprint>) -> Option<Rect> {
-    let (page, bg, old) = last?;
-    let (free, revision, new) = next?;
-    (page == free && bg == revision).then(|| span(old, new))
+fn redraw(last: Option<Footprint>, next: Option<Footprint>, size: (u32, u32)) -> Option<Rect> {
+    let (before, old) = last?;
+    let (key @ (_, _, view), new) = next?;
+    let area = (before == key).then(|| span(old, new))?;
+    // Grid rounds to the nearest pixel. Include both sides of a scaled edge.
+    let pixels = crate::frame::Grid::new(view, size).rect(area);
+    Some(pixels.inset([-i32::from(view != size); 4]))
 }
 
 fn controls(views: &[super::Placed], header: Rect) -> Option<Rect> {
@@ -77,12 +80,10 @@ fn controls(views: &[super::Placed], header: Rect) -> Option<Rect> {
 impl Model {
     // Every control, including focus and scroll indicators, paints inside its clip.
     fn footprint(&self, page: usize) -> Option<Footprint> {
-        if self.first.is_some() || self.scale != ONE {
-            return None;
-        }
         let header = Rect::new(0, 0, self.viewport.0 as i32, self.bar_height());
+        let key = (page, self.ground_revision, self.viewport);
         let area = controls(&self.placed, header)?;
-        Some((page, self.ground_revision, area))
+        self.first.is_none().then_some((key, area))
     }
 }
 
@@ -389,7 +390,7 @@ impl Surface {
         });
         let next = host.footprint(free);
         let full = Rect::new(0, 0, size.0 as i32, size.1 as i32);
-        let damage = redraw(buffers.controls, next)
+        let damage = redraw(buffers.controls, next, size)
             .map(|r| r.intersect(full))
             .filter(|r| !r.is_empty() && *r != full);
         buffers.last = host.write(page, prior, damage)?.map(|top| (free, top));

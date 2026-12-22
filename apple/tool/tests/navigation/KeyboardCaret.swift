@@ -1,4 +1,18 @@
 #if SCROLL
+  extension SessionView {
+    struct Insets {
+      struct Contribution {
+        var keyboard = true
+        var credit = UIEdgeInsets.zero
+      }
+      var applied: [UInt32: Contribution] = [:]
+    }
+  }
+
+  class ViewportScroll: UIScrollView {
+    var animatedReveal = CGRect.null
+  }
+
   private final class GuideSheet: UIView {
     var reports: [CGRect] = []
   }
@@ -127,7 +141,7 @@
         override var isTracking: Bool { selecting || super.isTracking }
         override var isFirstResponder: Bool { true }
       }
-      final class NoteList: UIScrollView {
+      final class NoteList: ViewportScroll {
         var simulatedDrag = false
         var simulatedDeceleration = false
         override var isDecelerating: Bool { simulatedDeceleration }
@@ -152,15 +166,25 @@
       postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
       postKeyboard(UIResponder.keyboardDidChangeFrameNotification, screenRect: openRect)
       // The native keyboard can settle before the port receives its inset.
+      func changeInset(_ scroll: UIScrollView, from prior: CGFloat?, to bottom: CGFloat) {
+        let reveal = KeyboardHost.prepareCaretReveal(
+          in: scroll, owner: body, previous: prior, clearance: bottom)
+        scroll.contentInset.bottom = bottom
+        reveal?()
+      }
+      let firstReveal = KeyboardHost.prepareCaretReveal(
+        in: list, owner: body, previous: nil, clearance: 336)
       list.contentInset = UIEdgeInsets(top: 78, left: 0, bottom: 336, right: 0)
       check(!caretVisible(), "the new inset must cover the caret")
-      KeyboardHost.revealCaret(in: list, owner: body, previous: nil, clearance: 336)
+      firstReveal?()
       check(caretVisible(), "docked keyboard left the insertion point covered")
       let visible = list.bounds.inset(by: list.adjustedContentInset)
       check(visible.contains(note.frame), "a short editor must fit above the keyboard")
-      list.contentOffset = .zero
-      list.contentInset.bottom = 662
-      KeyboardHost.revealCaret(in: list, owner: body, previous: 336, clearance: 662)
+      check(
+        KeyboardHost.prepareCaretReveal(in: list, owner: body, previous: 336, clearance: 336)
+          == nil,
+        "unchanged keyboard reclaimed a manual scroll")
+      changeInset(list, from: 336, to: 662)
       let clip = list.bounds.inset(by: list.adjustedContentInset)
       check(
         caretVisible() && note.frame.intersection(clip).height == clip.height,
@@ -207,17 +231,19 @@
       page.simulatedDrag = true
       KeyboardHost.revealInsertionPoint(note, in: body)
       check(unchanged(), "the docked editor moved during its parent's drag")
-      KeyboardHost.revealCaret(in: list, owner: body, previous: 336, clearance: 662)
+      changeInset(list, from: 336, to: 662)
       check(unchanged(), "a keyboard resize interrupted the parent's drag")
       page.simulatedDrag = false
       body.scrollInsets.applied[8] = nil
       list.simulatedDeceleration = true
       KeyboardHost.revealInsertionPoint(note, in: body)
       check(unchanged(), "a selection moved the page during inner deceleration")
-      KeyboardHost.revealCaret(in: page, owner: body, previous: nil, clearance: 662)
+      page.contentInset.bottom = 0
+      changeInset(page, from: nil, to: 662)
       check(unchanged(), "a keyboard resize interrupted inner deceleration")
       list.simulatedDeceleration = false
-      KeyboardHost.revealCaret(in: page, owner: body, previous: nil, clearance: 662)
+      page.contentInset.bottom = 0
+      changeInset(page, from: nil, to: 662)
       check(page.contentOffset != offset, "the outer list failed to resume")
       page.contentOffset = offset
       body.scrollInsets.applied[8] = .init()
@@ -249,8 +275,13 @@
       panel.layoutIfNeeded()
       postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: openRect)
       postKeyboard(UIResponder.keyboardDidChangeFrameNotification, screenRect: openRect)
-      KeyboardHost.revealCaret(in: list, owner: body, previous: 662, clearance: 662)
+      changeInset(list, from: 662, to: 662)
       check(list.contentOffset == .zero, "unchanged keyboard reclaimed a manual scroll")
+      // Changing the keyboard height alone must not undo a manual scroll.
+      changeInset(list, from: 662, to: 612)
+      check(list.contentOffset == .zero, "a shorter keyboard reclaimed a manual scroll")
+      changeInset(list, from: 612, to: 662)
+      check(list.contentOffset == .zero, "a taller keyboard reclaimed a manual scroll")
       // Document padding can pay part of the obstruction. The adjusted
       // inset then describes more travel than the keyboard leaves visible.
       list.contentInset.bottom -= 40
@@ -270,13 +301,73 @@
       list.contentOffset.y = last.maxY - openRect.minY + 12
       check(caretVisible(), "the caret must start above the fixed keyboard")
       let selection = note.selectedRange
+      let insetResize = followVisibleCaret(in: body, framing: [8])
       list.frame = list.frame.inset(by: UIEdgeInsets(top: 140, left: 0, bottom: 0, right: 0))
       check(!caretVisible(), "the growing header must cover the caret")
-      revealResizedEditor(list, in: body)
+      insetResize?()
       check(caretVisible(), "a shorter inset list left the caret covered")
       check(
         list.contentInset.bottom == 336 && note.selectedRange == selection,
         "revealing the resized editor changed its inset or selection")
+      if #available(iOS 17.4, *) {
+        let frame = list.frame
+        let size = list.contentSize
+        let editor = note.frame
+        for (matches, y) in [(false, 356), (true, 356), (false, 150), (true, 150)] {
+          list.frame.size = CGSize(width: 653, height: 556)
+          list.contentSize = CGSize(width: 653, height: 943)
+          list.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 230, right: 0)
+          list.contentOffset.y = 483
+          note.frame = CGRect(x: 36, y: 858, width: 180, height: 40)
+          list.animatedReveal = note.frame.offsetBy(dx: matches ? 0 : 32, dy: 0)
+          list.scrollRectToVisible(list.animatedReveal, animated: true)
+          check(list.isScrollAnimating, "the field reveal must start before reflow")
+          let reflow = followVisibleCaret(in: body, framing: [8])
+          list.frame.size = CGSize(width: 280, height: 564)
+          list.contentSize = CGSize(width: 280, height: 690)
+          note.frame = CGRect(x: 40, y: 604, width: 180, height: 40)
+          list.bounds.origin.y = CGFloat(y)
+          reflow?()
+          check(
+            list.contentOffset.y == (matches ? 310 : CGFloat(y)),
+            "reflow lost the animated field target")
+          list.stopScrollingAndZooming()
+        }
+        for (gap, enabled) in [(0.0, true), (12.0, true), (0.0, false)] {
+          list.isScrollEnabled = enabled
+          list.frame.size = CGSize(width: 653, height: 556)
+          list.contentSize = CGSize(width: 653, height: 943)
+          note.frame = CGRect(x: 36, y: 858, width: 180, height: 40)
+          list.contentOffset.y = 572 + gap
+          let reflow = followVisibleCaret(in: body, framing: [8])
+          list.frame.size = CGSize(width: 280, height: 564)
+          list.contentSize = CGSize(width: 280, height: 690)
+          note.frame = CGRect(x: 40, y: 604, width: 180, height: 40)
+          list.bounds.origin.y = 356
+          reflow?()
+          check(
+            list.contentOffset.y == (gap == 0 && enabled ? 310 : 356),
+            "a docked field lost its lower edge")
+        }
+        list.isScrollEnabled = true
+        list.frame = frame
+        list.contentSize = size
+        list.contentInset = UIEdgeInsets(top: 78, left: 0, bottom: 336, right: 0)
+        note.frame = editor
+        note.layoutIfNeeded()
+      }
+      // The reader may have left the first few lines in view.
+      for partial in [false, true] {
+        list.contentOffset.y = partial ? note.frame.midY - list.bounds.height + 336 : 0
+        let opening = list.bounds.inset(by: list.adjustedContentInset)
+        check(opening.intersects(note.frame) == partial, "wrong editor exposure")
+        check(!caretVisible(), "the reader must start away from the editor")
+        let reading = list.contentOffset
+        let readingResize = followVisibleCaret(in: body, framing: [8])
+        list.frame = list.frame.inset(by: UIEdgeInsets(top: 24, left: 0, bottom: 0, right: 0))
+        readingResize?()
+        check(list.contentOffset == reading, "a shorter list reclaimed a manual scroll")
+      }
       // A content resize spends the keyboard clearance in the frame.
       body.scrollInsets.applied.removeAll()
       list.contentInset = .zero
@@ -287,8 +378,12 @@
       list.frame.size.height = 104
       KeyboardHost.revealInsertionPoint(note, in: body)
       check(caretVisible(), "an edit stayed below the resized viewport")
+      list.frame = panel.bounds
       list.contentOffset = .zero
-      revealResizedEditor(list, in: body)
+      check(caretVisible(), "the last line must fit before the frame shrinks")
+      let frameResize = followVisibleCaret(in: body, framing: [8])
+      list.frame = CGRect(x: 0, y: 404, width: 390, height: 104)
+      frameResize?()
       check(
         caretVisible() && list.contentInset == .zero,
         "a shorter port must reveal the caret without a second inset")
@@ -299,10 +394,23 @@
       list.contentOffset = .zero
       KeyboardHost.revealInsertionPoint(note, in: body)
       check(caretVisible(), "the editor must fit with the keyboard hidden")
+      let hiddenResize = followVisibleCaret(in: body, framing: [8])
       list.frame = list.frame.inset(by: UIEdgeInsets(top: 180, left: 0, bottom: 0, right: 0))
       check(!caretVisible(), "the header must hide the last line without a keyboard")
-      revealResizedEditor(list, in: body)
+      hiddenResize?()
       check(caretVisible(), "a shorter list clipped the editor without a software keyboard")
+      // Typing with hardware keys brings the insertion point back.
+      list.contentOffset = .zero
+      check(!caretVisible(), "the last line must start below the shorter list")
+      KeyboardHost.revealInsertionPoint(note, in: body)
+      check(caretVisible(), "typing with no software keyboard left the caret hidden")
+      list.contentOffset = .zero
+      let outside = CGRect(x: 0, y: panel.bounds.maxY + 44, width: 390, height: 220)
+      postKeyboard(UIResponder.keyboardWillChangeFrameNotification, screenRect: outside)
+      check(list.contentOffset == .zero, "an offscreen keyboard reclaimed a manual scroll")
+      KeyboardHost.revealInsertionPoint(note, in: body)
+      check(caretVisible(), "typing with an offscreen keyboard left the caret hidden")
+      postKeyboard(UIResponder.keyboardWillHideNotification, screenRect: nil)
       list.frame = panel.bounds
       list.contentOffset = .zero
       list.contentInset = UIEdgeInsets(top: 12, left: 0, bottom: 14, right: 0)

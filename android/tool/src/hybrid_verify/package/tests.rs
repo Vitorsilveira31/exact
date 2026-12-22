@@ -866,6 +866,25 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
 }
 
 #[test]
+fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (indent, inline) in [(6, false), (8, true)] {
+        let body = format!("{PARAGRAPH}\n{:indent$}text \"Next\" href=\"/next\"", "");
+        let plan = hello_plan(dir.path(), &body);
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert!(has("Paragraph.kt"));
+        for name in ["InlineControls", "VirtualHitTest"] {
+            assert_eq!(has(&format!("{name}.kt")), inline, "{body}");
+            assert_eq!(has(&format!("{name}Stub.kt")), !inline, "{body}");
+        }
+    }
+}
+
+#[test]
 fn seeded_source_selects_kotlin_sources_by_plan() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -1027,6 +1046,8 @@ fn only_images_missing_an_axis_select_natural_size_reporting() {
     let dir = tempfile::tempdir().unwrap();
     for (dimensions, needs_size) in [
         ("width=150 height=36", false),
+        (r#"width=150 height=36 aspect-ratio="0 / 1""#, false),
+        ("height=36 aspect-ratio=2", false),
         (r#"height=36 aspect-ratio="2 / 1""#, false),
         (r#"width="100%" aspect-ratio="3 / 4""#, false),
         ("height=36", true),
@@ -1035,6 +1056,9 @@ fn only_images_missing_an_axis_select_natural_size_reporting() {
         (r#"width="auto" height=36"#, true),
         (r#"width="AUTO" height=36"#, true),
         (r#"height=36 aspect-ratio="AUTO""#, true),
+        (r#"height=36 aspect-ratio="0 / 1""#, true),
+        (r#"width=150 aspect-ratio="1 / 0""#, true),
+        ("height=36 aspect-ratio=0", true),
         (r#"width=" min-content " height=36"#, true),
         (r#"height=36 aspect-ratio="Auto 2 / 1""#, true),
     ] {
@@ -1080,6 +1104,7 @@ fn numeric_image_expressions_skip_sizing_even_inside_loops_and_components() {
         image "assets/logo.png" width=(i + 1) height=36
       image "assets/logo.png" width=(w + 1) height=36
       image "assets/logo.png" width=(large ? (w + 1) : (w * 2)) height=36
+      image "assets/logo.png" height=36 aspect-ratio=(large ? 2 : 3)
       Logo(width=w)
 component Logo(width: number):
   view:
@@ -1093,20 +1118,28 @@ component Logo(width: number):
 }
 
 #[test]
-fn automatic_image_width_can_follow_a_numeric_value() {
-    let plan = contract::compile(
-        r#"component App:
+fn image_sizing_can_become_automatic() {
+    for style in [
+        r#"width=(fixed ? 150 : "AUTO")"#,
+        "aspect-ratio=(fixed ? 2 : 0)",
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
   state fixed = true
   action flip:
     fixed = !fixed
   view:
     column:
-      image "assets/logo.png" width=(fixed ? 150 : "AUTO") height=36
+      image "assets/logo.png" {style} height=36
       button "Toggle" press=flip
 "#,
-    )
-    .unwrap();
-    assert!(Features::for_plan(&plan)
-        .link_flags
-        .contains(&"--cfg=exact_android_image_sizes"));
+        ))
+        .unwrap();
+        assert!(
+            Features::for_plan(&plan)
+                .link_flags
+                .contains(&"--cfg=exact_android_image_sizes"),
+            "{style}"
+        );
+    }
 }

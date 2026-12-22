@@ -562,7 +562,7 @@ fn seeded_sheet_retains_error_cells_and_rejects_invalid_tables() {
     for text in [
         "\t".repeat(26),
         format!("{}\n{}", "\t".repeat(25), "a\n".repeat(236)),
-        "a\n".repeat(1025),
+        "a\n".repeat(4097),
         "x".repeat(257),
         "hello\0world".into(),
     ] {
@@ -774,7 +774,7 @@ fn seeded_csv_rejects_ambiguous_records_before_showing_a_grid() {
         ("\"closed\"oops,b".to_owned(), "A1"),
         (format!("\"{}\"", "🦊".repeat(129)), "A1"),
         (",".repeat(26), "26 columns"),
-        ("a\n".repeat(1025), "1,024 rows"),
+        ("a\n".repeat(4097), "4,096 rows"),
         (
             format!("{}\n{}", ",".repeat(25), "a\n".repeat(236)),
             "6,144",
@@ -1431,7 +1431,7 @@ fn seeded_expand_paste_replays_fills_and_reverses_the_size_change() {
 fn seeded_expand_paste_respects_the_full_table_limits() {
     let eleven = "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\n".repeat(512);
     for (source, paste, fits) in [
-        ("1\n".repeat(1024), "1\n2", false),
+        ("1\n".repeat(4096), "1\n2", false),
         ("1\t".repeat(25), "1\t2", false),
         (eleven.clone(), "11\t12\t13", false),
         (eleven, "11\t12", true),
