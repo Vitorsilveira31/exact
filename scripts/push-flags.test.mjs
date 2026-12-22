@@ -229,19 +229,22 @@ test('--check and EXACT_PUSH_CHECK classify without publishing, handle frozen/un
   }
 
   // A frozen stream under --check reports why and returns 1 instead of throwing.
-  {
+  for (const { planRequires, inputs, detail } of [
+    { planRequires: { openUrlSchemes: ['editor'] }, inputs: { capabilities: { openUrlSchemes: ['editor'] } }, detail: 'openUrlSchemes.editor' },
+    { inputs: { appIcon: { light: { src: 'assets/icon.png', sha256: 'a'.repeat(64) } } }, detail: 'assets/icon.png' },
+  ]) {
     const { root, logs, published, pusher } = harness({
       streamIds: [fitId],
       classify: classifyArtifacts,
-      planRequires: { openUrlSchemes: ['editor'] },
-      computed: (compat) => ({ ...compat, inputs: { ...compat.inputs, capabilities: { openUrlSchemes: ['editor'] } } }),
+      planRequires,
+      computed: (compat) => ({ ...compat, inputs: { ...compat.inputs, ...inputs } }),
     });
     try {
       expect(await pusher({ _: ['fixture'], check: true })).toBe(1);
       expect(published).toEqual([]);
       expect(logs.some((line) => line.includes('ios aaaa1111 — check: cannot take this update (its binary predates these sources'))).toBe(true);
-      expect(logs.some((line) => line.includes('openUrlSchemes.editor'))).toBe(true);
-      await expect(pusher({ _: ['fixture'] })).rejects.toThrow('openUrlSchemes.editor');
+      expect(logs.some((line) => line.includes(detail))).toBe(true);
+      await expect(pusher({ _: ['fixture'] })).rejects.toThrow(detail);
       expect(published).toEqual([]);
       expect(logs).toContain('check only: nothing published (0 of 1 stream(s) can take it)');
     } finally { fs.rmSync(root, { recursive: true, force: true }); }

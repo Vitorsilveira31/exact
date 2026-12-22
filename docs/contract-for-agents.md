@@ -3962,16 +3962,14 @@ control still has the platform's back button, edge swipe and swipe down (and the
 browser's Back): they go back through the root's `navigate` handler with the location
 beneath (`nav = go(nav, url)` pops to it), or, with no handler, the runner pops the
 router itself, as `nav = back(nav)` would (LLP 1115 D5). On the web the browser's
-Forward and a `link` to a declared route do the same with no handler: the runner goes
-there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
-still needs the handler. On the web (both targets, with or without a navigation root),
-`go` outside a traversal follows without popping to a visit beneath on the selected
-stack: a link to the exact location shown adds no entry (an explicit fragment can still
-reveal its target), another fragment on the top visit updates that visit in place
-(adding a browser history entry that shares the visit), a link to another tab's top
-selects that tab, and any other link (including one to an earlier visit beneath on the
-selected stack) pushes a fresh visit and adds a history entry while `back(nav)` still
-pops; native hosts keep `go`'s pop everywhere. On the web, a Back or Forward to a
+Forward and a `link` to a declared route also work without a handler. A native
+host's link still needs the handler. On every host, `go(nav, url)` looks for the
+nearest matching path and query on the selected stack before looking at other
+tabs' top visits. It pushes only when neither matches. On the web, a link
+with no `press` or `navigate` handler follows browser history rules (LLP 1115.000
+D4.3). It keeps the current visit for the same URL, adds an entry for a changed
+fragment, selects another tab whose top matches, or pushes a new visit even
+if that URL occurs beneath the current page. On the web, a Back or Forward to a
 paired entry (one this document wrote, or an earlier same-document entry verified on
 reload by its Navigation API key, canonical location, and recorded tab) carries its
 visit on both targets (with or without a navigation root), while an unpaired entry
@@ -8766,6 +8764,11 @@ links no launch parts, so it sends no Observe data. These settings are optional:
   feedback.
 - `dispatchingEnabled`: `false` sends nothing.
 - `dispatchInDebug`: a development build sends nothing unless this is `true`.
+- `redact` (default `false`) keeps automatic timings and route patterns while
+  omitting URLs, parameter values, view labels, error text and free-form stacks
+  before storage. Event names, custom attributes and feedback IDs still pass
+  through. Log bodies, error messages and message-only feedback in the examples
+  below require the default setting. With redaction on, feedback needs a rating.
 
 Observe groups the data by app version and build number. An iOS or Android
 build reports the `EXACT_VERSION` and `EXACT_BUILD_NUMBER` it was built with
@@ -10905,7 +10908,9 @@ its own is the platform's text style for its `aria-level` (LLP 1115 D3): 1
 `title1`, 2 (the default) `title2`, 3 `title3`, 4 and on `headline`. Apple's ramp
 gives 28/22/20/17 pt at the iOS default, 22/17/15/13 pt on the Mac and
 27/21/19/16 px at a 16 px web root. Android's Material look uses 28/24/22/16 sp
-at a font scale of 1 (LLP 1115.001 D4). iOS, macOS and Material keep each style's
+(LLP 1115.001 D4). From Android 14, larger text settings grow small type
+more than large type. At 200%, a level-1 heading uses a 37.3 dp font on a
+43.3 dp line. iOS, macOS and Material keep each style's
 weight and leading. The web, neutral and terminal looks use bold for levels 1
 and 2, semibold for 3. Omit heading sizes and weights unless customizing them.
 An authored `font`, `font-size` or `font-weight` wins; an inherited one does not.

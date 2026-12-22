@@ -909,13 +909,10 @@ impl<D: DataSource> Runner<D> {
             })
             .collect();
         let platform = crate::page::BootPlatform::resolve()?;
-        let mut router = match links.router {
+        let router = match links.router {
             Some(routing) => routing(plan)?,
             None => None,
         };
-        if let Some(router) = router.as_mut() {
-            router.set_web(platform.host == crate::page::Platform::Web);
-        }
         let (launched_place, sites) = (crate::time::launch_place(), program.sites(links.keyframes));
         let strings = program.strings_for(platform.page.keyboard());
         // Its own buffers before its role overrides, which forget the token

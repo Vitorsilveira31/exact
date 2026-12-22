@@ -6,5 +6,10 @@
 # Allow the tool dispatcher and content index to drop out when no app code uses them.
 -keep class !dev.exact.canvas.Legacy*,!dev.exact.canvas.Tools*,!dev.exact.canvas.ToolFunctions,!dev.exact.canvas.ContentIndex*,dev.exact.canvas.** { *; }
 
+# Keep the compatibility call visible to Play. Inlining moves the old bar setters into the reader.
+-keep,allowshrinking class androidx.core.view.WindowCompat {
+    public static void enableEdgeToEdge(android.view.Window);
+}
+
 # The verifier is called through JNI.
 -keep,includedescriptorclasses class org.rustls.platformverifier.** { *; }

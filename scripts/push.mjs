@@ -145,8 +145,8 @@ export async function pusher(opts) {
     const frozen = updates.filter((update) => update.superseded?.length);
     const current = updates.filter((update) => !update.superseded?.length);
     const why = (update) => {
-      // A changed capability freezes the stream before the per-artifact check below.
-      const missing = update.build && update.superseded.includes('capabilities')
+      // These changes freeze the stream before the per-artifact check can name the scheme or file.
+      const missing = update.build && update.superseded.some(key => key === 'capabilities' || key === 'appIcon')
         ? classifyArtifacts(update.build, update.row.receipt, signingKey).needsBinary ?? [] : [];
       return `its binary predates these sources (${listed([...missing, ...update.superseded])}); ${binaryCommand(app, update.row.platform)} starts a new stream`;
     };

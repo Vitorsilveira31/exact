@@ -822,6 +822,7 @@ abstract class CheckCarManifest : DefaultTask() {
                             if (entry.getAttributeNS(ns, "exported") == "false") privateActivities.add(expectedName)
                             val theme = entry.getAttributeNS(ns, "theme")
                             if (theme.startsWith("@style/")) reservedThemes.add(theme.removePrefix("@style/"))
+                            if (theme == "@style/ExactTranslucent") reservedThemes.add("ExactTranslucentBase")
                         } else if (entry.tagName == "activity-alias" && expectedName in callbackNames) {
                             val target = canonicalName(resolvePlaceholders(entry.getAttributeNS(ns, "targetActivity")))
                             approvedCallbackAliases.add(expectedName to target)

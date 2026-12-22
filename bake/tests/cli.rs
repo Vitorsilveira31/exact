@@ -1491,6 +1491,9 @@ mod signing;
 #[path = "cli/retired.rs"]
 mod retired;
 
+#[path = "cli/windows.rs"]
+mod windows;
+
 #[cfg(unix)]
 #[path = "cli/nonblocking.rs"]
 mod nonblocking;

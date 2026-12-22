@@ -1647,10 +1647,11 @@ fields are strings; absent fields for another route are the empty string.
 the result to `nav`. `select` selects a tab by name. `top`, `stack`, and `depth`
 read the router; `params(nav, name)` lists one parameter across the stack, and
 `searchParam(entry, name)` reads an entry's query. Pushing the same URL already on
-top does not add a duplicate visit. On the web, `go` outside a Back or Forward
-traversal adds a visit even for a URL already beneath on the stack so browser history
-records every link followed, while Back and Forward return to each entry's visit and
-`back` still pops; native hosts keep `go`'s pop. The [router corpus](../contract/corpus/routes.contract)
+top does not add a duplicate visit. On every host, `go(nav, url)` returns to the
+nearest visit at that URL on the selected stack. On the web a link the browser
+follows without an app handler adds a visit even if its destination is beneath
+the current page. Back and Forward restore the visit recorded in each entry.
+The [router corpus](../contract/corpus/routes.contract)
 shows a full retained navigation stack and tab UI.
 
 A `head` element declares document metadata: `title`, `description`, `canonical`,

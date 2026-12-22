@@ -460,6 +460,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId, only = null)
   // NavigationBarIOSTests': a header's title drawn as a face, in an ink per scheme.
   contract([resolve(root, 'host/apple/tests/fixtures/bar-face-scheme.contract'), '-o', env[`${prefix}_BAR_FACE_SCHEME_PLAN`] = resolve(dir, 'bar-face-scheme.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/nav-back-guard.contract'), '-o', env[`${prefix}_NAV_BACK_GUARD_PLAN`] = resolve(dir, 'nav-back-guard.plan')]);
+  if (prefix === 'TEST_RUNNER_EXACT' && wants('ZoomPushTransitionIOSTests')) contract([resolve(root, 'host/apple/tests/fixtures/zoom-pop.contract'), '-o', env[`${prefix}_ZOOM_POP_PLAN`] = resolve(dir, 'zoom-pop.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/empty-id-back.contract'), '-o', env[`${prefix}_EMPTY_ID_BACK_PLAN`] = resolve(dir, 'empty-id-back.plan')]);
   // NavigationBackIOSTests': the named Back control's written font, in a stack and with `home` as a split's list.
   const backFont = resolve(root, 'host/apple/tests/fixtures/back-font.contract'), backFontSplit = resolve(dir, 'back-font-split.contract');

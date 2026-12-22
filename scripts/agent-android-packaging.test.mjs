@@ -5,8 +5,9 @@ import {chmodSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirS
 import {homedir, tmpdir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {unzipSync} from 'fflate';
 import {androidJavaEnv, androidSdk, androidSdkPackages, extensionArgs, composeArgs, gradleWrapper, loadAlignment, mavenGraph} from './agent-android.mjs';
-import {assembleWithManifestPermissions, manifestFragment} from './android-manifest.mjs';
+import {androidLibraryArgs, assembleWithManifestPermissions, manifestFragment} from './android-manifest.mjs';
 import {ANDROID_TARGET, androidBakeLibraryName, androidLocaleFilterArgs, androidLocaleFilters, androidSeparateBake, androidToolchainEnv, assertAndroidReleaseReceipt, stageAndroidBake} from './android-abi.mjs';
 
 test('Gradle receives one permission across the app, a grant and a bound package', () => {
@@ -40,6 +41,13 @@ test('Android locale filters derive from strings/ plus en, map legacy/Chinese AA
   expect(androidLocaleFilterArgs({ host: { android: { locales: ['en', 'zh-CN'] } } }, { locales: ['en', 'fr'] }))
     .toEqual(['-PlocaleFilters=en,b+zh+CN']);
   expect(androidLocaleFilterArgs({ host: { android: { locales: [] } } }, { locales: ['en', 'fr'] })).toEqual([]);
+});
+
+test('Only an image input that requests location links the Photo Picker option', () => {
+  const args = uses => androidLibraryArgs({dir: import.meta.dir, manifest: {}}, [], uses, {});
+  const ordinary = args(['documents']);
+  expect(ordinary).not.toContain('-PphotoLocation=1');
+  expect(args(['documents', 'photoLocation'])).toEqual(['-PphotoLocation=1', ...ordinary]);
 });
 
 test('Compose follows the plan and the Kotlin source directories Gradle compiles', () => {
@@ -960,8 +968,13 @@ class SheetLauncher(private val context: ExtensionContext) {
         `-PextensionDirs=${source}`, `-PmanifestFragment=${dir}/fragment.xml`,
         '-Pmaven=androidx.activity:activity:1.9.0', `-PmavenLock=${dir}/gradle.lockfile`, ...extra,
       ], { cwd: resolve(import.meta.dir, '../host/android'), encoding: 'utf8', timeout: 180000, env: { ...releaseJavaEnv, ANDROID_HOME: releaseSdk } });
-      const ok = run([':app:compileReleaseKotlin', ':app:checkReleaseCarManifest', ':app:processReleaseResources'], ['--write-locks']);
+      const ok = run([':app:bundleRelease'], ['--write-locks']);
       expect(ok.status, ok.stdout + ok.stderr).toBe(0);
+      // Play inspects the optimized bundle. Inlining the helper leaves only deprecated Window calls.
+      const bundle = readFileSync(resolve(dir, 'app/outputs/bundle/release/app-release.aab'));
+      const dex = unzipSync(bundle, {filter: entry => /^base\/dex\/classes\d*\.dex$/.test(entry.name)});
+      const classes = Object.values(dex).map(bytes => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+      expect(classes.some(bytes => bytes.includes('Landroidx/core/view/WindowCompat;\0') && bytes.includes('enableEdgeToEdge\0'))).toBe(true);
       // Verify a conflicting manifest entry that widens a private activity is rejected.
       const widenInit = resolve(dir, 'widen.gradle');
       writeFileSync(widenInit, `gradle.afterProject { p ->
@@ -1011,18 +1024,21 @@ class SheetLauncher(private val context: ExtensionContext) {
       const resAliased = run([':app:checkReleaseCarManifest', '--rerun-tasks'], ['-I', resAliasInit]);
       expect(resAliased.status).toBe(1);
       expect(resAliased.stdout + resAliased.stderr).toContain('must use a literal android:targetActivity');
-      // Verify an external AAR style overriding @style/ExactTranslucent (including via XML character references) is rejected.
+      // An external AAR cannot override the private activity's theme or its parent.
       const fakeAarValues = resolve(dir, 'fake-aar/values');
       mkdirSync(fakeAarValues, { recursive: true });
-      writeFileSync(resolve(fakeAarValues, 'themes.xml'), '<resources><style name="&#x45;xactTranslucent" parent="android:Theme.DeviceDefault" /></resources>');
       const themeInit = resolve(dir, 'theme.gradle');
       writeFileSync(themeInit, `gradle.afterProject { p ->
         if (p.path == ':app') p.tasks.matching { it.name == 'checkReleaseCarManifest' }.configureEach {
           externalThemeResources.from('${resolve(fakeAarValues, 'themes.xml')}')
         }
       }`);
-      const themeTampered = run([':app:checkReleaseCarManifest', '--rerun-tasks'], ['-I', themeInit]);
-      expect(themeTampered.status).toBe(1);
-      expect(themeTampered.stdout + themeTampered.stderr).toContain('reserve @style/ExactTranslucent for Exact');
+      for (const theme of ['ExactTranslucent', 'ExactTranslucentBase']) {
+        writeFileSync(resolve(fakeAarValues, 'themes.xml'),
+          `<resources><style name="&#x45;${theme.slice(1)}" parent="android:Theme.DeviceDefault" /></resources>`);
+        const themeTampered = run([':app:checkReleaseCarManifest', '--rerun-tasks'], ['-I', themeInit]);
+        expect(themeTampered.status).toBe(1);
+        expect(themeTampered.stdout + themeTampered.stderr).toContain(`reserve @style/${theme} for Exact`);
+      }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 300000);
