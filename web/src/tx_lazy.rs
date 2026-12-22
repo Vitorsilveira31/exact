@@ -565,7 +565,7 @@ if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}\
-const b=wake();if(b.nav)return b.nav(e);if(b.rl)e.intercept({{focusReset:'manual',scroll:'manual',handler:()=>b.rl(e,u,a)}});}});\
+const b=wake();if(b.nav)return b.nav(e);if(b.rl)e.intercept({{focusReset:'manual',handler:()=>b.rl(e,u,a)}});}});\
 on(nv,'currententrychange',e=>{{if(!aw&&e.navigationType==='traverse')wake().ec?.(e);}});\
 }}else on(self,'popstate',()=>{{if(!aw)wake().ec?.({{navigationType:'traverse'}});}});\
 {settle_hook}"
@@ -593,6 +593,8 @@ mod tests {
         assert!(ext.is_none());
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         assert!(wrapped.contains("on(r,'pointerdown'"));
+        // Only a session that has started can put the page at its place.
+        assert!(wrapped.contains("e.intercept({") && !wrapped.contains("scroll:'manual'"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
 
         // Startup route-request documents extract to SRI-verified external `<script defer>`.

@@ -414,6 +414,55 @@ component App:
     );
 }
 
+/// A scroll box's place is saved as its page is left, so an app with one starts each page with
+/// the whole session. Any other app loads the session with its first link, and the browser
+/// scrolls to the top of the page that opens.
+#[test]
+fn a_split_page_saves_its_scroll_boxes_before_its_first_link() {
+    let paragraphs = |page: &str| -> String {
+        (0..45)
+            .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+            .collect()
+    };
+    let rows = concat!(
+        "        scroll height=200:\n",
+        "          column:\n",
+        "            for i in range(40) key=i:\n",
+        "              text `Row ${i}`\n",
+    );
+    let manifest = r#"{"name":"Store","app":{"id":"test.store","name":"Store"}}"#;
+    for (scroller, whole_session) in [("", false), (rows, true)] {
+        let source = [
+            "routes nav:\n  home \"/\"\n  about \"/about\"\n",
+            "component App:\n",
+            "  derive page = top(nav).name\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            "      if page == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            scroller,
+            &paragraphs("Home"),
+            "      if page == \"about\":\n",
+            "        link \"Home\" href=\"/\"\n",
+            &paragraphs("About"),
+        ]
+        .concat();
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        assert!(built.result.get("regions").is_some());
+        let out = dir.path().join("out");
+        let mut script = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert_eq!(script.contains("function routeCapture("), whole_session);
+        for file in std::fs::read_dir(out.join("regions")).unwrap() {
+            script.push_str(&std::fs::read_to_string(file.unwrap().path()).unwrap());
+        }
+        // Only the whole session can put the page at its place.
+        assert_eq!(script.contains("scroll:'manual'"), whole_session);
+    }
+}
+
 #[test]
 fn tx_split_prunes_unused_data_record_fields_per_route_while_preserving_sibling_templates() {
     let dir = tempfile::tempdir().unwrap();

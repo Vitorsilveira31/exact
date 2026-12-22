@@ -494,6 +494,8 @@ pub(crate) fn defer_nav_eligible(
         && plan.route_guards.is_empty()
         && plan.redirects.is_empty()
         && plan.query_params.is_empty()
+        // A scroll box's place is saved before the first link leaves its page.
+        && crate::route_scroll::scroll_kinds(plan).is_empty()
         // A measured band retries restoration before the first navigation.
         && !matches!(crate::list_window::kept_ports(plan, true), Some((true, _)))
         && !needs_boot_url_parse(plan)
@@ -703,7 +705,7 @@ function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writi
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
-event.intercept({{focusReset:'manual',scroll:'manual',handler:()=>regionRunLink(event,url,a)}});\
+event.intercept({{focusReset:'manual',handler:()=>regionRunLink(event,url,a)}});\
 }});\
 navigation.addEventListener('currententrychange',regionEntryChange);"
     ))
