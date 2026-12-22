@@ -15,11 +15,13 @@ use windows_sys::{
     },
 };
 
-#[cfg(feature = "player")]
+#[cfg(feature = "files")]
+mod files;
+#[cfg(any(feature = "player", feature = "files"))]
 mod isolated;
 #[cfg(feature = "player")]
 mod player;
-#[cfg(feature = "player")]
+#[cfg(any(feature = "player", feature = "files"))]
 mod process;
 
 #[cfg(feature = "shortcut-menu")]

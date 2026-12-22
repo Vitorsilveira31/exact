@@ -49,13 +49,24 @@ fn read_u64(bytes: &[u8], off: &mut usize) -> u64 {
 }
 
 #[test]
-fn single_line_labels_select_android_typography_without_a_font_or_line_height() {
-    for style in [r#"white-space="nowrap""#, "line-clamp=1"] {
-        let source = format!("component App:\n  view:\n    text \"a label\" {style}\n");
-        assert!(
-            exact_core_link::plan_uses_android_typography(&contract::compile(&source).unwrap()),
+fn plain_labels_select_android_typography_without_a_font_or_line_height() {
+    for (style, typography) in [
+        (r#"white-space="nowrap""#, true),
+        ("line-clamp=1", true),
+        (r#"text-decoration="line-through""#, true),
+        (r#"text-decoration-line="underline""#, true),
+        (r#"text-decoration="none""#, false),
+        (r#"text-decoration-line=(on ? "underline" : "none")"#, true),
+    ] {
+        let source =
+            format!("component App:\n  state on = false\n  view:\n    text \"a label\" {style}\n");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_core_link::plan_uses_android_typography(&plan),
+            typography,
             "{style}"
         );
+        assert!(!exact_core_link::plan_uses_paragraphs(&plan), "{style}");
     }
 }
 
@@ -111,15 +122,17 @@ fn alphabetic_end_uses_the_last_visible_baseline() {
 
 #[cfg(exact_typography)]
 #[test]
-fn spacing_reaches_the_canvas_and_clears_on_a_style_only_update() {
+fn spacing_and_decoration_reach_the_canvas_and_clear_on_style_only_updates() {
     let plan = compile_plan(
         r#"component App:
-  state spaced = true
+  state styled = true
   action clear:
-    spaced = false
+    styled = false
   view:
     column:
-      text("SPACED OUT", font-size=18, letter-spacing=(spaced ? 6 : 0), line-clamp=2)
+      text("SPACED OUT", font-size=18, letter-spacing=(styled ? 6 : 0), line-clamp=2)
+      text "Old price" text-decoration="line-through"
+      text "Sale" text-decoration-line=(styled ? "underline" : "none")
       button("Clear", press=clear, letter-spacing=-0.5)
 "#,
     );
@@ -133,15 +146,25 @@ fn spacing_reaches_the_canvas_and_clears_on_a_style_only_update() {
     let mut mirror = wire::Mirror::default();
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let text = find_text_node(&session, "SPACED OUT").unwrap();
+    let price = find_text_node(&session, "Old price").unwrap();
+    let sale = find_text_node(&session, "Sale").unwrap();
     let caption = find_text_node(&session, "Clear").unwrap();
     let button = mirror.nodes[&caption].parent;
     assert_eq!(mirror.nodes[&text].letter_spacing, 6.);
     assert_eq!(mirror.nodes[&text].max_lines, 2);
     assert_eq!(mirror.nodes[&caption].letter_spacing, -0.5);
+    let (strike, underline) = if cfg!(exact_text_decoration) {
+        (8, 4)
+    } else {
+        (0, 0)
+    };
+    assert_eq!(mirror.nodes[&price].text_flags & 0x0c, strike);
+    assert_eq!(mirror.nodes[&sale].text_flags & 0x0c, underline);
     let rev = session.snapshot().header.revision;
     assert!(session.press(rev, button, mirror.nodes[&button].generation, 1));
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(mirror.nodes[&text].letter_spacing, 0.);
+    assert_eq!(mirror.nodes[&sale].text_flags & 0x0c, 0);
 }
 
 #[cfg(exact_typography)]

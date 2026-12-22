@@ -12,7 +12,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import exact.android.images.ImageStore
+import exact.android.images.*
 import exact.android.power.*
 import java.io.FileDescriptor
 import java.io.PrintWriter
@@ -266,6 +266,7 @@ class ExactActivity : PageActivity() {
         images = ImageStore(this, assets, httpTransport, preloadCache::rewriteOrigin) {
             canvasView.postOnAnimation(flushImagesRunnable)
         }
+        if (IMAGE_SIZES) images.bindImageSizes(scene, owner, { sessionHandle }, ::drainOwnerAndNotifyUi)
         if (IMAGE_EVENTS) images.bindImageEvents(scene, owner, { sessionHandle }, ::nowMs, ::drainOwnerAndNotifyUi)
         val vectors = ExactVectorRenderer(assets).also { it.attach(scene) }
 

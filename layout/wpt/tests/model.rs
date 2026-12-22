@@ -16,6 +16,7 @@ use crate::{
 pub(crate) use controls::{field_metrics, select_size};
 use exact_layout::*;
 pub(crate) use grid_tracks::grid_area_parent;
+use inline_spacing::css_whitespace;
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
@@ -111,10 +112,11 @@ pub struct Case {
     tree: SimpleTree,
     quirks_percentage_heights: bool,
     buttons: BTreeMap<NodeKey, bool>,
-    pub unverified_rows: Vec<usize>,
+    pub lines: flow::LineChecks,
     pub nodes: Vec<NodeKey>,
     pub hidden: Vec<bool>,
     pub verified_font: Vec<bool>,
+    pub flex_progress: Option<usize>,
     pub reading: crate::reading::Styles,
     /// The root or the body is right-to-left, so the viewport can scroll leftward.
     pub rtl: bool,
@@ -1017,6 +1019,7 @@ pub fn convert_with_overrides(
             !styles[i].hidden && computed[i].style.position == Position::Sticky
         }),
         independent_text,
+        flex_progress: None,
         unverified_rows: Vec::new(),
         styles: &styles,
         computed: &computed,
@@ -1036,8 +1039,9 @@ pub fn convert_with_overrides(
     add.fixed_lines = add.baseline_lines().unwrap_or_default();
     add.atomic_tables = add.atomic_table_offsets().unwrap_or_default();
     add.validate_stretched_parts()?;
+    add.flex_progress = add.flex_progress_log();
     add.node(0, None, false)?;
-    let unverified_rows = add.unverified_rows;
+    let (unverified_rows, flex_progress) = (add.unverified_rows, add.flex_progress);
     controls::validate_box_sizing_edits(doc, &styles)?;
     trim::apply(doc, &styles, &nodes, &mut tree)?;
     subgrid::apply(doc, &styles, &nodes, &mut tree)?;
@@ -1068,10 +1072,11 @@ pub fn convert_with_overrides(
         tree,
         quirks_percentage_heights: doc.quirks,
         buttons,
-        unverified_rows,
+        lines: flow::line_checks(doc, &styles, generated, unverified_rows),
         nodes,
         hidden,
         verified_font,
+        flex_progress,
         reading: crate::reading::Styles {
             elements,
             before: before_reading,
@@ -1089,6 +1094,7 @@ struct Build<'a, 'doc, 'font> {
     first_float: Option<usize>,
     checks_sticky_offset: bool,
     independent_text: BTreeSet<usize>,
+    flex_progress: Option<usize>,
     unverified_rows: Vec<usize>,
     styles: &'a [Resolved],
     computed: &'a [parity::Computed],
@@ -1104,11 +1110,6 @@ struct Build<'a, 'doc, 'font> {
     fixed_lines: BTreeMap<usize, LeafMetrics>,
     single_lines: &'a BTreeMap<usize, LeafMetrics>,
     atomic_tables: BTreeSet<usize>,
-}
-
-fn css_whitespace(text: &str) -> bool {
-    text.bytes()
-        .all(|c| matches!(c, b' ' | b'\n' | b'\t' | b'\r'))
 }
 
 mod breaks;
@@ -1414,7 +1415,7 @@ impl Build<'_, '_, '_> {
 pub struct LaidOut {
     pub job: LayoutSession,
     pub root: FragmentId,
-    pub unverified_rows: Vec<usize>,
+    pub lines: flow::LineChecks,
 }
 
 impl Case {
@@ -1454,7 +1455,7 @@ impl Case {
         Ok(LaidOut {
             job,
             root: root_frag,
-            unverified_rows: self.unverified_rows,
+            lines: self.lines,
         })
     }
 }

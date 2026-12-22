@@ -2,6 +2,8 @@
 
 #[path = "../src/win32/attention.rs"]
 mod attention;
+#[path = "../build_input.rs"]
+mod build_input;
 #[path = "../chat/service.rs"]
 mod service;
 use exact_windows::{Display, Held, Input, LocalForm, LocalGet, Program};
@@ -13,6 +15,23 @@ use std::time::Duration;
 
 const UI: &str = include_str!("../../../apps/local-chat/app.contract");
 const ORIGIN: &str = "http://127.0.0.1:11434";
+
+#[test]
+fn seeded_build_diagnostic_names_the_authored_file_and_contract_span() {
+    let path = "../../apps/local-chat/app.contract";
+    let source = "component App\n  view\n    text missingValue\n";
+    let error = contract::compile(source).err().expect("unknown binding");
+    let message = build_input::diagnostic(path, &error);
+    assert!(
+        message.starts_with("apps/local-chat/app.contract:3:10 [type-unknown-name] "),
+        "{message}"
+    );
+    assert!(message.contains("missingValue"));
+    build_input::require(
+        path,
+        contract::compile(&source.replace("missingValue", "42")),
+    );
+}
 
 #[test]
 fn seeded_restore_retires_a_queued_taskbar_request() {
@@ -349,20 +368,33 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             app.host.find("waiting").is_none() && app.host.find("pending").is_none()
         });
     };
-    app.dispatch(Input::Expose, |f, _| Ok(f)).unwrap();
-    press(&mut app, "connect");
+    let show = |frame, _| Ok(frame);
+    let watch = app.targets().watch_buttons();
+    let command = |name: &str| {
+        watch
+            .current()
+            .iter()
+            .find(|button| button.name == name)
+            .map(|button| button.id)
+            .expect(name)
+    };
+    let invoke = |name: &str| watch.invoke(command(name)).expect(name);
+    app.dispatch(Input::Expose, show).unwrap();
+    app.deliver(invoke("Connect"), show).unwrap();
     reply(
         &mut app,
         receive(&listener),
         r#"{"models":[{"name":"cedar","size":32000000},{"name":"tea","size":12000000}]}"#,
     );
-    press(&mut app, "model-1");
+    let model = command("Use tea");
+    app.deliver(watch.invoke(model).unwrap(), show).unwrap();
+    assert!(watch.invoke(model).is_none());
+    assert!(watch.invoke(command("Review")).is_none(), "empty draft");
     let (face, shown) = app.input_face().unwrap();
     let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
     let first = draft.replace(0..0, "old").unwrap().unwrap();
     app.deliver(app.targets().edit(first), |f, _| Ok(f))
         .unwrap();
-    let show = |frame, _| Ok(frame);
     assert!(
         app.dispatch(Input::Close, show).unwrap(),
         "lost unsent text"
@@ -373,14 +405,24 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         .unwrap());
     assert!(app.host.find("discard").is_none());
     assert_eq!(app.host.field_text(face.field.node), "old");
-    press(&mut app, "review");
-    press(&mut app, "attention");
+    app.deliver(invoke("Review"), show).unwrap();
+    let confirm = "Send once to tea, 1 message";
+    let prior = command(confirm);
+    let queued = watch.invoke(prior).unwrap();
+    app.deliver(invoke("Turn on taskbar flash"), show).unwrap();
+    command("Turn off taskbar flash");
+    assert!(watch.invoke(prior).is_none());
+    app.deliver(queued, show).unwrap();
+    let send = command(confirm);
+    let pending = watch.invoke(send).unwrap();
     assert!(app.host.find("flash-note").is_some());
     let question = "How do you say “tea”?\nお茶";
     let edit = draft.replace(0..3, question).unwrap().unwrap();
     app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
     assert!(app.host.find("send").is_none());
+    assert!(watch.invoke(send).is_none());
     press(&mut app, "review");
+    app.deliver(pending, show).unwrap();
     assert!(app.host.find("flash-note").is_none());
     assert_eq!(app.host.text("outgoing").as_deref(), Some(question));
     assert_eq!(
@@ -389,7 +431,11 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     );
     let button = app.host.find("send").unwrap();
     let (send_x, send_y) = point(&app, "send");
-    press(&mut app, "send");
+    let once = command(confirm);
+    let duplicate = watch.invoke(once).unwrap();
+    app.deliver(invoke(confirm), show).unwrap();
+    app.deliver(duplicate, show).unwrap();
+    assert!(watch.invoke(once).is_none());
     app.host.press(button).unwrap();
     assert!(app.host.find("send").is_none());
     assert_eq!(app.host.title(), Some("Replying — Local Chat"));
@@ -440,6 +486,8 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             "sent after changing {option}"
         );
     }
+    command("Send once to tea, 3 messages");
+    drop(watch);
     assert_eq!(app.host.text("previous").as_deref(), Some(question));
     assert_eq!(app.host.text("context").as_deref(), Some("Ocha"));
     press(&mut app, "include");
@@ -600,6 +648,26 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             {"role":"assistant", "content":"Ocha"}
         ]})
     );
+    let (x, y) = point(&app, "save-chat");
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    press(&mut app, "export-format");
+    let note_ready = |app: &Display<Session>| app.host.find("save-markdown").is_some();
+    wait(&mut app, "one note", &note_ready);
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    assert!(saved.try_recv().is_err(), "held press changed format");
+    let save_note = |app: &mut Display<Session>| {
+        let (x, y) = point(app, "save-markdown");
+        for event in [Input::Down(x, y), Input::Up(x, y)] {
+            app.dispatch(event, show).unwrap();
+        }
+        saved.try_recv().unwrap()
+    };
+    let first = format!("## You\n\n{question}\n\n## Assistant\n\nOcha\n");
+    assert_eq!(save_note(&mut app), ("Exchange.md".into(), first.clone()));
+    press(&mut app, "export-scope");
+    wait(&mut app, "all messages in a note", &note_ready);
+    let both = format!("{first}\n## You\n\nSay more\n\n## Assistant\n\nGreen tea\n");
+    assert_eq!(save_note(&mut app), ("Conversation.md".into(), both));
     press(&mut app, "cancel-export");
     preview(&mut app, "save-chat");
     assert_eq!(app.host.text("answer-1").as_deref(), Some("Green tea"));
@@ -730,6 +798,8 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     let answer =
         serde_json::json!({"done":true,"message":{"role":"assistant","content":"a".repeat(16385)}});
     reply(&mut app, peer, &answer.to_string());
+    assert!(app.host.find("format-reply").is_none());
+    assert!(app.host.find("copy-reply").is_some());
     press(&mut app, "older");
     preview(&mut app, "export-limit");
     assert!(app.host.find("save-chat").is_none());
@@ -1054,14 +1124,20 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
         assert!(app.deliver(message, show).unwrap());
     }
     assert!(app.host.find("discard").is_none());
-    fragment(&mut live, "茶", false);
+    fragment(&mut live, "**茶**", false);
     fragment(&mut live, "!", true);
     wait(&mut app, "last fragment", &|app| {
-        app.host.text("partial").as_deref() == Some("お茶!")
+        app.host.text("partial").as_deref() == Some("お**茶**!")
     });
     assert!(!app.host.take_post_attention());
     assert_eq!(app.host.title(), Some("Replying — Local Chat"));
-    for name in ["reply", "save-reply", "copy-reply", "export-chat"] {
+    for name in [
+        "reply",
+        "save-reply",
+        "copy-reply",
+        "export-chat",
+        "format-reply",
+    ] {
         assert!(app.host.find(name).is_none());
     }
     drop(live);
@@ -1070,7 +1146,22 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
     });
     assert_eq!(app.host.title(), Some("Reply ready — Local Chat"));
     assert!(app.host.take_post_attention());
-    keep(&mut app, "お茶!");
+    let raw = "お**茶**!";
+    assert_eq!(app.host.text("reply").as_deref(), Some(raw));
+    let (x, y) = point(&app, "copy-reply");
+    app.dispatch(Input::Down(x, y), show).unwrap();
+    press(&mut app, "format-reply");
+    app.dispatch(Input::Up(x, y), show).unwrap();
+    assert!(copied.try_recv().is_err());
+    assert_eq!(app.host.text("reply").as_deref(), Some("お茶!"));
+    keep(&mut app, raw);
+    press(&mut app, "format-reply");
+    assert_eq!(app.host.text("reply").as_deref(), Some(raw));
+    press(&mut app, "format-reply");
+    press(&mut app, "switch-part");
+    assert!(app.host.find("format-reply").is_none());
+    press(&mut app, "switch-part");
+    assert_eq!(app.host.text("reply").as_deref(), Some(raw));
     assert_eq!(app.host.field_text(face.field.node), "Next draft");
     let mut live = start(&mut app, false);
     fragment(&mut live, "Incomplete", false);
@@ -1096,10 +1187,11 @@ fn seeded_send_posts_one_confirmed_draft_and_keeps_the_next_edit() {
             app.host.find("uncertain").is_some()
         });
         assert!(app.host.find("copy-reply").is_none());
+        assert!(app.host.find("format-reply").is_none());
         assert_eq!(app.host.text("partial").as_deref(), Some("Incomplete"));
         assert_eq!(app.host.title(), Some("Reply incomplete — Local Chat"));
         preview(&mut app, "save-chat");
-        assert_eq!(app.host.text("answer-0").as_deref(), Some("お茶!"));
+        assert_eq!(app.host.text("answer-0").as_deref(), Some(raw));
         assert!(app.host.find("answer-1").is_none());
         press(&mut app, "cancel-export");
     }

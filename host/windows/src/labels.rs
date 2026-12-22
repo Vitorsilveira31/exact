@@ -252,15 +252,6 @@ impl Labels {
         let wire = snapshot
             .row::<exact_scene::MarkdownRuns>(id)
             .map(|r| r.1.as_str());
-        #[cfg(exact_markdown_labels)]
-        let style = if wire.is_some() && style.space == WhiteSpace::Normal {
-            Style {
-                space: WhiteSpace::PreWrap,
-                ..style
-            }
-        } else {
-            style
-        };
         let rect = label.rect;
         let alignment = if label.button {
             2

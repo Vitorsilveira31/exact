@@ -969,3 +969,41 @@ fn style_warning(action: &str, reason: &str) -> Option<String> {
     let action = action.replace(['\0', '\r', '\n'], " ");
     Some(format!("{action} refused. {repair}"))
 }
+
+/// Bit 6 is field-only on inputs. Images use it to request the file dimensions.
+pub const FLAG_IMAGE_SIZE: u32 = exact_scene::flag::FIELDLITERAL;
+
+#[cfg(all(
+    exact_canvas_images,
+    any(exact_android_image_sizes, not(target_os = "android"))
+))]
+impl Session {
+    /// Each record is five little-endian words and the UTF-8 source they name.
+    /// Validate the whole frame before handing it to layout in one turn.
+    pub fn image_sizes(&mut self, revision: u64, bytes: &[u8]) -> Verdict {
+        let mut sizes = Vec::new();
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let Some((header, tail)) = rest.split_first_chunk::<20>() else {
+                return Verdict::AppRefused;
+            };
+            let word = |i: usize| u32::from_le_bytes(header[i..i + 4].try_into().unwrap());
+            let count = word(16);
+            let Some(next) = tail.get(count as usize..) else {
+                return Verdict::AppRefused;
+            };
+            sizes.push(exact_scene::NaturalImageSize {
+                session: self.snapshot.header.session,
+                revision,
+                node: word(0),
+                generation: word(4),
+                source_offset: (bytes.len() - tail.len()) as u32,
+                source_count: count,
+                width: word(8) as f32,
+                height: word(12) as f32,
+            });
+            rest = next;
+        }
+        self.engine.image_sizes_raw(&self.snapshot, &sizes, bytes)
+    }
+}

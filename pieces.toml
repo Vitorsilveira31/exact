@@ -651,6 +651,7 @@ seeded = "cargo test -p exact-apple-tool --lib seeded_"
 interface = "engine/api/src/lib.rs"
 ceiling = 34750
 grow = [
+  [461, "Open one checked connection per URLSession hop, bound replies and cancel retired mutations on the Apple worker (LLP 1266.000 D1)."],
   [32, "Carry the second client and API resource from the manifest to the account worker (LLP 1172.009 E5)."],
   [107, "Keep gestures, sharing, dialogs and vector controls in the iOS account host alongside native button overrides (LLP 1172.026.006 §8)."],
   [149, "Run standard storage calls under the active iOS account lease, including binary writes from TypeScript (LLP 1172.026.006 §8)."],
@@ -3253,6 +3254,7 @@ grow = [
   [111, "Reuse independent block rows on height-only scrollport changes. LLP 1245.000."],
   [262, "Match small sets of displaced fragments before ordering their parents, account for page changes and check bounded storage and live descendants (LLP 1186 E10)."],
   [-24, "Share intrinsic size checks across flex paths and resolve measured leaves at their used width (3 fewer lines and 21 unused, LLP 1244 D2)."],  [180, "Ask a text's host for its natural size alone when no line reads its minimum, and defer the flex automatic minimum until a line shrinks (LLP 1186)."],
+  [220, "Take the synchronous flex fast path for bounded and minimum-sized items, static-position and childless positioned boxes, and text that clips its overflow, and refuse up front what it would decline (LLP 1186.001)."],
 ]
 
 [[piece]]
@@ -3770,6 +3772,11 @@ grow = [
   [49, "Offer Format for Markdown documents and bind the choice to the focused selection (LLP 1197 D6)."],
   [71, "Offer Save As without losing a pending autosave or opening a second picker during recovery (LLP 1197 D6)."],
   [214, "Share native Find with Replace, confirm bounded whole-note edits and flush the change for autosave (LLP 1197 D2)."],
+  [2, "Expose visible Notes results and commands alongside the search field (LLP 1197 D1 and D5)."],
+  [5, "Share the Windows build diagnostics for Notes search and Profile (LLP 1197 D1)."],
+  [4, "Map a Notes search result to its original UTF-16 position across Unicode case expansions (LLP 1197 D6)."],
+  [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
+  [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
 ]
 
 [[piece]]
@@ -3979,6 +3986,15 @@ grow = [
   [2, "Test the Win32 virtual key mapping at the boundary and forward Control with every letter while preserving AltGr (LLP 1197 D1)."],
   [115, "Route system track changes to a minimized queue and reject queued skips after restore, stop, failure or close (LLP 1197 D1)."],
   [141, "Measure and paint the shared Markdown runs with DirectWrite and validate their displayed UTF-16 ranges before presenting (LLP 1197 D3)."],
+  [21, "Order file commands after pending text and refuse commands during composition or a menu (LLP 1197 D5)."],
+  [7, "Opt Chat history into visible message commands without exposing commands in a shared Sheet build (LLP 1197 D5)."],
+  [2, "Accept a picker result on button invocation while keeping focus changes inert (LLP 1197 D1 and D5)."],
+  [3, "Pass the existing modification time to Contract for sorting and labeling files on the current page (LLP 1197 D1)."],
+  [9, "Forward unmodified keypad digits and check number row keys against the active layout for display shortcuts (LLP 1197 D1)."],
+  [2, "Expose visible Local Chat commands and model choices through the Windows button provider (LLP 1197 D5)."],
+  [18, "Identify the authored Contract, manifest and TypeScript inputs in Windows build errors (LLP 1197 D1)."],
+  [3, "Expose the shortcuts on visible commands through Windows UI Automation (LLP 1197 D5)."],
+  [396, "Offer a frozen text snapshot from a held mouse press over OLE in packaged windows (LLP 1197 D1, LLP 1263.003 D1)."],
 ]
 
 [[piece]]
@@ -3989,6 +4005,7 @@ interface = "host/linux/src/lib.rs"
 ceiling = 2890
 grow = [
   [15, "Cancel a held button activation on a new target without losing capture or keyboard focus (LLP 1231 D11, LLP 1197 D1)."],
+  [15, "Hand one held press to a desktop drag source after checking the visible target and finite coordinates (LLP 1231 D11)."],
   [25, "Keep focus with a keyed row until it mounts, cancelling on a later scroll or changed focus (LLP 1197 D1)."],
   [22, "Queue primary releases through the same activation and command checks as a plain press (LLP 1231 D11)."],
   [46, "Share the guarded grid loop with horizontal steps that preserve root and focus identity (LLP 1197 D1, LLP 1231 D10)."],
@@ -4250,6 +4267,7 @@ grow = [
   [75, "Restore a surviving field after the window regains keyboard focus and expose the window focus to assistive clients (LLP 1231.000 D3)."],
   [24, "Choose the direct Wayland presenter per window in builds with command support and verify that command windows stay on GTK (LLP 1231.000 D3)."],
   [327, "Transfer plain text without blocking Wayland input and refuse stale pastes after a field or selection change (LLP 1231.000 D3)."],
+  [93, "Compose local accents and multi-key text in Wayland fields and cancel stale prefixes on editor changes (LLP 1231.000 D3)."],
 ]
 
 [[piece]]

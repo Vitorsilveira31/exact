@@ -55,9 +55,11 @@ component LocalChat:
   state choosing = false
   state age = 0
   state fullQuestion = false
+  state formatted = false
   state omitted = false
   state exporting = false
   state oneExchange = false
+  state noteExport = false
   state flash = false
   state streamReplies = false
   state streamed = false
@@ -85,18 +87,23 @@ component LocalChat:
   derive showingPartial = streamed && age == 0 && !complete && partial != ""
   derive showingReply = readingReply || showingPartial
   derive canKeep = readingReply && shown.reply.length <= 20000 && !shown.reply.includes("\u{0}")
+  derive canFormat = canKeep && shown.reply.length <= 4096
   derive canExport = sent && !busy && !reviewing && (complete || history.length > 0)
   derive canChoose = exporting && (age > 0 || complete) && history.length + (complete ? 1 : 0) > 1
   derive position = history.length + 1 - age
   derive onlyOne = canChoose && oneExchange
   derive tooLong = complete && (!onlyOne || age == 0) && answer.length > 16384
   derive pairs = onlyOne ? [shown] : exporting && complete && !tooLong ? history.concat([current]) : history
-  resource file = transcript(pairs) when exporting && !tooLong as shape Transcript else empty()
+  resource file = transcript(pairs, noteExport) when exporting && !tooLong as shape Transcript else empty()
   action previewChat:
     if canExport:
       choosing = false
       oneExchange = false
+      noteExport = false
       exporting = true
+  action changeFormat:
+    if exporting:
+      noteExport = !noteExport
   action toggleScope:
     if canChoose:
       oneExchange = !oneExchange
@@ -105,10 +112,18 @@ component LocalChat:
     focus("export-chat")
   action saveChat:
     if exporting && canExport && !tooLong && !pending(file) && !failed(file) && file.text != "":
-      if onlyOne:
+      if noteExport && onlyOne:
+        saveFile("exchange-note", text=file.text, suggestedName="Exchange.md")
+      elif noteExport:
+        saveFile("conversation-note", text=file.text, suggestedName="Conversation.md")
+      elif onlyOne:
         saveFile("exchange", text=file.text, suggestedName="Exchange.json")
       else:
         saveFile("conversation", text=file.text, suggestedName="Conversation.json")
+  action formatReply:
+    if canFormat:
+      formatted = !formatted
+      focus("reading")
   action copyReply:
     if canKeep:
       copyText(shown.reply)
@@ -124,9 +139,11 @@ component LocalChat:
       choosing = false
       age = index
       fullQuestion = false
+      formatted = false
       focus("reading")
   action switchPart:
     if readable:
+      formatted = false
       fullQuestion = !fullQuestion
       focus("reading")
   action edit(value: string):
@@ -198,6 +215,7 @@ component LocalChat:
       choosing = false
       age = 0
       fullQuestion = false
+      formatted = false
       includePrevious = false
       flash = false
       reviewing = true
@@ -329,8 +347,8 @@ component LocalChat:
           else:
             text "127.0.0.1:11434" font-size=14 color="light-dark(#545870, #c4c6dc)"
             if reviewing:
-              button (flash ? "Flash on" : "Flash off") aria-label="Flash the taskbar once if minimized when this reply finishes" aria-pressed=flash press=toggleFlash testId="attention" width=106 height=30 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color=(flash ? "light-dark(#514ab7, #bfb8ff)" : "light-dark(#e4e3fb, #37345f)") color=(flash ? "light-dark(#ffffff, #282455)" : "light-dark(#35308a, #e9e7ff)") border-radius=6
-              button (streamReplies ? "Stream on" : "Stream off") aria-label="Stream replies" aria-pressed=streamReplies press=toggleStream testId="stream" width=106 height=30 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color=(streamReplies ? "light-dark(#514ab7, #bfb8ff)" : "light-dark(#e4e3fb, #37345f)") color=(streamReplies ? "light-dark(#ffffff, #282455)" : "light-dark(#35308a, #e9e7ff)") border-radius=6
+              button (flash ? "Flash on" : "Flash off") aria-label=(flash ? "Turn off taskbar flash" : "Turn on taskbar flash") aria-pressed=flash press=toggleFlash testId="attention" width=106 height=30 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color=(flash ? "light-dark(#514ab7, #bfb8ff)" : "light-dark(#e4e3fb, #37345f)") color=(flash ? "light-dark(#ffffff, #282455)" : "light-dark(#35308a, #e9e7ff)") border-radius=6
+              button (streamReplies ? "Stream on" : "Stream off") aria-label=(streamReplies ? "Turn off streaming" : "Turn on streaming") aria-pressed=streamReplies press=toggleStream testId="stream" width=106 height=30 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color=(streamReplies ? "light-dark(#514ab7, #bfb8ff)" : "light-dark(#e4e3fb, #37345f)") color=(streamReplies ? "light-dark(#ffffff, #282455)" : "light-dark(#35308a, #e9e7ff)") border-radius=6
         column flex=1 width="100%" min-height=0 padding=14 gap=(reviewing ? 6 : 10) box-sizing="border-box" background-color="light-dark(#ffffff, #242633)" border-radius=8:
           if exporting:
             row align-items="center" gap=8 flex-shrink=0:
@@ -339,12 +357,14 @@ component LocalChat:
                 button (onlyOne ? "All exchanges" : `Only #${position}`) aria-label=(onlyOne ? "Review all exchanges" : `Review only exchange ${position}`) press=toggleScope testId="export-scope" width=134 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
               button "Cancel" press=closeExport testId="cancel-export" width=80 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
               if !tooLong && !pending(file) && !failed(file) && file.text != "":
-                for scope in [onlyOne ? position : 0] key=scope:
-                  button "Save .json" press=saveChat testId="save-chat" width=108 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
+                for scope in [onlyOne ? position : 0] key=`${scope}-${noteExport}`:
+                  button (noteExport ? "Save .md" : "Save .json") press=saveChat testId=(noteExport ? "save-markdown" : "save-chat") width=108 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
+            row align-items="center" gap=8 flex-shrink=0:
+              text (noteExport ? "Markdown for Notes. The file stays on disk without your draft." : "JSON for Chat. The file stays on disk without your draft.") flex=1 font-size=14 color="light-dark(#545870, #c4c6dc)"
+              button (noteExport ? "Use JSON" : "Use Markdown") press=changeFormat testId="export-format" width=134 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
             if tooLong || failed(file) || file.error != "":
-              text (tooLong ? "Chat can open replies up to 16,384 UTF-16 units each." : failed(file) ? "Couldn’t prepare this conversation." : file.error) testId="export-limit" color="light-dark(#913f26, #ffbdad)" font-size=15
+              text (tooLong ? "Export supports replies up to 16,384 UTF-16 units each." : failed(file) ? "Couldn’t prepare this conversation." : file.error) testId="export-limit" color="light-dark(#913f26, #ffbdad)" font-size=15
             else:
-              text "This plain-text file stays on disk after you close Local Chat. Open it in Chat. Your draft is excluded." color="light-dark(#545870, #c4c6dc)" font-size=14 flex-shrink=0
               if !onlyOne && (omitted || !complete):
                 text "Some exchanges are missing. Only the complete pairs below will be saved." testId="omissions" color="light-dark(#913f26, #ffbdad)" font-size=14 flex-shrink=0
               scroll flex=1 min-height=0 width="100%" padding=4 box-sizing="border-box" tabindex=0 aria-label="Messages to save" testId="transcript":
@@ -360,7 +380,7 @@ component LocalChat:
             row align-items="center" gap=10 flex-shrink=0:
               text (includePrevious ? "Send all three messages?" : "Send only this message?") flex=1 font-weight=600 color="light-dark(#202342, #eeedff)"
               for version in [reviewVersion] key=version:
-                button "Send once" press=submit testId="send" width=110 height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
+                button "Send once" press=submit testId="send" aria-label=`Send once to ${model}, ${includePrevious ? "3 messages" : "1 message"}` width=110 height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #282455)" border-radius=6
             if complete:
               if fits:
                 button (includePrevious ? "Remove previous exchange" : "Include previous exchange") press=changeContext testId="include" height=32 flex-shrink=0 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 color="light-dark(#4741a9, #ddd8ff)" background-color="light-dark(#eeedfc, #3b365d)" border-radius=6
@@ -383,7 +403,7 @@ component LocalChat:
             scroll id="exchanges" tabindex=0 aria-label="Earlier exchanges" flex=1 min-height=0 width="100%" padding=4 box-sizing="border-box":
               column width="100%" gap=6:
                 for pair, i in history key=i:
-                  button press=show(history.length - i) testId=`exchange-${i}` height=62 width="100%" padding=0 appearance="none" text-align="start" display="flex" aria-label=pair.question:
+                  button press=show(history.length - i) testId=`exchange-${i}` height=62 width="100%" padding=0 appearance="none" text-align="start" display="flex" aria-label=`Review exchange ${i + 1}`:
                     row width="100%" height="100%" align-items="center" gap=10 padding=10 box-sizing="border-box" border-radius=7 background-color=(age == history.length - i ? "light-dark(#e4e3fb, #37345f)" : "light-dark(#f5f6fb, #2e3041)"):
                       text `${i + 1}` width=20 font-size=15 font-weight=700 color="light-dark(#514ab7, #c4bffe)"
                       column flex=1 min-width=0 gap=3:
@@ -406,8 +426,10 @@ component LocalChat:
                 row width="100%" height=24 gap=8 align-items="center" flex-shrink=0:
                   text "You" font-weight=700 font-size=14 color="light-dark(#913f26, #ffbdad)"
                   text shown.question flex=1 min-width=0 font-size=15 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="question" color="light-dark(#454960, #c5c9df)"
-              for page in [age * 2 + (showingReply ? 1 : 0)] key=page:
-                if showingReply && streamed && age == 0:
+                  if canFormat:
+                    button (formatted ? "Source" : "Format") aria-label=(formatted ? "Show reply source" : "Format reply as Markdown") press=formatReply testId="format-reply" width=88 height=24 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#eeedfc, #3b365d)" color="light-dark(#4741a9, #ddd8ff)" border-radius=6
+              for page in [age * 3 + (formatted ? 2 : showingReply ? 1 : 0)] key=page:
+                if showingReply && streamed && age == 0 && !formatted:
                   scroll scrollFollowEnd=true flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label="Assistant reply" testId="reading":
                     column width="100%" gap=8:
                       text (showingPartial && !busy ? "Assistant · Incomplete" : "Assistant") font-weight=700 font-size=14 color="light-dark(#4741a9, #cec7ff)"
@@ -417,7 +439,10 @@ component LocalChat:
                     column width="100%" gap=8:
                       if readingReply:
                         text "Assistant" font-weight=700 font-size=14 color="light-dark(#4741a9, #cec7ff)"
-                        text shown.reply font-size=16 white-space="pre-wrap" testId="reply" color="light-dark(#252942, #efeff5)"
+                        if formatted:
+                          text shown.reply markup="markdown" font-size=16 white-space="pre-wrap" testId="reply" color="light-dark(#252942, #efeff5)"
+                        else:
+                          text shown.reply font-size=16 white-space="pre-wrap" testId="reply" color="light-dark(#252942, #efeff5)"
                       else:
                         text "You" font-weight=700 font-size=14 color="light-dark(#913f26, #ffbdad)"
                         text shown.question font-size=16 white-space="pre-wrap" testId="question" color="light-dark(#252942, #efeff5)"
@@ -430,7 +455,7 @@ component LocalChat:
                     if canReuse:
                       button "Use in draft" aria-label="Use this question in the draft" press=reuseQuestion testId="reuse-question" width=128 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
                     if canKeep:
-                      button "Copy reply" press=copyReply testId="copy-reply" width=104 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+                      button (formatted ? "Copy source" : "Copy reply") press=copyReply testId="copy-reply" width=104 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
                       button "Save as .md" aria-label="Save reply as Markdown" press=saveReply testId="save-reply" width=110 height=32 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
                   if readingReply && !canKeep:
                     text "Copy and save require a reply of up to 20,000 characters without nulls." testId="output-limit" font-size=14 flex-shrink=0 color="light-dark(#922c19, #ffb7ac)"

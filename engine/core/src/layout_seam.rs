@@ -379,6 +379,8 @@ const _: () = assert!(core::mem::size_of::<LayoutOutput>() <= 88);
 
 impl LayoutOutput {
     const PINNED_BOTTOM: u8 = 1 << 6;
+    /// Keep demand changes visible even when the image frame stays the same.
+    pub const IMAGE_SIZE: u8 = 1 << 7;
 
     /// A height change moves the top edge of an absolute box with only a bottom inset.
     #[cfg(exact_native)]
@@ -485,7 +487,7 @@ pub(crate) struct LayoutRow {
     formatted_time: bool,
     reads_body: bool,
     kind: LayoutKind,
-    text: Text,
+    pub(crate) text: Text,
     site: StyleSite,
     state: SelectorState,
     /// One allocation for the boxes styled alike ([`LayoutSeam::shared`]).
@@ -1131,12 +1133,13 @@ impl LayoutSeam {
         j: &mut TxnJournal,
         driver: &mut Option<Box<dyn LayoutDriver>>,
     ) -> Result<(), CoreFault> {
-        if self
+        if let Some(row) = self
             .rows
-            .get(id)
-            .is_some_and(|r| r.kind.is_text() && r.text != *text)
+            .get_mut(id)
+            .filter(|r| r.kind.is_text() && r.text != *text)
         {
-            self.edit(id, j)?.text = text.clone();
+            j.before_layout_text(id, &row.text)?;
+            row.text = text.clone();
             if let Some(d) = driver.as_mut() {
                 text.with_str(|s| {
                     while !d.set_text(id, s)? {}

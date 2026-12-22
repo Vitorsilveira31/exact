@@ -901,6 +901,7 @@ extension ExactWindow {
     let reorder = selected.archive_plan.gestures;
     swift_sources!(header; reorder => [exact_apple_tool::build::GESTURE_BRIDGE_C_HEADER]);
     swift_sources!(swift; reorder => [
+        include_str!("../../../apple/motion/GestureEvents.swift"),
         include_str!("../../../apple/motion/AppleReorder.swift"),
         include_str!("../swift/Reorder.swift"),
         "typealias AppPointerInput = GestureSessionHost\n"

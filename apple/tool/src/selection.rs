@@ -737,6 +737,14 @@ pub fn reports(plan: &Plan) -> bool {
         })
 }
 
+pub(crate) fn material_container(plan: &Plan) -> bool {
+    container_nodes(plan).any(|id| {
+        let node = plan.node(id);
+        has_prop(plan, &node, PropId::BackgroundMaterial)
+            || has_prop(plan, &node, PropId::GlassGroup)
+    })
+}
+
 /// A list of leaf rows cannot enclose another row. Include conditional
 /// containers, component bodies and custom overlays as well as native ones.
 pub(crate) fn moving_mounts(plan: &Plan) -> bool {

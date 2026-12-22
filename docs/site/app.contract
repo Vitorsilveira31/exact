@@ -48,11 +48,17 @@ routes nav:
   gamesSpatial "/docs/learn/games-3d" render=build
   aseprite "/docs/learn/aseprite" render=build
   twoFinger "/docs/learn/two-finger-input" render=build
+  gamesWeb "/docs/learn/games-web" render=build
+  gamesPlaytest "/docs/learn/games-playtest" render=build
+  gamesAppkit "/docs/learn/games-appkit" render=build
   notes "/docs/examples/notes" render=build
   stocktake "/docs/examples/stocktake" render=build
   shop "/docs/examples/shop" render=build
   sdui "/docs/examples/sdui" render=build
   terminalHarness "/docs/examples/terminal-harness" render=build
+  frame "/docs/examples/frame" render=build
+  badge "/docs/examples/badge" render=build
+  caltrain "/docs/examples/caltrain" render=build
   updates "/docs/updates" render=build
   store "/docs/store" render=build
   commands "/docs/reference/cli" render=build
@@ -97,6 +103,8 @@ routes nav:
   webBuild "/docs/reference/web" render=build
   gameInput "/docs/reference/game-input" render=build
   replay "/docs/reference/replay" render=build
+  gameEffects "/docs/reference/game-effects" render=build
+  gameCrates "/docs/reference/game-crates" render=build
   components "/dev-components" render=build
   agents "/docs/agents" render=build
   contractCard "/docs/agents/contract-card" render=build

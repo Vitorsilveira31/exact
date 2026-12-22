@@ -357,27 +357,32 @@ fn header_states_when_it_is_the_navigation_bar() {
 /// word an author writes to choose another.
 #[test]
 fn button_states_the_platforms_default_style_per_host() {
-    for name in ["button", "buttonStyle"] {
-        let out = stdout(&vocab(&[name]));
-        for part in [
-            "plain tinted text on iOS",
-            "a push button on macOS",
-            "bordered on the web",
-        ] {
-            assert!(out.contains(part), "{name}: {part}: {out}");
-        }
-    }
     let button = stdout(&vocab(&["button"]));
+    let style = stdout(&vocab(&["buttonStyle"]));
+    let output = stdout(&vocab(&["--json", "buttonStyle", "web-look"]));
+    let entries: Value = serde_json::from_str(&output).unwrap();
+    let note = entries[0]["attribute"]["note"].as_str().unwrap();
+    let recipe = entries[1]["recipe"]["text"].as_str().unwrap();
+    for help in [recipe, note] {
+        assert!(help.contains("The web ignores `buttonStyle`"), "{help}");
+    }
+    for part in [
+        "plain tinted text on iOS",
+        "a push button on macOS",
+        "the browser's default",
+    ] {
+        assert!(note.contains(part), "{part}: {note}");
+    }
+    assert!(
+        button.contains(note) && style.contains(note),
+        "{button}\n{style}"
+    );
     for part in ["`buttonStyle=\"filled\"`", "`destructive=true`"] {
         assert!(button.contains(part), "{part}: {button}");
     }
-    let doc: Value = serde_json::from_str(&stdout(&vocab(&["--json", "buttonStyle"]))).unwrap();
-    assert!(
-        doc["attribute"]["note"]
-            .as_str()
-            .is_some_and(|n| n.contains("plain tinted text on iOS")),
-        "{doc}"
-    );
+    for part in ["appearance=\"none\"", "background-color=", "control: paint"] {
+        assert!(recipe.contains(part), "{part}: {recipe}");
+    }
 }
 
 #[test]

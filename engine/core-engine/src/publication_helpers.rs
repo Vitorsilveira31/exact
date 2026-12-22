@@ -1,5 +1,4 @@
-//! Navigation-keyed projection helpers, back-guard scans, and scene extent accounting
-//! (split from `publication.rs` to stay under the 1,500-line source cap).
+//! Navigation keys, back guards, scene extent and native rows that depend on several nodes.
 use super::*;
 
 // An unpainted box normally has no UIView. Give a local region reader a
@@ -50,12 +49,21 @@ impl<const SELECT: u32> Sites<SELECT> {
         // Only declaration facts are shared. A control's live role and value
         // still select its kind each time the row is projected.
         #[cfg(any(exact_host_appkit, all(target_os = "linux", not(exact_core_no_std))))]
-        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
-            return *self
-                .repeated
-                .borrow_mut()
-                .entry(declared.0)
-                .or_insert_with(read);
+        let cache = {
+            let enabled = SELECT & exact_core_plan::WINDOWS != 0;
+            #[cfg(exact_native)]
+            let enabled = enabled || self.scene_wide();
+            enabled.then_some(&self.repeated)
+        };
+        #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
+        let cache = self.repeated.as_deref();
+        #[cfg(any(
+            exact_native,
+            exact_host_appkit,
+            all(target_os = "linux", not(exact_core_no_std))
+        ))]
+        if let Some(cache) = cache {
+            return *cache.borrow_mut().entry(declaration).or_insert_with(read);
         }
         read()
     }
@@ -279,5 +287,77 @@ impl Staged {
             last.tables.sides.remove(*r);
         }
         last.tables.sides.merge(rows);
+    }
+}
+
+#[cfg(exact_native)]
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(crate) fn scene_wide(&self) -> bool {
+        self.snap || self.reorder
+    }
+
+    /// A snap area depends on every ancestor up to its nearest scroller.
+    pub(super) fn publish_snap(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        row: &TextNode,
+        snap: u8,
+        sides: &mut exact_scene::Sides,
+    ) {
+        let frame = core.host_frame(row);
+        let port = || {
+            let mut at = row.layout?.parent?;
+            let [mut x, mut y, ..] = frame;
+            loop {
+                let (kind, _) = self.site(core, at)?;
+                if kind.flags() & exact_scene::flag::SCROLLS != 0 {
+                    let bits = reader.extended(at).map_or(0, |e| e.snap);
+                    return Some((reader.number(at)?, bits & 0x0f, [x, y]));
+                }
+                let parent = reader.get(at)?;
+                let [dx, dy, ..] = core.host_frame(&parent);
+                x += dx;
+                y += dy;
+                at = parent.layout?.parent?;
+            }
+        };
+        let owner = (snap >> 4 != 0).then(port).flatten();
+        let emit = self
+            .native
+            .and_then(|t| t.snap)
+            .expect("selected snap publisher");
+        emit(core, row.id, row.number, snap, frame, owner, sides);
+    }
+
+    pub(crate) fn publish_scene_wide(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &NodeNumbers,
+        items: Option<&[Item]>,
+        sides: &mut exact_scene::Sides,
+    ) {
+        if !self.scene_wide() {
+            return;
+        }
+        let reader = core.reader();
+        if self.reorder {
+            sides.reorders.clear();
+            let site = |id| self.site(core, id);
+            crate::reorder::publish_reorder(core, &reader, numbers, site, sides);
+        }
+        // A full walk already emitted snap rows with each node.
+        if let Some(items) = items.filter(|_| self.snap) {
+            sides.snapports.clear();
+            sides.snapareas.clear();
+            for item in items {
+                let id = numbers.id(item.node.node).expect("published node");
+                let snap = reader.extended(id).map_or(0, |e| e.snap);
+                if snap != 0 {
+                    let row = reader.get(id).expect("mounted snap node");
+                    self.publish_snap(core, &reader, &row, snap, sides);
+                }
+            }
+        }
     }
 }

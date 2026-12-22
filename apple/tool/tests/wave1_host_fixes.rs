@@ -1247,9 +1247,10 @@ mod tab_stacks;
 
 #[test]
 fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
-    let src = fs::read_to_string(repo_root().join("apple/swift/GestureBridge.swift")).unwrap();
-    let geometry = src
-        .split_once("private let gestureSessionAssocKey")
+    let src = include_str!("../../motion/ReorderGesture.swift");
+    let geometry = src.split_once("extension SessionView {").unwrap().0;
+    let resize = include_str!("../../swift/GestureBridge.swift")
+        .split_once("@MainActor private func cancelFoldAnimations")
         .unwrap()
         .0;
     let probe = include_str!("gestures/ReorderViewport.swift");
@@ -1260,7 +1261,11 @@ fn reorder_viewport_tracks_the_native_row_during_inset_changes() {
     let reset = &recognizer[recognizer.find("override func reset()").unwrap()
         ..recognizer.find("  func gestureRecognizer(").unwrap()];
     let probe = probe.replace("// Recognizer reset implementation", reset);
-    check_gesture_probe(geometry, &probe, "reorder geometry passed");
+    check_gesture_probe(
+        &format!("{resize}\n{geometry}"),
+        &probe,
+        "reorder geometry passed",
+    );
 }
 
 #[test]

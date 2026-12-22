@@ -340,18 +340,17 @@ impl CoreImageScene {
         #[cfg(not(exact_native))]
         let use_shown = matches!(event, Event::Observed { .. });
         if !use_shown {
-            return_if!(engine.posted_len() != 0 => Verdict::OutOfOrder);
-            return_if!(!live_ok => Verdict::Dropped);
-            let posted = engine.post(event);
-            return_if!(posted != Verdict::Queued => posted);
-            return engine.run();
+            return engine.dispatch_published_shown(shown, target, event, |_, _| live_ok);
         }
         let_or_return!(Some(inner_rev) = self.inner_revision(target.revision) => Verdict::Dropped);
         #[cfg(exact_native)]
         let mut event = event;
         #[cfg(exact_native)]
-        if let Event::Native { target, .. } | Event::Submit { target } = &mut event {
-            target.revision = inner_rev;
+        if let Event::Native { target: input, .. } | Event::Submit { target: input } = &mut event {
+            if *input != target {
+                return Verdict::Dropped;
+            }
+            input.revision = inner_rev;
         }
         #[cfg(exact_native)]
         let input: ShownInput = match event {

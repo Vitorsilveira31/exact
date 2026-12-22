@@ -1405,17 +1405,22 @@ extension SessionView {
         snapshot.node(id)?.generation == report.target.generation
       else { return }
       var (offset, maximum, across) = (report.offset, report.maximum, report.across)
-      // After a revision, send changed ranges and finish reported gestures. Drop stale jumps.
       let revised = snapshot.header.revision != report.target.revision
       let rangeChanged = scroll.reportedRange.map { $0 != (across, maximum) } ?? false
       let owesPosition = rangeChanged || scroll.movementNoticed
-      guard !revised || report.interactive || owesPosition else { return }
       var target = ExactSceneTarget(
         revision: snapshot.header.revision, node: id, generation: report.target.generation)
       // Several resizes can share one revision without moving the clip.
       if revised || rangeChanged || !report.interactive {
         let axis = scroll.mainAxis()
         guard axis.valid else { return }
+        // A new scene can arrive before a relative scroll is reported. Keep a
+        // still-current movement, but never carry its completion across revisions.
+        if revised && !report.interactive && !owesPosition
+          && (axis.across != across || axis.offset != offset || offset == scroll.lastReportedOffset)
+        {
+          return
+        }
         (offset, maximum, across) = (axis.offset, axis.maximum, axis.across)
       }
       setAppScrollInteractive(session, report.interactive)
@@ -1428,7 +1433,7 @@ extension SessionView {
         scroll.lastReportedOffset = offset
         scroll.reportedRange = (across, maximum)
         reports.postedCount += 1
-      } else if macCoreOffMain && (!report.completed || owesPosition) {
+      } else if macCoreOffMain && (!report.completed || owesPosition || revised) {
         // A refused jump may still owe the worker its new range.
         var retry = report
         retry.completed = false

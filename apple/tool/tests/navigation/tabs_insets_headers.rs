@@ -193,6 +193,48 @@ fn pre_push_bar_items_back_guard_and_fixed_cover_insets_refuse_seeds() -> Result
 
     let seeds = [
         (
+            "late-pushed-title",
+            "if row?.large == 1, !bar.prefersLargeTitles { bar.prefersLargeTitles = true }",
+            "",
+            "pushed title was configured after the transition began",
+        ),
+        (
+            "late-restored-title",
+            "projectChromeTitle(page, top.node, in: snapshot, on: nav.navigationBar)",
+            "let _ = page",
+            "restored title was configured after installation",
+        ),
+        (
+            "replace-sheet-root",
+            "nav.pushViewController(root, animated: false)",
+            "nav.setViewControllers([root], animated: false)",
+            "a fresh sheet replaced its first controller",
+        ),
+        (
+            "force-sheet-layout",
+            "if layout { nav.view.layoutIfNeeded() }",
+            "nav.view.layoutIfNeeded()",
+            "sheet laid out at the provisional window size",
+        ),
+        (
+            "skip-sheet-layout",
+            "if layout { nav.view.layoutIfNeeded() }",
+            "if column { nav.view.layoutIfNeeded() }",
+            "attached sheet skipped bar layout",
+        ),
+        (
+            "borrow-window-inset",
+            "return modals.reportedBounds[entry.modal_group] == nil",
+            "return false",
+            "sheet borrowed the window overlap",
+        ),
+        (
+            "ignore-sheet-bounds",
+            "return modals.reportedBounds[entry.modal_group] == nil",
+            "return true",
+            "ignored reported sheet bounds",
+        ),
+        (
             "fixed-split-bar",
             "resizingColumns(view),",
             "true,",

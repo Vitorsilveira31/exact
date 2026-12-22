@@ -235,9 +235,17 @@ with zipfile.ZipFile("widgets.aar","w") as z:
 fn seeded_aar_minimum_preserves_decimal_spellings() {
     let (tmp, plan) = resource_app();
     let root = tmp.path().join("app");
-    for (index, value) in [" 29 ", "00000000029", "+29", " 030 ", "invalid"]
-        .into_iter()
-        .enumerate()
+    for (index, value) in [
+        " 29 ",
+        "00000000029",
+        "+29",
+        "2_9",
+        " 030 ",
+        "invalid",
+        "_29",
+    ]
+    .into_iter()
+    .enumerate()
     {
         aar(
             &root,
@@ -253,7 +261,7 @@ fn seeded_aar_minimum_preserves_decimal_spellings() {
         let staged = stage_android_native_views(&plan, &root, &out);
         match value {
             " 030 " => assert!(staged.unwrap_err().contains("requires API 30")),
-            "invalid" => assert!(staged.unwrap_err().contains("literal API level")),
+            "invalid" | "_29" => assert!(staged.unwrap_err().contains("literal API level")),
             _ => {
                 staged.unwrap();
             }

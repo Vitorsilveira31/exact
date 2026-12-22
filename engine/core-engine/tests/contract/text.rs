@@ -1025,8 +1025,10 @@ fn select_control_reports_bound_value_without_option_labels() {
 
 #[test]
 fn painted_button_labels_inherit_the_button_alignment() {
+    use exact_core_plan::StyleColumn::*;
     let plan = contract::compile(
         r##"component App:
+  state url = "/"
   view:
     column text-align="right":
       button "Default" appearance="none"
@@ -1036,25 +1038,60 @@ fn painted_button_labels_inherit_the_button_alignment() {
       button appearance="none" text-align="left":
         text "Right" text-align="right"
       button "Native"
+      link:
+        text "No destination"
+      button "Destination" href="/" background-color="#DDDDDD"
+      link href="/" background-color="#DDDDDD":
+        text "Painted link"
+      link href="/":
+        text "Plain link"
+      link href=url:
+        text "Computed link"
+      link direction="rtl" text-align="end":
+        text "End"
+      button "RTL" href="/" appearance="none" direction="rtl" text-align="end"
+      button href=url background-color="#DDDDDD":
+        text "Computed button"
+      link href="":
+        text "Empty link"
+      list listStyle="inset-grouped":
+        section:
+          row:
+            button "Edit" testId="edit"
+            text "Notifications"
 "##,
     )
     .unwrap();
-    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    received(&mut engine, &mut scene);
-    let column = scene.item(scene.tables().roots[0]).unwrap();
-    let alignments: Vec<_> = column
-        .children
-        .iter()
-        .map(|&button| {
-            let label = scene.item(button).unwrap().children[0];
-            scene
+    for column in [Web, Ios, Mac, Neutral, Material, Terminal] {
+        let mut inputs = host(VIEWPORT);
+        inputs.column = column;
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        received(&mut engine, &mut scene);
+        let parent = scene.item(scene.roots()[0]).unwrap();
+        let expected = [2, 2, 1, 3, 0, 2, 2, 3, 3, 3, 1, 1, 2, 3];
+        let (_list, buttons) = parent.children.split_last().unwrap();
+        assert_eq!(buttons.len(), expected.len());
+        for (&id, want) in buttons.iter().zip(expected) {
+            let label = scene.item(id).unwrap().children[0];
+            let actual = scene
                 .row::<exact_scene::TextStyle>(label)
-                .map_or(0, |(style, _)| style.alignment)
-        })
-        .collect();
-    assert_eq!(alignments, [2, 2, 1, 3, 0]);
+                .map_or(0, |(style, _)| style.alignment);
+            let name = &scene.row::<Text>(label).unwrap().1;
+            assert_eq!(actual, want, "{column:?} {name}");
+        }
+        let button = super::find(&mut engine, "edit").unwrap();
+        let label = scene.item(button).unwrap().children[0];
+        assert_eq!(scene.row::<Text>(label).unwrap().1, "Edit");
+        let style = scene.row::<exact_scene::TextStyle>(label);
+        let expected = match column {
+            // Typography always publishes the baseline, even without an alignment.
+            Mac => cfg!(exact_typography).then_some(0),
+            _ => Some(5),
+        };
+        assert_eq!(style.map(|(s, _)| s.alignment), expected, "{column:?} Edit");
+    }
 }
 
 #[cfg(exact_native)]

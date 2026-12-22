@@ -6,7 +6,7 @@ type Row = { index: number, cells: Cell[] }
 type FillLimit = { row: number, column: number, lastRow: number, lastColumn: number }
 type Sheet = {
   start: number, firstFormula: number, firstForward: number, columns: string[], rows: Row[],
-  limits: FillLimit[], formulas: number, error: string, tsv: string,
+  limits: FillLimit[], formulas: number, errors: number[], error: string, tsv: string,
 }
 
 const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -76,6 +76,61 @@ function formula(
     if (evaluate && (row >= rows || col < 0 || col >= columns)) throw "#REF!"
     return [row, col]
   }
+  function range(evaluate: boolean) {
+    const first = address(evaluate)
+    if (!take(":")) throw "#ERROR!"
+    const last = address(evaluate)
+    return { row: first[0], col: first[1], height: last[0] - first[0] + 1, width: last[1] - first[1] + 1 }
+  }
+  function criterion(evaluate: boolean): string | number {
+    if (take('"')) {
+      const start = pos
+      while (true) {
+        pos = text.indexOf('"', pos)
+        if (pos < 0) throw "#ERROR!"
+        pos++
+        if (text.charAt(pos) !== '"') return text.slice(start, pos - 1).replace(/""/g, '"')
+        pos++
+      }
+    }
+    const literal = /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)/.exec(text.slice(pos))
+    if (literal) {
+      pos += literal[0].length
+      return Number(literal[0])
+    }
+    const cell = address(evaluate)
+    return evaluate ? read(cell[0], cell[1]) : 0
+  }
+  function grouped(count: boolean, evaluate: boolean): number {
+    const keys = range(evaluate)
+    if (!take(",")) throw "#ERROR!"
+    const value = criterion(evaluate)
+    const amounts = !count && take(",") ? range(evaluate) : keys
+    if (!take(")")) throw "#ERROR!"
+    if (!evaluate) return 0
+    if (keys.height < 1 || keys.width < 1 ||
+        keys.height !== amounts.height || keys.width !== amounts.width) throw "#REF!"
+    let target = value
+    if (typeof target === "string") {
+      target = target.trim().toUpperCase()
+      if (/^[<>=]|[?*~]/.test(target)) throw "#VALUE!"
+      if (decimal.test(target)) target = Number(target)
+    }
+    let total = 0
+    for (let r = 0; r < keys.height; r++) {
+      for (let c = 0; c < keys.width; c++) {
+        const key = read(keys.row + r, keys.col + c)
+        if ((typeof key === "number" ? key : key.toUpperCase()) !== target) continue
+        if (count) {
+          total++
+        } else {
+          const amount = amounts === keys ? key : read(amounts.row + r, amounts.col + c)
+          if (typeof amount === "number") total += amount
+        }
+      }
+    }
+    return total
+  }
   function condition(depth: number, evaluate: boolean): boolean {
     const left = expression(depth, evaluate)
     const op = comparisons.find(token => take(token))
@@ -114,6 +169,8 @@ function formula(
       if (!take(")")) throw "#ERROR!"
       return evaluate ? round(value, places) : 0
     }
+    if (conditional && take("COUNTIF(")) return grouped(true, evaluate)
+    if (conditional && take("SUMIF(")) return grouped(false, evaluate)
     const aggregate = aggregates.find(name => take(name + "("))
     if (aggregate) {
       const a = address(evaluate)
@@ -167,12 +224,17 @@ function formula(
     if (!decimal.test(token)) throw "#ERROR!"
     return Number(token)
   }
+  function factor(depth: number, evaluate: boolean): number {
+    let value = atom(depth, evaluate)
+    while (take("%")) value /= 100
+    return value
+  }
   function product(depth: number, evaluate: boolean): number {
-    let n = atom(depth, evaluate)
+    let n = factor(depth, evaluate)
     while (true) {
-      if (take("*")) n *= atom(depth, evaluate)
+      if (take("*")) n *= factor(depth, evaluate)
       else if (take("/")) {
-        const d = atom(depth, evaluate)
+        const d = factor(depth, evaluate)
         if (evaluate && d === 0) throw "#DIV/0!"
         if (evaluate) n /= d
       } else return n
@@ -263,8 +325,10 @@ function replacedFill(fill: Edit, edits: readonly Edit[], index: number): boolea
 
 function shifted(source: string, down: number, right: number): string {
   if ((!down && !right) || !source.trim().startsWith("=")) return source
-  return source.replace(/(^|[=<>+\-*\/:,( ])(\$?)([a-zA-Z])(\$?)([1-9][0-9]{0,3})\b/g,
-    (_, before, fixedColumn, column, fixedRow, row) => {
+  // Adjacent quoted segments also protect doubled quotes inside a label.
+  return source.replace(/"[^"]*(?:"|$)|(^|[=<>+\-*\/:,( ])(\$?)([a-zA-Z])(\$?)([1-9][0-9]{0,3})\b/g,
+    (match, before, fixedColumn, column, fixedRow, row) => {
+      if (match.startsWith('"')) return match
       if (right && !fixedColumn) {
         const index = letters.indexOf(column.toUpperCase()) + right
         // Keep the source beyond Z so an out-of-table reference remains visible.
@@ -322,7 +386,7 @@ function csvRow(line: string, row: number): string[] {
 
 export function calculate(input: string, edits: readonly Edit[], csv: boolean, boundary: readonly Row[], replay: number): Sheet {
   const empty = (error: string): Sheet => ({
-    start: 0, firstFormula: 0, firstForward: 0, columns: [], rows: [], limits: [], formulas: 0, error, tsv: "",
+    start: 0, firstFormula: 0, firstForward: 0, columns: [], rows: [], limits: [], formulas: 0, errors: [], error, tsv: "",
   })
   if (input.length > 65536) return empty("Open a smaller table (64 KiB maximum).")
   if (input.includes("\u0000")) return empty("Remove null characters before opening this table.")
@@ -453,6 +517,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const limits: FillLimit[] = []
   const results = new Map<number, number | string>()
   const ranges = new Map<number, Summary>()
+  const errors: number[] = []
   let formulas = 0
   let reads = 0
   let firstForward = data.length
@@ -509,6 +574,7 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
           const n = read(r, c, 0)
           if (r >= start) result = typeof n === "number" ? String(Number(n.toPrecision(12))) : n
         } catch (e) {
+          errors.push(r * width + c)
           issue = true
           result = typeof e === "string" ? e : "#ERROR!"
         }
@@ -546,5 +612,5 @@ export function calculate(input: string, edits: readonly Edit[], csv: boolean, b
   const bytes = rows[rows.length - 1].cells[width - 1].sourceBytes - 1 + byteLength(prefix) + suffix.length
   const tsv = bytes > 65536 ? ""
     : prefix + data.map(row => row.join("\t") + "\t".repeat(width - row.length)).join("\n") + suffix
-  return { start, firstFormula, firstForward, columns, rows, limits, formulas, error: "", tsv }
+  return { start, firstFormula, firstForward, columns, rows, limits, formulas, errors, error: "", tsv }
 }

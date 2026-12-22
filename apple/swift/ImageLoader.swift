@@ -41,6 +41,8 @@ final class ImageLoader {
   let delegate: ImageSessionDelegate
   let scheduler: ImageDecodeScheduler
   let backoffEnabled: Bool
+  weak var landing: UIScrollView?
+  var landingBounds = CGRect.zero
   var slowSite: (host: String?, deadline: TimeInterval)?
   let nearby = NearbyImageInterests()
   var lastLookahead: (list: UInt32, revision: UInt64, forward: Bool)?
@@ -196,7 +198,7 @@ final class ImageLoader {
       return ticket
     }
     if priority >= .visible {
-      evictDetachedFlightIfNeeded(maxDetached: 12)
+      evictDetachedFlightIfNeeded()
     }
     let flight = Flight()
     flight.trackedPriority = priority
@@ -236,7 +238,8 @@ final class ImageLoader {
     let response = flight.response
     let work = {
       let result = Result {
-        try Self.decode(data, pixels: first.pixels, fit: first.fit, scale: first.scale)
+        try ImageDiskCache.decodeRemote(
+          data, pixels: first.pixels, fit: first.fit, scale: first.scale)
       }.mapError { statusError ?? $0 }
       if store, case .success = result {
         self.diskCache.store(url, response: response, data: data)
@@ -289,22 +292,6 @@ final class ImageLoader {
     #endif
     flight.decodeJobId = scheduler.enqueue(priority: priority, work: work)
   }
-  func refreshPriority(_ flight: Flight) {
-    let nextPriority = flight.demands.values.lazy.map(\.priority).max() ?? .prefetch
-    flight.lock.lock()
-    let promoted = nextPriority >= .nearby && nextPriority > flight.trackedPriority
-    flight.trackedPriority = nextPriority
-    let task = flight.task
-    flight.lock.unlock()
-    task?.priority = nextPriority.taskPriority
-    // A promotion can open a slot without waiting for a fetch to finish.
-    if promoted && task == nil {
-      DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.drainNetworkFetches() }
-    }
-    if let jobId = flight.decodeJobId {
-      scheduler.updatePriority(jobId, to: nextPriority)
-    }
-  }
   func cancel(_ url: URL, _ ticket: UUID) {
     dispatchPrecondition(condition: .onQueue(.main))
     guard let flight = flights[url], let demand = flight.demands.removeValue(forKey: ticket) else {
@@ -318,17 +305,7 @@ final class ImageLoader {
       guard let self, let flight, self.flights[url] === flight else { return }
       flight.cancellationPosted = false
       guard flight.demands.isEmpty else { return }
-      if !speculative, !flight.noStore,
-        flight.shouldPreserveInFlight(activeDetached: self.detachedFlightCount())
-      {
-        flight.detachedDemand = Demand(
-          pixels: demand.pixels, fit: demand.fit, scale: demand.scale, priority: .prefetch
-        ) { _ in }
-        return refreshPriority(flight)
-      }
-      flight.cancelAndTakeTask()?.cancel()
-      if let jobId = flight.decodeJobId { self.scheduler.cancel(jobId) }
-      self.flights.removeValue(forKey: url)
+      self.releaseUnusedFlight(url, flight, keeping: speculative ? nil : demand)
     }
   }
   private func rememberDelivery(_ url: URL) {
@@ -403,10 +380,5 @@ final class ImageLoader {
     } else {
       assetFlights[key] = entry
     }
-  }
-  static func decode(_ data: Data, pixels: CGSize, fit: UInt32, scale: CGFloat) throws
-    -> LoadedImage
-  {
-    try ImageDiskCache.decodeRemote(data, pixels: pixels, fit: fit, scale: scale)
   }
 }

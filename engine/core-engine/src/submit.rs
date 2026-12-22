@@ -156,10 +156,7 @@ pub(super) fn native_flags<const SELECT: u32>(
         // focus/blur on buttons, controls, and containers (`LLP 1258.001` D3).
         for id in node.handlers.iter() {
             match sites.plan.handler(id).event {
-                EventKind::Press
-                    if site.node_type == NodeType::View as u8
-                        || site.node_type == NodeType::Text as u8 =>
-                {
+                EventKind::Press if site.node_type == NodeType::View as u8 => {
                     flags |= flag::PRESSABLE | flag::FOCUSABLE;
                 }
                 EventKind::Hover if sites.hover => flags |= flag::NATIVEHOVER,
@@ -273,14 +270,20 @@ where
         } else {
             return Verdict::AppRefused;
         };
+        self.apply_native_size(target, size)
+    }
+
+    #[cfg(exact_native)]
+    pub(super) fn apply_native_size(
+        &mut self,
+        target: Target,
+        size: Option<(f32, f32)>,
+    ) -> Verdict {
+        let refused = &self.receiver.refused;
         let Some(id) = self.displayed(target, |scene, t| {
             t.revision != 0
                 && t.revision == scene.header.revision
-                && self
-                    .receiver
-                    .refused
-                    .binary_search(&target.revision)
-                    .is_err()
+                && refused.binary_search(&target.revision).is_err()
                 && scene.item(t.node).is_some_and(|item| {
                     item.node.generation == t.generation
                         && item.node.kind == Kind::NativeView as u32
@@ -288,6 +291,9 @@ where
         }) else {
             return Verdict::Dropped;
         };
+        if size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0. && h > 0.)) {
+            return Verdict::AppRefused;
+        }
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
@@ -560,6 +566,18 @@ where
         self.deliver_action(id, event, None, writes)
     }
 
+    fn check_shown(&self, identity: ShownIdentity) -> Result<(), Verdict> {
+        self.receiver.epoch.check_construction(
+            self.session_id(),
+            &identity.construction,
+            |_| true,
+        )?;
+        self.receiver
+            .captured
+            .then_some(())
+            .ok_or(Verdict::StaleGeneration)
+    }
+
     /// Dispatch an input already checked against a companion scene publisher.
     pub fn dispatch_published_shown(
         &mut self,
@@ -568,26 +586,20 @@ where
         event: Event,
         accepts: impl FnOnce(&Self, exact_scene::Target) -> bool,
     ) -> Verdict {
-        if let Err(v) = self.receiver.epoch.check_construction(
-            self.view.scene.session(),
-            &identity.construction,
-            |_| true,
-        ) {
+        if let Err(v) = self.check_shown(identity) {
             return v;
-        }
-        if !self.receiver.captured {
-            return Verdict::StaleGeneration;
         }
         if !self.queue.is_empty() {
             return Verdict::OutOfOrder;
         }
-        if matches!(event, Event::Shown { .. }) {
-            return Verdict::Dropped;
-        }
-        #[cfg(exact_native)]
         match &event {
+            Event::Shown { .. } => return Verdict::Dropped,
+            Event::Press { node } if *node != target.node => return Verdict::Dropped,
+            #[cfg(exact_native)]
             Event::Submit { .. } if !self.view.sites.submit => return Verdict::AppRefused,
+            #[cfg(exact_native)]
             Event::Submit { target: submit } if *submit != target => return Verdict::Dropped,
+            #[cfg(exact_native)]
             Event::Native {
                 target: native_target,
                 kind,
@@ -600,9 +612,7 @@ where
                 if let Some(v) = self.native_payload(*kind, *request, value, Some(target)) {
                     return v;
                 }
-                if matches!(kind, NativeEvent::Refresh | NativeEvent::ScrollDragStart)
-                    && *native_target != target
-                {
+                if *native_target != target {
                     return Verdict::Dropped;
                 }
             }
@@ -626,15 +636,8 @@ where
         input: ShownInput,
         arrival: Option<Arrival>,
     ) -> Verdict {
-        if let Err(v) = self.receiver.epoch.check_construction(
-            self.view.scene.session(),
-            &identity.construction,
-            |_| true,
-        ) {
+        if let Err(v) = self.check_shown(identity) {
             return v;
-        }
-        if !self.receiver.captured {
-            return Verdict::StaleGeneration;
         }
         let (input, secure) = input.into_parts();
         let event = match input {

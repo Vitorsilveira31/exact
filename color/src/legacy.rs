@@ -125,12 +125,18 @@ pub(super) enum Arg {
     Angle(f64),
 }
 
+/// Split off an angle unit and return the numeric token and its scale in degrees.
 #[inline]
-fn strip_suffix_ascii_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
-    let start = s.len().checked_sub(suffix.len())?;
-    s.as_bytes()[start..]
-        .eq_ignore_ascii_case(suffix.as_bytes())
-        .then(|| &s[..start])
+pub fn angle_unit(t: &str) -> Option<(&str, f64)> {
+    let (unit, scale) = match *t.as_bytes().last()? | 0x20 {
+        b'g' => ("deg", 1.0),
+        b'd' if t.len() >= 4 && (t.as_bytes()[t.len() - 4] | 0x20) == b'g' => ("grad", 0.9),
+        b'd' => ("rad", 180.0 / core::f64::consts::PI),
+        b'n' => ("turn", 360.0),
+        _ => return None,
+    };
+    let (value, suffix) = t.split_at_checked(t.len().checked_sub(unit.len())?)?;
+    suffix.eq_ignore_ascii_case(unit).then_some((value, scale))
 }
 
 pub(super) fn component(t: &str) -> Option<Arg> {
@@ -142,15 +148,8 @@ pub(super) fn component(t: &str) -> Option<Arg> {
         if t.len() == 4 && t.eq_ignore_ascii_case("none") {
             return Some(Arg::None);
         }
-        let (unit, per_degree) = match last | 0x20 {
-            b'g' => ("deg", 1.0),
-            b'd' if t.len() >= 4 && (t.as_bytes()[t.len() - 4] | 0x20) == b'g' => ("grad", 0.9),
-            b'd' => ("rad", 180.0 / core::f64::consts::PI),
-            b'n' => ("turn", 360.0),
-            _ => return None,
-        };
-        let v = strip_suffix_ascii_ci(t, unit)?;
-        return css_number(v).map(|v| Arg::Angle(v * per_degree));
+        let (value, scale) = angle_unit(t)?;
+        return css_number(value).map(|v| Arg::Angle(v * scale));
     }
     css_number(t).map(Arg::Num)
 }

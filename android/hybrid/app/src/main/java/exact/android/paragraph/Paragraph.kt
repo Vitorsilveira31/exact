@@ -56,7 +56,7 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
     }
 }
 
-internal class InlineStyle(private val style: TextPaint, private val decoration: Int = 0) : MetricAffectingSpan() {
+internal class InlineStyle(private val style: TextPaint) : MetricAffectingSpan() {
     override fun updateMeasureState(paint: TextPaint) {
         paint.textSize = style.textSize
         paint.letterSpacing = style.letterSpacing
@@ -67,8 +67,10 @@ internal class InlineStyle(private val style: TextPaint, private val decoration:
     override fun updateDrawState(paint: TextPaint) {
         updateMeasureState(paint)
         paint.color = style.color
-        paint.isUnderlineText = (decoration and 1) != 0
-        paint.isStrikeThruText = (decoration and 2) != 0
+        if (TEXT_DECORATION) {
+            paint.isUnderlineText = style.isUnderlineText
+            paint.isStrikeThruText = style.isStrikeThruText
+        }
     }
 }
 
@@ -94,7 +96,7 @@ internal fun CanvasPrimitives.drawParagraph(canvas: Canvas, scene: SceneState, n
         val text = SpannableStringBuilder()
         scene.textRuns(node, accessible = false) { run ->
             val paint = measurer.drawPaintFor(run, run.paragraphInk(color))
-            text.append(node.layoutText(run.text), InlineStyle(paint, (run.textFlags shr 2) and 3), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.append(node.layoutText(run.text), InlineStyle(paint), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         text
     }.draw(canvas)

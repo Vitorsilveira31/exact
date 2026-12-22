@@ -36,6 +36,17 @@ fn list_helpers_desugar_hygienically_and_fail_closed() {
     );
     assert!(formatted.contains("xs.append(3)"), "{formatted}");
 
+    // Without a cap, in an action, a derive and parentheses (§2).
+    let src = "component App:\n  state xs: number[] = []\n  derive ys = (xs.toggle(2))\n  action a:\n    xs = xs.toggle(1)\n  view:\n    text \"ok\"\n";
+    let file = parse(src).expect("parse toggle without a cap");
+    assert!(matches!(
+        file.components[0].derives[0].expr,
+        Expr::Let { .. }
+    ));
+    let formatted = format_slate(src).expect("format toggle without a cap");
+    assert!(formatted.contains("xs = xs.toggle(1)"), "{formatted}");
+    assert!(formatted.contains("(xs.toggle(2))"), "{formatted}");
+
     // Negative cases (P13): 2-arg append, cap <= 0, non-literal cap.
     for bad in [
         "component App:\n  state xs: number[] = []\n  action a:\n    xs = xs.append(1, 8)\n  view:\n    text \"x\"\n",

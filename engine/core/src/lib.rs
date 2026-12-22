@@ -38,7 +38,8 @@ use journal::{
     DedupStamp, Limits, PreAdmissionReserve, Revision, TurnRecord, TurnScratch, Watermark, Write,
 };
 use scene_delta::{
-    owned_text, CoreCounters, Pending, PublishedRevision, ReaderProjection, Scene, Text, TextNode,
+    owned_text, CoreCounters, Pending, PropertyWrite, PublishedRevision, ReaderProjection, Scene,
+    Text, TextNode,
 };
 use shared::Pool;
 pub use slot::SlotId;
@@ -689,10 +690,7 @@ impl Turn<'_> {
         }
         self.stage(|s| {
             let text = s.text(value)?;
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::String(kind, Some(text)),
-            ))
+            s.stage(Write::Property(id, PropertyWrite::String(kind, Some(text))))
         })
     }
     pub fn clear_string_property(
@@ -705,12 +703,7 @@ impl Turn<'_> {
         } else if kind == scene_delta::StringProperty::Href {
             self.pressable_link(id, false)?;
         }
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::String(kind, None),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::String(kind, None))))
     }
     pub fn set_style_choice(
         &mut self,
@@ -718,20 +711,10 @@ impl Turn<'_> {
         field: u16,
         choice: u32,
     ) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::Choice(field, choice),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Choice(field, choice))))
     }
     pub fn clear_style_choice(&mut self, id: SlotId, field: u16) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::ClearChoice(field),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ClearChoice(field))))
     }
     pub fn set_style_choice_pair(
         &mut self,
@@ -739,20 +722,10 @@ impl Turn<'_> {
         field: u16,
         pair: [u32; 2],
     ) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::ChoicePair(field, pair),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ChoicePair(field, pair))))
     }
     pub fn clear_style_choice_pair(&mut self, id: SlotId, field: u16) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::ClearChoicePair(field),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::ClearChoicePair(field))))
     }
     /// The journal line of each carried column this turn's writes cleared because its
     /// value was of another kind, in the order written and in the words of the link that
@@ -760,14 +733,14 @@ impl Turn<'_> {
     /// arm alike. Reached through the columns' link.
     pub fn unset_lines(&self, lines: &mut alloc::vec::Vec<alloc::string::String>) {
         for write in &self.session.scratch.writes {
-            if let Write::Property(_, scene_delta::PropertyWrite::Section(staged)) = write {
+            if let Write::Property(_, PropertyWrite::Section(staged)) = write {
                 lines.extend(staged.refused());
             }
         }
     }
     /// The last bar write wins, including a reset to the default appearance.
     pub fn staged_transparent_bar(&self, slot: SlotId) -> Option<bool> {
-        use scene_delta::{Properties, PropertyWrite, StringProperty};
+        use scene_delta::{Properties, StringProperty};
         self.session
             .scratch
             .writes
@@ -786,7 +759,7 @@ impl Turn<'_> {
             })
     }
     pub fn pane_requests_changed(&self, presentation: u16) -> bool {
-        use scene_delta::{PropertyWrite, StringProperty};
+        use scene_delta::StringProperty;
         self.session.scratch.writes.iter().any(|write| match write {
             Write::Remove(_)
             | Write::Property(_, PropertyWrite::String(StringProperty::NavigationKey, _)) => true,
@@ -813,15 +786,12 @@ impl Turn<'_> {
                 Write::Remove(id) => f(*id, TimeWrite::Removed),
                 Write::Property(
                     id,
-                    scene_delta::PropertyWrite::String(
-                        scene_delta::StringProperty::SemanticTag,
-                        text,
-                    ),
+                    PropertyWrite::String(scene_delta::StringProperty::SemanticTag, text),
                 ) => match text {
                     Some(t) => t.with_str(|s| f(*id, TimeWrite::Tag(Some(s)))),
                     None => f(*id, TimeWrite::Tag(None)),
                 },
-                Write::Property(id, scene_delta::PropertyWrite::Section(staged)) => {
+                Write::Property(id, PropertyWrite::Section(staged)) => {
                     if let Some((col, value)) = staged.column() {
                         if col == datetime_col || col == start || col == end {
                             let dt = match value {
@@ -884,31 +854,18 @@ impl Turn<'_> {
                 refused: !held,
             };
             let staged = alloc::boxed::Box::new(staged);
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::Section(staged),
-            ))?;
+            s.stage(Write::Property(id, PropertyWrite::Section(staged)))?;
             Ok(held)
         })
     }
     pub fn set_role(&mut self, id: SlotId, role: Option<u32>) -> Result<(), CoreFault> {
-        self.stage(|s| s.stage(Write::Property(id, scene_delta::PropertyWrite::Role(role))))
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Role(role))))
     }
     pub fn clear_heading_level(&mut self, id: SlotId) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::Heading(None),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Heading(None))))
     }
     pub fn set_heading_level(&mut self, id: SlotId, level: u32) -> Result<(), CoreFault> {
-        self.stage(|s| {
-            s.stage(Write::Property(
-                id,
-                scene_delta::PropertyWrite::Heading(Some(level)),
-            ))
-        })
+        self.stage(|s| s.stage(Write::Property(id, PropertyWrite::Heading(Some(level)))))
     }
     pub fn remove(&mut self, id: SlotId) -> Result<(), CoreFault> {
         if self.session.keyed.window_owners.get(id.bits()).is_some() {
@@ -1112,7 +1069,7 @@ impl CoreSession {
             exact_button_metrics,
             exact_canvas_images
         ))]
-        if let Write::Property(id, scene_delta::PropertyWrite::String(field, value)) = &write {
+        if let Write::Property(id, PropertyWrite::String(field, value)) = &write {
             self.project_control_content(*id, *field, value.as_ref())?;
         }
         match &write {
@@ -1125,7 +1082,7 @@ impl CoreSession {
             #[cfg(all(exact_select_control, not(exact_host_appkit)))]
             Write::Property(
                 id,
-                scene_delta::PropertyWrite::String(scene_delta::StringProperty::Value, value),
+                PropertyWrite::String(scene_delta::StringProperty::Value, value),
             ) => {
                 self.reserve_select_value(*id, value.as_ref())?;
             }

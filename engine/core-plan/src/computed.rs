@@ -327,6 +327,7 @@ fn dynamic_style(
 
 /// A branch may skip the last instruction. A short literal suffix may
 /// complete a unit begun in the variable part of a concatenation.
+/// An empty unit matches every text suffix. Only numeric results rule it out.
 pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
     use exact_plan::{Opcode::*, SlotsId, StrId, TypeKind};
     let code = plan.code_at(binding.expr);
@@ -340,6 +341,9 @@ pub fn may_return_unit(plan: &Plan, binding: &BindingsRow, unit: &str) -> bool {
         let arg = args[0] as u32;
         possible = match op {
             Return => return possible,
+            // Require a number both where an arm skips the next arm and at return.
+            JumpIfFalse if unit.is_empty() => true,
+            Jump if unit.is_empty() && !possible => true,
             Jump | JumpIfFalse | JumpIfNone | Map | Filter => return true,
             Number | Add | Sub | Mul | Div | Rem | Neg | LoadIndex => false,
             LoadSlot => plan.type_(plan.slot(SlotsId(arg)).ty).kind != TypeKind::Number,

@@ -1,5 +1,5 @@
 use super::*;
-struct Measured;
+pub(crate) struct Measured;
 impl Platform for Measured {
     fn measure(&self, text: &str, size: f32, width: f32) -> Metrics {
         let count = text.chars().count() as f32;

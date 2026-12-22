@@ -16,17 +16,6 @@ pub enum Document {
     Named(crate::collection::Names, String),
 }
 
-pub fn companion() -> Result<Option<FormPlan>, String> {
-    let path = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_extension("plan");
-    match std::fs::read(&path) {
-        Ok(bytes) => FormPlan::decode(&bytes).map(Some),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
-    }
-}
-
 pub fn launch(plan: FormPlan) -> Result<(), String> {
     let mut paths: Vec<_> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     #[cfg(feature = "note-search")]

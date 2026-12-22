@@ -618,6 +618,15 @@ fn a_display_p3_canvas_records_display_p3_bytes() {
     ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
     ctx.set_fill_style_str("color(display-p3 1 0 0)");
     ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
+    // Both read back as 0.5, on opposite sides of the byte boundary.
+    for red in ["0.49999999", "0.50000001"] {
+        ctx.set_fill_style_str(&format!("color(display-p3 {red} 0 0)"));
+        assert_eq!(
+            ctx.fill_style(),
+            Style::Color("color(display-p3 0.5 0 0)".into())
+        );
+        ctx.fill_rect(0.0, 0.0, 1.0, 1.0);
+    }
     let srgb =
         exact_canvas::ImageData::new_with_u8_clamped_array_and_sh(vec![255, 0, 0, 255], 1, None)
             .unwrap();
@@ -633,7 +642,12 @@ fn a_display_p3_canvas_records_display_p3_bytes() {
         .collect();
     assert_eq!(
         colors,
-        [vec![234.0, 51.0, 35.0, 1.0], vec![255.0, 0.0, 0.0, 1.0]]
+        [
+            [234.0, 51.0, 35.0, 1.0],
+            [255.0, 0.0, 0.0, 1.0],
+            [127.0, 0.0, 0.0, 1.0],
+            [128.0, 0.0, 0.0, 1.0],
+        ]
     );
     let put = records
         .iter()

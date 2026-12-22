@@ -579,8 +579,6 @@ impl<const SELECT: u32> PublicationState<SELECT> {
     pub(super) fn delta_allowed(&self, allowed: bool, #[cfg(test)] seed: Seed) -> bool {
         #[cfg(test)]
         let allowed = allowed && seed != Seed::FullProjection;
-        #[cfg(exact_native)]
-        let allowed = allowed && !self.sites.snap && !self.sites.reorder;
         // A one-node projection already visits only the affected leaf.
         !cfg!(exact_text_root) && allowed && !self.status.recovering()
     }
@@ -732,10 +730,12 @@ impl<const SELECT: u32> PublicationState<SELECT> {
     }
 }
 
-/// Non-`no_std` call refusal log and settlement counters.
+/// Session call provenance, refusal log and settlement counters.
 #[cfg(not(exact_core_no_std))]
 #[derive(Default)]
 pub(super) struct CallMetrics {
+    #[cfg(feature = "app-modules")]
+    pub(super) activated: alloc::collections::BTreeSet<Ticket>,
     pub(super) refusals: alloc::collections::BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,
@@ -745,6 +745,8 @@ pub(super) struct CallMetrics {
 #[cfg(not(exact_core_no_std))]
 impl CallMetrics {
     pub(super) fn reset(&mut self) {
+        #[cfg(feature = "app-modules")]
+        self.activated.clear();
         self.refusals.clear();
         self.settled.set(0);
     }

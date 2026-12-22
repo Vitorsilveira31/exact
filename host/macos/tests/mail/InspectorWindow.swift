@@ -169,11 +169,12 @@ extension ExactMacAppDelegate {
     guard let title = view("title") as? NSTextField, window.makeFirstResponder(title),
       let editor = title.currentEditor() as? NSTextView
     else { fatalError("cannot focus inspector title") }
-    func checkTitle(_ owner: NSWindow, _ range: NSRange) {
-      until("lost inspector title or its selection") {
+    func checkTitle(_ owner: NSWindow, _ range: NSRange, _ text: String = "North") {
+      until("expected inspector title \(text) with selection \(range)") {
         guard let current = title.currentEditor() as? NSTextView else { return false }
         return owner.firstResponder === current && current.selectedRange() == range
-          && current.string == "North"
+          && current.string == text && !current.hasMarkedText()
+          && host.snapshot?.text(find("title")!) == text
       }
     }
     let span = NSRange(location: 1, length: 3)
@@ -186,6 +187,23 @@ extension ExactMacAppDelegate {
     resize(1024)
     until("title did not return", attached)
     checkTitle(window, caret)
+    // A single-line editor belongs to its window. Finish its composition
+    // before the next editor takes the field and its selected range.
+    let first = title.currentEditor() as! NSTextView
+    first.setMarkedText(
+      "かな", selectedRange: NSRange(location: 1, length: 1), replacementRange: span)
+    precondition(first.hasMarkedText())
+    resize(390, 430)
+    checkSheet(panel)
+    let middle = NSRange(location: 2, length: 1)
+    checkTitle(host.routeSheets.front!, middle, "Nかなh")
+    let second = title.currentEditor() as! NSTextView
+    second.setMarkedText(
+      "語", selectedRange: NSRange(location: 1, length: 0), replacementRange: second.selectedRange())
+    precondition(second.hasMarkedText())
+    resize(1024)
+    until("title did not return after composition", attached)
+    checkTitle(window, NSRange(location: 3, length: 0), "Nか語h")
     precondition(window.makeFirstResponder(host))
     func reader() -> SceneScrollView { view("reader") as! SceneScrollView }
     func move(_ offset: CGFloat) {

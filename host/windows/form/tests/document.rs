@@ -6,6 +6,18 @@ use std::{fs, path::Path};
 
 const NOTE: &str = include_str!("../../../../apps/notes/document/app.contract");
 
+#[cfg(all(feature = "note-search", feature = "format-bar"))]
+#[test]
+fn seeded_notes_packages_the_editor_for_this_host() {
+    let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/notes.plan"));
+    let mut editor = contract::compile(NOTE).unwrap();
+    assert!(bytes.as_slice() == editor.encode());
+    assert!(FormPlan::decode(bytes).unwrap().uses_markdown());
+
+    editor.kernel_schema_digest ^= 1;
+    assert!(FormPlan::decode(&editor.encode()).is_err_and(|e| e.contains("kernel schema")));
+}
+
 #[test]
 fn seeded_document_menu_requires_markdown_markup() {
     let markdown = |source| {

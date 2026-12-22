@@ -1,15 +1,36 @@
 # Recipe: the web look
 
-What an app leaves unsaid, the web draws as a well-made web app would; iOS and macOS
-draw their own controls from the same file. Say what a thing is; leave the look alone: a
-`background-color`, `border`, `border-radius` or `font-size` on a `button` makes it your own
-box (emphasis is a part: [content design](content-design.md)).
+The web ignores `buttonStyle`. A `button` keeps the browser's default appearance
+even with `buttonStyle="bordered-prominent"`. An enabled `destructive=true`
+button uses system red for its text unless you supply a color or the button
+belongs to a grouped list.
+
+For a custom button, omit `buttonStyle` and set the background, border or
+corner radius directly. Use `appearance="none"` to remove the browser's
+default styling even without those properties.
+
+If the component declares `parts`, the `control` group reserves the button for
+native styling. Keep the part's name and change its groups to match the styles
+you supply. Here `paint` allows the background, `text` the label color,
+`shape` the corners and `space` the padding.
+
+```contract
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  parts:
+    control: paint text shape space
+  view:
+    button `Count: ${count}` press=add part="control" appearance="none"
+      background-color="-exact-secondary-background" color="-exact-label"
+      border-radius=8 padding=12
+```
+
+## Other controls and navigation
 
 | You write | The web draws |
 |---|---|
-| `button`; `buttonStyle="gray"` | an outline, a wash on hover and press; a grey fill |
-| `"bordered-prominent"` | the accent as its fill: the action people came for |
-| `"plain"`, `"tinted"`; `destructive=true` | the accent as text, as a tint; red |
 | a pressable card, a `link` | a wash on hover, a dim while pressed |
 | `row role="radiogroup"` of `button role="radio"`; a root `tablist` | a segmented control; a tab bar |
 | a route's `header`: one heading, buttons | an app bar; a pushed route's Back is an arrow and "Back" |
@@ -21,10 +42,8 @@ box (emphasis is a part: [content design](content-design.md)).
 | `listStyle="inset-grouped"` | edged cards on the page, 720 px wide at most |
 | a row's `forward-chevron` | nothing |
 
-What you write wins: a heading's `font-weight`, an `accent-color` on a button or the root.
-The one colour to write is that accent, a role or a `light-dark(light, dark)` pair; a page,
-card or text colour is a role (a card on a plain page `-exact-secondary-background`) or
-unsaid: a hex stays the same in dark mode while the controls change.
+For page, card and text colors, use a role such as `-exact-secondary-background`
+or a `light-dark(light, dark)` pair. A single hex value stays the same in both schemes.
 
 - `destructive=true` on anything that deletes, asked first with a `dialog
   role="alertdialog"`. An icon is `image "symbol:<role>"` ([symbols](symbols.md)), never a

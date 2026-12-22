@@ -216,6 +216,12 @@ pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
 }
 
+pub fn plan_uses_text_decoration(p: &Plan) -> bool {
+    p.bindings
+        .iter()
+        .any(|b| b.is_style(StyleId::TextDecorationLine) && word_binding_active(p, &b, active_text))
+}
+
 pub(super) fn binds_style(p: &Plan, styles: &[StyleId]) -> bool {
     p.bindings
         .iter()

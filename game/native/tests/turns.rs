@@ -10,6 +10,7 @@ use exact_game_core::PointerPhase;
 use exact_game_input::PointerButton;
 use exact_game_native::{shared, Display, Event, Gpu, Next, Note, Renewal, Seed, Side};
 use exact_game_native::{Summary, World, VIEW};
+use exact_gpu_device::Presentation;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -259,6 +260,11 @@ fn a_timing_run_counts_each_turn_with_no_frame_once_by_its_reason() -> Check {
         "an uncovered window counted {:?}",
         control.skipped
     );
+    let unmeasured = Some(Presentation::NotReported);
+    ensure!(
+        control.times.iter().all(|t| t.outcome == unmeasured),
+        "a display that answers nothing left a frame waiting for its answer"
+    );
     // A minimised window is often reported covered too.
     let minimised = (Duration::ZERO, zero());
     let cases = [
@@ -284,6 +290,34 @@ fn a_timing_run_counts_each_turn_with_no_frame_once_by_its_reason() -> Check {
         "three frames the display did not show were counted as {:?}",
         summary.skipped
     );
+    let still = |s: &Summary| s.times.iter().filter(|t| t.after_still).count();
+    ensure!(
+        still(&summary) == 0,
+        "a frame the display did not show left a still picture"
+    );
+    let ms = Duration::from_millis;
+    let hide = vec![
+        (ms(300), Event::Visible(false)),
+        (ms(600), Event::Visible(true)),
+    ];
+    let summary = timed(moving, hide, 0, true)?;
+    ensure!(
+        skipped(&summary, "covered") > 1 && still(&summary) == 1,
+        "a window covered once came back {} times",
+        still(&summary)
+    );
+    // A wait for a texture can span both events. No hidden turn runs then.
+    for (hide, show) in [
+        (Event::Visible(false), Event::Visible(true)),
+        (Event::Suspend(true), Event::Suspend(false)),
+        (zero(), Event::Size([544, 544], 1.0)),
+    ] {
+        let events = vec![(ms(301), hide), (ms(309), show)];
+        let summary = timed(moving, events, 0, true)?;
+        let after: Vec<_> = summary.times.iter().filter(|t| t.after_still).collect();
+        assert_eq!(after.len(), 1, "a hidden interval between turns");
+        assert_eq!(after[0].read, TICK * 19);
+    }
     let away = vec![(Duration::ZERO, Event::Suspend(true))];
     let summary = timed(moving, away, 0, true)?;
     ensure!(
@@ -300,6 +334,18 @@ fn a_timing_run_counts_each_turn_with_no_frame_once_by_its_reason() -> Check {
         nothing >= 15 && summary.skipped == BTreeMap::from([("nothing to draw", nothing)]),
         "15 redraws at rest were counted as {:?}",
         summary.skipped
+    );
+    // The first frame after each rest follows a picture meant to stay; the
+    // frames before and after it do not.
+    let grown = |at, side| (ms(at), Event::Size([side, side], 1.0));
+    let sizes = vec![grown(400, 545), grown(700, 546)];
+    let summary = timed(STILL, sizes, 0, true)?;
+    let after = summary.times.iter().filter(|t| t.after_still);
+    let after: Vec<_> = after.map(|t| t.pixels[0]).collect();
+    ensure!(
+        summary.resting == 3 && after == [545, 546],
+        "a world that rested {} times came back at {after:?}",
+        summary.resting
     );
     Ok(())
 }
@@ -647,7 +693,8 @@ fn seeded_a_host_that_drops_input_is_refused() {
 
 /// Ordinary play; `timing` is the seed: a world that keeps every frame's times.
 fn record(timing: bool) -> Check {
-    let mut world = world(DriftArgs::default(), None, Box::new(Count::default()))?;
+    let count = Count::default();
+    let mut world = world(DriftArgs::default(), None, Box::new(count.clone()))?;
     world.timing = timing;
     let summary = simulate(world, Simulated::new(Duration::from_millis(300), vec![]))?;
     ensure!(
@@ -655,6 +702,10 @@ fn record(timing: bool) -> Check {
         "ordinary play kept {} frame times over {} frames",
         summary.times.len(),
         summary.frames
+    );
+    ensure!(
+        count.asked.load(Ordering::SeqCst) == 0,
+        "ordinary play had the display record its presents"
     );
     Ok(())
 }

@@ -241,6 +241,52 @@ fn an_image_press_retires_the_later_edit_key_and_hover_before_they_run() {
 }
 
 #[test]
+fn image_callbacks_must_match_the_published_target() {
+    let plan = contract::compile(
+        r#"component App:
+  state count = 0
+  action accept:
+    count = count + 1
+  view:
+    column:
+      image "symbol:star"
+      button "Confirm" press=accept testId="button"
+      probe-view submit=accept testId="probe" width=80 height=40
+"#,
+    )
+    .unwrap()
+    .encode();
+    let mut session = test_session(&plan, |_| {});
+    session.publish();
+    let shown = unsafe { *Box::from_raw(capture(&mut session)) };
+    let button = session.test_target("button");
+    let probe = session.test_target("probe");
+    let engine = &mut session.base.engine().unwrap().engine;
+    let press = Event::Press { node: button.node };
+    let submit = Event::Native {
+        target: probe,
+        kind: NativeEvent::Submit,
+        request: 0,
+        value: String::new(),
+    };
+    for (event, target, other) in [(press, button, probe), (submit, probe, button)] {
+        assert_eq!(
+            session
+                .images
+                .dispatch_shown(engine, shown, other, event.clone(), false),
+            Verdict::Dropped
+        );
+        assert_eq!(
+            session
+                .images
+                .dispatch_shown(engine, shown, target, event, false),
+            Verdict::Accepted
+        );
+    }
+    assert_eq!(engine.state(&["count".into()]).unwrap(), ["2"]);
+}
+
+#[test]
 fn image_submit_reports_a_missing_receiver_at_post() {
     for installed in [false, true] {
         let plan = contract::compile(
