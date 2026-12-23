@@ -21,12 +21,55 @@ enum Source {
     Folder(PathBuf),
     Filtered(Names),
     Restored(Names),
+    Search(Search),
 }
 
 struct Picked {
     notes: Vec<SelectedNote>,
     names: Option<Names>,
     can_create: bool,
+    search: Option<Search>,
+}
+
+struct Search {
+    list: Names,
+    phrase: String,
+    next: usize,
+}
+
+impl Picked {
+    fn search(self, choice: &str) -> Option<Source> {
+        let list = if let Some(search) = self.search {
+            match choice {
+                "all" => return Some(Source::Restored(search.list)),
+                "continue" if search.next < search.list.entries.len() => {
+                    return Some(Source::Search(search))
+                }
+                _ => search.list,
+            }
+        } else {
+            let list = self.names?;
+            if choice == "all" {
+                return list.restore();
+            }
+            list
+        };
+        let phrase = choice.strip_prefix("scan:")?;
+        if list.all.is_some()
+            || list.entries.len() <= 32
+            || !fits(&list.entries)
+            || phrase.is_empty()
+            || phrase.contains('\0')
+            || phrase.encode_utf16().count() > 128
+        {
+            return None;
+        }
+        Some(Source::Search(Search {
+            list,
+            phrase: phrase.into(),
+            next: 0,
+        }))
+    }
 }
 
 pub(super) struct Names {
@@ -120,10 +163,9 @@ pub(super) fn choose(folder: bool) -> Result<Option<crate::files::Document>, Str
         let Ok(picked) = rx.try_recv() else {
             return Err("The selection is no longer available.".into());
         };
-        if choice == "all" {
+        if matches!(choice.as_str(), "all" | "continue") || choice.starts_with("scan:") {
             source = picked
-                .names
-                .and_then(Names::restore)
+                .search(&choice)
                 .ok_or("Choose a group from this folder first.")?;
             continue;
         }
@@ -198,7 +240,10 @@ impl Calls for Selection {
             };
             let fresh = matches!(source, Source::Folder(_));
             let folder = fresh || matches!(source, Source::Restored(_));
-            let filtered = matches!(source, Source::Filtered(_));
+            let filtered = matches!(source, Source::Filtered(_) | Source::Search(_));
+            let mut search = None;
+            let mut start = 0;
+            let mut skipped = 0;
             let (count, listing) = match source {
                 Source::Folder(path) => {
                     let Ok(list) = notebook(&path) else {
@@ -207,6 +252,33 @@ impl Calls for Selection {
                     (list.entries.len(), Some(list))
                 }
                 Source::Filtered(list) | Source::Restored(list) => (list.entries.len(), Some(list)),
+                Source::Search(mut pass) => {
+                    start = pass.next;
+                    // Lowercase the whole body as Contract does, including final sigma.
+                    let needle = pass.phrase.to_lowercase();
+                    let list = &pass.list;
+                    for name in list.entries.iter().skip(start).take(1024) {
+                        if picked.strong_count() == 0 {
+                            return;
+                        }
+                        pass.next += 1;
+                        let opened = (list.open)(name)
+                            .and_then(|file| SelectedNote::snapshot(&list.path.join(name), file));
+                        let Ok(note) = opened else {
+                            skipped += 1;
+                            continue;
+                        };
+                        if note.text().to_lowercase().contains(&needle) {
+                            rows.push(row(notes.len().to_string(), name, note.text()));
+                            notes.push(note);
+                            if notes.len() == 32 {
+                                break;
+                            }
+                        }
+                    }
+                    search = Some(pass);
+                    (notes.len(), None)
+                }
                 Source::Files(paths) => {
                     if paths.is_empty()
                         || paths.len() > 32
@@ -266,23 +338,36 @@ impl Calls for Selection {
                 }
             }
             let names_only = count > 32;
-            let skipped = if names_only { 0 } else { count - rows.len() };
+            if !names_only {
+                skipped += count - rows.len();
+            }
+            let mut result = vec![
+                Value::list(rows),
+                Value::Number(skipped as f64),
+                Value::Bool(folder),
+                Value::Bool(names_only),
+                Value::Bool(filtered),
+            ];
+            let (term, end, total) = search.as_ref().map_or(("", 0, 0), |s| {
+                (s.phrase.as_str(), s.next, s.list.entries.len())
+            });
+            result.extend([
+                term.into(),
+                Value::Number(start as f64),
+                Value::Number(end as f64),
+                Value::Number(total as f64),
+            ]);
             let selection = Picked {
                 notes,
                 names,
                 can_create: folder && count < 32,
+                search,
             };
             if picked
                 .upgrade()
                 .is_some_and(|tx| tx.send(selection).is_ok())
             {
-                answer.give(Ok(Value::record(vec![
-                    Value::list(rows),
-                    Value::Number(skipped as f64),
-                    Value::Bool(folder),
-                    Value::Bool(names_only),
-                    Value::Bool(filtered),
-                ])));
+                answer.give(Ok(Value::record(result)));
             }
         });
     }

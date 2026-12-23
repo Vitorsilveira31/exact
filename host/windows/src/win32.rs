@@ -24,7 +24,11 @@ pub(super) mod access;
 pub(crate) mod attention;
 #[cfg(feature = "before-unload")]
 mod closing;
+#[cfg(feature = "global-shortcuts")]
+mod hotkey;
 mod keys;
+#[cfg(feature = "full-screen")]
+mod screen;
 #[cfg(feature = "text-drag")]
 use crate::clipboard;
 #[cfg(feature = "text-drag")]
@@ -71,7 +75,6 @@ fn error(operation: &str) -> String {
 mod composition;
 #[cfg(feature = "quads")]
 mod quads;
-#[cfg(feature = "warp")]
 mod retained;
 
 #[cfg(feature = "warp")]
@@ -99,6 +102,17 @@ pub fn run(plan: Plan) -> Result<(), String> {
 
 pub fn run_program(program: Program) -> Result<(), String> {
     launch(product(program, ()))
+}
+
+/// Launch a loose plan. It can show one input when the `fields` feature is on.
+pub fn run_preview(bytes: &[u8], url: &str) -> Result<(), String> {
+    let plan = crate::preview::decode(bytes)?;
+    #[cfg(feature = "fields")]
+    if crate::preview::has_input(&plan) {
+        let program = Program::checked(plan, url, &crate::Preview)?;
+        return launch(product(program, crate::Preview));
+    }
+    run_program(Program::admit(plan, url)?)
 }
 
 /// Launch the plan built into a product with the provider for this window.
@@ -137,13 +151,9 @@ pub fn run_picker<C: crate::Sources>(
 
 #[cfg(feature = "quads")]
 pub fn run_animated(plan: Plan, animation: Animation) -> Result<(), String> {
-    launch(App {
-        program: Program::admit(plan, "/")?,
-        calls: (),
-        animation: Some(animation),
-        #[cfg(feature = "picker-result")]
-        choice: None,
-    })
+    let mut app = product(Program::admit(plan, "/")?, ());
+    app.animation = Some(animation);
+    launch(app)
 }
 
 fn launch<C: crate::Sources>(app: App<C>) -> Result<(), String> {
@@ -254,6 +264,10 @@ unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
+    #[cfg(feature = "global-shortcuts")]
+    hotkey: Option<hotkey::Hotkey>,
+    #[cfg(feature = "full-screen")]
+    screen: Option<screen::Screen>,
     #[cfg(feature = "text-drag")]
     outgoing: Option<outgoing::Window>,
     #[cfg(feature = "button-access")]
@@ -269,7 +283,7 @@ struct Port {
     #[cfg(feature = "fields")]
     find_keys: bool,
     #[cfg(feature = "fields")]
-    children: [std::cell::OnceCell<crate::field::Control>; crate::field::LIMIT],
+    children: entry::Children,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -277,18 +291,15 @@ struct Port {
 
 impl Drop for Port {
     fn drop(&mut self) {
+        // Free the chord first, while the window can still answer it.
+        #[cfg(feature = "global-shortcuts")]
+        drop(self.hotkey.take());
         unsafe { SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0) };
         #[cfg(feature = "button-access")]
         drop(self.access.take());
         #[cfg(feature = "fields")]
-        if self.children[0].get().is_some() {
-            unsafe {
-                for control in self.controls() {
-                    SetWindowLongPtrW(control.hwnd.0, GWLP_USERDATA, 0);
-                    DestroyWindow(control.hwnd.0);
-                }
-                UnregisterClassW(w!("ExactField"), GetModuleHandleW(null()));
-            }
+        unsafe {
+            self.close_fields();
         }
     }
 }
@@ -365,6 +376,12 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "before-unload")]
     let (guard, decisions) = closing::pair(app.program.guarded);
     let port = Box::new(Port {
+        #[cfg(feature = "global-shortcuts")]
+        hotkey: C::GLOBAL_SHORTCUT
+            .map(|key| hotkey::Hotkey::register(hwnd, key, &targets))
+            .transpose()?,
+        #[cfg(feature = "full-screen")]
+        screen: C::FULL_SCREEN.then(screen::Screen::default),
         #[cfg(feature = "text-drag")]
         outgoing: C::DRAG_TEXT.then(outgoing::Window::default),
         #[cfg(feature = "button-access")]
@@ -763,10 +780,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let held = modifiers();
+            let repeat = lparam & (1 << 30) != 0;
+            #[cfg(feature = "full-screen")]
+            if message == WM_KEYDOWN && held == Held::default() && hwnd == (*sender).hwnd {
+                if let Some(screen) = &(*sender).screen {
+                    if screen.key(hwnd, wparam as u16, repeat) {
+                        return 0;
+                    }
+                }
+            }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);
             };
-            post(Input::Stroke(name, held, lparam & (1 << 30) != 0));
+            post(Input::Stroke(name, held, repeat));
         }
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }
@@ -1027,19 +1053,22 @@ fn engine<C: crate::Sources>(
                             .get(&t.node)
                             .is_some_and(|meta| meta.semantic_tag.as_deref() != Some("audio"))
                     });
-                // A clock repaint changes the revision stamped on queued controls.
                 let timed = C::MEDIA_TIME || C::MEDIA_RATE;
-                if timed && pending.is_none() {
-                    pending = rx.try_recv().ok();
-                }
-                let idle = timed && pending.is_none() && !display.host.pointer_pressed();
+                let admission = targets.buttons.media().filter(|_| timed);
+                let pressed = display.host.pointer_pressed();
+                let idle = || {
+                    if timed && pending.is_none() {
+                        pending = rx.try_recv().ok();
+                    }
+                    timed && pending.is_none() && !pressed
+                };
                 let volume = track.and_then(|t| companion.audio_volume.get(&t.node).copied());
                 let rate = track
                     .filter(|_| C::MEDIA_RATE)
                     .map(|t| companion.audio_rate.get(&t.node).copied().unwrap_or(1.));
                 if let (Some(track), Some(event)) = (
                     track,
-                    player.update(track, volume, rate, video, minimized, idle),
+                    player.update(track, volume, rate, video, minimized, admission, idle),
                 ) {
                     display.host.audio_event(&track.clone(), event)?;
                     pending.get_or_insert_with(|| targets.capture(Input::Tick));
@@ -1081,41 +1110,61 @@ fn engine<C: crate::Sources>(
     })
 }
 
-// The shared painter stores opaque 0xFFRRGGBB pixels. A negative height
-// selects top-down rows, so the DIB needs no conversion or row reversal.
 #[cfg(not(feature = "warp"))]
-fn blit(hwnd: HWND, frame: &Frame, (w, h): (u32, u32)) -> Result<(), String> {
+fn blit(hwnd: HWND, frame: &Frame, pixels: (u32, u32)) -> Result<(), String> {
+    unsafe {
+        let dc = GetDC(hwnd);
+        if dc.is_null() {
+            return Err(error("GetDC"));
+        }
+        let painted = draw_frame(dc, frame, pixels);
+        ReleaseDC(hwnd, dc);
+        if !painted? && IsIconic(hwnd) == 0 {
+            return Err("could not display the window frame".into());
+        }
+    }
+    Ok(())
+}
+
+/// Copy a full CPU frame to the origin of a window or memory DC. GDI
+/// applies the destination clip. A false result means it copied no rows.
+///
+/// # Safety
+/// The caller owns a live DC on this thread for the duration of the call.
+pub unsafe fn draw_frame(dc: HDC, frame: &Frame, pixels: (u32, u32)) -> Result<bool, String> {
+    retained::pitch(frame.width, frame.height, frame.pixels.len())?;
+    let (w, h) = (pixels.0 as i32, pixels.1 as i32);
+    if w <= 0 || h <= 0 {
+        return Err("invalid destination extent".into());
+    }
+    // Negative height selects top-down rows. Opaque 0xFFRRGGBB needs no conversion.
     let mut info = BITMAPINFO::default();
     info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
     info.bmiHeader.biWidth = frame.width as i32;
     info.bmiHeader.biHeight = -(frame.height as i32);
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
-    unsafe {
-        let dc = GetDC(hwnd);
-        if dc.is_null() {
-            return Err(error("GetDC"));
-        }
-        let mode = SetStretchBltMode(dc, COLORONCOLOR);
-        let rows = StretchDIBits(
-            dc,
-            0,
-            0,
-            w as i32,
-            h as i32,
-            0,
-            0,
-            frame.width as i32,
-            frame.height as i32,
-            frame.pixels.as_ptr().cast(),
-            &info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
-        ReleaseDC(hwnd, dc);
-        if mode == 0 || (rows <= 0 && IsIconic(hwnd) == 0) {
-            return Err("could not display the window frame".into());
-        }
+    let previous = SetStretchBltMode(dc, COLORONCOLOR);
+    if previous == 0 {
+        return Err(error("SetStretchBltMode"));
     }
-    Ok(())
+    let rows = StretchDIBits(
+        dc,
+        0,
+        0,
+        w,
+        h,
+        0,
+        0,
+        frame.width as i32,
+        frame.height as i32,
+        frame.pixels.as_ptr().cast(),
+        &info,
+        DIB_RGB_COLORS,
+        SRCCOPY,
+    );
+    if SetStretchBltMode(dc, previous) == 0 {
+        return Err(error("restore stretch mode"));
+    }
+    Ok(rows > 0)
 }

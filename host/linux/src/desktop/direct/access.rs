@@ -275,7 +275,7 @@ impl Bridge {
                     let h = data.height;
                     let top = model.top(c.target);
                     for i in data.visible(top, p.rect.h) {
-                        let mut node = named(Role::Button, data.rows[i].name());
+                        let mut node = named(Role::Button, data.rows.at(i).name());
                         node.set_position_in_set(i + 1);
                         node.set_size_of_set(data.rows.len());
                         let r = Rect::new(p.rect.x, p.rect.y + i as i32 * h - top, p.rect.w, h);

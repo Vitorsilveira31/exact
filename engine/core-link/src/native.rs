@@ -382,12 +382,12 @@ pub(super) fn supports_open_paint(
 ) -> bool {
     use exact_core_plan::paint::PaintField as F;
     field.is_some_and(F::supports_open_scalar)
-        || host == AdmissionHost::AppKit
-            && (id == StyleId::PlaceholderColor
-                || matches!(
-                    field,
-                    Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
-                ))
+        || host == AdmissionHost::AppKit && id == StyleId::PlaceholderColor
+        || matches!(host, AdmissionHost::AppKit | AdmissionHost::AndroidCanvas)
+            && matches!(
+                field,
+                Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
+            )
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
@@ -480,7 +480,18 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     {
         return Err("An inline text run supports text, color, font styles and letter spacing. Set padding and background-color on the paragraph. Place images outside it.".into());
     }
-    let supported = |b: BindingsRow, button: bool| {
+    let supported = |b: BindingsRow, button: bool, field: bool| {
+        if field {
+            if b.is_prop(PropId::Value) {
+                return interactive::slot_read(plan, b.expr, exact_plan::TypeKind::String);
+            }
+            if b.is_prop(PropId::Placeholder) || b.is_prop(PropId::AccessibilityLabel) {
+                return b.direct_text(plan).is_some();
+            }
+            if b.is_prop(PropId::Type) {
+                return b.direct_text(plan) == Some("text");
+            }
+        }
         if button
             && !b.written
             && (b.is_prop(PropId::Type)
@@ -519,17 +530,23 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     };
     if !plan.nodes.iter().all(|n| {
         let button = exact_core_plan::button_box(plan, &n) || exact_core_plan::button(plan, &n);
-        (button
+        let input = exact_core_plan::handles(plan, &n, exact_plan::EventKind::Input);
+        let field = n.node_type == NodeType::TextInput as u8
+            && n.handlers.len == 1
+            && input
+            && exact_core_plan::node_bindings(plan, &n).any(|b| b.is_prop(PropId::Value));
+        ((button && !input)
+            || field
             || (n.handlers.is_empty()
                 && matches!(
                     NodeType::from_wire(n.node_type),
                     Some(NodeType::View | NodeType::Text | NodeType::Image)
                 )))
-            && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button))
+            && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button, field))
     }) || !plan.looks.iter().all(|look| {
         look.bindings
             .iter()
-            .all(|id| supported(plan.binding(id), false))
+            .all(|id| supported(plan.binding(id), false, false))
     }) || !interactive::supported(plan)
         || !plan.resources.is_empty()
         || !plan.routes.is_empty()
@@ -540,7 +557,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         || exact_core_plan::wakelock_required(plan)
         || (paragraphs && super::plan_needs_tier2_text(plan))
     {
-        return Err("Windows source builds support views, text, bundled images and buttons with local state. Supply --host-pack STAGE for another app.".into());
+        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state. Supply --host-pack STAGE for another app.".into());
     }
     Ok(())
 }
@@ -590,6 +607,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
         Transition(Property),
         OpenTransition,
         BorderPattern,
+        CaretRole,
         Range,
         PullToRefresh,
     }
@@ -624,6 +642,8 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
             }
         } else if border_pattern(b) {
             record(Gap::BorderPattern, site);
+        } else if b.is_style(StyleId::CaretColor) && super::style::caret_follows_host(p, &b) {
+            record(Gap::CaretRole, site);
         }
     }
     gaps.into_iter().map(|(gap, sites)| {
@@ -645,6 +665,11 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 "host.android.border-pattern".into(),
                 "Android draws dashed and dotted borders as solid lines.".into(),
                 "Use `solid` for the border style or `none` to hide the border.".into(),
+            ),
+            Gap::CaretRole => (
+                "host.android.caret-role".into(),
+                "Android cannot follow a system colour in `caret-color`.".into(),
+                "Use a fixed colour, such as `light-dark(#0b57d0, #a8c7fa)`, or omit `caret-color` to keep the device's cursor.".into(),
             ),
             Gap::Range => (
                 "input.range".into(),

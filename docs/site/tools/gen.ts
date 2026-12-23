@@ -734,6 +734,21 @@ function renderPage(page: SitePage, built: BuiltVersion): { blocks: Block[]; toc
   return { blocks: out, toc };
 }
 
+const movedHeadings = new Map<string, [string, AnchorTarget][]>();
+for (const doc of latestBuilt.docs) {
+  const { path, source, split, movedSectionsFrom: from } = doc.nav;
+  if (split && mainPath(source)) {
+    const sectionPaths = new Set(doc.sections.map(({ anchor }) => `${path}/${anchor}`));
+    movedHeadings.set(path, [...doc.anchors].filter(([, target]) => sectionPaths.has(target.path)));
+  }
+  if (!from) continue;
+  const current = latestBuilt.docs.find(d => d.nav.path === from);
+  if (!current || current === doc || split || current.nav.split || movedHeadings.has(from)) {
+    throw new Error(`Cannot forward sections from ${from} to ${path}. Use two distinct, unsplit guides and one destination per path.`);
+  }
+  movedHeadings.set(from, [...doc.anchors].filter(([id]) => !current.anchors.has(id)));
+}
+
 const allPageData: Record<string, unknown>[] = [];
 const sectionPaths = new Set<string>();
 for (const built of builtVersions) {
@@ -766,20 +781,40 @@ for (const built of builtVersions) {
     }
     const markdownPath = page.path === '/' ? '/index.md' : `${page.path}.md`;
     const markdownUrl = ORIGIN ? ORIGIN + markdownPath : GITHUB_DOCS + page.repoSource;
-    const markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
+    let markdown = pageMarkdown(page.tokens, raw => rewriteMarkdown(raw, page.source), page.part ? page.title : undefined);
+    let bodyHtml: string;
+    if (page.path === '/' && page.source === 'site/pages/root.md') {
+      const { benchmarkHtml, benchmarkMarkdown } = await import('./benchmarks.ts');
+      markdown += `\n\n${benchmarkMarkdown}`;
+      // The landing component renders the introduction and the trial prompt.
+      const start = blocks.findIndex(b => b.kind === 'heading' && b.href === 'design-principles');
+      if (start < 0) throw new Error('Expected the design principles in pages/root.md');
+      bodyHtml = `<section class="principles">${renderBlocksHtml(blocks.slice(start), page.path)}</section>${benchmarkHtml}`;
+    } else {
+      bodyHtml = renderBlocksHtml(blocks, page.path);
+    }
     const body = `${markdown}\n${page.route === 'docs' ? homeMarkdown() : ''}`;
     writeFileSync(join(MARKDOWN, `${page.route}.md`), body);
     if (!page.hidden) {
       const { route, path, title, description } = page;
       const digest = createHash('sha256').update(body).digest('hex');
-      const info = { path, title, description, modificationDate: isoDateOf(page.repoSource), headings: markdownHeadings(body), digest };
+      const moved = page.version === LATEST_VERSION ? movedHeadings.get(path) : undefined;
+      const info = {
+        path,
+        title,
+        description,
+        modificationDate: isoDateOf(page.repoSource),
+        headings: markdownHeadings(body),
+        ...(moved?.length ? { moved: Object.fromEntries(moved) } : {}),
+        digest,
+      };
       writeFileSync(join(TOOL_MARKDOWN, `${route}.json`), JSON.stringify(info));
     }
     const pageTab = built.tabs.find(t => t.routes.includes(page.route))?.id ?? 'home';
     // The gallery has a document but no entry in the public page index.
     const bodyFile = join(OUT, 'bodies', posix.resolve('/', page.path), 'index.html');
     mkdirSync(dirname(bodyFile), { recursive: true });
-    writeFileSync(bodyFile, renderBlocksHtml(blocks as Block[], page.path));
+    writeFileSync(bodyFile, bodyHtml);
     const data = {
       slug: page.route,
       version: page.version,
@@ -886,22 +921,6 @@ const nav = {
 const allPages = builtVersions.flatMap(built => built.pages);
 const allListed = builtVersions.flatMap(built => built.listed);
 const allDocs = builtVersions.flatMap(built => built.docs);
-
-// Bookmarks use the original document's heading IDs. Headings still on that page take precedence.
-const movedHeadings = new Map<string, [string, AnchorTarget][]>();
-for (const doc of latestBuilt.docs) {
-  const { path, source, split, movedSectionsFrom: from } = doc.nav;
-  if (split && mainPath(source)) {
-    const sectionPaths = new Set(doc.sections.map(({ anchor }) => `${path}/${anchor}`));
-    movedHeadings.set(path, [...doc.anchors].filter(([, target]) => sectionPaths.has(target.path)));
-  }
-  if (!from) continue;
-  const current = latestBuilt.docs.find(d => d.nav.path === from);
-  if (!current || current === doc || split || current.nav.split || movedHeadings.has(from)) {
-    throw new Error(`Cannot forward sections from ${from} to ${path}. Use two distinct, unsplit guides and one destination per path.`);
-  }
-  movedHeadings.set(from, [...doc.anchors].filter(([id]) => !current.anchors.has(id)));
-}
 
 const toListedEntry = (built: BuiltVersion) => (p: SitePage) => ({
   version: p.version,

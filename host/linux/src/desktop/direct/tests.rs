@@ -18,7 +18,7 @@ fn seeded_first_frame_refuses_unknown_inputs_and_geometry() {
     let first = First::lower(&plan).unwrap();
     assert_eq!(first.size, 16);
     assert_eq!(first.table.height, 48);
-    assert_eq!(first.table.rows[1].caption, "Seat 1");
+    assert_eq!(first.table.rows.at(1).caption, "Seat 1");
     assert_eq!(first.table.fill(1), 0x222332ff);
 
     let active = contract::compile(&LIST.replace("picked = -1", "picked = 1")).unwrap();

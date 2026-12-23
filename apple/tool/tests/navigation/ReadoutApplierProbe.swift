@@ -380,7 +380,9 @@ typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
 @MainActor func applyTextSelection(
   _ host: SessionView, _ id: UInt32, _ view: UIView, _ enabled: Bool
 ) {}
-@MainActor func refreshFitDetents(_ host: SessionView, _ geometry: [UInt32]) {}
+@MainActor func refreshFitDetents(
+  _ host: SessionView, _ frames: Set<UInt32>, _ touched: Set<UInt32>
+) {}
 @MainActor func addVectorTouched(_ touched: inout Set<UInt32>, _ rev: Revision, _ snap: Snapshot) {}
 @MainActor func addGlyphTextTouched(_ touched: inout Set<UInt32>, _ rev: Revision) {}
 @MainActor func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
@@ -477,7 +479,8 @@ final class SessionView: UIView {
     onAppearance?()
   }
   func updateShortcutMenu(_: Revision, _: Bool, _: [UInt32]) {}
-  func applyButtonHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
+  func applyViewlessHint(_: ExactSceneNode, _: Snapshot) {}
+  func applyControlHint(_: UIView, _: ExactSceneNode, _: Snapshot) {}
   func updateDocumentTitle(contextChanged: Bool, revision: SceneRevision) {}
   func headingFont(_ id: UInt32) -> UIFont? { nil }
   func styledFont(_ id: UInt32, _ font: UIFont) -> UIFont { font }

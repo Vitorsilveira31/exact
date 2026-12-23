@@ -66,6 +66,84 @@ fn seeded_source_counter() {
     }
 }
 
+const EDITOR: &str = include_str!("../../../../../../toolchain/android/editor.contract");
+
+#[test]
+fn seeded_source_negative_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    write_contract(dir.path(), &EDITOR.replace(r#"["One", "Two"]"#, "[-1, 2]"));
+    android::compile(dir.path(), None, true).unwrap();
+}
+
+#[test]
+fn seeded_source_nested_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let nested = EDITOR.replace("\r\n", "\n").replace(
+        "for row in rows key=row:\n        ",
+        "for outer in rows key=outer:\n        for row in rows key=row:\n          ",
+    );
+    assert!(nested.contains("for outer in rows key=outer:"));
+    write_contract(dir.path(), &nested);
+    android::compile(dir.path(), None, true).unwrap();
+    write_contract(dir.path(), &nested.replace("key=row", "key=outer"));
+    assert!(android::compile(dir.path(), None, true)
+        .unwrap_err()
+        .contains("host-pack"));
+}
+
+#[test]
+fn seeded_source_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_contract(app, EDITOR);
+    let plan = android::compile(app, None, true).unwrap();
+    assert!(!exact_core_plan::lists::places(&plan));
+    assert!(!exact_core_plan::needs_date_picker(&plan));
+    assert!(!exact_core_link::plan_uses_field_commands(&plan));
+    assert!(!exact_core_link::plan_uses_growing_textarea(&plan));
+    assert!(!exact_core_link::plan_uses_element_scroll(&plan));
+    let mut session = exact_core_link::boot(
+        &plan,
+        1,
+        Default::default(),
+        exact_core_plan::StyleColumn::Material,
+    )
+    .unwrap();
+    let field = session.target("name").unwrap();
+    for value in ["Ada", "Bea", ""] {
+        session
+            .dispatch(field, EventKind::Input, Some(exact_plan::Value::str(value)))
+            .unwrap();
+        assert_eq!(session.target("status").is_some(), !value.is_empty());
+        let reader = session.reader();
+        let texts: Vec<_> = (0..)
+            .map_while(|i| reader.node_at(i))
+            .map(|node| node.text.try_string().unwrap())
+            .filter(|text| text.contains(": "))
+            .collect();
+        assert_eq!(texts, [format!("One: {value}"), format!("Two: {value}")]);
+    }
+    for seed in [
+        EDITOR.replace("input value", "input type=\"password\" value"),
+        EDITOR.replace("value=draft", "value=\"fixed\""),
+        EDITOR.replace("key=row", "key=draft"),
+        EDITOR.replace("key=row", "key=`${row}:${draft}`"),
+        EDITOR.replace("input=edit", "change=edit"),
+    ] {
+        write_contract(app, &seed);
+        let error = android::compile(app, None, true).unwrap_err();
+        assert!(error.contains("host-pack"), "{error}\n{seed}");
+    }
+}
+
+#[test]
+#[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
+fn source_build_packages_editor_from_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    write_contract(dir.path(), EDITOR);
+    export_apk(&package_source(dir.path()), "EXACT_ANDROID_EDITOR_APK");
+}
+
 #[test]
 fn seeded_conditional_inline_background() {
     for branch in ["", "        text \"old\"\n      else:\n"] {
@@ -86,7 +164,7 @@ fn seeded_conditional_inline_background() {
 }
 
 #[test]
-fn seeded_installed_counter_and_card_require_matching_recipes() {
+fn seeded_installed_plain_hosts_require_matching_recipes() {
     let dir = tempfile::tempdir().unwrap();
     let core = dir.path();
     let app = core.join("app");
@@ -114,6 +192,7 @@ fn seeded_installed_counter_and_card_require_matching_recipes() {
             COUNTER,
             COUNTER.replace("count + 1", "count + 2"),
         ),
+        ("editor", EDITOR, EDITOR.replace("draft !=", "draft ==")),
         ("card", card, card.replace("padding=8", "padding=9")),
     ] {
         fs::write(&source, body).unwrap();
@@ -130,6 +209,12 @@ fn seeded_installed_counter_and_card_require_matching_recipes() {
         assert!(check().unwrap_err().contains("Restage"));
         assert!(prepare().err().unwrap().contains("Restage"));
     }
+    fs::write(&source, EDITOR.replace("Editing", "Typing")).unwrap();
+    check().unwrap();
+    assert!(prepare().is_ok());
+    fs::write(&source, EDITOR.replace("One", "Other")).unwrap();
+    assert!(check().unwrap_err().contains("Restage"));
+    assert!(prepare().err().unwrap().contains("Restage"));
     write_app(&app, CARD);
     check().unwrap();
     fs::remove_file(image).unwrap();

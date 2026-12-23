@@ -24,7 +24,7 @@ use exact_apple_tool::{
         prebuilt::compile_clock_object,
         scene_headers,
     },
-    reject_if, root, run_swift, sdk_tool, selection, strings,
+    reject_if, root, run_swift, sdk_tool, strings,
 };
 use exact_diag::{ids, Diagnostic, Range};
 use exact_plan::Plan;
@@ -128,7 +128,7 @@ macro_rules! apple_tool {
     };
 }
 
-fn resolve(path: &Path) -> Result<PathBuf, String> {
+pub(super) fn resolve(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize()
         .map_err(|e| format!("resolve {}: {e}", path.display()))
 }
@@ -201,12 +201,11 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
     // Swift can ignore the AppKit version in DragLinks and TabStrip after an unversioned
     // canImport(AppKit) in Scene.swift or a package.
     sources.extend([work.join("Links.swift"), work.join("Scene.swift")]);
-    if calls {
-        sources.push(ws.join("apple/native-views/AppWorker.swift"));
-    }
+    sources.extend(calls.then(|| ws.join("apple/native-views/AppWorker.swift")));
     let chrome = s.has_window_registry();
     let shadow = s.box_shadow && s.native_hints;
-    let rules = chrome || s.has_menu_host() || s.field || s.field_keys;
+    let menus = s.has_menu_host();
+    let rules = chrome || menus || s.field || s.field_keys;
     sources.extend(rules.then(|| dir.join("WorkspaceRules.swift")));
     sources.extend(s.workspace.then(|| work.join("Workspace.swift")));
     for (enabled, name) in [
@@ -217,8 +216,8 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
         (s.scroll, "RowRecycle"),
         (s.router, "Router"),
         (s.dialogs, "Dialogs"),
-        (s.has_menu_host(), "Menus"),
-        (s.has_menu_host() && !s.menu_shortcuts, "NoMenuShortcuts"),
+        (menus, "Menus"),
+        (menus && !s.menu_shortcuts, "NoMenuShortcuts"),
         (s.form_controls && s.native_hints, "FormControls"),
         (shadow, "BoxShadow"),
         (chrome, "Chrome"),
@@ -252,9 +251,16 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             s.webview,
             "modules/packages/webview/swift/ExactWebView.swift",
         ),
+        (
+            s.archive_plan.images || s.video,
+            "apple/image-pipeline/ExactAppFiles.swift",
+        ),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
-        (s.vectors, "apple/vectors/swift/VectorRecord.swift"),
+        (
+            s.vectors || s.template_icons,
+            "apple/vectors/swift/VectorRecord.swift",
+        ),
         (s.transport, "apple/transport/Carrier.swift"),
     ] {
         if enabled {
@@ -502,19 +508,17 @@ impl PresentedApp {
         app: &Path,
         contents: &Path,
         config: &MacosAppConfig,
-        vectors: bool,
     ) -> Result<(), String> {
         let dir = contents.join("Resources");
         let write = |name: &str, bytes: &[u8]| {
             fs::write(dir.join(name), bytes).map_err(|e| format!("write {name}: {e}"))
         };
-        if let Some(envelope) = &self.origin_envelope {
-            write("origin.plan", envelope)?;
-        } else {
-            write("plan.bin", &self.plan_bytes)?;
+        match &self.origin_envelope {
+            Some(envelope) => write("origin.plan", envelope)?,
+            None => write("plan.bin", &self.plan_bytes)?,
         }
-        if vectors {
-            let bytes = exact_vector::bake_uikit(&self.plan)
+        if exact_apple_stamp::vectors::needed(&self.plan) {
+            let bytes = exact_apple_stamp::vectors::bake(&self.plan)
                 .map_err(|e| format!("bake vectors.bin: {e}"))?;
             write("vectors.bin", &bytes)?;
         }
@@ -545,11 +549,7 @@ pub fn record_signing_plan(
     blockers: &mut Vec<String>,
 ) -> Result<Option<&'static str>, String> {
     // A plan checks signing inputs without staging or validating bundle resources.
-    if !app_dir.join("modules").is_dir()
-        || !contract::Manifest::read(app_dir)?.json["grants"]
-            .as_array()
-            .is_some_and(|grants| grants.iter().any(|g| g == local::APPLE_SIGN_IN))
-    {
+    if !app_dir.join("modules").is_dir() || !crate::admit::granted(app_dir, local::APPLE_SIGN_IN)? {
         return Ok(None);
     }
     let (plan, ..) = compile_mapped_app(app_dir, None).map_err(|e| e.to_string())?;
@@ -615,7 +615,9 @@ pub fn build_artifacts(
         let mut finding = Diagnostic::new(ids::CHECK_FINDING, reason);
         finding.range = fs::read_to_string(app_dir.join("app.json"))
             .ok()
-            .and_then(|text| crate::workspace::workspace_range(&text, "host.macos.manifest"));
+            .and_then(|text| {
+                crate::workspace::workspace_range("app.json", &text, "host.macos.manifest")
+            });
         BuildError::Source(vec![finding])
     })?;
     if let Some(id) = &options.bundle_id_override {
@@ -934,7 +936,7 @@ fn build_compiled(
         None
     };
 
-    compiled.stage(app_dir, &contents_dir, &config, selected.vectors)?;
+    compiled.stage(app_dir, &contents_dir, &config)?;
     let delivery_json =
         crate::links::updates::record_host(delivery_json, &selected, (plan, &compiled.plan_bytes))?;
     apple_tool!("write Mac update manifest" =>
@@ -1051,6 +1053,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "transport/Carrier.h",
         "transport/Carrier.swift",
         "vectors/swift/VectorRecord.swift",
+        "image-pipeline/ExactAppFiles.swift",
     ] {
         let path = apple.join(source);
         let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -1132,7 +1135,6 @@ pub fn build_dev_generation_observing(
     let current = templates.join(".dynamic-template");
     let template_bundle = current.join("ExactDevHost.template.app");
     let template_exec = template_bundle.join("Contents/MacOS/ExactDevHost");
-    let vectors = selection::native(&compiled.plan, "Svg");
     config.name = "ExactDevHost".to_owned();
     let name = match generation {
         Some(id) => format!("ExactDevHost.app.gen-{id}"),
@@ -1148,7 +1150,7 @@ pub fn build_dev_generation_observing(
         // Rust's macOS copy clones on APFS and falls back to a regular copy.
         fs::copy(&template_exec, binaries.join("ExactDevHost")).map_err(|e| e.to_string())?;
         fs::create_dir_all(contents.join("Resources")).map_err(|e| e.to_string())?;
-        compiled.stage(&app_dir, &contents, &config, vectors)?;
+        compiled.stage(&app_dir, &contents, &config)?;
         run_tool!("codesign", "--force", "--sign", "-", &candidate_bundle =>
             "codesign failed on dev host")?;
         Ok::<_, String>((stage, candidate_bundle))

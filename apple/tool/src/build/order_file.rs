@@ -85,7 +85,7 @@ impl ValidatedOrderFile {
     /// Stages the validated bytes into an invocation-private file inside `dir` that is
     /// automatically removed on drop (closing TOCTOU and concurrent-build overwrite races).
     pub fn stage_private(&self, dir: &Path) -> Result<StagedOrderFile> {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(dir)?;
         let pid = std::process::id();
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);

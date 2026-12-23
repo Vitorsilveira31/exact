@@ -316,9 +316,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             record("regions.kept-unlinked", 1);
         }
         let columns = links.selected_columns::<SELECT>();
-        let region_styles = styles.copied().map(|mut s| {
+        let region_styles = links.region_styles::<SELECT>().map(|(unit, read)| {
+            let mut s = *unit;
             s.baked = s.baked.filter(|_| SELECT & MOUNTED_STYLE != 0);
-            (host, s)
+            (host, s, read)
         });
         if let Err(r) = links
             .region_shape::<SELECT>(p)
@@ -455,7 +456,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         if styled
             && b.is_style(StyleId::SafeArea)
             && code::binding_values::<SELECT>(p, &b, None, true, false, |value| {
-                exact_schema::safe_area::Ignore::from_plan(value.as_str()?).map(|_| ())
+                exact_schema::safe_area::Policy::from_plan(value.as_str()?, 0.).map(|_| ())
             })
             .is_none()
         {
@@ -997,8 +998,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
                 a.count_str("layout.overflow-axis", 1, true);
             }
         }
-        // The core sizes native buttons, progress indicators, and form control marks from
-        // schema metrics (`LLP 1069.001`).
+        // The core sizes controls from schema metrics (LLP 1069.001).
         let (button, button_box) = match name {
             Some("Control") => {
                 let button = sites::button(p, &n);
@@ -1018,6 +1018,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
             if let Some(key) = match h.event {
                 E::Drop if !node_bindings(p, &n).any(|b| b.is_prop(PropId::DropAccept)) => {
                     Some("handlers.drop-target")
+                }
+                #[cfg(not(exact_core_no_std))]
+                E::Pan if host == AndroidCanvas && presentation::owns_drag(p, &n) => {
+                    Some("handlers.pan-target")
                 }
                 E::Selectionchange if uikit && !native_tables::editor(p, &n, Site::SELECTION) => {
                     Some("handlers.selectionchange-target")
@@ -1462,7 +1466,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32>(
         (columns.admit)(p, &mut a);
     }
     #[cfg(any(exact_native, not(exact_core_no_std)))]
-    let sheet_host = apple || host == AndroidCanvas;
+    let sheet_host = if uikit { UIKit } else { host };
     #[cfg(exact_native)]
     if let Some(native) = links.native.filter(|_| native_required != 0) {
         native.admit(p, sheet_host, &mut a);

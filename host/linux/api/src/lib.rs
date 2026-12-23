@@ -994,6 +994,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | GridTemplateColumns
                         | AspectRatio
                         | Display
+                        | SafeArea
                         | BoxSizing
                         | BackgroundColor
                         | FontSize

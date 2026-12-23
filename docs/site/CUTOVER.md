@@ -86,6 +86,6 @@ After the docs workflow's `Publish` step succeeds on `main`, check [the live sit
 
 1. Verify the content signals and sitemap URL in `/robots.txt`. Both `/sitemap.xml` and `/sitemap.md` should list only Latest. Follow every link in `/llms.txt`. Its single archive footnote should link to every version's index.
 2. Repeat the redirect checks. Confirm that `/docs/<old>/start` and `/docs/<old>/llms.txt` return 200 with `X-Robots-Tag: noindex`. Request both Latest and archived pages with `Accept: text/markdown` and with a client listed in `AI_USER_AGENTS`. Compare each response with its `.md` copy and check that both name the HTML page in their canonical `Link` header.
-3. Check both agent catalogs, `/mcp/server-card` and `POST /ask`. On `POST /mcp`, list the tools and call `search_docs`, `get_page_markdown` and `get_site_overview`.
+3. Check both agent catalogs, `/mcp/server-card` and `POST /ask`. On `POST /mcp`, list the tools and call `search_docs`, `get_page_info`, `get_page_markdown` (whole page and one section), `list_sections` and `get_site_overview`.
 4. Add `!https://exact.expo.dev/docs/<old>/**` to the Algolia Crawler's `pathsToMatch` exclusions for `exact_docs`. Start a fresh crawl. Confirm that keyboard search, `/ask` and `search_docs` return Latest results and no archived hits.
 5. Annotate the cutover date in the site's GA4 property. Reset the `exact-docs-watcher` cursor to the cutover on `main` and resume it. Remove any temporary migration branch once production checks pass.

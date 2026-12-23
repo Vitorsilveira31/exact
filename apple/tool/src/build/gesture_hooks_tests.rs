@@ -1,6 +1,64 @@
 use super::SwiftHooks;
 
 #[test]
+fn stamp_templates_link_gesture_readers_even_for_a_text_placeholder() {
+    let plan = contract::compile(include_str!("../../../development/app.contract")).unwrap();
+    use crate::build::{
+        core_product::{Own, Selected},
+        prebuilt::Recipe,
+        BuildAction, ResidentKind,
+    };
+    let pack = Recipe::SIMULATOR_PACK;
+    let interactive = Recipe::new(ResidentKind::Core);
+    for (action, resident, template) in [
+        (BuildAction::LinkOwn(Own::DynamicCore), None, true),
+        (BuildAction::Compile, Some(&pack), true),
+        (BuildAction::Compile, Some(&interactive), false),
+        (
+            BuildAction::ModuleHost(std::path::Path::new("kit")),
+            None,
+            false,
+        ),
+        (BuildAction::LinkOwn(Own::Core), None, false),
+    ] {
+        let mut hooks = SwiftHooks {
+            transform: true,
+            ..Default::default()
+        };
+        hooks.select_gestures(&plan, &Selected::of(&action), resident);
+        let mut sources = Vec::new();
+        hooks.attach_optional_bridges(
+            &crate::root(),
+            false,
+            &plan,
+            true,
+            &mut String::new(),
+            &mut sources,
+        );
+        for reader in [
+            "AxisLayoutPan.swift",
+            "PanSelection.swift",
+            "AppleReorder.swift",
+        ] {
+            assert_eq!(
+                sources.iter().any(|path| path.ends_with(reader)),
+                template,
+                "{reader}"
+            );
+        }
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        for reader in [
+            "ExactGestureBridge.sync(",
+            "func dispatchGestureCommit(",
+            "return LayoutPan",
+        ] {
+            assert_eq!(links.contains(reader), template, "{reader}");
+        }
+    }
+}
+
+#[test]
 fn new_paint_inherits_a_transform_only_in_products_with_both_layers() {
     for (transform, gestures, motion) in [
         (false, false, false),
@@ -232,6 +290,72 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
                 "applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer"
             )),
             "{opacity}"
+        );
+    }
+}
+
+#[test]
+fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    let outer = r#"box-shadow="0 4px 12px #000000""#;
+    let inset = r#"box-shadow="inset 0 4px 12px #000000""#;
+    let conditional = r#"box-shadow=(on ? "none" : "0 4px 12px #000000")"#;
+    let sunken = "class=(on ? Sunken : Flat)";
+    let raised = "class=(on ? Raised : Flat)";
+    let motion = r#"animation="away 1s linear infinite""#;
+    let optional = "class=(on ? Still : Flat)";
+    let exit = r#"-exact-exit-animation="away 1s linear""#;
+    for (shadow, animation, reloadable, expected) in [
+        ("", motion, false, false),
+        (outer, "", false, false),
+        (inset, motion, false, false),
+        (outer, motion, false, true),
+        (conditional, motion, false, true),
+        (sunken, motion, false, false),
+        (raised, motion, false, true),
+        (outer, exit, false, false),
+        (outer, optional, false, false),
+        (
+            "box-shadow=\"0 4px 12px #000000\":\n      column width=8 height=8",
+            motion,
+            false,
+            false,
+        ),
+        ("", "", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes away:
+  0%, 100% translate="140px 0"
+style Sunken:
+  box-shadow="inset 0 4px 12px #000000"
+style Raised:
+  box-shadow="0 4px 12px #000000"
+style Still:
+  animation="none"
+style Flat:
+  opacity=1
+component App:
+  state on = false
+  view:
+    column width=80 height=80 {shadow} {animation}
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        assert_eq!(
+            sources.iter().any(|s| s.ends_with("ShadowKeyframes.swift")),
+            expected,
+            "{shadow} {animation} reloadable={reloadable}"
         );
     }
 }

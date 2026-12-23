@@ -101,6 +101,8 @@ test('a page answers at its path, and every other spelling of it redirects there
 
 test('an Exact 2 path goes to the Exact 3 page that covers it, or else to its archived copy', async () => {
   for (const [oldPath, target] of [
+    ['/docs/recipes/tools', '/docs/agents#declare-tools-in-your-app'],
+    ['/recipes/tools', '/docs/agents#declare-tools-in-your-app'],
     ['/reference/controls', '/docs/reference/controls'],
     ['/reference/contract-grammar/events', '/docs/reference/contract-grammar/events'],
     ['/docs/reference/contract-grammar/keys', '/docs/reference/contract-grammar/events#keys'],
@@ -482,7 +484,10 @@ test('the MCP endpoint and its card reach the worker through Pages, and its tool
   expect(await textOf(6, 'get_site_overview', {})).toBe(await (await fetch(`${origin}/llms.txt`)).text());
   const info = JSON.parse(await textOf(9, 'get_page_info', { path: '/docs/reference/web/lengths-and-paint' }));
   expect(info.headings.map((heading: { section?: string }) => heading.section)).toEqual([undefined, 'lengths-and-insets', 'repeating-tiles', 'box-shadows', 'browser-layout-and-style-defaults']);
-  expect(await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' })).toStartWith('# Lengths and paint\n## Box shadows\n');
+  const shadows = await textOf(10, 'get_page_markdown', { path: info.path, section: 'box-shadows' });
+  expect(shadows).toStartWith('# Lengths and paint\n## Box shadows\n');
+  expect(await textOf(12, 'get_page_markdown', { path: '/docs/reference/web', section: 'box-shadows' })).toBe(shadows);
+  expect(await textOf(13, 'get_page_markdown', { path: '/docs/learn/games', section: '14-a-page' })).toStartWith('# A page\n');
   expect(JSON.parse(await textOf(11, 'list_sections', { area: 'learn', section: 'Games' }))).toContainEqual({ section: 'Games', group: 'Write a game', title: 'A page', path: '/docs/learn/games/a-page' });
   expect(handshake.serverInfo.version).toMatch(/^\d{4}\.\d{1,2}\.\d{1,2}\+[0-9a-f]{12}$/);
   const card = await fetch(`${origin}/mcp/server-card`);
@@ -505,7 +510,7 @@ test('a bookmark that moved from a split guide opens a page with its heading', a
 });
 
 test("an article's section slugs are the IDs of its headings, in order", async () => {
-  const articles = latestPages.filter(({ path }: { path: string }) => path !== '/docs');
+  const articles = pages.filter(({ path }: { path: string }) => path !== '/' && path !== '/docs');
   for (const { path, route } of articles) {
     const { headings } = await Bun.file(resolve(site, `dist.pages/assets/markdown/tools/${route}.json`)).json();
     const html = await Bun.file(resolve(site, 'dist.pages', path === '/' ? 'index.html' : `${path.slice(1)}.html`)).text();

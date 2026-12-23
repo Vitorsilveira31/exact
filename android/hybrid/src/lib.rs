@@ -21,7 +21,10 @@ pub mod deadlines;
 mod delta;
 #[cfg(all(exact_native, exact_dialogs))]
 pub mod dialogs;
-#[cfg(exact_dynamic_colours)]
+#[cfg(any(
+    exact_dynamic_colours,
+    all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+))]
 pub mod dynamic_colours;
 pub mod entries_delta;
 pub mod fields;
@@ -57,8 +60,9 @@ pub mod video;
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub mod wall_clock;
 pub mod window;
+mod wire;
 
-pub use delta::wire_role;
+pub use delta::{wire_role, POSN_MAGIC};
 pub(crate) use measure::CachedMeasure;
 pub use measure::{AndroidMeasure, FixedMeasure};
 
@@ -70,7 +74,7 @@ pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
 pub use http::{
     decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
-    launch_requests, launch_urls, preload_stands_in, PendingHttp,
+    launch_urls, preload_stands_in, PendingHttp,
 };
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub use wall_clock::WallClockSample;
@@ -161,12 +165,17 @@ pub struct Session {
     pub(crate) cover_roots: BTreeSet<u32>,
     pub(crate) prev_quiet: BTreeMap<u32, (f32, f32, bool)>,
     pub(crate) sent_nodes: HashMap<u32, u32>,
+    pub(crate) sent_geom: HashMap<u32, crate::delta::SentGeom>,
+    pub(crate) sent_geom_walks: u64,
     pub(crate) sent_children: HashMap<u32, Vec<u32>>,
     pub(crate) sent_inert: BTreeSet<u32>,
     pub(crate) sent_entry_nodes: BTreeSet<u32>,
     #[cfg(all(exact_native, exact_scene_admission))]
     pub(crate) sent_scopes: HashMap<u32, material::ScopeKey>,
-    #[cfg(exact_dynamic_colours)]
+    #[cfg(any(
+        exact_dynamic_colours,
+        all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+    ))]
     pub(crate) dynamic_colours: dynamic_colours::DynamicColourState,
     pub(crate) gesture_nodes: BTreeSet<u32>,
     pub(crate) prev_gesture_styles: HashMap<u32, (u8, [u32; 6])>,
@@ -237,6 +246,8 @@ pub struct BootInputs<'a> {
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
+    #[cfg(any(test, exact_reduced_motion))]
+    pub reduced_motion: bool,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,
 }
@@ -353,6 +364,8 @@ impl Session {
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        #[cfg(any(test, exact_reduced_motion))]
+        engine.resize_preferences(inputs.reduced_motion.into());
         #[cfg(feature = "ibex-carrier")]
         let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]
@@ -429,12 +442,17 @@ impl Session {
             cover_roots: BTreeSet::new(),
             prev_quiet: BTreeMap::new(),
             sent_nodes: HashMap::with_capacity(512),
+            sent_geom: HashMap::new(),
+            sent_geom_walks: 0,
             sent_children: HashMap::with_capacity(256),
             sent_inert: BTreeSet::new(),
             sent_entry_nodes: BTreeSet::new(),
             #[cfg(all(exact_native, exact_scene_admission))]
             sent_scopes: HashMap::new(),
-            #[cfg(exact_dynamic_colours)]
+            #[cfg(any(
+                exact_dynamic_colours,
+                all(exact_native, any(exact_material_backdrop, not(target_os = "android")))
+            ))]
             dynamic_colours: dynamic_colours::DynamicColourState::default(),
             gesture_nodes: BTreeSet::new(),
             prev_gesture_styles: HashMap::new(),
@@ -802,12 +820,63 @@ impl Session {
             {
                 return false;
             }
+            #[cfg(all(
+                exact_dialogs,
+                exact_android_canvas,
+                any(exact_canvas_pans, not(exact_core_product))
+            ))]
+            let (kind, value) = {
+                use exact_scene::NativeEvent::{Pan, PanCancel, PanRelease};
+                // A deferred request can run callbacks. Validate the sample before consuming it.
+                if matches!(kind, Pan | PanRelease)
+                    && (!self.dialogs.deferred_invokers.is_empty()
+                        || self.dialogs.blocks_background_node(&self.snapshot, node))
+                {
+                    let Some(captured) = self.engine.pan_before_dialog(target, kind, &value) else {
+                        return false;
+                    };
+                    if !self.dialogs.blocks_background_node(&self.snapshot, node)
+                        && !self.invoker_changes_stack(now_ms)
+                    {
+                        (kind, value)
+                    } else if captured {
+                        (PanCancel, String::new())
+                    } else {
+                        return false;
+                    }
+                } else {
+                    (kind, value)
+                }
+            };
             let ev = Event::Native {
                 target,
                 kind,
                 request: 0,
                 value,
             };
+            #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
+            if matches!(
+                kind,
+                NativeEvent::Pan | NativeEvent::PanRelease | NativeEvent::PanCancel
+            ) {
+                let posted = exact_engine_api::ShownInputs::post_shown(
+                    &mut self.engine,
+                    self.shown_identity,
+                    revision,
+                    generation,
+                    ev,
+                );
+                // Earlier timer work may refuse a turn while the pan itself was accepted.
+                let accepted = posted == Verdict::Queued
+                    && self.drain_engine() != Verdict::Idle
+                    && self.engine.last_dispatch_verdict() == Verdict::Accepted;
+                #[cfg(exact_dialogs)]
+                self.engine.set_pan_shows(&[]);
+                if posted == Verdict::Queued {
+                    self.pump_loader(now_ms);
+                }
+                return accepted;
+            }
             self.run_displayed(revision, generation, ev.into(), now_ms, false)
         }
         #[cfg(not(exact_native))]
@@ -923,6 +992,15 @@ impl Session {
         self.engine
             .pop_surface_message()
             .map(|msg| (msg.target, msg.text))
+    }
+
+    /// Drain committed clipboard writes from the engine in action order (hostless test helper).
+    #[doc(hidden)]
+    pub fn take_clipboard_writes_for_test(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.engine
+            .take_clipboard_writes(|text| out.push(text.to_owned()));
+        out
     }
 }
 
