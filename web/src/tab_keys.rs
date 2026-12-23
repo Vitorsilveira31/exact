@@ -15,6 +15,7 @@ pub(crate) enum Script {
     Tabs,
     Guarded,
     Roving,
+    Menus,
 }
 
 pub(crate) fn select(plan: &Plan) -> Selection {
@@ -64,16 +65,18 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && !roles.contains("toolbar") {
                 authored.insert(id as u32);
             }
-            lists.insert(id as u32, roles);
+            lists.insert(id as u32, (roles, handles_keys));
         } else if button {
             members.push((id, roles, handles_keys));
         }
     }
     let mut roving = BTreeSet::new();
+    let mut guarded_openers = BTreeSet::new();
     // A single fixed menu item has no arrow destination. An automatic popover still takes focus.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys) in members {
-        let has = |prop| props::binding(plan, id, prop).is_some();
+        let has = |prop| props::has_prop(plan, id, prop);
+        let mut own_keys = handles_keys;
         let indexed = has(PropId::TabIndex);
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         let mut node = plan.node(exact_plan::NodesId(id as u32));
@@ -81,23 +84,21 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let child = node;
             node = plan.node(parent);
             changing |= child.arm != node.arm;
-            let Some(groups) = lists.get(&parent.0) else {
+            let Some((groups, group_keys)) = lists.get(&parent.0) else {
                 continue;
             };
+            own_keys |= group_keys;
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
-            let opens = |menu| {
-                props::binding(plan, menu, PropId::Popover).is_some()
-                    && props::direct(plan, menu, PropId::Popover) != Some("manual")
-            };
-            if tab && changing
+            let several = menu && !seen_menus.insert(parent.0);
+            if (tab || menu) && changing
                 || radio
                 || groups.contains("toolbar") && indexed
-                || menu && (changing || !seen_menus.insert(parent.0) || opens(parent.0 as usize))
+                || several
             {
                 roving.insert(parent.0);
             }
@@ -105,28 +106,37 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 break;
             }
         }
-    }
-    let mut script = None;
-    for (id, groups) in lists {
-        if authored.contains(&id) {
-            continue;
-        }
-        if roving.contains(&id) {
-            script = Some(Script::Roving);
-            break;
-        }
-        if groups.contains("tablist") {
-            script = Some(if authored.is_empty() {
-                Script::Tabs
-            } else {
-                Script::Guarded
-            });
+        if own_keys && has(PropId::Popovertarget) {
+            guarded_openers.insert(id as u32);
         }
     }
-    if script.is_none() {
-        authored.clear();
+    let automatic = |&id: &u32| {
+        props::binding(plan, id as usize, PropId::Popover).is_some_and(|binding| {
+            crate::plan::literal_string(plan, binding.expr)
+                .is_none_or(|value| value.is_empty() || value.eq_ignore_ascii_case("auto"))
+        })
+    };
+    let script = if seen_menus.difference(&authored).any(automatic) {
+        authored.extend(guarded_openers);
+        Script::Menus
+    } else if !roving.is_subset(&authored) {
+        Script::Roving
+    } else if lists
+        .iter()
+        .any(|(id, (roles, _))| roles.contains("tablist") && !authored.contains(id))
+    {
+        if authored.is_empty() {
+            Script::Tabs
+        } else {
+            Script::Guarded
+        }
+    } else {
+        return Selection::default();
+    };
+    Selection {
+        script: Some(script),
+        authored,
     }
-    Selection { script, authored }
 }
 
 pub(crate) fn emit(html: &mut Vec<u8>, root: Option<&str>, script: Script) {
@@ -168,20 +178,27 @@ fn rules() -> String {
             "selector": selectors, "direct": !row.descendants, "axis": axis,
             "orient": row.orientation, "press": row.press,
         });
+        if let Some(props::Disposition::Attribute(name, ..)) = row.tab_entry.map(props::disposition)
+        {
+            rules[row.role]["entry"] = name.into();
+        }
     }
     rules.to_string()
 }
 
 fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
-    let roving = script == Script::Roving;
+    let menus = script == Script::Menus;
+    let roving = menus || script == Script::Roving;
     let mut out = String::new();
     if roving {
         out = format!("(()=>{{const root={root},rules={};", rules());
-        out.extend(include_str!("tab-recovery.js").lines().map(str::trim));
+        let recovery = select_template(include_str!("tab-recovery.js"), "menus", menus);
+        out.extend(recovery.lines().map(str::trim));
     }
     let keys = select_template(include_str!("tab-keys.js"), "fragment", fragment);
     let keys = select_template(&keys, "guarded", script != Script::Tabs);
+    let keys = select_template(&keys, "menus", menus);
     let keys = select_template(&keys, "roving", roving);
     out.extend(keys.lines().map(str::trim));
     out.push_if(roving, "})();");

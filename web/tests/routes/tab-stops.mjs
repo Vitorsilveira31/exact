@@ -111,7 +111,7 @@ const recovery = {
   },
   async 'Tab leaves a menu popover in both directions'(p) {
     const menu="document.querySelector('[role=menu]')";
-    await p.evaluate(`${menu}.popover='auto';${node('before')}.popoverTargetElement=${menu}`);
+    await p.evaluate(`${node('before')}.popoverTargetElement=${menu}`);
     for(const [modifiers,destination] of [[0,'Bold'],[8,'before']]) {
       await click(p,'before');
       await focus(p,'open');
@@ -128,16 +128,20 @@ const recovery = {
   },
   async 'a menu takes focus from its button or the page when it opens'(p) {
     const menu="document.querySelector('[role=menu]')";
-    await p.evaluate(`${menu}.popover='auto';${node('before')}.popoverTargetElement=${menu}`);
+    await p.evaluate(`${node('before')}.popoverTargetElement=${menu}`);
     for(const [name,item,held] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save'],['ArrowUp','save',true],['Enter','open']]) {
       // While a page loads its code, it holds a press and sends it again later.
       if(held)await p.evaluate(`addEventListener('click',e=>{
         e.preventDefault();
         e.stopImmediatePropagation();
-        queueMicrotask(()=>e.target.click());
+        self.replay=()=>e.target.click();
       },{capture:true,once:true})`);
       await focus(p,'before');
       await key(p,name);
+      if(held){
+        await key(p,'KeyA','before');
+        await p.evaluate('replay()');
+      }
       await settle(p);
       assert.equal(await active(p),item,name);
       await stop(p,'menu',item);
@@ -165,19 +169,53 @@ const recovery = {
     await settle(p);
     assert.equal(await active(p),'save','autofocus keeps its item');
   },
+  async 'Up opens on the last eligible item while another popover closes'(p) {
+    await p.evaluate(`(()=>{
+      const other=document.body.appendChild(document.createElement('div'));
+      other.popover='auto';
+      other.showPopover();
+      const menu=document.querySelector('[role=menu]');
+      menu.appendChild(document.createElement('button')).disabled=true;
+      ${node('before')}.popoverTargetElement=menu;
+    })()`);
+    await focus(p,'before');
+    await key(p,'ArrowUp');
+    await settle(p);
+    assert.equal(await active(p),'save');
+  },
+  async 'a canceled Up leaves the next click on the first item'(p) {
+    const point=await p.evaluate(`(()=>{
+      const button=${node('before')};
+      button.popoverTargetElement=document.querySelector('[role=menu]');
+      button.addEventListener('click',e=>e.preventDefault(),{once:true});
+      button.focus();
+      const {x,y,width,height}=button.getBoundingClientRect();
+      return {x:x+width/2,y:y+height/2};
+    })()`);
+    await key(p,'ArrowUp','before');
+    for(const type of ['mousePressed','mouseReleased']){
+      await p.call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+    }
+    await settle(p);
+    assert.equal(await active(p),'open');
+  },
   async 'a group is entered at its checked or selected member'(p) {
     await focus(p,'blue');
-    await focus(p,'after');
+    await key(p,'Tab','after');
     await stop(p,'radiogroup','red');
+    await key(p,'Tab','red',8);
+    await focus(p,'after');
     await p.evaluate(`${node('red')}.ariaChecked='false';${node('blue')}.ariaChecked='true';
       ${node('one')}.ariaSelected='false';${node('two')}.ariaSelected='true'`);
     await stop(p,'radiogroup','blue');
     await stop(p,'tablist','two');
+    await walk(p,'Bold','two','blue','after');
     await focus(p,'one');
     await p.evaluate(`${node('two')}.ariaSelected='false';${node('three')}.ariaSelected='true'`);
     await stop(p,'tablist','one');
     await focus(p,'after');
     await stop(p,'tablist','three');
+    await keyFrom(p,'Bold','Tab','three');
   },
   async 'radio arrows press and menu arrows only focus'(p) {
     await focus(p,'red');
@@ -186,6 +224,7 @@ const recovery = {
     await stop(p,'radiogroup','blue');
     await key(p,'ArrowUp','red');
     assert.equal(await canceled(p,'ArrowRight','red',8),false);
+    await p.evaluate("document.querySelector('[role=menu]').removeAttribute('popover')");
     await focus(p,'open');
     await p.evaluate(`${node('save')}.onclick=()=>self.saved=true`);
     assert.equal(await canceled(p,'ArrowDown','save'),true);
@@ -708,6 +747,28 @@ export function tabStopTests({test,tab,afterAll}) {
     }
   },300000);
   for (const mode of ['release','dev']) {
+    test(`tab lists single menu item and authored toolbar keys/${mode}`,()=>serve('local-menu',mode,async p=>{
+      for(const name of ['Enter','ArrowDown','ArrowUp']){
+        await focus(p,'sort');
+        await key(p,name);
+        await settle(p);
+        assert.equal(await active(p),'name',name);
+        await key(p,'Enter','sort');
+      }
+      await focus(p,'tool');
+      await key(p,'ArrowDown');
+      await settle(p);
+      assert.equal(await active(p),'tool');
+      assert.equal(await p.evaluate(`${node('key')}.textContent`),'ArrowDown');
+    }),300000);
+    test(`tab lists enter at the selected route after traversal/${mode}`,()=>serve('routed-roving',mode,async p=>{
+      await click(p,'two');
+      for(const [verb,id] of [[null,'two'],['back','one'],['forward','two']]){
+        if(verb)await p.evaluate(`history.${verb}()`);
+        await fixtureReady(p,'selected route',`${node(id)}.ariaSelected==='true'`);
+        await walk(p,'before',id,'after');
+      }
+    }),300000);
     for(const [name,run] of Object.entries(recovery)){
       test(`tab lists recovery ${name}/${mode}`,()=>serve('local-recovery',mode,run),300000);
     }

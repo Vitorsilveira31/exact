@@ -16,8 +16,13 @@ fn tab_stop_publications() {
     .unwrap();
     for (kind, source) in [
         ("routed", ROUTED.into()),
+        (
+            "routed-roving",
+            ROUTED.replace("role=\"tab\"", "role=\"tab\" tabindex=0"),
+        ),
         ("routed-history", include_str!("history.contract").into()),
         ("local-live", LIVE.into()),
+        ("local-menu", MENU.into()),
         (
             "local-recovery",
             include_str!("focus-recovery.contract").into(),
@@ -108,6 +113,20 @@ const LIVE: &str = r#"component App
         text "After"
       input type="checkbox" checked=removed change=toggle aria-label="Hide first tab"
       text lastKey testId="last-key"
+"#;
+
+const MENU: &str = r#"component Sort:
+  state key = ""
+  action record(value: string):
+    key = value
+  view:
+    column:
+      button "Sort" popovertarget="sort" testId="sort"
+      column id="sort" popover="auto" role="menu" aria-label="Sort":
+        button "Name" popovertarget="sort" popovertargetaction="hide" testId="name"
+      row role="toolbar" aria-label="Tools" keyup=record:
+        button "Sort by" popovertarget="sort" testId="tool"
+      text key testId="key"
 "#;
 
 const REMOVABLE: &str = r#"component App:

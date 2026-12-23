@@ -81,10 +81,12 @@ fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
     for (popover, expected) in [
         ("", None),
         (r#" popover="manual""#, None),
-        (r#" popover="auto""#, Some(Script::Roving)),
+        (r#" popover="hint""#, None),
+        (r#" popover="""#, Some(Script::Menus)),
+        (r#" popover="auto""#, Some(Script::Menus)),
         (
             r#" popover=(kept ? "manual" : "auto")"#,
-            Some(Script::Roving),
+            Some(Script::Menus),
         ),
     ] {
         let compiled = contract::compile(&format!(
