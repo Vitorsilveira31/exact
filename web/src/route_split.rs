@@ -183,7 +183,10 @@ pub(crate) fn modal_attrs(value: &str, key: &str, role: bool) -> String {
 }
 
 /// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
-pub(crate) const MODAL_ESCAPE_JS: &str = "addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented||r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){e.preventDefault();turn(()=>{nav=routeMove('back',nav);});}});";
+pub(crate) fn modal_escape_js(plan: &Plan) -> String {
+    let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
+    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();turn(()=>{{nav=routeMove('back',nav);}});}}}});")
+}
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).
 pub(crate) fn append_cold_modal_attrs(
@@ -635,16 +638,20 @@ pub(crate) fn runtime_for(
             .iter()
             .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     js.push_str(&crate::output::split_input_js(plan));
+    // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
+    // one, and `split-tabs` releases the lists of the other stacks.
+    // A visit can be a form, and a field in it with the id `style` hides the form's own `style`.
     let mut source = include_str!("route-split.js").to_owned();
-    // Inner markers (`split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
+    // Inner markers (`split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
+        ("split-tabs", super::tab_contexts(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),
-        ("split-inert", crate::output::plan_has_inert(plan)),
+        ("split-inert", crate::output::covered_inert(plan)),
         ("split-embed", embed),
         ("split-control", controls),
         (

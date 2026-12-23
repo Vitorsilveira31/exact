@@ -225,13 +225,15 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mut state = State {
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
+        #[cfg(not(exact_core_product))]
+        sent: admitted.watch_sends.then(Box::default),
         plan: Some(plan.clone()),
         settled_ms: now_ms,
         now_ms,
         routes,
         split_geometry: (p.router.is_some()).then_some(split_geom),
         run: Some(evaluator),
-        theme: links.theme,
+        theme: crate::theme::SessionTheme::of(links.theme, p),
         columns: links.selected_columns::<SELECT>(),
         derives: vec![None; settled_len],
         mutation_start: p.slots.len() + resource_slots,
@@ -778,8 +780,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     style.publish(p, paint, turn, value.as_ref(), &mut journal, &refused_style)?;
                     Destination::Style(Box::new(style))
                 } else {
-                    let value = match links.theme {
-                        Some(t) => value.map(|v| (t.themed)(p, field, v)),
+                    let value = match &state.theme {
+                        Some(t) => value.map(|v| t.themed(p, field, v)),
                         None => value,
                     };
                     if let Err(err) = crate::field::publish::<SELECT>(

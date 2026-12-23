@@ -109,7 +109,7 @@ struct State {
     routes: Option<(MountedRoutes, crate::RouteLinks)>,
     /// The evaluator the product linked; boot refuses a stateful plan without one.
     run: Option<crate::RunLink>,
-    theme: Option<crate::ThemeLink>,
+    theme: Option<crate::theme::SessionTheme>,
     /// The carried columns' link, in a product whose plan sets a carried property.
     columns: Option<&'static crate::ColumnLink>,
     now_ms: f64,
@@ -127,6 +127,8 @@ struct State {
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
     validate_dialog_commands: bool,
+    #[cfg(not(exact_core_product))]
+    sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
     #[cfg(any(exact_host_appkit, exact_key_routes))]
     stopped_key: bool,
@@ -741,8 +743,8 @@ impl MountedRegion {
             .as_mut()
             .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
         let (mut nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
-        if let Some(theme) = image.state.theme {
-            (theme.rows)(p, &mut nodes);
+        if let Some(theme) = &image.state.theme {
+            theme.rows(p, &mut nodes);
         }
         Ok((nodes, live, None))
     }
@@ -1214,7 +1216,8 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         callee.turn = core::mem::take(&mut self.turn);
         callee.call_depth = self.call_depth + 1;
         let (action, args) = resolve_action_prop(plan, &mut callee, prop, args).map_err(trap)?;
-        callee.evaluate(plan, action, &args).map_err(trap)?;
+        let call = actions::Call::new(plan, action, &args).map_err(trap)?;
+        callee.evaluate(plan, call).map_err(trap)?;
         self.turn = callee.turn;
         Ok(())
     }
