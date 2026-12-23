@@ -168,10 +168,20 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
             percent(limit.expr) || states.any(|id| percent(plan.slots[id as usize].init))
         })
     };
+    // A negative margin makes a slot shorter than its row, and a computed one can be negative.
+    // Contract refuses both on this element, except in `margin-block`.
+    let overlaps = |margin| {
+        has_style(&row, margin)
+            && !style(&row, margin).is_some_and(|value| match value.as_str() {
+                Some(text) => !text.contains('-'),
+                None => matches!(value, Value::Number(n) if n >= 0.),
+            })
+    };
     (plan.regions_at(None, Some(arm)).next().is_none()
         && (passive || matches!(tag.as_str(), "a" | "button"))
         && in_flow(&row)
         && ![Height, MinHeight, MaxHeight].into_iter().any(relative)
+        && ![MarginTop, MarginBottom].into_iter().any(overlaps)
         && allows(&row, Display, &["block", "flex", "grid"]))
     .then_some(())?;
     // The platform button bezel can impose its own minimum height.

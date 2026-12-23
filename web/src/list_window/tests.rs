@@ -65,6 +65,9 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
         ("", r#"row height=(i > 5 ? "50%" : "auto")"#, none),
         ("", r#"row min-height=(i > 5 ? half : "24px")"#, none),
         ("", r#"row height=36 position="relative" top=4"#, none),
+        ("", "row height=36 margin-block=4", measured),
+        ("", "row height=36 margin-block=-20", none),
+        ("", "row height=36 margin-block=(i > 5 ? -4 : 4)", none),
         (r#"scroll-snap-type="y mandatory""#, "row height=36", none),
     ] {
         let source = format!(
