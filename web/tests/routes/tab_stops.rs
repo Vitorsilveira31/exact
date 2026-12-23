@@ -40,6 +40,13 @@ fn tab_stop_publications() {
   view:"#,
                 ),
         ),
+        (
+            "routed-command",
+            menu.replace(
+                r#"popovertarget="sort""#,
+                r#"commandfor="sort" command="show-popover""#,
+            ),
+        ),
         ("routed-menu", menu),
         ("routed-wake", wake_popover()),
         ("local-live", LIVE.into()),

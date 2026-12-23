@@ -168,6 +168,14 @@ const recovery = {
     await key(p,'ArrowDown');
     await settle(p);
     assert.equal(await active(p),'save','autofocus keeps its item');
+    await p.evaluate(`${node('save')}.autofocus=false;${node('before')}.popoverTargetElement=null;${node('before')}.commandForElement=${menu}`);
+    for(const command of ['toggle-popover','show-popover']) {
+      await p.evaluate(`${menu}.hidePopover();${node('before')}.command='${command}'`);
+      await focus(p,'before');
+      await key(p,'ArrowUp');
+      await settle(p);
+      assert.equal(await active(p),'save',command);
+    }
   },
   async 'Up opens on the last eligible item while another popover closes'(p) {
     await p.evaluate(`(()=>{
@@ -223,6 +231,16 @@ const recovery = {
     await opens('ArrowDown',items(true));
     await p.evaluate(`${node('after')}.focus();${items(false)}`);
     assert.equal(await active(p),'after','the focus went on before the items came');
+    const adds=(id,where)=>`${menu}.ontoggle=()=>{
+      ${menu}.ontoggle=null;
+      const item=document.createElement('button');
+      item.textContent=item.dataset.testid='${id}';
+      ${menu}.${where}(item);
+    }`;
+    for(const [name,id,where] of [['ArrowDown','first','prepend'],['ArrowUp','last','append']]) {
+      await opens(name,adds(id,where));
+      assert.equal(await active(p),id,`${name}, an item that the toggle action adds at that end`);
+    }
   },
   async 'a group is entered at its checked or selected member'(p) {
     await focus(p,'blue');
@@ -751,7 +769,7 @@ export function tabStopTests({test,tab,afterAll}) {
   for(const [kind,name,item] of [
     ['routed-menu','Enter','name'],['routed-menu','ArrowUp','date'],
     ['routed-menu','intercepted Up then Enter','name'],
-    ['routed-mouse','mouse','name'],['routed-wake','mouse','sort']
+    ['routed-command','Enter','name'],['routed-mouse','mouse','name'],['routed-wake','mouse','sort']
   ]){
     test(`tab lists popover press before the script loads/${kind}/${name}`,async()=>{
       await (built??=fixtures());
@@ -785,7 +803,8 @@ export function tabStopTests({test,tab,afterAll}) {
           await fixtureReady(p,'popover press',`${presses}!==${JSON.stringify(initial)}`);
           await settle(p);
           assert.equal(await p.evaluate(presses),'1');
-          assert.equal(await p.evaluate(`${node('sort')}.popoverTargetElement.matches(':popover-open')`),true);
+          const target=kind==='routed-command'?'commandForElement':'popoverTargetElement';
+          assert.equal(await p.evaluate(`${node('sort')}.${target}.matches(':popover-open')`),true);
           assert.equal(await active(p),item);
           assert.deepEqual(p.errors(),[]);
         } finally {held.resolve();await p.close();}

@@ -114,13 +114,18 @@ fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
 #[test]
 fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
     let row = r#" role="toolbar""#;
-    for (toolbar, button, kept) in [
-        (format!("{row} keydown=remember"), "", false),
-        (format!("{row} keyup=remember"), "", true),
-        (" keyup=remember".into(), "", false),
-        (row.into(), " keydown=remember", false),
-        (row.into(), " keyup=remember", true),
-        (String::new(), " keyup=remember", true),
+    let (target, command) = (
+        r#"popovertarget="sort""#,
+        r#"commandfor="sort" command="toggle-popover""#,
+    );
+    for (toolbar, menu, button, kept) in [
+        (format!("{row} keydown=remember"), target, "", false),
+        (format!("{row} keyup=remember"), target, "", true),
+        (" keyup=remember".into(), target, "", false),
+        (row.into(), target, " keydown=remember", false),
+        (row.into(), target, " keyup=remember", true),
+        (String::new(), target, " keyup=remember", true),
+        (String::new(), command, " keyup=remember", true),
     ] {
         let compiled = contract::compile(&format!(
             r#"component App:
@@ -130,7 +135,7 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
   view:
     column:
       row{toolbar}:
-        button "Sort" popovertarget="sort"{button}
+        button "Sort" {menu}{button}
       column id="sort" role="menu" popover="auto":
         button "Name" role="menuitem"
       text key
@@ -140,11 +145,14 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
         let plan = Plan::new(&compiled);
         let selection = select(&plan);
         assert!(selection.authored.is_empty());
-        let opener = selection
-            .guarded_openers
-            .iter()
-            .map(|id| props::direct(&plan, *id as usize, PropId::Popovertarget));
-        assert!(opener.eq(kept.then_some(Some("sort"))), "{toolbar}{button}");
+        let opener = selection.guarded_openers.iter().map(|id| {
+            let names = |prop| props::direct(&plan, *id as usize, prop);
+            names(PropId::Popovertarget).or(names(PropId::Commandfor))
+        });
+        assert!(
+            opener.eq(kept.then_some(Some("sort"))),
+            "{toolbar} {menu}{button}"
+        );
     }
 }
 

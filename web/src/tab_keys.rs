@@ -106,7 +106,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let site = exact_plan::NodesId(id as u32);
         // A toolbar can hear keyup through a nested group. Only the nearest group owns the stop.
         if !keyup_sites.is_empty()
-            && has(PropId::Popovertarget)
+            && (has(PropId::Popovertarget) || has(PropId::Commandfor))
             && crate::mode::ancestry(plan, Some(site)).any(|p| keyup_sites.contains(&p.0))
         {
             guarded_openers.insert(site.0);
