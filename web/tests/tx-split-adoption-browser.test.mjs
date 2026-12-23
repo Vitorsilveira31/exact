@@ -478,7 +478,8 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           : 'application/octet-stream';
         const body = readFileSync(fp);
         if (missing && ext === '.js') {
-          missing.push(pathname);
+          // A page that keeps asking gets no more answers, so the test can still read it.
+          if (missing.push(pathname) > 10) await Promise.withResolvers().promise;
           return new Response('not found', {status: 404});
         }
         const wait = ext === '.js' && held.find(({text}) => body.includes(text));
