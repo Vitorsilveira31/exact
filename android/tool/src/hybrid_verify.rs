@@ -20,6 +20,7 @@ use crate::world_table::{
 };
 use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, Target};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Cursor, Read, Seek};
@@ -685,6 +686,7 @@ pub(crate) fn verify_hybrid_with(
     };
     let mut dex_entries = Vec::new();
     let mut resources = native_views::resources::Receipt::default();
+    let mut notices = None;
     let mut shader_entry = None;
     let mut asset_entry = None;
     let descriptor =
@@ -711,6 +713,7 @@ pub(crate) fn verify_hybrid_with(
                 continue;
             }
             NOTICES => {
+                notices = Some(item);
                 sizes.resources += len;
                 continue;
             }
@@ -839,7 +842,16 @@ pub(crate) fn verify_hybrid_with(
         )?;
     }
 
-    native_views::check_release_class(&dex_classes, modules, resource_inventory)?;
+    let notice_digest = if let Some(item) = notices {
+        reject_if!(modules.is_none() => "{NOTICES} without Android providers. Rebuild the app.");
+        let mut hash = Sha256::new();
+        item.extract(&mut hash)
+            .map_err(|e| format!("{e} Rebuild the app."))?;
+        Some(hash.finalize().into())
+    } else {
+        None
+    };
+    native_views::check_release_class(&dex_classes, modules, resource_inventory, notice_digest)?;
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;

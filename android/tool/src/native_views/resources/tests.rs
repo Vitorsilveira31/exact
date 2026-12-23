@@ -44,7 +44,10 @@ fn seeded_only_raw_resources_go_without_a_known_extension() {
         ("res/raw/registration", true),
         ("res/raw-pt/registration.binarypb", true),
         ("res/raw/classes.dex", false),
+        ("res/raw/info.other.binarypb", false),
+        ("res/raw-/info", false),
         ("res/layout/card", false),
+        ("res/layout/xml", false),
         ("res/layout/card.binarypb", false),
     ] {
         let entry = verify::Entry {

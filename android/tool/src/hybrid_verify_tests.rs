@@ -782,8 +782,6 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
         b"BM\x00\x00".to_vec(),
         8,
     ));
-    // The license texts of the app's libraries.
-    entries.push(("assets/ExactNotices.txt".into(), b"Terms".to_vec(), 8));
     let refs: Vec<(&str, &[u8], u16)> = entries
         .iter()
         .map(|(n, b, m)| (n.as_str(), b.as_slice(), *m))
@@ -860,6 +858,12 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
             &b"avif"[..],
             0,
             "unexpected hybrid APK entry",
+        ),
+        (
+            "assets/ExactNotices.txt",
+            &b"Terms"[..],
+            0,
+            "ExactNotices.txt without Android providers",
         ),
         (
             "assets/images/photo.jpg",

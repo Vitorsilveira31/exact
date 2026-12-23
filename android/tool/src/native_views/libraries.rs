@@ -3,7 +3,7 @@ use crate::Result;
 use exact_module_schema::{local, ModuleSchema};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
+use std::io::Read;
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -25,7 +25,8 @@ struct Contribution {
 #[derive(Default)]
 pub(super) struct Libraries {
     pins: BTreeMap<String, Pin>,
-    notices: BTreeSet<String>,
+    seen_notices: BTreeSet<String>,
+    pub(super) notices: Vec<u8>,
     pub(super) resources: Resources,
     pub(super) refusals: Vec<String>,
 }
@@ -93,16 +94,12 @@ impl Libraries {
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            for digest in result.notices.drain(..) {
+            for digest in result.notices {
                 let entry = scratch.path().join(&digest);
-                // The libraries of two modules can have the same license text.
-                if self.notices.insert(digest) {
-                    let all = std::fs::File::options()
-                        .create(true)
-                        .append(true)
-                        .open(dir.join("ExactNotices.txt"));
-                    all.and_then(|mut all| all.write_all(&std::fs::read(entry)?))
-                        .map_err(|e| e.to_string())?;
+                if self.seen_notices.insert(digest) {
+                    std::fs::File::open(entry)
+                        .and_then(|mut file| file.read_to_end(&mut self.notices))
+                        .map_err(|e| format!("{id} license text: {e}"))?;
                 }
             }
         } else {
@@ -141,7 +138,6 @@ type Manifest = (String, Vec<u8>);
 
 fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec<String>) {
     let (source, data) = input;
-    let library = source.contains("!/");
     const ANDROID: &str = "http://schemas.android.com/apk/res/android";
     let mut refuse = |message: &str| {
         let line = format!("{source}: {message}");
@@ -209,10 +205,14 @@ fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec
             }
             (None, "uses-sdk", _) => {
                 let min = node.attribute((ANDROID, "minSdkVersion"));
-                // The target a library was built for changes nothing in the app.
+                let library = source.ends_with("!/AndroidManifest.xml");
                 let target = library && node.has_attribute((ANDROID, "targetSdkVersion"));
                 if !empty || attrs != usize::from(min.is_some()) + usize::from(target) {
-                    refuse("unsupported uses-sdk declaration. Keep only android:minSdkVersion.");
+                    refuse(if library {
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion and android:targetSdkVersion."
+                    } else {
+                        "unsupported uses-sdk declaration. Keep only android:minSdkVersion."
+                    });
                 }
                 let raw = min.unwrap_or("1");
                 let value = raw.trim();
@@ -262,9 +262,11 @@ def refuse(source, problem, remedy):
 
 def notice(source, text):
     digest = hashlib.sha256(text).hexdigest()
-    if digest not in notices:
+    entry = scratch / digest
+    if not entry.exists():
         notices.append(digest)
-        (scratch / digest).write_bytes(source.encode() + b'\n' + text + b'\n')
+        with entry.open('xb') as f:
+            f.writelines((source.encode(), b'\n', text, b'\n'))
 
 def resources(z, source, data, xml):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
@@ -282,7 +284,8 @@ def resources(z, source, data, xml):
     extract = not base.exists() and not refusals
     for e in entries:
         name = e.filename
-        if not re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)|res/raw(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_]+(?:[.]binarypb)?', name):
+        if not (re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name)
+                or re.fullmatch(r'res/raw(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_]+(?:[.]binarypb)?', name)):
             refuse(source + '!/' + name, 'unsupported Android resource path', 'Use a library with supported resource paths')
             continue
         if not extract:

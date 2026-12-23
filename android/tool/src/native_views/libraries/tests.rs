@@ -97,7 +97,8 @@ one = Path('modules/one/android')
 with zipfile.ZipFile(one/'map.aar', 'w') as z:
     z.writestr('AndroidManifest.xml', manifest)
     for path in ['proguard.txt', 'jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
-                 'assets/map.json', 'res/../escape.xml', 'libs/empty.jar']:
+                 'assets/map.json', 'res/../escape.xml', 'libs/empty.jar',
+                 'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb']:
         z.writestr(path, 'data')
 # A streaming ZIP writer puts the sizes and CRC after the entry.
 class Stream(io.BytesIO):
@@ -205,7 +206,14 @@ fn seeded_aar_prefab() {
 
 #[test]
 fn seeded_aar_resource_path() {
-    unsupported_entry("res/../escape.xml", "supported resource paths");
+    for file in [
+        "res/../escape.xml",
+        "res/layout/card",
+        "res/layout/card.binarypb",
+        "res/raw/info.other.binarypb",
+    ] {
+        unsupported_entry(file, "supported resource paths");
+    }
 }
 
 #[test]

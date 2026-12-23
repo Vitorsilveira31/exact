@@ -156,8 +156,8 @@ impl Receipt {
                 let Some((folder, file)) = rest.split_once('/') else {
                     return false;
                 };
-                let ext = file.rsplit_once('.').map(|(_, ext)| ext);
-                let raw = folder.split('-').next() == Some("raw");
+                let raw =
+                    folder == "raw" || folder.strip_prefix("raw-").is_some_and(|q| !q.is_empty());
                 !folder.is_empty()
                     && !file.is_empty()
                     && !file.starts_with('.')
@@ -167,8 +167,11 @@ impl Receipt {
                     && file
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
-                    && (ext.is_some_and(|ext| EXTENSIONS.contains(&ext))
-                        || raw && matches!(ext, None | Some("binarypb")))
+                    && match file.rsplit_once('.') {
+                        None => raw,
+                        Some((stem, "binarypb")) => raw && !stem.contains('.'),
+                        Some((_, ext)) => EXTENSIONS.contains(&ext),
+                    }
             })
         {
             bail!("unsupported Android APK resource {}", item.name);
