@@ -1,6 +1,6 @@
 //! Decoded immutable records retain their identity and their parsed fields.
 use crate::{active::events::replace_once, control_emission::choose, plan::Plan};
-use exact_plan::{bytecode::is_literal, Opcode, ResourcesId, TypeKind};
+use exact_plan::{bytecode::is_literal, Opcode, ResourcesId, ResourcesRow, TypeKind};
 
 /// Whether an answer keeps the records of the last one that did not change. A cache compares its
 /// inputs by content, and equal records compare at once only when they are the same objects.
@@ -13,17 +13,32 @@ pub(crate) fn retained(plan: &Plan) -> bool {
         }
         refreshed.extend(plan.mutation_refreshes.iter().map(|row| row.resource.0));
         (0..).zip(plan.resources.iter()).any(|(id, resource)| {
-            let kind = plan.type_(resource.ty).kind;
-            matches!(kind, TypeKind::List | TypeKind::Record)
+            has_records(plan, resource)
+                && !crate::resource::sources::platform(plan, resource)
+                && !crate::world::resource(plan, resource)
                 && plan.pagination(ResourcesId(id)).is_none()
                 && (refreshed.contains(&id)
                     || resource.keep
-                    || crate::active::resource_inputs(plan, resource)
-                        .any(|input| !is_literal(plan, plan.code(input))))
+                    || crate::active::resource_inputs(plan, resource).any(|input| {
+                        !is_literal(plan, plan.code(input))
+                            && crate::bindings::fixed_value(plan, input).is_none()
+                    }))
         })
     };
     !plan.resources.is_empty() && crate::expr::Helper::Parsed.needed(plan)
         || (facts.binding_graph.get() || facts.derive_cache.get()) && again()
+}
+
+/// Whether one answer is a list or a record. A resource with `each` gets an answer per item.
+fn has_records(plan: &Plan, resource: &ResourcesRow) -> bool {
+    crate::resource::sources::family_member(plan, resource).is_ok_and(|member| {
+        let answer = plan.type_(member.ty);
+        let kind = match (answer.kind, answer.elem) {
+            (TypeKind::Option, Some(some)) => plan.type_(some).kind,
+            (kind, _) => kind,
+        };
+        matches!(kind, TypeKind::List | TypeKind::Record)
+    })
 }
 
 pub(crate) fn wire(plan: &Plan, source: String, transaction: bool) -> Result<String, String> {

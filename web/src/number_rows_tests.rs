@@ -62,12 +62,31 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
     let beside = format!("{pages}\n  resource first = load(\"first\") as shape Row[]\n  derive one = first.filter(row => row.name.includes(query))");
     let written = format!("{declared}source word() -> string:\n  url \"https://rows.example/word\"\nsource write(name: string) -> Row:\n  url \"https://rows.example/rows/{{name}}\"\n  method \"POST\"\n");
     let after = format!("resource first = word() as shape string\n  {list}\n  mutation saved as shape Row refreshes rows");
+    let missing = declared.replace("Row[]:", "Row[]?:");
+    let optional = "resource reply = load(\"all\") as shape Row[]?\n  derive rows = reply ?? []";
+    // None of these repeats a record: the input cannot change, each item has a text for its
+    // answer, and the browser itself gives the size of its window.
+    let fixed = "state kind = \"all\"\n  resource rows = load(kind) as shape Row[]";
+    let words = format!("{declared}source word(id: string) -> string:\n  url \"https://rows.example/word/{{id}}\"\n");
+    let each = format!("{list}\n  state ids = [\"a\", \"b\"]\n  resource texts = word(id) for id in ids as shape string");
+    let sized = format!("type Facts = {{ width: number }}\n{declared}");
+    let window = format!("{list}\n  resource window = exactViewport() as shape Facts\n  derive wide = window.width > 600");
     let refresh = "refresh rows";
     let none = "query = \"\"";
     for (source, module, resource, action, kept) in [
         (declared, "", list, refresh, "row.value,row.decode(parsed)"),
         (declared, "", list, none, ""),
         (declared, "", by_query, none, "row.value,row.decode(parsed)"),
+        (
+            &missing,
+            "",
+            optional,
+            "refresh reply",
+            "row.value,row.decode(parsed)",
+        ),
+        (declared, "", fixed, none, ""),
+        (&words, "", &each, "refresh texts", ""),
+        (&sized, "", &window, "refresh window", ""),
         (graphql, "", list, refresh, "row.value,row.decode("),
         (declared, "", pages, "refresh pages", ""),
         (

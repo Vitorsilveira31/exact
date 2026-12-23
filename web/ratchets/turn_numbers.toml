@@ -2,4 +2,4 @@
 # Row-owned decimal caches link only with field parsing. Equal decoded records also link with
 # caches whose reads can be asked again.
 raw = 510
-brotli = 273
+brotli = 267
