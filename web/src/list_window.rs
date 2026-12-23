@@ -27,7 +27,7 @@ pub(crate) struct Window {
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
-    image_rows: bool,
+    pub image_rows: bool,
     pub lazy: bool,
     pub recycle: bool,
     pub item_only_key: bool,
@@ -179,11 +179,28 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         let mut texts = crate::active::access(plan, code, Opcode::Str).into_iter();
         texts.any(|id| plan.str(exact_plan::StrId(id)).contains('%'))
     };
-    // A state that nothing assigns prints its first value.
+    // A string can supply the height or select between fixed lengths. Check its writes too.
+    let relative_state = |id: u32| {
+        use exact_plan::TypeKind;
+        let slot = &plan.slots[id as usize];
+        let ty = plan.type_(slot.ty);
+        if ty.kind == TypeKind::String
+            || ty.kind == TypeKind::Option
+                && ty
+                    .elem
+                    .is_some_and(|t| plan.type_(t).kind == TypeKind::String)
+        {
+            return crate::option_color::literals(plan, id)
+                .is_none_or(|values| values.iter().any(|&s| plan.str(s).contains('%')));
+        }
+        percent(slot.init)
+    };
     let relative = |style| {
         first_style(plan, &row, style).is_some_and(|limit| {
-            let mut states = crate::active::access(plan, limit.expr, Opcode::LoadSlot).into_iter();
-            percent(limit.expr) || states.any(|id| percent(plan.slots[id as usize].init))
+            percent(limit.expr)
+                || crate::active::access(plan, limit.expr, Opcode::LoadSlot)
+                    .into_iter()
+                    .any(relative_state)
         })
     };
     // A negative margin makes a slot shorter than its row, and a computed one can be negative.
@@ -288,10 +305,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
         None => None,
     };
-    let mut image_rows = row.node_type == Image as u8;
+    let mut image_rows = tag == "img";
     let mut pins = keep.is_some() || can_pin(plan, &row);
     reached(plan, vec![(parent, row.arm)], |node| {
-        image_rows |= node.node_type == Image as u8;
+        image_rows |= node.node_type == Image as u8
+            && crate::projection::nodes::plan_element(plan, node)
+                .is_ok_and(|(tag, _)| tag == "img");
         pins |= can_pin(plan, node);
         true
     });
@@ -1214,9 +1233,16 @@ pub(crate) fn runtime(
             &template,
             &[
                 ("image-guard", pick(mixed_rows, "state.imageRows&&")),
-                ("image-preview", preview),
+                (
+                    "release-probe",
+                    pick(
+                        scoped,
+                        "scopeRetire(null,probe._scope);scopeRetire(probe._scope,null);",
+                    ),
+                ),
             ],
         )?;
+        let template = crate::routes::select_template(&template, "window-lazy", selection.lazy);
         let template =
             crate::routes::select_template(&template, "window-image", selection.image_rows);
         let extent = crate::control_emission::parts(

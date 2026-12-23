@@ -22,8 +22,11 @@ const roots = new Map([
   ['-limit-root', ['row min-height=96 ' + id + ':' + text, '']],
 ]);
 const retry = 'image `/row.svg?row=${position}&try=${picked}` alt="" loading="eager" width=60';
+const nested = 'view display="block" min-height=0 ' + id + ':\n                ' + retry + ' display="block"';
 const variants = new Map([
-  ['-nested-retry', 'view display="block" min-height=0 ' + id + ':\n                ' + retry + ' display="block"'],
+  ['-nested-retry', nested],
+  ['-throwing-retry', nested + '\n                for n in range(position == 0 && count > 84 && picked != 1 ? -1 : 0) key=n:\n                  text n.toString()'],
+  ['-remount-retry', retry + ' ' + id],
   ['-visit-retry', retry.replace('&try=', '&visit=${top(nav).name}&try=') + ' ' + id],
   ['-queued-retry', retry + ' ' + id],
   ['-sized-images', 'row min-height=96 ' + id + ':\n                image `/row.svg?row=${position}` alt="" width=60 height=48 loading="eager"'],
@@ -39,7 +42,15 @@ export function rootSource(source, selection) {
       return source + list.replace('testId="list"', 'testId="second"') + 'row min-height=96:\n                text position.toString()\n';
     }
     source = once(source, 'button press=divide(0) testId="refuse"', 'button press=pick(1) testId="retry"');
-    if (selection === '-nested-retry') return once(source, 'key=position - prepended', 'key=position');
+    if (selection === '-nested-retry') {
+      source = once(source, 'for position in', 'for position, index in');
+      source = once(source, 'row=${position}', 'row=${index}');
+    }
+    if (selection === '-nested-retry' || selection === '-throwing-retry') return once(source, 'key=position - prepended', 'key=position');
+    if (selection === '-remount-retry') {
+      source = once(source, 'text "Details" testId="detail"', 'button "Retry" press=pick(1) testId="detail"');
+      return once(source, 'button press=append', 'link "Open" href="/detail" testId="open"\n            button press=append');
+    }
     if (selection === '-visit-retry') {
       const body = source.slice(source.indexOf('      else:\n        column'));
       source = once(source, body, body.split('\n').slice(1).map(line => line.slice(2)).join('\n'));
@@ -77,7 +88,7 @@ component Card(n: number, pick: action(number)):
   return once(source, ' testId="list":', list + ' testId="list":');
 }
 
-export function registerRoots(test, withPage, { fill, frames, mounted, scroll }) {
+export function registerRoots(test, withPage, { changeDocument, fill, frames, mounted, scroll }) {
   for (const selection of roots.keys()) for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
     test(port + ' ' + mode + selection + ' mounts one row on each line near the viewport', () => withPage(port, mode, async page => {
       if (!selection.endsWith('-baked')) await fill(page, 84);
@@ -193,8 +204,27 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
       return listen.call(this, type, ...args);
     };
   }));
-  for (const selection of ['-visit-retry', '-nested-retry', '-queued-retry']) {
-    test(selection + ' restores only rows with changed image sources', () => withPage('element', 'release', async page => {
+  test('a prepend cannot remeasure another key while its slot still has the old index', () => {
+    // Defer the keyed patch to the next frame, leaving row 83 in the slot for row 71.
+    changeDocument('element-release-queued-retry', '-prepend', html =>
+      once(once(html, 'windowPatchBand(state,rows,keys);', '{}'),
+        'const measure=slot=>{', 'const measure=slot=>{window.measured?.push(slot.firstElementChild.dataset.testid);'));
+    return withPage('element', 'release', async page => {
+      await page.route('**/row.svg?row=*', route => route.abort());
+      await fill(page, 84);
+      await page.waitForFunction(() => document.querySelector('[data-testid=row-83]') &&
+        document.querySelector('[data-k=window-rail]').offsetHeight === 0);
+      await page.evaluate(() => {
+        window.measured = [];
+        document.querySelector('[data-testid=prepend]').click();
+      });
+      await frames(page);
+      expect(await page.evaluate(() => window.measured)).not.toContain('row-83');
+    }, '-queued-retry-prepend');
+  });
+  for (const selection of ['-visit-retry', '-remount-retry', '-nested-retry', '-throwing-retry', '-queued-retry']) {
+    const back = selection === '-visit-retry' || selection === '-remount-retry';
+    const check = async page => {
       await page.addStyleTag({ content: '[data-testid=list]{height:48px!important}' });
       await page.route('**/row.svg?row=*', route =>
         route.request().url().endsWith('&try=1') ? route.continue() : route.abort());
@@ -203,17 +233,27 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
       await page.waitForFunction(() => document.querySelector('[data-testid=row-83]') &&
         document.querySelector('[data-k=window-rail]').offsetHeight === 0);
       const click = id => page.getByTestId(id).evaluate(node => node.click());
-      if (selection === '-visit-retry') {
+      if (back) {
         await click('open');
         await page.getByTestId('detail').waitFor();
-        await click('retry');
-        await page.waitForFunction(() => document.querySelector('[data-testid=row-0]')?.offsetHeight === 96);
+        if (selection === '-remount-retry') {
+          await page.getByTestId('list').waitFor({ state: 'detached' });
+          await click('detail');
+        } else {
+          await click('retry');
+          await page.waitForFunction(() => document.querySelector('[data-testid=row-0]')?.offsetHeight === 96);
+        }
         await page.goBack();
         await page.getByTestId('detail').waitFor({ state: 'detached' });
-      } else if (selection === '-nested-retry') {
+      } else if (selection !== '-queued-retry') {
+        const before = await page.evaluate(() => window.firstBuilds);
         await click('append');
         await frames(page);
         expect(await rail(), 'only the 12 new rows need estimates').toBeLessThanOrEqual(12 * 96);
+        if (selection === '-nested-retry') {
+          expect(before).toBeGreaterThan(0);
+          expect(await page.evaluate(() => window.firstBuilds), 'append leaves the first failed row unrealized').toBe(before);
+        }
         await click('retry');
       } else {
         // Deliver a zero for the last slot between the append and the next placement.
@@ -224,8 +264,14 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
         })));
       }
       await frames(page);
-      expect(await rail()).toBe((selection === '-visit-retry' ? 84 : 96) * 96);
+      expect(await rail()).toBe((back ? 84 : 96) * 96);
       expect(await mounted(page)).toEqual([0, 1, 2]);
-    }, selection));
+    };
+    test(selection + ' restores only rows with changed image sources', () => {
+      if (selection !== '-nested-retry') return withPage('element', 'release', check, selection);
+      changeDocument('element-release' + selection, '-count', html =>
+        once(html, 'row._r=w.emit(', 'if(row._i===0)window.firstBuilds=(window.firstBuilds||0)+1;row._r=w.emit('));
+      return withPage('element', 'release', check, selection + '-count');
+    });
   }
 }

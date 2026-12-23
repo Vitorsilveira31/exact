@@ -40,6 +40,7 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
         ("", "row max-height=36", none),
         ("", r#"row max-height=36 overflow="hidden""#, measured),
         ("", r#"image "/a.png" alt="A" max-height=36"#, measured),
+        ("", r#"image "symbol:star" alt="A" max-height=36"#, measured),
         ("", "row min-height=36", measured),
         ("", r#"image "/a.png" alt="A" width=36 height=36"#, fixed),
         ("", r#"link href="https://a.example" height=36"#, measured),
@@ -72,6 +73,11 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
         ),
         ("", r#"button press=select(i) appearance="none""#, measured),
         ("", "row min-height=(i > 5 ? 36 : 24)", measured),
+        (
+            "",
+            r#"button press=select(i) height=(size == "small" ? 36 : 48)"#,
+            measured,
+        ),
         ("", r#"row height=36 max-height="50%""#, none),
         ("", r#"row height="50%""#, none),
         ("", r#"row height=(i > 5 ? "50%" : "auto")"#, none),
@@ -85,9 +91,11 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
         let source = format!(
             r#"component App
   state current = 0
+  state size = "small"
   state half = "50%"
   action select(i: number)
     current = i
+    size = "large"
   view
     list virtualized=true height=360 estimated-item-height=36 {list}
       for i in range(200) key=i
@@ -109,8 +117,39 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
             if row.starts_with("button") || row.starts_with("link") || row.contains("markup") {
                 assert!(window.pins, "{row}");
             }
-            assert_eq!(window.image_rows, row.starts_with("image"));
+            assert_eq!(
+                window.image_rows,
+                row.starts_with("image") && !row.contains("symbol:")
+            );
         }
+    }
+}
+
+#[test]
+fn percentage_heights_from_writes_and_props_need_the_list_as_containing_block() {
+    for property in ["height", "min-height", "max-height"] {
+        let source = format!(
+            r#"component App:
+  state h = "36px"
+  action resize:
+    h = "50%"
+  view:
+    column:
+      button "Resize" press=resize
+      Feed(h=h)
+      Feed(h="50%")
+
+component Feed(h: string):
+  view:
+    list virtualized=true height=360:
+      for i in range(84) key=i:
+        row {property}=h overflow="hidden":
+          text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        assert!(windows(&plan).is_empty(), "{property}");
     }
 }
 
@@ -118,6 +157,7 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
 fn a_shared_component_brings_its_image_and_its_button_to_the_row() {
     for (body, found) in [
         (r#"image "/a.png" alt=label"#, (true, false)),
+        (r#"image "symbol:star" alt=label"#, (false, false)),
         (
             "button press=pick(label) appearance=\"none\"\n        text label user-select=\"none\"",
             (false, true),

@@ -342,7 +342,7 @@ for (const mode of ['release','development']) {
     expect(await page.locator('[data-testid=row-0]').evaluate(row => row.style.contentVisibility)).toBe('auto');
   },'-unsupported'));
 }
-registerRoots(test, withPage, { fill, frames, mounted, scroll });
+registerRoots(test, withPage, { changeDocument, fill, frames, mounted, scroll });
 function seed(port, mode, name, pivot, substitute, source = '') {
   const key = port + '-' + mode;
   changeDocument(key, '-' + name, html => once(html, pivot, substitute), key + source);
