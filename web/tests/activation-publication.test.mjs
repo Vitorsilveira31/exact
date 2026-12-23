@@ -381,7 +381,7 @@ function silence(bytes = 40_000) {
 }
 
 test('an image or a sound that finishes before the script runs its action once', async () => {
-  const words = {photo: '', missing: '(message: string)', length: '(duration: number)', known: '', ready: '', started: '', moving: '', lost: '(message: string)'};
+  const words = {photo: '', missing: '(message: string)', empty: '', length: '(duration: number)', known: '', ready: '', started: '', moving: '', lost: '(message: string)'};
   const site = publicationFixture(build('media-', `component App:
   state heard = ""
   state song = "/sound.wav"
@@ -393,6 +393,7 @@ ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    h
     column:
       image "/photo.svg" alt="Photo" width=20 height=20 load=photo
       image "/none.svg" alt="Missing" width=20 height=20 error=missing
+      image "/empty.svg" alt="Empty" width=20 height=20 load=empty
       video src="/sound.wav" autoplay=true muted=true durationchange=length loadedmetadata=known canplay=ready play=started playing=moving
       audio src="/none.wav" controls=true error=lost
       audio src=song controls=true preload="auto" loadedmetadata=swap canplay=stale
@@ -413,27 +414,31 @@ ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    h
         }, true);
       });
       const arrive = (...events) => page.waitForFunction(events => events.every(event => sent.includes(event)), events);
-      const ends = ['load 0', 'error 1', 'playing 2', 'canplaythrough 2', 'error 3'];
+      const ends = ['load 0', 'error 1', 'load 2', 'playing 3', 'canplaythrough 3', 'error 4'];
       try {
         await page.goto(url.href, {waitUntil: 'commit'});
         if (early) {
-          await arrive(...ends, 'canplaythrough 4');
+          await arrive(...ends, 'canplaythrough 5');
           expect(await page.getByTestId('heard').textContent()).toBe('');
           gate.resolve();
         }
-        // The song that the swap asks for fails last. The page set its own reports as timers before that, so a timer set now runs after them.
-        await arrive(...ends, 'error 4');
-        await page.evaluate(() => new Promise(done => setTimeout(done)));
+        // The song that the swap asks for fails last. The page's own reports are timers from before that, and one can decode its image.
+        await arrive(...ends, 'error 5');
+        await page.evaluate(async () => {
+          await new Promise(done => setTimeout(done));
+          await Promise.allSettled([...document.images].map(image => image.decode()));
+        });
         const heard = (await page.getByTestId('heard').textContent()).trim().split(' ');
         expect(heard.sort(), `${early ? 'late' : 'prompt'} script`).toEqual(Object.keys(words).sort());
         expect(await page.evaluate(() => [...document.images].every(image => image.complete)), 'no image loads again').toBe(true);
-        expect(asked.sort()).toEqual(['/none.svg', '/photo.svg']);
+        expect(asked.sort()).toEqual(['/empty.svg', '/none.svg', '/photo.svg']);
       } finally { gate.resolve(); }
     }, async request => {
       const path = new URL(request.url).pathname;
       if (path.endsWith('.svg')) asked.push(path);
-      if (path === '/photo.svg') {
-        return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>', {headers: {'content-type': 'image/svg+xml'}});
+      if (path === '/photo.svg' || path === '/empty.svg') {
+        const size = path === '/photo.svg' ? 20 : 0;
+        return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"/>`, {headers: {'content-type': 'image/svg+xml'}});
       }
       if (path === '/sound.wav') return new Response(silence(), {headers: {'content-type': 'audio/wav'}});
       return path !== '/' ? new Response(null, {status: 404}) : reply(new ReadableStream({

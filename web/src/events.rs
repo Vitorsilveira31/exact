@@ -751,7 +751,8 @@ fn runtime_for(
         out.push_str(ROOT_CAPTURE);
     }
     // An image in the page's HTML can finish before this script listens. It then sends its event once more.
-    out.push_if(kinds.contains(&Load) || kinds.contains(&EventKind::Error), "{const type=row.event[0],src=n.currentSrc;let heard;if(n.complete&&src&&(type==='load'||type==='error')){n.addEventListener(type,()=>heard=1,{once:true});setTimeout(()=>heard||!n.complete||n.currentSrc!==src||(n.naturalWidth?'load':'error')!==type||n.dispatchEvent(new Event(type)));}}");
+    // A loaded SVG can have no width, and only its decoding tells it from a failed image.
+    out.push_if(kinds.contains(&Load) || kinds.contains(&EventKind::Error), "{const type=row.event[0],src=n.currentSrc;let heard;if(n.complete&&src&&(type==='load'||type==='error')){n.addEventListener(type,()=>heard=1,{once:true});setTimeout(async()=>{const loaded=n.naturalWidth||await n.decode().then(()=>1,()=>0);heard||!n.complete||n.currentSrc!==src||(loaded?'load':'error')!==type||n.dispatchEvent(new Event(type));});}}");
     out.push_str(if hooks.text_input {
         "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
     } else {
