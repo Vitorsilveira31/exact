@@ -266,3 +266,52 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
     assert!(quoted.contains("list-style-position:inside"));
     assert!(!quoted.contains("color-mix("));
 }
+
+#[test]
+fn the_body_takes_the_opaque_background_of_the_root() {
+    let publish = |root: &str| {
+        crate::expr_tests::build(&format!(
+            "component App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")\n"
+        ))
+        .unwrap()
+    };
+    let choice = |other: &str| format!("background-color=(on ? \"{other}\" : \"#f0b429\")");
+    for (root, body, follows) in [
+        (
+            "background-color=\"#102a43\"".into(),
+            "background-color:#102a43ff",
+            false,
+        ),
+        (
+            "color-scheme=\"dark\" background-color=\"light-dark(#fff, #000)\"".into(),
+            "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
+            false,
+        ),
+        (choice("#102a43"), "background-color:#f0b429ff", true),
+        // The body would show through these, or show where they end.
+        (choice("#102a4380"), "", false),
+        ("background-color=\"#102a4380\"".into(), "", false),
+        (
+            "width=\"50%\" background-color=\"#102a43\"".into(),
+            "",
+            false,
+        ),
+        (
+            "border-radius=8 background-color=\"#102a43\"".into(),
+            "",
+            false,
+        ),
+        ("opacity=0.5 background-color=\"#102a43\"".into(), "", false),
+        ("padding=8".into(), "", false),
+    ] {
+        let page = publish(&root);
+        let sheet = page.split_once("</style>").unwrap().0;
+        assert_eq!(
+            sheet.matches("body{").count(),
+            1 + usize::from(!body.is_empty()),
+            "{root}"
+        );
+        assert!(sheet.contains(&format!("body{{{body}")), "{root}: {sheet}");
+        assert_eq!(page.contains("new MutationObserver(f)"), follows, "{root}");
+    }
+}

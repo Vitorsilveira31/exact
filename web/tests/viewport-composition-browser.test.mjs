@@ -220,3 +220,48 @@ test('a page without a canvas observes fractional display density independently 
     await page.waitForFunction(() => Number(document.querySelector('[data-testid=width]').textContent) === window.innerWidth);
   });
 }, 30000);
+
+test("the body takes the color of the app's root", async () => {
+  // Enough script for a release to leave the session out until the first press.
+  const lines = Array.from({length:60}, (_, i) => `        text \`Line ${i}: \${night ? "dark" : "light"}\``);
+  await publications(`routes nav:
+  home "/"
+  about "/about"
+
+component App:
+  state night = false
+  action follow(url: string):
+    nav = go(nav, url)
+  action flip:
+    night = !night
+  view:
+    column testId="root" navigationKey=\`\${top(nav).id}\` navigate=follow color-scheme=(night ? "dark" : "light") background-color=(night ? "#102a43" : "#f0b429"):
+      if top(nav).name == "home":
+        link "About" href="/about"
+${lines.join('\n')}
+      if top(nav).name == "about":
+        text "About us"
+      button "Change" press=flip
+`, {}, async (page, url) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(10000);
+    const colors = () => page.evaluate(() => [document.body, document.querySelector('[data-testid=root]')].map(n => {
+      const {backgroundColor, colorScheme} = getComputedStyle(n);
+      return backgroundColor + ' ' + colorScheme;
+    }));
+    const day = 'rgb(240, 180, 41) light', night = 'rgb(16, 42, 67) dark';
+    await page.goto(url);
+    expect(await colors()).toEqual([day, day]);
+    await page.getByRole('button', {name:'Change'}).click();
+    await page.getByText('Line 0: dark').waitFor();
+    expect(await colors()).toEqual([night, night]);
+    await page.getByRole('link', {name:'About'}).click();
+    await page.getByText('About us').waitFor();
+    expect(await colors()).toEqual([night, night]);
+    await page.getByRole('button', {name:'Change'}).click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid=root]')).colorScheme === 'light');
+    expect(await colors()).toEqual([day, day]);
+    expect(errors).toEqual([]);
+  });
+}, 30000);

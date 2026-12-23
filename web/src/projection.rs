@@ -67,6 +67,7 @@ pub(crate) struct Page {
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
+    pub(crate) ground: crate::ground::Ground,
     pub drag_style: String,
     pub covered: bool,
     pub split_style: String,
@@ -481,6 +482,10 @@ pub(crate) fn project_plan<'p>(
         page.html.push_str("</script>");
         page.has_inline_script = true;
     }
+    if !page.ground.script.is_empty() {
+        page.html.push_str(&page.ground.script);
+        page.has_inline_script = true;
+    }
     if plan.view_nodes().any(|(site, _)| {
         props::literal(plan, site, PropId::AccessibilityRole).as_deref() == Some("tooltip")
             && props::literal(plan, site, PropId::Popover).as_deref() == Some("manual")
@@ -702,6 +707,9 @@ fn open(
     })?;
     if node.is_root {
         page.root_height |= styles::root_value(node.style);
+        if census.embed.is_none() && census.fragment.is_none() {
+            page.ground = crate::ground::of(plan, site, node.style, *live).map_err(unsupported)?;
+        }
     }
     if !*live
         && !*split
