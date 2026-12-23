@@ -209,14 +209,13 @@ pub(crate) fn project(
                 };
                 // Sibling templates share the first installed listener. A template can install it
                 // after this document has loaded.
-                let shared_script = if shared.tx_split {
+                let shared_script = if shared.tx_split && activates {
                     all_tabs.script
                 } else {
                     tabs.script
                 };
                 let script = tabs.script.and(shared_script);
-                census.authored_tab_keys =
-                    tabs.marks(shared_script.filter(|_| activates || script.is_some()));
+                census.authored_tab_keys = tabs.marks(shared_script);
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }

@@ -99,12 +99,23 @@ fn a_selected_arm_takes_precedence_without_changing_the_cached_guard() {
 
 #[test]
 fn only_an_automatic_menu_popover_selects_the_menu_exit() {
-    for (href, expected) in [("", None), (" href=\"/docs\"", Some((None, true)))] {
+    for (child, expected) in [
+        (r#"text "Docs""#, None),
+        (
+            "text:\n        text \"Docs\" href=\"/docs\"",
+            Some((None, true)),
+        ),
+        (r#"input aria-label="Find""#, Some((None, true))),
+        (
+            "row role=\"toolbar\":\n        button \"Bold\"",
+            Some((None, true)),
+        ),
+    ] {
         let text = format!(
-            "component App:\n  view:\n    column role=\"menu\" id=\"menu\" popover=\"auto\":\n      text \"Docs\"{href}\n"
+            "component App:\n  view:\n    column role=\"menu\" id=\"menu\" popover=\"auto\":\n      {child}\n"
         );
         let script = select(&Plan::new(&contract::compile(&text).unwrap())).script;
-        assert_eq!(script.map(|s| (s.keys, s.menu)), expected, "{href}");
+        assert_eq!(script.map(|s| (s.keys, s.menu)), expected, "{child}");
     }
     for (menu, expected) in [
         (r#"popover="auto""#, Some((None, true))),

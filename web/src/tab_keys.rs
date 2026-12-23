@@ -57,6 +57,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let button = node.node_type == NodeType::Control as u8
             || node.node_type == NodeType::Pressable as u8;
         let focusable = button
+            || node.node_type == NodeType::TextInput as u8
             || node.node_type == NodeType::Text as u8 && props::has_prop(plan, id, PropId::Href);
         if (role.is_none() && !focusable)
             || !crate::regions::included(&guarded, node.parent, node.arm)
@@ -95,6 +96,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys, button) in members {
+        // The nearest group owns the arrow keys. Every menu around it holds the focus.
+        let mut owned = !button;
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
@@ -110,7 +113,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
             held.insert(parent.0);
-            if !button {
+            if owned {
                 continue;
             }
             if handles_keys && (tab || radio || menu) {
@@ -123,15 +126,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             {
                 roving.insert(parent.0);
             }
-            if groups.len() == 1 {
-                break;
-            }
+            owned = groups.len() == 1;
         }
     }
     let mut keys = None;
     let mut menu = false;
     for (id, groups) in lists {
-        // A menu without a button or link never holds the focus. A shared component can hold one.
+        // A menu without a control or link never holds the focus. A shared component can hold one.
         menu |= groups.contains("menu")
             && (held.contains(&id) || !plan.component_uses.is_empty())
             && props::binding(plan, id as usize, PropId::Popover).is_some()
@@ -202,6 +203,7 @@ fn install(script: Script, fragment: bool) -> String {
     let mut out = String::new();
     if script.menu {
         // The browser moves focus once the key's dispatch is over, when the event has no phase.
+        // Alt+Tab switches windows, where the focus goes nowhere, but reaches buttons in Safari.
         // The lowest menu between the popover that lost focus and the one that gained it closes.
         out.push_str("(root=>{");
         out.extend(include_str!("menu-tab.js").lines().map(str::trim));

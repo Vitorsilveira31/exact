@@ -412,6 +412,22 @@ async function menus(p) {
   await focus(p, 'cut');
   await p.evaluate(`for(const type of ['keydown','keyup'])${node('cut')}.dispatchEvent(new KeyboardEvent(type,{key:'Tab',bubbles:true}));${node('after')}.focus()`);
   assert.deepEqual(await open(), ['menu'], 'a Tab that moved nothing is forgotten');
+  // Alt+Tab switches windows, but moves the focus to a button in Safari.
+  for (const [init, target, left] of [
+    ['altKey:true', null, ['menu']],
+    ['isComposing:true', 'after', ['menu']],
+    ['altKey:true', 'after', []],
+  ]) {
+    await focus(p, 'cut');
+    await p.evaluate(`${node('cut')}.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,${init}}));
+      ${target ? node(target)+'.focus()' : node('cut')+'.blur()'}`);
+    assert.deepEqual(await open(), left, `${init}, then focus on ${target}`);
+  }
+  await show('own-button');
+  await focus(p, 'held');
+  await p.evaluate(`${node('after')}.tabIndex=-1`);
+  await key(p, 'Tab');
+  assert.deepEqual(await open(), [], 'Tab off the page closes the menu');
 }
 
 // The routes share one script, whichever of them loaded first.
