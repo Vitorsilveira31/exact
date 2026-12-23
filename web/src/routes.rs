@@ -1071,6 +1071,9 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         })
         .collect::<Vec<_>>();
     let pane = match frames.as_slice() {
+        _ if !plan.route_splits.is_empty() => {
+            format!(r#"r.querySelector(`[data-exact-visit="${{visit[0]}}"]`)||{root}"#)
+        }
         [] => root,
         [frame] => format!(r#"r.querySelector(`[data-k$=',"${{visit[0]}}:0"]]']{frame}`)||{root}"#),
         _ => format!(
