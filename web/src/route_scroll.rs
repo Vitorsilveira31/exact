@@ -236,6 +236,15 @@ pub(crate) fn leave(plan: &Plan, event: &str) -> String {
     pick(!scroll_kinds(plan).is_empty(), note)
 }
 
+/// Who places the page that a first link opens. The browser goes to the part that the link names
+/// when the session has no scroll box to place.
+pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
+    pick(
+        scroll_kinds(plan).is_empty(),
+        format!("{url}.hash?undefined:"),
+    ) + "'manual'"
+}
+
 /// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.
 /// Keep the rest of each scroll path in case a static block skips its descendants.
 pub(crate) fn path_sites(plan: &Plan) -> std::collections::BTreeSet<u32> {
@@ -311,6 +320,11 @@ pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> St
             selectors.push(format!("[data-k^=n{id}]"));
         } else {
             selectors.push(format!(r#"[data-k=n{id}],[data-k^="n{id}["]"#));
+            let arm = plan.nodes.get(id).unwrap().arm;
+            if (plan.arm_path(arm)).any(|(arm, _)| plan.component_defs.iter().any(|d| d.arm == arm))
+            {
+                selectors.push(format!(r#"[data-k^="n{id}:"]"#));
+            }
         }
         if crate::projection::props::has_prop(plan, id, exact_kernel_style::PropId::Markup) {
             selectors.push(format!("[data-k^=m{id}-]"));

@@ -80,7 +80,7 @@ return verifiedRegion(path,i);}};"
     // Only the guard at the adoption site belongs to the patcher. App text can contain it too,
     // and a page with the text of that site stays awake.
     let at = unique_hook(&boot_body, ADOPT_ROW)?.end;
-    let guard = crate::tx_patch::REPEATED_KEY_GUARD;
+    let guard = crate::tx_patch::repeated_key_guard(plan);
     if boot_body[at..].starts_with(guard) {
         boot_body.replace_range(at..at + guard.len(), "");
     } else {
@@ -199,7 +199,7 @@ if(nv){\
 on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('/*native-link*/'))return;\
 const u=new URL(e.destination.url);if(u.origin!==location.origin)return;/*external*/\
-e.intercept({focusReset:'manual',scroll:u.hash?undefined:'manual',async handler(){/*leave*/try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.assign(e.destination.url);}}});});\
+e.intercept({focusReset:'manual',scroll:/*scroll*/,async handler(){/*leave*/try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.assign(e.destination.url);}}});});\
 on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());});\
 }else on(self,'popstate',()=>{if(!aw)wake().then(b=>b.onEntryChange({navigationType:'traverse'}),()=>location.reload());});\
 })();";
@@ -211,6 +211,7 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
         .replace("/*click*/", crate::active::events::replay_click(mouse))
         .replace("/*out*/", &external_guard(plan, "e.target?.closest?.('a')"))
         .replace("/*external*/", &external_guard(plan, "a"))
+        .replace("/*scroll*/", &crate::route_scroll::link_scroll(plan, "u"))
         .replace("/*leave*/", &crate::route_scroll::leave(plan, "e"));
     "<script>".to_owned() + &crate::sanitize::escape_inline_script(&script) + "</script>"
 }

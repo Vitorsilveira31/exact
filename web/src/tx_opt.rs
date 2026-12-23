@@ -681,6 +681,7 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let leave = route_scroll::leave(plan, "event");
+    let scroll = route_scroll::link_scroll(plan, "url");
     // Only the accepted link owns the turn. A superseded handler can finish while the
     // next link is loading, or after Back has restored the source.
     Ok(format!(
@@ -693,7 +694,7 @@ const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([load
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
-event.intercept({{focusReset:'manual',scroll:url.hash?undefined:'manual',handler:()=>regionRunLink(event,url,a)}});\
+event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
 }});\
 navigation.addEventListener('currententrychange',regionEntryChange);"
     ))
@@ -774,6 +775,13 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Use local `_routeMove` inside `onEntryChange` and elsewhere in nav module.
     tail_part = tail_part.replace("routeMove(", "_routeMove(");
 
+    // The cold page saved no router in its own entry. The one it started with finds that visit,
+    // also at an address that the codec would write in another way.
+    tail_part.patch(
+        "txAt,current().router)",
+        "txAt,current().router??launch)",
+    )?;
+
     let boxes = route_scroll::scroll_kinds(plan);
     if !boxes.is_empty() {
         // The first link loads this module. The browser has left the page's entry by then, and
@@ -797,7 +805,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     );
 
     Ok(format!(
-        "(()=>{{{codec_part}{private_rules}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
+        "(()=>{{const launch=nav;{codec_part}{private_rules}{local_decls}{move_part}{write_record_part}{stamp_part}{tail_part}{href_code}\
 routeMove=_routeMove;routeHref=_routeHref;routeCommitFn=_routeCommit;\
 return {{async handleLink(event,url,owner,seq){{let destination;try{{destination=routeURL(url.pathname+url.search).url;}}catch(error){{event.preventDefault?.();routeInput(url.pathname+url.search,owner);return;}}const target=routeURL(destination).row.name;await regionLoad(target);event.signal.throwIfAborted();if(seq!==regionNavSeq)return;routeInput(destination,owner);}},onEntryChange}};}})()"
     ))

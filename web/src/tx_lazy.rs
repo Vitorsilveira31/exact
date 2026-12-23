@@ -366,9 +366,10 @@ fn build_wrap_payload(
     }
     let is_startup = boot.startup.is_some();
     let mut boot_body = boot.body(raw_body, external)?;
-    let mut first_link = "wake().nav?.(e);";
+    let mut first_link = String::from("wake().nav?.(e);");
     let ret_tail = if boot.nav.is_some() {
-        first_link = "const b=wake();e.intercept({focusReset:'manual',scroll:u.hash?undefined:'manual',handler:()=>b.rl(e,u,a)});";
+        let scroll = crate::route_scroll::link_scroll(plan, "u");
+        first_link = format!("const b=wake();e.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>b.rl(e,u,a)}});");
         "return {rl:regionRunLink,ec:regionEntryChange};"
     } else if boot.links != 0 {
         let mut links = boot_body.split_off(boot_body.len() - boot.links);
@@ -407,7 +408,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             "const r=document.body,iu=location.pathname+location.search;",
             &boot_body,
             &settle_hook,
-            first_link,
+            &first_link,
             plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -427,7 +428,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
         &boot_body,
         resume,
-        first_link,
+        &first_link,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
@@ -717,7 +718,7 @@ component App
         let wired = crate::tx_patch::wire_cold_patch(
             dom.to_owned(),
             true,
-            false,
+            None,
             false,
             None,
             "",

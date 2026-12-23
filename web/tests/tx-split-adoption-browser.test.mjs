@@ -915,7 +915,26 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
+    // The second return finds the places that the page Back showed was left with.
+    currentRoot = join(dir, 'panes');
+    {
+      const {targetId, evaluate} = await openPage('/');
+      const boxes = ['a', 'b'].map((id) => `document.querySelector('[data-testid="pane-${id}"]')`);
+      const places = `JSON.stringify([${boxes.map((box) => `${box}?.scrollTop`)}])`;
+      try {
+        for (const [a, b] of [[300, 200], [150, 250]]) {
+          await evaluate(`${boxes[0]}.scrollTop = ${a}; ${boxes[1]}.scrollTop = ${b}; document.querySelector('a').click()`);
+          await fixtureReady({evaluate}, 'Home to Other', "document.getElementById('other')");
+          await evaluate('history.back()');
+          await fixtureReady({evaluate}, 'Return to the panes', `${places} === '[${a},${b}]'`);
+        }
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
     // A replacement keeps the entry's key. Back finds the place of the page that took it over.
+    currentRoot = join(dir, 'boxes');
     {
       const {targetId, evaluate} = await openPage('/');
       try {
@@ -942,6 +961,9 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         expect(await evaluate(`document.querySelector('[data-testid="shared"]').innerText`)).toBe('One\nTwo');
         await evaluate('history.back()');
         await fixtureReady({evaluate}, `Back from ${href}`, "location.pathname === '/' && document.getElementById('home')");
+        // Back shows the first visit again, and adds none.
+        expect(await evaluate('JSON.stringify(navigation.currentEntry.getState().router.stack.map((visit) => visit[2]))')).toBe('["/?campaign=mail"]');
+        expect(await evaluate('location.search')).toBe('?campaign=mail');
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }

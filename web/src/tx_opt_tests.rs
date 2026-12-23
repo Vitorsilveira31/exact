@@ -535,9 +535,10 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         assert_eq!(page.contains("r._left??from"), boxes);
         let all = page + &chunks;
         assert_eq!(all.matches("r._left??from").count() > 1, boxes);
-        // The browser goes to the part that a link names. The commit places the others.
-        assert!(!all.contains("focusReset:'manual',scroll:'manual'"));
-        assert!(all.contains("scroll:u.hash?undefined:'manual'"));
+        // The browser goes to the part that a link names. The commit places the others, and
+        // every page of an app with scroll boxes.
+        assert_eq!(all.contains("focusReset:'manual',scroll:'manual'"), boxes);
+        assert_eq!(all.contains("scroll:u.hash?undefined:'manual'"), !boxes);
     }
     // The row keys of a looped visit have its number. Back can give the visit another one.
     let (.., router, _) = publish(

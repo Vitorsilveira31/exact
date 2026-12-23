@@ -470,6 +470,46 @@ component App:
     });
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
 
+    // Without a `for`, only the use tells the boxes of a component compiled once apart.
+    let panes = base.join("_src_panes");
+    std::fs::create_dir_all(&panes).unwrap();
+    std::fs::write(
+        panes.join("app.json"),
+        r#"{"name":"Panes","app":{"id":"test.panes","name":"Panes"}}"#,
+    )
+    .unwrap();
+    let source = r#"routes nav:
+  home "/"
+  other "/other"
+component App:
+  state total = 0
+  action count(key: string):
+    total = total + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=`${top(nav).id}` navigate=follow keycapture=count:
+      if top(nav).name == "other":
+        text#other "Other"
+"#;
+    let lines: String = (0..40)
+        .map(|i| format!("      text \"Line {i}\"\n"))
+        .collect();
+    let views = format!(
+        "{pad}      if top(nav).name == \"home\":\n        link \"Other\" href=\"/other\"\n        \
+         Pane(id=\"pane-a\", total=total)\n        Pane(id=\"pane-b\", total=total)\n{pad}\
+         component Pane:\n  props:\n    id: string\n    total: number\n  view:\n    \
+         column height=100 overflow-y=\"auto\" testId=id:\n      text `Total ${{total}}`\n{lines}"
+    );
+    std::fs::write(panes.join("app.contract"), source.to_owned() + &views).unwrap();
+    let built = build(&Build {
+        app: panes,
+        out: base.join("panes"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+
     if std::env::var_os("EXACT_TX_BROWSER_OUT").is_none() {
         let _ = std::fs::remove_dir_all(&base);
     }
