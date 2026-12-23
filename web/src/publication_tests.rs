@@ -365,10 +365,12 @@ component App:
     ] {
         check(&format!("{panel} {fixed}"), "", false);
     }
-    // The browser gives a picture a size of its own, and a margin in `em` a width that the
-    // publisher computes as zero.
+    // The browser gives a picture a size of its own, a list a margin above and below, and a
+    // margin in `em` a width that the publisher computes as zero.
     for page in [
         format!("svg viewBox=\"0 0 4 4\" {fixed}:\n      path d=\"M0 0h4v4z\""),
+        format!("ul {fixed}:\n      li:\n        text \"Page\""),
+        format!("ol {fixed}:\n      li:\n        text \"Page\""),
         format!("column font-size=\"4vw\" margin=\"1em\" {fixed}:\n      text \"Page\""),
     ] {
         assert_eq!(publish(&page).matches("body{").count(), 1, "{page}");
