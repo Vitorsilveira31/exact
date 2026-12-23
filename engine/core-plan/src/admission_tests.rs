@@ -865,3 +865,66 @@ fn seeded_desktop_audio_requires_its_own_presenter() {
         assert!(!admits(links, leaf), "{leaf}");
     }
 }
+
+#[test]
+fn android_pan_needs_one_drag_owner() {
+    let source = r#"component App:
+  state x = 0
+  action shift(dx: number, dy: number):
+    x = x + dx
+  view:
+    view pan=shift
+"#;
+    for extra in [
+        "",
+        r#" gesture="swipe(both, knee=28, commit=56)""#,
+        r#" reorderFor="items""#,
+        r#" heightDragFor="sheet""#,
+        r#" transformDragFor="photo""#,
+    ] {
+        let plan =
+            contract::compile(&source.replace("pan=shift", &format!("pan=shift{extra}"))).unwrap();
+        let check = DYNAMIC
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+            .unwrap();
+        if extra.is_empty() {
+            assert!(check.missing.is_empty(), "{:?}", check.missing);
+            assert_eq!(presentation::resolve(&plan)[0].1.touch, 4);
+        } else {
+            assert_eq!(
+                check.missing.get("handlers.pan-target"),
+                Some(&1),
+                "{extra}"
+            );
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn viewport_fit_can_follow_the_top_route_only_with_valid_results() {
+    let missing = |yes: &str, no: &str| {
+        let plan = contract::compile(&format!(
+            r#"routes nav
+  contained "/"
+  covered "/covered"
+component App
+  view
+    main viewport-fit=(top(nav).name == "covered" ? "{yes}" : "{no}")
+      text "Reading"
+"#
+        ))
+        .unwrap();
+        DYNAMIC
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap()
+            .missing
+    };
+    for fallback in ["auto", "contain"] {
+        let gaps = missing("cover", fallback);
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
+    for (yes, no) in [("unknown", "auto"), ("cover", "unknown")] {
+        assert_eq!(missing(yes, no).get("value.prop.viewportFit"), Some(&1));
+    }
+}

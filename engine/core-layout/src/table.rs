@@ -1,6 +1,6 @@
 //! HTML table layout as one CSS Grid (LLP 1153 D7.3), mirroring `kernel/src/style/table.rs`
 //! and `kernel/src/layout/table.rs` inside `CoreLayoutDriver`.
-use crate::{slot_key, CoreLayoutDriver};
+use crate::{convert::POSITION, slot_key, CoreLayoutDriver};
 use alloc::{
     boxed::Box,
     collections::{BTreeMap, BTreeSet},
@@ -56,7 +56,6 @@ struct Placed {
     table: SlotId,
     area: TableArea,
     spans: (u32, u32),
-    flat: bool,
     grid: usize,
 }
 
@@ -75,6 +74,7 @@ struct Formed {
     anon: Vec<Anonymous>,
     /// The table's padding and borders, which its caption covers.
     edges: Option<([LengthValue; 4], LayoutSides)>,
+    nested: bool,
 }
 
 struct Item {
@@ -216,6 +216,39 @@ impl CoreLayoutDriver {
             cur = self.nodes.find(&slot_key(s)).and_then(|m| m.parent);
         }
         None
+    }
+
+    /// Whether `table` is in a flex container, a grid or a cell, with no box out of flow
+    /// between them.
+    fn is_nested(&self, table: SlotId) -> bool {
+        let parent = |slot| {
+            let meta = self.nodes.find(&slot_key(slot))?;
+            self.nodes.find(&slot_key(meta.parent?))
+        };
+        core::iter::successors(parent(table), |meta| {
+            let out_of_flow = POSITION[usize::from(meta.style.position)] == Position::Absolute;
+            self.nodes
+                .find(&slot_key(meta.parent.filter(|_| !out_of_flow)?))
+        })
+        .any(|meta| {
+            meta.kind == LayoutKind::TableCell
+                || matches!(meta.style.display, CoreDisplay::Flex | CoreDisplay::Grid)
+        })
+    }
+
+    /// A box's display or position has changed, and with it what is nested in it.
+    pub(crate) fn mark_nested_tables(&mut self) {
+        let Some(tables) = self.tables.as_deref() else {
+            return;
+        };
+        let formed = tables.formed.iter();
+        let changed: Vec<_> = formed
+            .filter(|(&table, formed)| formed.nested != self.is_nested(table))
+            .map(|(&table, _)| table)
+            .collect();
+        if !changed.is_empty() {
+            self.tables_mut().stale.extend(changed);
+        }
     }
 
     fn mark_table_stale_for(&mut self, slot: SlotId) {
@@ -439,7 +472,13 @@ impl CoreLayoutDriver {
     }
 
     fn slot_keys(&self, slots: &[SlotId]) -> Vec<NodeKey> {
-        slots.iter().filter_map(|&s| self.key_of(s)).collect()
+        slots.iter().filter_map(|&s| self.flow_key(s)).collect()
+    }
+
+    /// The box of `slot`, unless it lies in the top layer and not in its parent.
+    fn flow_key(&self, slot: SlotId) -> Option<NodeKey> {
+        let meta = self.nodes.find(&slot_key(slot))?;
+        meta.key.filter(|_| meta.viewport().is_none())
     }
 
     fn remove_anon_grid(&mut self, anon: NodeKey) {
@@ -657,6 +696,7 @@ impl CoreLayoutDriver {
                 parts,
                 anon: Vec::new(),
                 edges: None,
+                nested: false,
             },
             out,
         )
@@ -705,6 +745,7 @@ impl CoreLayoutDriver {
         let table_base = self.box_style(table_kind, &table_style)?;
         let spacing = self.spacing();
         formed.edges = laid.then_some((table_base.padding, table_base.border));
+        formed.nested = self.is_nested(table);
 
         let prior_anon: Vec<NodeKey> = self
             .tables
@@ -740,58 +781,39 @@ impl CoreLayoutDriver {
             }
         }
         for item in placed {
-            let flat = matches!(self.part_of(item.slot), Some(Part::Group | Part::Row));
             let placement = Placed {
                 table,
                 area: item.area,
                 spans: item.spans,
-                flat,
                 grid: item.grid,
             };
             self.tables_mut().placed.insert(item.slot, placement);
         }
         self.restore_table_parts(before.parts.into_iter())?;
 
-        if !formed.anon.is_empty() {
-            for grid in &formed.anon {
-                let items = self.slot_keys(&grid.parts);
-                self.set_solver_children(grid.node.unwrap(), &items);
+        for grid in &formed.anon {
+            let items = self.slot_keys(&grid.parts);
+            self.set_solver_children(grid.node.unwrap(), &items);
+        }
+        // In document order, but for the parts of a table that is laid out as one grid.
+        for &owner in core::iter::once(&table).chain(&formed.parts) {
+            let own = owner == table;
+            let mut keys = Vec::new();
+            if own && laid {
+                keys = self.slot_keys(&formed.parts);
             }
-            let mut ids = Vec::new();
-            let mut last_grid = None;
-            let dom_kids = self.dom_children_of(table).to_vec();
-            for child in dom_kids {
-                if !self.is_shown(child) {
-                    continue;
-                }
-                if let Some(p) = self
-                    .tables
-                    .as_deref()
-                    .and_then(|t| t.placed.get(&child))
-                    .filter(|p| p.table == table)
-                {
-                    let grid_node = formed.anon[p.grid].node;
-                    if last_grid != grid_node {
-                        ids.push(grid_node.unwrap());
-                        last_grid = grid_node;
-                    }
-                } else if let Some(child_key) = self.key_of(child) {
-                    ids.push(child_key);
-                    last_grid = None;
+            let mut grids = formed.anon.iter().filter(|_| own).enumerate().peekable();
+            for &child in self.dom_children_of(owner) {
+                if let Some(p) = self.tables.as_deref().and_then(|t| t.placed.get(&child)) {
+                    let first = grids.next_if(|grid| p.table == table && p.grid == grid.0);
+                    keys.extend(first.and_then(|(_, grid)| grid.node));
+                } else {
+                    keys.extend(self.flow_key(child));
                 }
             }
-            self.set_solver_children(table_key, &ids);
-        } else if laid {
-            let items = self.slot_keys(&formed.parts);
-            self.set_solver_children(table_key, &items);
-        } else if !self
-            .tables
-            .as_deref()
-            .and_then(|t| t.placed.get(&table))
-            .is_some_and(|p| p.flat)
-        {
-            let kids = self.slot_keys(self.dom_children_of(table));
-            self.set_solver_children(table_key, &kids);
+            if let Some(key) = self.key_of(owner) {
+                self.set_solver_children(key, &keys);
+            }
         }
 
         for anon in prior_anon {
@@ -825,6 +847,7 @@ impl CoreLayoutDriver {
         let mut table_out = table_base;
         if laid {
             set_table_tracks(columns, spacing, &mut table_out);
+            table_out.part = formed.nested.then_some(BoxPart::NestedTable);
             if !table_style.written(StylePropId::BOX_SIZING) {
                 table_out.box_sizing = BoxSizing::BorderBox;
             }

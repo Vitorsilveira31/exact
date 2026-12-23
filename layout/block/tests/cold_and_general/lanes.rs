@@ -176,3 +176,42 @@ fn lanes_align_their_content_in_the_height_a_flex_container_gives() {
         );
     }
 }
+
+/// Lanes at their maximum height align in it once a column's items have their heights.
+#[test]
+fn lanes_cut_by_their_maximum_height_align_in_a_column() {
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.size[1] = px(203.);
+    let mut lanes = columns(Display::GridLanes, &[72.]);
+    lanes.max_size[1] = px(36.);
+    lanes.align_content = AlignContent::SpaceAround;
+    assert_boxes(
+        node(column, vec![node(lanes, vec![text(style(Display::Block))])]),
+        &[
+            [0., 0., 320., 203.],
+            [0., 0., 320., 36.],
+            [0., -22., 72., 80.],
+        ],
+    );
+}
+
+/// A maximum height that a column of definite height gives lanes again is one they align in.
+#[test]
+fn lanes_align_their_content_in_a_maximum_height_a_column_gives() {
+    for (height, used, y) in [(px(60.), 60., -30.), (LengthValue::Auto, 10., 0.)] {
+        let mut parent = style(Display::Flex);
+        parent.flex_direction = FlexDirection::Column;
+        parent.size[1] = height;
+        let mut lanes = columns(Display::GridLanes, &[20.]);
+        lanes.align_content = AlignContent::End;
+        lanes.max_size[1] = px(10.);
+        let mut item = style(Display::Block);
+        item.size[1] = px(40.);
+        let lanes = node(lanes, vec![node(item, vec![])]);
+        assert_boxes(
+            node(parent, vec![lanes]),
+            &[[0., 0., 320., used], [0., 0., 320., 10.], [0., y, 20., 40.]],
+        );
+    }
+}
