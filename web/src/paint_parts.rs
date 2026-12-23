@@ -69,13 +69,13 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
         }
     } else if property == "box-shadow" {
         // Active wins over hover regardless of the order of the collected rules.
-        let state = match part.split_once("::").map(|(state, _)| state) {
-            Some(":active") => ":enabled:active",
-            Some(":hover") => ":enabled:where(:hover)",
-            _ => "",
+        let (pointer, state) = match part.split_once("::").map(|(state, _)| state) {
+            Some(":active") => ("", ":enabled:active"),
+            Some(":hover") => (" and (any-hover:hover)", ":enabled:where(:hover)"),
+            _ => ("", ""),
         };
         for pseudo in ["::-webkit-slider-thumb", "::-moz-range-thumb"] {
-            rules.insert(format!("@media (forced-colors:none){{input[{name}=\"{value}\"]{state}{pseudo}{{box-shadow:{value}}}}}"));
+            rules.insert(format!("@media (forced-colors:none){pointer}{{input[{name}=\"{value}\"]{state}{pseudo}{{box-shadow:{value}}}}}"));
         }
     } else if part.starts_with("::slider-") {
         let scalar = if matches!(property, "height" | "width") {

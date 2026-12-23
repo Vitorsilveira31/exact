@@ -1012,6 +1012,16 @@ test('control paint follows press, placeholder and keyboard focus', async () => 
     await page.mouse.down();
     expect(await background(disabled)).toBe('rgb(255, 255, 255)');
     await page.mouse.up();
+    const phone = await page.context().browser().newPage({ hasTouch: true, isMobile: true });
+    try {
+      await phone.goto(url.href);
+      const tapped = phone.getByTestId('item');
+      await tapped.tap();
+      expect(await tapped.evaluate(n => n.matches(':hover'))).toBe(true);
+      expect(await background(tapped)).toBe('rgb(255, 255, 255)');
+    } finally {
+      await phone.context().close();
+    }
   });
 });
 
