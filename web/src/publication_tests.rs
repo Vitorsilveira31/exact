@@ -351,6 +351,8 @@ component App:
         r#"width="50%""#,
         r#"width=(on ? "50%" : "100%")"#,
         r#"display="none""#,
+        r#"display="unset""#,
+        r#"display=(on ? "unset" : "flex")"#,
         r#"overflow="auto" resize="horizontal""#,
         "margin=8",
         r#"margin="1em" font-size=(on ? 16 : 0)"#,

@@ -27,7 +27,8 @@ fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
     Some(match id {
         Width | MaxWidth => value == RowValue::Dimension(Dimension::Percent(100.)),
         PositionType => matches!(value, RowValue::Enum("relative" | "static")),
-        Display => matches!(value, RowValue::Enum("block" | "flex" | "grid")),
+        // A cleared `display` is `inline`.
+        Display => style.mask.has(id) && matches!(value, RowValue::Enum("block" | "flex" | "grid")),
         Visibility => value == RowValue::Enum("visible"),
         BackgroundClip => value == RowValue::Enum("border-box"),
         // A person can drag such a root narrower than the page.
