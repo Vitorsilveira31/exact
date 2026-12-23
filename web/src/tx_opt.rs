@@ -780,6 +780,20 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "txFrom=current().router??(txRaw===launch.stack.at(-1)[2]&&navigation.entries().find(e=>e.sameDocument)===historyEntry()?launch:void 0),",
     )?;
 
+    // The first link loads this module, and nobody has saved the focus of the page yet. Parts of
+    // that page can be without row keys. Remember the way to the focused control by the key of
+    // each node, or else by its place among its siblings. A focus that the page's entry already
+    // has comes from before a reload.
+    tail_part.patch(
+        "let node=routeNode(record.focus",
+        "let node=(!record.focus||leftKey===historyEntry().key)&&leftFocus()||routeNode(record.focus",
+    )?;
+    tail_part += "let leftKey=navigation.transition?.from?.key;\
+const leftFocus=((node,visit,path)=>{\
+for(;node&&node!==r;node=node.parentElement)path.unshift(node.dataset.k??[...node.parentElement.children].indexOf(node));\
+return ()=>visit===routeTop()[0]&&(leftKey=0,path.length)&&path.reduce((at,key)=>at&&(isNaN(key)?[...at.children].find(n=>n.dataset.k===key):at.children[key]),r);\
+})(r.contains(document.activeElement)&&document.activeElement,routeTop()[0],[]);";
+
     let boxes = route_scroll::scroll_kinds(plan);
     if !boxes.is_empty() {
         // The first link loads this module. The browser has left the page's entry by then, and

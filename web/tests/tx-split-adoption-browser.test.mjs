@@ -1008,17 +1008,27 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // Back focuses the link that left the page.
-    {
+    // Back focuses the link that left the page. The first link loads the router, and a page
+    // without a scroll box has no row keys until then.
+    for (const [app, first, shown] of [['pages', '/second', "document.getElementById('second')"], ['boxes', '/secret', "document.querySelector('input')"]]) {
+      currentRoot = join(dir, app);
       const {targetId, evaluate} = await openPage('/');
       try {
-        const link = (href) => `document.querySelector('a[href="${href}"]')`;
-        await evaluate(`${link('/secret')}.click()`);
-        await fixtureReady({evaluate}, 'Home to the form', "location.pathname === '/secret' && document.querySelector('input')");
-        await evaluate(`${link('/other')}.focus(); ${link('/other')}.click()`);
-        await fixtureReady({evaluate}, 'The form to Other', "document.getElementById('other')");
+        const follow = async (href, ready) => {
+          const link = `document.querySelector('a[href="${href}"]')`;
+          await evaluate(`${link}.focus(); ${link}.click()`);
+          await fixtureReady({evaluate}, `${app} to ${href}`, `location.pathname === '${href}' && ${ready}`);
+          return `${link} && document.activeElement === ${link}`;
+        };
+        const focused = await follow(first, shown);
         await evaluate('history.back()');
-        await fixtureReady({evaluate}, 'The focused link', `${link('/other')} && document.activeElement === ${link('/other')}`);
+        await fixtureReady({evaluate}, `${app}: the first link`, focused);
+        if (app === 'boxes') {
+          await follow(first, shown);
+          const other = await follow('/other', "document.getElementById('other')");
+          await evaluate('history.back()');
+          await fixtureReady({evaluate}, 'The link of the form', other);
+        }
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
