@@ -33,6 +33,7 @@ fn tab_stop_publications() {
       row height=56:"#,
             ),
         ),
+        ("routed-wake", wake_popover()),
         ("local-live", LIVE.into()),
         ("local-menu", MENU.into()),
         (
@@ -127,6 +128,42 @@ const LIVE: &str = r#"component App
       text lastKey testId="last-key"
 "#;
 
+fn wake_popover() -> String {
+    // Enough handlers to put the home page above the deferred activation threshold.
+    let mut source = String::from(
+        r#"routes nav:
+  home "/" render=build
+  info "/info" render=build
+  notfound render=build
+component App:
+  state clicks = ""
+  action record(e: MouseEvent):
+    clicks = clicks + e.detail.toString()
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      link "Info" href="/info"
+      button "Show" press=record popovertarget="info" testId="sort"
+      column id="info" popover="auto":
+        text "Details"
+      text clicks testId="presses"
+      if top(nav).name == "info":
+        text "Info"
+      if top(nav).name == "home":
+        column:
+"#,
+    );
+    for i in 0..24 {
+        writeln!(
+            source,
+            r#"          button "Choice {i}" press=record testId="choice-{i}""#
+        )
+        .unwrap();
+    }
+    source
+}
+
 const MENU: &str = r#"component Sort:
   state key = ""
   action record(value: string):
@@ -141,6 +178,8 @@ const MENU: &str = r#"component Sort:
       button "Sort options" popovertarget="sort" keydown=record testId="options"
       row role="toolbar" aria-label="Tools" keyup=record:
         button "Sort by" popovertarget="sort" testId="tool"
+        row role="tablist" aria-label="Views":
+          button "Views" role="tab" popovertarget="sort" testId="nested"
       text key testId="key"
 "#;
 

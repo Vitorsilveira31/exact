@@ -3,8 +3,7 @@ const groups=Object.keys(rules).map(r=>'[role='+r+']').join(',');
 const group=n=>n?.closest?.(groups);
 const mount=root.nodeType===1?root:null;
 /*menus{*/const automatic=p=>p?.role==='menu'&&p.popover==='auto';
-let last;
-root.addEventListener('click',e=>{if(e.isTrusted)last=null},true);/*}else{*//*}menus*/
+let last;/*}else{*//*}menus*/
 function takes(p,i){
     const {axis,orient}=rules[p.role];
     return axis&&(axis==='both'||!(i%2)===(axis==='vertical'||orient&&p.ariaOrientation==='vertical'));

@@ -28,6 +28,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let mut lists = BTreeMap::new();
     let mut members = Vec::new();
+    let mut keyup_sites = BTreeSet::new();
     let mut authored = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
@@ -67,6 +68,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 keyup |= row.dom == "keyup";
             }
         }
+        if keyup && (button || roles.contains("toolbar")) {
+            keyup_sites.insert(id as u32);
+        }
         if roles
             .iter()
             .any(|r| r == "toolbar" || ROLE_KEYS.iter().any(|k| k.role == r))
@@ -74,28 +78,35 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && !roles.contains("toolbar") {
                 authored.insert(id as u32);
             }
-            lists.insert(id as u32, (roles, keyup));
+            lists.insert(id as u32, roles);
         } else if button {
-            members.push((id, roles, handles_keys, keyup));
+            members.push((id, roles, handles_keys));
         }
     }
     let mut roving = BTreeSet::new();
     let mut guarded_openers = BTreeSet::new();
     // A single fixed menu item has no arrow destination. An automatic popover still takes focus.
     let mut seen_menus = BTreeSet::new();
-    for (id, roles, handles_keys, mut keyup) in members {
+    for (id, roles, handles_keys) in members {
         let has = |prop| props::has_prop(plan, id, prop);
         let indexed = has(PropId::TabIndex);
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
-        let mut node = plan.node(exact_plan::NodesId(id as u32));
+        let site = exact_plan::NodesId(id as u32);
+        // A toolbar can hear keyup through a nested group. Only the nearest group owns the stop.
+        if !keyup_sites.is_empty()
+            && has(PropId::Popovertarget)
+            && crate::mode::ancestry(plan, Some(site)).any(|p| keyup_sites.contains(&p.0))
+        {
+            guarded_openers.insert(site.0);
+        }
+        let mut node = plan.node(site);
         while let Some(parent) = crate::mode::parent(plan, &node) {
             let child = node;
             node = plan.node(parent);
             changing |= child.arm != node.arm;
-            let Some((groups, group_keyup)) = lists.get(&parent.0) else {
+            let Some(groups) = lists.get(&parent.0) else {
                 continue;
             };
-            keyup |= group_keyup;
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
@@ -113,10 +124,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if groups.len() == 1 {
                 break;
             }
-        }
-        // A keydown action can cancel the press. A keyup action needs focus to stay put.
-        if keyup && has(PropId::Popovertarget) {
-            guarded_openers.insert(id as u32);
         }
     }
     let automatic = |&id: &u32| {
@@ -136,7 +143,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         Script::Roving
     } else if lists
         .iter()
-        .any(|(id, (roles, _))| roles.contains("tablist") && !authored.contains(id))
+        .any(|(id, roles)| roles.contains("tablist") && !authored.contains(id))
     {
         if authored.is_empty() {
             Script::Tabs

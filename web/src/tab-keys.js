@@ -16,7 +16,9 @@ e.exactTabs=1;
 /*guarded{*/if(p.hasAttribute('data-exact-key'))return;/*}else{*//*}guarded*/
 /*menus{*/if(opens){
     e.preventDefault();
-    last=i?null:p;
+    if(!i)n.addEventListener('click',click=>queueMicrotask(()=>{
+        if(!click.isTrusted&&!click.defaultPrevented&&p.matches(':popover-open'))last=p;
+    }),{capture:true,once:true});
     return n.click();
 }/*}else{*//*}menus*/
 /*roving{*/let m=members(p);
