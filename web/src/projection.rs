@@ -710,8 +710,9 @@ fn open(
     })?;
     if node.is_root {
         page.root_height |= styles::root_value(node.style);
-        if census.embed.is_none() && census.fragment.is_none() {
-            page.ground = crate::ground::of(plan, site, node.style, *live).map_err(unsupported)?;
+        if runner.roots().first() == Some(&node.id) {
+            page.ground =
+                crate::ground::of(plan, site, node.style, *live, census).map_err(unsupported)?;
         }
     }
     if !*live

@@ -276,35 +276,9 @@ fn the_body_takes_the_opaque_background_of_the_root() {
         .unwrap()
     };
     let choice = |other: &str| format!("background-color=(on ? \"{other}\" : \"#f0b429\")");
-    for (root, body, follows) in [
-        (
-            "background-color=\"#102a43\"".into(),
-            "background-color:#102a43ff",
-            false,
-        ),
-        (
-            "color-scheme=\"dark\" background-color=\"light-dark(#fff, #000)\"".into(),
-            "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
-            false,
-        ),
-        (choice("#102a43"), "background-color:#f0b429ff", true),
-        // The body would show through these, or show where they end.
-        (choice("#102a4380"), "", false),
-        ("background-color=\"#102a4380\"".into(), "", false),
-        (
-            "width=\"50%\" background-color=\"#102a43\"".into(),
-            "",
-            false,
-        ),
-        (
-            "border-radius=8 background-color=\"#102a43\"".into(),
-            "",
-            false,
-        ),
-        ("opacity=0.5 background-color=\"#102a43\"".into(), "", false),
-        ("padding=8".into(), "", false),
-    ] {
-        let page = publish(&root);
+    let fixed = r##"background-color="#102a43""##;
+    let check = |root: &str, body: &str, follows: bool| {
+        let page = publish(root);
         let sheet = page.split_once("</style>").unwrap().0;
         assert_eq!(
             sheet.matches("body{").count(),
@@ -312,6 +286,34 @@ fn the_body_takes_the_opaque_background_of_the_root() {
             "{root}"
         );
         assert!(sheet.contains(&format!("body{{{body}")), "{root}: {sheet}");
-        assert_eq!(page.contains("new MutationObserver(f)"), follows, "{root}");
+        assert_eq!(page.contains("new MutationObserver("), follows, "{root}");
+    };
+    check(fixed, "background-color:#102a43ff", false);
+    check(
+        r#"color-scheme="dark" background-color="light-dark(#fff, #000)""#,
+        "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
+        false,
+    );
+    check(
+        &choice("#102a43"),
+        "background-color:var(--exact-ground,#f0b429ff)",
+        true,
+    );
+    check(&choice("#102a4380"), "", false);
+    check(r##"background-color="#102a4380""##, "", false);
+    check(r#"background-color="transparent""#, "", false);
+    check(r#"background-color="light-dark(#fff, #0008)""#, "", false);
+    check("padding=8", "", false);
+    for panel in [
+        r#"position="absolute" inset=16"#,
+        r#"position="relative" inset-inline-start=8"#,
+        r#"background-clip="content-box" padding=8"#,
+        r#"width="50%""#,
+        r#"display="none""#,
+        "margin=8",
+        "border-radius=8",
+        "opacity=0.5",
+    ] {
+        check(&format!("{panel} {fixed}"), "", false);
     }
 }

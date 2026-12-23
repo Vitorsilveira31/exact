@@ -388,6 +388,7 @@ pub(crate) fn project(
                     viewport_meta,
                     &page.request_head.html,
                     &page.shape_data,
+                    &page.ground.script,
                     page.edit_activation.as_deref().unwrap_or(&page.activation),
                 ],
                 out.tabs_by_document.get(file).copied(),

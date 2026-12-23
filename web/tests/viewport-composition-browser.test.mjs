@@ -8,11 +8,12 @@ import {webPublisher} from './support/browser.mjs';
 const root = resolve(import.meta.dir, '../..');
 const fixture = name => readFileSync(resolve(import.meta.dir, 'fixtures/viewport', name + '.contract'), 'utf8');
 
-async function publications(source, manifest, run, appTs) {
+async function publications(source, manifest, run, appTs, forma) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-viewport-'));
   let site, browser, server;
   try {
     writeFileSync(resolve(app, 'app.contract'), source);
+    if (forma) writeFileSync(resolve(app, 'app.forma'), forma);
     if (appTs) writeFileSync(resolve(app, 'app.ts'), appTs);
     writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Viewport', app:{id:'dev.exact.viewport',name:'Viewport'}, ...manifest}));
     server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
@@ -264,4 +265,56 @@ ${lines.join('\n')}
     expect(await colors()).toEqual([day, day]);
     expect(errors).toEqual([]);
   });
+}, 30000);
+
+const groundTheme = `forma ground
+
+axes
+  tone = day | night
+
+theme
+  paper = #f0b429 scheme=fixed
+    when tone=night: #102a43
+`;
+
+const backgrounds = page => page.evaluate(() => [document.body, document.querySelector('[data-testid=root]')]
+  .map(node => getComputedStyle(node).backgroundColor));
+
+test('the page resolves the background in the root’s own mode', async () => {
+  await publications(`component App:
+  state night = false
+  action flip:
+    night = !night
+  view:
+    column testId="root" -exact-mode=(night ? "tone=night" : "tone=day") background-color="paper":
+      button "Change" press=flip
+      text (night ? "Night" : "Day")
+`, {}, async (page, url) => {
+    await page.goto(url);
+    for (const [label, color] of [['Night', 'rgb(16, 42, 67)'], ['Day', 'rgb(240, 180, 41)']]) {
+      await page.getByRole('button').click();
+      await page.getByText(label).waitFor();
+      expect(await backgrounds(page)).toEqual([color, color]);
+    }
+    await page.addStyleTag({content:'body{background-color:#123456}'});
+    await page.getByRole('button').click();
+    await page.getByText('Night').waitFor();
+    expect(await backgrounds(page)).toEqual(['rgb(18, 52, 86)', 'rgb(16, 42, 67)']);
+  }, undefined, groundTheme);
+}, 30000);
+
+test('a window mode changes the page background with a full-width root', async () => {
+  await publications(`component App:
+  action flip:
+    setMode("tone", "night")
+  view:
+    column width="100%" testId="root" background-color="paper":
+      button "Change" press=flip
+`, {}, async (page, url, site, development) => {
+    if (!development) expect(readFileSync(resolve(site, 'index.html'), 'utf8')).not.toContain('MutationObserver');
+    await page.goto(url);
+    await page.getByRole('button').click();
+    await page.waitForFunction(() => document.body.dataset.exactMode === 'tone=night');
+    expect(await backgrounds(page)).toEqual(['rgb(16, 42, 67)', 'rgb(16, 42, 67)']);
+  }, undefined, groundTheme);
 }, 30000);

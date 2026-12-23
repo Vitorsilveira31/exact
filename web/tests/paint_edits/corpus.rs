@@ -692,6 +692,24 @@ fn published_fixture(source: &str, design: Option<&str>) -> (tempfile::TempDir, 
 }
 
 #[test]
+fn editing_the_root_background_across_the_opacity_boundary_requires_reopening() {
+    let source =
+        "component App:\n  view:\n    column background-color=\"#102a43\":\n      text \"Page\"\n";
+    let translucent = source.replace("#102a43", "#102a4380");
+    for (before, after) in [
+        (source, translucent.as_str()),
+        (translucent.as_str(), source),
+    ] {
+        let (_app, design) = published_fixture(before, None);
+        let edit = design
+            .prepare_source(&before.replace("102a43", "f0b429"))
+            .unwrap();
+        assert!(edit["sites"].is_object(), "expected an in-place paint edit");
+        assert!(design.prepare_source(after).unwrap_err().contains("reopen"));
+    }
+}
+
+#[test]
 fn seeded_short_preparation_drops_an_actual_reader_set() {
     use crate::paint_edit::Seed;
     let source = r#"component App
