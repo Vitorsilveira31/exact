@@ -72,6 +72,24 @@ impl FragmentArena {
         Some(child)
     }
 
+    /// Whether the children of `list` before `end` overflow no further down than `height`,
+    /// the height of a patched box that got shorter: what they overflowed was inside it.
+    pub fn holds_overflow(
+        &self,
+        tree: &dyn LayoutTree,
+        list: &ChildList,
+        end: usize,
+        height: LayoutUnit,
+    ) -> bool {
+        list.iter().take(end).all(|c| {
+            let below = self.with(c.fragment, |f| {
+                let r = f.overflow_for_parent(tree.style(f.node));
+                i64::from(r.y.raw()) + i64::from(r.height.raw())
+            });
+            i64::from(c.offset.y.raw()) + below <= i64::from(height.raw())
+        })
+    }
+
     /// Inserts `fragment` under the runner's `key`, or under `space` when the parent asked
     /// without one.
     #[inline(always)]

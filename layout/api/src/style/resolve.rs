@@ -60,7 +60,7 @@ impl BoxStyle {
 
 pub fn min_block_is_zero_or_unresolved(style: &BoxStyle, calc: &CalcTable) -> bool {
     matches!(
-        resolve_length(style.min_size[1], None, calc),
+        resolve_minimum(style.min_size[1], None, calc),
         Ok(None) | Ok(Some(LayoutUnit::ZERO))
     )
 }
@@ -269,6 +269,13 @@ impl ContentBlockLimits {
 }
 
 impl crate::ConstraintSpace {
+    /// Whether a block size the ratio supplies has the content as its minimum. A percentage
+    /// without a basis takes the ratio's size too, but has no such minimum.
+    pub fn ratio_block_grows_to_content(&self, style: &BoxStyle) -> bool {
+        (self.ignore_own_size[1] || style.size[1].is_auto_or_intrinsic())
+            && style.automatic_content_minimum(1)
+    }
+
     /// Apply intrinsic block limits after fitting the inline axis. The parent
     /// owns fixed assignments and can request the unconstrained contribution.
     pub fn fit_ratio_block(
@@ -349,11 +356,29 @@ impl crate::ConstraintSpace {
         edges: LayoutUnit,
         calc: &CalcTable,
     ) -> Result<[LayoutUnit; 2], UnitDiagnostic> {
-        let limit = |v| self.border_size(style, axis, v, edges, calc);
         Ok([
-            limit(style.min_size[axis])?.unwrap_or(edges),
-            limit(style.max_size[axis])?.unwrap_or(LayoutUnit::MAX),
+            self.border_minimum(style, axis, edges, calc)?
+                .unwrap_or(edges),
+            self.border_size(style, axis, style.max_size[axis], edges, calc)?
+                .unwrap_or(LayoutUnit::MAX),
         ])
+    }
+
+    /// The minimum size to the border box.
+    #[inline]
+    pub fn border_minimum(
+        &self,
+        style: &BoxStyle,
+        axis: usize,
+        edges: LayoutUnit,
+        calc: &CalcTable,
+    ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
+        let value = style.min_size[axis];
+        if let (LengthValue::Calc(_), None) = (value, self.percent_basis[axis]) {
+            let size = resolve_minimum(value, None, calc)?;
+            return Ok(size.map(|v| style.specified_border_size(v, axis, edges)));
+        }
+        self.border_size(style, axis, value, edges, calc)
     }
 
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
@@ -463,6 +488,26 @@ fn resolve_length_slow(
         }
     };
     LayoutUnit::saturating_from_f64(px, Rounding::Trunc).map(Some)
+}
+
+/// A minimum size. Without a basis the percentage in a sum counts as zero and the rest
+/// still holds (CSS Sizing 3 §5.2.1).
+#[inline]
+pub fn resolve_minimum(
+    value: LengthValue,
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
+    let cyclic = basis.is_none() && matches!(value, LengthValue::Calc(_));
+    resolve_length(
+        value,
+        if cyclic {
+            Some(LayoutUnit::ZERO)
+        } else {
+            basis
+        },
+        calc,
+    )
 }
 
 /// Resolve each length against its own axis basis.

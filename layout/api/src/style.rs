@@ -107,6 +107,18 @@ impl LengthValue {
     pub fn is_percentage(self) -> bool {
         matches!(self, Self::Percent(_) | Self::AuthoredPercent(_))
     }
+    /// This length as a sum. `auto` and the sizing keywords have none.
+    pub fn sum(self, calc: &CalcTable) -> Option<CalcExpression> {
+        let mut sum = CalcExpression::default();
+        match self {
+            Self::Auto | Self::Keyword(_) => return None,
+            Self::Px(px) => sum.px = f64::from(px),
+            Self::Percent(fraction) => sum.fraction = f64::from(fraction),
+            Self::AuthoredPercent(percent) => sum.percent = percent,
+            Self::Calc(id) => sum = *calc.get(id),
+        }
+        Some(sum)
+    }
     /// Whether this value is literally `0px` (positive or negative zero).
     #[inline]
     pub fn is_zero_px(self) -> bool {

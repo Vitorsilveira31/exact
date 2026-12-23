@@ -5,13 +5,10 @@
 //! untouched and costing zero bytes in mobile and web builds (P9, P12).
 
 use super::*;
-use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
-use exact_core::scene_delta::{columns::Value as Column, StringProperty, TextNode};
+use exact_core::scene_delta::columns::Value as Column;
 pub use exact_core_plan::terminal_surface::Sample as TerminalSurfaceSample;
-use exact_core_plan::vocab::PropId;
 use exact_engine_api::FieldAction;
-use exact_plan::{EventKind, Value};
 
 /// Input method preferences carried alongside a field's value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -708,7 +705,7 @@ where
     pub fn drain_terminal_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         let mut out = Vec::new();
         if const { SELECT & exact_core_plan::HOST_COMMANDS != 0 } {
-            use crate::state::HostCommand::*;
+            use crate::HostCommand::*;
 
             let text = |s: &str| alloc::vec![Value::str(s)];
             for cmd in core::mem::take(&mut self.window.pending_host_commands) {

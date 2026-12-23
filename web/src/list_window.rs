@@ -30,6 +30,7 @@ pub(crate) struct Window {
     pub lazy: bool,
     pub recycle: bool,
     pub item_only_key: bool,
+    images: bool,
     pub row_root: usize,
 }
 
@@ -77,6 +78,7 @@ impl Window {
                 ",windowMargin:true",
             ),
             (self.recycle && mixed(|w| w.recycle), ",windowRecycle:true"),
+            (self.images && mixed(|w| w.images), ",windowImages:true"),
         ] {
             if selected {
                 fields.push_str(property);
@@ -281,6 +283,11 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         lazy,
         recycle,
         item_only_key,
+        images: lazy
+            && (lazy::image(plan, &row, 0)
+                || descendants(plan, parent, row.arm, 0, &|node, depth| {
+                    lazy::image(plan, node, depth)
+                })),
         row_root: root,
     })
 }
@@ -556,6 +563,8 @@ window_flags! {
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
     fragment_children => window.fragment_children,
+    images => window.images,
+    no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,
     no_recycle => !window.recycle,
@@ -655,6 +664,8 @@ pub(crate) fn runtime(
     let mixed_margin = selection.edge_margin && selection.no_edge_margin;
     let mixed_items = selection.patch_items && selection.literal_items;
     let mixed_recycle = selection.recycle && selection.no_recycle;
+    let images = selection.images && selection.lazy;
+    let mixed_images = images && selection.no_images;
     let lazy_parts = lazy::parts(
         development,
         selection,
@@ -1001,6 +1012,12 @@ pub(crate) fn runtime(
             ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
             ("skip-pin", pins("if(slots.has(i))return;")),
             ("save-pins", pins("state.pins=pins;")),
+            ("image-selection", pick(mixed_images, "fetches:row.windowImages,")),
+            ("fetch-images", match (images, mixed_images) {
+                (_, true) => "if(state.fetches)windowImages(state);",
+                (true, _) => "windowImages(state);",
+                _ => "",
+            }),
             ("queue-edge", match (selection.start, selection.end) {
                 (true, true) => "node._edgeQueue?.();node._startQueue?.();",
                 (true, false) => "node._startQueue?.();",

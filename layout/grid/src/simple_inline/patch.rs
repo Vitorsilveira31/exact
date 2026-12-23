@@ -54,7 +54,11 @@ fn place_items_into(
     for (i, &ch) in kids.iter().enumerate() {
         let cs = tree.style(ch);
         // A clean wrapper affects baseline export even when only its siblings need layout.
-        if cs.display == Display::None || cs.order != 0 || cs.grid_container.projected_subgrid {
+        if cs.display == Display::None
+            || cs.order != 0
+            || cs.grid_container.projected_subgrid
+            || !matches!(cs.position, Position::Static | Position::Relative)
+        {
             return None;
         }
         let (r0, r1, c0, c1) = if !is_dense {
@@ -225,6 +229,18 @@ fn verify_columns(
             off += i64::from(settled_w[c].raw());
         }
     }
+    // An automatic column short of its content's width took what the others left: what a
+    // flexible column's items need, or the minimum of another automatic column's.
+    let shares = was_auto_mask.count_ones() > 1
+        || any_auto_min_col
+            && dirty.iter().any(|&di| {
+                let cell = cells[di];
+                (usize::from(cell.col_start)..usize::from(cell.col_end))
+                    .any(|c| matches!(cols[c].max, Breadth::Flex(_)))
+            });
+    if shares {
+        auto_cols_hold_content(tree, kids, cells, cols, env, memos)?;
+    }
     for &di in dirty {
         let cell = cells[di];
         let (c0, c1) = (usize::from(cell.col_start), usize::from(cell.col_end));
@@ -281,6 +297,31 @@ fn verify_columns(
                 memos,
                 i64::from(!exact_match),
             )?;
+        }
+    }
+    Some(())
+}
+
+/// `None` unless each automatic column is as wide as the content of its items.
+fn auto_cols_hold_content(
+    tree: &dyn LayoutTree,
+    kids: &[NodeKey],
+    cells: &[ItemCell],
+    cols: &[Track],
+    env: EnvRevision,
+    memos: &mut Pages<LeafMemo>,
+) -> Option<()> {
+    for (&ch, cell) in kids.iter().zip(cells) {
+        let span = &cols[usize::from(cell.col_start)..usize::from(cell.col_end)];
+        let auto = |t: &Track| t.max == Breadth::Auto;
+        // The content of an item that spans a flexible column only adds to that one.
+        if !span.iter().any(auto) || span.iter().any(|t| matches!(t.max, Breadth::Flex(_))) {
+            continue;
+        }
+        let [track] = span else { return None };
+        let (_, max) = exact_intrinsic_inline(tree, ch, env, memos, MAX_MIN_PROBE_DEPTH)?;
+        if max + auto_col_h_margin(tree.style(ch), tree.calc_table())? > track.base {
+            return None;
         }
     }
     Some(())
@@ -757,6 +798,9 @@ fn patch_single_sparse_row(
     }
     drop(prebuilts);
 
+    if dy < LayoutUnit::ZERO && !arena.holds_overflow(tree, &list, row_lo, new_size.height) {
+        return None;
+    }
     if dy != LayoutUnit::ZERO {
         list.shift_y_from(arena, row_hi, dy);
         if target_row < env.max_row {

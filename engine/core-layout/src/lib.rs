@@ -43,6 +43,7 @@ pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
     driver_block_with_inline,
 };
+use leaf::auto_ratio;
 pub use leaf::with_typography;
 #[cfg(test)]
 use leaf::CoreLeaf;
@@ -739,7 +740,7 @@ impl CoreLayoutDriver {
         if let Some(edges) = padding {
             for (side, edge) in solved.padding.iter_mut().zip(edges) {
                 if edge != 0 {
-                    *side = self.add_px(*side, f32::from(edge) / 64.);
+                    *side = self.job.add_px(*side, f32::from(edge) / 64.);
                 }
             }
         }
@@ -1102,6 +1103,7 @@ impl LayoutDriver for CoreLayoutDriver {
                     && kind == LayoutKind::Image
                     && meta.style.needs_image_size() != style.needs_image_size()
                 || meta.style.content_sized_field() != style.content_sized_field()
+                || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
                 || if self.typography.is_some() {
                     meta.style.measurement_typography() != style.measurement_typography()

@@ -62,7 +62,14 @@ const BOXES: &str = r##"component App:
 "##;
 
 fn boot(source: &str) -> Host {
-    Host::boot(contract::compile(source).unwrap(), "/", (), (), (64, 64)).unwrap()
+    Host::boot(
+        contract::compile(source).unwrap(),
+        "/",
+        (),
+        Default::default(),
+        (64, 64),
+    )
+    .unwrap()
 }
 
 fn replay(mut frame: Frame, quads: &[Quad]) -> Frame {

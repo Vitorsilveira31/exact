@@ -2,11 +2,33 @@
 
 use super::*;
 
-/// A box and its children.
+/// A box and its children. A `BlockText` leaf holds one 40 by 16 px line, its baseline at 12.
 struct Tree(BoxStyle, Vec<Tree>);
+
+struct TextLine;
+impl MeasureLeaf for TextLine {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn baseline_stays_in_box(&self) -> bool {
+        false
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let natural = [support::px(40.), support::px(16.)];
+        let mut m = LeafMetrics::fixed([0, 1].map(|a| known[a].unwrap_or(natural[a])));
+        m.contributions = natural.map(MinMaxSizes::fixed);
+        m.baseline = Some(support::px(12.));
+        Ok(m)
+    }
+}
 
 fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, Tree(style, kids): &Tree) -> NodeKey {
     let node = tree.insert(parent, style.clone());
+    if style.leaf_sizing == LeafSizing::BlockText {
+        let text = std::rc::Rc::new(TextLine);
+        tree.set_measured_leaf(node, tree.epoch(node), Some(text))
+            .unwrap();
+    }
     for kid in kids {
         insert(tree, Some(node), kid);
     }
@@ -361,4 +383,153 @@ fn an_aligned_absolute_box_that_overflows_its_insets_stays_in_its_container() {
         s.flex_wrap = FlexWrap::WrapReverse;
     };
     page(scrolls_up, kids, &[(60., -20.), (50., -10.)]);
+}
+
+#[test]
+fn a_percentage_basis_of_an_indefinite_height_is_the_content_height() {
+    let item = |height: LengthValue| {
+        let half = |s: &mut BoxStyle| {
+            s.flex_basis = pct(0.5);
+            s.size[1] = height;
+        };
+        flex(half, vec![])
+    };
+    let page = |s: &mut BoxStyle| s.size = [px(300.), px(100.)];
+    check(
+        "the item's own height",
+        column(page, vec![column(|_| {}, vec![item(px(60.))])]),
+        &[[300., 100., 0., 0.], [300., 0., 0., 0.], [300., 0., 0., 0.]],
+    );
+    // The row stretches the column, whose height is then definite.
+    let stretched = column(|s| s.min_size[1] = px(50.), vec![item(AUTO)]);
+    let row = flex(|_| {}, vec![stretched]);
+    check(
+        "stretched",
+        flex(|s| s.size[0] = px(300.), vec![row]),
+        &[
+            [300., 50., 0., 0.],
+            [0., 50., 0., 0.],
+            [0., 50., 0., 0.],
+            [0., 25., 0., 0.],
+        ],
+    );
+}
+
+#[test]
+fn a_wrapping_column_breaks_at_a_height_its_flex_basis_overrides() {
+    let case = |height: f32, kids: [[f32; 2]; 2], inner: [f64; 2], second: [f64; 2]| {
+        let own = |s: &mut BoxStyle| {
+            s.flex_basis = pct(0.5);
+            s.size[1] = px(height);
+        };
+        let page = |s: &mut BoxStyle| {
+            s.size[0] = px(300.);
+            s.align_items = AlignItems::FlexStart;
+        };
+        let boxes = kids.map(|[w, h]| sized(w, h)).into();
+        let [first, last] = kids.map(|k| k.map(f64::from));
+        check(
+            &format!("{height}"),
+            column(page, vec![wrapping(own, boxes)]),
+            &[
+                [300., inner[1], 0., 0.],
+                [inner[0], inner[1], 0., 0.],
+                [first[0], first[1], 0., 0.],
+                [last[0], last[1], second[0], second[1]],
+            ],
+        );
+    };
+    case(150., [[8., 10.], [80., 150.]], [88., 150.], [8., 0.]);
+    // The lines break again at 112 px, which holds both boxes. The width stays.
+    case(20., [[40., 112.], [10., 0.]], [50., 112.], [0., 112.]);
+}
+
+#[test]
+fn a_wrapping_row_can_be_narrower_than_an_unshrinkable_basis() {
+    let item = |basis: f32| {
+        let fixed = |s: &mut BoxStyle| {
+            s.flex_basis = px(basis);
+            s.size[1] = px(10.);
+        };
+        flex(fixed, vec![])
+    };
+    let wraps = |s: &mut BoxStyle| {
+        s.flex_wrap = FlexWrap::Wrap;
+        s.flex_shrink = 1.;
+    };
+    let inner = flex(wraps, vec![item(120.), item(50.)]);
+    check(
+        "row",
+        flex(|s| s.size[0] = px(90.), vec![inner]),
+        &[
+            [90., 20., 0., 0.],
+            [90., 20., 0., 0.],
+            [120., 10., 0., 0.],
+            [50., 10., 0., 10.],
+        ],
+    );
+}
+
+#[test]
+fn a_text_taller_than_its_box_keeps_its_baseline() {
+    let text = |edit: fn(&mut BoxStyle)| {
+        let text = |s: &mut BoxStyle| {
+            s.display = Display::Block;
+            s.leaf_sizing = LeafSizing::BlockText;
+            edit(s);
+        };
+        flex(text, vec![])
+    };
+    let case = |name: &str, text: Tree, height: f64, line: f64| {
+        let page = |s: &mut BoxStyle| {
+            s.size[0] = px(300.);
+            s.align_items = AlignItems::Baseline;
+        };
+        let expected = [
+            [300., line, 0., 0.],
+            [40., height, 0., 0.],
+            [10., 0., 40., line],
+        ];
+        check(name, flex(page, vec![text, sized(10., 0.)]), &expected);
+    };
+    case("height", text(|s| s.size[1] = px(5.)), 5., 12.);
+    case("maximum", text(|s| s.max_size[1] = px(5.)), 5., 12.);
+    // A scroll container's baseline stays in its border box.
+    let scrolls = |s: &mut BoxStyle| {
+        s.size[1] = px(5.);
+        s.padding[2] = px(3.);
+        s.overflow = [Overflow::Hidden; 2];
+    };
+    case("scroll container", text(scrolls), 8., 8.);
+}
+
+#[test]
+fn a_negative_end_margin_keeps_scrollable_overflow_at_the_item_start() {
+    // The item starts 47 or 49 px in, and its 30 or 20 px of end padding follows.
+    for (margin, expected) in [
+        ([0., -70., 0., 40.], [77., 39.]),
+        ([40., 0., -70., 0.], [49., 69.]),
+    ] {
+        let build = || {
+            let mut out = SimpleTree::default();
+            let item = |s: &mut BoxStyle| {
+                s.size = [px(12.), px(10.)];
+                s.margin = margin.map(px);
+            };
+            let scroller = |s: &mut BoxStyle| {
+                s.size = [px(5.), px(5.)];
+                s.padding = [9., 30., 20., 7.].map(px);
+                s.overflow = [Overflow::Hidden; 2];
+                s.align_items = AlignItems::FlexStart;
+            };
+            let root = insert(&mut out, None, &flex(scroller, vec![flex(item, vec![])]));
+            (out, root)
+        };
+        let (cold, general, _) = solve(build);
+        for t in [cold, general] {
+            let scroll = t.fragments[t.root.0 as usize].scroll.as_ref().unwrap();
+            let size = [scroll.overflow.width, scroll.overflow.height].map(|v| v.to_f64());
+            assert_eq!(size, expected);
+        }
+    }
 }

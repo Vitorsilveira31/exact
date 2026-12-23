@@ -152,8 +152,11 @@ pub struct ColdContext<'a> {
     pub general_held: bool,
     /// Answers so far that this run's cold solvers did not work out themselves.
     pub answers_taken: u32,
-    /// Whether `prev` may hold such an answer.
+    /// Whether `prev` may hold such an answer. An edit starts from an accepted layout, whose
+    /// boxes were proved to stand at their sizes.
     pub prev_holds_taken: bool,
+    /// Whether `prev` was made in this run, whose observations are not yet applied.
+    pub prev_of_this_run: bool,
 }
 
 impl<'a> ColdContext<'a> {
@@ -272,6 +275,15 @@ impl<'a> ColdContext<'a> {
         self.recording
     }
 
+    /// Asks a question whose answer no observation of this run rests on.
+    #[inline]
+    pub fn unrecorded<R>(&mut self, ask: impl FnOnce(&mut Self) -> R) -> R {
+        let recording = core::mem::replace(&mut self.recording, false);
+        let answer = ask(self);
+        self.recording = recording;
+        answer
+    }
+
     /// Snapshot current `(records, bookmarks)` lengths for rollback on cold decline.
     #[inline]
     pub fn obs_mark(&self) -> (usize, usize) {
@@ -330,14 +342,44 @@ impl<'a> ColdContext<'a> {
         }
     }
 
-    /// Previous accepted `run_serial` for `node` (nonzero if previously laid out under `TX`).
+    /// The serial of the run that made `node`'s `prev`, or `None` when no observation of
+    /// that run is applied, or a later run has replaced them: `prev` can be an older answer
+    /// that a parent found again.
     #[inline]
     pub fn prev_serial(&self, node: NodeKey) -> Option<u64> {
+        if self.prev_of_this_run {
+            return None;
+        }
         self.state
             .caches
             .observation(&node)
+            .filter(|o| o.accepted() == self.prev)
             .map(|o| o.run_serial)
             .filter(|&s| s != 0)
+    }
+
+    /// Whether the child's observation from the container's last run records all that `obs`
+    /// does. Both name the same layout, which the container may now read more of.
+    pub fn observed(&self, obs: &ColdObs) -> bool {
+        if !obs.ineligible && obs.intrinsic_sizes.is_none() && !obs.measure_unconstrained_block {
+            return true;
+        }
+        self.state.caches.observation(&obs.child).is_some_and(|o| {
+            let asked = |found: fn(&ObservedEntry, &ColdObs) -> bool| {
+                o.questions.iter().any(|q| found(q, obs))
+            };
+            o.ineligible
+                || !obs.ineligible
+                    && (!obs.measure_unconstrained_block
+                        || asked(|q, _| matches!(q, ObservedEntry::Box(CacheKind::Measure, ..))))
+                    && (obs.intrinsic_sizes.is_none()
+                        || asked(|q, obs| match q {
+                            ObservedEntry::Intrinsic(_, a) => {
+                                obs.max_content_only || !a.input().max_content_only
+                            }
+                            ObservedEntry::Box(..) => false,
+                        }))
+        })
     }
 
     /// True iff this cold-inline pass has any cached node entries to probe.
@@ -732,7 +774,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             general: whole.then_some(&general),
             general_held: false,
             answers_taken: 0,
-            prev_holds_taken: true,
+            prev_holds_taken: !(record_tx_cold && allow_cold),
+            prev_of_this_run: false,
         };
         let mut used_cold = false;
         let inline_res = frame.try_answer_inline(&q.kind, &ctx, budget).or_else(|| {
@@ -915,7 +958,8 @@ impl<T: LayoutTree> Asking<'_, T> {
             general: None,
             general_held: false,
             answers_taken: 0,
-            prev_holds_taken: true,
+            prev_holds_taken: !record_tx_cold,
+            prev_of_this_run: false,
         };
         let res = top
             .solver

@@ -688,9 +688,6 @@ impl LayoutSeam {
         self.output_reads.set(self.output_reads.get() + 1);
         self.rows.get(id).map(LayoutRow::output)
     }
-    pub fn extended(&self, id: SlotId) -> Option<Extended> {
-        self.extended_with(id, Some(read_border))
-    }
     pub(super) fn extended_with(
         &self,
         id: SlotId,

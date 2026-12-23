@@ -597,7 +597,8 @@ impl Layout {
     ) {
         let port = parent.scrollport(self.border_size());
         let axes = self.scroll_axes();
-        self.bounds.include_in_flow(f_overflow, offset, port, axes);
+        self.bounds
+            .include_reachable(f_overflow, offset, port, axes);
         self.bounds.include_flow(
             flow_offset,
             f_size,

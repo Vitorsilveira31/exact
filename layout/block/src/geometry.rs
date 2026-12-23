@@ -249,7 +249,7 @@ impl Metrics {
         } else if let [Some(w), None] = self.size {
             self.size[1] = Some(self.clamp(1, raw(w, 1)));
             self.definite[1] = self.definite[0];
-            self.grows[1] = s.automatic_content_minimum(1);
+            self.grows[1] = sp.ratio_block_grows_to_content(s);
         }
         Ok(())
     }

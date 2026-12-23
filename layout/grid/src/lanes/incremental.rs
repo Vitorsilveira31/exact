@@ -157,6 +157,8 @@ fn record_matches(
             .iter()
             .copied()
             .eq(p.tracks.iter().map(|t| t.base))
+        // The record says that the items stay inside the box, which has to be as wide.
+        || arena.with(pf, |f| f.size.width) > p.grid_inner + p.geom.edges[0]
     {
         return false;
     }
@@ -172,6 +174,8 @@ struct SolvedChild {
     /// The item's block start, before a relative offset.
     top: i64,
     child_run: u64,
+    /// Its width is fitted to its content, which its layout does not show.
+    fitted: bool,
     contained: bool,
 }
 
@@ -219,8 +223,9 @@ fn solve_lanes_child(
     {
         return None;
     }
+    let fitted = item_geom.fit_inline;
     let (cid, child_run, child) = if has_kids {
-        if item_geom.fit_inline {
+        if fitted {
             return None;
         }
         let (cid, run, _) =
@@ -262,6 +267,7 @@ fn solve_lanes_child(
         offset,
         top: flow[1],
         child_run,
+        fitted,
         contained,
     })
 }
@@ -283,9 +289,9 @@ fn record_child_obs(
             (ch, solver, solved.child_run),
             solved.id,
         );
-        // An edit inside the item can make its minimum too wide for its lanes, at the size
-        // it had.
-        let ineligible = p.automatic_minimum;
+        // An edit inside the item can change the width fitted to it, or make its minimum too
+        // wide for its lanes, at the size it had.
+        let ineligible = p.automatic_minimum || solved.fitted;
         cold.record_obs(ColdObs { ineligible, ..obs });
     }
 }
@@ -683,6 +689,7 @@ fn try_patch_grid_lanes(
     let mut checkpoints: Option<Vec<Rc<LaneCheckpoint>>> = None;
     let mut proved = ctx.arena.with(pf, |f| f.proof != HeightProof::Unproved);
     let mut resolved_count = 0u32;
+    let width = p.grid_inner + p.geom.edges[0];
 
     for i in first_dirty..n {
         if i % LANE_CHECKPOINT_STRIDE == 0 {
@@ -730,6 +737,12 @@ fn try_patch_grid_lanes(
                     x: unit(i64::from(old_placed.offset.x.raw()) + dx),
                     y: unit(i64::from(old_placed.offset.y.raw()) + dy),
                 };
+                // An item wider than its lane can stay inside the box in one lane only.
+                if dx > 0
+                    && new_off.x + ctx.arena.with(old_placed.fragment, |f| f.size.width) > width
+                {
+                    return None;
+                }
                 list.replace(
                     ctx.arena,
                     i,

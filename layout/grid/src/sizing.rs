@@ -152,7 +152,7 @@ impl FindFr {
 }
 
 /// The track whose baseline group an item shares: its first, or its last for last baselines.
-fn sharing_track(span: &Range<usize>, end: bool) -> usize {
+pub(crate) fn sharing_track(span: &Range<usize>, end: bool) -> usize {
     if end {
         span.end - 1
     } else {
@@ -189,6 +189,7 @@ struct TrackPrefix {
     intrinsic: u32,
     full_content: u32,
     flexible: u32,
+    auto_min: u32,
     unfixed_max: u32,
     fixed_max: i64,
 }
@@ -218,6 +219,8 @@ pub(crate) struct AxisSizing {
     has_spanning_flex: bool,
     baselines: Vec<(Range<usize>, Contribution)>,
     baseline_groups: Vec<[LayoutUnit; 2]>,
+    /// By track and edge, whether an item that sizes tracks shares a baseline there.
+    pub sized_baselines: Option<Vec<[bool; 2]>>,
     group_key: GroupKey,
     group_serial: usize,
     group: Group,
@@ -229,7 +232,6 @@ pub(crate) struct AxisSizing {
     pub fit_range: Option<Range<i64>>,
     covered: i64,
     pub cyclic_percentages: bool,
-    pub rows: bool,
     pub used_by_columns: bool,
     pub fit: TrackFit,
 }
@@ -303,6 +305,7 @@ impl AxisSizing {
         let content = TrackPrefix {
             intrinsic: 1,
             full_content: 1,
+            auto_min: 1,
             unfixed_max: 1,
             ..Default::default()
         };
@@ -342,12 +345,6 @@ impl AxisSizing {
         self.tracks[0] = Track::simple(fixed, fixed);
         self.tracks[0].base = content;
         while !self.fit.step(&mut self.tracks) {}
-    }
-
-    /// The rows of grid lanes without items give it no height, as in Chromium.
-    #[cold]
-    pub fn fit_no_items(&mut self) {
-        self.fit.inner = self.fit.min;
     }
 
     // A definite grid can size a flexible track without measuring its
@@ -396,25 +393,29 @@ impl AxisSizing {
             }
             let shared = &mut self.baseline_groups[sharing_track(&span, end)][usize::from(end)];
             *shared = (*shared).max(distance);
-            self.baselines.push((span, contribution));
+            if self.contribution_need(&span) != ContributionNeed::None {
+                self.baselines.push((span, contribution));
+            }
             return;
         }
         let start = self.counts[span.start];
         let end = self.counts[span.end];
         let flexible = start.flexible != end.flexible;
-        if let Some(max) = self
-            .fixed_maximum(&span)
-            .filter(|_| contribution.cap_automatic_minimum)
-        {
-            // CSS Grid §6.6 limits automatic minima by the maximum of the
-            // spanned tracks and intervening gaps. Authored minima still win.
-            contribution.fixed_max = Some(max);
+        let single = span.len() == 1;
+        // CSS Grid 2 §6.6 gives an item over no automatic track no automatic minimum, and
+        // limits it by the maximum of the spanned tracks and intervening gaps otherwise.
+        // Authored minima still win.
+        let max = if start.auto_min != end.auto_min {
+            self.fixed_maximum(&span)
+        } else {
+            Some(LayoutUnit::ZERO)
+        };
+        if let Some(max) = max.filter(|_| contribution.cap_automatic_minimum) {
             contribution.minimum = contribution
                 .minimum
                 .min(max)
                 .max(contribution.authored_minimum);
         }
-        let single = span.len() == 1;
         if flexible && !self.fit.min_content && self.fit.basis.is_none() {
             if single {
                 if self.single_flex_item_slot.is_empty() {
@@ -437,15 +438,6 @@ impl AxisSizing {
             }
         }
         if single && !flexible {
-            if self.constrained() && !self.fit.min_content {
-                // Under a min-content constraint an auto track takes just
-                // the minimum. Otherwise cap each item before merging them.
-                let cap = match self.tracks[span.start].max {
-                    Breadth::Fit(size) | Breadth::Fixed(size) => size,
-                    _ => LayoutUnit::MAX,
-                };
-                contribution.minimum = contribution.min_content.min(cap).max(contribution.minimum);
-            }
             if self.single_nonflex_slot.is_empty() {
                 self.single_nonflex_slot.resize(self.count, u32::MAX);
             }
@@ -488,12 +480,6 @@ impl AxisSizing {
         } else {
             self.span_groups.push((key, vec![(span, contribution)]));
         }
-    }
-
-    /// Whether the grid is sized under a min-content or max-content constraint, which only
-    /// an inline size is (CSS Grid 2 §12.5).
-    fn constrained(&self) -> bool {
-        self.fit.basis.is_none() && !self.rows
     }
 
     pub fn gap(&self) -> LayoutUnit {
@@ -614,7 +600,10 @@ impl AxisSizing {
                     prefix.unfixed_max += 1;
                 }
                 match track.min {
-                    Breadth::Auto => self.track_flags |= FLAG_MIN_AUTO,
+                    Breadth::Auto => {
+                        prefix.auto_min += 1;
+                        self.track_flags |= FLAG_MIN_AUTO;
+                    }
                     Breadth::MinContent => self.track_flags |= FLAG_MIN_MIN_CONTENT,
                     Breadth::MaxContent => self.track_flags |= FLAG_MIN_MAX_CONTENT,
                     _ => {}
@@ -700,13 +689,7 @@ impl AxisSizing {
                     self.group_index += 1;
                     let flexible = self.group_key.0;
                     let spanning = range.len() > 1;
-                    let target = self.intrinsic_stage.value(
-                        *c,
-                        self.constrained(),
-                        self.constrained() && !self.fit.min_content,
-                        spanning,
-                        flexible,
-                    );
+                    let target = self.intrinsic_stage.value(*c, spanning, flexible);
                     if !spanning && !(flexible && self.has_spanning_flex) {
                         let index = range.start;
                         if self.intrinsic_stage.grows_base() {
@@ -781,13 +764,6 @@ impl AxisSizing {
                     || (may_span && (f & (FLAG_MIN_MIN_CONTENT | FLAG_MIN_MAX_CONTENT)) != 0)
             }
             IntrinsicStage::MinContent => (f & (FLAG_MIN_MIN_CONTENT | FLAG_MIN_MAX_CONTENT)) != 0,
-            IntrinsicStage::MaxAuto => {
-                !flexible
-                    && span_len > 1
-                    && self.constrained()
-                    && !self.fit.min_content
-                    && (f & (FLAG_MIN_AUTO | FLAG_MIN_MAX_CONTENT)) != 0
-            }
             IntrinsicStage::MaxContent => (f & FLAG_MIN_MAX_CONTENT) != 0,
             IntrinsicStage::MinLimit => {
                 !flexible
@@ -997,10 +973,7 @@ impl TrackFit {
         // An automatic track absorbs the remaining space during alignment.
         // Its stretched extent already includes the preferred block size.
         let stretch = self.align == ContentAlign::Stretch && self.auto_count > 0;
-        if self.intrinsic_bounds[1] && !stretch {
-            self.max = self.max.min(used);
-        }
-        if self.intrinsic_bounds[0] {
+        if self.basis.is_none() && self.intrinsic_bounds[0] {
             self.min = self.min.max(used);
         }
         self.inner = if self.ratio_minimum {
@@ -1011,11 +984,29 @@ impl TrackFit {
         .min(self.max)
         .max(self.min);
         self.free = i64::from(self.inner.raw()) - self.total();
+        if self.intrinsic_bounds != [false; 2] {
+            self.apply_keyword_limits(stretch);
+        }
         self.index = 0;
         self.offset = 0;
         self.prefix = 0;
         self.distributed = 0;
         self.phase = FitPhase::Align;
+    }
+
+    /// Chromium aligns the tracks in a definite height before its keyword limits apply. The
+    /// content height these refer to then includes the space put between the tracks.
+    #[cold]
+    fn apply_keyword_limits(&mut self, stretch: bool) {
+        let between = self.alignment().1 - i64::from(self.gap.raw());
+        let gutters = (self.active_count as i64 - 1).max(0);
+        let content = unit(self.total() + between * gutters);
+        if self.intrinsic_bounds[1] && !stretch {
+            self.inner = self.inner.min(content).max(self.min);
+        }
+        if self.intrinsic_bounds[0] {
+            self.inner = self.inner.max(content);
+        }
     }
 
     // Quantize the alignment share once per gutter (CSS Grid 2 §11.1).

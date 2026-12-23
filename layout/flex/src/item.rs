@@ -901,7 +901,7 @@ impl Item {
     pub fn refits_to_percentages(&self, c: &Container, tree: &dyn LayoutTree) -> bool {
         self.definite_main(c)
             && tree.hints(self.node).intrinsic_depends_on_block != 0
-            && tree.deps(self.node).reads_basis(1, false)
+            && may_read_basis(tree, self.node, 1)
     }
 
     /// The hypothetical cross size of a flex item (Flexbox §9.4).
@@ -954,6 +954,8 @@ impl Item {
         } else {
             return None;
         };
+        // Percentages do not resolve against its own height, which the flex basis replaced.
+        space.ignore_own_size[1] |= space.fixed[1].is_some_and(|(_, definite)| !definite.0);
         // Keep the unconstrained fit for placement. The line can relax a
         // maximum that constrained this first measurement.
         space.ignore_own_bounds[0] |= self.stretch_bound;

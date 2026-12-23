@@ -89,7 +89,7 @@ mod world;
 mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub use world::{check_worlds, link_swift_product, world_surface_selector};
-pub use world_target::{build_target_world_archive, build_target_world_archive_with_options};
+pub use world_target::build_target_world_archive_with_options;
 pub(crate) mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
@@ -112,7 +112,7 @@ pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answe
 mod list_placement;
 mod origin_product;
 pub use origin_product::{
-    build as build_origin_product, build_probe as build_origin_probe, build_target_origin_archive,
+    build as build_origin_product, build_probe as build_origin_probe,
     build_target_origin_archive_with_options, identifiers as origin_identifiers,
     origin_session_links,
 };
@@ -930,21 +930,19 @@ fn build_at(
             && !selection::requires_label_breaks(&plan)
             && dialogs.is_none()
             && selected_inputs.is_some();
-        let dialog_sheet = hooks.alerts
-            && !canvas
-            && origin.is_none()
-            && !worker_engine
-            && enabled(selection::dialog_sheet);
-        sources.swift(dialog_sheet, "swift/DialogOwner");
+        let measure = hooks.alerts && !canvas && origin.is_none() && !worker_engine;
+        let sheet = measure && enabled(selection::dialog_sheet);
+        let dialog_owner = sheet || measure && enabled(exact_apple_stamp::popovers::has_panel);
+        sources.swift(dialog_owner, "swift/DialogOwner");
         own.config.sheet_return =
-            dialog_sheet && enabled(|p| selection::has_node(p, exact_schema::NodeType::List));
+            sheet && enabled(|p| selection::has_node(p, exact_schema::NodeType::List));
         if own.config.sheet_return {
             header += "void *exact_clock_shown_list_anchor(void *, const ExactSceneTarget *);\n\
                        void exact_clock_shown_release_anchor(void *);\n\
                        bool exact_clock_shown_resolve_anchor(void *, const void *, ExactSceneTarget *, double *);\n";
             registry += include_str!("../../swift/SheetReturn.swift");
         }
-        if dialog_sheet || (owner.reports_owners() && navigation) {
+        if dialog_owner || (owner.reports_owners() && navigation) {
             sources.push(root().join("apple/swift/ControllerSample.swift"));
             let opening = enabled(|p| {
                 selection::style_reads(p, |_, _, value| {
@@ -988,7 +986,7 @@ fn build_at(
                     accessible: hooks.accessibility,
                     navigation,
                     live_routes: hooks.live_routes(),
-                    dialog_sheet,
+                    dialog_owner,
                     core_in_app: navigation && own.is_core(),
                     styled: text_styles,
                     worker: worker_engine,

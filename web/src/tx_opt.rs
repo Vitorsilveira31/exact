@@ -835,7 +835,6 @@ pub(crate) fn prune_constant_record_fields(
     plan: &Plan,
     runner: &exact_core_engine::DevStyleSnapshot,
     folded: &mut BTreeMap<u32, String>,
-    js_value: fn(&exact_plan::Value) -> Option<String>,
 ) {
     if !plan.facts.tx_split || plan.facts.route_arms.is_none() || folded.is_empty() {
         return;
@@ -883,6 +882,7 @@ pub(crate) fn prune_constant_record_fields(
         }
     }
 
+    use crate::resource::js_value;
     use exact_plan::Value;
     for (did, used) in used_fields {
         if escaped.contains(&did) {

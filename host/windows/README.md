@@ -194,7 +194,7 @@ separately from the name. In Files, look for `F5` on Refresh and
 The first request schedules a presentation, even in an idle window.
 A client can then find visible buttons, check their bounds and enabled
 state, request focus or invoke them. Only the active window reports
-keyboard focus. The preview supports up to one permanent native input.
+keyboard focus. The preview supports up to one native input.
 Selection state is outside this preview.
 
 A successful UI Automation request queues a command. Check the result
@@ -667,6 +667,29 @@ A slow model can exceed the default 15-second request limit. Streaming
 allows a minute of inactivity and up to 20,000 UTF-16 units of text.
 If the app cannot confirm a complete reply, the service may have
 received your message. Only review and send again if you want another request.
+
+### Load data over HTTP
+
+Enable `reads` to run the declared `GET` sources in a plan, including
+those that load as the window opens. The Contract URL is the grant.
+Use HTTPS, or HTTP to `127.0.0.1` or `[::1]`. A request body, custom
+headers and a path relative to the serving origin are refused before
+the window opens. The [shared workers](../linux/src/reads.rs) follow
+no redirects, use no proxy, stop after 15 seconds and accept up to
+8 MiB. A display whose `Sources` supplies `LocalGet` keeps the
+stricter rules below.
+
+```powershell
+cargo run -p exact-windows --features reads,fields -- target/feed.plan
+```
+
+Enable `web-pictures` to show images named by URL as well. It includes
+`reads` and follows the same address rule. Pictures use
+[their own workers](src/web_pictures.rs), so they cannot delay a
+source. A picture is requested once while it is on screen. The window
+keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+failed picture is tried again after ten seconds at the earliest. A
+display whose `Sources` supplies `preview` keeps that provider.
 
 ### Declare a local request
 
@@ -1789,9 +1812,10 @@ disabled states. See [Files](../../apps/files/app.contract).
 ## Filter a list with a native text input
 
 Enable `fields` and set `const SINGLE_INPUT: bool = true;` in the
-packaged app's [Sources](files/main.rs) implementation. Put one
-permanent input or textarea above the list. Give it a label and a
-maximum length of 1 to 4,096 UTF-16 units. Bind its value to a local
+packaged app's [Sources](files/main.rs) implementation. The loose
+runner selects this itself for a plan with an input. Put one
+input or textarea outside the list. Give it a label. Its length is
+at most 4,096 UTF-16 units, or `maxlength` if that is less. Bind its value to a local
 string. The input action alone writes that string. Its first statement
 must assign the argument directly to the bound state, before any reset.
 
@@ -1805,6 +1829,13 @@ must assign the argument directly to the bound state, before any reset.
     column:
       input value=query input=filterPage inputmode="search" aria-label="Filter this page" maxlength=128 height=34
 ```
+
+The input can sit in a tab or an `if` branch. Showing it creates a
+native editor from the bound string. Hiding it destroys that editor
+with its selection and undo history, and moves keyboard focus to the
+window. Edits still queued for the old editor are dropped. A repeated
+body can contain the input if one copy is visible at a time. A second
+visible copy closes the window with an error.
 
 For one permanent single-line search field, set `inputmode="search"`
 and `const FIND_KEYS: bool = true;` in the display's `Sources`
@@ -3406,7 +3437,7 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 
 Use trusted local plans. The preview checks the plan before creating a
 window, including controls behind conditions and unopened routes.
-The loose display rejects text inputs. The default `exact-windows-form`
+The loose display accepts one text input with `fields`. The default `exact-windows-form`
 build opens fixed forms. Enable `apps` for routes, conditional fields
 and the general display. Loose plans cannot supply native providers
 or call `copyText`. A user can still copy selected text from a form.

@@ -5,7 +5,9 @@
 //! path's and a first layout reads less code.
 mod abs;
 mod entry;
+mod leaf_cross;
 mod patch;
+mod record;
 mod support;
 use crate::alignment::{cross_offset, share_prefix, Packing};
 use crate::distribution::{factor, PhaseShares};
@@ -19,14 +21,14 @@ use abs::{place_simple_abs_children, solve_abs_only_flex};
 use entry::solve_simple_flex;
 pub(crate) use entry::try_answer_simple_flex;
 use exact_layout::*;
-use patch::{
-    flex_prev_keep_serial, record_flex_child_obs, resolve_flex_child_container, try_patch_prev_flex,
-};
+use leaf_cross::measure_leaf_cross;
+use patch::{resolve_flex_child_container, try_patch_prev_flex};
+use record::{flex_prev_keep_serial, record_flex_child_obs};
 use support::{
     all_zero_edges, block_has_only_abs_children, child_layout_space, cold_child_intrinsic,
     fill_deferred_minimums, fill_minimum, held_max_content_width, insert_childless,
-    item_max_content_width, leaf_widths, measure_leaf_cross, prebuilt_info, ratio_minimum,
-    ratio_transfer, reads_incoming_percent, resolve_border_axis, resolve_line_flex,
+    item_max_content_width, leaf_widths, prebuilt_info, ratio_minimum, ratio_transfer,
+    reads_incoming_percent, reads_main, resolve_border_axis, resolve_line_flex,
     root_container_is_simple, stands_at_its_size, validate_flex_children, ContainerMetrics, OptU,
     PrebuiltGuard, SimpleItem, SimpleLine, SmallLines, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
     MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
@@ -223,6 +225,12 @@ fn solve_simple_flex_items(
             return None;
         }
         it.cross_known = OptU::from_opt(cross_known);
+        // A percentage basis that does not resolve is `content`, which leaves the item's own
+        // size out (CSS Flexbox 1 §7.2.3).
+        if explicit.is_none() && cs.flex_basis != LengthValue::Auto && size[a].is_some() {
+            cold_path();
+            return None;
+        }
         let mut opt_base = explicit.or_else(|| {
             (cs.flex_basis == LengthValue::Auto)
                 .then_some(specified)
@@ -381,11 +389,7 @@ fn solve_simple_flex_items(
                 } else {
                     None
                 };
-                if c_definite[a]
-                    && (cdeps.percentage[a] != 0 || cdeps.calc[a] != 0)
-                    && measured.is_none()
-                    && (a == 0 || reads_incoming_percent(tree, ch, 1, false, 8))
-                {
+                if c_definite[a] && measured.is_none() && info_may_read_basis(&cinfo, a) {
                     it.set_reads_definite_main(true);
                 }
                 if stretch
@@ -449,7 +453,7 @@ fn solve_simple_flex_items(
                 it.prebuilt_overflow = ov;
                 it.baselines = bl;
                 it.prebuilt_proof = pr;
-                if a == 1 && automatic_min && pref_ratio.is_none() && !cold.recording_obs() {
+                if a == 1 && automatic_min && pref_ratio.is_none() {
                     let sugg = sz[1]
                         .min(size[1].unwrap_or(U::MAX))
                         .min(max[1].unwrap_or(U::MAX));
@@ -673,6 +677,9 @@ fn solve_simple_flex_items(
             fill_deferred_minimums(items, tree, space.env, cold.leaf_memos)?;
             if a == 0 {
                 support::fill_container_minimums(items, m, space.env, ctx, cold, budget, depth)?;
+                for it in items.iter_mut().filter(|_| cold.recording_obs()) {
+                    it.set_shrinks(it.shrink > 0.);
+                }
             }
         }
         if free > 0 && line.grow_total > 0. {
@@ -719,8 +726,8 @@ fn solve_simple_flex_items(
             if it.is_container() {
                 let reuse = guard.ids[idx].is_some()
                     && it.prebuilt_size[a] == main_border
-                    && !it.reads_definite_main()
-                    && stands_at_its_size(it, a, m, ctx, cold);
+                    && stands_at_its_size(it, a, m, ctx, cold)
+                    && !reads_main(it, a, tree);
                 if reuse {
                     it.cross_used = it.prebuilt_size[b];
                 } else {
@@ -851,16 +858,13 @@ fn solve_simple_flex_items(
                 b,
                 unit(i64::from(final_line_cross.raw()) - it.margin_sum(b)),
             );
-            let became_definite = if !it.cross_known.is_some() {
-                let cdeps = tree.deps(it.node);
-                (cdeps.percentage[b] != 0 || cdeps.calc[b] != 0)
+            let became_definite = |it: &SimpleItem| {
+                !it.cross_known.is_some()
                     && reads_incoming_percent(tree, it.node, b, b == 1 && !it.max[1].is_some(), 8)
-            } else {
-                false
             };
             if final_cross == it.prebuilt_size[b]
-                && !became_definite
                 && (it.cross_known.is_some() || stands_at_its_size(it, b, m, ctx, cold))
+                && !became_definite(it)
             {
                 continue;
             }
@@ -869,8 +873,10 @@ fn solve_simple_flex_items(
             // width its content can be shorter, which changes the line: `None` leaves it.
             let content_height =
                 b == 0 && !it.basis_definite() && it.prebuilt_size[1] == it.target + it.edges[1];
-            let reads_height = content_height && it.reads_definite_main();
-            if reads_height || (b == 0 && !single_line && it.holds_taken_answer()) {
+            let reads_height = content_height && reads_main(it, a, tree);
+            if reads_height
+                || (b == 0 && !single_line && it.holds_taken_answer() && cold.answers_generally())
+            {
                 return None;
             }
             let child_space =
@@ -1146,7 +1152,7 @@ fn solve_simple_flex_items(
                 fragment: child_id,
             });
             if let Some(port) = scroll_port {
-                bounds.include_in_flow(child_overflow, offset, port, [false, false]);
+                bounds.include_reachable(child_overflow, offset, port, [false, false]);
                 bounds.include_flow(
                     flow_offset,
                     LayoutSize {
