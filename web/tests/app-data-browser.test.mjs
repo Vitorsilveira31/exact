@@ -865,19 +865,18 @@ component App:
   }
 }, 30000);
 
-test('a hidden file picker sends typed metadata and saves via its app host', async () => {
+test.each(['input', 'change', 'input change'])('a hidden file picker reports %s when the same file is chosen twice', async events => {
+  const kinds = events.split(' ');
   const app = mkdtempSync(join(tmpdir(), 'exact-files-'));
   const site = join(app, 'site');
   let browser;
   try {
     mkdirSync(join(app, 'modules/web'), { recursive: true });
     writeFileSync(join(app, 'modules/web/index.mjs'), `await new Promise(resolve => window.enablePicker = resolve);
-    export function implementation() {
-      return {
-        pickFiles: files => Array.from(files, f => ({ path: 'picked', name: f.name, type: f.type, size: f.size })),
-        saveFile: (path, name) => (window.saved ??= []).push([path, name]),
-      }
-    }`);
+    export const implementation = () => ({
+      pickFiles: files => Array.from(files, f => ({ path: 'picked', name: f.name, type: f.type, size: f.size })),
+      saveFile: (path, name) => (window.saved ??= []).push([path, name]),
+    });`);
     writeFileSync(join(app, 'app.json'), JSON.stringify({ app: { id: 'dev.example.files', name: 'Files' }, modules: ['app-sources'] }));
     writeFileSync(join(app, 'app.contract'), `component App:
   state result = ""
@@ -886,55 +885,44 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
     shown = !shown
   action pick:
     showPicker("files")
-  action hear(files: Picked[]):
-    match first(files)
-      case some(f)
-        saveFile("files", f.path, "heard " + f.name)
-      case none
-  action receive(files: Picked[]):
+  action receive(kind: string, files: Picked[]):
     match first(files)
       case some(f)
         result = f.name + " " + f.type
-        saveFile("files", f.path, f.name)
+        saveFile("files", f.path, kind + " " + f.name)
       case none
   view:
     column:
       button "Attach" press=pick
       button "Toggle picker" press=toggle
       if shown:
-        input id="files" aria-label="Files" type="file" multiple=true display="none" input=hear change=receive
+        input id="files" aria-label="Files" type="file" multiple=true display="none" ${kinds.map(k => `${k}=receive("${k}")`).join(' ')}
       text result
 `);
     browser = await suiteBrowser();
     const page = await publishedPage(app, site, browser);
+    // A file path lets the browser compare choices. A buffer always fires both events.
+    writeFileSync(join(app, 'memo.txt'), 'memo');
     async function pick(name) {
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: 'Attach' }).click();
-      await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('memo') });
+      await (await chooser).setFiles(join(app, name));
     }
     expect(readFileSync(join(site, 'index.html'), 'utf8').includes('dataTransfer')).toBe(false);
-    await pick('retired.txt');
+    await pick('app.json');
     const toggle = page.getByRole('button', { name: 'Toggle picker' });
     await toggle.click();
     await page.locator('input[type=file]').waitFor({ state: 'detached' });
     await toggle.click();
     await pick('memo.txt');
+    await page.waitForFunction(() => document.getElementById('files').value === '');
+    await pick('memo.txt');
     await page.waitForFunction(() => typeof window.enablePicker === 'function');
     await page.evaluate(() => window.enablePicker());
     await page.getByText('memo.txt text/plain').waitFor();
-    await page.waitForFunction(() => window.saved?.length > 1);
-    // Playwright writes the files with script here. The browser itself compares a choice with the input's value.
-    const files = [join(app, 'again.txt')];
-    writeFileSync(files[0], 'memo');
-    const cdp = await page.context().newCDPSession(page);
-    const { result: { objectId } } = await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("files")' });
-    for (const count of [4, 6]) {
-      await cdp.send('DOM.setFileInputFiles', { files, objectId });
-      await page.waitForFunction(count => window.saved.length === count, count);
-    }
-    expect(await page.evaluate(() => window.saved.map(([, name]) => name))).toEqual([
-      'heard memo.txt', 'memo.txt', 'heard again.txt', 'again.txt', 'heard again.txt', 'again.txt',
-    ]);
+    const choice = kinds.map(kind => ['picked', `${kind} memo.txt`]);
+    await page.waitForFunction(n => window.saved?.length === n, 2 * choice.length);
+    expect(await page.evaluate(() => window.saved)).toEqual([...choice, ...choice]);
   } finally {
     await browser?.close();
     rmSync(app, { recursive: true, force: true });
