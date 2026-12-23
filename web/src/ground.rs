@@ -29,6 +29,7 @@ fn partial(
     style: &StyleProps,
     live: bool,
     tuples: &mode::Tuples,
+    media: &crate::viewport_pointer::Sheet,
 ) -> bool {
     crate::plan::bindings(plan, &plan.node(site)).any(|b| {
         if b.kind != BindingKind::Style {
@@ -36,6 +37,7 @@ fn partial(
         }
         let id = StyleId::from_bit(b.id.into()).expect("validated style");
         let full = match id {
+            BackgroundColor | ColorScheme => return media.style(site.0, id),
             Width | MaxWidth => style.get(id) == RowValue::Dimension(Dimension::Percent(100.)),
             PositionType => matches!(style.get(id), RowValue::Enum("relative" | "static")),
             Display => matches!(style.get(id), RowValue::Enum("block" | "flex" | "grid")),
@@ -62,7 +64,7 @@ fn partial(
             }
             _ => return false,
         };
-        if !full || live && !fixed(plan, &b) {
+        if !full || media.style(site.0, id) || live && !fixed(plan, &b) {
             return true;
         }
         // A literal length token can change with the mode even when its binding is fixed.
@@ -141,7 +143,7 @@ pub(crate) fn of(
     };
     let tuples = mode::control_tuples(plan, site);
     let modes = tuples.len() > 1;
-    if partial(plan, site, style, live, &tuples) {
+    if partial(plan, site, style, live, &tuples, &census.pointer) {
         return Ok(Ground::default());
     }
     let state = live && !fixed(plan, &background);
@@ -168,7 +170,7 @@ pub(crate) fn of(
         if pinned {
             // Resolve the pin's variable in its own scope, keeping light-dark() live in CSS.
             follow.push_str(
-                "if(c.startsWith('var('))c=getComputedStyle(e).getPropertyValue(c.slice(4,-1));",
+                "if(c.startsWith('var(--exact-mode-'))c=getComputedStyle(e).getPropertyValue(c.slice(4,-1));",
             );
         }
         follow.push_str("r.style.setProperty('--exact-ground',c||'transparent');");
@@ -184,10 +186,14 @@ pub(crate) fn of(
     let scheme = match mode::style(plan, &node, ColorScheme) {
         None => String::new(),
         Some(b) if census.development || live && !fixed(plan, &b) => {
-            let initial = styles::value(style, ColorScheme, Printer::Keyword, plan)?;
             follow
                 .push_str("r.style.setProperty('--exact-scheme',e.style.colorScheme||'inherit');");
-            format!("color-scheme:var(--exact-scheme,{initial});")
+            if census.development {
+                "color-scheme:var(--exact-scheme);".into()
+            } else {
+                let initial = styles::value(style, ColorScheme, Printer::Keyword, plan)?;
+                format!("color-scheme:var(--exact-scheme,{initial});")
+            }
         }
         Some(_) => styles::declaration(style, ColorScheme, plan)?,
     };
@@ -199,7 +205,7 @@ pub(crate) fn of(
         } else {
             "'style'"
         };
-        script = format!("<script>{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:[{attrs}]}});}}</script>");
+        script = format!("<script>{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:[{attrs}]}});document.currentScript.remove();}}</script>");
     }
     Ok(Ground { css, script })
 }

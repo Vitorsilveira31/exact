@@ -317,3 +317,24 @@ fn the_body_takes_the_opaque_background_of_the_root() {
         check(&format!("{panel} {fixed}"), "", false);
     }
 }
+
+#[test]
+fn a_media_query_can_change_the_root_background_or_coverage() {
+    for props in [
+        r##"background-color=(device.pointer == "coarse" ? "#102a43" : "#f0b429")"##,
+        r##"width=(device.pointer == "coarse" ? "50%" : "100%") background-color="#f0b429""##,
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Device = {{ pointer: string }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column {props}:
+      text "Page"
+"#
+        ))
+        .unwrap();
+        assert!(page.contains("@media (pointer: coarse)"));
+        assert!(!page.contains("body{background-color:"), "{props}");
+    }
+}
