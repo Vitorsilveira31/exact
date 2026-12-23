@@ -1451,6 +1451,7 @@ grow = [
   [1, "Resolve the default pane arrangement before comparing UIKit updates (LLP 1245.000)."],
   [21, "Select the APNs delegate and dispatch local reminders and push operations independently (LLP 1209.003 D1)."],
   [15, "Keep scroll indicators on the current display while their page resizes during a fold (LLP 1123 D14)."],
+  [7, "Apply signed route insets without replacing other contributions to the controller (LLP 1123 D11)."],
 ]
 
 [[piece]]
@@ -2274,6 +2275,9 @@ grow = [
   [23, "Select public account reads and sends for the Android host without enabling private account partitions (LLP 1172.009 E5)."],
   [1, "Select the shared Markdown label producer independently of the Apple host (LLP 1186.005 D1)."],
   [5, "Include standalone rows when comparing restored scenes and select Markdown labels within the integrated engine budget (LLP 1186.005 D1)."],
+  [38, "Mount new rows in one order and keep the rows under a condition that still holds (LLP 1190)."],
+  [54, "Direct item-0 key evaluation, pre-sized std duplicate numbering, and SizeIndex ReplaceSummary for keyed virtualized list filtering."],
+  [22, "Resolve automatic safe-area padding for Apple and share it with the style inspector (LLP 1123 D11)."],
 ]
 
 [[piece]]
@@ -3717,6 +3721,7 @@ seeded = "cargo test -p exact-windows-form seeded_"
 interface = "host/windows/form/src/lib.rs"
 ceiling = 2854
 grow = [
+  [13, "Bring a pending save forward when leaving a document app and keep failed saves paused (LLP 1197 D6)."],
   [57, "Enable text drops on a writable Windows document outside modal operations and reserve edit capacity (LLP 1197 D6)."],
   [66, "Validate a filtered set of note names before reading any child, reuse the pinned directory and stop on close (LLP 1197 D6)."],
   [3, "Order Markdown names for display after the folder limits and before assigning selection keys (LLP 1197 D6)."],
@@ -3803,6 +3808,8 @@ seeded = "cargo test -p exact-windows-editor seeded_"
 interface = "host/windows/editor/src/lib.rs"
 ceiling = 4989
 grow = [
+  [2, "Map link editing to the shared Markdown command (LLP 1197 D2)."],
+  [5, "Join inline markers and list prefixes in a single undoable split (LLP 1197 D2)."],
   [4, "Map both indentation commands to shared Markdown edits (LLP 1197 D2)."],
   [3, "Refuse a text drop while the editor has undelivered changes (LLP 1197 D2)."],
   [36, "Locate the insertion marker in a visible editor without moving the selection during a drag (LLP 1197 D2)."],
@@ -3881,6 +3888,10 @@ seeded = "cargo test -p exact-windows seeded_"
 interface = "host/windows/src/lib.rs"
 ceiling = 500
 grow = [
+  [2, "Allow horizontal root navigation with per-button keys and enable it for Player (LLP 1197 D1)."],
+  [-3, "Share the Markdown command table between the menus and format bar (LLP 1197 D2)."],
+  [2, "Expose Markdown link editing in both menus and on Ctrl+K (LLP 1197 D2)."],
+  [1, "Let Files use the full-screen shortcut for folder and picture previews (LLP 1197 D1)."],
   [94, "Let an opted-in window fill its monitor and restore its previous placement with F11 or Escape (LLP 1197 D1)."],
   [2, "Let a document change indentation from the Format menu (LLP 1197 D2)."],
   [298, "Receive a bounded Unicode copy at the marked insertion point of an opted-in Windows field (LLP 1197 D2)."],
@@ -4011,6 +4022,8 @@ grow = [
   [147, "Publish visible slider values and deliver validated adjustments through the window command queue (LLP 1197 D5)."],
   [148, "Expose Windows slider ranges, edits and value changes to UI Automation (LLP 1197 D5)."],
   [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
+  [236, "Load declared GET sources and follow one native input through tabs and branches in the plain runner (LLP 1197 D1 and D2)."],
+  [135, "Fetch, decode and keep pictures named by URL in the plain runner (LLP 1197 D1)."],
 ]
 
 [[piece]]
@@ -4288,6 +4301,8 @@ grow = [
   [53, "Share numeric slider values and explicit adjustments with desktop accessibility clients (LLP 1197 D1, LLP 1231.000 D22)."],
   [117, "Keep bounded Undo and Redo history in direct Wayland text fields and restore the selection with each edit (LLP 1231.000 D3)."],
   [6, "Focus enabled sliders by keyboard from desktop accessibility commands (LLP 1197 D5)."],
+  [17, "Share the declared read workers with a display that has no desktop presenter (LLP 1197 D1)."],
+  [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
 ]
 
 [[piece]]

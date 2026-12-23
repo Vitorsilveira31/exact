@@ -93,12 +93,12 @@ impl<T: LayoutTree> Asking<'_, T> {
                     .flatten()
                 {
                     if let Some(id) = self.state.arena.lookup_normalized_space(space) {
-                        let hit = cache.lookup(q.solver, kind, (id, epoch)).or_else(|| {
-                            flex_measure_hit
-                                .then(|| cache.lookup(q.solver, CacheKind::Layout, (id, epoch)))
-                                .flatten()
+                        let find = |kind| Some((cache.lookup(q.solver, kind, (id, epoch))?, kind));
+                        let hit = find(kind).or_else(|| {
+                            let (hit, _) = find(CacheKind::Layout).filter(|_| flex_measure_hit)?;
+                            Some((hit, CacheKind::MeasuredByLayout))
                         });
-                        if let Some((frag_id, proof)) = hit {
+                        if let Some(((frag_id, proof), kind)) = hit {
                             let answer = FrameAnswer::Layout(frag_id);
                             if work.record_observations && caller.is_some() {
                                 self.record_observation(

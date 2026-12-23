@@ -249,7 +249,7 @@ impl Metrics {
         } else if let [Some(w), None] = self.size {
             self.size[1] = Some(self.clamp(1, raw(w, 1)));
             self.definite[1] = self.definite[0];
-            self.grows[1] = s.automatic_content_minimum(1);
+            self.grows[1] = sp.ratio_block_grows_to_content(s);
         }
         Ok(())
     }
@@ -462,6 +462,10 @@ impl Metrics {
     }
     pub fn can_collapse_end(&self) -> bool {
         self.edges[1] == self.start.y && self.size[1].is_none()
+    }
+    /// Whether a box of this height ends where its content does, not at a limit.
+    pub fn ends_at(&self, height: U, cursor: LayoutSum) -> bool {
+        height == cursor.saturate_to_unit().max(self.edges[1])
     }
     /// An intrinsic height limit measures content as for an automatic
     /// height. The actual height still governs which margins pass out.

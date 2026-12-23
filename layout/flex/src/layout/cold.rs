@@ -51,14 +51,8 @@ impl Layout {
             && item.axis == 0
             && measured_auto
             && item.stretched(&self.c, line_cross) == item.natural;
-        let stretch = (item.stretch && !unchanged_fit).then_some((
-            line_cross,
-            if measured_auto {
-                true
-            } else {
-                self.c.definite[b]
-            },
-        ));
+        let stretch = (item.stretch && !unchanged_fit)
+            .then_some((line_cross, measured_auto || self.c.stretches_definitely(b)));
         self.phase = Phase::PlaceAnswer;
         let mut question = item.layout_question(
             style,
@@ -176,18 +170,16 @@ impl Layout {
         match self.extras().position.as_mut().unwrap().step(ctx) {
             PositionedStep::Ask(question) => Some(FrameStep::Ask(question)),
             PositionedStep::Place(id, offset) => {
-                let (overflow, frag_size, oof_empty) = ctx.arena.with(id, |f| {
+                let (overflow, oof_empty) = ctx.arena.with(id, |f| {
                     (
                         f.overflow_for_parent(ctx.tree.style(f.node)),
-                        f.size,
                         f.out_of_flow.is_empty(),
                     )
                 });
                 if parent.is_scroll_container() {
                     let port = parent.scrollport(self.border_size());
                     let axes = self.scroll_axes();
-                    self.bounds
-                        .include_positioned(overflow, offset, frag_size, port, axes);
+                    self.bounds.include_reachable(overflow, offset, port, axes);
                 } else {
                     self.bounds.include(overflow, offset);
                 }
@@ -249,6 +241,12 @@ impl Layout {
                         }
                         let empty = !renders && ctx.tree.children(ctx.node).is_empty();
                         self.phase = Self::first_phase(inline_size, empty, self.resume.is_some());
+                    }
+                }
+                Phase::Rebreak => {
+                    if self.rebreak(ctx.tree, parent) {
+                        self.main = self.used_inner(a, self.natural_main);
+                        self.phase = Phase::Line;
                     }
                 }
                 Phase::ResumeCheck => {

@@ -153,6 +153,10 @@ pub(crate) struct Container {
     pub inner: [Option<U>; 2],
     block_basis: Option<U>,
     pub definite: [bool; 2],
+    /// The border-box height at which a column breaks its lines: its own height, or else its
+    /// maximum. It holds even while the column is measured for its content height, without
+    /// them.
+    pub break_height: Option<U>,
     pub ratio_axis: Option<usize>,
     pub main: usize,
     pub reverse: [bool; 2], // physical reversal by logical axis
@@ -176,6 +180,19 @@ impl Container {
             calc,
             Some(space),
         )?;
+        // A percentage does not resolve while the content is measured.
+        let measuring = space.ignore_own_size[1] || space.ignore_own_bounds[1];
+        let resolves = |v: LengthValue| {
+            !measuring
+                || match v {
+                    LengthValue::Calc(id) => !calc.get(id).reads_basis(),
+                    v => !v.is_percentage(),
+                }
+        };
+        let height = metrics.size[1]
+            .filter(|_| resolves(s.size[1]))
+            .or(metrics.max[1].filter(|_| resolves(s.max_size[1])));
+        let break_height = height.map(|v| metrics.clamp(1, v));
         for a in 0..2 {
             if space.ignore_own_bounds[a] {
                 metrics.min[a] = metrics.edges[a];
@@ -261,6 +278,7 @@ impl Container {
             block_basis,
             inner,
             definite,
+            break_height,
             ratio_axis,
             main,
             reverse,
@@ -269,6 +287,12 @@ impl Container {
             writing: s.writing,
             text_orientation: s.text_orientation,
         })
+    }
+    /// Whether an item stretched along `axis` has a definite size there. A line's height is
+    /// definite for its items even where the container's is not (CSS Flexbox 1 §9.4,
+    /// step 11).
+    pub fn stretches_definitely(&self, axis: usize) -> bool {
+        axis == 1 || self.definite[0]
     }
     /// Whether this is a column as wide as its widest item, whose width its items' heights
     /// can depend on. A wrapping column finds its intrinsic width by a layout, which cannot
