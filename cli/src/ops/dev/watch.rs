@@ -13,7 +13,7 @@ use std::{
 
 type Stamp = (u64, Option<SystemTime>, (u64, u64));
 
-/// A file system can keep times in steps of up to two seconds.
+/// Leave room for filesystems that round timestamps to two seconds.
 const TIME_STEP: Duration = Duration::from_secs(2);
 
 #[derive(Default, PartialEq, Eq)]
@@ -31,13 +31,14 @@ pub enum SourceTarget {
 
 pub struct InputWatch {
     root: PathBuf,
+    app_dirs: Option<Vec<(u64, u64)>>,
     surface_path: PathBuf,
     web: BTreeSet<PathBuf>,
     macos: BTreeSet<PathBuf>,
     seen: Snapshot,
     scratch: Snapshot,
     ts_imports: Option<Vec<(PathBuf, Option<Stamp>)>>,
-    /// When the last capture began. The build after it reads nothing earlier.
+    /// The last capture began before the build read any inputs.
     captured: SystemTime,
 }
 
@@ -68,6 +69,7 @@ impl InputWatch {
         Self {
             seen,
             scratch: Snapshot::default(),
+            app_dirs: directory_ids(&root),
             root,
             surface_path,
             web: BTreeSet::new(),
@@ -102,18 +104,34 @@ impl InputWatch {
                 && p != &self.surface_path
                 && self.seen.files.binary_search_by(|(k, _)| k.cmp(p)).is_err()
         }));
-        // A retired edge cannot race the build that removed it. A newly discovered
-        // edge has no pre-build stamp, so the next capture reconciles it once unless
-        // nothing changed there since before the build.
+        // A retired edge cannot race the build that removed it.
         let imports = &mut self.seen.imports;
         imports.retain(|(p, _)| self.web.contains(p) || self.macos.contains(p));
+        if self.app_dirs.is_none() || imports.len() == self.web.len() + self.macos.len() {
+            return;
+        }
+        // A new input has no pre-build stamp. Sample it before checking for changes
+        // so the next poll can still detect a save during the check.
+        let known = imports.len();
         for path in self.web.union(&self.macos) {
-            if let Err(at) = imports.binary_search_by(|(p, _)| p.cmp(path)) {
+            if imports[..known]
+                .binary_search_by(|(p, _)| p.cmp(path))
+                .is_err()
+            {
                 let stamp = probe(path);
                 if unchanged(path, &self.root, self.captured - TIME_STEP) {
-                    imports.insert(at, (path.clone(), stamp));
+                    imports.push((path.clone(), stamp));
                 }
             }
+        }
+        if imports.len() == known {
+            return;
+        }
+        if directory_ids(&self.root) != self.app_dirs {
+            imports.truncate(known);
+            self.app_dirs = None;
+        } else if known > 0 {
+            imports.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         }
     }
 
@@ -133,6 +151,9 @@ impl InputWatch {
             }
             if self.ts_imports.is_some() {
                 self.watch_typescript();
+            }
+            if self.app_dirs.is_none() {
+                self.app_dirs = directory_ids(&self.root);
             }
             std::mem::swap(&mut self.seen, &mut self.scratch);
             manual = false;
@@ -166,8 +187,22 @@ fn probe(path: &Path) -> Option<Stamp> {
     Some(stamp(path, fs::metadata(path).ok()?, true))
 }
 
-/// Whether nothing on the way to `path` changed since `time`: the file, and each link and folder
-/// that leads to it. A folder that holds the app too counts only when it lacks the next one.
+// Creating the build cache or writing a sibling changes a shared directory's time.
+// Check its identity instead, since replacing it can install an older package tree.
+fn directory_ids(root: &Path) -> Option<Vec<(u64, u64)>> {
+    if !cfg!(unix) {
+        return None;
+    }
+    root.ancestors()
+        .map(|path| {
+            let meta = fs::symlink_metadata(path).ok()?;
+            meta.is_dir().then(|| stamp(path, meta, false).2)
+        })
+        .collect()
+}
+
+/// Check each file, directory and link beyond the shared app directories.
+/// A missing entry also requires a stable parent, even in a shared directory.
 fn unchanged(path: &Path, root: &Path, time: SystemTime) -> bool {
     let older = |meta: &fs::Metadata| changed(meta).is_some_and(|at| at < time);
     let names = |path: &Path| path.iter().rev().map(OsStr::to_owned).collect::<Vec<_>>();
@@ -204,14 +239,16 @@ fn unchanged(path: &Path, root: &Path, time: SystemTime) -> bool {
     true
 }
 
-/// When a file or folder last changed in any way. A rename, or a copy that keeps the write time,
-/// counts too. Windows doesn't tell it.
+/// Unix change time covers renames and copies that preserve the write time.
 fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let since = Duration::new(_meta.ctime().try_into().ok()?, _meta.ctime_nsec() as u32);
-        Some(SystemTime::UNIX_EPOCH + since)
+        let since = Duration::new(
+            _meta.ctime().try_into().ok()?,
+            _meta.ctime_nsec().try_into().ok()?,
+        );
+        SystemTime::UNIX_EPOCH.checked_add(since)
     }
     #[cfg(not(unix))]
     None

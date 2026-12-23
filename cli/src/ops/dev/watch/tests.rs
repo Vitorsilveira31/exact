@@ -190,10 +190,32 @@ fn unavailable_inputs_remain_watched_until_each_target_retires_them() {
 
 #[cfg(unix)]
 #[test]
+fn new_imports_on_both_targets_respect_the_timestamp_margin() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap();
+    let native = app.join(".native");
+    let web = app.join(".web");
+    fs::write(&web, "web").unwrap();
+    fs::hard_link(&web, &native).unwrap();
+    let cutoff = changed(&web.metadata().unwrap()).unwrap() + Duration::from_secs(2);
+    for (start, expected) in [(cutoff, 1), (cutoff + Duration::from_nanos(1), 0)] {
+        let mut watch = InputWatch::new(&app);
+        watch.captured = start;
+        watch.observe(SourceTarget::Web, vec![web.clone()], true);
+        watch.observe(SourceTarget::Macos, vec![native.clone(), web.clone()], true);
+        let mut follow_ups = 0;
+        watch.rebuild(false, |_| follow_ups += 1);
+        assert_eq!(follow_ups, expected);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_new_input_that_changed_during_the_build_needs_another() {
     use std::{os::unix::fs::symlink, time::Instant};
     type Change = fn(&Path) -> std::io::Result<()>;
-    let cases: [(&str, usize, Change); 9] = [
+    const SWAP: &str = "a replacement workspace";
+    let cases: [(&str, usize, Change); 10] = [
         ("nothing", 1, |_| Ok(())),
         ("a file outside the package", 1, |root| {
             fs::write(root.join("notes.txt"), "")
@@ -223,6 +245,10 @@ fn a_new_input_that_changed_during_the_build_needs_another() {
             fs::rename(root.join("packages"), root.join("last"))?;
             fs::rename(root.join("before"), root.join("packages"))
         }),
+        (SWAP, 2, |root| {
+            fs::rename(root, root.with_file_name("previous"))?;
+            fs::rename(root.with_file_name("replacement"), root)
+        }),
     ];
     let temp = tempfile::tempdir().unwrap();
     let temp = temp.path().canonicalize().unwrap();
@@ -240,6 +266,14 @@ fn a_new_input_that_changed_during_the_build_needs_another() {
         symlink("../packages/card", root.join("links/card")).unwrap();
         symlink("../links/card", root.join("node_modules/card")).unwrap();
     }
+    // Keep the visible app file identical across the swap. Only the package differs.
+    let entry = temp.join(SWAP).join("app/app.contract");
+    fs::write(&entry, "use Card from \"card\"").unwrap();
+    let replacement = temp.join("replacement");
+    fs::create_dir_all(replacement.join("app")).unwrap();
+    fs::hard_link(entry, replacement.join("app/app.contract")).unwrap();
+    fs::create_dir_all(replacement.join("node_modules/card")).unwrap();
+    fs::write(replacement.join("node_modules/card/card.contract"), "two").unwrap();
     // The builds begin once the clock of the file system has moved on.
     let start = SystemTime::now();
     let (clock, limit) = (temp.join("clock"), Instant::now() + Duration::from_secs(20));
