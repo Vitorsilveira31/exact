@@ -1040,6 +1040,15 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     .unwrap();
     stage(&hello).unwrap();
     assert!(!out.exists());
+    let only_shares = contract::compile(
+        "component App:\n  action go:\n    share(text=\"Hi\")\n  view:\n    button \"Go\" press=go\n",
+    )
+    .unwrap();
+    stage(&only_shares).unwrap();
+    let grants = fs::read_to_string(out.join("url/OpenUrlGrants.kt")).unwrap();
+    // R8 drops the URL checks from an app that only shares.
+    assert!(grants.contains("const val OPENS_URLS = false") && !grants.contains("sms"));
+    fs::remove_dir_all(&out).unwrap();
     fs::write(
         &manifest,
         r#"{
@@ -1051,18 +1060,9 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     }"#,
     )
     .unwrap();
-    let only_shares = contract::compile(
-        "component App:\n  action go:\n    share(text=\"Hi\")\n  view:\n    button \"Go\" press=go\n",
-    )
-    .unwrap();
-    // R8 drops the URL checks from an app that only shares.
-    for (plan, opens) in [(&only_shares, false), (&plan, true)] {
-        let _ = fs::remove_dir_all(&out);
-        stage(plan).unwrap();
-        let grants = fs::read_to_string(out.join("url/OpenUrlGrants.kt")).unwrap();
-        assert!(grants.contains(&format!("const val OPENS_URLS = {opens}")));
-    }
+    stage(&plan).unwrap();
     let grants = fs::read_to_string(out.join("url/OpenUrlGrants.kt")).unwrap();
+    assert!(grants.contains("const val OPENS_URLS = true"));
     assert!(grants.contains("\"editor\"") && grants.contains("\"sms\""));
     assert!(grants.contains("\"tool+v2.alpha-beta\""));
     let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
