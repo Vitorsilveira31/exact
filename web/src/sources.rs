@@ -293,13 +293,10 @@ fn spent(
     } else {
         "forced.clear();"
     };
-    let reschedule = if plan.mutations.iter().any(|m| {
+    let queued = plan.mutations.iter().any(|m| {
         m.mode == exact_plan::MutationMode::Queue && (m.then.is_some() || recovery && reuse)
-    }) {
-        "scan(false);schedule();"
-    } else {
-        ""
-    };
+    });
+    let reschedule = pick(queued, "scan(false);schedule();");
     let on_refusal = format!("{restore}{reschedule}verdict=");
     let lists = crate::viewport_list::enabled(plan);
     // A drawing turn closes the journal in its finally block.
@@ -396,16 +393,13 @@ fn spent(
 pub(crate) const GATES_END: &str = "/*resource.gates.end*/";
 
 pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
-    let admission = if !plan.mutations.is_empty()
+    let requests = !plan.mutations.is_empty()
         || plan.resources.iter().any(|row| {
             !platform(plan, row)
                 && !crate::world::resource(plan, row)
                 && !crate::app_data::esm::resource(plan, row)
-        }) {
-        "if(!r.isConnected)return 'OwnerGone';"
-    } else {
-        ""
-    };
+        });
+    let admission = pick(requests, "if(!r.isConnected)return 'OwnerGone';");
     let mounted = replace_once(template, "/*resource.mount*/", admission)?;
     if plan.fetches.is_empty() || !reads_failure(plan) {
         return Ok(mounted);

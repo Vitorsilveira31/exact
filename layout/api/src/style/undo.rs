@@ -28,7 +28,21 @@ pub(super) struct SharedStyleMeta {
 }
 
 impl BoxStyle {
+    /// Whether `other` differs only in the pixels of its size (`LayoutTree::natural_gen`).
+    fn same_but_for_pixels(&self, other: &Self) -> bool {
+        let pixels = |v: LengthValue| v.is_nonneg_finite_px();
+        (0..2)
+            .all(|i| self.size[i] == other.size[i] || pixels(self.size[i]) && pixels(other.size[i]))
+            && self.same_but_for_size(other, false)
+            && self.padding == other.padding
+            && self.same_inside(other)
+    }
+
     fn same_outer(&self, other: &Self, ignore_inset: bool) -> bool {
+        self.size == other.size && self.same_but_for_size(other, ignore_inset)
+    }
+
+    fn same_but_for_size(&self, other: &Self, ignore_inset: bool) -> bool {
         self.display == other.display
             && self.writing == other.writing
             && self.text_orientation == other.text_orientation
@@ -37,7 +51,6 @@ impl BoxStyle {
             && self.position == other.position
             && self.hypothetical_inline == other.hypothetical_inline
             && self.part == other.part
-            && self.size == other.size
             && self.min_size == other.min_size
             && self.max_size == other.max_size
             && self.margin == other.margin
@@ -72,7 +85,11 @@ impl BoxStyle {
     ) -> bool {
         self.same_outer(other, ignore_inset)
             && (ignore_padding || self.padding == other.padding)
-            && self.border == other.border
+            && self.same_inside(other)
+    }
+
+    fn same_inside(&self, other: &Self) -> bool {
+        self.border == other.border
             && self.flex_direction == other.flex_direction
             && self.flex_wrap == other.flex_wrap
             && self.justify_content == other.justify_content
@@ -92,11 +109,7 @@ fn unproven_hint(unproven_natural_height: u32) -> SubtreeHints {
 }
 
 fn is_flex_column(s: &BoxStyle) -> bool {
-    s.display == Display::Flex
-        && matches!(
-            s.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        )
+    s.display == Display::Flex && s.flex_direction.is_column()
 }
 
 /// True when `new_s` differs from `old_s` solely in interior container properties that
@@ -623,6 +636,7 @@ impl SimpleTree {
                 }
             }
         }
+        let resized = old == new && self.style(k).same_but_for_pixels(&style);
         let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new_h =
             cached_meta.map_or_else(|| Self::style_hints(&style, &self.calc, &new), |m| m.1);
@@ -680,22 +694,14 @@ impl SimpleTree {
         if let Some(p) = self.parent(k).filter(|_| local && !stay_local) {
             self.touch_local(p);
         }
-        self.bump_natural_gen();
+        if !resized {
+            self.bump_natural_gen();
+        }
         if stay_local {
             StyleChangeKind::SelfOnly
         } else {
             StyleChangeKind::AffectsParent
         }
-    }
-    /// Update `k`'s text style without walking ancestor epochs.
-    pub fn set_text_style_local(
-        &mut self,
-        k: NodeKey,
-        mut style: TextStyle,
-        crossed: &mut Vec<NodeKey>,
-    ) {
-        style.font.font = style.font.font.at_size(style.font.size);
-        self.set_text_style_inner(k, style, Some(&mut |anc| crossed.push(anc)));
     }
     pub(crate) fn set_text_style_inner(
         &mut self,
@@ -766,10 +772,6 @@ impl SimpleTree {
             self.bump_natural_gen();
         }
     }
-    /// Update `k`'s text without walking ancestor epochs.
-    pub fn set_text_local(&mut self, k: NodeKey, text: String, crossed: &mut Vec<NodeKey>) {
-        self.set_text_inner(k, text, Some(&mut |anc| crossed.push(anc)));
-    }
     pub(crate) fn set_text_inner(
         &mut self,
         k: NodeKey,
@@ -798,16 +800,6 @@ impl SimpleTree {
         }
         self.touch_mode(k, local);
         self.bump_natural_gen();
-    }
-    /// Move `k` to `index` among `p`'s children without walking ancestor epochs.
-    pub fn reparent_local(
-        &mut self,
-        k: NodeKey,
-        p: NodeKey,
-        index: usize,
-        crossed: &mut Vec<NodeKey>,
-    ) {
-        self.reparent_inner(k, p, index, Some(&mut |anc| crossed.push(anc)));
     }
     pub(crate) fn reparent_inner(
         &mut self,
@@ -1098,10 +1090,7 @@ impl SimpleTree {
                     || s.writing.mode != WritingMode::HorizontalTb
                     || s.block.is_some()
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
-                        && matches!(
-                            s.flex_direction,
-                            FlexDirection::Column | FlexDirection::ColumnReverse
-                        )
+                        && s.flex_direction.is_column()
                         && s.flex_wrap != FlexWrap::Nowrap),
             ),
             node_flags: 0,

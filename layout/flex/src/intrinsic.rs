@@ -57,8 +57,9 @@ impl Intrinsic {
             has_column_child: false,
         })
     }
-    fn accumulate(&mut self, mut item: Item, s: &BoxStyle, parent: &BoxStyle, sizes: MinMaxSizes) {
+    fn accumulate(&mut self, ctx: &StepContext<'_>, mut item: Item, sizes: MinMaxSizes) {
         let c = &self.c;
+        let [parent, s] = [ctx.node, item.node].map(|node| ctx.tree.style(node));
         let replaced = s.leaf_sizing.is_replaced();
         let orthogonal = item.axis != c.main;
         let child_inline_axis = usize::from(orthogonal);
@@ -95,6 +96,8 @@ impl Intrinsic {
         let floor = item.minimum.unwrap_or(ZERO) + item.metrics.edges[item.axis];
         let basis = basis.map(|v| (v, item.metrics.clamp(child_inline_axis, v).max(floor)));
         let fits_limits = !orthogonal && (c.main == 1 || reads_offer);
+        // A percentage lets a replaced item shrink to its minimum (CSS Sizing 3 §5.2.2).
+        let shrinks = replaced && !orthogonal && s.max_size[0].reads_basis(ctx.tree.calc_table());
         for (i, contribution) in [sizes.min_content, sizes.max_content]
             .into_iter()
             .enumerate()
@@ -110,7 +113,9 @@ impl Intrinsic {
                 item.fit_width_limits(s, contribution, sizes);
             }
             let mut border = item.metrics.clamp(child_inline_axis, value);
-            if c.main == 0 {
+            if shrinks && i == 0 {
+                border = item.metrics.min[0].max(item.metrics.edges[0]);
+            } else if c.main == 0 {
                 border = border.max(floor);
                 if let Some((base, hypothetical)) = basis.filter(|_| sum) {
                     let stays = (border > base && s.flex_grow == 0.)
@@ -160,7 +165,7 @@ impl Intrinsic {
                     MinMaxSizes::fixed(inline_sz)
                 }
             };
-            self.accumulate(item, s, parent, sizes);
+            self.accumulate(ctx, item, sizes);
             return FrameStep::Continue;
         }
         if let Some(key) = self.children.step(ctx.tree) {
@@ -187,7 +192,7 @@ impl Intrinsic {
                         && ctx.tree.hints(node).intrinsic_depends_on_block == 0
                         && (self.c.main == 1 || (item.base.is_some() && item.minimum.is_some()));
                     if can_skip {
-                        self.accumulate(item, s, parent, MinMaxSizes::default());
+                        self.accumulate(ctx, item, MinMaxSizes::default());
                         return FrameStep::Continue;
                     }
                     // A keyword refers to the content, not to the item's own width.
@@ -556,7 +561,7 @@ pub(crate) fn simple_max_content_width(
 
 #[inline]
 pub(crate) fn wraps_as_column(s: &BoxStyle) -> bool {
-    s.flex_wrap != FlexWrap::Nowrap && s.flex_direction == FlexDirection::Column
+    s.flex_wrap != FlexWrap::Nowrap && s.flex_direction.is_column()
 }
 
 /// Whether a wrapping column that `counts` is in the flow of `node`, itself included. A box
@@ -623,7 +628,7 @@ pub(crate) fn grows_by_percentage(tree: &dyn LayoutTree, node: NodeKey) -> bool 
 /// Whether a wrapping column holds a single line: its height is automatic and unbounded.
 /// A flex basis is its height in a column.
 fn wraps_to_one_column(s: &BoxStyle) -> bool {
-    s.flex_direction == FlexDirection::Column
+    s.flex_direction.is_column()
         && s.size[1] == LengthValue::Auto
         && s.max_size[1] == LengthValue::Auto
         && s.flex_basis == LengthValue::Auto
@@ -660,10 +665,7 @@ fn simple_flex_intrinsic(
     let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
-    let is_row = matches!(
-        s.flex_direction,
-        FlexDirection::Row | FlexDirection::RowReverse
-    );
+    let is_row = !s.flex_direction.is_column();
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
@@ -905,6 +907,10 @@ fn simple_flex_intrinsic(
         count += 1;
     }
 
+    #[cfg(debug_assertions)]
+    {
+        budget.layout_work.content_width_items += count as u32;
+    }
     if let Some(c) = cost {
         *c = c.saturating_add((count as u32).saturating_mul(2).saturating_add(2));
     }

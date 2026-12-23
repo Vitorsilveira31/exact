@@ -16,7 +16,7 @@ fn plain_flow(s: &BoxStyle, space: &ConstraintSpace) -> bool {
         && s.aspect_ratio.is_none()
         && s.block.is_none()
         && !content_alignment::Alignment::new(s).is_active()
-        && plain_align(s.grid_container.justify_items)
+        && unaligned(s.grid_container.justify_items)
         && space.fragmentainer.is_none()
         && space.incoming_break.is_none()
         && space.exclusions.is_none()
@@ -51,6 +51,7 @@ pub(crate) fn scroll_container(
     s.is_scroll_container()
         && plain_flow(s, space)
         && s.scrollbar_gutter == LayoutSides::default()
+        && !space.content_block_limits(s).any()
         && metrics.definite == [true; 2]
         && matches!(
             space.fixed,

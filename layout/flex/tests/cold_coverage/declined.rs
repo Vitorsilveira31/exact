@@ -242,6 +242,31 @@ fn boxes_inside_each_other_laid_out_again_do_not_multiply_the_work() {
     );
 }
 
+/// A positioned box reads its container's final height, so a percentage height of one does
+/// not have the boxes around it laid out again. Deeper than the search for a reader goes,
+/// each box around it is laid out again once.
+#[test]
+fn a_positioned_box_far_inside_does_not_lay_out_the_boxes_around_it_again() {
+    let cost = |depth, height| {
+        let mut outer = vec![rigid(FlexDirection::Column); depth];
+        outer[0].size[1] = LengthValue::Px(300.);
+        outer[depth - 1].position = Position::Relative;
+        let positioned = BoxStyle {
+            position: Position::Absolute,
+            ..sized([LengthValue::Px(20.), height])
+        };
+        let boxes = [sized([40., 16.].map(LengthValue::Px)), positioned];
+        check(|| boxes_in(AlignItems::Stretch, &outer, &boxes)).0
+    };
+    let percent = |depth| cost(depth, LengthValue::Percent(1.));
+    assert_eq!(percent(14), cost(14, LengthValue::Px(16.)));
+    let (shallow, deep) = (percent(24), percent(48));
+    assert!(
+        deep <= 3 * shallow,
+        "{shallow} charges at 24 levels, {deep} at 48"
+    );
+}
+
 /// A box is measured at its content height and then laid out at the height it is given. A
 /// resize reuses the first layout in the second, as a first layout does.
 #[test]
@@ -394,8 +419,8 @@ fn a_content_height_is_found_once_for_every_height_around_the_box() {
 }
 
 /// A shrinking column needs the content heights of its items, which it has laid out, and a
-/// row the content width of an item it holds to a maximum. A resize reads both on the fast
-/// path.
+/// row the content width of an item it holds to a maximum. An item can also be at least as
+/// tall as the column. A resize reads all three on the fast path.
 #[test]
 fn a_resize_of_items_sized_by_their_content_stays_on_the_fast_path() {
     let block = BoxStyle {
@@ -406,9 +431,14 @@ fn a_resize_of_items_sized_by_their_content_stays_on_the_fast_path() {
         max_size: [LengthValue::Px(250.), LengthValue::Auto],
         ..rigid(FlexDirection::Row)
     };
+    let filling = BoxStyle {
+        min_size: [LengthValue::Auto, LengthValue::Percent(1.)],
+        ..rigid(FlexDirection::Column)
+    };
     for (direction, item) in [
         (FlexDirection::Column, block.clone()),
         (FlexDirection::Row, bounded),
+        (FlexDirection::Column, filling),
     ] {
         let build = || {
             let root_style = BoxStyle {

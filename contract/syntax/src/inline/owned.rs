@@ -77,7 +77,7 @@ pub(super) struct Calls {
 fn parts_fill(
     nodes: &[Node],
     in_region: bool,
-    parted: &BTreeSet<String>,
+    parted: &BTreeSet<&str>,
     mounted: &mut bool,
 ) -> bool {
     nodes.iter().any(|node| {
@@ -88,7 +88,7 @@ fn parts_fill(
             Node::When { .. } | Node::Each { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
                 true
             }
-            Node::Use { name, .. } => parted.contains(name),
+            Node::Use { name, .. } => parted.contains(name.as_str()),
             _ => false,
         };
         node.child_lists()

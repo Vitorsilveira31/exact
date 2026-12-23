@@ -633,6 +633,13 @@ fn each_split_route_publishes_what_its_view_uses() {
         "        video src=\"/movie.mp4\" paused=!playing\n        button \"Play\" press=play\n",
     ));
     assert!(video.contains("media:{src:"));
+    let material = template(&two_pages(
+        "",
+        "",
+        "  state on = false\n  action toggle:\n    on = !on\n",
+        "        button \"Toggle\" press=toggle\n        column backgroundMaterial=(on ? \"glass\" : \"none\"):\n          text \"Bar\"\n",
+    ));
+    assert!(material.contains("blur(20px) saturate(150%)"));
     let hover = template(&two_pages(
         "",
         "type Window = { pointer: string }\nstyle Tool:\n  :hover:\n    background-color=\"#ff0000\"\n",

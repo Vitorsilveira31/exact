@@ -342,6 +342,7 @@ impl Layout {
             cross: c.used_inner(1 - c.main, ZERO),
             ratio_block_floor: s.aspect_ratio.is_some()
                 && s.ratio_can_grow_to_content(1)
+                && space.ratio_block_grows_to_content(s)
                 && !s.leaf_sizing.is_replaced(),
             cross_sum: 0,
             resolution: None,
@@ -507,6 +508,12 @@ impl Layout {
         } else {
             [self.cross, self.main]
         }
+    }
+    /// Whether the content of a row can still change the height the row was given.
+    fn cross_grows(&self) -> bool {
+        self.c.main == 0
+            && (self.c.content_limits.any()
+                || self.c.ratio_axis == Some(1) && self.ratio_block_floor)
     }
     fn used_inner(&self, axis: usize, content: U) -> U {
         let used = self.c.used_inner(axis, content);
@@ -1234,11 +1241,10 @@ impl Layout {
             }
 
             if matches!(self.phase, Phase::Cross) {
+                let grows = self.cross_grows();
                 let skip_cross = parent.flex_wrap == FlexWrap::Nowrap
                     && self.c.inner[b].is_some()
-                    && !(b == 1
-                        && (self.c.content_limits.any()
-                            || (self.c.ratio_axis == Some(1) && self.ratio_block_floor)))
+                    && !grows
                     && !self.lines[self.line].has_baseline;
                 loop {
                     charge!();
@@ -1283,6 +1289,8 @@ impl Layout {
                     if skip_cross {
                         self.i += 1;
                     } else if let Some(natural) = self.items[self.i].final_id {
+                        // Placement compares its height with the line's again.
+                        self.items[self.i].natural_cross |= grows && self.items[self.i].stretch;
                         self.collect_cross(
                             ctx,
                             natural,
@@ -1423,13 +1431,11 @@ impl Layout {
 
     #[inline(never)]
     fn ask_cross(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> FrameStep {
+        let growing_cross = self.cross_grows();
         let c = &self.c;
         let b = 1 - c.main;
         let item = &mut self.items[self.i];
         let style = ctx.tree.style(item.node);
-        // Its content can still change the container's given height.
-        let growing_cross =
-            b == 1 && (c.content_limits.any() || c.ratio_axis == Some(1) && self.ratio_block_floor);
         let known = if parent.flex_wrap == FlexWrap::Nowrap {
             c.inner[b]
         } else {
