@@ -14,7 +14,7 @@
 //! before it runs (I8). A failed fetch refuses the presses held for it, and the next press
 //! fetches again (I1).
 use super::{chunk, cold, data_arms::GROUP, Files};
-use crate::control_emission::pick;
+use crate::control_emission::{optional, pick};
 use crate::{census::Census, plan::Plan, resource};
 use exact_kernel_style::PropId;
 use std::collections::BTreeMap;
@@ -62,6 +62,20 @@ fn runtime(
         (",".to_owned(), format!("{remove}{open};"))
     };
     let write = crate::control::restore_held();
+    let unclicked = pick(
+        checkbox,
+        "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];",
+    );
+    // The activation delivers the log and reads the fields. An edit from after the first held
+    // press would get there before a media event that it follows, and can end the load of that
+    // event. The fields go back to that press, and what the log has from then on is left to the
+    // last `put`.
+    let rewind = optional(media, || {
+        let unclicked = optional(checkbox, || {
+            format!("for(const[n,values]of held){unclicked}")
+        });
+        format!("{unclicked}if(held[0]){{put(held[0][1]);if(door.at>=0)r._log.length=door.at;}}")
+    });
     // A media event's action can disable or remove a field that the person changed after it.
     // The change still reaches the field's action.
     let (opens, change) = if media {
@@ -97,7 +111,7 @@ fn runtime(
             "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
-            "{after}{early}",
+            "{rewind}{after}{early}",
             "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
@@ -110,10 +124,8 @@ fn runtime(
         ),
         event = pick(mouse || media, ",e"),
         send = pick(media, "if(e?.call)e();else "),
-        unclicked = pick(
-            checkbox,
-            "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];"
-        ),
+        rewind = rewind,
+        unclicked = pick(!media, unclicked),
         closed = pick(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
@@ -170,7 +182,13 @@ pub(crate) fn tab_panel_active_expr(
 /// natively; any other press is held for the activation with the values its fields held when
 /// it was pressed, and a failed fetch refuses the presses held until then. It keeps the media
 /// events, which do not happen again.
-fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, media: bool) -> String {
+fn boot(
+    runtime: &str,
+    routes: &[(&str, &str)],
+    mouse: bool,
+    cold: crate::control::ColdControls,
+) -> String {
+    let media = cold.media;
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -182,7 +200,7 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, media: bool) -> Str
             "open=()=>Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))",
             ".catch(e=>{{{refuse};console.error(e)}}),",
             "d=e=>{{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();d.held.push([e.target,d.values(){event}]);open();}};",
+            "e.preventDefault();e.stopImmediatePropagation();{first}d.held.push([e.target,d.values(){event}]);open();}};",
             "d.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
             "n=>[n,n.value,n.checked]);",
             "{take}d.held=[];r.addEventListener('click',d,true);open();}}",
@@ -197,6 +215,8 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, media: bool) -> Str
             media,
             "r._boot=x=>d.held?.[0]&&d.held.push([x[0],d.values(),x[1]]);"
         ),
+        // Where the log ends when the first press is held.
+        first = pick(media && cold.edits(), "d.held[0]||(d.at=r._log.length);"),
         event = if mouse { ",e" } else { "" },
         runtime = resource::quote(runtime),
         names = serde_json::to_string(&names).unwrap(),
@@ -480,8 +500,8 @@ pub(crate) fn split(
                 }
             }
         }
-        let media = census.records_media(&file);
-        let boot = boot(&runtime, &routes, mouse, media);
+        let cold = census.cold_documents.get(&file).copied();
+        let boot = boot(&runtime, &routes, mouse, cold.unwrap_or_default());
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
         entries.insert(

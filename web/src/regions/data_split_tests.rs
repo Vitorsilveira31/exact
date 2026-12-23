@@ -417,7 +417,9 @@ fn published(app: &Path, work: PublicationWork) -> (serde_json::Value, BTreeMap<
 }
 
 /// The documents of a route share a module, whichever of them record media events, and the boot
-/// of those that do holds the events. Each logs the edits of its fields when one of them records.
+/// of those that do holds the events. The module that fills a frame can be done before theirs.
+/// Each logs the edits of its fields when one of them records, and a boot marks where they are
+/// when it starts to hold.
 /// A document that keeps its script inline has no boot, and no log that only another one needs.
 #[test]
 fn media_events_are_held_for_the_documents_that_record_them() {
@@ -459,6 +461,11 @@ fn media_events_are_held_for_the_documents_that_record_them() {
         ("heard > 0", "", edits, "", "", 5),
     ] {
         let app = tempfile::tempdir().unwrap();
+        let element = if field == edits {
+            r#"iframe src="https://example.com/a" sandbox="" title="A" load=hear"#
+        } else {
+            r#"image "https://example.com/a.svg" alt="" load=hear"#
+        };
         let source = format!(
             r#"routes nav:
   home "/" render=build
@@ -475,7 +482,7 @@ component App:
   view:
     column:
       if {test}:
-        image "https://example.com/a.svg" alt="" load=hear
+        {element}
       text `${{heard}} ${{name}}`
       {press}
       {field}
@@ -484,7 +491,7 @@ component App:
         std::fs::write(app.path().join("app.contract"), source).unwrap();
         std::fs::write(
             app.path().join("app.json"),
-            r#"{"app": {"id": "test.media", "name": "Media"}}"#,
+            r#"{"app": {"id": "test.media", "name": "Media"}, "web_previews": {"origin": "https://example.com"}}"#,
         )
         .unwrap();
         let (regions, files) = published(app.path(), Default::default());
@@ -506,16 +513,13 @@ component App:
             (_, "") => ("", ""),
             _ => (recording, runtime),
         };
-        let sending = if field.contains("submit") {
-            holding
-        } else {
-            ""
-        };
+        let holds = |word| if field.contains(word) { holding } else { "" };
         for (word, documents) in [
             ("_log=[];", logging),
             ("log.push([n,send]);", recording),
             (crate::media::HELD, holding),
-            (crate::media::HELD_SUBMIT, sending),
+            (crate::media::HELD_SUBMIT, holds("submit")),
+            ("d.at=r._log.length", holds("input")),
             ("r._boot=", holding),
             ("early=r._media;", sender),
             ("/*media.", ""),

@@ -118,6 +118,23 @@ const sent = `component App:
       image "/late.svg" alt="" error=missing
       text heard testId="heard"
 `;
+// A draft takes the image away.
+const taken = `component App:
+  state heard = ""
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action press:
+    heard = \`\${heard}press;\`
+  action missing(message: string):
+    heard = \`\${heard}\${message}\${draft};\`
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft" testId="draft"
+      button "Press" press=press testId="press"
+      image (draft == "" ? "/late.svg" : "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7") alt="" error=missing
+      text heard testId="heard"
+`;
 const click = page => page.getByTestId('press').click();
 const press = async page => {
   await page.waitForFunction(has, 'img load');
@@ -129,8 +146,8 @@ const write = async page => {
 const type = (...keys) => async page => {
   for (const key of keys) await page.getByTestId('draft').press(key);
 };
-const check = async page => {
-  for (const name of ['First','Second']) await page.getByLabel(name).click();
+const checks = (...names) => async page => {
+  for (const name of names) await page.getByLabel(name).click();
 };
 // A browser restores a field without an event.
 const restore = page => page.getByTestId('draft').evaluate(n => { n.value = 'a'; });
@@ -486,13 +503,14 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ['press',pressed,press,null,'photo press error'],
     ['split',share(pressed),press,null,'photo press error'],
     ['split fields',share(closed),click,write,'true k k'],
-    ['split checks',share(locked),click,check,'true true'],
+    ['split checks',share(locked),checks('First'),checks('Second'),'true true'],
     ['split submit',share(sent),click,type('k','Enter'),'press;error;send k;'],
+    ['split source',share(taken),click,type('k'),'press;error;'],
     ['edit',edited,type('a'),type('b'),'a;'],
     ['split edit',share(edited),type('a'),type('b'),'a;'],
     ['restored',edited,restore,type('b'),'a;'],
-    ['locked',locked,null,check,'true true'],
-    ['beside',beside,null,check,'true true'],
+    ['locked',locked,null,checks('First','Second'),'true true'],
+    ['beside',beside,null,checks('First','Second'),'true true'],
   ]) test([engine,mode,doc,'image events keep their place'].join('/'),async()=>{
     // Only a release shares modules between documents.
     const split=doc.startsWith('split')&&mode==='release';

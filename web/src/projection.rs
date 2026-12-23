@@ -831,7 +831,8 @@ fn open(
     let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    page.media.hear(plan, &authored, node.props);
+    page.media
+        .hear(plan, &authored, node.props, census.data_regions);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()

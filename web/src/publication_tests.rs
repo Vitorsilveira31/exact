@@ -411,7 +411,7 @@ component Still(start: string, loaded: action()):
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }
     }
-    // Their modules send the `load` of a native view and the `error` of a canvas.
+    // Their modules send the `load` of a native view and of a frame, and the `error` of a canvas.
     let (_dir, request) = crate::regressions_tests::fixture(
         r#"type Hud = { count: number }
 component App:
@@ -424,6 +424,7 @@ component App:
   view:
     column:
       map-view load=hear
+      iframe src="https://example.com/a" sandbox="" title="A" load=hear
       canvas surface=world() width=20 height=20 error=fail
       text `${heard} ${hud.count}`
 "#,
@@ -432,7 +433,7 @@ component App:
     for (file, text) in [
         (
             "app.json",
-            r#"{"name": "Map", "app": {"id": "test.map", "name": "Map"}, "modules": ["map-view"], "web_worlds": {"world": {"dir": "preview"}}}"#,
+            r#"{"name": "Map", "app": {"id": "test.map", "name": "Map"}, "modules": ["map-view"], "web_previews": {"origin": "https://example.com"}, "web_worlds": {"world": {"dir": "preview"}}}"#,
         ),
         ("modules/web/index.js", module),
         ("preview/bridge.json", r#"{"files": ["embed.mjs"]}"#),
@@ -444,6 +445,8 @@ component App:
     }
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-    assert!(html.contains("_modEvents") && html.contains("gameOpen"));
+    for sender in ["_modEvents", "gameOpen", "/exact-preview.mjs"] {
+        assert!(html.contains(sender), "{sender}");
+    }
     assert!(!html.contains("r._media"));
 }

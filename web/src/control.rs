@@ -116,6 +116,11 @@ impl ColdControls {
         self.actions() && self.reader
     }
 
+    /// The log keeps edits.
+    pub fn edits(self) -> bool {
+        self.ordered() || self.choices()
+    }
+
     fn choice_values(self) -> String {
         if !self.select_reader && !self.range_reader && !self.calendar_reader {
             return "const choice=n=>({checked:n.checked}),initial=n=>n.defaultChecked;".into();
@@ -338,8 +343,8 @@ pub(crate) fn cold_doors(
                 &include_str!("control/early-composition.js").replace("/*control.edit*/", edit),
             );
         }
-        let watched = cold.routed && (cold.ordered() || choices);
-        if watched || apart && (cold.ordered() || choices) {
+        let watched = cold.routed && cold.edits();
+        if watched || apart && cold.edits() {
             let discrete = pick(choices, "sampleChoices();");
             let of_log = pick(apart, "q.sample=");
             let of_root = pick(watched, "r._sample=");

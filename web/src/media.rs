@@ -106,10 +106,13 @@ impl Needs {
 }
 
 impl Early {
-    /// `props` are what the document prints for the element.
-    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow, props: &PropList) {
+    /// `props` are what the document prints for the element. `module` says that the actions
+    /// come in modules.
+    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow, props: &PropList, module: bool) {
         let heard = crate::active::events::media(plan, node);
-        if heard.is_empty() {
+        // A module of its own fills a managed frame, after an inline script has run.
+        let filled_later = !module && crate::preview::managed(plan, node);
+        if heard.is_empty() || filled_later {
             return;
         }
         let changes = |prop| {
@@ -241,7 +244,7 @@ impl ColdControls {
             (true, false) => "n._early=halted;",
             (false, times) => pick(times, "n._early=currentTime;"),
         };
-        let sample = pick(self.ordered() || self.choices(), "log.sample();");
+        let sample = pick(self.edits(), "log.sample();");
         let push = pick(module, HELD).to_owned() + "log.push([n,send]);";
         let source = include_str!("control/early-media.js");
         crate::routes::select_template(source, "control.sources", early.sources)
