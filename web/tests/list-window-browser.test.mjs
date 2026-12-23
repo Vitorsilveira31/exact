@@ -557,7 +557,8 @@ for (const port of ['document', 'element']) for (const mode of ['release', 'deve
 }
 
 for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
-  test(port + ' ' + mode + ' adopts the naturally laid out measured first paint', async () => {
+  for (const suffix of ['-variable-baked', '-margin-root-baked'])
+  test(port + ' ' + mode + suffix + ' adopts the naturally laid out measured first paint', async () => {
     const visible = page => page.getByTestId('list').evaluate((list,port) => {
       const top = port === 'document' ? 0 : list.getBoundingClientRect().top;
       return [...list.querySelectorAll('[data-testid^=row-]')].flatMap(node => {
@@ -568,7 +569,7 @@ for (const port of ['document', 'element']) for (const mode of ['release', 'deve
     const staticPage = await browser.newPage({javaScriptEnabled:false, viewport:{width:420,height}});
     let firstPaint;
     try {
-      await staticPage.goto(server.url + '?case=' + port + '-' + mode + '-variable-baked');
+      await staticPage.goto(server.url + '?case=' + port + '-' + mode + suffix);
       firstPaint=await visible(staticPage);
       expect(firstPaint.length).toBeGreaterThanOrEqual(4);
     } finally { await staticPage.context().close(); }
@@ -576,7 +577,7 @@ for (const port of ['document', 'element']) for (const mode of ['release', 'deve
       await frames(page);
       expect(await visible(page)).toEqual(firstPaint);
       expect(await page.evaluate(() => window.bakedRow === document.querySelector('[data-testid=row-0]'))).toBe(true);
-    },'-variable-baked');
+    },suffix);
   });
 }
 

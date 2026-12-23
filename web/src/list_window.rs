@@ -965,11 +965,6 @@ pub(crate) fn runtime(
                 format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
             } else { String::new() }),
             ("edge-height", if save_height { "state.height=" } else { "" }),
-            ("top-row", if mixed_extent {
-                "(state.top?.(start,height)??start)"
-            } else {
-                choose(selection.estimated, "state.top(start,height)", "start")
-            }),
             ("read-offset", &relative(port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop"))),
             ("read-clamped", &read_offset),
             // CSS Scroll Anchoring suppresses adjustments at a scroller's zero offset.
@@ -1209,14 +1204,7 @@ pub(crate) fn runtime(
                 ("indexed-rows", keep("state.indexed=")),
                 ("fresh-heights", fresh_only("const fresh=new Set();")),
                 ("clear-fresh", fresh_only("fresh.clear();")),
-                (
-                    "forget-height",
-                    if fresh {
-                        "{heights.delete(oldKey);fresh.delete(oldKey);}"
-                    } else {
-                        "heights.delete(oldKey);"
-                    },
-                ),
+                ("forget-height", &format!("heights.delete(oldKey);{}",fresh_only("fresh.delete(oldKey);"))),
                 ("record-fresh", fresh_only("fresh.add(key);")),
                 ("measured-keys", if fresh { "fresh" } else { "heights" }),
                 ("work-add", work),

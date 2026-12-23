@@ -1448,13 +1448,18 @@ fn emit_window(
             index + 1, escape(&key),
         ));
         *ordinal += 1;
-        let top = index as f64 * window.pitch;
-        // A measured slot is in the flow until the script places it, and keeps its row's margins.
-        let style = match window.measured {
-            true => "display:flow-root".to_owned(),
-            false => format!("position:absolute;inset-inline:0;top:{top}px"),
-        };
-        page.html.push_str(&format!(" style=\"{style}\">"));
+        if !window.measured {
+            page.html.push_str(&format!(
+                " style=\"position:absolute;inset-inline:0;top:{}px\"",
+                index as f64 * window.pitch,
+            ));
+        } else if child.style.mask.has(StyleId::MarginTop)
+            || child.style.mask.has(StyleId::MarginBottom)
+        {
+            // Keep margins from collapsing before the script positions the slots.
+            page.html.push_str(" style=\"display:flow-root\"");
+        }
+        page.html.push('>');
         emit(child, index, page, context, collect_links, interactive);
         page.html.push_str("</div>");
     }

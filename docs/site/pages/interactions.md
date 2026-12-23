@@ -231,7 +231,8 @@ component Groceries:
 - Every host draws a virtualized list and sends `reachstart` and `reachend`.
 - iOS, macOS and Android draw swipe to delete. The web and Linux refuse it.
 - The web refuses a `list` with a `for` that is not virtualized.
-- The web draws every row of a virtualized list that snaps. It does the same when the row's own element is positioned, is a field or a video, has a `height`, `min-height` or `max-height` in percent, or has a `max-height` without an `overflow` that clips.
+- A web list can use a `link`, `image` or `button` as the whole row. Each starts a new line by default. Give images a width and height to reserve their space while they load.
+- The web keeps every row mounted if the list snaps or the row starts with a field, a video or an absolutely positioned element. The same applies if the row uses a percentage for `height`, `min-height` or `max-height`, a negative or computed `margin-block`, or a `max-height` that lets content spill into the next row. To keep long text within a pixel height limit, set `overflow="hidden"` if clipping is acceptable.
 
 ### Confirm before removing a row
 

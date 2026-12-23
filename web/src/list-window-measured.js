@@ -16,6 +16,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
   const tree=new Map(),pending=new Map(),dirty=new Set();/*control.fresh-heights*/
   state.markKeys=positions=>{/*control.retire-approach*/for(const i of positions)dirty.add(i);};
   const reset=()=>{invalid=true;pending.clear();/*control.reset-approach*/queue();};
+  const forget=oldKey=>{/*control.forget-height*/};
   state.resize=entries=>{
     for(const {target:slot,contentRect:{width:next,height}} of entries){
       if(slot===/*control.width-target*/){
@@ -25,15 +26,27 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
         width=next;
       }else if(slot.parentElement===rail){
         const key=slot.firstElementChild?.dataset.k;
-        // An image can have no height until it loads. Its row keeps the estimate until then. A hidden image may never load.
-        if(key!==undefined&&(height>0||slot.getClientRects().length/*window-image{*/&&[...slot.querySelectorAll('img')].every(image=>image.complete||!image.getClientRects().length)/*}else{*//*}window-image*/))pending.set(key,height);
+        if(key===undefined||!(height>0||slot.getClientRects().length))continue;
+        /*window-image{*/if(!height){
+          // A hidden lazy image may never load.
+          const images=[...slot.querySelectorAll('img')].filter(img=>img.getClientRects().length);
+          if(images.some(img=>!img.complete))continue;
+          if(images.some(img=>!img.naturalWidth)){
+            (heights.failed??=new Map()).set(key,slot.firstElementChild.getAttribute('src'));
+          }
+        }/*}else{*//*}window-image*/
+        pending.set(key,height);
       }
     }
     return !invalid&&pending.size>0;
   };
   const measure=slot=>{observer.unobserve(slot);observer.observe(slot);};
-  // An image that loads or fails can leave the height as it was, so nothing else reports its row.
-  /*window-image{*/for(const type of ['load','error'])rail.addEventListener(type,event=>{for(const slot of state.slots.values())if(event.composedPath().includes(slot))measure(slot);},{capture:true,signal});/*}else{*//*}window-image*/
+  /*window-image{*/
+  // A load or failure can leave the slot at zero without triggering a resize.
+  for(const type of ['load','error'])rail.addEventListener(type,event=>{
+    const slot=event.composedPath().find(node=>node.parentElement===rail);
+    if(slot)measure(slot);
+  },{capture:true,signal});/*}else{*//*}window-image*/
   const fonts=document.fonts;
   let ready;
   function settle(){
@@ -124,8 +137,21 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
       const oldKey=rows[i]?.key,newKey=next[i]?.key;
       if(oldKey===newKey)continue;
       adjust(i,heights.get(oldKey),heights.get(newKey));
-      if(!state.keys.has(oldKey))/*control.forget-height*/
+      if(!state.keys.has(oldKey))forget(oldKey);
     }
+    /*window-image{*/
+    // Restore the estimate if a failed image can have a new source. A nested source is unknown until mount.
+    if(rows!==next&&heights.failed)for(const [k,src] of heights.failed){
+      const i=state.keys.get(k);
+      if(i!==undefined&&heights.get(k)===0){
+        if(src!==null&&next[i].attrs?.src===src)continue;
+        adjust(i,0,undefined);
+        forget(k);
+        const slot=state.slots.get(i);
+        if(slot)measure(slot);
+      }
+      heights.failed.delete(k);
+    }/*}else{*//*}window-image*/
     /*control.indexed-rows*/rows=next;
     dirty.clear();
     for(const [key,height] of pending){
@@ -172,11 +198,6 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     /*control.save-travel*/
   };
   state.measured=key=>/*control.measured-keys*/.has(key);
-  // Rows without a height at the top edge are on screen too. One can be there for each pixel.
-  state.top=(i,height)=>{
-    while(i&&height--&&heights.get(rows[i-1].key)===0)i--;
-    return i;
-  };
   /*control.approached*/state.observer=observer;
   const options={passive:true,signal};
   /*window-element{*/

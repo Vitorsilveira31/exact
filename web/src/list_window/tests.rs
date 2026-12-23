@@ -30,7 +30,7 @@ fn has_holder(source: &str, selected: bool) -> bool {
 }
 
 #[test]
-fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
+fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
     let (fixed, measured, none) = (Some(false), Some(true), None);
     for (list, row, window) in [
         ("", "row height=36", fixed),
@@ -46,6 +46,11 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
         ("", "button press=select(i) height=36", measured),
         (
             "",
+            r#"button press=select(i) appearance="auto" height=36"#,
+            measured,
+        ),
+        (
+            "",
             r#"text "[A](https://a.example)" markup="markdown" min-height=36 user-select="none""#,
             measured,
         ),
@@ -53,6 +58,11 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
         (
             "",
             r#"button press=select(i) appearance="none" height=36"#,
+            fixed,
+        ),
+        (
+            "",
+            r#"button press=select(i) appearance="none" display="block" height=36"#,
             fixed,
         ),
         (
@@ -96,8 +106,9 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
         if let Some(window) = admitted {
             assert_eq!(window.pitch, 36.);
             // Markdown can hold a link.
-            let focusable = row.starts_with("button") || row.contains("markup");
-            assert!(window.pins || !focusable);
+            if row.starts_with("button") || row.starts_with("link") || row.contains("markup") {
+                assert!(window.pins, "{row}");
+            }
             assert_eq!(window.image_rows, row.starts_with("image"));
         }
     }
