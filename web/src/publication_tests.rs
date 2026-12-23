@@ -266,3 +266,25 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
     assert!(quoted.contains("list-style-position:inside"));
     assert!(!quoted.contains("color-mix("));
 }
+
+#[test]
+fn a_match_that_joins_string_cases_publishes() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state kind: enum<"new", "top", "old"> = "top"
+  action next:
+    kind = "old"
+  view:
+    column:
+      button "Next" press=next
+      text(match kind { case "new" | "top" => "First", case "old" => "Last" })
+      match kind:
+        "new" | "top":
+          text "Shown"
+        "old":
+          text "Hidden"
+"#,
+    )
+    .unwrap();
+    assert!(html.contains(">First</") && html.contains(">Shown</"));
+}
