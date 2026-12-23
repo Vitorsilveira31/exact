@@ -1,9 +1,11 @@
 /*login{*//*}else{*/let pickerHost;
-/*}login*/function fileChange(handler, read/*input{*/ = ({target}) => {
+/*}login*/function fileChange(handler, read/*input{*/ = ({target, type}) => {
   const files = structuredClone(target.files);
-  // A browser reports a choice only when it differs from the input's value.
-  // The timer runs after the input and the change events, which both read the files.
-  setTimeout(() => target.value = '');
+  // The browser fires input then change. A listener added during input runs
+  // after any bound change action has read the files and cleared the picker.
+  const clear = () => target.value &&= '';
+  if (type === 'input') target.addEventListener('change', clear, {once: true});
+  else clear();
   return {target, files};
 }/*}else{*//*}input*/) {
   return async function (event) {
