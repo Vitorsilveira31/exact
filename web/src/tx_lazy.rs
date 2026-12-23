@@ -531,8 +531,7 @@ fn build_lazy_door_body(
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
     let keydown = match crate::events::root_capture(plan) {
-        true if warm.is_empty() => "on(self,'keydown',wake);".into(),
-        true => format!("on(self,'keydown',e=>{{{warm}wake();}});"),
+        true => format!("on(self,'keydown',e=>{{{warm}if(e.key!=null)wake();}});"),
         false => format!("on(r,'keydown',e=>{{{warm}if(e.key==='Enter'||e.key===' '||e.key?.startsWith('Arrow'))wake();}});"),
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
@@ -661,7 +660,7 @@ mod tests {
         let keys = Plan::new(&keys);
         assert!(wrap_document(&keys, &big_html)
             .0
-            .contains("on(self,'keydown',wake);"));
+            .contains("on(self,'keydown',e=>{if(e.key!=null)wake();});"));
         assert_eq!(wrap_document(&keys, &startup_html).0, startup_html);
 
         // Seeded small script (< MIN_LAZY_SCRIPT_BYTES) stays eager inline (P9).

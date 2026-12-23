@@ -676,18 +676,22 @@ component App:
       const rows = dev ? '' : `      text ("${'x'.repeat(512)}" + keys)\n`.repeat(48);
       const {result,out} = build(`root-keys-${dev}`, source + rows, dev);
       expect(result.exitCode,result.stdout.toString()).toBe(0);
-      const pageSource = readFileSync(join(out,'index.html'),'utf8');
-      if (!dev) expect(pageSource).toContain('function _boot(');
+      const pageSource = readFileSync(join(out,'index.html'),'utf8')
+        .replace('api=_boot(1,iu)', 'window.booted=true;$&');
       await visit(pageSource, async (page,url) => {
         await page.goto(url.href);
         expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+        const field = page.getByRole('textbox');
+        await field.evaluate(n => n.dispatchEvent(new Event('keydown', {bubbles:true})));
+        if (!dev) expect(await page.evaluate(() => window.booted)).toBeUndefined();
+        expect(await read(page,'keys')).toBe('');
         await page.keyboard.press('/');
+        if (!dev) expect(await page.evaluate(() => window.booted)).toBe(true);
         expect(await read(page,'keys')).toBe('/');
         const slash = () => page.evaluate(() => document.documentElement.dispatchEvent(
           new KeyboardEvent('keydown', {key:'/',bubbles:true,cancelable:true})));
         expect(await slash()).toBe(false);
         expect(await read(page,'keys')).toBe('//');
-        const field = page.getByRole('textbox');
         await field.press('a');
         await field.evaluate(n => {
           for (const flags of [{keyCode:229}, {isComposing:true}, {keyCode:13}]) {
@@ -737,6 +741,8 @@ component App:
       expect(result.exitCode,result.stdout.toString()).toBe(0);
       await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
         await page.goto(url.href);
+        await page.evaluate(() => document.body.dispatchEvent(new Event('keydown', {bubbles:true})));
+        expect(await read(page,'keys')).toBe('');
         await page.keyboard.press('w');
         await page.keyboard.press('Escape');
         await page.getByRole('button').focus();

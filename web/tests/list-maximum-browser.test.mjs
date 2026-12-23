@@ -557,6 +557,12 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
   const html = publish('shortcuts', `component App:
   state last = ""
   state count = 0
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action commit(value: string):
+    saved = value
   action shortcut(key: string, e: KeyboardEvent):
     if !e.isComposing:
       last = key + e.key + e.code
@@ -575,7 +581,8 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
     column:
       view tabindex=0 keydown=shortcut testId="canvas":
         text "Canvas"
-      input aria-label="Edit" keydown=typed
+      input aria-label="Edit" value=draft input=edit change=commit keydown=typed keyup=typed
+      text (draft + "/" + saved) testId="values"
       button "Apply" press=click
       text last testId="last"
       text count.toString() testId="count"
@@ -598,13 +605,20 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
     expect(await read(page, 'last')).toBe('zzKeyZ');
     expect(await key({ key: 'ArrowRight', repeat: true, altKey: true })).toEqual([false, true]);
     expect(await read(page, 'count')).toBe('11');
-    // Autofill sends a keydown that is a plain event.
-    await page.getByRole('textbox').evaluate(node => { node.dispatchEvent(new Event('keydown', { bubbles: true })); });
-    expect(await read(page, 'count')).toBe('11');
-    await page.getByRole('textbox').press('z');
-    expect(await page.getByRole('textbox').inputValue()).toBe('z');
-    await page.getByRole('button').press('Space');
+    const field = page.getByRole('textbox');
+    await field.press('z');
+    expect(await field.inputValue()).toBe('z');
     expect(await read(page, 'count')).toBe('13');
+    // Autofill surrounds its edit with plain events that carry no key.
+    await field.evaluate(node => {
+      node.dispatchEvent(new Event('keydown', { bubbles: true }));
+      node.value = 'filled';
+      for (const type of ['input', 'change', 'keyup']) node.dispatchEvent(new Event(type, { bubbles: true }));
+    });
+    expect(await read(page, 'values')).toBe('filled/filled');
+    expect(await read(page, 'count')).toBe('13');
+    await page.getByRole('button').press('Space');
+    expect(await read(page, 'count')).toBe('14');
   });
 });
 
