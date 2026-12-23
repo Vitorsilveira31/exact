@@ -563,13 +563,15 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
           count = count + 10
       elif e.repeat && e.altKey:
         count = count + 1
+  action typed(key: string):
+    count = count + 1
   action click:
     count = count + 1
   view:
     column:
       view tabindex=0 keydown=shortcut testId="canvas":
         text "Canvas"
-      input aria-label="Edit"
+      input aria-label="Edit" keydown=typed
       button "Apply" press=click
       text last testId="last"
       text count.toString() testId="count"
@@ -593,13 +595,12 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
     expect(await key({ key: 'ArrowRight', repeat: true, altKey: true })).toEqual([false, true]);
     expect(await read(page, 'count')).toBe('11');
     // Autofill sends a keydown that is a plain event.
-    const last = await read(page, 'last');
-    await canvas.evaluate(node => { node.dispatchEvent(new Event('keydown', { bubbles: true })); });
-    expect(await read(page, 'last')).toBe(last);
+    await page.getByRole('textbox').evaluate(node => { node.dispatchEvent(new Event('keydown', { bubbles: true })); });
+    expect(await read(page, 'count')).toBe('11');
     await page.getByRole('textbox').press('z');
     expect(await page.getByRole('textbox').inputValue()).toBe('z');
     await page.getByRole('button').press('Space');
-    expect(await read(page, 'count')).toBe('12');
+    expect(await read(page, 'count')).toBe('13');
   });
 });
 
