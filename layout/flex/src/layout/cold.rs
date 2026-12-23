@@ -69,6 +69,11 @@ impl Layout {
         );
         if let QuestionKind::Layout(space) = &mut question.kind {
             space.stretch_fit[1 - item.axis] = fit;
+            space.ignore_own_size[1] |= b == 0
+                && item.axis == 1
+                && parent.flex_wrap != FlexWrap::Nowrap
+                && crate::intrinsic::wraps_as_column(style)
+                && item.stretched(&self.c, line_cross) != item.natural;
             if item.quirks_bound {
                 // A preferred percentage keeps its original basis.
                 space.percent_basis[1] = Some(line_cross);

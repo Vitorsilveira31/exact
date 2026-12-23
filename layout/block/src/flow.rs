@@ -150,7 +150,7 @@ pub(super) fn alignment_offset((position, safe): (SelfPosition, bool), spare: U)
 /// refuses it by name.
 #[inline(never)]
 pub fn requests_alignment(child: &BoxStyle, parent: &BoxStyle) -> bool {
-    !child.rendered_legend
+    child.part != Some(BoxPart::RenderedLegend)
         && (!plain_align(child.grid_item.justify_self)
             || !plain_align(parent.grid_container.justify_items)
             || positioned(child) && !plain_align(child.grid_item.align_self))
@@ -245,7 +245,7 @@ impl Child {
         };
         let base = f.cursor();
         let y = if f.adjoins { base } else { base + sum(strut) };
-        let justify = if s.rendered_legend {
+        let justify = if s.part == Some(BoxPart::RenderedLegend) {
             // Chrome uses the legend's text-align, ignoring justify-self
             // and the fieldset's justify-items. Overflow keeps inline-start.
             let rtl = parent_writing.direction == Direction::Rtl;
@@ -731,7 +731,7 @@ impl Child {
             self.stage = Stage::Layout;
             return FrameStep::Continue;
         }
-        let (block_offset, advance) = if style.rendered_legend {
+        let (block_offset, advance) = if style.part == Some(BoxPart::RenderedLegend) {
             let border = ctx.tree.style(ctx.node).border;
             let start = logical::physical_axis_sides(parent_writing, border)[1][0];
             f.metrics.reserve_legend(start, child_block)
@@ -795,7 +795,9 @@ impl Child {
                 });
             }
             f.measured &= proof != HeightProof::Unproved;
-            if !style.rendered_legend && parent_writing.mode == style.writing.mode {
+            if style.part != Some(BoxPart::RenderedLegend)
+                && parent_writing.mode == style.writing.mode
+            {
                 let last = super::alignment_baseline(style.display, baselines);
                 f.baseline(baselines.first, last, p.y);
             }
