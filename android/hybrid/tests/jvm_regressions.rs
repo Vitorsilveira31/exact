@@ -991,36 +991,48 @@ fn open_url_and_haptics_across_jni() {
     let mut sources = Vec::new();
     collect_files(&root.join("tests/jvm/url"), "kt", None, &mut sources);
     let host = root.join("app/src/main/java/exact/android");
-    let suites: [(&str, &[&str]); 3] = [
+    let grants = fs::read_to_string(root.join("tests/jvm/url/Grants.kt")).unwrap();
+    let share_grants = stage.0.join("Grants.kt");
+    let closed = grants.replace("OPENS_URLS = true", "OPENS_URLS = false");
+    assert_ne!(closed, grants);
+    fs::write(&share_grants, closed).unwrap();
+    let suites: [(&str, &[&str]); 4] = [
         ("OpenUrlTest", &["url/OpenUrl.kt", "url/Share.kt"]),
         ("HapticsTest", &["OpenUrlStub.kt"]),
         ("OnlyUrls", &["url/OpenUrl.kt", "ShareStub.kt"]),
+        ("OnlyShares", &["url/OpenUrl.kt", "url/Share.kt"]),
     ];
     for (suite, readers) in suites {
+        let only_shares = suite == "OnlyShares";
         run_checked(
             kotlinc()
                 .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
                 .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
                 .arg(host.join("haptics/Haptics.kt"))
                 .args(readers.iter().map(|reader| host.join(reader)))
+                .args(only_shares.then_some(&share_grants))
                 .args(sources.iter().filter(|source| {
                     let name = source.file_stem().unwrap().to_str().unwrap();
-                    name == suite || !name.ends_with("Test")
+                    name == suite || !(name.ends_with("Test") || only_shares && name == "Grants")
                 }))
                 .arg("-d")
                 .arg(stage.0.join(suite)),
             suite,
         );
     }
-    for (suite, shares) in [("OpenUrlTest", true), ("OnlyUrls", false)] {
+    for (suite, opens, shares) in [
+        ("OpenUrlTest", true, true),
+        ("OnlyUrls", true, false),
+        ("OnlyShares", false, true),
+    ] {
         let class = stage.0.join(suite).join("exact/android/OpenUrlKt.class");
         // Source maps name the inline stub even when no instruction calls it.
         let class = run_checked(
             jdk.command("javap").args(["-p", "-c"]).arg(class),
             "javap OpenUrlKt",
         );
-        assert!(class.contains("startActivity"));
-        assert_eq!(class.contains("ShareKt.share:"), shares);
+        assert_eq!(class.contains("Method openUrlScheme:"), opens, "{suite}");
+        assert_eq!(class.contains("ShareKt.share:"), shares, "{suite}");
         assert!(!class.contains("ShareStubKt."));
     }
     let cues = exact_plan::HAPTIC_KINDS

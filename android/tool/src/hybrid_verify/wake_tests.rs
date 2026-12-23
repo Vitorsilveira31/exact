@@ -175,6 +175,12 @@ fn the_share_sheet_must_match_the_plan() {
                 );
             }
         }
+        let mut classes = vec!["OpenUrlNative", "ShareStubKt"];
+        classes.extend(shares.then_some("ShareKt"));
+        let classes = classes.iter().map(|class| format!("exact.android.{class}"));
+        let symbol = "00000100 T Java_exact_android_OpenUrlNative_take";
+        let left = verify(&plan, false, &classes.collect(), symbol);
+        assert!(left.is_err(), "{command} with a leftover stub");
     }
 }
 
