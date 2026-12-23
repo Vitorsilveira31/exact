@@ -280,6 +280,20 @@ const stored = `component App:
       button "Next" press=next testId="next"
       text heard testId="heard"
 `;
+// A press before the script moves the player, someone plays it to its end, and a press moves it there.
+const jumps = `component App:
+  state at = 0
+  action moved(currentTime: number):
+    at = currentTime
+  action go(place: number):
+    at = place
+  view:
+    column:
+      video src="/sound.wav" muted=true currentTime=at timeupdate=moved testId="player"
+      button "Middle" press=go(0.25) testId="middle"
+      button "End" press=go(0.5) testId="end"
+      text \`\${at}\` testId="place"
+`;
 // Lists what the script does to a player.
 const command = n => {
   window.commands = [];
@@ -769,6 +783,27 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       expect(await sought.evaluate(n=>n.currentTime)).toBe(.3);
       // A source that an action takes goes on from there.
       await page.waitForFunction(()=>{const n=document.querySelector('[data-testid=switched]');return n.currentSrc.endsWith('?2')&&n.currentTime===.3;});
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a press moves a player back to a place that it had left'].join('/'),async()=>{
+    const origin=site(publication('media','jumps',mode,jumps),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const video=page.getByTestId('player');
+      await page.getByTestId('middle').click();
+      await video.evaluate(async n=>{
+        const ended=new Promise(done=>n.addEventListener('ended',done,{once:true}));
+        await n.play();
+        await ended;
+      });
+      await page.getByTestId('end').click();
+      origin.release();
+      await page.getByTestId('place').filter({hasText:'0.5'}).waitFor();
+      expect(await video.evaluate(n=>n.currentTime)).toBe(.5);
     } finally {origin.close();await browser.close();}
   },15000);
 
