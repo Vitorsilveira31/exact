@@ -74,8 +74,9 @@ function mediaSyncPlayback(el, st) {
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
     /*media.early{*/
-    // An early event of this source tells what the element already does. A person's choice stays.
-    if ((el._early === null || paused === el._early) && (st.applied.src ?? props.src) === props.src) return;
+    // An early event of this source tells what the element already does. A choice that a person
+    // made after this command stays.
+    if ((el._load?.plays || paused === el._early) && (st.applied.src ?? props.src) === props.src) return;
     /*}else{*//*}media.early*/
     if (paused) el.pause();
     else mediaPlay(el, st);
@@ -115,6 +116,7 @@ function mediaSync(el, props = {}) {
   const prev = st.applied;
   st.props = props;
   const srcChanged = 'src' in prev && props.src !== prev.src;
+  /*media.loads{*/if (srcChanged) el._load = {};/*}else{*//*}media.loads*/
   const changed = name => name in props && (prev === mediaInitial ? props[name] ?? prev[name] : props[name]) !== prev[name];
   if ('muted' in props) mediaSet(el, 'muted', !!props.muted);
   if ('disablepictureinpicture' in props || 'allowsPictureInPicturePlayback' in props) {
@@ -128,8 +130,8 @@ function mediaSync(el, props = {}) {
   }
   if ('preservesPitch' in props && 'preservesPitch' in el) mediaSet(el, 'preservesPitch', props.preservesPitch !== false);
   // An early event tells where its element was, not where it should go, unless its action takes
-  // another source. The first command leaves an element where a person moved it.
-  if ((changed('currentTime') || srcChanged && props.currentTime != null)/*media.times{*/ && (srcChanged || props.currentTime !== el._early)/*}else{*//*}media.times*//*media.starts{*/ && !(el._sought && prev === mediaInitial)/*}else{*//*}media.starts*/) {
+  // another source. A command leaves an element where a person moved it later.
+  if ((changed('currentTime') || srcChanged && props.currentTime != null)/*media.times{*/ && (srcChanged || !el._load?.moves && props.currentTime !== el._early)/*}else{*//*}media.times*/) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
     if (!Number.isFinite(v) || v < 0) mediaEmitError(el, 'invalid-value');
     else if (!el.readyState) st.seek = v;

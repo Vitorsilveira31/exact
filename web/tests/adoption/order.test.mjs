@@ -27,14 +27,14 @@ const pressed = `component App:
       text heard testId="heard"
 `;
 // The same view in an app whose documents share modules.
-const shared = `source lines(id: string) -> string[]:
+const share = source => `source lines(id: string) -> string[]:
   url "https://rows.example/lines/{id}"
 
 routes nav:
   home "/"
   page "/page/:id"
 
-` + pressed.replace('  action photo:', '  resource read = lines(top(nav).params.id) when top(nav).name == "page"\n  action photo:') + `      link "Page" href="/page/1"
+` + source.replace('  action ', '  resource read = lines(top(nav).params.id) when top(nav).name == "page"\n  action ') + `      link "Page" href="/page/1"
       for line in read key=line:
         text line
 `;
@@ -77,9 +77,36 @@ const locked = `component App:
 // A text field gives the page the other replay.
 const beside = locked.replace('  action missing', '  state draft = ""\n  action edit(value: string):\n    draft = value\n  action missing') +
   '      input value=draft input=edit aria-label="Draft"\n';
+// The image's action closes two text fields after a press.
+const closed = `component App:
+  state locked = false
+  state first = ""
+  state second = ""
+  state pressed = false
+  action missing(message: string):
+    locked = true
+  action write(value: string):
+    first = value
+  action note(value: string):
+    second = value
+  action press:
+    pressed = true
+  view:
+    column:
+      image "/late.svg" alt="" error=missing
+      input value=first input=write disabled=locked aria-label="First"
+      if !locked:
+        input value=second input=note aria-label="Second"
+      button "Press" press=press testId="press"
+      text (locked ? \`\${pressed} \${first} \${second}\` : "") testId="heard"
+`;
+const click = page => page.getByTestId('press').click();
 const press = async page => {
   await page.waitForFunction(has, 'img load');
-  await page.getByTestId('press').click();
+  await click(page);
+};
+const write = async page => {
+  for (const name of ['First','Second']) await page.getByLabel(name).press('k');
 };
 const type = key => page => page.getByTestId('draft').press(key);
 const check = async page => {
@@ -129,6 +156,24 @@ const stopped = `component App:
       video src="/sound.wav" muted=true currentTime=from timeupdate=sought testId="sought"
       video src=stream muted=true currentTime=place timeupdate=switched testId="switched"
       text heard testId="heard"
+`;
+const chosen = `component App:
+  state paused = true
+  state at = 0
+  action played:
+    paused = false
+  action stopped:
+    paused = true
+  action moved(currentTime: number):
+    at = currentTime
+  action press:
+    paused = true
+    at = 0.4
+  view:
+    column:
+      video src="/sound.wav" loop=true muted=true paused=paused currentTime=at play=played pause=stopped timeupdate=moved testId="player"
+      button "Stop" press=press testId="press"
+      text (paused ? "stopped" : "plays") testId="heard"
 `;
 // Lists what the script does to a player.
 const command = n => {
@@ -392,14 +437,15 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
 
   for (const [doc,source,before,after,expected] of [
     ['press',pressed,press,null,'photo press error'],
-    ['split',shared,press,null,'photo press error'],
+    ['split',share(pressed),press,null,'photo press error'],
+    ['split fields',share(closed),click,write,'true k k'],
     ['edit',edited,type('a'),type('b'),'a;'],
     ['restored',edited,restore,type('b'),'a;'],
     ['locked',locked,null,check,'true true'],
     ['beside',beside,null,check,'true true'],
   ]) test([engine,mode,doc,'image events keep their place'].join('/'),async()=>{
     // Only a release shares modules between documents.
-    const split=doc==='split'&&mode==='release';
+    const split=doc.startsWith('split')&&mode==='release';
     const origin=site(publication('image',doc,mode,source),split?null:'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     const image=Promise.withResolvers(),modules=Promise.withResolvers();
@@ -471,6 +517,28 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       expect(await sought.evaluate(n=>n.currentTime)).toBe(.3);
       // A source that an action takes goes on from there.
       await page.waitForFunction(()=>{const n=document.querySelector('[data-testid=switched]');return n.currentSrc.endsWith('?2')&&n.currentTime===.3;});
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a player keeps what someone chose after a press'].join('/'),async()=>{
+    const origin=site(publication('media','chosen',mode,chosen),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const video=page.getByTestId('player');
+      await video.evaluate(n=>n.play());
+      await click(page);
+      await video.evaluate(async n=>{
+        await new Promise(done=>{n.addEventListener('pause',done,{once:true});n.pause();});
+        await new Promise(done=>{n.addEventListener('timeupdate',done,{once:true});n.currentTime=.1;});
+        await n.play();
+      });
+      await video.evaluate(command);
+      origin.release();
+      await page.getByTestId('heard').filter({hasText:'plays'}).waitFor();
+      expect([await page.evaluate(()=>commands),await video.evaluate(n=>n.paused)]).toEqual([[],false]);
     } finally {origin.close();await browser.close();}
   },15000);
 

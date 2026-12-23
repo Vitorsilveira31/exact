@@ -272,37 +272,32 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
     let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
     let video = r#"video src="https://example.com/a.mp4""#;
     let choice = r#"(heard > 0 ? "https://example.com/b.svg" : "https://example.com/a.svg")"#;
-    for (element, kind, playback, sources) in [
-        (image, "load", false, false),
-        (r#"image same alt="" load=hear"#, "load", false, false),
+    // With the types it records, whether an element gets commands and whether its source changes.
+    for (element, types, commands, sources) in [
+        (image, r#""load""#, false, false),
+        (r#"image same alt="" load=hear"#, r#""load""#, false, false),
         (
             &format!(r#"image {choice} alt="" load=hear"#),
-            "load",
+            r#""load""#,
             false,
             true,
         ),
         (
             &format!("{video} paused=true canplay=hear"),
-            "canplay",
+            r#""canplay""#,
             false,
             false,
         ),
-        (&format!("{video} play=hear"), "play", false, false),
+        (&format!("{video} play=hear"), r#""play""#, false, false),
         (
             &format!("{video} paused=true play=hear"),
-            "play",
+            r#""pause", "play""#,
             true,
             false,
         ),
         (
             &format!("{video} currentTime=at timeupdate=move"),
-            "timeupdate",
-            true,
-            false,
-        ),
-        (
-            &format!("{video} currentTime=from timeupdate=move"),
-            "timeupdate",
+            r#""seeking", "timeupdate""#,
             true,
             false,
         ),
@@ -311,7 +306,7 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             &format!(
                 "{image}\n      if heard > 0:\n        {video} currentTime=at timeupdate=move"
             ),
-            "load",
+            r#""load""#,
             false,
             false,
         ),
@@ -320,13 +315,11 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             r#"component App:
   state heard = 0
   state at = 0
-  state from = 10
   state same = "https://example.com/a.svg"
   action hear:
     heard = heard + 1
   action move(currentTime: number):
     at = currentTime
-    from = currentTime
   view:
     column:
       {element}
@@ -340,20 +333,16 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             "{element}"
         );
         assert!(
-            html.contains(&format!(r#"for(const type of ["{kind}"])"#)),
+            html.contains(&format!("for(const type of [{types}])")),
             "{element}"
         );
-        assert_eq!(html.contains("_early"), playback, "{element}");
-        assert_eq!(html.contains("_load"), sources, "{element}");
-        assert_eq!(
-            html.contains("_sought"),
-            element.contains("=from"),
-            "{element}"
-        );
+        assert_eq!(html.contains("_early"), commands, "{element}");
+        assert_eq!(html.contains("_load"), commands || sources, "{element}");
+        assert_eq!(html.contains("renew(list)"), sources, "{element}");
         let built = crate::build_embed(&request, &Default::default());
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
-        for recorder in ["r._media", "_early", "_load", "_sought"] {
+        for recorder in ["r._media", "_early", "_load"] {
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }
     }

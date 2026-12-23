@@ -8,7 +8,7 @@ use crate::{
     plan::{first_prop, Plan},
     projection::props,
 };
-use exact_kernel_style::{NodeType, PropId, PropList, PropValue};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{BindingKind, NodesRow};
 use std::collections::BTreeSet;
 
@@ -87,14 +87,24 @@ pub(crate) struct Needs {
     playback: bool,
     /// An action that hears where an element is can also move it.
     times: bool,
-    /// Such an element starts somewhere else than at its beginning.
-    starts: bool,
     /// An element can take another source.
     sources: bool,
 }
 
+impl Needs {
+    /// An element gets commands, which leave what a person chose later. The recorder counts
+    /// those choices for the load they are of.
+    fn commands(&self) -> bool {
+        self.playback || self.times
+    }
+
+    fn loads(&self) -> bool {
+        self.commands() && self.sources
+    }
+}
+
 impl Early {
-    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow, props: &PropList) {
+    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow) {
         let heard = crate::active::events::media(plan, node);
         if heard.is_empty() {
             return;
@@ -104,13 +114,7 @@ impl Early {
         };
         let needs = &mut self.needs;
         needs.sources |= changes(PropId::Src) || changes(PropId::ImageSource);
-        if heard.contains(&"timeupdate") && changes(PropId::CurrentTime) {
-            needs.times = true;
-            needs.starts |= !matches!(
-                props.get(PropId::CurrentTime),
-                None | Some(PropValue::Int(0)) | Some(PropValue::Float(0.))
-            );
-        }
+        needs.times |= heard.contains(&"timeupdate") && changes(PropId::CurrentTime);
         needs.playback |= first_prop(plan, node, PropId::Paused).is_some()
             && ["play", "playing", "pause", "ended"]
                 .iter()
@@ -138,7 +142,7 @@ pub(crate) fn parts<'a>(
         ("media.send", records && inline),
         ("media.early", any(|needs| needs.playback)),
         ("media.times", any(|needs| needs.times)),
-        ("media.starts", any(|needs| needs.starts)),
+        ("media.loads", any(Needs::loads)),
     ]
 }
 
@@ -190,10 +194,30 @@ impl ColdControls {
             let target = format!("Object.defineProperty(e,'target',{{value:{{{values}}}}});");
             (format!(",{{{values}}}=n"), target)
         };
-        // Before the script, `_early` is null for an element that a person played or stopped, and
-        // false for one that only its `autoplay` started. While an event is sent, it is what that
-        // event tells.
-        let halted = pick(early.playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early=halted||!n.autoplay||n._early===null?null:false;");
+        // A command from before a choice that a person made would undo it, so the choices that
+        // wait in the log are counted. Only a first `play` can come from `autoplay`.
+        let mut types = kinds.clone();
+        let (mut choice, mut chosen) = Default::default();
+        if early.commands() {
+            let plays =
+                "type==='pause'||type==='play'&&(!n.autoplay||n._early!==undefined)?'plays':";
+            types.extend(["pause", "play"].into_iter().filter(|_| early.playback));
+            types.extend(early.times.then_some("seeking"));
+            choice = format!(
+                "const choice={}{}0;if(choice)load[choice]=(load[choice]|0)+1;",
+                pick(early.times, "type==='seeking'?'moves':"),
+                pick(early.playback, plays),
+            );
+            chosen = "if(choice)load[choice]--;";
+        }
+        // Before the script, `_early` tells whether the element stopped. While an event is sent,
+        // it is what that event tells.
+        choice.push_str(pick(early.playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early=halted;"));
+        let load = choose(
+            early.commands(),
+            ",load=n._load??={}",
+            pick(early.sources, ",load=n._load"),
+        );
         let hold = match (early.playback, early.times) {
             (true, true) => "n._early=halted??currentTime;",
             (true, false) => "n._early=halted;",
@@ -204,13 +228,14 @@ impl ColdControls {
             pick(self.ordered(), "sample();").to_owned() + pick(choices, "sampleChoices();");
         let push = pick(module, HELD).to_owned() + "log.push([n,send]);";
         let source = include_str!("control/early-media.js");
-        let source = crate::routes::select_template(source, "control.starts", early.starts);
-        crate::routes::select_template(&source, "control.sources", early.sources)
-            .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(kinds)))
+        crate::routes::select_template(source, "control.sources", early.sources)
+            .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(types)))
             .replace("/*control.log*/", choose(self.actions(), "_log", "_media"))
             .replace("/*control.read*/", &read)
             .replace("/*control.values*/", &values)
-            .replace("/*control.halted*/", halted)
+            .replace("/*control.load*/", load)
+            .replace("/*control.choice*/", &choice)
+            .replace("/*control.chosen*/", chosen)
             .replace("/*control.hold*/", hold)
             .replace(
                 "/*control.free*/",
@@ -234,7 +259,7 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let early = cold.early;
     let source = crate::routes::select_template(source, "media.early", early.playback);
     let source = crate::routes::select_template(&source, "media.times", early.times);
-    let source = crate::routes::select_template(&source, "media.starts", early.starts);
+    let source = crate::routes::select_template(&source, "media.loads", early.loads());
     crate::events::compact_script(&source)
 }
 

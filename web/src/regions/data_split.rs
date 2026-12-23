@@ -74,13 +74,24 @@ fn runtime(
             "{restore}return regionOpening??=Promise.all(routes.map(regionModule)).then({wait}([m])=>{{",
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
-            "if(n.isConnected&&(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
-            "n.value=value;n.checked=checked;",
-            "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
+            "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
+            "n.value=value;n.checked=checked;{open}",
+            "for(const type of['input','change']){tell}n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}{early}",
             "let last;for(const[n,values{event}]of held){{put(values,last);last=values;{send}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
+        ),
+        // A media event's action can disable or remove a field that the person changed after it.
+        // The change still reaches the field's action.
+        present = pick(!media, "n.isConnected&&"),
+        open = pick(
+            media,
+            "const open=n.isConnected&&!n.matches(':disabled,[inert],[inert] *');"
+        ),
+        tell = pick(
+            media,
+            "if(!open)n['_'+type]?.({type,target:n,stopPropagation(){}});else "
         ),
         early = pick(
             media,
