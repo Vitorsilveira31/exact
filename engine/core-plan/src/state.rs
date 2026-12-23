@@ -1379,6 +1379,8 @@ fn eval(
 
 mod boot;
 use boot::launchable;
+#[cfg(not(exact_core_product))]
+pub use boot::DevelopmentLaunch;
 pub use boot::{boot_linked, boot_product, boot_selected, Admitted};
 
 /// Each distinct refusal is journaled once per commit.

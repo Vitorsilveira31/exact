@@ -526,7 +526,10 @@ impl CoreEngine {
             if engine.admitted.used().contains_key("prop.autofocus") {
                 dev.autofocus = Some(Box::default());
             }
-            engine.admitted.watch_sends = !plan.mutations.is_empty();
+            if !plan.mutations.is_empty() {
+                let launch = engine.admitted.development.get_or_insert_default();
+                launch.watch_sends = true;
+            }
             dev.scroll_requests = authored_scroll::bound(plan).then(BTreeMap::new);
             #[cfg(exact_native)]
             {
