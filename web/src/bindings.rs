@@ -590,6 +590,7 @@ fn codes_where(
         }
     }
     for (use_idx, u) in plan.uses_at(parent, arm) {
+        navigation |= crate::routes::split::visit_depth(plan, u).is_some();
         for arg_id in u.args.iter() {
             all.push(plan.arg(arg_id).expr);
         }
