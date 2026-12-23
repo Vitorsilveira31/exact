@@ -16,9 +16,10 @@ impl Selection {
         self.script == Some(Script::Menus)
     }
 
-    // Only the click sent by Up can request the last item on replay.
-    pub(crate) fn replay_up(&self) -> &'static str {
-        crate::control_emission::pick(self.menus(), "if(e._exactUp)e._exactUp();else ")
+    // An arrow's held click opens its menu on that arrow's item. Later arrows find the menu
+    // open and only tell which end takes the focus.
+    pub(crate) fn replay_arrow(&self) -> &'static str {
+        crate::control_emission::pick(self.menus(), "if(e._exactArrow)e._exactArrow();else ")
     }
 
     pub(crate) fn marker(&self, site: u32) -> Option<&'static str> {

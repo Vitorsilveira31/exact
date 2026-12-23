@@ -785,7 +785,9 @@ export function tabStopTests({test,tab,afterAll}) {
   for(const [kind,name,item] of [
     ['routed-menu','Enter','name'],['routed-menu','ArrowUp','date'],
     ['routed-menu','intercepted Up then Enter','name'],
-    ['routed-split','ArrowUp','date'],
+    ['routed-menu','ArrowDown ArrowDown','name'],
+    ['routed-split','ArrowUp','date'],['routed-split','ArrowDown ArrowDown','name'],
+    ['routed-split','ArrowDown ArrowUp','date'],['routed-split','Enter ArrowUp','date'],
     ['routed-command','Enter','name'],['routed-mouse','mouse','name'],['routed-wake','mouse','sort']
   ]){
     test(`tab lists popover press before the script loads/${kind}/${name}`,async()=>{
@@ -811,7 +813,7 @@ export function tabStopTests({test,tab,afterAll}) {
               await p.evaluate("document.addEventListener('click',e=>{e.preventDefault();e.stopPropagation()},{capture:true,once:true})");
               await key(p,'ArrowUp','sort');
               await key(p,'Enter','sort');
-            }else await key(p,name);
+            }else for(const press of name.split(' '))await key(p,press,'sort');
             await key(p,'KeyA','sort');
           }
           const presses=`${node('presses')}.textContent`;
