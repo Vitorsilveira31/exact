@@ -25,9 +25,15 @@ pub(crate) struct Script {
 }
 
 pub(crate) fn select(plan: &Plan) -> Selection {
-    select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default())
+    let mut selected = select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default());
+    if selected.script.is_none() {
+        selected.authored.clear();
+    }
+    selected
 }
 
+/// The selection for `arms`. It names the composites with authored keys even without a script of
+/// its own, because the script of another route can still be installed.
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
     if !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityRole) {
         return Selection::default();
@@ -77,6 +83,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     let mut roving = BTreeSet::new();
+    let mut held = BTreeSet::new();
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys) in members {
@@ -94,6 +101,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
+            held.insert(parent.0);
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
@@ -115,9 +123,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         if authored.contains(&id) {
             continue;
         }
+        // A menu without a button never holds the focus.
         menu |= groups.contains("menu")
+            && held.contains(&id)
             && props::binding(plan, id as usize, PropId::Popover).is_some()
-            && props::direct(plan, id as usize, PropId::Popover) != Some("manual");
+            && !props::literal(plan, id as usize, PropId::Popover)
+                .is_some_and(|kind| ["manual", "hint"].contains(&&*kind.to_ascii_lowercase()));
         if roving.contains(&id) {
             keys = Some(Keys::Roving);
         } else if groups.contains("tablist") && keys != Some(Keys::Roving) {
@@ -129,9 +140,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     let script = (keys.is_some() || menu).then_some(Script { keys, menu });
-    if script.is_none() {
-        authored.clear();
-    }
     Selection { script, authored }
 }
 

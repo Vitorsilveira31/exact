@@ -420,7 +420,9 @@ fn split_tx(
         selected_plan.facts.route_arms = Some(arms);
         selected_plan.facts.tx_split = true;
         selected_plan.facts.release_single_session = true;
-        selected_plan.facts.authored_tab_keys = tabs.authored.clone();
+        if all_tabs.script.is_some() {
+            selected_plan.facts.authored_tab_keys = tabs.authored.clone();
+        }
         selected_plan.facts.derive_cache.set(derives_flag);
         selected_plan.facts.binding_graph.set(binding_graph);
         selected_plan.facts.flat_view.set(flat);

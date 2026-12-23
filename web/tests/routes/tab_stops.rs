@@ -123,6 +123,11 @@ const REMOVABLE: &str = r#"component App:
 "#;
 
 const MENUS: &str = r#"component App:
+  state seen = 0
+  action remember(value: string):
+    seen = seen + 1
+  action left:
+    seen = seen + 1
   view:
     main:
       button "Menu" popovertarget="menu" testId="menu-button"
@@ -130,17 +135,23 @@ const MENUS: &str = r#"component App:
         button "Cut" testId="cut"
         button "More" popovertarget="more" testId="more-button"
         button "Find" popovertarget="find" testId="find-button"
+        button "Note" popovertarget="note" testId="note-button"
       column id="more" popover="auto" role="menu" position="absolute":
         button "Paste" testId="paste"
         button "Clear" testId="clear"
       column id="find" popover="auto" position="absolute":
         button "Next" testId="next"
+      column id="note" popover="manual" position="absolute":
+        button "Write" testId="write"
       button "Single" popovertarget="single" testId="single-button"
-      column id="single" popover="auto" role="menu" position="absolute":
+      column id="single" popover="auto" role="menu" position="absolute" focusout=left:
         button "Only" testId="only"
       button "Pinned" popovertarget="pinned" testId="pinned-button"
       column id="pinned" popover="manual" role="menu" position="absolute":
         button "Kept" testId="kept"
+      button "Own" popovertarget="own" testId="own-button"
+      column id="own" popover="auto" role="menu" position="absolute" keyup=remember:
+        button "Held" testId="held"
       button "After" testId="after"
 "#;
 

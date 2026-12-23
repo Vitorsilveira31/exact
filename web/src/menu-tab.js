@@ -1,12 +1,12 @@
 let open=[],tab;
-const shown=p=>p.matches(':popover-open');
 root.addEventListener('beforetoggle',({target,newState})=>{
-    open=open.filter(p=>p!==target&&shown(p));
-    if(newState==='open'&&target.popover==='auto')open.push(target);
+    open=open.filter(p=>p!==target);
+    if(newState==='open')open.push(target);
 },true);
-root.addEventListener('keydown',e=>{tab=e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&e;});
+root.addEventListener('keydown',e=>{tab=e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&e;},true);
 root.addEventListener('focusout',e=>{
-    const pressed=tab&&!tab.defaultPrevented,stack=open.filter(shown),layer=node=>stack.findLastIndex(p=>p.contains(node))+1;
+    const pressed=tab&&tab.target===e.target&&!tab.defaultPrevented,layer=node=>open.findLastIndex(p=>p.contains(node))+1;
+    open=open.filter(p=>p.matches(':popover-open'));
     tab=null;
-    if(pressed)stack.slice(layer(e.relatedTarget),layer(e.target)).find(p=>p.role==='menu'&&!p.hasAttribute('data-exact-key'))?.hidePopover();
-});
+    if(pressed)open.slice(layer(e.relatedTarget),layer(e.target)).find(p=>p.popover==='auto'&&p.role==='menu'&&!p.hasAttribute('data-exact-key'))?.hidePopover();
+},true);

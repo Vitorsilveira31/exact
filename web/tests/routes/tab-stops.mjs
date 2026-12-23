@@ -379,7 +379,10 @@ async function menus(p) {
     [['menu-button','find-button'], 'find-button', 0, 'next', ['menu','find']],
     [['menu-button','find-button'], 'next', 0, 'single-button', []],
     [['single-button'], 'only', 0, 'pinned-button', []],
-    [['pinned-button'], 'kept', 0, 'after', ['pinned']],
+    [['menu-button','note-button'], 'note-button', 0, 'write', ['menu','note']],
+    [['menu-button','note-button'], 'write', 0, 'single-button', ['note']],
+    [['pinned-button'], 'kept', 0, 'own-button', ['pinned']],
+    [['own-button'], 'held', 0, 'after', ['own']],
   ]) {
     await p.evaluate("document.querySelectorAll(':popover-open').forEach(n=>n.hidePopover())");
     for (const id of buttons) await click(p, id);

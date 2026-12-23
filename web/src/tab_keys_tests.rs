@@ -99,9 +99,15 @@ fn a_selected_arm_takes_precedence_without_changing_the_cached_guard() {
 
 #[test]
 fn only_an_automatic_menu_popover_selects_the_menu_exit() {
+    let text = "component App:\n  view:\n    column role=\"menu\" id=\"menu\" popover=\"auto\":\n      text \"No button\"\n";
+    assert_eq!(
+        select(&Plan::new(&contract::compile(text).unwrap())).script,
+        None
+    );
     for (menu, expected) in [
         (r#"popover="auto""#, Some((None, true))),
         (r#"popover="manual""#, None),
+        (r#"popover="hint""#, None),
         (r#"popover="auto" keydown=key"#, None),
         ("", None),
     ] {
