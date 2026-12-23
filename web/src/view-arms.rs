@@ -194,18 +194,8 @@ pub(super) fn emit(
             );
             if let Some(window) = lazy {
                 census.list_windows.include_lazy(window);
-                // A page append changes the list subject without changing earlier rows.
-                let mut site = format!("k{parent}");
-                if window.measured && window.image_rows {
-                    let arm = plan.regions[id].arms.iter().next();
-                    let (codes, navigation) = crate::bindings::codes(plan, None, arm);
-                    for input in crate::bindings::subtree_inputs(plan, codes, scope, navigation)? {
-                        site.push(',');
-                        site.push_str(&input);
-                    }
-                }
                 return Ok(format!(
-                    "windowEach({subject},{key},{row},[{site}],'n{}',{id},{})",
+                    "windowEach({subject},{key},{row},[k{parent}],'n{}',{id},{})",
                     window.row_root,
                     usize::from(window.item_only_key)
                 ));

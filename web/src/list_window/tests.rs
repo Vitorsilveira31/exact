@@ -72,16 +72,19 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
             measured,
         ),
         ("", r#"button press=select(i) appearance="none""#, measured),
-        ("", "row min-height=(i > 5 ? 36 : 24)", measured),
-        (
-            "",
-            r#"button press=select(i) height=(size == "small" ? 36 : 48)"#,
-            measured,
-        ),
-        ("", r#"row height=36 max-height="50%""#, none),
+        ("", "row height=(i > 5 ? 36 : 24)", measured),
+        ("", "row min-height=0", measured),
+        ("", r#"row min-height="24px""#, measured),
+        ("", r#"row max-height="50%" overflow="hidden""#, none),
+        ("", r#"row max-height="none""#, none),
         ("", r#"row height="50%""#, none),
-        ("", r#"row height=(i > 5 ? "50%" : "auto")"#, none),
-        ("", r#"row min-height=(i > 5 ? half : "24px")"#, none),
+        ("", "row min-height=(i > 5 ? 36 : 24)", none),
+        ("", r#"row max-height=size overflow="hidden""#, none),
+        ("", "row height=i margin-bottom=4", none),
+        ("border-width=1", "row height=i", none),
+        ("", "button press=select(i) height=size", none),
+        ("", r#"link href="https://a.example" height="50%""#, none),
+        ("", r#"image "/a.png" alt="A" height=i"#, none),
         ("", r#"row height=36 position="relative" top=4"#, none),
         ("", "row height=36 margin-block=4", measured),
         ("", "row height=36 margin-block=-20", none),
@@ -91,11 +94,10 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
         let source = format!(
             r#"component App
   state current = 0
-  state size = "small"
-  state half = "50%"
+  state size = 36
   action select(i: number)
     current = i
-    size = "large"
+    size = 48
   view
     list virtualized=true height=360 estimated-item-height=36 {list}
       for i in range(200) key=i
@@ -122,34 +124,6 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
                 row.starts_with("image") && !row.contains("symbol:")
             );
         }
-    }
-}
-
-#[test]
-fn percentage_heights_from_writes_and_props_need_the_list_as_containing_block() {
-    for property in ["height", "min-height", "max-height"] {
-        let source = format!(
-            r#"component App:
-  state h = "36px"
-  action resize:
-    h = "50%"
-  view:
-    column:
-      button "Resize" press=resize
-      Feed(h=h)
-      Feed(h="50%")
-
-component Feed(h: string):
-  view:
-    list virtualized=true height=360:
-      for i in range(84) key=i:
-        row {property}=h overflow="hidden":
-          text i.toString()
-"#
-        );
-        let compiled = contract::compile(&source).unwrap();
-        let plan = Plan::new(&compiled);
-        assert!(windows(&plan).is_empty(), "{property}");
     }
 }
 

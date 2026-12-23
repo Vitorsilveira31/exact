@@ -174,34 +174,18 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let (tag, _) = crate::projection::nodes::plan_element(plan, &row).ok()?;
     let kind = NodeType::from_wire(row.node_type);
     let passive = matches!(kind, Some(View | Text | Image));
-    // A slot's height comes from its row, so a height in percent would lose the list's height.
-    let percent = |code| {
-        let mut texts = crate::active::access(plan, code, Opcode::Str).into_iter();
-        texts.any(|id| plan.str(exact_plan::StrId(id)).contains('%'))
-    };
-    // A string can supply the height or select between fixed lengths. Check its writes too.
-    let relative_state = |id: u32| {
-        use exact_plan::TypeKind;
-        let slot = &plan.slots[id as usize];
-        let ty = plan.type_(slot.ty);
-        if ty.kind == TypeKind::String
-            || ty.kind == TypeKind::Option
-                && ty
-                    .elem
-                    .is_some_and(|t| plan.type_(t).kind == TypeKind::String)
-        {
-            return crate::option_color::literals(plan, id)
-                .is_none_or(|values| values.iter().any(|&s| plan.str(s).contains('%')));
-        }
-        percent(slot.init)
-    };
-    let relative = |style| {
-        first_style(plan, &row, style).is_some_and(|limit| {
-            percent(limit.expr)
-                || crate::active::access(plan, limit.expr, Opcode::LoadSlot)
-                    .into_iter()
-                    .any(relative_state)
-        })
+    // Plain views and text can vary in height. A percentage needs the list
+    // as its containing block, which an absolute slot cannot provide.
+    let other = [MarginTop, MarginBottom, MinHeight, MaxHeight];
+    let variable = matches!(kind, Some(View | Text))
+        && !any_style(&row, &other)
+        && !any_style(node, &[BorderWidthTop, BorderWidthBottom])
+        && first_style(plan, &row, Height)
+            .and_then(|b| literal_string(plan, b.expr))
+            .is_none_or(|height| !height.contains('%'));
+    let pixels = |id| {
+        first_style(plan, &row, id)
+            .is_none_or(|b| crate::list_hint::literal_length(plan, b.expr, id).is_some())
     };
     // A negative margin makes a slot shorter than its row, and a computed one can be negative.
     // Contract refuses both on this element, except in `margin-block`.
@@ -214,20 +198,21 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     };
     // Past its `max-height`, a row that doesn't clip paints over the rows after it.
     let spills = kind != Some(Image)
-        && !allows(&row, MaxHeight, &["none"])
+        && has_style(&row, MaxHeight)
         && !one_of(&row, OverflowY, &["hidden", "clip", "auto", "scroll"]);
     (plan.regions_at(None, Some(arm)).next().is_none()
         && (passive || matches!(tag.as_str(), "a" | "button"))
         && in_flow(&row)
         && !spills
-        && ![Height, MinHeight, MaxHeight].into_iter().any(relative)
+        && pixels(MinHeight)
+        && pixels(MaxHeight)
+        && (variable || pixels(Height))
         && ![MarginTop, MarginBottom].into_iter().any(overlaps)
         && allows(&row, Display, &["block", "flex", "grid"]))
     .then_some(())?;
     // The platform button bezel can impose its own minimum height.
     let plain = passive || one_of(&row, Appearance, &["none"]);
     let edges = [PaddingTop, PaddingBottom, BorderWidthTop, BorderWidthBottom];
-    let other = [MarginTop, MarginBottom, MinHeight, MaxHeight];
     let fixed = style(&row, Height)
         .and_then(fixed_pixels)
         .filter(|_| plain && !any_style(&row, &edges) && !any_style(&row, &other));
@@ -1185,13 +1170,13 @@ pub(crate) fn runtime(
             ],
         )?);
     }
-    // Inspect a copy so an off-screen row keeps neither a descriptor nor a live scope.
-    let preview = when(selection.lazy)(if scoped {
-        "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
-    } else {
-        "if(row._w)row=row._r||windowResolve(null,{...row});"
-    });
     if selection.fragments {
+        // Search copies of unmounted rows, including stubs inside another list.
+        let preview = when(selection.lazy)(if scoped {
+            "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
+        } else {
+            "if(row._w)row=row._r||windowResolve(null,{...row});"
+        });
         let read = counter("state.node.windowRowWork.fragments++;");
         let (test, target) = if selection.fragment_children {
             let arg = counter(",work");
@@ -1231,18 +1216,8 @@ pub(crate) fn runtime(
         let template = crate::routes::select_template(&template, "window-kept", kept);
         let template = crate::control_emission::parts(
             &template,
-            &[
-                ("image-guard", pick(mixed_rows, "state.imageRows&&")),
-                (
-                    "release-probe",
-                    pick(
-                        scoped,
-                        "scopeRetire(null,probe._scope);scopeRetire(probe._scope,null);",
-                    ),
-                ),
-            ],
+            &[("image-guard", pick(mixed_rows, "state.imageRows&&"))],
         )?;
-        let template = crate::routes::select_template(&template, "window-lazy", selection.lazy);
         let template =
             crate::routes::select_template(&template, "window-image", selection.image_rows);
         let extent = crate::control_emission::parts(
@@ -1255,7 +1230,14 @@ pub(crate) fn runtime(
                 ("indexed-rows", keep("state.indexed=")),
                 ("fresh-heights", fresh_only("const fresh=new Set();")),
                 ("clear-fresh", fresh_only("fresh.clear();")),
-                ("forget-height", &format!("heights.delete(oldKey);{}",fresh_only("fresh.delete(oldKey);"))),
+                (
+                    "forget-height",
+                    if fresh {
+                        "{heights.delete(oldKey);fresh.delete(oldKey);}"
+                    } else {
+                        "heights.delete(oldKey);"
+                    },
+                ),
                 ("record-fresh", fresh_only("fresh.add(key);")),
                 ("measured-keys", if fresh { "fresh" } else { "heights" }),
                 ("work-add", work),

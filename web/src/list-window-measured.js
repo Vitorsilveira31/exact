@@ -16,7 +16,6 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
   const tree=new Map(),pending=new Map(),dirty=new Set();/*control.fresh-heights*/
   state.markKeys=positions=>{/*control.retire-approach*/for(const i of positions)dirty.add(i);};
   const reset=()=>{invalid=true;pending.clear();/*control.reset-approach*/queue();};
-  const forget=oldKey=>{/*control.forget-height*/};
   state.resize=entries=>{
     for(const {target:slot,contentRect:{width:next,height}} of entries){
       if(slot===/*control.width-target*/){
@@ -28,22 +27,13 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
         const key=slot.firstElementChild?.dataset.k;
         if(key===undefined||!(height>0||slot.getClientRects().length))continue;
         /*window-image{*/if(waiting){
-          if(invalid)continue;
           waiting.delete(slot);
-          let failed;
-          if(!height){
-            // A hidden lazy image may never load.
-            const images=[...slot.querySelectorAll('img')];
-            const visible=images.filter(img=>img.getClientRects().length);
-            if(visible.some(img=>!img.complete)){
-              waiting.add(slot);
-              pending.delete(key);
-              continue;
-            }
-            if(visible.some(img=>!img.naturalWidth))failed=images.map(img=>img.getAttribute('src'));
+          // A hidden lazy image may never load.
+          if(!height&&[...slot.querySelectorAll('img')].some(img=>!img.complete&&img.getClientRects().length)){
+            waiting.add(slot);
+            pending.delete(key);
+            continue;
           }
-          if(failed)(heights.failed??=new Map()).set(key,failed);
-          else heights.failed?.delete(key);
         }/*}else{*//*}window-image*/
         pending.set(key,height);
       }
@@ -59,27 +49,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     const slot=event.composedPath().find(node=>node.parentElement===rail);
     if(waiting.delete(slot))measure(slot);
   },{capture:true,signal});
-  function sameImages(row,sources,at){
-    /*window-lazy{*/if(row._w){
-      const old=rows[at],w=row._w;
-      // On Back, rows may already be the new visit. A queued zero can also predate the last patch.
-      if(old?._w&&old!==row&&old.key===row.key&&!pending.has(row.key)&&
-        cacheEqual(w.site,old._w.site)&&cacheEqual(w.src[row._i],old._w.src[old._i]))return true;
-      if(row._r)row=row._r;
-      else{
-        const probe={...row};
-        try{row=windowResolve(null,probe);}
-        catch{return true;} // Report the error when the row mounts.
-        finally{/*control.release-probe*/}
-      }
-    }/*}else{*//*}window-lazy*/
-    let i=0;
-    function same(item){
-      if(item.tag==='img')return sources[i++]===(item.attrs?.src??null);
-      return !item.children||item.children.every(same);
-    }
-    return same(row)&&i===sources.length;
-  }/*}else{*//*}window-image*/
+  /*}else{*//*}window-image*/
   const fonts=document.fonts;
   let ready;
   function settle(){
@@ -118,7 +88,6 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     return i;
   };
   state.revise=(next,key,d,actual)=>{
-    /*window-image{*/const updated=rows!==next;/*}else{*//*}window-image*/
     /*control.apply-pitch*//*window-kept{*/
     let reuse;
     if(rows!==next&&visit!==routeTop()[0]){
@@ -153,10 +122,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
       if(reuse)for(const [k,h] of heights){
         const i=state.keys.get(k);
         if(i!==undefined)adjust(i,undefined,h);
-      }else /*}else{*//*}window-kept*//*window-image{*/{
-        heights.clear();
-        heights.failed?.clear();
-      }/*}else{*/heights.clear();/*}window-image*//*control.reset-rail*/
+      }else /*}else{*//*}window-kept*/heights.clear();/*control.reset-rail*/
       state.slots.forEach(measure);
     }
     const before=rows.length,after=next.length;
@@ -174,22 +140,8 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
       const oldKey=rows[i]?.key,newKey=next[i]?.key;
       if(oldKey===newKey)continue;
       adjust(i,heights.get(oldKey),heights.get(newKey));
-      if(!state.keys.has(oldKey))forget(oldKey);
+      if(!state.keys.has(oldKey))/*control.forget-height*/
     }
-    /*window-image{*/
-    // A previous visit or a queued resize can still hold zero for the old source.
-    if(updated&&heights.failed)for(const [k,sources] of heights.failed){
-      const i=state.keys.get(k);
-      if(i!==undefined){
-        if(sameImages(next[i],sources,i))continue;
-        pending.delete(k);
-        changed=adjust(i,heights.get(k),undefined)||changed;
-        forget(k);
-        const slot=state.slots.get(i);
-        if(slot?.firstElementChild?.dataset.k===k)measure(slot);
-      }
-      heights.failed.delete(k);
-    }/*}else{*//*}window-image*/
     /*control.indexed-rows*/rows=next;
     dirty.clear();
     for(const [key,height] of pending){
