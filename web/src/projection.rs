@@ -470,7 +470,6 @@ pub(crate) fn project_plan<'p>(
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
     let tail = page.html.len();
-    page.html.push_str(&page.shape_data);
     if plan
         .facts
         .part_rules
@@ -481,10 +480,6 @@ pub(crate) fn project_plan<'p>(
         page.html.push_str("<script>");
         page.html.push_str(include_str!("slider.js"));
         page.html.push_str("</script>");
-        page.has_inline_script = true;
-    }
-    if !page.ground.script.is_empty() {
-        page.html.push_str(&page.ground.script);
         page.has_inline_script = true;
     }
     if plan.view_nodes().any(|(site, _)| {
@@ -498,8 +493,12 @@ pub(crate) fn project_plan<'p>(
         crate::press_haptic::publish(&mut page);
     }
     if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, &mut page);
+        crate::shortcuts::publish(policy, &mut page, crate::events::modal_keys(plan));
     }
+    page.html.push_str(&page.ground.script);
+    page.has_inline_script |= !page.ground.script.is_empty();
+    // Activation reads the shared rows from its preceding sibling.
+    page.html.push_str(&page.shape_data);
     crate::routes::requests::join_constant_launch(&mut page, context.census);
     page.tail = page.html.len() - tail;
     if !context.census.defer_activation() {
@@ -713,6 +712,7 @@ fn open(
         if runner.roots().first() == Some(&node.id) {
             page.ground =
                 crate::ground::of(plan, site, node.style, *live, census).map_err(unsupported)?;
+            census.inline_ground = (!page.ground.script.is_empty()).then_some(site);
         }
     }
     if !*live

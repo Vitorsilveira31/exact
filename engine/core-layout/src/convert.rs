@@ -407,7 +407,7 @@ const OVERFLOW: [Overflow; 5] = [
     Overflow::Clip,
 ];
 
-const POSITION: [Position; 4] = [
+pub(crate) const POSITION: [Position; 4] = [
     Position::Static,
     Position::Relative,
     Position::Absolute,

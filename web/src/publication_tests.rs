@@ -336,6 +336,9 @@ component App:
     for panel in [
         r#"popover="manual""#,
         r#"position="absolute" inset=16"#,
+        r#"position="absolute""#,
+        r#"position="relative" left=8"#,
+        r#"aspect-ratio="2 / 1""#,
         r#"position="relative" inset-inline-start=8"#,
         r#"background-clip="content-box" padding=8"#,
         r#"width="50%""#,
@@ -356,4 +359,25 @@ component App:
         "svg viewBox=\"0 0 4 4\" background-color=\"#102a43\":\n      path d=\"M0 0h4v4z\"",
     );
     assert_eq!(picture.matches("body{").count(), 1);
+}
+
+#[test]
+fn a_media_query_can_change_the_root_background_or_coverage() {
+    for props in [
+        r##"background-color=(device.pointer == "coarse" ? "#102a43" : "#f0b429")"##,
+        r##"width=(device.pointer == "coarse" ? "50%" : "100%") background-color="#f0b429""##,
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Device = {{ pointer: string }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column {props}:
+      text "Page"
+"#
+        ))
+        .unwrap();
+        assert!(page.contains("@media (pointer: coarse)"));
+        assert!(!page.contains("body{background-color:"), "{props}");
+    }
 }

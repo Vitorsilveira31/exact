@@ -90,12 +90,15 @@ pub(crate) struct TableColumns {
     next: Option<usize>,
     /// The least width of all columns, from the captions.
     floor: LayoutUnit,
+    /// Whether the percentages can widen the table.
+    shares: bool,
 }
 
 impl TableColumns {
-    pub fn new(count: usize) -> Self {
+    pub fn new(count: usize, shares: bool) -> Self {
         Self {
             columns: vec![Column::default(); count],
+            shares,
             ..Self::default()
         }
     }
@@ -153,7 +156,8 @@ impl TableColumns {
         let width = match basis {
             Some(basis) => i64::from(basis.raw()) - gaps,
             None if min_content => 0,
-            None => preferred(&self.columns),
+            None if self.shares => preferred(&self.columns),
+            None => self.columns.iter().map(|c| c.max).sum(),
         };
         let width = width.max(least).max(i64::from(self.floor.raw()) - gaps);
         let widths = fit(&self.columns, width, true);

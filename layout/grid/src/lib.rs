@@ -434,7 +434,8 @@ impl GridFrame {
             geometry.resolve_inline_fit(style, parent, None, ctx.tree.calc_table())?;
         }
         if geometry.fit_inline {
-            let input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            let mut input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            input.fits_nested_table = style.part == Some(BoxPart::NestedTable);
             let kind = QuestionKind::Intrinsic(input);
             self.pending = Some(Pending::FitInline(index, geometry, measure));
             return Ok(Self::child_question(ctx, node, kind));

@@ -104,7 +104,7 @@ fn always(
     let mut scope = Scope::default();
     scope.string_choices = true;
     scope.optional_style = true;
-    scope.root_background = true;
+    scope.root_background = row.id == BackgroundColor as u16;
     let mut leaf = |value: &Value| {
         let value = match value {
             Value::Option(payload) => payload.as_deref(),
@@ -153,11 +153,13 @@ pub(crate) fn of(
     let fills = |b: &BindingsRow, look: bool| {
         let id = StyleId::from_bit(b.id.into()).expect("validated style");
         let covers = |style: Option<&StyleProps>| style.is_none_or(|style| covers(id, style));
-        (if look {
-            id != BackgroundColor
-        } else {
-            covers(Some(style))
-        }) && (!look && !modes && !state(b) || always(plan, b, &tuples, &mut { covers }))
+        let media = census.pointer.style(site.0, id);
+        // The page follows no look or media query that paints the root.
+        let paints = matches!(id, BackgroundColor | ColorScheme) && (look || media);
+        let varies = look || media || modes || state(b);
+        !paints
+            && (look || covers(Some(style)))
+            && (!varies || always(plan, b, &tuples, &mut { covers }))
     };
     let own = crate::plan::bindings(plan, &node).filter(|b| b.kind == BindingKind::Style);
     let looks = plan.looks.iter().filter(|look| look.node == site);
@@ -195,7 +197,7 @@ pub(crate) fn of(
             // Resolve a pin's variable in its own scope, keeping light-dark() live in CSS.
             let own = pick(
                 pinned,
-                "if(c.startsWith('var('))c=getComputedStyle(e).getPropertyValue(c.slice(4,-1));",
+                "if(c.startsWith('var(--exact-mode-'))c=getComputedStyle(e).getPropertyValue(c.slice(4,-1));",
             );
             follow = format!("let c=e.style.backgroundColor;{own}r.style.setProperty('--exact-ground',c||'transparent');");
             // An edit of the color changes the root alone, so its page doesn't state it.
@@ -210,15 +212,17 @@ pub(crate) fn of(
             follow
                 .push_str("r.style.setProperty('--exact-scheme',e.style.colorScheme||'inherit');");
             let initial = styles::value(style, ColorScheme, Printer::Keyword, plan)?;
-            format!("color-scheme:var(--exact-scheme,{initial});")
+            let initial = optional(!edited, || format!(",{initial}"));
+            format!("color-scheme:var(--exact-scheme{initial});")
         }
         Some(_) => styles::declaration(style, ColorScheme, plan)?,
     };
     let css = format!("body{{{scheme}{}}}", paint.trim_end_matches(';'));
     let mode = pick(pinned, ",'data-exact-mode'");
-    // Only scripts stand beside the root, which stays for the life of the page.
+    // Only scripts stand beside the root, which stays for the life of the page. This one leaves,
+    // so that the activation finds what it expects there.
     let script = optional(!follow.is_empty(), || {
-        format!("<script>{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});}}</script>")
+        format!("<script>{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});document.currentScript.remove();}}</script>")
     });
     Ok(Ground { css, script })
 }

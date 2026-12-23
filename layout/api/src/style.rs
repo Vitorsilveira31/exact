@@ -453,6 +453,9 @@ pub enum BoxPart {
     /// A cell of a table. It fills its slot, and its inline sizes count only towards the
     /// widths of the columns (CSS Tables 3 §3.8).
     TableCell,
+    /// A table in a flex container, a grid or a cell. Its content sizes leave out the
+    /// percentages of its columns.
+    NestedTable,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoxStyle {
