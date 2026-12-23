@@ -72,13 +72,17 @@ function mediaSyncPlayback(el, st) {
   /*}else{*//*}media.auto*/
   if (mediaInactive(el)) {
     /*media.early{*/
-    // A press in the log can show again what an earlier one hid. What all of them leave counts.
-    if (!el.paused) return queueMicrotask(() => {
-      if (el.paused || !mediaInactive(el)) return;
-      el.pause();
-      st.inactivePaused = true;
-      if (st.props.paused !== undefined) st.paused = true;
-    });
+    // A press in the log can show again what an earlier one hid. What all of them leave counts,
+    // so the last command no longer tells what the element does.
+    if (!el.paused) {
+      st.paused = undefined;
+      return queueMicrotask(() => {
+        if (el.paused || !mediaInactive(el)) return;
+        el.pause();
+        st.inactivePaused = true;
+        if (st.props.paused !== undefined) st.paused = true;
+      });
+    }
     /*}else{*/
     if (!el.paused) {
       el.pause();

@@ -725,7 +725,8 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
-  test([engine,mode,'a press stops a player that is covered for a while'].join('/'),async()=>{
+  // A person can start the player before or after the press that covers it.
+  for(const first of ['play','cover'])test([engine,mode,'a press stops a player that is covered for a while',first].join('/'),async()=>{
     const origin=site(publication('media','chosen',mode,chosen),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
@@ -733,8 +734,9 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       const video=page.getByTestId('player'),cover=page.getByTestId('cover');
-      await video.evaluate(n=>n.play());
-      await cover.click();
+      const steps={play:()=>video.evaluate(n=>n.play()),cover:()=>cover.click()};
+      await steps[first]();
+      await steps[first==='play'?'cover':'play']();
       await click(page);
       await cover.click();
       const stops=video.evaluate(n=>new Promise(done=>n.addEventListener('pause',done,{once:true})));
