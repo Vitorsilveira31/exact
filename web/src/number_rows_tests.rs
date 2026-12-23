@@ -166,8 +166,11 @@ fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
     every(200, tick)
   action tick:
     total = parseNumber(quote.price) ?? 0
+  action again:
+    refresh quote
   view:
     column:
+      button \"Again\" press=again
       text total";
     let parsed = "resource quote = load(\"a\") as shape Quote
   view:
