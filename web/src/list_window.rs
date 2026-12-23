@@ -315,7 +315,13 @@ fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
         b.kind == BindingKind::Prop
             && matches!(
                 PropId::from_wire(b.id),
-                Some(PropId::Href | PropId::Focusable | PropId::Selectable | PropId::TabIndex)
+                Some(
+                    PropId::Href
+                        | PropId::Focusable
+                        | PropId::Markup
+                        | PropId::Selectable
+                        | PropId::TabIndex
+                )
             )
     }) || kind == Some(NodeType::Text)
         && first_style(plan, node, StyleId::UserSelect).and_then(|b| literal_string(plan, b.expr))

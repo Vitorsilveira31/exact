@@ -42,6 +42,11 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
         ("", r#"image "/a.png" alt="A" width=36 height=36"#, fixed),
         ("", r#"link href="https://a.example" height=36"#, measured),
         ("", "button press=select(i) height=36", measured),
+        (
+            "",
+            r#"text "[A](https://a.example)" markup="markdown" min-height=36 user-select="none""#,
+            measured,
+        ),
         ("", r#"input type="checkbox" aria-label="A""#, none),
         (
             "",
@@ -76,7 +81,7 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
 "#
         );
         let source = match row.split(' ').next() {
-            Some("image" | "input") => source.replace("          text i.toString()\n", ""),
+            Some("image" | "input" | "text") => source.replace("          text i.toString()\n", ""),
             _ => source,
         };
         let compiled = contract::compile(&source).unwrap();
@@ -85,7 +90,9 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
         assert_eq!(admitted.map(|w| w.measured), window, "{list} {row}");
         if let Some(window) = admitted {
             assert_eq!(window.pitch, 36.);
-            assert!(window.pins || !row.starts_with("button"));
+            // Markdown can hold a link.
+            let focusable = row.starts_with("button") || row.contains("markup");
+            assert!(window.pins || !focusable);
             assert_eq!(window.images, row.starts_with("image"));
         }
     }
