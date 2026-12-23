@@ -1371,7 +1371,7 @@ component App:
 fn s1_custom_scheme_regex_escaping_and_raster_image_data_urls() {
     use exact_static_web::sanitize::{
         admit_url_scheme, fragment_href_runtime_js, href_runtime_js, image_runtime_js,
-        route_href_runtime_js, runtime_safe_href_js, UrlSink,
+        media_runtime_js, route_href_runtime_js, runtime_safe_href_js, UrlSink,
     };
     let custom = &[
         "k",
@@ -1402,12 +1402,16 @@ fn s1_custom_scheme_regex_escaping_and_raster_image_data_urls() {
             "admit {ok:?}"
         );
     }
-    let (href_fn, route_fn, frag_fn, safe_fn, image_fn) = (
+    let made = &["blob"];
+    let (href_fn, route_fn, frag_fn, safe_fn, image_fn, media_fn, made_image_fn, made_media_fn) = (
         href_runtime_js(custom),
         route_href_runtime_js(custom),
         fragment_href_runtime_js(custom),
         runtime_safe_href_js(custom),
-        image_runtime_js(),
+        image_runtime_js(&[]),
+        media_runtime_js(&[]),
+        image_runtime_js(made),
+        media_runtime_js(made),
     );
     run_bun(&format!(
         r#"
@@ -1417,7 +1421,9 @@ fn s1_custom_scheme_regex_escaping_and_raster_image_data_urls() {
         {route_fn}
         {safe_fn}
         {image_fn}
+        {media_fn}
         const fragRoute = (() => {{ {frag_fn}; return routeHref; }})();
+        const [madeImage, madeMedia] = (() => {{ {made_image_fn} {made_media_fn} return [$image, $media]; }})();
         const mustThrow = (fn, v) => {{
           try {{ fn(v); }} catch {{ return; }}
           throw Error(`expected ${{fn.name}} to throw on ${{JSON.stringify(v)}}`);
@@ -1442,6 +1448,14 @@ fn s1_custom_scheme_regex_escaping_and_raster_image_data_urls() {
         }}
         for (const bad of ['data:image/svg+xml;base64,PHN2Zz4=', 'data:text/html;base64,PHNjcmlwdD4=', 'data:image/png,raw', '\u00a0https://img.example/a.png', 'javascript:alert(1)']) {{
           mustThrow($image, bad);
+        }}
+        const blob = 'blob:https://example.com/0b1c';
+        mustThrow($image, blob);
+        mustThrow($media, blob);
+        if (madeImage(blob) !== blob || madeMedia(blob) !== blob) throw Error('a page with a module rejected its blob URL');
+        for (const bad of ['javascript:alert(1)', 'data:text/html;base64,PHNjcmlwdD4=', 'blobs:x']) {{
+          mustThrow(madeImage, bad);
+          mustThrow(madeMedia, bad);
         }}
         "#
     ));

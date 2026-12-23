@@ -1440,12 +1440,14 @@ pub(crate) fn attribute_at(
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::image_runtime_js(), "$imageAssets")
+    asset_runtime(plan, crate::sanitize::image_runtime_js, "$imageAssets")
 }
 pub(crate) fn media_runtime(plan: &Plan) -> String {
-    asset_runtime(plan, crate::sanitize::media_runtime_js(), "$mediaAssets")
+    asset_runtime(plan, crate::sanitize::media_runtime_js, "$mediaAssets")
 }
-fn asset_runtime(plan: &Plan, base: String, name: &str) -> String {
+/// Only a web module can give a page a `blob:` URL, such as the preview of a picked photo.
+fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> String {
+    let base = guard(pick(plan.facts.modules.enabled(), &["blob"]));
     if plan.facts.asset_urls.is_empty() {
         return base;
     }
