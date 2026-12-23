@@ -565,16 +565,29 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Projects again the documents of each route that can end with other scripts. With `true`, they
-/// all keep a log, without which they cannot share a script. The media events of some need one,
-/// and the others hear none or have no control in it. With `false`, each keeps its own script,
-/// which runs before any frame is filled.
+/// Whether these documents have the same script.
+fn agree<'f>(
+    documents: impl IntoIterator<Item = &'f String>,
+    files: &BTreeMap<String, Vec<u8>>,
+    activations: &BTreeMap<String, Range<usize>>,
+) -> bool {
+    let script = |file| Some(&files.get(file)?[activations.get(file)?.clone()]);
+    let mut scripts = documents.into_iter().map(script);
+    let first = scripts.next().flatten();
+    scripts.all(|script| script == first)
+}
+
+/// Projects again the documents of each route in `out` that can end with other scripts. With
+/// `true`, they all keep a log, without which they cannot share a script. The media events of some
+/// need one, and the others hear none or have no control in it. With `false`, each keeps its own
+/// script, which runs before any frame is filled.
 pub(crate) fn project_again(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
     snapshot: Option<&snapshot::Snapshot>,
     without_drawing: Option<&plan::Plan<'_>>,
+    out: &Out,
 ) -> Result<Vec<(bool, Out)>, Box<Diagnostic>> {
     let mut routes = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
     for (url, file) in shared.routes {
@@ -594,10 +607,10 @@ pub(crate) fn project_again(
         let logged = colds.iter().any(|cold| cold.actions())
             && !colds.iter().any(|cold| cold.press || cold.submit)
             && !colds.windows(2).all(|pair| log(&pair[0]) == log(&pair[1]));
-        let apart = docs.len() > 1 && colds.iter().any(|cold| cold.frames);
+        let frames = colds.iter().any(|cold| cold.frames);
         let choices = colds.iter().any(|cold| cold.choice_reader);
-        let versions = [logged.then_some(true), apart.then_some(false)];
-        for logged in versions.into_iter().flatten() {
+        let agree = |out: &Out| agree(docs.iter().map(|doc| &doc.1), &out.files, &out.activations);
+        let mut project = |logged: bool| {
             census.shared_log = logged.then_some(choices);
             census.own_scripts = !logged;
             let alone = Alone {
@@ -606,8 +619,16 @@ pub(crate) fn project_again(
                 readers: &mut Default::default(),
             };
             let mut out = Out::default();
-            project(shared, plan, census, &docs, alone, &mut out)?;
-            again.push((logged, out));
+            project(shared, plan, census, &docs, alone, &mut out).map(|()| out)
+        };
+        let mut same = agree(out);
+        if logged {
+            let out = project(true)?;
+            same = agree(&out);
+            again.push((true, out));
+        }
+        if frames && !same {
+            again.push((false, project(false)?));
         }
     }
     census.shared_log = None;
@@ -631,14 +652,7 @@ pub(crate) fn take_again(
             &mut out.activations,
             &mut census.boots,
         );
-        let agree = |files: &BTreeMap<String, Vec<u8>>, scripts: &BTreeMap<_, Range<usize>>| {
-            let script = |file| &files[file][scripts[file].clone()];
-            let mut scripts = out.activations.keys().map(script);
-            let first = scripts.next();
-            scripts.all(|script| Some(script) == first)
-        };
-        let same = agree(&out.files, &out.activations);
-        if same == logged && (logged || !agree(files, activations)) {
+        if agree(&out.document_files, &out.files, &out.activations) == logged {
             files.extend(out.files);
             activations.extend(out.activations);
             if !logged {

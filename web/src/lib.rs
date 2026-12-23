@@ -1048,6 +1048,7 @@ fn prepare_inner(
         census,
         snapshot.as_ref(),
         without_drawing.as_ref(),
+        &out,
     )?;
     OpenStage::Assemble.report(options, census)?;
     let route_documents::Out {
