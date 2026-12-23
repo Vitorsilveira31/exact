@@ -17,21 +17,23 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
   state.markKeys=positions=>{/*control.retire-approach*/for(const i of positions)dirty.add(i);};
   const reset=()=>{invalid=true;pending.clear();/*control.reset-approach*/queue();};
   state.resize=entries=>{
-    for(const entry of entries){
-      if(entry.target===/*control.width-target*/){
-        const next=entry.contentRect.width;
+    for(const {target:slot,contentRect:{width:next,height}} of entries){
+      if(slot===/*control.width-target*/){
         /*window-kept{*/if((heights.width??next)!==next)reset();
         if(!invalid)heights.width=next;
         /*}else{*/if(width!==undefined&&width!==next)reset();/*}window-kept*/
         width=next;
-      }else if(entry.target.parentElement===rail){
-        const key=entry.target.firstElementChild?.dataset.k;
-        const height=entry.contentRect.height;
-        if(key!==undefined&&(height>0||entry.target.getClientRects().length))pending.set(key,height);
+      }else if(slot.parentElement===rail){
+        const key=slot.firstElementChild?.dataset.k;
+        // An image can have no height until it loads. Its row keeps the estimate until then.
+        if(key!==undefined&&(height>0||slot.getClientRects().length&&[...slot.querySelectorAll('img')].every(image=>image.complete)))pending.set(key,height);
       }
     }
     return !invalid&&pending.size>0;
   };
+  const measure=()=>{for(const slot of state.slots.values()){observer.unobserve(slot);observer.observe(slot);}};
+  // An image that fails can leave the height as it was, so nothing else reports its row.
+  rail.addEventListener('error',measure,{capture:true,signal});
   const fonts=document.fonts;
   let ready;
   function settle(){
@@ -105,7 +107,7 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
         const i=state.keys.get(k);
         if(i!==undefined)adjust(i,undefined,h);
       }else /*}else{*//*}window-kept*/heights.clear();/*control.reset-rail*/
-      for(const slot of state.slots.values()){observer.unobserve(slot);observer.observe(slot);}
+      measure();
     }
     const before=rows.length,after=next.length;
     for(let i=after+1;i<=before;i++)tree.delete(i);

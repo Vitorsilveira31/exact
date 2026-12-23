@@ -1295,7 +1295,7 @@ test('seed defers a deleted anchor while the pointer is held',async()=>{
 
 test('seed drops a measured zero',async()=>{
   changeDocument('element-release-zero','-dropped-height',html=>once(html,
-    '(height>0||entry.target.getClientRects().length)','height>0'));
+    '(height>0||slot.getClientRects().length&&','(height>0&&'));
   expect(await rejectionMessage(withPage('element','release',zeroRows,'-zero-dropped-height')))
     .toMatch('zero-height rows let the first positive row reach the port');
 });
