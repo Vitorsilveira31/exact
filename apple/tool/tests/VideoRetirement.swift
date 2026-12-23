@@ -106,16 +106,16 @@ extension SceneVideoView {
     precondition(player.rate == 1, "the foreground did not resume playback")
     author(4, 1, 1, 7.9)
     waitFor("the video did not end again") { player.rate == 0 }
-    // Play arrives while the player is still on its way from the end. A local seek takes a few
-    // milliseconds and can win once.
-    for _ in 0..<5 {
-      author(1 | 4, 1, 1, 8)
-      waitFor("no seek to the end") { isAtEnd() && resumeAt == nil }
-      author(1 | 4, 1, 1, 2)
-      author(4, 1, 1, 2)
-      waitFor("the video did not leave its end") { player.currentTime().seconds < 4 }
-      precondition(player.currentTime().seconds >= 2, "Play lost the seek before it")
-    }
+    // Play arrives during a slow seek from the end. The player still reports the end.
+    author(1 | 4, 1, 1, 8)
+    waitFor("no seek to the end") { isAtEnd() && resumeAt == nil }
+    requested = CMTime(seconds: 2, preferredTimescale: 600)
+    (position, resumeAt) = (2, requested)
+    author(4, 1, 1, 2)
+    let later = Date(timeIntervalSinceNow: 0.2)
+    waitFor("the main loop did not run again") { Date() > later }
+    precondition(isAtEnd(), "Play lost the seek before it")
+    resumeAt = nil
     // From the end, the app goes back a little. The system transport plays to the end again
     // before the next update.
     author(1 | 4, 1, 1, 8)
