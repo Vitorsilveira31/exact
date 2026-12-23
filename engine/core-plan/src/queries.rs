@@ -22,7 +22,7 @@ pub fn open_url_required(plan: &Plan) -> bool {
 }
 
 pub fn share_required(plan: &Plan) -> bool {
-    any_command(plan, |name, _| name == "share")
+    plan.strings.iter().any(|name| name == "share") && any_command(plan, |name, _| name == "share")
 }
 
 /// Whether `plan` declares any native dialog / alertdialog / popover / commandfor bindings.

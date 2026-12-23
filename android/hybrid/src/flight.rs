@@ -62,8 +62,7 @@ impl FlightState {
 fn share_text(request: exact_core_engine::ShareRequest<u32>) -> Option<[String; 2]> {
     let mut text = request.text;
     if let Some(url) = request.url {
-        let named = crate::window::url_named(&url);
-        if named == "file:" || !named.ends_with(':') {
+        if crate::window::url_scheme(&url)?.eq_ignore_ascii_case("file") {
             return None;
         }
         if !text.is_empty() {

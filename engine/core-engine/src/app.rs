@@ -586,6 +586,15 @@ where
         }
     }
 
+    /// Whether a command opens another app. The next account must not see it.
+    pub(super) fn leaves_app(name: &str, args: usize) -> bool {
+        match name {
+            "openURL" => args == 1,
+            "share" => NATIVE_SHARE,
+            _ => false,
+        }
+    }
+
     // A window can cross the fence before collection, behind an older
     // publication or while the host applies this one. Keep other commands.
     pub(super) fn discard_android_launches(
@@ -600,11 +609,7 @@ where
             return;
         }
         if let Some(session) = session {
-            session.drain_command_overloads(|name, n| match name {
-                "openURL" => n == 1,
-                "share" => NATIVE_SHARE,
-                _ => false,
-            });
+            session.drain_command_overloads(Self::leaves_app);
         }
         window.pending_host_commands.retain(kept);
         window.resolved_host_commands.retain(kept);
