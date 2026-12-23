@@ -394,21 +394,24 @@ fn changing(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
-/// Where a press can land on an SVG element. SVG elements have no `click()`.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Pressed {
-    Nowhere,
-    /// The press does nothing here, or it follows a link.
-    Outside,
-    /// In a button, or in another control that takes the press.
-    InControl,
-    Itself,
+/// SVG elements have no `click()`. The routed recorder holds the control, while
+/// a page with shared modules holds the element that received the press.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Pressed {
+    pub any: bool,
+    pub target: bool,
+    pub in_control: bool,
+    pub redrawn: bool,
 }
 
 pub(crate) fn pressed(plan: &Plan) -> Pressed {
-    use crate::projection::nodes::{plan_element_in, SVG};
-    let probe = plan.unselected();
+    use crate::projection::nodes::{disposition, plan_element_in, Disposition, SVG};
+    let probe = std::cell::LazyCell::new(|| plan.unselected());
     let svg = |node: &NodesRow| {
+        if node.node_type != NodeType::Image as u8 {
+            return NodeType::from_wire(node.node_type)
+                .is_some_and(|kind| matches!(disposition(kind), Disposition::Element(_, SVG)));
+        }
         let mut scope = Scope::at_arm(&probe, node.arm);
         scope.finite_items = true;
         plan_element_in(&probe, node, Some(&scope)).is_ok_and(|(_, space)| space == SVG)
@@ -419,18 +422,24 @@ pub(crate) fn pressed(plan: &Plan) -> Pressed {
             || plan.events(&node).any(|event| event == EventKind::Press);
         takes && !has_prop(plan, id.0 as usize, PropId::Href)
     };
-    let places = plan.view_nodes().map(|(_, node)| {
-        if !changing(plan, &node) && !svg(&node) {
-            Pressed::Nowhere
-        } else if !node.handlers.is_empty() {
-            Pressed::Itself
-        } else if crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(control) {
-            Pressed::InControl
-        } else {
-            Pressed::Outside
+    let mut drawings = Pressed::default();
+    for (_, node) in plan.view_nodes() {
+        let redrawn = changing(plan, &node);
+        if !redrawn && !svg(&node) {
+            continue;
         }
-    });
-    places.max().unwrap_or(Pressed::Nowhere)
+        drawings.any = true;
+        // A role can match the recorder even when the press bubbles to a parent.
+        let target = !node.handlers.is_empty()
+            || crate::plan::first_prop(plan, &node, PropId::AccessibilityRole)
+                .is_some_and(|role| fixed_kind(plan, role.expr, widget) != Some(false));
+        if target || crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(control) {
+            drawings.target |= target;
+            drawings.in_control = true;
+            drawings.redrawn |= redrawn;
+        }
+    }
+    drawings
 }
 
 pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {

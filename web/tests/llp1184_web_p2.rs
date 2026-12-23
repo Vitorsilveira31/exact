@@ -601,29 +601,11 @@ component App:
     }
 }
 
-/// `held` is the kind of the presses that wait: 0 for a click, 1 for a submit.
+/// The queue uses 0 for a held click and 1 for a held submit.
 fn skips_and_restores(door: &str, held: u8) {
-    assert!(
-        door.contains("n.type==='checkbox'||n.type==='radio'"),
-        "tx_lazy must restore both checkbox and radio inputs via .checked"
-    );
-    assert!(
-        door.contains("if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;"),
-        "tx_lazy must skip replaying clicks onto disabled or inert controls"
-    );
-
-    // The module that wakes a split page holds and replays input the same way.
-    let tx_wake_src =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tx_wake.rs")).unwrap();
-    assert!(tx_wake_src.contains("n.type==='checkbox'||n.type==='radio'"));
-    assert!(tx_wake_src.contains("if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;"));
-
-    // Run the page's own replay against stand-in elements:
-    // 1. Clicking button A disables button B (and marks container C inert); held clicks on B and C are skipped.
-    // 2. A field changed before wake keeps `.checked` or `.value`, and its session hears every
-    //    event the field received. A checkbox can have its handler on `input` or on `change`.
-    // 3. A field whose value the session already holds is not reported again.
-    // 4. The event that wakes the page reaches its field by itself and is not sent again.
+    // The first action makes the three remaining controls unavailable.
+    // Field edits replay once unless the session already has the value or
+    // the original event is still on its way to the field.
     let (_, wake) = door.split_once("aw=1;ac.abort();").unwrap();
     let (wake, _) = wake.split_once("return api;}").unwrap();
     let script = [
@@ -638,19 +620,23 @@ const control = (act, closest = () => null) => ({
   connected: true,
   disabled: false,
   closest,
-  click: act,
-  dispatchEvent(ev) { if (ev.type === "submit") act(); },
+  _press: true,
+  _door() { throw new Error("Calling the action directly skips the browser's button command"); },
+  click() { if (held === 0) act(); },
+  dispatchEvent(ev) { if (held === 1 && ev.type === "submit") act(); },
 });
 const btnA = control(() => {
   events.push("A");
   btnB.disabled = true;
   inertActive = true;
+  btnD.connected = false;
 });
 const btnB = control(() => events.push("B-LEAKED"));
 const btnC = control(
   () => events.push("C-LEAKED"),
   (sel) => (sel === "[inert]" && inertActive ? {} : null),
 );
+const btnD = control(() => events.push("D-LEAKED"));
 const field = (type, value, checked, model) => ({
   type, value, checked, model,
   heard: [],
@@ -670,7 +656,7 @@ const dirty = new Map([
   [known, received("input")],
   [waking, new Map([["input", { type: "input", eventPhase: 1 }]])],
 ]);
-const q = [btnA, btnB, btnC].map(control => [held, control, {}]);
+const q = [btnA, btnB, btnC, btnD].map(control => [held, control, {}]);
 const ev = (n, t) => n.dispatchEvent({ type: t });
 const iu = "/";
 let api;
@@ -692,7 +678,7 @@ if (text.heard.join(",") !== "input") throw new Error(`text heard ${text.heard}`
 if (known.heard.length) throw new Error(`the session already had this value: ${known.heard}`);
 if (waking.checked !== true) throw new Error("the waking field was not restored");
 if (waking.heard.length) throw new Error(`the waking event was sent again: ${waking.heard}`);
-if (events.join(",") !== "A") throw new Error(`unexpected replayed clicks: ${events.join(",")}`);
+if (events.join(",") !== "A") throw new Error(`unexpected replayed actions: ${events.join(",")}`);
 "#,
     ]
     .concat();

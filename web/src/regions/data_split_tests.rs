@@ -1171,10 +1171,10 @@ component ArticlePage(slug: string):
     );
 }
 
-/// An SVG element has no `click()`, and activation can draw an icon again. A press on a
-/// drawing outside every control does nothing, and a link is never held.
+/// Only a changing icon can need its parent to find its replacement. A fixed drawing
+/// stays in place and still needs an event when it takes a press.
 #[test]
-fn a_press_on_the_icon_of_a_control_is_held_with_its_parent_and_sent_as_an_event() {
+fn only_a_changing_icon_in_a_control_needs_its_parent_for_replay() {
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
     std::fs::create_dir_all(app.path().join("assets/icons")).unwrap();
@@ -1192,25 +1192,31 @@ fn a_press_on_the_icon_of_a_control_is_held_with_its_parent_and_sent_as_an_event
     );
     let button = r#"button aria-label="Add" press=add"#;
     let icon = r#"image "symbol:close" alt="Close""#;
+    let changing = r#"image source alt="""#;
     let event = "n.dispatchEvent(new MouseEvent('click',e))";
-    for (control, child, held, click) in [
+    for (control, child, redrawn, click) in [
         (button, r#"text "Add""#, false, "n.click()"),
         (button, r#"image "/photo.png" alt="""#, false, "n.click()"),
         ("column", icon, false, "n.click?.()"),
         (r#"link href="/items/two""#, icon, false, "n.click?.()"),
-        (button, icon, true, event),
+        (button, icon, false, event),
+        (button, changing, true, event),
         (
-            r#"column role="checkbox" aria-checked=(count > 0) aria-label="Add" press=add"#,
-            icon,
+            r#"column role="button" aria-label="Add" press=add"#,
+            changing,
             true,
             event,
         ),
-        // The source is known only at run time, and it can name an icon.
-        (button, r#"image source alt="""#, true, event),
+        (
+            r#"column role="checkbox" aria-checked=(count > 0) aria-label="Add" press=add"#,
+            icon,
+            false,
+            event,
+        ),
         (
             r#"svg role="button" aria-label="Add" press=add"#,
             r#"path d="M0 0h9v9H0z""#,
-            true,
+            false,
             event,
         ),
     ] {
@@ -1237,9 +1243,16 @@ component App:
             ),
         );
         let (cold, _) = cold_home(app.path().to_str().unwrap(), Default::default());
-        let hold =
-            "const t=e.target,n=!t.click&&t.closest('svg[data-k]')||t;d.held.push([n,d.values(),e,n.parentNode]);";
-        assert_eq!(cold.contains(hold), held, "{control}: {child}");
+        assert_eq!(
+            cold.contains("e,n.parentNode]"),
+            redrawn,
+            "{control}: {child}"
+        );
+        assert_eq!(
+            cold.contains("h[3].children"),
+            redrawn,
+            "{control}: {child}"
+        );
         assert!(cold.contains(&format!("{click};")), "{control}: {child}");
     }
 }

@@ -52,7 +52,6 @@ fn runtime(
     // Keep the capture listener installed between tasks. Read the last draft
     // after the last yield, before activation can publish a new field value.
     let argument = library.map_or("", |_| ",regionLibrary");
-    let icons = drawings >= Pressed::InControl;
     let remove = "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();";
     let open = format!("m.default(regionScript{argument})");
     let (before, after) = if cooperative {
@@ -92,17 +91,24 @@ fn runtime(
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
         redrawn = pick(
-            icons,
+            drawings.redrawn,
             "for(const h of held)if(!h[0].isConnected)h[0]=[...h[3].children].find(c=>c.dataset.k==='svg:'+h[0].dataset.k)??h[0];"
         ),
         unclicked = pick(
             checkbox,
             "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];"
         ),
-        enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
-        click = match drawings {
-            Pressed::Outside if !mouse => "click?.()",
-            _ => crate::active::events::replay_click(mouse),
+        enabled = if drawings.in_control {
+            "&&!n.closest(':disabled,[inert]')"
+        } else if mouse {
+            "&&!n.closest(':disabled')"
+        } else {
+            ""
+        },
+        click = if drawings.any && !mouse {
+            "click?.()"
+        } else {
+            crate::active::events::replay_click(mouse)
         },
         library = library.unwrap_or_default(),
         restore = restore,
@@ -152,10 +158,10 @@ pub(crate) fn tab_panel_active_expr(
 /// The inline boot, around the runtime's address and the document's routes, each with its
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
-/// it was pressed, and a failed fetch refuses the presses held until then. A press on an icon
-/// is held with the icon's parent, as the activation can draw the icon again. An SVG element
-/// has no `click()`, which tells the icon's own shapes from HTML inside it.
-fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, icons: bool) -> String {
+/// it was pressed, and a failed fetch refuses the presses held until then. For changing icons,
+/// keep the parent to find the replacement after activation. Only SVG shapes lack `click()`,
+/// so HTML inside a drawing keeps its own target.
+fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, redrawn: bool) -> String {
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -174,11 +180,11 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, icons: bool) -> Str
             "</script>"
         ),
         icon = pick(
-            icons,
+            redrawn,
             "const t=e.target,n=!t.click&&t.closest('svg[data-k]')||t;"
         ),
-        pressed = if icons { "n" } else { "e.target" },
-        event = match (icons, mouse) {
+        pressed = if redrawn { "n" } else { "e.target" },
+        event = match (redrawn, mouse) {
             (true, _) => ",e,n.parentNode",
             (_, true) => ",e",
             _ => "",
@@ -374,8 +380,7 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
-    let icons = drawings >= Pressed::InControl;
-    let mouse = icons || plan.takes_mouse_record();
+    let mouse = drawings.in_control || plan.takes_mouse_record();
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
@@ -436,7 +441,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let boot = boot(&runtime, &routes, mouse, icons);
+        let boot = boot(&runtime, &routes, mouse, drawings.redrawn);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
         entries.insert(

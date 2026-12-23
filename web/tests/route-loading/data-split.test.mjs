@@ -664,20 +664,28 @@ for (const engine of Object.keys(engines)) {
     const browser = await suiteBrowser(engine, engines[engine]);
     await withPublicationHost(sites.icons.out, async origin => {
       const {page, errors} = await openPage(browser);
-      let release;
-      const held = new Promise(resolve => { release = resolve; });
-      await page.route('**/regions/**', async route => { await held; await route.fallback(); });
-      await page.goto(origin, {waitUntil: 'domcontentloaded'});
-      for (const id of ['add', 'add', 'star', 'note', 'own', 'inner']) await page.getByTestId(id).click();
-      await page.getByTestId('card').locator('svg').click();
-      for (const id of ['plain', 'swap', 'swap', 'extra']) await page.getByTestId(id).click();
-      const presses = page.getByTestId('presses');
-      assert.equal(await presses.textContent(), '', 'the presses wait for the modules');
-      release();
-      await page.waitForFunction(() => document.querySelector('[data-testid=presses]').textContent.includes('p'));
-      assert.equal(await presses.textContent(), 'aasnoicpww', 'a button that a press removed drops the later press on it');
-      assert.deepEqual(errors, []);
-      await page.close();
+      const held = Promise.withResolvers();
+      try {
+        await page.route('**/regions/**', async route => { await held.promise; await route.fallback(); });
+        await page.goto(origin, {waitUntil:'domcontentloaded'});
+        const icon = id => page.getByTestId(id).locator('svg').click();
+        await icon('add');
+        await icon('add');
+        for (const id of ['star', 'note', 'own', 'inner']) await page.getByTestId(id).click();
+        await icon('card');
+        await icon('later');
+        await page.getByTestId('later').evaluate(button => button.inert = true);
+        for (const id of ['plain', 'swap', 'swap', 'extra']) await page.getByTestId(id).click();
+        const presses = page.getByTestId('presses');
+        assert.equal(await presses.textContent(), '', 'the presses wait for the modules');
+        held.resolve();
+        await page.waitForFunction(() => typeof document.querySelector('[data-testid=plain]').onclick === 'function');
+        assert.equal(await presses.textContent(), 'aasnoicpww', 'inert and removed buttons lose their held presses');
+        assert.deepEqual(errors, []);
+      } finally {
+        held.resolve();
+        await page.close();
+      }
     });
   }, 120000);
 

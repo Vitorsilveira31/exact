@@ -25,6 +25,8 @@ component Icons:
       column role="button" aria-label="Card" press=add("c") testId="card":
         image (presses == "" ? "symbol:icon.plus" : "symbol:icon.minus") alt="" width="24px" height="24px"
         text "Inner" role="checkbox" aria-checked=(presses != "") aria-label="Inner" press=add("i") testId="inner"
+      button aria-label="Later" press=add("l") testId="later":
+        image "symbol:close" alt="" width="24px" height="24px"
       button "Plain" press=add("p") testId="plain"
       button "Swap" press=swap testId="swap"
       if shown:
