@@ -751,19 +751,25 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // A first link that replaces the entry leaves no place behind.
+    // A first link that replaces the entry leaves no place behind, even when another link
+    // leaves the new page before it shows.
     currentRoot = join(dir, 'boxes');
-    {
+    for (const shown of [true, false]) {
       const {targetId, evaluate} = await openPage('/');
       try {
         const node = `document.querySelector('[data-testid="home"]')`;
+        const link = "document.querySelector('a').click()";
         await evaluate(`window.sameDocument = true; ${node}.scrollTop = 600;
-          navigation.navigate('/', {history: 'replace'}).finished.then(() => { window.replaced = true; }); 0`);
-        await fixtureReady({evaluate}, 'Home in its own place', 'window.replaced');
-        await evaluate(`${node}.scrollTop = 300; document.querySelector('a').click()`);
+          navigation.navigate('/', {history: 'replace'}).finished.then(() => { window.replaced = true; }, () => {});
+          if (!${shown}) ${link}; 0`);
+        if (shown) {
+          await fixtureReady({evaluate}, 'Home in its own place', 'window.replaced');
+          await evaluate(`${node}.scrollTop = 300; ${link}`);
+        }
         await fixtureReady({evaluate}, 'Home to the form', `location.pathname === '/secret' && !${node}`);
         await evaluate('history.back()');
-        await fixtureReady({evaluate}, 'Back to Home', `location.pathname === '/' && ${node}?.scrollTop === 300`);
+        await fixtureReady({evaluate}, 'Back to Home', `location.pathname === '/' && !!${node}`);
+        expect(await evaluate(`${node}.scrollTop`)).toBe(shown ? 300 : 0);
         expect(await evaluate('!!window.sameDocument')).toBe(true);
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
