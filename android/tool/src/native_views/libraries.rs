@@ -126,6 +126,7 @@ type Manifest = (String, Vec<u8>);
 
 fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec<String>) {
     let (source, data) = input;
+    let library = source.contains("!/");
     const ANDROID: &str = "http://schemas.android.com/apk/res/android";
     let mut refuse = |message: &str| {
         let line = format!("{source}: {message}");
@@ -193,7 +194,9 @@ fn manifest(input: Manifest, api: u32, requests: &mut Requests, errors: &mut Vec
             }
             (None, "uses-sdk", _) => {
                 let min = node.attribute((ANDROID, "minSdkVersion"));
-                if !empty || attrs != usize::from(min.is_some()) {
+                // The target a library was built for changes nothing in the app.
+                let target = library && node.has_attribute((ANDROID, "targetSdkVersion"));
+                if !empty || attrs != usize::from(min.is_some()) + usize::from(target) {
                     refuse("unsupported uses-sdk declaration. Keep only android:minSdkVersion.");
                 }
                 let raw = min.unwrap_or("1");
@@ -241,6 +244,12 @@ def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
     refusals.append(line if line.isprintable() else repr(line))
 
+def notice(source, text):
+    path = out / 'ExactNotices.txt'
+    kept = path.read_bytes() if path.exists() else b''
+    if text not in kept:
+        path.write_bytes(kept + source.encode() + b'\n' + text + b'\n')
+
 def resources(z, source, data, xml):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
     if not entries:
@@ -257,7 +266,7 @@ def resources(z, source, data, xml):
     extract = not base.exists() and not refusals
     for e in entries:
         name = e.filename
-        if not re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)', name):
+        if not re.fullmatch(r'res/(?:values|anim|animator|color|drawable|font|interpolator|layout|menu|mipmap|navigation|raw|transition|xml)(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_+-]+(?:[.]9)?[.](?:xml|png|jpg|jpeg|webp|gif|ttf|otf|json|txt|ogg|wav|mp3)|res/raw(?:-[a-zA-Z0-9_+-]+)?/[a-zA-Z0-9_]+(?:[.]binarypb)?', name):
             refuse(source + '!/' + name, 'unsupported Android resource path', 'Use a library with supported resource paths')
             continue
         if not extract:
@@ -297,10 +306,13 @@ def stage(source, data, product=False, nested=False):
             n = entry.filename
             if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
                 continue
-            if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip'):
+            # The JSON file only tells where each license starts in the text.
+            if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip', 'third_party_licenses.json'):
                 continue
             member = source + '!/' + n
-            if n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
+            if n == 'third_party_licenses.txt':
+                notice(source, z.read(entry))
+            elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
                 stage(member, z.read(entry), nested=True)
             else:
                 kind = 'consumer shrinker rules' if n == 'proguard.txt' else {

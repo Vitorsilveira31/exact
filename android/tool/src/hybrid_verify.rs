@@ -30,6 +30,7 @@ const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 pub(crate) const HYBRID_PLAN: &str = "assets/app.plan";
 const INVENTORY: &str = "assets/ExactResources.json";
 const MODULES: &str = "assets/ExactModules.json";
+const NOTICES: &str = "assets/ExactNotices.txt";
 const HYBRID_ADMISSION: &str = "assets/app.plan.admission.json";
 const HYBRID_VECTORS: &str = "assets/vectors.bin";
 const HYBRID_IBC: &str = "assets/app.ibc";
@@ -706,6 +707,10 @@ pub(crate) fn verify_hybrid_with(
             }
             name if name.starts_with("res/") => {
                 resources.record(&item)?;
+                sizes.resources += len;
+                continue;
+            }
+            NOTICES => {
                 sizes.resources += len;
                 continue;
             }

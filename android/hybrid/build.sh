@@ -351,12 +351,11 @@ api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
 [ "$installed" = 1 ] || require_ndk
-if [ -f "$nv_stage/src/ExactModules.json" ]; then
-    cp "$nv_stage/src/ExactModules.json" "$stage/assets/"
-fi
-if [ -f "$nv_stage/src/ExactResources.json" ]; then
-    cp "$nv_stage/src/ExactResources.json" "$stage/assets/"
-fi
+for name in ExactModules.json ExactResources.json ExactNotices.txt; do
+    if [ -f "$nv_stage/src/$name" ]; then
+        cp "$nv_stage/src/$name" "$stage/assets/"
+    fi
+done
 has_open_url=0
 if [ -f "$nv_stage/src/url/OpenUrlGrants.kt" ]; then
     has_open_url=1

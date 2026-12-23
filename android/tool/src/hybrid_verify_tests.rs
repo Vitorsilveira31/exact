@@ -782,6 +782,8 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
         b"BM\x00\x00".to_vec(),
         8,
     ));
+    // The license texts of the app's libraries.
+    entries.push(("assets/ExactNotices.txt".into(), b"Terms".to_vec(), 8));
     let refs: Vec<(&str, &[u8], u16)> = entries
         .iter()
         .map(|(n, b, m)| (n.as_str(), b.as_slice(), *m))

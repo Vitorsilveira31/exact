@@ -221,7 +221,8 @@ import sys,zipfile
 namespace, path, value, extra = sys.argv[1:]
 with zipfile.ZipFile("widgets.aar","w") as z:
     z.writestr("AndroidManifest.xml",'<manifest package="'+namespace+'">'+extra+'</manifest>')
-    z.writestr(path, value)
+    for name in path.split():
+        z.writestr(name, value)
 "#,
             namespace,
             file,
@@ -301,6 +302,24 @@ fn seeded_resource_archives_reject_unsafe_paths_and_conflicting_namespaces() {
 }
 
 #[test]
+fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let android = root.join("modules/one/android");
+    let files = "third_party_licenses.json third_party_licenses.txt";
+    aar(&root, "one", "example.first", files, "Leaf:\nTerms", "");
+    fs::rename(android.join("widgets.aar"), android.join("common.aar")).unwrap();
+    aar(&root, "one", "example.second", files, "Scan:\nTerms", "");
+    aar(&root, "two", "example.third", files, "Leaf:\nTerms", "");
+    let out = tmp.path().join("stage");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    assert_eq!(
+        fs::read_to_string(out.join("ExactNotices.txt")).unwrap(),
+        "common.aar\nLeaf:\nTerms\nwidgets.aar\nScan:\nTerms\n"
+    );
+}
+
+#[test]
 #[ignore = "requires the Android SDK, aapt2 and javac"]
 fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
     let (tmp, plan) = resource_app();
@@ -342,7 +361,7 @@ fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
         &root,
         "one",
         "example.third",
-        "res/layout/card.xml",
+        "res/layout/card.xml res/raw/info res/raw/registry.binarypb",
         r#"<TextView xmlns:android="http://schemas.android.com/apk/res/android" android:text="@string/title"/>"#,
         "",
     );
@@ -351,10 +370,14 @@ fn seeded_aapt2_links_resources_once_and_rejects_conflicting_definitions() {
     let ids = fs::read_to_string(out.join("resource-ids.txt")).unwrap();
     assert_eq!(ids.matches("string/title").count(), 1, "{ids}");
     let files = fs::read_to_string(out.join("ExactResources.json")).unwrap();
-    assert!(
-        files.contains("res/layout/card.xml") && files.contains("resources.arsc"),
-        "{files}"
-    );
+    for file in [
+        "res/layout/card.xml",
+        "res/raw/info\"",
+        "res/raw/registry.binarypb",
+        "resources.arsc",
+    ] {
+        assert!(files.contains(file), "{file}: {files}");
+    }
     run(
         &out,
         "python3",

@@ -539,6 +539,8 @@ A device build needs a provisioning profile and a signature before installation.
 An Android AAR can supply compiled classes, resources and permissions
 you approve in `app.json` under `android.permissions`. The builder compiles
 resources with `aapt2`. Check resource names for conflicts across packages.
+The builder copies the text of an AAR's `third_party_licenses.txt` to the
+app's `ExactNotices.txt` asset. Show it where your app lists its licenses.
 
 An AAR cannot raise the app's minimum Android API. The default is 29.
 If your library needs Android 11 and you can drop support for Android 10,
@@ -557,8 +559,9 @@ set `host.android.minSdkVersion` to the integer `30` in `app.json`.
 
 Choose an API from 29 through 36 that the installed NDK supports.
 Write an integer without a decimal point. Apps with an embedded game
-world require exactly 33. The target stays at 36. Without NDK metadata,
-`exact check` checks the declaration against these bounds alone.
+world require exactly 33. The target stays at 36, whatever target an AAR
+names. Without NDK metadata, `exact check` checks the declaration against
+these bounds alone.
 On Windows, restage the host pack after changing the minimum.
 If a library needs a higher API than the app supports, select a compatible
 version of the library or raise the app minimum and rebuild.
