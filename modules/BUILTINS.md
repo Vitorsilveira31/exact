@@ -474,7 +474,8 @@ seconds. The video jumps there each time the value changes.
 The `audio` element plays sound on the web, on Android and in standalone
 iOS apps. On iOS and Android, playback pauses while the app is in the
 background or another page covers the element. On Android, a modal sheet
-leaves it playing. On both, the only playback attributes are `src`,
+leaves it playing, and an `audio` in a `dialog` plays only while the
+dialog is open. On both, the only playback attributes are `src`,
 `paused`, `autoplay`, `loop`, `muted`, `volume` and `playbackRate`. Omit
 event handlers and either omit `controls` or set it to the literal
 `false`. A bundled audio file on Android must be `.mp3`, `.m4a`, `.aac`,

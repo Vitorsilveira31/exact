@@ -42,8 +42,8 @@ open class AudioActivity : HapticActivity() {
 
 /**
  * Plays the scene's `audio` elements. They draw nothing, so each is a `MediaPlayer` that lives as
- * long as its node keeps the same source. A sound plays while its page is on top and the app is on
- * screen, and then goes on from where it stopped.
+ * long as its node keeps the same source. A sound plays while the page and the dialog that hold it
+ * and the app are on screen, and then goes on from where it stopped.
  */
 internal class ExactAudioHost(private val context: Context, private val address: (String) -> String) {
     private class Sound(val node: Int, val generation: Int, val src: String) {

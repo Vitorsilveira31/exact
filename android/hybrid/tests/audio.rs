@@ -191,3 +191,44 @@ fn a_move_never_hides_a_change_of_the_sound() {
         assert_eq!(volume, step as f32 / 10.0);
     }
 }
+
+#[cfg(all(exact_native, exact_audio, exact_dialogs))]
+#[test]
+fn a_sound_in_a_dialog_plays_while_the_dialog_is_open() {
+    use exact_android::audio::AUDIO_COVERED;
+
+    let mut session = boot(
+        r#"component App
+  view
+    column
+      button commandfor="player" command="show-modal" testId="open"
+        text "Open"
+      dialog id="player"
+        audio "assets/song.mp3" autoplay=true
+        button commandfor="player" command="close" testId="close"
+          text "Close"
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    let first = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let covered = |list: Option<Vec<wire::Audio>>| {
+        list.expect("the list follows the dialog")[0].flags & AUDIO_COVERED != 0
+    };
+    assert!(covered(first.audio), "the dialog starts closed");
+    for (time, id, hidden) in [
+        (10, "open", false),
+        (20, "close", true),
+        (30, "open", false),
+    ] {
+        let button = mirror.by_test_id(id).unwrap();
+        let generation = mirror.nodes[&button].generation;
+        assert!(session.press(mirror.revision, button, generation, time));
+        let delta = session.take_and_acknowledge_delta().unwrap();
+        assert_eq!(
+            covered(mirror.apply(&delta).audio),
+            hidden,
+            "after {id} at {time}"
+        );
+    }
+}

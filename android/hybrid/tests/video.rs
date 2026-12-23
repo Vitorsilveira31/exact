@@ -118,6 +118,12 @@ fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
         (run.status.success(), names.join(" "))
     };
     let sounds = "a.mp3 b.m4a c.aac d.wav e.flac f.ogg";
+    for name in sounds.split(' ') {
+        let stored = format!("    -0 {} \\\n", &name[1..]);
+        assert!(recipe.contains(&stored), "aapt2 compresses {name}");
+    }
+    assert!(recipe.contains(" --has-audio "));
+    assert!(recipe.contains("--cfg exact_audio "));
     assert_eq!(run(&assets, "with", "1"), (true, sounds.into()));
     assert_eq!(run(&assets, "without", "0"), (true, String::new()));
     assert_eq!(run(&upper, "refused", "1"), (false, String::new()));
