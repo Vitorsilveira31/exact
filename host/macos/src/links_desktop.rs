@@ -549,8 +549,8 @@ fn emit_window_links(selected: &SelectedPlan, header: &mut String, swift: &mut S
             "(app?.windowRegistryStorage as? MacWindowRegistry)?.liveCount ?? 1", "1";
     }
 
-    // A URL opens Core immediately. Captured windows also open "/" for null links.
-    let opens = !selected.worker_engine && !selected.system_scheme;
+    // A child can save its initial viewport. Defer both the URL and the default route.
+    let opens = !selected.worker_engine && !selected.viewport;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
     let windows = selected.multi_window && !selected.origin;
     hooks! { swift, windows;

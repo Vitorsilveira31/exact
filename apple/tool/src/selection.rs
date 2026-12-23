@@ -1093,6 +1093,13 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
             || listens(plan, EventKind::Navigate))
 }
+/// Whether a page can hide its navigation bar.
+pub fn hidden_bars(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node_props(plan, &node)
+            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
+    })
+}
 pub fn local_drops(plan: &Plan) -> bool {
     use EventKind::{Dragenter, Dragleave, Dragover};
     native_property(plan, &[PropId::TransferType])
@@ -1116,7 +1123,7 @@ pub fn hrefs(plan: &Plan) -> bool {
     native_property(plan, &[PropId::Href])
 }
 #[path = "../../inset_readers.rs"]
-pub(crate) mod inset_readers;
+pub mod inset_readers;
 pub(crate) use inset_readers::style_reads;
 use inset_readers::{reads_local_safe_area, reads_window_safe_area};
 
