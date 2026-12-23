@@ -1,5 +1,11 @@
 /*login{*//*}else{*/let pickerHost;
-/*}login*/function fileChange(handler, read = e => ({target: e.target, files: e.target.files})) {
+/*}login*/function fileChange(handler, read = ({target}) => {
+  const files = structuredClone(target.files);
+  // A browser reports a choice only when it differs from the input's value.
+  // The timer runs after the input and the change events, which both read the files.
+  setTimeout(() => target.value = '');
+  return {target, files};
+}) {
   return async function (event) {
     event.stopPropagation();
     const data = read(event), node = data.target, key = node._k ?? node.dataset.k;

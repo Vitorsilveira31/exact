@@ -574,8 +574,9 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let grants = quote(&m.grants);
     let host_url = import("exact-modules.mjs");
     let picker = optional(m.file_picker, || {
-        crate::routes::select_template(include_str!("file-picker.js"), "drop", m.file_drop)
+        crate::events::compact_script(include_str!("file-picker.js"))
     });
+    let picker = crate::routes::select_template(&picker, "drop", m.file_drop);
     let picker = crate::routes::select_template(&picker, "login", m.account_sources);
     let login = pick(m.account_sources, ",login:accountSource");
     let command = if m.account_sources {

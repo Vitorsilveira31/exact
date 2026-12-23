@@ -886,6 +886,11 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
     shown = !shown
   action pick:
     showPicker("files")
+  action hear(files: Picked[]):
+    match first(files)
+      case some(f)
+        saveFile("files", f.path, "heard " + f.name)
+      case none
   action receive(files: Picked[]):
     match first(files)
       case some(f)
@@ -897,15 +902,15 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
       button "Attach" press=pick
       button "Toggle picker" press=toggle
       if shown:
-        input id="files" aria-label="Files" type="file" multiple=true display="none" change=receive
+        input id="files" aria-label="Files" type="file" multiple=true display="none" input=hear change=receive
       text result
 `);
     browser = await suiteBrowser();
     const page = await publishedPage(app, site, browser);
-    async function pick(name) {
+    async function pick(name, file = { name, mimeType: 'text/plain', buffer: Buffer.from('memo') }) {
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: 'Attach' }).click();
-      await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('memo') });
+      await (await chooser).setFiles(file);
     }
     expect(readFileSync(join(site, 'index.html'), 'utf8').includes('dataTransfer')).toBe(false);
     await pick('retired.txt');
@@ -917,8 +922,17 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
     await page.waitForFunction(() => typeof window.enablePicker === 'function');
     await page.evaluate(() => window.enablePicker());
     await page.getByText('memo.txt text/plain').waitFor();
-    await page.waitForFunction(() => window.saved);
-    expect(await page.evaluate(() => window.saved)).toEqual([['picked', 'memo.txt']]);
+    await page.waitForFunction(() => window.saved?.length > 1);
+    // A browser compares a choice with the input's value when the file is on disk.
+    const again = join(app, 'again.txt');
+    writeFileSync(again, 'memo');
+    for (const count of [4, 6]) {
+      await pick('again.txt', again);
+      await page.waitForFunction(count => window.saved.length === count, count);
+    }
+    expect(await page.evaluate(() => window.saved.map(([, name]) => name))).toEqual([
+      'heard memo.txt', 'memo.txt', 'heard again.txt', 'again.txt', 'heard again.txt', 'again.txt',
+    ]);
   } finally {
     await browser?.close();
     rmSync(app, { recursive: true, force: true });
