@@ -1465,6 +1465,7 @@ grow = [
   [60, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
   [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
 ]
 
 [[piece]]
@@ -3601,6 +3602,7 @@ grow = [
   [109, "Project Table::ButtonFace wire tag 7, glass/corner fallbacks, RTL alignment/placement, and stacked/padded button captions on Android (LLP 1069.011.001)."],
   [59, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
   [6, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [5, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
 ]
 
 [[piece]]
