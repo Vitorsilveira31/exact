@@ -81,17 +81,22 @@ fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
     for (popover, expected) in [
         ("", None),
         (r#" popover="manual""#, None),
+        (r#" popover="hint""#, None),
+        (r#" popover=(kept ? "manual" : "hint")"#, None),
         (r#" popover="auto""#, Some(Script::Roving)),
         (
             r#" popover=(kept ? "manual" : "auto")"#,
             Some(Script::Roving),
         ),
+        (" popover=kind", Some(Script::Roving)),
     ] {
         let compiled = contract::compile(&format!(
             r#"component App:
   state kept = false
+  state kind = "auto"
   action keep:
     kept = true
+    kind = "manual"
   view:
     column:
       button "Sort" press=keep popovertarget="sort"

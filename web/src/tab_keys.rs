@@ -31,11 +31,24 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     // A `keydown` action of a toolbar or a menu button can take a key first. A `keyup` action
     // hears a key only where the button keeps the focus.
     let (mut released, mut openers) = (BTreeSet::new(), BTreeSet::new());
+    // The lists that can open as an automatic popover.
+    let mut opening = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
     }
     let mut guarded = plan.unselected();
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
+    // Passes on each text that a binding can have, and tells whether it found all of them.
+    let texts = |code, arm, each: &mut dyn FnMut(&str)| {
+        let mut scope = crate::expr::Scope::at_arm(&guarded, arm);
+        scope.finite_items = true;
+        scope.budget = Some(Default::default());
+        let found = expr::finite(&guarded, code, &scope, &mut |value| {
+            value.as_str().into_iter().for_each(&mut *each);
+            Ok(String::new())
+        });
+        found.is_ok()
+    };
     for (id, node) in plan.nodes.iter().enumerate() {
         let role = props::binding(plan, id, PropId::AccessibilityRole);
         let button = node.node_type == NodeType::Control as u8
@@ -46,14 +59,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
         let mut roles = BTreeSet::new();
         if let Some(binding) = role {
-            let mut scope = crate::expr::Scope::at_arm(&guarded, node.arm);
-            scope.finite_items = true;
-            scope.budget = Some(Default::default());
-            let _ = expr::finite(&guarded, binding.expr, &scope, &mut |value| {
-                if let Some(role) = value.as_str() {
-                    roles.insert(role.to_owned());
-                }
-                Ok(String::new())
+            texts(binding.expr, node.arm, &mut |role| {
+                roles.insert(role.to_owned());
             });
         }
         let handles = |names: &[&str]| {
@@ -72,6 +79,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         {
             if handles_keys && !roles.contains("toolbar") {
                 authored.insert(id as u32);
+            }
+            if let Some(binding) = props::binding(plan, id, PropId::Popover) {
+                let mut automatic = false;
+                let all = texts(binding.expr, node.arm, &mut |kind| {
+                    automatic |= kind == "auto"
+                });
+                opening.extend((automatic || !all).then_some(id as u32));
             }
             lists.insert(id as u32, roles);
         } else if button {
@@ -102,14 +116,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 authored.insert(parent.0);
             }
             openers.extend(keeps(parent.0).then_some(id as u32));
-            let opens = |menu| {
-                props::binding(plan, menu, PropId::Popover).is_some()
-                    && props::direct(plan, menu, PropId::Popover) != Some("manual")
-            };
             if tab && changing
                 || radio
                 || groups.contains("toolbar") && indexed
-                || menu && (changing || !seen_menus.insert(parent.0) || opens(parent.0 as usize))
+                || menu && (changing || !seen_menus.insert(parent.0) || opening.contains(&parent.0))
             {
                 roving.insert(parent.0);
             }
