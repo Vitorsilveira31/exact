@@ -45,17 +45,18 @@ internal object VideoPlaybackTest {
         }
 
         /** Takes the video off screen and back, which gives it another player. */
-        fun leaveAndReturn(offScreen: () -> Unit = {}) {
+        fun leaveAndReturn(leaving: () -> Unit = host::sync, offScreen: () -> Unit = {}) {
             scene.roots = intArrayOf()
-            host.sync()
+            leaving()
             offScreen()
             show()
         }
 
         fun row(
             flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f, whole: Boolean = false,
+            file: String = "clip.mp4",
         ) {
-            val src = "https://example.org/clip.mp4".toByteArray()
+            val src = "https://example.org/$file".toByteArray()
             val tail = ByteBuffer.allocate(64 + src.size).order(ByteOrder.LITTLE_ENDIAN)
             tail.putInt(0x45585644).put(if (whole) 1 else 0).putInt(0).putInt(1)
             tail.putInt(1).putInt(flags).put(0).putFloat(volume).putFloat(rate).putFloat(position)
@@ -147,10 +148,10 @@ internal object VideoPlaybackTest {
         clip.player.prepare()
         clip.told("volume 1.0,1.0 start", "a finished video starts over")
         clip.player.complete()
-        clip.leaveAndReturn {
+        clip.leaveAndReturn(offScreen = {
             clip.row(PAUSED, position = 5f)
             clip.row(PLAYING, position = 5f, whole = true)
-        }
+        })
         clip.player.prepare()
         clip.told("volume 1.0,1.0 start", "Play in a whole snapshot while off screen")
         clip.player.complete()
@@ -185,6 +186,12 @@ internal object VideoPlaybackTest {
         leaving.leaveAndReturn()
         leaving.player.prepare()
         leaving.told("volume 1.0,1.0 seek 7000 closest start", "off screen before the player is ready")
+        leaving.leaveAndReturn(
+            leaving = { leaving.row(PAUSED, position = 9f, file = "next.mp4") },
+            offScreen = { leaving.row(PLAYING, file = "next.mp4") },
+        )
+        leaving.player.prepare()
+        leaving.told("volume 1.0,1.0 seek 9000 closest start", "another source as the video leaves")
     }
 
     private fun fromTheControls() {

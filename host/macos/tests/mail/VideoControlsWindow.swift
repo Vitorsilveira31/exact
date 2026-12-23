@@ -292,10 +292,11 @@ extension ExactMacAppDelegate {
     until("playback past the authored time") { player.currentTime().seconds > 2.5 }
     press("play")
     until("a pause that keeps the playhead, \(live())") { player.rate == 0 }
+    press("untime")
     let settled = Date().addingTimeInterval(0.2)
     until("the main loop") { Date() > settled }
     guard player.currentTime().seconds > 2.5 else {
-      fatalError("an unchanged currentTime moved the playhead, \(live())")
+      fatalError("an unchanged or cleared currentTime moved the playhead, \(live())")
     }
     press("play")
     until("playback again, \(live())") { player.rate == 2 }

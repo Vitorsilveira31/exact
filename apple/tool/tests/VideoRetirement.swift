@@ -84,6 +84,13 @@ extension SceneVideoView {
     NotificationCenter.default.post(
       name: UIApplication.willEnterForegroundNotification, object: nil)
     precondition(player.rate == 0, "the foreground started a video that had ended")
+    // The system transport starts it, and the next update hides the controls.
+    player.play()
+    author(4, 0.5, 1, 2)
+    player.pause()
+    NotificationCenter.default.post(
+      name: UIApplication.willEnterForegroundNotification, object: nil)
+    precondition(player.rate == 1, "the foreground forgot a Play from the controls")
     author(1 | 4, 1, 1, 2)
     author(4, 1, 1, 2)
     precondition(player.rate == 1, "the next Play did not start")
@@ -99,6 +106,14 @@ extension SceneVideoView {
     precondition(player.rate == 1, "the foreground did not resume playback")
     author(4, 1, 1, 7.9)
     waitFor("the video did not end again") { player.rate == 0 }
+    // Play arrives while the player is still on its way from the end.
+    author(1 | 4, 1, 1, 7.9)
+    author(1 | 4, 1, 1, 2)
+    author(4, 1, 1, 2)
+    waitFor("the video did not leave its end") { player.currentTime().seconds < 4 }
+    precondition(player.currentTime().seconds >= 2, "Play lost the seek before it")
+    author(4, 1, 1, 7.9)
+    waitFor("the video did not end once more") { player.rate == 0 }
     author(1 | 4, 1, 1, -1)
     author(4, 1, 1, -1)
     waitFor("Play did not start a finished video over") { player.currentTime().seconds < 1 }

@@ -47,7 +47,7 @@ internal class ExactVideoHost(
         /** The second to seek to, or -1 without a `currentTime`. */
         val position: Float = -1f,
     ) {
-        val positionMs: Int? get() = if (position >= 0f) (position * 1000.0).toInt() else null
+        val positionMs: Int? get() = if (position >= 0f) (position * 1000.0).roundToInt() else null
         val paused: Boolean get() = (flags and (1 shl 0)) != 0
         val loop: Boolean get() = (flags and (1 shl 1)) != 0
         val muted: Boolean get() = (flags and (1 shl 2)) != 0
@@ -220,13 +220,17 @@ internal class ExactVideoHost(
             val prevSpec = specs.put(nodeId, nextSpec)
             if (prevSpec == null) membershipChanged = true
             savedPositions.reconcileSpec(nodeId, nextSpec)
-            if (bindings[nodeId]?.prepared != true) holdRequestedTime(nodeId, nextSpec)
+            val binding = bindings[nodeId]
+            val ready = binding?.prepared == true && binding.shows(nextSpec)
+            if (!ready) holdRequestedTime(nodeId, nextSpec)
         }
         if (EXACT_NATIVE_VIEWS_ENABLED && membershipChanged && scene.trackNativeViews) {
             scene.nativeViewLayoutSeq++
         }
         rebuildAncestors()
     }
+
+    private fun VideoBinding.shows(next: VideoSpec) = spec.src == next.src && spec.bundled == next.bundled
 
     /** Until a player is ready, [savedPositions] has the requested time, also when the app clears it. */
     private fun holdRequestedTime(nodeId: Int, spec: VideoSpec) {
@@ -344,9 +348,6 @@ internal class ExactVideoHost(
                     liveSpec.bundled == binding.spec.bundled
                 retireBinding(binding, savePosition = retainPosition)
                 visibilityChanged = true
-                if (!retainPosition) {
-                    savedPositions.remove(entry.key)
-                }
                 it.remove()
             }
         }
@@ -707,8 +708,7 @@ internal class ExactVideoHost(
         val explicitResume = prev.paused && !spec.paused
         val seekToMs = spec.positionMs?.takeIf { prev.position != spec.position }
         binding.spec = spec
-        if (srcChanged) savedPositions.remove(binding.nodeId)
-        if (forceRebuild || srcChanged) holdRequestedTime(binding.nodeId, spec)
+        if (forceRebuild) holdRequestedTime(binding.nodeId, spec)
         if (EXACT_VIDEO_CONTROLS_ENABLED && prev !== spec) {
             if (forceRebuild && spec.controls) {
                 val saved = savedPositions.peek(binding.nodeId, binding.generation, spec.src, spec.bundled)

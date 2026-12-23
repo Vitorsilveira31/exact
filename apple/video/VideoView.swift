@@ -144,22 +144,26 @@ final class SceneVideoView: UIView {
         player.defaultRate = rate
         if player.rate != 0 { player.rate = rate }
       }
-      if seeks {
-        waitsForPlay = player.rate == 0 && (waitsForPlay || isAtEnd())
-        seek(player, to: requested)
-      }
-      if pausedChanged {
+      // The system transport can start playback again without an authored Play.
+      if player.rate != 0 {
         waitsForPlay = false
+      } else if seeks && isAtEnd() {
+        waitsForPlay = true
+      }
+      if seeks { seek(player, to: requested) }
+      if pausedChanged {
         if paused {
           player.pause()
         } else {
-          // A requested frame just before the end is where Play starts.
+          // Play starts at a requested frame just before the end. During a seek from the end,
+          // the player still reports the end.
           if explicitResume && !loop && !seeks && isAtEnd(within: 0.05),
             let item = player.currentItem,
-            item.currentTime() != requested || requested >= item.duration
+            requested >= item.duration || (!waitsForPlay && item.currentTime() != requested)
           {
             player.seek(to: .zero)
           }
+          waitsForPlay = false
           player.play()
         }
       }
@@ -202,7 +206,7 @@ final class SceneVideoView: UIView {
     isPaused = true
     isLooping = false
     isMuted = true
-    (volume, rate, position) = (1, 1, -1)
+    (volume, rate, position, requested) = (1, 1, -1, .invalid)
     fit = 0
     accessibilityLabel = nil
     isAccessibilityElement = false

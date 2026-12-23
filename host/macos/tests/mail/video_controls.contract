@@ -27,6 +27,8 @@ component App:
     loud = loud / 2
     speed = speed + 1
     at = at + 3
+  action untime:
+    at = -1
   view:
     column width=320 height=640:
       button press=toggle testId="toggle":
@@ -41,6 +43,8 @@ component App:
         text "Swap"
       button press=tune testId="tune":
         text "Tune"
+      button press=untime testId="untime":
+        text "Untime"
       button press=thaw testId="thaw":
         text "Thaw"
       row height=48:
