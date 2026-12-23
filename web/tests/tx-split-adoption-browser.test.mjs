@@ -751,9 +751,27 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
+    // A first link that replaces the entry leaves no place behind.
+    currentRoot = join(dir, 'boxes');
+    {
+      const {targetId, evaluate} = await openPage('/');
+      try {
+        const node = `document.querySelector('[data-testid="home"]')`;
+        await evaluate(`window.sameDocument = true; ${node}.scrollTop = 600;
+          navigation.navigate('/', {history: 'replace'}).finished.then(() => { window.replaced = true; }); 0`);
+        await fixtureReady({evaluate}, 'Home in its own place', 'window.replaced');
+        await evaluate(`${node}.scrollTop = 300; document.querySelector('a').click()`);
+        await fixtureReady({evaluate}, 'Home to the form', `location.pathname === '/secret' && !${node}`);
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'Back to Home', `location.pathname === '/' && ${node}?.scrollTop === 300`);
+        expect(await evaluate('!!window.sameDocument')).toBe(true);
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
     // A second click on the same URL can replace the first entry. Use two destinations
     // so Back has to show the interrupted route before restoring the source.
-    currentRoot = join(dir, 'boxes');
     for (const [from, box, to] of [['/', 'home', '/secret'], ['/secret', 'b', '/']]) {
       const {targetId, evaluate} = await openPage(from);
       try {

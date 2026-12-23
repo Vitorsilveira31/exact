@@ -678,7 +678,7 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let owner_expr = crate::routes::link_owner(authored);
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
-    let leave = route_scroll::leave(plan);
+    let leave = route_scroll::leave(plan, "event");
     // Only the accepted link owns the turn. A superseded handler can finish while the
     // next link is loading, or after Back has restored the source.
     // A traversal can target an interrupted link whose template never loaded.

@@ -206,6 +206,6 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
         .replace("/*click*/", crate::active::events::replay_click(mouse))
         .replace("/*out*/", &external_guard(plan, "e.target?.closest?.('a')"))
         .replace("/*external*/", &external_guard(plan, "a"))
-        .replace("/*leave*/", crate::route_scroll::leave(plan));
+        .replace("/*leave*/", &crate::route_scroll::leave(plan, "e"));
     "<script>".to_owned() + &crate::sanitize::escape_inline_script(&script) + "</script>"
 }
