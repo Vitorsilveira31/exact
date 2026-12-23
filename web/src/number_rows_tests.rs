@@ -157,30 +157,53 @@ component App:
 }
 
 #[test]
-fn an_app_answer_calls_only_a_function_that_the_page_has() {
-    // The timer is the last part of the page that is emitted, and the only one that parses.
-    let (_dir, request) = crate::regressions_tests::fixture(
-        r#"type Quote = { price: string }
-
-component App:
-  state total = 0.0
-  resource quote = load("a") as shape Quote
+fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
+    let quote = "type Quote = { price: string }\n";
+    // The timer is the last part of a page that is emitted, and here the only one that parses.
+    let timer = "resource quote = load(\"a\") as shape Quote
+  state total = 0
   task clock mount:
     every(200, tick)
   action tick:
-    total = parseNumber(quote.price) ?? 0.0
+    total = parseNumber(quote.price) ?? 0
   view:
     column:
-      text `total ${total}`
-"#,
-    );
-    let module = r#"export const load = (kind: string) => ({price: "12.50"})"#;
-    std::fs::write(request.app.join("app.ts"), module).unwrap();
-    let site = crate::prepare(&request).unwrap();
-    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-    assert!(html.contains("row.value="));
-    assert_eq!(
-        html.contains("=$retain("),
-        html.contains("function $retain(")
-    );
+      text total";
+    let parsed = "resource quote = load(\"a\") as shape Quote
+  view:
+    column:
+      text (parseNumber(quote.price) ?? 0)";
+    let mixed = "resource rows = one(\"a\") as shape Quote[]
+  resource word = load(query) as shape string
+  state query = \"a\"
+  derive cheap = rows.filter(row => row.price.includes(query))
+  action typed(value: string):
+    query = value
+  action again:
+    refresh rows
+  view:
+    column:
+      input value=query input=typed aria-label=\"Find\"
+      button \"Again\" press=again
+      text word
+      for row in cheap key=row.price:
+        text row.price";
+    let one = "source one(kind: string) -> Quote[]:\n  url \"https://rows.example/{kind}\"\n";
+    let price = r#"export const load = (kind: string) => ({price: "12.50"})"#;
+    let word = "export const load = (kind: string) => kind";
+    for (source, module, app, defined) in [
+        ("", price, timer, false),
+        ("", price, parsed, true),
+        (one, word, mixed, true),
+    ] {
+        let (_dir, request) =
+            crate::regressions_tests::fixture(&format!("{quote}{source}component App:\n  {app}\n"));
+        std::fs::write(request.app.join("app.ts"), module).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function $retain("), defined, "{app}");
+        for direct in ["{row.value=row.decode(out)", "{cur.value=cur.decode(val)"] {
+            assert!(html.contains(direct), "{direct}: {app}");
+        }
+    }
 }
