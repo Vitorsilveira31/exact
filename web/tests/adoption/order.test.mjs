@@ -295,6 +295,12 @@ const played = `component App:
 // Half a second of silence.
 const header = 'UklGRsQPAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAPAAA=';
 const sound = Buffer.concat([Buffer.from(header, 'base64'), Buffer.alloc(4000, 128)]);
+// A player moves only in a file whose server also sends a part of it.
+const play = route => {
+  const from = Number(/\d+/.exec(route.request().headers().range) ?? 0), last = sound.length - 1;
+  const headers = {'accept-ranges':'bytes','content-range':`bytes ${from}-${last}/${last + 1}`};
+  return route.fulfill({status:206, contentType:'audio/wav', headers, body:sound.subarray(from)});
+};
 const report = () => {
   window.reported = [];
   window.events = [];
@@ -600,9 +606,13 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const origin=site(publication('media',['player',start,paused].join('-'),mode,player.replace('muted',start).replace('paused=paused','paused='+paused)),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
-      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.route('**/sound.wav',play);
+      // The browser takes an evaluation for an act of a person, and lets `autoplay` start after one.
+      await page.addInitScript(()=>document.addEventListener('canplaythrough',()=>console.log('blocked'),{capture:true,once:true}));
+      const blocked=start==='muted'||page.waitForEvent('console',message=>message.text()==='blocked');
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
+      await blocked;
       const video=page.getByTestId('player'),heard=page.getByTestId('heard');
       // Someone who starts a player points at it. `play` is reported before the promise settles.
       await video.hover();
@@ -638,7 +648,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const origin=site(publication('media','automatic-'+app,mode,automatics[app]),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage(),loaded=Promise.withResolvers();
     try {
-      await page.route('**/sound.wav*',async route=>{await loaded.promise;await route.fulfill({contentType:'audio/wav',body:sound});});
+      await page.route('**/sound.wav*',async route=>{await loaded.promise;await play(route);});
       // The browser takes an evaluation for an act of a person.
       await page.addInitScript(()=>{for(const type of ['playing','pause'])document.addEventListener(type,()=>console.log(type),true);});
       const said=type=>page.waitForEvent('console',message=>message.text()===type);
@@ -677,7 +687,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const origin=site(publication('media','stopped',mode,stopped),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
-      await page.route('**/sound.wav*',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.route('**/sound.wav*',play);
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       const video=page.getByTestId('player'),heard=page.getByTestId('heard');
@@ -706,7 +716,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const origin=site(publication('media','chosen',mode,chosen),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
-      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.route('**/sound.wav',play);
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       const video=page.getByTestId('player');
@@ -730,7 +740,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const origin=site(publication('media','chosen',mode,chosen),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
-      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.route('**/sound.wav',play);
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       const video=page.getByTestId('player'),cover=page.getByTestId('cover');
@@ -739,9 +749,9 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await steps[first==='play'?'cover':'play']();
       await click(page);
       await cover.click();
-      const stops=video.evaluate(n=>new Promise(done=>n.addEventListener('pause',done,{once:true})));
+      await video.evaluate(n=>{window.stops=new Promise(done=>n.addEventListener('pause',done,{once:true}));});
       origin.release();
-      await stops;
+      await page.evaluate(()=>stops);
       expect(await page.getByTestId('heard').textContent()).toBe('stopped');
     } finally {origin.close();await browser.close();}
   },15000);
@@ -750,7 +760,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const origin=site(publication('media','several',mode,several),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
-      await page.route('**/sound.wav*',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.route('**/sound.wav*',play);
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       const [heard,silent,sought,automatic]=['heard','silent','sought','automatic'].map(id=>page.getByTestId(id));
@@ -778,7 +788,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
       await page.addInitScript(report);
-      await page.route('**/*.wav',route=>route.request().url().endsWith('/sound.wav')?route.fulfill({contentType:'audio/wav',body:sound}):route.abort());
+      await page.route('**/*.wav',route=>route.request().url().endsWith('/sound.wav')?play(route):route.abort());
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       for(const event of ['video ended','video error'])await page.waitForFunction(has,event);

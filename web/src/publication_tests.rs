@@ -272,6 +272,7 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
     let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
     let video = r#"video src="https://example.com/a.mp4""#;
     let choice = r#"(heard > 0 ? "https://example.com/b.svg" : "https://example.com/a.svg")"#;
+    let moved = choice.replace("heard", "at");
     let row = |list: &str| {
         let card = |url| format!("Photo(card=Card(image={url}), loaded=hear)");
         format!(
@@ -354,7 +355,7 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
         ),
         (&beside(&plays, &replaced), r#""pause", "play""#, true, true),
         (
-            &beside(&moves, &format!("video src={choice} currentTime=at")),
+            &beside(&moves, &format!("video src={moved} currentTime=at")),
             r#""seeking", "timeupdate""#,
             true,
             true,
