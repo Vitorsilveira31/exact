@@ -493,7 +493,7 @@ pub(crate) fn project_plan<'p>(
         crate::press_haptic::publish(&mut page);
     }
     if let Some(policy) = &plan.facts.shortcuts {
-        crate::shortcuts::publish(policy, &mut page);
+        crate::shortcuts::publish(policy, &mut page, crate::events::modal_keys(plan));
     }
     page.html.push_str(&page.ground.script);
     page.has_inline_script |= !page.ground.script.is_empty();
