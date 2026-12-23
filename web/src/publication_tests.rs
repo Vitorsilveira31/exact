@@ -287,23 +287,30 @@ fn the_body_takes_the_opaque_background_of_the_root() {
             "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
             false,
         ),
+        (
+            "width=\"100%\" margin=0 position=\"relative\" top=0 background-color=\"#102a43\""
+                .into(),
+            "background-color:#102a43ff",
+            false,
+        ),
         (choice("#102a43"), "background-color:#f0b429ff", true),
         // The body would show through these, or show where they end.
         (choice("#102a4380"), "", false),
         ("background-color=\"#102a4380\"".into(), "", false),
-        (
-            "width=\"50%\" background-color=\"#102a43\"".into(),
-            "",
-            false,
-        ),
-        (
-            "border-radius=8 background-color=\"#102a43\"".into(),
-            "",
-            false,
-        ),
-        ("opacity=0.5 background-color=\"#102a43\"".into(), "", false),
         ("padding=8".into(), "", false),
-    ] {
+    ]
+    .into_iter()
+    .chain(
+        [
+            "width=\"50%\"",
+            "margin=8",
+            "position=\"relative\" left=8",
+            "position=\"absolute\"",
+            "border-radius=8",
+            "opacity=0.5",
+        ]
+        .map(|style| (format!("{style} background-color=\"#102a43\""), "", false)),
+    ) {
         let page = publish(&root);
         let sheet = page.split_once("</style>").unwrap().0;
         assert_eq!(

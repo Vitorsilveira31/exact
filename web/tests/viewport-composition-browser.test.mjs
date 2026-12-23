@@ -8,12 +8,12 @@ import {webPublisher} from './support/browser.mjs';
 const root = resolve(import.meta.dir, '../..');
 const fixture = name => readFileSync(resolve(import.meta.dir, 'fixtures/viewport', name + '.contract'), 'utf8');
 
-async function publications(source, manifest, run, appTs) {
+async function publications(source, manifest, run, files = {}) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-viewport-'));
   let site, browser, server;
   try {
     writeFileSync(resolve(app, 'app.contract'), source);
-    if (appTs) writeFileSync(resolve(app, 'app.ts'), appTs);
+    for (const [name, text] of Object.entries(files)) writeFileSync(resolve(app, name), text);
     writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Viewport', app:{id:'dev.exact.viewport',name:'Viewport'}, ...manifest}));
     server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
       const path = new URL(request.url).pathname;
@@ -42,7 +42,7 @@ test('a routed TypeScript read follows a viewport declared after it', async () =
     await page.setViewportSize({width:720, height:480});
     await link('/ at 720').click();
     await link('/detail at 720').waitFor();
-  }, appTs);
+  }, {'app.ts': appTs});
 }, 30000);
 
 test('world and platform observations stay mounted alongside a declared fetch', async () => {
@@ -264,4 +264,32 @@ ${lines.join('\n')}
     expect(await colors()).toEqual([day, day]);
     expect(errors).toEqual([]);
   });
+  // A root that selects a mode has the mode's color on itself alone.
+  await publications(`component App:
+  state night = false
+  action flip:
+    night = !night
+  view:
+    column testId="root" -exact-mode=(night ? "mood=night" : "mood=day") background-color="surface.page":
+      text (night ? "Night" : "Day")
+      button "Change" press=flip
+`, {}, async (page, url) => {
+    page.setDefaultTimeout(10000);
+    const colors = () => page.evaluate(() => [document.body, document.querySelector('[data-testid=root]')].map(n =>
+      getComputedStyle(n).backgroundColor));
+    await page.goto(url);
+    for (const [name, color] of [['Day', 'rgb(240, 180, 41)'], ['Night', 'rgb(16, 42, 67)'], ['Day', 'rgb(240, 180, 41)']]) {
+      await page.getByText(name, {exact:true}).waitFor();
+      expect(await colors()).toEqual([color, color]);
+      await page.getByRole('button', {name:'Change'}).click();
+    }
+  }, {'app.forma': `forma moods
+
+axes
+  mood = day | night
+
+theme
+  surface.page = #f0b429  scheme=fixed
+    when mood=night: #102a43
+`});
 }, 30000);

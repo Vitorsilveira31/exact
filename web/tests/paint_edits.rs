@@ -159,6 +159,27 @@ component App
 }
 
 #[test]
+fn an_edit_that_clears_the_page_of_the_roots_background_uses_full_preparation() {
+    let before =
+        "component App\n  view\n    column background-color=\"#225588\"\n      text \"Page\"\n";
+    let app = app(before);
+    let design = publish(&app);
+    let paint = before.replace("#225588", "#A33528");
+    let actual = design.prepare_source(&paint).unwrap();
+    compare_delta(&full(&app, before), &full(&app, &paint), &actual);
+
+    let translucent = before.replace("#225588", "#22558880");
+    let expected = Design::read(app.path())
+        .unwrap()
+        .prepare_source(&translucent);
+    assert!(expected
+        .as_ref()
+        .unwrap_err()
+        .contains("differs beyond its styles"));
+    assert_eq!(design.prepare_source(&translucent), expected);
+}
+
+#[test]
 fn literal_colour_and_shadow_match_full_preparation() {
     let before = r##"component App
   view

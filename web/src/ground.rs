@@ -1,6 +1,7 @@
 //! The page's canvas is its root's opaque background, as a native window's is (LLP 1115 D2).
 //! Browsers paint the canvas behind a phone's status bar, in the overscroll and past a short page.
 //! They take it from the document's body, and the root is inside the body.
+use crate::control_emission::pick;
 use crate::expr::{finite, Scope};
 use crate::projection::styles::{self, Printer};
 use crate::{bindings, mode, plan::Plan};
@@ -9,25 +10,42 @@ use exact_kernel_style::{
     StyleId::{self, *},
     StyleProps,
 };
-use exact_plan::{bytecode::is_literal, BindingsRow, NodesId, Value};
+use exact_plan::{
+    bytecode::is_literal, BindingKind, BindingsId, BindingsRow, NodesId, NodesRow, Value,
+};
 use exact_plan_kernel_helpers::bridge;
 
-/// A root with one of these can leave part of the page uncovered, so its color stays its own.
-const PARTIAL: [StyleId; 13] = [
-    Width,
-    MaxWidth,
-    MarginTop,
-    MarginRight,
-    MarginBottom,
-    MarginLeft,
-    BorderRadiusTopLeft,
-    BorderRadiusTopRight,
-    BorderRadiusBottomRight,
-    BorderRadiusBottomLeft,
-    Opacity,
-    ClipPath,
-    MaskImage,
-];
+/// Whether a root with this value of the style covers the page, with nothing behind it to see.
+fn covers(id: StyleId, style: &StyleProps) -> bool {
+    let value = style.get(id);
+    match id {
+        Width | MaxWidth => value == RowValue::Dimension(Dimension::Percent(100.)),
+        MarginTop | MarginRight | MarginBottom | MarginLeft | Top | Right | Bottom | Left => {
+            value == RowValue::Dimension(Dimension::Points(0.))
+        }
+        PositionType => value != RowValue::Enum("absolute"),
+        Display => value != RowValue::Enum("none"),
+        InsetBlockStart
+        | InsetBlockEnd
+        | InsetInlineStart
+        | InsetInlineEnd
+        | Translate
+        | TranslatePercent
+        | Scale
+        | Rotate
+        | AspectRatio
+        | BorderRadiusTopLeft
+        | BorderRadiusTopRight
+        | BorderRadiusBottomRight
+        | BorderRadiusBottomLeft
+        | Opacity
+        | Visibility
+        | ClipPath
+        | MaskImage
+        | BackgroundClip => false,
+        _ => true,
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Ground {
@@ -44,8 +62,13 @@ fn whole(style: &StyleProps) -> Option<ColorValue> {
     (light == dark && matches!(light, 0 | 255)).then_some(color)
 }
 
-/// Whether a choice of the root's background is translucent. The body would show it twice.
-fn translucent(plan: &Plan, background: &BindingsRow) -> bool {
+/// Whether each value that a style can have passes, in each of the modes.
+fn always(
+    plan: &Plan,
+    row: &BindingsRow,
+    tuples: &mode::Tuples,
+    passes: &dyn Fn(&StyleProps) -> bool,
+) -> bool {
     let mut scope = Scope::default();
     scope.string_choices = true;
     scope.optional_style = true;
@@ -56,13 +79,29 @@ fn translucent(plan: &Plan, background: &BindingsRow) -> bool {
             Value::Option(Some(payload)) => payload.as_ref(),
             value => value,
         };
-        for tuple in 0..bridge::tuples(plan) {
-            let (style, _) = mode::read(plan, background, value, tuple)?;
-            whole(&style).ok_or("translucent")?;
+        for &tuple in tuples {
+            let (style, _) = mode::read(plan, row, value, tuple)?;
+            passes(&style).then_some(()).ok_or("another value")?;
         }
         Ok(String::new())
     };
-    finite(plan, background.expr, &scope, &mut leaf).is_err()
+    finite(plan, row.expr, &scope, &mut leaf).is_ok()
+}
+
+/// In which modes the page takes this value of a style. Only the root's background gives it any.
+pub(crate) fn takes(plan: &Plan, binding: usize, value: &Value) -> Vec<bool> {
+    let id = BindingsId(binding as u32);
+    let row = plan.binding(id);
+    let root = |node: NodesRow| {
+        node.parent.is_none() && node.arm.is_none() && node.bindings.iter().any(|own| own == id)
+    };
+    if row.id != BackgroundColor as u16 || !plan.nodes.iter().any(root) {
+        return Vec::new();
+    }
+    let takes = |tuple| {
+        mode::read(plan, &row, value, tuple).is_ok_and(|(style, _)| whole(&style).is_some())
+    };
+    (0..bridge::tuples(plan)).map(takes).collect()
 }
 
 pub(crate) fn of(
@@ -78,16 +117,20 @@ pub(crate) fn of(
             || bindings::fixed_value(plan, b.expr).is_some()
             || bindings::constant_value(plan, b.expr).is_some()
     };
-    let moves = |b: &BindingsRow| live && (bridge::tuples(plan) > 1 || !fixed(b));
-    let partial = PARTIAL.into_iter().any(|id| {
-        let full = matches!(id, Width | MaxWidth)
-            && style.get(id) == RowValue::Dimension(Dimension::Percent(100.));
-        declared(id).is_some_and(|b| !full || moves(&b))
+    let tuples = mode::control_tuples(plan, site);
+    let moves = |b: &BindingsRow| live && (tuples.len() > 1 || !fixed(b));
+    let holds = |b: &BindingsRow, passes: &dyn Fn(&StyleProps) -> bool| {
+        passes(style) && (!moves(b) || always(plan, b, &tuples, passes))
+    };
+    // The body would show through a translucent root, and where a smaller one ends.
+    let fills = crate::plan::bindings(plan, &node).all(|b| {
+        let id = StyleId::from_bit(b.id.into()).filter(|_| b.kind == BindingKind::Style);
+        id.is_none_or(|id| holds(&b, &|style| covers(id, style)))
     });
     let (Some(background), Some(color)) = (declared(BackgroundColor), whole(style)) else {
         return Ok(Ground::default());
     };
-    if partial || moves(&background) && translucent(plan, &background) {
+    if !fills || !holds(&background, &|style| whole(style).is_some()) {
         return Ok(Ground::default());
     }
     // An edit of a development page changes the root alone, so its body only follows the root.
@@ -101,18 +144,25 @@ pub(crate) fn of(
             .unwrap_or_default();
         ground.css = format!("body{{{scheme}background-color:{color}}}");
     }
+    // The colors of a mode that the root itself selects have their values on the root alone.
+    let pinned = tuples.len() > 1 && mode::has_pin(plan, site);
+    let value = pick(
+        pinned,
+        ".replace(/var\\((--[^,)]+).*\\)/,(all,name)=>getComputedStyle(e).getPropertyValue(name)||all)",
+    );
     let mut follow = String::new();
     for (id, name, unset) in [
         (BackgroundColor, "backgroundColor", "transparent"),
         (ColorScheme, "colorScheme", "inherit"),
     ] {
         if declared(id).is_some_and(|b| edited || moves(&b)) {
-            follow.push_str(&format!("r.style.{name}=e.style.{name}||'{unset}';"));
+            follow.push_str(&format!("r.style.{name}=e.style.{name}{value}||'{unset}';"));
         }
     }
     if !follow.is_empty() {
+        let mode = pick(pinned, ",'data-exact-mode'");
         // Only scripts stand beside the root, which stays for the life of the page.
-        ground.script = format!("<script>{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style']}});}}</script>");
+        ground.script = format!("<script>{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});}}</script>");
     }
     Ok(ground)
 }

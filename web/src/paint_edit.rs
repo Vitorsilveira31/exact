@@ -217,6 +217,13 @@ impl Publication {
                 "bindings":plan.bindings.len(),"changes":changed.len()
             })
         });
+        let old = WebPlan::new(&self.plan);
+        if changed.iter().any(|(&binding, (before, after))| {
+            crate::ground::takes(&old, binding, before)
+                != crate::ground::takes(plan, binding, after)
+        }) {
+            return Err("the edit decides whether the page takes the root's background");
+        }
         let lowering = crate::edit_timing::start();
         let mut styles = BTreeMap::new();
         let mut records = BTreeMap::new();
@@ -259,7 +266,7 @@ impl Publication {
                         .ok()?;
                         (themed == token && !declaration.root_height).then_some(declaration)
                     };
-                    let before = declaration(&WebPlan::new(&self.plan), before)
+                    let before = declaration(&old, before)
                         .ok_or("the paint binding differs from its retained declaration")?;
                     if before.text != record.css[range.clone()] {
                         return Err("the paint binding differs from its retained declaration");
