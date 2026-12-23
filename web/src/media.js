@@ -25,9 +25,12 @@ function mediaEmitError(el, code) {
   el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} });
 }
 
-// A turn found the value. Its error waits for the end of that turn, which would find it again.
-function mediaInvalid(el) {
-  queueMicrotask(() => el.isConnected && mediaEmitError(el, 'invalid-value'));
+// A turn found the value. Its error waits for the end of that turn, which would find it again,
+// and lapses when the element has another value by then.
+function mediaInvalid(el, name, value) {
+  queueMicrotask(() => {
+    if (el.isConnected && mediaSame(mediaStates.get(el)?.applied[name], value)) mediaEmitError(el, 'invalid-value');
+  });
 }
 
 // A value that is not a number equals itself here, and 0 equals -0.
@@ -147,13 +150,13 @@ function mediaSync(el, props = {}) {
   }
   if ('volume' in props && !mediaSame(props.volume, prev.volume)) {
     const v = props.volume == null ? 1 : Number(props.volume);
-    if (!Number.isFinite(v) || v < 0 || v > 1) mediaInvalid(el);
-    else if (el.volume !== v) { try { el.volume = v; } catch { mediaInvalid(el); } }
+    if (!Number.isFinite(v) || v < 0 || v > 1) mediaInvalid(el, 'volume', props.volume);
+    else if (el.volume !== v) { try { el.volume = v; } catch { mediaInvalid(el, 'volume', props.volume); } }
   }
   if ('playbackRate' in props && !mediaSame(props.playbackRate, prev.playbackRate)) {
     const v = props.playbackRate == null ? 1 : Number(props.playbackRate);
-    if (!Number.isFinite(v) || v < 0.25 || v > 4) mediaInvalid(el);
-    else if (el.playbackRate !== v) { try { el.playbackRate = v; } catch { mediaInvalid(el); } }
+    if (!Number.isFinite(v) || v < 0.25 || v > 4) mediaInvalid(el, 'playbackRate', props.playbackRate);
+    else if (el.playbackRate !== v) { try { el.playbackRate = v; } catch { mediaInvalid(el, 'playbackRate', props.playbackRate); } }
   }
   if ('preservesPitch' in props && props.preservesPitch !== prev.preservesPitch) {
     const v = props.preservesPitch !== false;
@@ -162,9 +165,9 @@ function mediaSync(el, props = {}) {
   const timeChanged = !mediaSame(props.currentTime, prev.currentTime);
   if ('currentTime' in props && (timeChanged || (srcChanged && props.currentTime != null))) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
-    if (!Number.isFinite(v) || v < 0) { if (timeChanged) mediaInvalid(el); }
+    if (!Number.isFinite(v) || v < 0) { if (timeChanged) mediaInvalid(el, 'currentTime', props.currentTime); }
     else if (!el.readyState) st.seek = v;
-    else if (el.currentTime !== v) { try { el.currentTime = v; } catch { mediaInvalid(el); } }
+    else if (el.currentTime !== v) { try { el.currentTime = v; } catch { mediaInvalid(el, 'currentTime', props.currentTime); } }
   }
   mediaSyncVisibility(el, st);
   mediaSyncPlayback(el, st);

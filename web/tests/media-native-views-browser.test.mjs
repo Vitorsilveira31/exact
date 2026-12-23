@@ -371,15 +371,17 @@ test('web <video> dispatches playback events and releases media only when its sl
 
   // Each value out of range runs the error action once, also when the action changes the source:
   // the volume alone, then the volume, the rate and the time, which are not numbers.
-  for (const [name, errors] of [['loud', 1], ['unknown', 4]]) {
-    await evaluate(`document.querySelector('[data-testid="${name}"]').click();`);
+  const press = async (ids, errors) => {
+    await evaluate(`for (const id of ${JSON.stringify(ids)}) document.querySelector('[data-testid="' + id + '"]').click();`);
     expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe('invalid-value;'.repeat(errors));
-  }
+  };
+  await press(['loud'], 1);
+  await press(['unknown'], 4);
+  // A value that the next turn replaces reports nothing: only the two that are left do.
+  await press(['loud', 'unknown'], 6);
   expect(await evaluate(`document.querySelector('[data-testid="v0"]').volume`)).toBe(1);
-
-  // An element that leaves the page before its error arrives reports nothing.
-  await evaluate(`for (const id of ['loud', 'next']) document.querySelector('[data-testid="' + id + '"]').click();`);
-  expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe('invalid-value;'.repeat(4));
+  // Nor does an element that leaves the page before its error arrives.
+  await press(['loud', 'next'], 6);
 }, 60000);
 
 test('the unchanged device adapter runs as an app-owned package beside a legacy widget', async () => {
