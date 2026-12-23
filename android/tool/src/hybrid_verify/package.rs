@@ -242,7 +242,7 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
         InlineControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         SettingsStubKt ScrollSnapStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
         orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
-        ExactPickerHostStubKt FieldCommandsStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+        ExactPickerHostStubKt CaretStubKt FieldCommandsStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))
