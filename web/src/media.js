@@ -39,6 +39,7 @@ function mediaState(el) {
     el.addEventListener('loadedmetadata', st.onMeta);
     /*past{*/
     // An element in the page's HTML can load or start before this script listens. It then sends what it is past once, in order.
+    // An action can change the source, so each event looks again.
     const past = () => {
       const ready = el.readyState, runs = !el.paused;
       const all = { durationchange: ready, loadedmetadata: ready, canplay: ready > 2, play: runs, playing: ready > 2 && runs, ended: el.ended, error: el.error };
@@ -46,7 +47,7 @@ function mediaState(el) {
     };
     const first = past(), heard = new Set();
     for (const type of first) el.addEventListener(type, () => heard.add(type), { once: true });
-    setTimeout(() => past().forEach(type => first.includes(type) && !heard.has(type) && el.dispatchEvent(new Event(type))));
+    setTimeout(() => first.forEach(type => heard.has(type) || past().includes(type) && el.dispatchEvent(new Event(type))));
     /*}else{*//*}past*/
     mediaStates.set(el, st);
     mediaMounted.add(el);

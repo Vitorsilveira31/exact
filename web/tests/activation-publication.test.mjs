@@ -384,12 +384,18 @@ test('an image or a sound that finishes before the script runs its action once',
   const words = {photo: '', missing: '(message: string)', length: '(duration: number)', known: '', ready: '', started: '', moving: '', lost: '(message: string)'};
   const site = publicationFixture(build('media-', `component App:
   state heard = ""
+  state song = "/sound.wav"
+  action swap:
+    song = "/gone.wav"
+  action stale:
+    heard = \`\${heard}stale \`
 ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    heard = \`\${heard}${word} \`\n`).join('')}  view:
     column:
       image "/photo.svg" alt="Photo" width=20 height=20 load=photo
       image "/none.svg" alt="Missing" width=20 height=20 error=missing
       video src="/sound.wav" autoplay=true muted=true durationchange=length loadedmetadata=known canplay=ready play=started playing=moving
       audio src="/none.wav" controls=true error=lost
+      audio src=song controls=true preload="auto" loadedmetadata=swap canplay=stale
       text heard testId="heard"
 `));
   const boundary = site.html.lastIndexOf('<script>');
@@ -397,30 +403,30 @@ ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    h
   for (const early of [false, true]) {
     const gate = Promise.withResolvers();
     if (!early) gate.resolve();
-    let photos = 0;
+    const asked = [];
     await browse(async (page, url) => {
       try {
         await page.goto(url.href, {waitUntil: 'commit'});
         if (early) {
           await page.waitForFunction(() => {
-            const [video, audio] = ['video', 'audio'].map(tag => document.querySelector(tag));
+            const [video, lost, song] = document.querySelectorAll('video,audio');
             return document.images.length === 2 && [...document.images].every(image => image.complete) &&
-              video?.readyState > 2 && !video.paused && audio?.error;
+              video?.readyState > 2 && !video.paused && lost?.error && song?.readyState > 2;
           });
           expect(await page.getByTestId('heard').textContent()).toBe('');
           gate.resolve();
         }
         await page.waitForFunction(all => all.every(word => document.querySelector('[data-testid="heard"]')?.textContent.includes(word)), Object.keys(words));
-        // A second report would arrive with the browser's next events.
+        // A second report, or one about the song before the swap, would arrive with the browser's next events.
         await page.waitForTimeout(200);
         const heard = (await page.getByTestId('heard').textContent()).trim().split(' ');
         expect(heard.sort(), `${early ? 'late' : 'prompt'} script`).toEqual(Object.keys(words).sort());
-        expect(photos).toBe(1);
+        expect(asked.sort()).toEqual(['/none.svg', '/photo.svg']);
       } finally { gate.resolve(); }
     }, async request => {
       const path = new URL(request.url).pathname;
+      if (path.endsWith('.svg')) asked.push(path);
       if (path === '/photo.svg') {
-        photos++;
         return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>', {headers: {'content-type': 'image/svg+xml'}});
       }
       if (path === '/sound.wav') return new Response(silence(), {headers: {'content-type': 'audio/wav'}});
