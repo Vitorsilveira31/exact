@@ -676,12 +676,18 @@ fn parse_scalar(
                         return Some(Clear);
                     }
                     let current = raw.eq_ignore_ascii_case("currentcolor");
+                    let rgb = || colour_pair(srgb(raw)?);
                     let vector = || match raw {
                         _ if current => Some(VectorColor::Current),
                         s if s.eq_ignore_ascii_case("none") => Some(VectorColor::None),
+                        // An open background must not change which SVG colours AppKit accepts.
+                        #[cfg(any(
+                            not(exact_core_product),
+                            all(exact_android_canvas, exact_vectors)
+                        ))]
+                        _ if parse_colour.is_some() => rgb().map(VectorColor::Pair),
                         _ => pair(raw).map(VectorColor::Pair),
                     };
-                    let rgb = || colour_pair(srgb(raw)?);
                     let auto = raw.eq_ignore_ascii_case("auto");
                     return paint(match field {
                         F::Background => PaintOp::background(rgb()?),
@@ -693,7 +699,7 @@ fn parse_scalar(
                         F::Tint if current => PaintOp::tint(Tint::Current),
                         F::Tint => PaintOp::tint(Tint::Pair(pair(raw)?)),
                         F::CaretColor if auto => PaintOp::caret_color(None),
-                        F::CaretColor => PaintOp::caret_color(Some(pair(raw)?)),
+                        F::CaretColor => PaintOp::caret_color(Some(rgb()?)),
                         F::Fill => PaintOp::fill(vector()?),
                         F::Stroke => PaintOp::stroke(vector()?),
                         _ => unreachable!(),
