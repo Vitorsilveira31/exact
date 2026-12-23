@@ -204,6 +204,7 @@ const stopped = `component App:
 const chosen = `component App:
   state paused = true
   state at = 0
+  state covered = false
   action played:
     paused = false
   action stopped:
@@ -213,10 +214,14 @@ const chosen = `component App:
   action press:
     paused = true
     at = 0.4
+  action cover:
+    covered = !covered
   view:
     column:
-      video src="/sound.wav" loop=true muted=true paused=paused currentTime=at play=played pause=stopped timeupdate=moved testId="player"
+      column inert=covered:
+        video src="/sound.wav" loop=true muted=true paused=paused currentTime=at play=played pause=stopped timeupdate=moved testId="player"
       button "Stop" press=press testId="press"
+      button "Cover" press=cover testId="cover"
       text (paused ? "stopped" : "plays") testId="heard"
 `;
 // A press gives three players another source, and the next one starts two and moves the third.
@@ -678,6 +683,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       const video=page.getByTestId('player');
       await video.evaluate(n=>n.play());
       await click(page);
+      for(let covers=0;covers<2;covers++)await page.getByTestId('cover').click();
       await video.evaluate(async n=>{
         await new Promise(done=>{n.addEventListener('pause',done,{once:true});n.pause();});
         await new Promise(done=>{n.addEventListener('timeupdate',done,{once:true});n.currentTime=.1;});

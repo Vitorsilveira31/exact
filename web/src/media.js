@@ -57,8 +57,17 @@ function mediaSyncPlayback(el, st) {
   const props = st.props;
   if (mediaInactive(el)) {
     if (!el.paused) {
+      /*media.early{*/
+      // A press in the log can show again what an earlier one hid. What all of them leave counts.
+      queueMicrotask(() => {
+        if (el.paused || !mediaInactive(el)) return;
+        el.pause();
+        st.inactivePaused = true;
+      });
+      /*}else{*/
       el.pause();
       st.inactivePaused = true;
+      /*}media.early*/
     }
     if (props.paused !== undefined) st.paused = true;
     return;
