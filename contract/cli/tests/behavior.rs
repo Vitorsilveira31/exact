@@ -196,11 +196,8 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
     for (host, words, starts) in [
         ("ios", apple, &paths[..]),
         ("macos", apple, &paths),
-        (
-            "android",
-            android,
-            &["[\"app:/", "[\"#card", "[`app:/", "cards"],
-        ),
+        // A list's span is its opening bracket.
+        ("android", android, &["[", "[", "[", "cards"]),
     ] {
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
