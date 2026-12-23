@@ -191,53 +191,68 @@ fn unavailable_inputs_remain_watched_until_each_target_retires_them() {
 #[cfg(unix)]
 #[test]
 fn a_new_input_that_changed_during_the_build_needs_another() {
-    use std::os::unix::fs::symlink;
-    type Change = fn(&Path);
-    let cases: [(&str, usize, Change); 7] = [
-        ("nothing", 1, |_| {}),
+    use std::{os::unix::fs::symlink, time::Instant};
+    type Change = fn(&Path) -> std::io::Result<()>;
+    let cases: [(&str, usize, Change); 9] = [
+        ("nothing", 1, |_| Ok(())),
         ("a file outside the package", 1, |root| {
-            fs::write(root.join("notes.txt"), "").unwrap()
+            fs::write(root.join("notes.txt"), "")
         }),
         ("a saved file", 2, |root| {
-            fs::write(root.join("packages/card/card.contract"), "two").unwrap()
+            fs::write(root.join("packages/card/card.contract"), "two")
         }),
         ("an older file in its place", 2, |root| {
-            fs::rename(
-                root.join("packages/older"),
-                root.join("packages/card/card.contract"),
-            )
-            .unwrap()
+            let card = root.join("packages/card/card.contract");
+            fs::rename(root.join("packages/older"), card)
         }),
         ("a new file", 2, |root| {
-            fs::write(root.join("packages/card/card.forma"), "").unwrap()
+            fs::write(root.join("packages/card/card.forma"), "")
         }),
         ("a removed file", 2, |root| {
-            fs::remove_file(root.join("packages/card/card.contract")).unwrap()
+            fs::remove_file(root.join("packages/card/card.contract"))
         }),
         ("a link to another folder", 2, |root| {
-            symlink("../packages/other", root.join("node_modules/next")).unwrap();
-            fs::rename(
-                root.join("node_modules/next"),
-                root.join("node_modules/card"),
-            )
-            .unwrap()
+            symlink("../packages/other", root.join("next"))?;
+            fs::rename(root.join("next"), root.join("node_modules/card"))
+        }),
+        ("a link behind the first one", 2, |root| {
+            symlink("../packages/other", root.join("next"))?;
+            fs::rename(root.join("next"), root.join("links/card"))
+        }),
+        ("an older folder above the package", 2, |root| {
+            fs::rename(root.join("packages"), root.join("last"))?;
+            fs::rename(root.join("before"), root.join("packages"))
         }),
     ];
-    for (name, expected, change) in cases {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
-        for folder in ["app", "node_modules", "packages/card", "packages/other"] {
+    let temp = tempfile::tempdir().unwrap();
+    let temp = temp.path().canonicalize().unwrap();
+    for (name, ..) in cases {
+        let root = temp.join(name);
+        for folder in ["app", "links", "node_modules", "packages/other"] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
-        for file in ["older", "card/card.contract", "other/card.contract"] {
-            fs::write(root.join("packages").join(file), "one").unwrap();
+        fs::write(root.join("packages/older"), "one").unwrap();
+        fs::write(root.join("packages/other/card.contract"), "one").unwrap();
+        for folder in ["packages/card", "before/card"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("card.contract"), "one").unwrap();
         }
-        symlink("../packages/card", root.join("node_modules/card")).unwrap();
-        // The build begins once the clock of the file system has moved on.
-        let start = SystemTime::now();
-        let clock = root.join("app/.clock");
-        while fs::write(&clock, "").is_err() || changed(&clock.metadata().unwrap()) <= Some(start) {
+        symlink("../packages/card", root.join("links/card")).unwrap();
+        symlink("../links/card", root.join("node_modules/card")).unwrap();
+    }
+    // The builds begin once the clock of the file system has moved on.
+    let start = SystemTime::now();
+    let (clock, limit) = (temp.join("clock"), Instant::now() + Duration::from_secs(20));
+    loop {
+        fs::write(&clock, "").unwrap();
+        if changed(&clock.metadata().unwrap()) > Some(start) {
+            break;
         }
+        assert!(Instant::now() < limit, "the file system's clock stands");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for (name, expected, change) in cases {
+        let root = temp.join(name);
         let card = root.join("node_modules/card");
         let paths = ["card.contract", "card.forma"].map(|file| card.join(file));
         let mut watch = InputWatch::new(&root.join("app"));
@@ -245,7 +260,7 @@ fn a_new_input_that_changed_during_the_build_needs_another() {
         watch.rebuild(true, |watch| {
             builds += 1;
             if builds == 1 {
-                change(&root);
+                change(&root).unwrap();
                 watch.captured = start + TIME_STEP;
             }
             watch.observe(SourceTarget::Web, paths.to_vec(), true);

@@ -4,6 +4,7 @@
 
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -165,19 +166,39 @@ fn probe(path: &Path) -> Option<Stamp> {
     Some(stamp(path, fs::metadata(path).ok()?, true))
 }
 
-/// Whether nothing at `path` changed since `time`: the file, or a link or folder on the way to it
-/// below one that holds the app too. For a missing file, the folder it is missing from counts.
+/// Whether nothing on the way to `path` changed since `time`: the file, and each link and folder
+/// that leads to it. A folder that holds the app too counts only when it lacks the next one.
 fn unchanged(path: &Path, root: &Path, time: SystemTime) -> bool {
-    let mut missing = false;
-    for part in path.ancestors() {
-        if !missing && root.starts_with(part) {
-            break;
+    let older = |meta: &fs::Metadata| changed(meta).is_some_and(|at| at < time);
+    let names = |path: &Path| path.iter().rev().map(OsStr::to_owned).collect::<Vec<_>>();
+    // `at` holds no link, so `..` leads to the folder above it. `rest` ends with the next name.
+    let (mut at, mut rest, mut links) = (PathBuf::new(), names(path), 0);
+    while let Some(name) = rest.pop() {
+        if name == ".." {
+            at.pop();
+            continue;
         }
-        let link = fs::symlink_metadata(part);
-        missing = matches!(&link, Err(error) if error.kind() == ErrorKind::NotFound);
-        let older = |meta: fs::Metadata| changed(&meta).is_some_and(|at| at < time);
-        if !missing && !(link.is_ok_and(older) && fs::metadata(part).is_ok_and(older)) {
-            return false;
+        at.push(name);
+        if root.starts_with(&at) {
+            continue;
+        }
+        match fs::symlink_metadata(&at) {
+            Ok(meta) if !older(&meta) => return false,
+            Ok(meta) if meta.is_symlink() => {
+                let target = fs::read_link(&at);
+                at.pop();
+                links += 1;
+                match target {
+                    Ok(target) if links <= 40 => rest.extend(names(&target)),
+                    _ => return false,
+                }
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                at.pop();
+                return fs::symlink_metadata(&at).is_ok_and(|meta| older(&meta));
+            }
+            Err(_) => return false,
         }
     }
     true
