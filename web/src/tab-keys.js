@@ -15,22 +15,21 @@ e.exactTabs=1;
 /*guarded{*/if(p.hasAttribute('data-exact-key'))return;/*}else{*//*}guarded*/
 /*menus{*/if(enters){
     e.preventDefault();
-    if(p.matches(':popover-open')){
-        last=i?null:p;
-        opened=p;
-        return update(p);
-    }
-    if(i)return n.click();
-    function up(){
+    const open=()=>p.matches(':popover-open'),aim=()=>{last=i?null:p;};
+    function arrow(){
+        if(open())return aim();
         let click;
         const remember=e=>click=e;
         root.addEventListener('click',remember,{capture:true,once:true});
         n.click();
         root.removeEventListener('click',remember,true);
-        if(click?.defaultPrevented)click._exactUp=up;
-        else if(click&&p.matches(':popover-open'))last=p;
+        if(click?.defaultPrevented)click._exactArrow=arrow;
+        else if(click&&open())aim();
     }
-    return up();
+    if(!open())return arrow();
+    aim();
+    opened=p;
+    return update(p);
 }/*}else{*//*}menus*/
 /*roving{*/let m=members(p);
 /*menus{*/if(tab)return requestAnimationFrame(()=>{
