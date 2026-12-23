@@ -38,7 +38,7 @@ const SCRIPT_END: &str = "})();</script>";
 fn runtime(
     library: Option<&str>,
     mouse: bool,
-    click: &str,
+    drawings: Pressed,
     checkbox: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
@@ -52,6 +52,7 @@ fn runtime(
     // Keep the capture listener installed between tasks. Read the last draft
     // after the last yield, before activation can publish a new field value.
     let argument = library.map_or("", |_| ",regionLibrary");
+    let icons = drawings >= Pressed::InControl;
     let remove = "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();";
     let open = format!("m.default(regionScript{argument})");
     let (before, after) = if cooperative {
@@ -83,17 +84,32 @@ fn runtime(
             "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}",
-            "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "{key}let last;for({binding}[n,values{event}]of held){{{unclicked}put(values,last);last=values;{again}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         write = crate::control::restore_held(),
-        event = if mouse { ",e" } else { "" },
+        binding = if icons { "let" } else { "const" },
+        event = match (icons, mouse) {
+            (true, _) => ",e,parent",
+            (_, true) => ",e",
+            _ => "",
+        },
+        // An icon that was drawn again since its press has the same key under the same parent.
+        // The key of an icon that the script draws has a prefix.
+        key = pick(icons, "const key=n=>n.dataset.k?.replace('svg:','')??n;"),
+        again = pick(
+            icons,
+            "if(!n.isConnected)n=[...parent.children].find(c=>key(c)===key(n))??n;"
+        ),
         unclicked = pick(
             checkbox,
             "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];"
         ),
         enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
-        click = click,
+        click = match drawings {
+            Pressed::Outside if !mouse => "click?.()",
+            _ => crate::active::events::replay_click(mouse),
+        },
         library = library.unwrap_or_default(),
         restore = restore,
         before = before,
@@ -143,7 +159,7 @@ pub(crate) fn tab_panel_active_expr(
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
 /// it was pressed, and a failed fetch refuses the presses held until then. A press on an icon
-/// is held for its button, as the activation can draw the icon again.
+/// is held with the icon's parent, as the activation can draw the icon again.
 fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, icons: bool) -> String {
     let imports: String = routes
         .iter()
@@ -156,14 +172,19 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, icons: bool) -> Str
             "open=()=>Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))",
             ".catch(e=>{{d.held?.splice(0);console.error(e)}}),",
             "d=e=>{{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();d.held.push([{button}e.target,d.values(){event}]);open();}};",
+            "e.preventDefault();e.stopImmediatePropagation();{icon}d.held.push([{pressed},d.values(){event}]);open();}};",
             "d.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
             "n=>[n,n.value,n.checked]);",
             "d.held=[];r.addEventListener('click',d,true);open();}}",
             "</script>"
         ),
-        button = pick(icons, "e.target.closest('button,[role=button]')??"),
-        event = if mouse { ",e" } else { "" },
+        icon = pick(icons, "const n=e.target.closest('svg[data-k]')??e.target;"),
+        pressed = if icons { "n" } else { "e.target" },
+        event = match (icons, mouse) {
+            (true, _) => ",e,n.parentNode",
+            (_, true) => ",e",
+            _ => "",
+        },
         runtime = resource::quote(runtime),
         names = serde_json::to_string(&names).unwrap(),
         imports = imports,
@@ -355,12 +376,8 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let drawings = pressed(plan);
-    let icons = drawings >= Pressed::InButton;
+    let icons = drawings >= Pressed::InControl;
     let mouse = icons || plan.takes_mouse_record();
-    let click = match drawings {
-        Pressed::OutsideButtons if !mouse => "click?.()",
-        _ => crate::active::events::replay_click(mouse),
-    };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
@@ -373,7 +390,7 @@ pub(crate) fn split(
             runtime(
                 library.as_deref(),
                 mouse,
-                click,
+                drawings,
                 checkbox,
                 &groups,
                 cooperative

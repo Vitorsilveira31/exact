@@ -1172,9 +1172,9 @@ component ArticlePage(slug: string):
 }
 
 /// An SVG element has no `click()`, and activation can draw an icon again. A press on a
-/// drawing outside every button does nothing, and a link is never held.
+/// drawing outside every control does nothing, and a link is never held.
 #[test]
-fn a_press_on_the_icon_of_a_button_is_held_for_it_and_sent_as_an_event() {
+fn a_press_on_the_icon_of_a_control_is_held_with_its_parent_and_sent_as_an_event() {
     let app = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
     std::fs::create_dir_all(app.path().join("assets/icons")).unwrap();
@@ -1199,6 +1199,12 @@ fn a_press_on_the_icon_of_a_button_is_held_for_it_and_sent_as_an_event() {
         ("column", icon, false, "n.click?.()"),
         (r#"link href="/items/two""#, icon, false, "n.click?.()"),
         (button, icon, true, event),
+        (
+            r#"column role="checkbox" aria-checked=(count > 0) aria-label="Add" press=add"#,
+            icon,
+            true,
+            event,
+        ),
         // The source is known only at run time, and it can name an icon.
         (button, r#"image source alt="""#, true, event),
         (
@@ -1231,7 +1237,8 @@ component App:
             ),
         );
         let (cold, _) = cold_home(app.path().to_str().unwrap(), Default::default());
-        let hold = "[e.target.closest('button,[role=button]')??e.target,d.values(),e]";
+        let hold =
+            "const n=e.target.closest('svg[data-k]')??e.target;d.held.push([n,d.values(),e,n.parentNode]);";
         assert_eq!(cold.contains(hold), held, "{control}: {child}");
         assert!(cold.contains(&format!("{click};")), "{control}: {child}");
     }

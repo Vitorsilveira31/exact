@@ -658,8 +658,9 @@ for (const engine of Object.keys(engines)) {
     await clickCounts(await suiteBrowser(engine, engines[engine]));
   }, 120000);
 
-  // Activation draws the icon that changes again, and an SVG element has no `click()`.
-  test(`${engine} a press held on an icon reaches its button and lets the next presses through`, async () => {
+  // Activation and the first press draw the icons that change again, and an SVG element has
+  // no `click()`. The checkbox in the card keeps its press from the card.
+  test(`${engine} a press held on an icon or in a card reaches its own control and lets the next presses through`, async () => {
     const browser = await suiteBrowser(engine, engines[engine]);
     await withPublicationHost(sites.icons.out, async origin => {
       const {page, errors} = await openPage(browser);
@@ -667,12 +668,14 @@ for (const engine of Object.keys(engines)) {
       const held = new Promise(resolve => { release = resolve; });
       await page.route('**/regions/**', async route => { await held; await route.fallback(); });
       await page.goto(origin, {waitUntil: 'domcontentloaded'});
-      for (const id of ['add', 'star', 'plain']) await page.getByTestId(id).click();
+      for (const id of ['add', 'add', 'star', 'own', 'inner']) await page.getByTestId(id).click();
+      await page.getByTestId('card').locator('svg').click();
+      await page.getByTestId('plain').click();
       const presses = page.getByTestId('presses');
       assert.equal(await presses.textContent(), '', 'the presses wait for the modules');
       release();
       await page.waitForFunction(() => document.querySelector('[data-testid=presses]').textContent.includes('p'));
-      assert.equal(await presses.textContent(), 'asp');
+      assert.equal(await presses.textContent(), 'aasoicp');
       assert.deepEqual(errors, []);
       await page.close();
     });
