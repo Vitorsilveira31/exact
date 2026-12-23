@@ -1,20 +1,23 @@
 /*fragment{*/r/*}else{*/document/*}fragment*/.addEventListener("keydown",e=>{
 /*fragment{*/const document=r.getRootNode();/*}else{*//*}fragment*/
 let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"].indexOf(e.key);
-/*roving{*/const tab=e.key==="Tab";/*}else{*//*}roving*/
+/*roving{*/const tab=e.key==="Tab";last=false;/*}else{*//*}roving*/
 if(/*roving{*/!tab&&(i<0||e.shiftKey)/*}else{*/i<0/*}roving*/||e.defaultPrevented||e.exactTabs||/*roving{*//*}else{*/e.shiftKey||/*}roving*/e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.keyCode==229)return;
 let n=e.target,p=/*roving{*/group(n)/*}else{*/n.closest?.("[role=tablist]")/*}roving*/;
-/*roving{*/const menu=n.popoverTargetElement,opens=!(i%2)&&!(p&&takes(p,i))&&menu?.role==='menu'&&!n.closest('[data-exact-key]')&&n.popoverTargetAction!=='hide'&&!menu.matches(':popover-open');
+/*roving{*/const menu=n.popoverTargetElement,opens=!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key]')&&n.popoverTargetAction!=='hide'&&!menu.matches(':popover-open');
 if(opens)p=menu;/*}else{*//*}roving*/
-if(!p||/*roving{*/(tab?p.role!=='menu'||p.popover!=='auto':!takes(p,i))/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
+if(!p||/*roving{*/(tab?!automatic(p):!takes(p,i))/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
 /*fragment{*/
 if(!r.isConnected||!r.contains(p)||(n.closest('[data-exact-tabs]')??r.host)!==h)return;
 e.exactTabs=1;
 /*}else{*//*}fragment*/
 /*guarded{*/if(p.hasAttribute('data-exact-key'))return;/*}else{*//*}guarded*/
-/*roving{*/if(opens){e.preventDefault();n.click();}
+/*roving{*/if(opens){
+    e.preventDefault();
+    last=!i;
+    return n.click();
+}
 let m=members(p);
-if(opens&&n===document.activeElement)m.unshift(n);
 if(tab)return requestAnimationFrame(()=>{
     if(!e.defaultPrevented&&m.includes(n)&&p.matches(':popover-open')&&!p.contains(document.activeElement))
         p.hidePopover();

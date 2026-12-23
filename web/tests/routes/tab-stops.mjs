@@ -129,7 +129,13 @@ const recovery = {
   async 'a menu takes focus from its button or the page when it opens'(p) {
     const menu="document.querySelector('[role=menu]')";
     await p.evaluate(`${menu}.popover='auto';${node('before')}.popoverTargetElement=${menu}`);
-    for(const [name,item] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save']]) {
+    for(const [name,item,held] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save'],['ArrowUp','save',true],['Enter','open']]) {
+      // While a page loads its code, it holds a press and sends it again later.
+      if(held)await p.evaluate(`addEventListener('click',e=>{
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        queueMicrotask(()=>e.target.click());
+      },{capture:true,once:true})`);
       await focus(p,'before');
       await key(p,name);
       await settle(p);

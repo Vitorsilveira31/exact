@@ -70,7 +70,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     let mut roving = BTreeSet::new();
-    // A single fixed menu item has no arrow destination.
+    // A single fixed menu item has no arrow destination. An automatic popover still takes focus.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys) in members {
         let has = |prop| props::binding(plan, id, prop).is_some();
@@ -90,10 +90,14 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
+            let opens = |menu| {
+                props::binding(plan, menu, PropId::Popover).is_some()
+                    && props::direct(plan, menu, PropId::Popover) != Some("manual")
+            };
             if tab && changing
                 || radio
                 || groups.contains("toolbar") && indexed
-                || menu && (changing || !seen_menus.insert(parent.0))
+                || menu && (changing || !seen_menus.insert(parent.0) || opens(parent.0 as usize))
             {
                 roving.insert(parent.0);
             }

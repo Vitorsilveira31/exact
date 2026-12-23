@@ -2,6 +2,7 @@ const doc=root.getRootNode();
 const groups=Object.keys(rules).map(r=>'[role='+r+']').join(',');
 const group=n=>n.closest?.(groups);
 const mount=root.nodeType===1?root:null;
+const automatic=p=>p?.role==='menu'&&p.popover==='auto';
 function takes(p,i){
     const {axis,orient}=rules[p.role];
     return axis&&(axis==='both'||!(i%2)===(axis==='vertical'||orient&&p.ariaOrientation==='vertical'));
@@ -14,7 +15,7 @@ function members(p){
 const eligible=n=>!n.closest(':disabled,[inert],[aria-disabled=true],dialog:not([open])')&&
     n.checkVisibility({visibilityProperty:1})&&[...n.getClientRects()].some(r=>r.width*r.height);
 const state=new WeakMap();
-let focused=doc.activeElement;
+let focused=doc.activeElement,last;
 function update(p){
     if(!rules[p?.role]||!p.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||
         p.closest('[data-exact-tabs]')!==mount)return;
@@ -59,7 +60,8 @@ new MutationObserver(records=>{
 root.addEventListener('toggle',({target:p,newState})=>{
     scan(p,update);
     const from=doc.activeElement;
-    if(newState==='open'&&p.role==='menu'&&p.popover==='auto'&&!p.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===p))
-        state.get(p)?.all.find(eligible)?.focus();
+    if(newState==='open'&&automatic(p)&&!p.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===p))
+        state.get(p)?.all.filter(eligible).at(last?-1:0)?.focus();
+    last=false;
 },true);
 scan(root,update);
