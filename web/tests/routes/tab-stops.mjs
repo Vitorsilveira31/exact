@@ -372,6 +372,12 @@ const second = {
 // then every menu that lost the focus closes.
 async function menus(p) {
   const open = () => p.evaluate("[...document.querySelectorAll(':popover-open')].map(n=>n.id)");
+  // The opened menu gets its Tab stop in the toggle event, which the browser queues.
+  const show = id => p.evaluate(`new Promise(done=>{
+    const opened=e=>{if(e.newState==='open'){removeEventListener('toggle',opened,true);done()}};
+    addEventListener('toggle',opened,true);
+    ${node(id)}.focus({preventScroll:true});${node(id)}.click();
+  })`);
   for (const [buttons, from, modifiers, to, left] of [
     [['menu-button'], 'menu-button', 0, 'cut', ['menu']],
     [['single-button'], 'single-button', 0, 'only', ['single']],
@@ -388,12 +394,12 @@ async function menus(p) {
     [['own-button'], 'held', 0, 'after', []],
   ]) {
     await p.evaluate("document.querySelectorAll(':popover-open').forEach(n=>n.hidePopover())");
-    for (const id of buttons) await click(p, id);
+    for (const id of buttons) await show(id);
     await focus(p, from);
     await key(p, 'Tab', to, modifiers);
     assert.deepEqual(await open(), left, `open popovers after Tab from ${from} (${modifiers})`);
   }
-  await click(p, 'menu-button');
+  await show('menu-button');
   await focus(p, 'cut');
   await p.evaluate("window.addEventListener('keydown',e=>e.preventDefault(),{once:true})");
   await key(p, 'Tab', 'cut');
