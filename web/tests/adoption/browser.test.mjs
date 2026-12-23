@@ -526,6 +526,21 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
 }
 
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
+  test([engine,mode,'fixed rows whose action takes two values and has a branch'].join('/'), async () => {
+    const origin=site(published.dirs.get('picks/'+mode)), page=await (await browserFor(engine,'none')).newPage();
+    try {
+      await page.goto(origin.url);
+      const buttons=page.getByRole('button'), picked=page.getByTestId('picked');
+      for (const [i, text] of [[1,'2 row'], [2,'2 row'], [0,'1 row']]) {
+        await buttons.nth(i).click();
+        expect(await picked.textContent()).toBe(text);
+      }
+      expect(await buttons.count()).toBe(3);
+    } finally { await page.context().close().finally(origin.close); }
+  });
+}
+
+for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
   // This fixture also aborts on pagehide in development. The suffix selects the abort in release().
   const reload = mode === 'release' ? 'ask(0,true);' : 'forced.add(0);';
   const afterAbort = mode === 'release' ? '' : '}for(const entry of wanted)';

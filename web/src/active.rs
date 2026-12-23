@@ -222,6 +222,14 @@ pub(crate) fn form(plan: &Plan) -> bool {
     })
 }
 
+/// Whether the small script refuses an action of the page, such as one that takes several values
+/// or those of an event, writes in a branch or changes a list.
+pub(crate) fn refuses_action(plan: &Plan) -> bool {
+    let mut probe = Active::default();
+    let mut handlers = plan.view_nodes().flat_map(|(_, node)| node.handlers.iter());
+    handlers.any(|id| probe.handler(plan, id).is_err())
+}
+
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);

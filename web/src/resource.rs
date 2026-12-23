@@ -89,7 +89,18 @@ pub(crate) fn live(plan: &Plan, snapshot: bool) -> bool {
     !snapshot
         && (independent_live(plan)
             || crate::window_mode::enabled(plan)
-            || extended_events(plan) && !active::form(plan))
+            || extended_events(plan) && !active::form(plan)
+            || needs_turns(plan))
+}
+/// Whether a page that nothing else makes live has an action beyond the small script. It runs
+/// each action as a turn, like the pages with regions.
+fn needs_turns(plan: &Plan) -> bool {
+    *plan.facts.refused_action.get_or_init(|| {
+        plan.router.is_none()
+            && !independent_live(plan)
+            && !crate::height_drag::releases(plan)
+            && active::refuses_action(plan)
+    })
 }
 fn extended_events(plan: &Plan) -> bool {
     crate::active::events::extended_events(
@@ -179,6 +190,7 @@ fn transactional_fact(plan: &Plan) -> bool {
                 exact_plan::EventKind::Reachend | exact_plan::EventKind::Navigate
             )
         })
+        || needs_turns(plan)
 }
 pub(crate) use crate::mutation::guarded;
 #[path = "sources.rs"]

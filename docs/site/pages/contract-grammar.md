@@ -176,8 +176,6 @@ component App:
       button("Rate it 5", press=rate)
 ```
 
-The web refuses this example because `rate` changes the record `book`. See [Restrictions on the web](#restrictions-on-the-web).
-
 - Build a record with its type's name and every field: `Book(title="Dune", rating=4)`. A missing field is refused (`type-record-missing`). Contract has no `{ … }` record literal.
 - An enum's cases start with a capital letter and can carry fields. A string enum lists quoted strings instead, and `*` marks its default.
 - After `=` you can also indent one member per line, each with an optional leading `|`. The old headers `shape Name:` and `enum Name:` are refused (`syntax-legacy-shape`, `syntax-legacy-enum`).
@@ -870,7 +868,7 @@ component App:
       button("Grow", press=grow)
 ```
 
-The web refuses this example because `grow` changes both inputs to the label, the enum `size` and the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
+The web refuses this example because `describe` joins two cases with `|`. See [Restrictions on the web](#restrictions-on-the-web).
 
 Use the form in braces anywhere an expression goes. For an option, put `case some(x)` first and `case none` second. An indented `match` expression works for an enum as the result of a `fn` block or one of its `if` branches.
 
@@ -970,10 +968,10 @@ If a child cannot own a request or task, declare it in the root and pass the val
 
 ### Restrictions on the web
 
-The web compiler turns an app into a static page with a small script, and refuses state that the script cannot hold (`web.static-required`):
+The web compiler turns an app into a page with the smallest script that its actions need, and refuses what a script cannot do yet (`web.static-required`):
 
-- The compiler can render [text from a record](contract.md#records) or [an enum](contract.md#match) at build time when it reads only root state that never changes. For values the script must update, keep each field in its own state or use a string enum. A list of records is fine.
-- For an option that can change, use a `match` in the view. The script cannot update a `??` or `match` expression over that option.
+- A `match` over a value that can change cannot join cases with `|`. Write one case for each string.
+- Some attributes cannot read state. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
 
 `exact check web` points to the expression or action the compiler cannot translate.
 
@@ -1226,7 +1224,7 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | --- | --- | --- | --- | --- |
 | `pointerdown`, `pointerup`, `pointermove` | Any element | | `PointerEvent` | Web, macOS |
 | `hover` | Any element | `hovered: bool` | | All five |
-| `contextmenu` | Any element | | `PointerEvent` | All five. The web refuses the record. |
+| `contextmenu` | Any element | | `PointerEvent` | All five |
 | `dblclick`, `longpress` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `swipeleft`, `swiperight` | Any element | | | All five. iOS needs a matching `gesture`. |
 | `wheel` | Any element | | `WheelEvent` | Web, macOS |
@@ -1251,7 +1249,7 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five on a virtualized `list`. The web refuses it on a `scroll`. |
+| `scroll` | `scroll`, `list` | `scrollLeft: number`, `scrollTop: number` | `ScrollEvent` | All five |
 | `scrollend` | `scroll`, `list` | | | All five |
 | `scrolldragstart` | `scroll` | | | iOS |
 | `scrolldragend` | `scroll` | | `ScrollDragEvent` | None yet |
@@ -1283,7 +1281,7 @@ To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All five |
-| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS. The web refuses the record. |
+| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
 | `navigate` | The root with `navigationKey` | `location: string`, which the action can leave out | | All five |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |

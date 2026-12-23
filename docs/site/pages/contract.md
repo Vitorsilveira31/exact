@@ -72,7 +72,7 @@ target/debug/exact check web apps/web-fixture/counter/app.contract
 
 The web check also reads the folder's `app.json` manifest (see [Files, indentation and literals](#files-indentation-and-literals)). A file can compile and still use something a host refuses. Check each host you ship to.
 
-- The web build accepts the [record example](#records) because nothing changes `ticket`. Adding a button that changes `ticket` triggers `web.static-required`.
+- The web refuses `disabled` bound to state, such as `disabled=(count >= 3)`, with `web.static-required`. The other hosts accept it. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
 - iOS refuses a plain checkbox (`input(type="checkbox", ...)`), while accepting a switch (`input(type="checkbox", switch, ...)`) or `button(role="checkbox", aria-checked=...)`.
 - `exact check` accepts [translated text](#translated-text) with `t` on all five hosts. All five hosts reject `setLocale`.
 

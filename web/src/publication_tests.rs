@@ -266,3 +266,35 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
     assert!(quoted.contains("list-style-position:inside"));
     assert!(!quoted.contains("color-mix("));
 }
+
+#[test]
+fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
+    for (actions, press, turns) in [
+        ("action pick(n: number):\n    count = n", "pick(2)", false),
+        (
+            "action pick(n: number, by: number):\n    count = n * by",
+            "pick(2, 3)",
+            true,
+        ),
+        (
+            "action pick:\n    if count < 2:\n      count = count + 1",
+            "pick",
+            true,
+        ),
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  state count = 0
+  {actions}
+  view:
+    column:
+      button "Pick" press={press}
+      text `${{count}}`
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function turn("), turns, "{press}");
+    }
+}

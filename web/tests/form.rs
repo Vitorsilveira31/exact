@@ -550,13 +550,13 @@ fn the_small_emitter_names_every_refused_operation_on_the_same_node() {
     assert!(
         reasons
             .iter()
-            .any(|reason| reason.contains("Call lowering (Sin)")),
+            .any(|reason| reason.contains("standard function:Sin")),
         "{reasons:?}"
     );
     assert!(
         reasons
             .iter()
-            .any(|reason| reason.contains("Call lowering (Cos)")),
+            .any(|reason| reason.contains("standard function:Cos")),
         "{reasons:?}"
     );
     assert!(!out.exists());
