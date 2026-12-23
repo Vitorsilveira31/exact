@@ -81,7 +81,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. A `sele
 
 ### State-bound attributes on the web
 
-From state, the web host updates text, a control's `value` or `checked`, an image's source and `aria-invalid`. `exact check web` refuses `disabled`, `aria-selected`, `aria-checked` or `aria-pressed` bound to state, such as `disabled=(count >= 3)` (`web.static-required`). iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
+From state, the web host updates text, a control's `value` or `checked`, an image's source, `aria-invalid` and `aria-pressed`. On a page without routes, data or an `if` on state, whose actions each set one value, `exact check web` refuses `disabled`, `aria-selected` or `aria-checked` bound to state, such as `disabled=(count >= 3)` (`web.static-required`). iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
 
 To pass on every host, write the control twice with literal values and pick one with `if`. The tab bar in the next section does this.
 

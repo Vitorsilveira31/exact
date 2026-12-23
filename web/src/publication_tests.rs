@@ -157,6 +157,74 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
 }
 
 #[test]
+fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
+    let scale = "action pick(n: number, by: number):\n    count = n * by";
+    for (action, button, turns) in [
+        (
+            "action pick(n: number):\n    count = n",
+            "button `${count}` press=pick(2)",
+            false,
+        ),
+        (scale, "button `${count}` press=pick(2, 3)", true),
+        (
+            "action pick:\n    if count < 2:\n      count = count + 1",
+            "button `${count}` press=pick",
+            true,
+        ),
+        // The page leaves out this arm, and the action with it.
+        (
+            scale,
+            "if false:\n        button `${count}` press=pick(2, 3)",
+            false,
+        ),
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  state count = 0
+  state width = 100
+  {action}
+  view:
+    column width=width:
+      text "Count"
+      {button}
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function turn("), turns, "{button}");
+    }
+}
+
+#[test]
+fn a_record_change_or_an_event_record_alone_brings_the_script_with_turns() {
+    for app in [
+        r#"type Book = { rating: number }
+component App:
+  state book = Book(rating=1)
+  action rate:
+    book = book with { rating: 5 }
+  view:
+    button `${book.rating}` press=rate
+"#,
+        r#"component App:
+  state x = 0
+  action open(event: PointerEvent):
+    x = event.offsetX
+  view:
+    column contextmenu=open:
+      text x
+"#,
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("function turn("), "{app}");
+    }
+}
+
+#[test]
 fn development_documents_share_the_inspector_and_activation() {
     let mut source = String::from(
         "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
@@ -437,44 +505,4 @@ fn server_driven_documents_do_not_copy_the_hoisted_background() {
     assert!(html.contains("x3s-0"));
     assert!(!html.contains("body{background-color:"));
     assert!(!html.contains("new MutationObserver("));
-}
-
-#[test]
-fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
-    let scale = "action pick(n: number, by: number):\n    count = n * by";
-    for (action, button, turns) in [
-        (
-            "action pick(n: number):\n    count = n",
-            "button `${count}` press=pick(2)",
-            false,
-        ),
-        (scale, "button `${count}` press=pick(2, 3)", true),
-        (
-            "action pick:\n    if count < 2:\n      count = count + 1",
-            "button `${count}` press=pick",
-            true,
-        ),
-        // The page leaves out this arm, and the action with it.
-        (
-            scale,
-            "if false:\n        button `${count}` press=pick(2, 3)",
-            false,
-        ),
-    ] {
-        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
-            r#"component App:
-  state count = 0
-  state width = 100
-  {action}
-  view:
-    column width=width:
-      text "Count"
-      {button}
-"#
-        ));
-        request.development = false;
-        let site = crate::prepare(&request).unwrap();
-        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        assert_eq!(html.contains("function turn("), turns, "{button}");
-    }
 }
