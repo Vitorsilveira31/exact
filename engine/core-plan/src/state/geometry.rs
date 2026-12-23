@@ -15,6 +15,7 @@ pub(crate) type Project = fn(&Plan, &ResourcesRow, Option<&Reading>) -> Option<V
 pub(crate) struct Reading {
     chain: Option<alloc::rc::Rc<[NativeBand]>>,
     reserved: Option<alloc::rc::Rc<[ReservedRegion]>>,
+    auxiliary: Option<alloc::rc::Rc<[[f32; 4]; 2]>>,
     frame: Option<[f64; 4]>,
     owner_size: Option<[i32; 2]>,
     safe: Option<[i32; 4]>,
@@ -165,6 +166,12 @@ pub fn geometry_chrome(plan: &Plan) -> (bool, bool) {
     )
 }
 
+const AREAS: [&str; 2] = ["auxiliaryTopLeftArea", "auxiliaryTopRightArea"];
+
+pub fn geometry_auxiliary(plan: &Plan) -> bool {
+    AREAS.iter().any(|name| any_wants(plan, "chrome", name))
+}
+
 pub fn geometry_bar(plan: &Plan) -> bool {
     any_wants(plan, "observations", "bar")
 }
@@ -184,17 +191,50 @@ pub fn geometry_keyboard_guide(plan: &Plan) -> bool {
     plan.resources.iter().any(|row| wants_guide(plan, row))
 }
 
-pub fn geometry_reserved(plan: &Plan) -> bool {
-    plan.resources.iter().any(|r| {
-        plan.str(r.source) == "exactGeometry" && plan.field_index(r.ty, "regions").is_some()
+pub fn reads_resource(plan: &Plan, source: &str, names: &[&str]) -> bool {
+    plan.resources.iter().any(|row| {
+        plan.str(row.source) == source
+            && named_fields(plan, row.ty).any(|(name, _)| names.contains(&name))
     })
+}
+
+#[derive(Default)]
+pub struct GeometryInsets {
+    pub reserved: bool,
+    pub observations: bool,
+    pub regions: bool,
+}
+
+/// Corner insets and view regions need more than the controller's four edges.
+pub fn geometry_insets(plan: &Plan) -> GeometryInsets {
+    let mut reads = GeometryInsets::default();
+    for row in plan
+        .resources
+        .iter()
+        .filter(|row| plan.str(row.source) == "exactGeometry")
+    {
+        for (name, ty) in named_fields(plan, row.ty) {
+            match name {
+                "regions" => reads.reserved = true,
+                "observations" => {
+                    reads.observations = true;
+                    reads.regions |= plan.type_(ty).elem.is_some_and(|id| {
+                        named_fields(plan, id).any(|(name, _)| {
+                            name == "safeAreaCorners" || view_region(name).is_some()
+                        })
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    reads
 }
 
 /// A keyboard read can be the only reason to sample a mounted controller.
 pub fn geometry_keyboard(plan: &Plan) -> bool {
-    plan.resources.iter().any(|r| {
-        plan.str(r.source) == "exactGeometry" && plan.field_index(r.ty, "keyboard").is_some()
-    }) || any_wants(plan, "observations", "keyboard")
+    reads_resource(plan, "exactGeometry", &["keyboard"])
+        || any_wants(plan, "observations", "keyboard")
         || any_wants(plan, "observations", "keyboardUndocked")
 }
 
@@ -369,13 +409,22 @@ pub(crate) fn project(plan: &Plan, row: &ResourcesRow, reading: Option<&Reading>
         }),
         "chrome" => fields.optional(
             ty,
-            reading.vertical_bar_edge != 0 || reading.sidebar_available != 0,
+            reading.vertical_bar_edge != 0
+                || reading.sidebar_available != 0
+                || reading.auxiliary.is_some(),
             |ty| {
                 let edges = ["", "unspecified", "leading", "trailing"];
                 record(plan, ty, |field, ty| match field {
                     "verticalBarEdge" => {
                         fields.optional(ty, reading.vertical_bar_edge != 0, |_| {
                             Some(Value::str(edges.get(reading.vertical_bar_edge as usize)?))
+                        })
+                    }
+                    name if AREAS.contains(&name) => {
+                        fields.optional(ty, reading.auxiliary.is_some(), |ty| {
+                            let areas = reading.auxiliary.as_deref().copied().unwrap_or_default();
+                            let rect = areas[usize::from(name == AREAS[1])];
+                            numbers(plan, ty, AXES, rect.map(f64::from))
                         })
                     }
                     "overscan" => fields.optional(ty, false, |_| Some(Value::str(""))),
@@ -458,7 +507,9 @@ const WANTS_EDGE: u8 = 4;
 const WANTS_SIDEBAR: u8 = 8;
 const WANTS_BAR: u8 = 16;
 const WANTS_REGIONS: u8 = 32;
-const WANTS_CHAIN_FIELDS: u8 = WANTS_REGIONS | WANTS_GUIDE | WANTS_EDGE | WANTS_SIDEBAR | WANTS_BAR;
+const WANTS_AUXILIARY: u8 = 64;
+const WANTS_CHAIN_FIELDS: u8 =
+    WANTS_AUXILIARY | WANTS_REGIONS | WANTS_GUIDE | WANTS_EDGE | WANTS_SIDEBAR | WANTS_BAR;
 
 struct Entry {
     view: Option<usize>,
@@ -497,6 +548,8 @@ impl Samples {
             }
             let flags = u8::from(plan.field_index(row.ty, "generation").is_some()) * WANTS_GEN
                 | u8::from(wants_guide(plan, row)) * WANTS_GUIDE
+                | u8::from(AREAS.iter().any(|name| wants(plan, row, "chrome", name)))
+                    * WANTS_AUXILIARY
                 | u8::from(wants(plan, row, "chrome", "verticalBarEdge")) * WANTS_EDGE
                 | u8::from(wants(plan, row, "chrome", "sidebarAvailable")) * WANTS_SIDEBAR
                 | u8::from(wants(plan, row, "observations", "bar")) * WANTS_BAR
@@ -842,7 +895,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some(Reading {
             frame: Some(frame.rect.map(|v| v as f64 / 64.)),
             owner_size: frame.owner.map(|o| [o.size.width, o.size.height]),
-            safe: frame.owner.map(|o| clip(o, o.band)),
+            safe: frame.safe,
             minimum: frame
                 .owner
                 .and_then(|o| o.minimum_margins.map(|[l, r]| clip(o, [0, r, 0, l]))),
@@ -919,6 +972,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     .filter(|_| entry.flags & WANTS_CHAIN_FIELDS != 0)
                 {
                     let sample = chain();
+                    if entry.flags & WANTS_AUXILIARY != 0 {
+                        reading.auxiliary = sample.and_then(|c| c.auxiliary.clone());
+                    }
                     if entry.flags & WANTS_REGIONS != 0 {
                         reading.reserved = sample.and_then(|c| c.reserved.clone());
                     }

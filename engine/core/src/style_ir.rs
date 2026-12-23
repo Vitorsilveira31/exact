@@ -237,7 +237,13 @@ impl StylePropId {
                     || (!p.scroll_margin() && matches!(v, Percent(_)))
             }
             Self::SCROLL_SNAP_TYPE => matches!(v, Keyword(0..=6)),
-            Self::SAFE_AREA => matches!(v, Keyword(0..=63)),
+            Self::SAFE_AREA => match v {
+                Keyword(bits) | SafeAdjustment(bits, _) | ControllerAdjustment(bits, _) => {
+                    bits < 64
+                }
+                SafePadding(_) => true,
+                _ => false,
+            },
             Self::SCROLL_SNAP_STOP => matches!(v, Keyword(0..=1)),
             Self::SCROLL_SNAP_ALIGN => matches!(v, Keyword(0..=15)),
             Self::SCROLLBAR_WIDTH | Self::OVERFLOW_WRAP | Self::HYPHENS => {
@@ -400,6 +406,10 @@ pub enum StyleValue {
     Direction(Direction),
     Calc(CalcExpr),
     Keyword(u16),
+    SafePadding([u16; 4]),
+    /// Incoming edge waivers and a signed adjustment passed to children.
+    SafeAdjustment(u16, [i16; 4]),
+    ControllerAdjustment(u16, [i16; 4]),
     Factor(u32),
     NamedFont(u16),
     /// A named size capped in points (positive, finite f32 bits).

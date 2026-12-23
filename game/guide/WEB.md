@@ -326,3 +326,11 @@ intervals between them and `fps` divides that count by the elapsed seconds. A
 resting game submits nothing, so the listener stays quiet. Holding or
 suspending the game starts a new sample. Call `await game.onFrame(null)` to
 stop measuring.
+
+On a development page, the sample also has `progress`. Its `ticks` counts the
+simulation ticks completed over `spanMs` milliseconds, including turns that
+drew nothing. `progress.ticks * 1000 / progress.spanMs` gives the tick rate,
+which is measured separately from `fps`. If the game rests during a sample,
+`progress` covers only the turns after the rest, while `fps` still includes the
+resting time. `progress` is null without two different clock readings to
+compare.

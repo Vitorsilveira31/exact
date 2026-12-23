@@ -68,7 +68,10 @@ pub(crate) fn operations(plan: &Plan) -> Operations {
     let dev = plan.facts.development;
     Operations {
         back: dev || calls.back,
-        replace: dev || calls.replace,
+        replace: dev
+            || calls.replace
+            || plan.route_hold_slot().is_some()
+            || crate::route_window::enabled(plan),
         select: dev || calls.select,
         reset: dev || calls.reset,
         ..*calls

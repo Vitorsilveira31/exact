@@ -21,6 +21,7 @@ pub(crate) struct Features {
     decoration: bool,
     rounded_clips: bool,
     gradients: bool,
+    child_order: bool,
     tier2: bool,
     colours: bool,
     material: Option<String>,
@@ -75,6 +76,7 @@ impl Features {
             tier2,
             gradients: link::plan_uses_gradient(plan),
             rounded_clips: link::plan_uses_android_rounded_clips(plan),
+            child_order: crate::needs_child_order(plan),
             paragraphs: link::plan_uses_paragraphs(plan),
             inline_controls: link::plan_uses_inline_controls(plan),
             decoration,
@@ -111,6 +113,10 @@ impl Features {
         if self.rounded_clips {
             sources.retain(|p| !p.ends_with("RoundedClipsStub.kt"));
             sources.push(src.join("scroll/RoundedClips.kt"));
+        }
+        if self.child_order {
+            sources.retain(|p| !p.ends_with("ChildOrderStub.kt"));
+            sources.push(src.join("order/ChildOrder.kt"));
         }
         if self.gradients {
             sources.retain(|p| !p.ends_with("ExactGradientsStub.kt"));
@@ -166,6 +172,7 @@ impl Features {
 
 pub(crate) fn check_host_api<'a>(
     entries: impl Iterator<Item = Result<crate::verify::Entry<'a>>>,
+    exports: &str,
     min_sdk: u32,
     from_jars: bool,
 ) -> Result<()> {
@@ -189,6 +196,7 @@ pub(crate) fn check_host_api<'a>(
     for &(_, bytes) in &dex {
         crate::game::collect_dex_classes(bytes, &mut classes)?;
     }
+    crate::plan::check_child_order(&classes, exports)?;
     check_host_dex(&classes, &dex, min_sdk, from_jars)
 }
 
@@ -336,6 +344,9 @@ pub(crate) fn compile_rust(
     if features.colours {
         flags.push("--cfg=exact_dynamic_colours");
     }
+    if features.child_order {
+        flags.push("--cfg=exact_android_child_order");
+    }
     if features.gradients {
         flags.push("--cfg=exact_gradients");
     }
@@ -480,7 +491,11 @@ pub fn stage(app: &Path, dir: &Path, plan: &Plan) -> Result<PathBuf> {
     let payload = dir.join("resources");
     let assets = payload.join("assets");
     fs::create_dir_all(&assets).map_err(|e| e.to_string())?;
-    fs::write(assets.join("app.plan"), plan.encode()).map_err(|e| e.to_string())?;
+    let bytes = plan.encode();
+    fs::write(assets.join("app.plan"), &bytes).map_err(|e| e.to_string())?;
+    if let Some(manifest) = exact_loader::exls::encode_for_plan(&bytes) {
+        fs::write(assets.join("launch.exls"), manifest).map_err(|e| e.to_string())?;
+    }
     images(app, plan, Some(&assets.join("app_assets")))?;
     Ok(payload)
 }

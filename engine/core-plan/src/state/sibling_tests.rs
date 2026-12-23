@@ -1340,3 +1340,50 @@ component Wrapper:
 }
 
 mod local_owner_tests;
+
+#[test]
+fn a_guard_that_stays_on_the_same_arm_keeps_its_rows() {
+    let p = contract::compile(
+        r#"component App:
+  state page = 0
+  state items = [1, 2, 3]
+  action next:
+    page = page + 1
+  action replace:
+    items = [3, 1, 4]
+  action reset:
+    page = 0
+  view:
+    column:
+      if items.length > 0:
+        text "header"
+      if page == 3:
+        column:
+          button "Reset" press=reset testId="reset"
+      elif page == 4:
+        text "done"
+        text "end"
+      else:
+        column:
+          text `page ${page}`
+          for item in items key=item:
+            button press=next testId=`show-${item}`:
+              text `item ${item}`
+"#,
+    )
+    .unwrap();
+    let mut sessions = pair(&p, crate::DYNAMIC);
+    // Keep the header and all three buttons and their labels.
+    assert_eq!(action(&mut sessions, 0), 7);
+    action(&mut sessions, 1);
+    assert!(sessions[0].target("show-2").is_none());
+    assert_eq!(action(&mut sessions, 0), 7);
+    action(&mut sessions, 0);
+    assert!(sessions[0].target("show-1").is_none());
+    assert!(sessions[0].target("reset").is_some());
+    action(&mut sessions, 0);
+    assert!(sessions[0].target("reset").is_none());
+    action(&mut sessions, 2);
+    assert!(sessions[0].target("show-4").is_some());
+    assert_eq!(action(&mut sessions, 0), 7);
+}

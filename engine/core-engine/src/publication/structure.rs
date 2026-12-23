@@ -559,14 +559,14 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 
     #[cfg(exact_tier2_text)]
-    pub(super) fn with_text_ancestors(
+    pub(super) fn add_text_ancestors(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
-        mut updates: Vec<TextNode>,
-    ) -> Vec<TextNode> {
+        updates: &mut Vec<TextNode>,
+    ) {
         let reader = core.reader();
         let mut extras: Vec<TextNode> = Vec::new();
-        for row in &updates {
+        for row in updates.iter() {
             let mut cur = row.layout.and_then(|l| l.parent);
             while let Some(pid) = cur {
                 if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
@@ -580,20 +580,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         updates.extend(extras);
-        updates
     }
 
     #[cfg(exact_native)]
-    pub(super) fn with_button_parents(
+    pub(super) fn add_button_parents(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
-        mut updates: Vec<TextNode>,
-    ) -> Vec<TextNode> {
+        updates: &mut Vec<TextNode>,
+    ) {
         let reader = core.reader();
         let mut extras: Vec<TextNode> = Vec::new();
-        for row in &updates {
+        for row in updates.iter() {
             let Some(pid) = row.layout.and_then(|l| l.parent) else {
                 continue;
             };
@@ -628,7 +627,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         updates.extend(extras);
-        updates
     }
 
     /// The revision `change` makes against `last`, or `None` for a change only a walk can

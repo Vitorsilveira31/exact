@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::process::Stdio;
 
+#[derive(Default)]
 pub struct SymbolIndex<'a> {
     c_symbols: HashSet<&'a str>,
     objc_classes: HashSet<&'a str>,
@@ -14,12 +15,7 @@ pub struct SymbolIndex<'a> {
 
 impl<'a> SymbolIndex<'a> {
     pub fn parse(symbols: &'a str) -> crate::Result<Self> {
-        let mut index = Self {
-            c_symbols: HashSet::new(),
-            objc_classes: HashSet::new(),
-            objc_selectors: HashSet::new(),
-            swift_decls: HashSet::new(),
-        };
+        let mut index = Self::default();
         let mut swift_syms = Vec::new();
         for sym in symbols.lines().filter_map(nm_symbol) {
             if let Some(cls) = sym

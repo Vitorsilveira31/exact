@@ -10,16 +10,62 @@ use exact_schema::{NodeType, PropId, StyleId};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::Arc;
 
-pub struct Row {
-    pub caption: String,
+pub struct Row<'a> {
+    pub caption: &'a str,
     pub basic_latin: bool,
-    original: Option<Box<str>>,
+    original: &'a str,
     pub fill: u32,
 }
 
-impl Row {
-    pub fn name(&self) -> &str {
-        self.original.as_deref().unwrap_or(&self.caption)
+impl<'a> Row<'a> {
+    pub fn name(&self) -> &'a str {
+        self.original
+    }
+}
+
+// The name budget is four MiB. A normalized caption is at most as
+// long as its name, so all three byte offsets fit in u32.
+struct Entry {
+    page: u16,
+    name: u32,
+    caption: u32,
+    end: u32,
+    fill: u32,
+    basic_latin: bool,
+}
+
+pub struct Rows {
+    index: Vec<Entry>,
+    pages: Vec<String>,
+}
+
+impl Rows {
+    pub fn len(&self) -> usize {
+        self.index.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+
+    pub fn at(&self, i: usize) -> Row<'_> {
+        self.get(i).expect("row outside projected list")
+    }
+
+    pub fn get(&self, i: usize) -> Option<Row<'_>> {
+        let e = self.index.get(i)?;
+        let text = &self.pages[e.page as usize];
+        let name_end = if e.name == e.caption {
+            e.end
+        } else {
+            e.caption
+        };
+        Some(Row {
+            caption: &text[e.caption as usize..e.end as usize],
+            original: &text[e.name as usize..name_end as usize],
+            basic_latin: e.basic_latin,
+            fill: e.fill,
+        })
     }
 }
 
@@ -34,7 +80,7 @@ pub struct Snapshot {
     pub live: bool,
     opening: bool,
     pub height: i32,
-    pub rows: Arc<[Row]>,
+    pub rows: Arc<Rows>,
     selected: Option<(usize, u32)>,
     key: Column,
 }
@@ -68,7 +114,7 @@ impl Snapshot {
     pub fn fill(&self, index: usize) -> u32 {
         match self.selected {
             Some((at, fill)) if at == index => fill,
-            _ => self.rows[index].fill,
+            _ => self.rows.index[index].fill,
         }
     }
 }
@@ -96,7 +142,7 @@ pub struct Opening {
     handoff: Option<Handoff>,
 }
 
-pub struct Handoff(Arc<[Row]>);
+pub struct Handoff(Arc<Rows>);
 
 /// One plan visit owns both the first projection and the rows used to
 /// validate actions. Drop the visit when the page changes.
@@ -604,7 +650,7 @@ impl Program {
 }
 
 enum Source {
-    Literal(Arc<[Row]>),
+    Literal(Arc<Rows>),
     Slot(Bound),
 }
 
@@ -615,7 +661,7 @@ struct Bound {
     template: Vec<Part>,
     // Retain the immutable backing list on the worker. Its address alone
     // can be reused after a deletion. Only derived rows leave this thread.
-    cached: RefCell<Option<(Items, Option<Arc<[Row]>>)>>,
+    cached: RefCell<Option<(Items, Option<Arc<Rows>>)>>,
 }
 // Both closed list forms end in an exact count and an unconditional return.
 fn literal_rows<'a>(
@@ -684,12 +730,12 @@ impl Bound {
         let width = p.type_(elem).fields.len as usize;
         Some((fields, width))
     }
-    fn opening(&self, p: &Plan) -> Option<Arc<[Row]>> {
+    fn opening(&self, p: &Plan) -> Option<Arc<Rows>> {
         let (fields, width) = self.fields(p, None)?;
         self.project(fields.chunks_exact(width).map(Input::Fields), None)
     }
 
-    fn rows(&self, value: &Value) -> Option<Arc<[Row]>> {
+    fn rows(&self, value: &Value) -> Option<Arc<Rows>> {
         let Value::List(items) = value else {
             return None;
         };
@@ -708,8 +754,8 @@ impl Bound {
     fn project<'a>(
         &self,
         items: impl ExactSizeIterator<Item = Input<'a>>,
-        prior: Option<&Arc<[Row]>>,
-    ) -> Option<Arc<[Row]>> {
+        prior: Option<&Arc<Rows>>,
+    ) -> Option<Arc<Rows>> {
         if !(1..=65536).contains(&items.len()) {
             return None;
         }
@@ -728,12 +774,16 @@ fn project_rows<'a>(
     template: &[Part],
     fill: Fill,
     items: &mut dyn ExactSizeIterator<Item = Option<Input<'a>>>,
-    prior: Option<&Arc<[Row]>>,
-) -> Option<Arc<[Row]>> {
+    prior: Option<&Arc<Rows>>,
+) -> Option<Arc<Rows>> {
     let mut rows = Vec::with_capacity(if prior.is_some() { 0 } else { items.len() });
     let mut bytes = 4usize << 20;
     let mut colors = 4usize << 20;
     let mut name = String::new();
+    let mut normalized = String::new();
+    let count = items.len();
+    let mut pages = Vec::<String>::new();
+    let mut active = 0usize;
     for (index, item) in items.enumerate() {
         let item = item?;
         name.clear();
@@ -771,37 +821,68 @@ fn project_rows<'a>(
                 && s.bytes().any(|b| b.is_ascii_alphabetic())
         };
         // A plain caption with single interior spaces is already normalized.
-        let (caption, original, basic_latin) = if !name.starts_with(' ')
+        let (extra, basic_latin) = if !name.starts_with(' ')
             && !name.ends_with(' ')
             && basic(&name)
             && !name.contains("  ")
         {
-            (name.clone(), None, true)
+            ("", true)
         } else {
-            let mut text = String::with_capacity(name.len());
-            crate::presentation::append_caption(&mut text, &name, 0);
-            text.truncate(text.trim_end_matches(' ').len());
-            if text.is_empty() || text.contains(['\0', '\n', '\r', '\u{2028}', '\u{2029}']) {
+            normalized.clear();
+            normalized.reserve(name.len());
+            crate::presentation::append_caption(&mut normalized, &name, 0);
+            let caption = normalized.trim_end_matches(' ');
+            if caption.is_empty() || caption.contains(['\0', '\n', '\r', '\u{2028}', '\u{2029}']) {
                 return None;
             }
-            // Reuse only a short buffer. A long accessible name can take its storage.
-            let original = if name.capacity() > 256 {
-                let raw = std::mem::take(&mut name);
-                (raw != text).then(|| raw.into_boxed_str())
-            } else {
-                (name != text).then(|| Box::from(name.as_str()))
-            };
-            let latin = basic(&text);
-            (text, original, latin)
+            (if caption == name { "" } else { caption }, basic(caption))
         };
-        rows.push(Row {
+        let split = if extra.is_empty() { 0 } else { name.len() };
+        let width = name.len() + extra.len();
+        // Move large names into their own storage. They neither displace
+        // short captions nor leave a large scratch buffer behind.
+        let (page, start) = if width > 4096 {
+            name.reserve_exact(extra.len());
+            name.push_str(extra);
+            name.shrink_to_fit();
+            normalized = String::new();
+            pages.push(std::mem::take(&mut name));
+            (pages.len() - 1, 0)
+        } else {
+            if pages
+                .get(active)
+                .is_none_or(|s| s.capacity() - s.len() < width)
+            {
+                if let Some(text) = pages.get_mut(active) {
+                    text.shrink_to_fit();
+                }
+                let reserve = ((count - index) * width.clamp(32, 128)).min(32 * 1024);
+                active = pages.len();
+                pages.push(String::with_capacity(width.max(reserve)));
+            }
+            let text = &mut pages[active];
+            let start = text.len();
+            text.push_str(&name);
+            text.push_str(extra);
+            (active, start)
+        };
+        rows.push(Entry {
+            page: u16::try_from(page).ok()?,
+            name: start as u32,
+            caption: (start + split) as u32,
+            end: (start + width) as u32,
             basic_latin,
-            original,
-            caption,
             fill: rgba,
         });
     }
-    Some(prior.cloned().unwrap_or_else(|| rows.into()))
+    if let Some(text) = pages.get_mut(active) {
+        text.shrink_to_fit();
+    }
+    Some(
+        prior
+            .cloned()
+            .unwrap_or_else(|| Arc::new(Rows { index: rows, pages })),
+    )
 }
 
 #[cfg(test)]

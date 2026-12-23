@@ -72,14 +72,7 @@ impl LayoutJob {
                 self.state.arena.release(old_frag);
             }
             self.state.arena.release(old_frag);
-            self.record_observation(
-                None,
-                node,
-                solver,
-                CacheInput::Box(CacheKind::Layout, space_id, self.tree.epoch(node)),
-                FrameAnswer::Layout(new_frag),
-                (self.state.last_root_run_serial != 0).then_some(self.state.last_root_run_serial),
-            );
+            self.record_root(node, solver, space_id, new_frag);
         }
         // The layouts it replaced, which no host holds.
         self.state.drain_releases(usize::MAX);

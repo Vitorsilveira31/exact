@@ -409,8 +409,8 @@ fn cargo_metadata(recipe: &[String], loader: &[PathBuf]) -> Result<Metadata> {
     for config in resolution_configs(recipe).filter(|config| *config != RELEASE_CONFIG) {
         args.extend(strings(&["--config", config]));
     }
-    let mut metadata: Metadata = serde_json::from_str(&run_catalogue_tool("cargo", &args, loader)?)
-        .map_err(|error| error.to_string())?;
+    let mut metadata: Metadata =
+        serde_json::from_str(&run_catalogue_tool("cargo", &args, loader)?)?;
     for package in &mut metadata.packages {
         for target in &mut package.targets {
             let path = &target.src_path;
@@ -846,21 +846,6 @@ pub(super) fn archive_key(common: &Hash, sources: &Hash, args: &[String]) -> Str
     format!("{:x}", hash.finalize())
 }
 
-fn source_args<'a>(workspace: &Path, roots: impl IntoIterator<Item = &'a Path>) -> Vec<String> {
-    let mut args = strings(&[
-        "-C",
-        &workspace.to_string_lossy(),
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-    ]);
-    args.extend(roots.into_iter().map(|p| p.display().to_string()));
-    args
-}
-
 fn source_list(workspace: &Path, roots: &BTreeSet<PathBuf>) -> Result<(Vec<String>, String)> {
     let args = source_args(
         workspace,
@@ -1110,7 +1095,7 @@ pub(super) fn settings(
         frame(&mut hash, identity.as_bytes());
     }
     let sdk_settings = Path::new(&sdk_path).join("SDKSettings.json");
-    frame(&mut hash, &read(&sdk_settings).map_err(|e| e.to_string())?);
+    frame(&mut hash, &read(&sdk_settings)?);
     let mut vars: Vec<_> = std::env::vars_os().collect();
     vars.sort_unstable();
     for (name, value) in vars {
@@ -1139,30 +1124,16 @@ pub(super) fn settings(
             }
         }
     }
-    for (depth, dir) in workspace
-        .ancestors()
-        .enumerate()
-        .map(|(d, p)| (Some(d), p.join(".cargo")))
-        .filter(|(_, p)| Some(p) != cargo_home.as_ref())
-        .chain(cargo_home.clone().map(|p| (None, p)))
-    {
-        for file in ["config", "config.toml"] {
-            match read(&dir.join(file)) {
-                Ok(bytes) => {
-                    match depth {
-                        Some(d) => frame(&mut hash, &(d as u64).to_le_bytes()),
-                        None => frame(&mut hash, b"user"),
-                    }
-                    frame(&mut hash, file.as_bytes());
-                    frame(&mut hash, &bytes);
-                    bypass =
-                        bypass.or_else(|| config_bypass(&bytes, tool_roots, false, inherited_lock));
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("read Cargo configuration: {e}").into()),
-            }
-        }
-    }
+    hash_cargo_config(
+        &mut hash,
+        workspace,
+        cargo_home.as_deref(),
+        read,
+        false,
+        |bytes| {
+            bypass = bypass.or_else(|| config_bypass(bytes, tool_roots, false, inherited_lock));
+        },
+    )?;
     if let Some(reason) = bypass {
         frame(&mut hash, reason.as_bytes());
         frame(&mut hash, workspace.as_os_str().as_encoded_bytes());

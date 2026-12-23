@@ -112,27 +112,40 @@ pub fn literal_string(plan: &Plan, expr: exact_plan::Code) -> Option<&str> {
     crate::direct(&body, Opcode::Str).map(|id| plan.str(StrId(id)))
 }
 
+/// Core opens a new window for these targets on every host that has windows.
+pub fn new_window_target(target: &str) -> bool {
+    target.eq_ignore_ascii_case("_blank") || target.starts_with("_exact_")
+}
+
+/// Whether an AppKit link can open a window.
+pub fn plan_uses_window_links(plan: &Plan) -> bool {
+    window_links(plan, true)
+}
+
+/// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
+/// the navigation root. Core gives that handler every followed link before the link's target,
+/// also in a shared component, whose declaration has no parent chain back to the root.
+pub fn plan_uses_scene_links(plan: &Plan) -> bool {
+    !view_root(plan).is_some_and(|root| crate::handles(plan, &root, EventKind::Navigate))
+        && window_links(plan, false)
+}
+
 // Only internal links send Navigate to Core. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
-pub fn plan_uses_window_links(plan: &Plan) -> bool {
+fn window_links(plan: &Plan, appkit: bool) -> bool {
     plan.nodes.iter().any(|node| {
         let mut internal = false;
         let mut target = None;
         let mut settings = false;
         for binding in node_bindings(plan, &node) {
-            if binding.kind != BindingKind::Prop {
-                continue;
-            }
-            if binding.id == PropId::Href as u16 {
+            if binding.is_prop(PropId::Href) {
                 internal = literal_string(plan, binding.expr)
                     .is_none_or(|url| url.starts_with('/') && !url.starts_with("//"));
-            } else if binding.id == PropId::Target as u16 {
+            } else if binding.is_prop(PropId::Target) {
                 target = Some(literal_string(plan, binding.expr).is_none_or(|value| {
-                    value.eq_ignore_ascii_case("_blank")
-                        || value.starts_with("_exact_")
-                        || appkit_window_name(value)
+                    new_window_target(value) || appkit && appkit_window_name(value)
                 }));
-            } else if binding.id == PropId::AccessibilityKeyShortcuts as u16 {
+            } else if appkit && binding.is_prop(PropId::AccessibilityKeyShortcuts) {
                 settings = literal_string(plan, binding.expr).is_none_or(appkit_settings_shortcut);
             }
         }
@@ -170,13 +183,9 @@ pub struct KeyListeners {
 /// Preserve declaration identity for admission and host feature selection.
 pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId, NodesRow)> + '_ {
     (0..)
+        .map(NodesId)
         .zip(plan.nodes.iter())
-        .filter_map(move |(index, node)| {
-            node.handlers
-                .iter()
-                .any(|h| plan.handler(h).event == event)
-                .then_some((NodesId(index), node))
-        })
+        .filter(move |(_, node)| crate::handles(plan, node, event))
 }
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
@@ -376,16 +385,19 @@ const SNAP: u8 = 64;
 #[cfg(not(exact_core_no_std))]
 const PRESENTATION: u8 = 128;
 
+fn view_root(plan: &Plan) -> Option<NodesRow> {
+    plan.nodes.iter().find(|node| {
+        node.parent.is_none() && node.arm.is_none() && node.surface.is_none() && node.order == 0
+    })
+}
+
 /// Before the first scene, only a literal on the unconditional root can request cover.
 pub fn opening_viewport_cover(plan: &Plan) -> bool {
-    let Some(root) = plan.nodes.iter().find(|node| {
-        node.parent.is_none() && node.arm.is_none() && node.surface.is_none() && node.order == 0
-    }) else {
-        return false;
-    };
-    node_bindings(plan, &root).any(|b| {
-        b.is_prop(crate::vocab::PropId::ViewportFit)
-            && crate::literal_value(plan, &b).is_some_and(|v| v.as_str() == Some("cover"))
+    view_root(plan).is_some_and(|root| {
+        node_bindings(plan, &root).any(|b| {
+            b.is_prop(PropId::ViewportFit)
+                && crate::literal_value(plan, &b).is_some_and(|v| v.as_str() == Some("cover"))
+        })
     })
 }
 
@@ -434,11 +446,11 @@ pub fn selection_for_native(plan: &Plan, scene_admission: bool) -> u8 {
 }
 
 #[cfg(exact_native)]
-pub(crate) fn binding(b: &exact_plan::BindingsRow) -> u8 {
+pub(crate) fn binding(b: &BindingsRow) -> u8 {
     binding_for(b, crate::support::native_reader)
 }
 
-fn binding_for(b: &exact_plan::BindingsRow, reader: impl FnOnce(u16) -> u8) -> u8 {
+fn binding_for(b: &BindingsRow, reader: impl FnOnce(u16) -> u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
     if crate::presentation::resolves_policy(b) || crate::presentation::grouped_row(b) {
         return PRESENTATION;
@@ -465,29 +477,16 @@ fn binding_for(b: &exact_plan::BindingsRow, reader: impl FnOnce(u16) -> u8) -> u
 // Derive link selection and admission from the same reader list. A selected
 // bit cannot admit a decoded plan if the host removed its reader.
 macro_rules! native_readers {
-    ($( $(#[$attr:meta])* $field:ident: $ty:ty = $bit:ident => $reader:path; )*) => {
+    (
+        features { $( $feature:literal => [$($flag:ident),+], )* }
+        $( $(#[$attr:meta])* $field:ident: $ty:ty = $bit:ident => $reader:path; )*
+    ) => {
         #[derive(Clone, Copy)]
         pub struct NativeTables {
-            #[cfg(feature = "desktop-audio")]
-            pub(crate) desktop_audio: bool,
-            #[cfg(feature = "desktop-audio")]
-            pub(crate) desktop_video: bool,
-            #[cfg(feature = "desktop-audio")]
-            pub(crate) media_time: bool,
-            #[cfg(feature = "desktop-audio")]
-            pub(crate) media_seek: bool,
-            #[cfg(feature = "desktop-audio")]
-            pub(crate) media_volume: bool,
-            #[cfg(feature = "desktop-audio")]
-            pub(crate) media_rate: bool,
-            #[cfg(feature = "text-export")]
-            pub(crate) text_export: bool,
-            #[cfg(feature = "range-text")]
-            pub(crate) range_text: bool,
-            #[cfg(feature = "before-unload")]
-            pub(crate) before_unload: bool,
-            #[cfg(feature = "gtk-live")]
-            pub(crate) live_delivery: bool,
+            $($(
+                #[cfg(feature = $feature)]
+                pub(crate) $flag: bool,
+            )+)*
             mask: u8,
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
@@ -509,26 +508,10 @@ macro_rules! native_readers {
         impl NativeTables {
             pub const fn select<const MASK: u8>() -> Self {
                 Self {
-                    #[cfg(feature = "desktop-audio")]
-                    desktop_audio: false,
-                    #[cfg(feature = "desktop-audio")]
-                    desktop_video: false,
-                    #[cfg(feature = "desktop-audio")]
-                    media_time: false,
-                    #[cfg(feature = "desktop-audio")]
-                    media_seek: false,
-                    #[cfg(feature = "desktop-audio")]
-                    media_volume: false,
-                    #[cfg(feature = "desktop-audio")]
-                    media_rate: false,
-                    #[cfg(feature = "text-export")]
-                    text_export: false,
-                    #[cfg(feature = "range-text")]
-                    range_text: false,
-                    #[cfg(feature = "before-unload")]
-                    before_unload: false,
-                    #[cfg(feature = "gtk-live")]
-                    live_delivery: false,
+                    $($(
+                        #[cfg(feature = $feature)]
+                        $flag: false,
+                    )+)*
                     mask: MASK,
                     sheet_headers: None,
                     style_snapshot: false,
@@ -571,6 +554,13 @@ macro_rules! native_readers {
 }
 
 native_readers! {
+    features {
+        "desktop-audio" => [desktop_audio, desktop_video, media_time, media_seek, media_volume, media_rate],
+        "text-export" => [text_export],
+        "range-text" => [range_text],
+        "before-unload" => [before_unload],
+        "gtk-live" => [live_delivery],
+    }
     field: rows::Field = FIELD => rows::field;
     viewport: rows::Viewport = VIEWPORT => rows::viewport;
     #[cfg(exact_scene_admission)]
@@ -655,8 +645,8 @@ impl NativeTables {
     }
 
     #[cfg(feature = "desktop-audio")]
-    pub(crate) fn media_target_error(&self, event: exact_plan::EventKind) -> Option<&'static str> {
-        use exact_plan::EventKind::*;
+    pub(crate) fn media_target_error(&self, event: EventKind) -> Option<&'static str> {
+        use EventKind::*;
         match event {
             Ended => Some("handlers.ended-target"),
             Timeupdate | Durationchange if self.media_time => Some("handlers.media-time-target"),
@@ -724,7 +714,7 @@ pub fn grabber(value: &str) -> Option<u32> {
     }
 }
 
-pub(crate) fn sheet_dialog(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+pub(crate) fn sheet_dialog(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId;
     crate::sites::dialog_block(plan, node)
         && !node_bindings(plan, node).any(|b| {
@@ -790,8 +780,8 @@ pub(crate) fn check_dialog_bindings(
 #[cfg(not(exact_core_no_std))]
 fn check_sheet(
     plan: &Plan,
-    node: &exact_plan::NodesRow,
-    binding: &exact_plan::BindingsRow,
+    node: &NodesRow,
+    binding: &BindingsRow,
     sheet_host: bool,
     admission: &mut crate::Admission,
 ) {
@@ -896,22 +886,18 @@ pub fn is_refresh_owner(node_type: u8) -> bool {
 }
 
 /// Whether `node` binds a non-`None` `refreshing=` prop.
-pub fn node_binds_refreshing(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+pub fn node_binds_refreshing(p: &Plan, node: &NodesRow) -> bool {
     node.bindings.iter().any(|id| binding_is_refreshing(p, id))
 }
 
 pub fn binding_is_refreshing(p: &Plan, id: exact_plan::BindingsId) -> bool {
     let b = p.binding(id);
     b.is_prop(crate::vocab::PropId::Refreshing)
-        && p.code_at(b.expr)
-            != [
-                exact_plan::Opcode::None as u8,
-                exact_plan::Opcode::Return as u8,
-            ]
+        && p.code_at(b.expr) != [Opcode::None as u8, Opcode::Return as u8]
 }
 
 /// Contract lowers audio to a video leaf with a fixed semantic tag (LLP 1042).
-pub fn is_audio(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+pub fn is_audio(plan: &Plan, node: &NodesRow) -> bool {
     node.node_type == crate::vocab::NodeType::Video as u8
         && crate::sites::literal_text(plan, node, crate::vocab::PropId::SemanticTag)
             == Some("audio")
@@ -922,9 +908,9 @@ pub fn uses_audio(plan: &Plan) -> bool {
 }
 
 #[cfg(feature = "desktop-audio")]
-pub(crate) fn desktop_media(plan: &Plan, n: &exact_plan::NodesRow, tables: &NativeTables) -> bool {
+pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) -> bool {
     use crate::vocab::PropId::*;
-    use exact_plan::EventKind::*;
+    use EventKind::*;
     (tables.desktop_video || is_audio(plan, n))
         && node_bindings(plan, &n).all(|b| {
             b.kind != BindingKind::Prop
@@ -947,7 +933,7 @@ pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
 }
 
 /// Only a per-app UIKit archive can carry the foreground player.
-pub fn foreground_audio(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
     use crate::vocab::PropId::*;
     cfg!(any(exact_audio, not(target_os = "ios")))
         && node.handlers.is_empty()

@@ -551,7 +551,7 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
         "const scopeKey={scope_key};{url_encode}{tabs_helpers}\
 const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
 const historyEntry=()=>navigation.currentEntry;\
-let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn,routeScrollRestore;\
+let record,writing,published,traversing,publishing=0{revision},navMod,navLoad,routeMove,routeCommitFn;\
 let routeHref=r=>{{{external}if(typeof r!='string'||/\\p{{Cc}}/u.test(r)||(r=r.replace(/^ +| +$/g,''),/^[/\\\\]{{2}}|^(?!(?:https?|mailto|tel):)[^/?#\\\\:]*:/i.test(r)))throw Error('Unsafe href');return /^[/\\\\]/.test(r)?r.replace(/^[^?]*/,p=>p.replace(/\\\\/g,'/')):r;}};\
 const current=()=>record??=readRecord();\
 function readRecord(){{const s=historyEntry().getState();if(!s)return {{}};if(typeof s.scope==='string'&&s.scope.startsWith(scopeKey))return s;const {{scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,...host}}=s;return host;}}\
@@ -679,11 +679,11 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     let leave = route_scroll::leave(plan);
-    // Only the accepted link owns the turn and its scroll reset. A superseded handler can
-    // finish while the next link is loading, or after Back has restored the source.
+    // Only the accepted link owns the turn. A superseded handler can finish while the
+    // next link is loading, or after Back has restored the source.
     // A traversal can target an interrupted link whose template never loaded.
     Ok(format!(
-        "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;routeScrollRestore?.(false);}}}}\
+        "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;}}}}\
 async function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
 try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq===regionNavSeq)await nm.handleLink(event,url,owner,seq);}}\
 catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}}}\
@@ -693,7 +693,7 @@ Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===re
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
-event.intercept({{focusReset:'manual',handler:()=>regionRunLink(event,url,a)}});\
+event.intercept({{focusReset:'manual',scroll:url.hash?undefined:'manual',handler:()=>regionRunLink(event,url,a)}});\
 }});\
 navigation.addEventListener('currententrychange',regionEntryChange);"
     ))
@@ -775,7 +775,6 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
 
     let boxes = route_scroll::scroll_kinds(plan);
     if !boxes.is_empty() {
-        tail_part = tail_part.replace("routeScrollRestore(", "_routeScrollRestore(");
         // The first link loads this module. The browser has left the page's entry by then, and
         // the page is still there. Read its scroll boxes now, and record them on the return.
         // Compare keys: a return that writes the address again makes the entry a new object.
@@ -787,7 +786,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
         let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
-        tail_part += &format!("routeScrollRestore=_routeScrollRestore;let from=r._left?.key;const left=from&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
+        tail_part += &format!("let from=r._left?.key;const left=from&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
     }
 
     let href_code = crate::routes::href_helper(plan)?.replacen(

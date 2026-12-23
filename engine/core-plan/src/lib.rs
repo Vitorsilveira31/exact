@@ -126,12 +126,12 @@ pub use state::hooks::{geometry_record, ActionHook, CanonicalPlanOptions, RootSe
 #[cfg(exact_host_appkit)]
 pub use state::HistoryStep;
 pub use state::{
-    boot_linked, boot_product, boot_selected, direct, geometry_bar, geometry_chrome,
-    geometry_hierarchy, geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking,
-    geometry_reserved, geometry_view, is_carryable_root_slot, mouse_record, needs_session,
-    plain_text_root, types_compatible, ActionError, Admitted, CarryReport, NativeBand,
-    NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict,
-    TerminalCarry, WindowFeedback, MAX_CLOCK,
+    boot_linked, boot_product, boot_selected, direct, geometry_auxiliary, geometry_bar,
+    geometry_chrome, geometry_hierarchy, geometry_insets, geometry_keyboard,
+    geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view, is_carryable_root_slot,
+    mouse_record, needs_session, plain_text_root, reads_resource, types_compatible, ActionError,
+    Admitted, CarryReport, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, OwnerBlock,
+    ReservedRegion, Session, TabGuardVerdict, TerminalCarry, WindowFeedback, MAX_CLOCK,
 };
 pub use state::{PLACEMENT_PIXEL, PLACES};
 pub use vocab::Column as StyleColumn;
@@ -211,8 +211,8 @@ pub use links::{
 pub(crate) use links::{forest, held};
 pub use regions::{DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
-    family as theme_family, fixed_literal as theme_fixed_literal,
-    fixed_scalar as theme_fixed_scalar, FULL_THEME,
+    fixed_literal as theme_fixed_literal, fixed_scalar as theme_fixed_scalar, generic_font_stack,
+    FULL_THEME,
 };
 mod theme;
 use columns::rule_of;

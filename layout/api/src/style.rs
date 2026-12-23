@@ -295,10 +295,21 @@ pub enum GridLine {
 pub enum GridAlignment {
     Standard(AlignSelf),
     Safe(AlignSelf),
-    SelfStart { safe: bool },
-    SelfEnd { safe: bool },
-    Left { safe: bool },
-    Right { safe: bool },
+    /// `unsafe`. It differs from [`Self::Standard`] only for an absolute box that overflows
+    /// the space between its insets (CSS Align 3 §4.4).
+    Unsafe(AlignSelf),
+    SelfStart {
+        safe: bool,
+    },
+    SelfEnd {
+        safe: bool,
+    },
+    Left {
+        safe: bool,
+    },
+    Right {
+        safe: bool,
+    },
 }
 impl Default for GridAlignment {
     fn default() -> Self {

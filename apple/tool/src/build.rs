@@ -2,6 +2,7 @@ use crate::selection;
 use crate::{artifact, ledger, root, run, run_swift, sdk_tool, strings, Failure, Result};
 use exact_op::Outcome;
 use exact_plan::EventKind;
+use exact_scene::{EXGL_SWIFT, MOTION_SWIFT, SHADOW_SWIFT};
 use prebuilt::ResidentKind;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -659,7 +660,8 @@ fn build_at(
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
-        let companion = !canvas && !own.is_core() && !account && (images || vectors);
+        let companion =
+            !canvas && !(own.is_core() || dynamic_core || account) && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, is_resident, companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -847,7 +849,7 @@ fn build_at(
         );
         piece = if companion && !is_resident && reports {
             "image_reports"
-        } else if vectors && clock && !own.is_core() {
+        } else if vectors && clock && companion {
             "vectors"
         } else if companion {
             swift(clock, "images", "images_shown")
@@ -966,13 +968,7 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
-        own.emit_image_sizes(
-            images,
-            selected_inputs,
-            worker_engine,
-            &mut header,
-            &mut registry,
-        );
+        own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
         let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;
@@ -1177,6 +1173,9 @@ fn build_at(
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
         sources.swift(appearance, "swift/Style");
+        hooks.group_opacity = is_resident || selection::group_opacity(&plan);
+        sources.swift(hooks.group_opacity, "swift/GroupOpacity");
+        sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");
         sources.swift(hooks.heading, "swift/Heading");
         hooks.accessibility_acceptance =
             hooks.accessibility && development && (accessibility_fixture || is_resident && !canvas);
@@ -1369,19 +1368,20 @@ fn build_at(
             images || companion,
         );
         fs::write(out.join("Scene.h"), scene_h).map_err(|e| e.to_string())?;
-        fs::write(out.join("Scene.swift"), scene_swift).map_err(|e| e.to_string())?;
-        motion::emit_wire_sources(
-            &out,
-            own.is_tier2(),
-            hooks.box_shadow,
-            hooks.motion,
-            &mut sources,
-        )?;
-        sources.push(out.join("Scene.swift"));
-        sources.group(
-            "swift",
-            &["Applier", "ApplierTake", "ApplierApply", "Snapshot"],
-        );
+        for (selected, name, text) in [
+            (own.is_tier2(), "ExglWire.swift", EXGL_SWIFT),
+            (hooks.box_shadow, "ShadowWire.swift", SHADOW_SWIFT),
+            (hooks.motion, "MotionWire.swift", MOTION_SWIFT),
+            (true, "Scene.swift", scene_swift),
+        ] {
+            if selected {
+                let file = out.join(name);
+                fs::write(&file, text).map_err(|e| e.to_string())?;
+                sources.push(file);
+            }
+        }
+        let appliers = ["Applier", "ApplierTake", "ApplierApply", "Snapshot"];
+        sources.group("swift", &appliers);
         sources.push(root().join("apple/scene/SceneReads.swift"));
         if simulator_dev && own.packages.selected() && !own.packages.can_reuse_host() && !hooks.sdui
         {

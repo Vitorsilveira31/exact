@@ -413,7 +413,6 @@ fn split_tx(
             "routeMove",
             "routeHref",
             "routeCommitFn",
-            "routeScrollRestore",
             "regionNavSeq",
         ];
         any_written.extend(NAV_WRITTEN.iter().map(|&s| s.to_owned()));

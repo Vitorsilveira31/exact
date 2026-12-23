@@ -241,7 +241,7 @@ pub(super) fn link(args: &mut Vec<String>, bundle: &Path, origin: &origin::Origi
         None => START,
     };
     args.extend(strings(&["-Xlinker", "-u", "-Xlinker", start]));
-    fs::write(bundle.join(RESOURCE), &origin.envelope).map_err(|error| error.to_string().into())
+    fs::write(bundle.join(RESOURCE), &origin.envelope).map_err(Into::into)
 }
 
 pub fn identifiers(header: &mut String, swift: &mut String) {

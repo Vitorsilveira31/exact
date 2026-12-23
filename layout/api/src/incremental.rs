@@ -408,17 +408,14 @@ impl LayoutJob {
     }
 }
 
-impl<T: LayoutTree> LayoutJob<T> {
+impl crate::job::JobState {
     pub(crate) fn save_observed_for_txn(&mut self, key: NodeKey) {
-        if !self.state.txn.active
-            || self.state.txn.inserted(key)
-            || !self.state.txn.observed_saved.insert(key)
-        {
+        if !self.txn.active || self.txn.inserted(key) || !self.txn.observed_saved.insert(key) {
             return;
         }
-        let obs = self.state.caches.observation(&key);
-        let old = obs.map(|o| Box::new(o.clone_retaining(&self.state.arena)));
-        self.state.txn.undo.push(TxnUndo::Observed { key, old });
+        let obs = self.caches.observation(&key);
+        let old = obs.map(|o| Box::new(o.clone_retaining(&self.arena)));
+        self.txn.undo.push(TxnUndo::Observed { key, old });
     }
 }
 
@@ -1021,6 +1018,16 @@ impl LayoutJob {
 }
 
 impl LayoutJob {
+    /// Records the layout a root's last run accepted.
+    fn record_root(&mut self, node: NodeKey, solver: Solver, space: SpaceId, id: FragmentId) {
+        let input = CacheInput::Box(CacheKind::Layout, space, self.tree.epoch(node));
+        let run = self.state.last_root_run_serial;
+        let run = (run != 0).then_some(run);
+        let answer = FrameAnswer::Layout(id);
+        self.asking()
+            .record_observation(None, node, solver, input, answer, run);
+    }
+
     /// Run a single isolated question on `node` (preserving `space.layout_root`) without
     /// updating `self.state.accepted` or running `ReceiptDiffJob`.
     async fn run_isolated(
@@ -1145,85 +1152,14 @@ impl LayoutJob {
                         return Err(LayoutRefusal::UnlinkedSolver("shaping"));
                     }
                 }
-                FrameStep::Finish(mut answer) => {
+                FrameStep::Finish(answer) => {
                     let mut w = self.state.current.take().unwrap();
-                    w.clear_answer(&self.state.arena);
-                    let frame = w.stack.pop().unwrap();
-                    let cache = self.state.caches.cache_for(&self.state.arena, frame.node);
-                    let mut provisional = frame.provisional;
-                    let mut proof = None;
-                    match (answer, frame.input) {
-                        (FrameAnswer::Layout(id), CacheInput::Box(kind, space, epoch)) => {
-                            let id = if provisional.is_none() {
-                                let (f_proof, f_prov) = cache.store_finished(
-                                    frame.solver_id,
-                                    kind,
-                                    id,
-                                    space,
-                                    epoch,
-                                    false,
-                                );
-                                proof = Some(f_proof);
-                                provisional = f_prov;
-                                id
-                            } else {
-                                let (f_proof, f_prov, updated) = Self::finish_provisional(
-                                    &self.state.arena,
-                                    cache,
-                                    frame.solver_id,
-                                    kind,
-                                    id,
-                                    space,
-                                    epoch,
-                                    provisional,
-                                    false,
-                                );
-                                proof = Some(f_proof);
-                                provisional = f_prov;
-                                answer = updated;
-                                let FrameAnswer::Layout(id) = updated else {
-                                    unreachable!()
-                                };
-                                id
-                            };
-                            frame.finished_children(
-                                &mut self.state.bookmarks,
-                                &self.state.arena,
-                                id,
-                            );
-                            if w.stack.is_empty() {
-                                self.state.last_root_run_serial = frame.run_serial;
-                            }
-                        }
-                        (FrameAnswer::Intrinsic(s), CacheInput::Intrinsic(k)) => {
-                            if provisional.is_none() {
-                                cache.store_intrinsic(frame.solver_id, k, s);
-                            }
-                        }
-                        _ => panic!("solver answered a different question"),
-                    }
-                    if !w.stack.is_empty() {
-                        self.record_observation(
-                            frame.caller,
-                            frame.node,
-                            frame.solver_id,
-                            frame.input,
-                            answer,
-                            Some(frame.run_serial),
-                        );
-                    }
-                    if let Some(parent) = w.stack.last_mut() {
-                        parent.provisional = parent.provisional.max(provisional);
-                    }
-                    if frame.poolable {
-                        w.recycle_frame(frame.solver_id, frame.solver);
-                    }
+                    self.asking().finish_frame(&mut w, answer);
                     if w.stack.is_empty() {
+                        let answer = w.answer.take().unwrap()?;
                         self.state.recycle_work(w);
                         return Ok(Some(answer));
                     }
-                    w.answer = Some(Ok(answer));
-                    w.answer_proof = proof;
                     self.state.current = Some(w);
                 }
             }
@@ -1263,7 +1199,7 @@ impl LayoutJob {
             };
             node = obs.parent();
             if !obs.has_patched_descendant {
-                self.save_observed_for_txn(id);
+                self.state.save_observed_for_txn(id);
                 self.state.any_patched_descendant = true;
                 self.state
                     .caches

@@ -801,6 +801,7 @@ pub(crate) fn verify_hybrid_with(
 
     // Fail-closed app.plan / app.ibc / IbexNative DEX & ELF P9 parity.
     let android_exports_raw = tools.exported(HYBRID_LIB, android_lib)?;
+    crate::plan::check_child_order(&dex_classes, &android_exports_raw)?;
     let android_exports: HashSet<_> = verify::export_names(&android_exports_raw).collect();
     if let Some(vb) = vectors_bytes {
         validate_vectors_bin(vb)?;
@@ -899,12 +900,19 @@ pub(crate) fn verify_hybrid_with(
         }
     }
 
-    // Fail-closed EXLS v1 validation & P9 zero-launch enforcement (`LLP 1240.002` D3).
+    // The host treats absence as proof that no requests can start early.
+    let rows = exact_plan::launch_set::LaunchSet::<String>::derive(&decoded_plan)
+        .rows
+        .len();
     if let Some(exls) = payload(HYBRID_LAUNCH_EXLS) {
         let manifest = exact_loader::exls::decode(exls, Some(raw_plan), expected.allow_cleartext)
             .map_err(|e| format!("{HYBRID_LAUNCH_EXLS} validation failed: {e}"))?;
-        reject_if!(manifest.pre_url_rows.is_empty() && !manifest.has_route_dependent() =>
+        reject_if!(rows == 0 || (manifest.pre_url_rows.is_empty() && !manifest.has_route_dependent()) =>
             "{HYBRID_LAUNCH_EXLS} has zero launch rows (violates P9 zero-cost isolation)");
+        reject_if!(!manifest.has_route_dependent() && manifest.pre_url_rows.len() != rows =>
+            "{HYBRID_LAUNCH_EXLS} is missing launch rows. Rebuild the manifest for this plan.");
+    } else if rows != 0 {
+        bail!("missing {HYBRID_LAUNCH_EXLS}. Rebuild the manifest for this plan.");
     }
 
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.

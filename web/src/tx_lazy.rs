@@ -562,7 +562,7 @@ if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}\
-const b=wake();if(b.nav)return b.nav(e);if(b.rl)e.intercept({{focusReset:'manual',handler:()=>b.rl(e,u,a)}});}});\
+const b=wake();if(b.nav)return b.nav(e);if(b.rl)e.intercept({{focusReset:'manual',scroll:u.hash?undefined:'manual',handler:()=>b.rl(e,u,a)}});}});\
 on(nv,'currententrychange',e=>{{if(!aw&&e.navigationType==='traverse')wake().ec?.(e);}});\
 }}else on(self,'popstate',()=>{{if(!aw)wake().ec?.({{navigationType:'traverse'}});}});\
 {settle_hook}"
@@ -599,8 +599,9 @@ mod tests {
         let (wrapped, ext) = wrap_document(&plan, &big_html);
         assert!(ext.is_empty());
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
-        // The browser puts the page that a first link opens at its top.
-        assert!(wrapped.contains("on(r,'pointerdown'") && !wrapped.contains("scroll:'manual'"));
+        assert!(wrapped.contains("on(r,'pointerdown'"));
+        // The browser goes to the part that a first link names. The commit places the others.
+        assert!(wrapped.contains("scroll:u.hash?undefined:'manual'"));
         assert!(wrapped.contains("capture:t!==nv"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
 

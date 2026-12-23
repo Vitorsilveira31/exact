@@ -80,6 +80,12 @@ pub(crate) fn collection_product(
     Ok(Some(account))
 }
 
+pub(super) fn granted(dir: &Path, name: &str) -> Result<bool, String> {
+    Ok(contract::Manifest::read(dir)?.json["grants"]
+        .as_array()
+        .is_some_and(|grants| grants.iter().any(|g| g == name)))
+}
+
 /// Checks whether `plan` at `app_dir` is admitted for native macOS without invoking Cargo or Swift.
 pub fn admit_plan(plan: &Plan, app_dir: &Path, is_origin: bool) -> AdmissionResult {
     check_macos_plan(plan, app_dir, None, is_origin, true)
@@ -201,18 +207,13 @@ pub(super) fn plan_refusals(
         ));
     }
     out.extend(refusals.into_values());
-    if exact_core_plan::text_export_required(plan) {
-        let granted = contract::Manifest::read(app_dir).is_ok_and(|m| {
-            m.json["grants"]
-                .as_array()
-                .is_some_and(|grants| grants.iter().any(|g| g == "fs.write doc:/"))
-        });
-        if is_origin || !granted {
-            out.push(keyed(
-                "command.saveFile.text",
-                "Export text with saveFile in a standalone Mac app with the fs.write doc:/ grant.",
-            ));
-        }
+    if exact_core_plan::text_export_required(plan)
+        && (!granted(app_dir, "fs.write doc:/").unwrap_or(false) || is_origin)
+    {
+        out.push(keyed(
+            "command.saveFile.text",
+            "Export text with saveFile in a standalone Mac app with the fs.write doc:/ grant.",
+        ));
     }
     if exact_core_plan::clipboard_writer_required(plan) {
         let result = if is_origin {
@@ -335,14 +336,9 @@ pub fn declaration_range(map: &contract::SourceMap, key: &str) -> Option<exact_d
         "host.macos.collection" => exact_apple_tool::build::collection_declaration_range(map),
         "host.macos.workspace" | "host.macos.workspace.rows" | "host.macos.manifest" => {
             let (_, bytes) = map.admitted_manifest()?;
-            let mut range =
-                crate::workspace::workspace_range(std::str::from_utf8(bytes).ok()?, key)?;
-            range.file = map
-                .compiled_app_root()
-                .join("app.json")
-                .to_string_lossy()
-                .into_owned();
-            Some(range)
+            let file = map.compiled_app_root().join("app.json");
+            let text = std::str::from_utf8(bytes).ok()?;
+            crate::workspace::workspace_range(&file.to_string_lossy(), text, key)
         }
         _ => None,
     }

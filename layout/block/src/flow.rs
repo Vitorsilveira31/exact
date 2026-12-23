@@ -184,7 +184,7 @@ pub(super) fn self_position(
     let same = parent_rev == child_rev;
     let side = |start: bool| if start { Start } else { End };
     Some(match alignment {
-        G::Standard(a) | G::Safe(a) => (
+        G::Standard(a) | G::Safe(a) | G::Unsafe(a) => (
             match a {
                 AlignSelf::Start | AlignSelf::FlexStart | AlignSelf::Baseline => Start,
                 AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => End,

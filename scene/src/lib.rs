@@ -73,6 +73,8 @@ mod read;
 pub mod reorder_payload;
 #[cfg(any(test, exact_chunked_rows))]
 mod rows;
+#[cfg(not(exact_core_no_std))]
+pub mod scroll_rows;
 pub use reorder_payload::{
     parse_reorder_drop_payload, ReorderDropPayload, REORDER_DROP_MAX_PAYLOAD_BYTES,
 };

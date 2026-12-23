@@ -10,6 +10,10 @@ type Batch = {
   folder: bool,
   namesOnly: bool,
   filtered: bool,
+  phrase: string,
+  start: number,
+  end: number,
+  total: number,
 }
 
 fn selected(notes: Note[], index: number) -> Note:
@@ -38,10 +42,13 @@ component SearchNotes:
   state page = false
   state occurrence = 0
   state accepted = ""
+  state reviewing = false
   resource batch = selectedNotes() as shape Batch else empty()
   derive canCreate = batch.folder && !batch.namesOnly && batch.notes.length + batch.skipped < 32 && !reading
-  derive term = query.trim().toLowerCase()
-  derive matches = batch.notes.filter(note => term == "" || note.name.toLowerCase().includes(term) || note.body.toLowerCase().includes(term))
+  derive scanned = batch.phrase != ""
+  derive confirming = reviewing || (scanned && query.trim() != "")
+  derive term = (scanned ? batch.phrase : query.trim()).toLowerCase()
+  derive matches = scanned ? batch.notes : batch.notes.filter(note => term == "" || note.name.toLowerCase().includes(term) || note.body.toLowerCase().includes(term))
   derive group = batch.namesOnly && matches.length > 0 && matches.length <= 32 ? matches.map(note => note.id).join(",") : ""
   derive current = selected(matches, cursor)
   derive ids = reading ? matches.map(note => note.id) : []
@@ -58,6 +65,7 @@ component SearchNotes:
   derive passage = excerpt(content.length == current.body.length ? current.body : content, prefix.length)
   action search(value: string):
     query = value
+    reviewing = false
     cursor = 0
     reading = false
     page = false
@@ -74,7 +82,7 @@ component SearchNotes:
       scrollIntoView("results", index, block="nearest")
     focus("open")
   action review:
-    if current.id != "":
+    if !confirming && current.id != "":
       pick(cursor)
   action showMatch(index: number, head: string):
     reading = true
@@ -108,6 +116,21 @@ component SearchNotes:
     if batch.filtered && !reading:
       accepted = "all"
       close()
+  action resumeSearch:
+    if scanned && !reading && !confirming && batch.end < batch.total:
+      accepted = "continue"
+      close()
+  action reviewFolder:
+    if batch.namesOnly && batch.notes.length > 0 && term != "":
+      reviewing = true
+      focus("confirm-search")
+  action confirmSearch:
+    if confirming && (scanned || batch.namesOnly) && query.trim() != "":
+      accepted = `scan:${query.trim()}`
+      close()
+  action refine:
+    reviewing = false
+    focus("find")
   action searchInside:
     if group != "":
       accepted = `inside:${group}`
@@ -122,7 +145,7 @@ component SearchNotes:
     if key == "f" && event.ctrlKey && !event.altKey && !event.metaKey:
       focus("find")
       preventDefault()
-    elif !reading && matches.length > 0 && (key == "Home" || key == "End" || key == "ArrowUp" || key == "ArrowDown"):
+    elif !reading && !confirming && matches.length > 0 && (key == "Home" || key == "End" || key == "ArrowUp" || key == "ArrowDown"):
       pick(key == "Home" ? 0 : key == "End" ? matches.length - 1 : min(matches.length - 1, max(0, cursor + (key == "ArrowUp" ? -1 : 1))))
       preventDefault()
   view:
@@ -130,7 +153,7 @@ component SearchNotes:
       head title="Find in notes"
       row height=32 align-items="center" gap=10:
         column width=6 height=26 border-radius=3 background-color="light-dark(#b65939, #ec956e)"
-        text (batch.filtered ? "Selected notes" : batch.folder ? "Notes folder" : "Find in notes") testId="scope" flex=1 font-size=23 font-weight=700 color="light-dark(#283b36, #f4f3ec)"
+        text (scanned ? "Text matches" : batch.filtered ? "Selected notes" : batch.folder ? "Notes folder" : "Find in notes") testId="scope" flex=1 font-size=23 font-weight=700 color="light-dark(#283b36, #f4f3ec)"
         if canCreate:
           button "New note…" press=newNote testId="new-note" aria-keyshortcuts="Control+N" appearance="none" width=122 height=32 border-radius=6 background-color="light-dark(#285e52, #8cdcc4)" color="light-dark(#ffffff, #12392f)" font-size=15 font-weight=600 display="flex" align-items="center" justify-content="center"
         elif batch.filtered && !reading:
@@ -142,12 +165,23 @@ component SearchNotes:
         else:
           button "Cancel" press=cancel testId="cancel" aria-keyshortcuts="Escape" appearance="none" width=86 height=32 border-radius=6 background-color="light-dark(#e5e8e1, #344542)" color="light-dark(#364d48, #edede4)" font-size=15 display="flex" align-items="center" justify-content="center"
       input id="find" testId="find" autofocus=true value=query input=search submit=review inputmode="search" maxlength=128 height=36 placeholder="Find notes  ·  Enter for results" aria-label="Search selected notes"
+      if scanned && !confirming:
+        row height=36 gap=10 align-items="center":
+          text `Saved text · ${batch.phrase}` flex=1 min-width=0 testId="scan-phrase" font-size=17 font-weight=600 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#263e36, #f2f4eb)"
+          if !reading && batch.end < batch.total:
+            button "Continue" press=resumeSearch testId="continue-search" aria-label=`Search up to ${min(1024, batch.total - batch.end)} more names for ${batch.phrase}` width=122 height=32 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#317258, #abdbc7)" color="light-dark(#ffffff, #14251c)"
       if pending(batch):
         text "Reading the selected notes…" font-size=16 color="light-dark(#38544a, #cfdbd6)"
       elif failed(batch):
         text "Could not read the full selection. Choose local files or a smaller folder." testId="failure" font-size=16 color="light-dark(#a24022, #ffc4a6)"
       elif batch.namesOnly && batch.notes.length == 0:
         text "Too many names to list. Choose up to 32 files to search their contents." testId="too-many" font-size=16 color="light-dark(#38544a, #cfdbd6)"
+      elif confirming:
+        column flex=1 gap=12 padding=16 box-sizing="border-box" background-color="light-dark(#ffffff, #202722)" border-radius=8:
+          text "Search saved text in this folder?" font-size=19 font-weight=700 color="light-dark(#263e36, #f2f4eb)"
+          text query.trim() testId="scan-term" white-space="pre-wrap" font-size=17 color="light-dark(#317258, #abdbc7)"
+          text `Up to ${min(1024, scanned ? batch.total : batch.notes.length)} names · 16 KiB per note · 32 matches` testId="scan-limit" font-size=15 font-weight=600 color="light-dark(#38544a, #cfdbd6)"
+          text "Start at the first name in the folder, even if it is hidden by your filter. Skip larger files, unreadable files and subfolders." font-size=15 white-space="normal" color="light-dark(#455c55, #cedbd4)"
       elif reading:
         row height=30 gap=12 align-items="center":
           text current.name testId="filename" flex=1 min-width=0 font-size=18 font-weight=600 color="light-dark(#263e36, #f2f4eb)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
@@ -174,13 +208,19 @@ component SearchNotes:
                 text (source.endsWith("\u000d") ? source.slice(0, -1) : source) testId=`source-${n}` flex=1 min-width=0 font-size=16 white-space="pre-wrap" color="light-dark(#263e36, #f2f4eb)"
       else:
         if batch.namesOnly:
-          text "Names only · Open reads the current file with this name, up to 16 MiB." testId="names-only" font-size=15 font-weight=600 color="light-dark(#38544a, #cfdbd6)"
+          if term == "":
+            text "Names only · Open reads the current file with this name, up to 16 MiB." testId="names-only" font-size=15 font-weight=600 color="light-dark(#38544a, #cfdbd6)"
+          else:
+            row height=32 gap=8 align-items="center":
+              text "Names only · Open reads the current file up to 16 MiB." testId="names-only" flex=1 font-size=15 font-weight=600 color="light-dark(#38544a, #cfdbd6)"
+              for phrase in [query] key=phrase:
+                button "Find in text…" press=reviewFolder testId="search-folder" aria-label="Review a search in the saved text of this folder" width=144 height=32 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#d9ece2, #315846)" color="light-dark(#214c3b, #e0f5e7)"
         row align-items="center" height=20 gap=12:
-          text (batch.namesOnly ? `${matches.length} of ${batch.notes.length} file names` : term == "" ? (matches.length == 1 ? "1 note on disk" : `${matches.length} notes on disk`) : `${matches.length} of ${batch.notes.length} ${batch.notes.length == 1 ? "note" : "notes"}`) testId="count" font-size=15 font-weight=600 color="light-dark(#38544a, #cfdbd6)"
+          text (scanned ? `${matches.length} ${matches.length == 1 ? "match" : "matches"} · Names ${batch.start + 1}–${batch.end} of ${batch.total}` : batch.namesOnly ? `${matches.length} of ${batch.notes.length} file names` : term == "" ? (matches.length == 1 ? "1 note on disk" : `${matches.length} notes on disk`) : `${matches.length} of ${batch.notes.length} ${batch.notes.length == 1 ? "note" : "notes"}`) testId="count" font-size=15 font-weight=600 color="light-dark(#38544a, #cfdbd6)"
           if batch.skipped > 0:
             text `${batch.skipped} skipped` testId="skipped" font-size=14 font-weight=600 color="light-dark(#a24022, #ffc4a6)"
         if matches.length == 0:
-          text (batch.namesOnly ? "No matching names. Try a shorter name." : canCreate && batch.notes.length + batch.skipped == 0 ? "Press Ctrl+N to write your first note." : batch.notes.length == 0 ? "No readable notes. Choose UTF-8 .md files up to 16 KiB each." : "No matching notes. Try another phrase.") flex=1 font-size=16 color="light-dark(#38544a, #cfdbd6)"
+          text (scanned ? (batch.end < batch.total ? "No matches in this group. Continue to check more names." : "No matches in this group. Type another phrase to search again.") : batch.namesOnly ? "No names match. Choose Find in text to search inside the notes." : canCreate && batch.notes.length + batch.skipped == 0 ? "Press Ctrl+N to write your first note." : batch.notes.length == 0 ? "No readable notes. Choose UTF-8 .md files up to 16 KiB each." : "No matching notes. Try another phrase.") flex=1 font-size=16 color="light-dark(#38544a, #cfdbd6)"
         elif batch.namesOnly:
           for filter in [term] key=filter:
             list id="names" virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=38 background-color="light-dark(#ffffff, #263431)":
@@ -201,14 +241,23 @@ component SearchNotes:
                       text (i == cursor && count > 0 ? passage : preview(hit, term)) testId=`snippet-${i}` font-size=14 color="light-dark(#455c55, #cedbd4)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
                     if term != "" && i == cursor:
                       text (line > 0 ? `Line ${line}` : "File name") testId=`line-${i}` font-size=14 color="light-dark(#415b53, #d7e6dd)"
-      if !pending(batch) && !failed(batch):
+      if confirming:
+        row height=38 align-items="center" gap=12:
+          if scanned:
+            text "Clear the field to return to results." flex=1 font-size=15 color="light-dark(#455c55, #cedbd4)"
+          else:
+            column flex=1
+            button "Back" press=refine testId="refine" width=90 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#e5e8e1, #34453c)" color="light-dark(#263e36, #f2f4eb)"
+          for phrase in [query] key=phrase:
+            button "Search folder" id="confirm-search" press=confirmSearch testId="confirm-search" width=146 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#317258, #abdbc7)" color="light-dark(#ffffff, #14251c)"
+      elif !pending(batch) && !failed(batch):
         row height=38 align-items="center" gap=14:
           if batch.namesOnly:
             if group != "":
               text "Search text up to 16 KiB per note" flex=1 font-size=14 color="light-dark(#455c55, #cedbd4)"
               button (matches.length == 1 ? "Search in 1 note" : `Search in ${matches.length} notes`) id=`inside-${group}` press=searchInside testId="inside" width=168 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#e5e8e1, #344542)" color="light-dark(#364d48, #edede4)"
             else:
-              text (batch.notes.length == 0 ? "Choose individual files or cancel" : "Filter to 32 names or fewer to search inside notes") font-size=14 color="light-dark(#455c55, #cedbd4)" flex=1
+              text (batch.notes.length == 0 ? "Choose individual files or cancel" : "Type to filter names or choose a phrase to find in saved text.") font-size=14 color="light-dark(#455c55, #cedbd4)" flex=1
           elif byName:
             text "Open reads the current file with this name, up to 16 MiB." testId="open-current" flex=1 font-size=14 color="light-dark(#455c55, #cedbd4)"
           elif batch.folder && batch.notes.length == 0:
@@ -221,7 +270,7 @@ component SearchNotes:
             else:
               text (count > 1 ? "← →  Matches · PgUp PgDn  Read · Esc  Back" : "PgUp PgDn  Read · Esc  Back") font-size=14 color="light-dark(#455c55, #cedbd4)" flex=1
           else:
-            text (batch.skipped == 0 ? "Disk copies only · Ctrl+F to search" : "Some files could not be searched") font-size=14 color="light-dark(#455c55, #cedbd4)" flex=1
+            text (scanned ? (batch.end < batch.total ? "Continue replaces these results" : "End of the list · Saved text only") : batch.skipped == 0 ? "Disk copies only · Ctrl+F to search" : "Some files could not be searched") font-size=14 color="light-dark(#455c55, #cedbd4)" flex=1
             if current.id != "":
               button "Preview" press=readNote(occurrence) testId="preview" aria-keyshortcuts="Control+R" width=100 height=36 font-size=15 font-weight=600 border-radius=6 appearance="none" display="flex" align-items="center" justify-content="center" background-color="light-dark(#e5e8e1, #344542)" color="light-dark(#364d48, #edede4)"
           if current.id != "":

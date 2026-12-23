@@ -1,8 +1,8 @@
 //! Scene delta wire encoding for [`Session`].
 
 use exact_scene::{
-    flag, state, Authored, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot,
-    Table, Text, TextColour, TextStyle,
+    flag, ClipRect, Font, Heading, Kind, Label, Paint, Revision, Role, Snapshot, Table, Text,
+    TextColour, TextStyle,
 };
 #[cfg(exact_native)]
 use exact_scene::{ButtonFace, Effect, FieldHints, Gesture, ScrollPosition, SnapArea, SnapPort};
@@ -14,19 +14,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::dynamic_colours;
 #[cfg(exact_native)]
 use crate::{fields::uses_insets, material};
-use crate::{
-    Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC, FLAG_AX_CHECKED, FLAG_AX_COLLAPSED,
-    FLAG_AX_EXPANDED, FLAG_AX_HIDDEN, FLAG_AX_INVALID, FLAG_AX_LIVE_ASSERTIVE, FLAG_AX_LIVE_OFF,
-    FLAG_AX_LIVE_POLITE, FLAG_AX_PRESSED, FLAG_AX_SELECTED, FLAG_AX_VALUED, FLAG_COVERED,
-    FLAG_DIALOG_ROOT, FLAG_FIELD_BARE, MAX_SCENE_DEPTH, NODE_WIRE_FLAGS_MASK,
-};
+use crate::{Session, AX_VALUE_MAX, AX_VALUE_TAIL_MAGIC, MAX_SCENE_DEPTH};
+
+pub(crate) use positions::SentGeom;
+pub use positions::POSN_MAGIC;
 
 pub(crate) const MASK_GEOM: u8 = 1 << 0;
-const KIND_VIDEO: u8 = 7;
+pub(crate) const KIND_VIDEO: u8 = 7;
 #[cfg(exact_vectors)]
-const KIND_SVG: u8 = 8;
+pub(crate) const KIND_SVG: u8 = 8;
 #[cfg(all(exact_native, exact_native_views))]
-const KIND_NATIVE_VIEW: u8 = 9;
+pub(crate) const KIND_NATIVE_VIEW: u8 = 9;
 pub(crate) const MASK_PAINT: u8 = 1 << 1;
 pub(crate) const MASK_TEXT_STYLE: u8 = 1 << 2;
 pub(crate) const MASK_CLIP: u8 = 1 << 3;
@@ -114,6 +112,7 @@ impl Session {
     // A theme refresh and a full revision use the same scene order and metadata.
     fn whole_entries(&mut self, _gestures: &mut Vec<(u32, String)>) -> Vec<(u32, u8)> {
         self.sent_nodes.clear();
+        self.clear_sent_geom();
         self.sent_children.clear();
         self.test_ids.clear();
         self.prev_quiet.clear();
@@ -168,6 +167,7 @@ impl Session {
         renewed: &[u32],
         renamed: &[u32],
         force_whole: bool,
+        rev_has_pos_only_move: bool,
     ) {
         let whole = rev.header.whole != 0 || force_whole;
         let removed: Vec<u32> = rev
@@ -187,11 +187,10 @@ impl Session {
             let was_inert = !self.sent_inert.is_empty();
             for &id in &removed {
                 self.sent_nodes.remove(&id);
+                self.sent_geom.remove(&id);
                 self.test_ids.remove(&id);
                 self.sent_children.remove(&id);
-                // Preserve prior inert/entry/scope state when a node ID is replaced in place
-                // (`rev.removals` + `rev.nodes`) so the replacement diffs against its previous
-                // state and retains tracking for untouched descendants.
+                // A same-ID replacement needs the old inert and scope state of its subtree.
                 if self.snapshot.item(id).is_none() {
                     self.sent_inert.remove(&id);
                     self.sent_entry_nodes.remove(&id);
@@ -547,6 +546,8 @@ impl Session {
             for row in &rev.imagery {
                 add_mask(row.node, MASK_TEXT_STYLE);
             }
+            #[cfg(any(exact_android_child_order, not(target_os = "android")))]
+            children::restack(snapshot, rev, &mut self.sent_children, &mut add_mask);
             for r in &rev.removals {
                 let id = r.key as u32;
                 let bit = match Table::of(r.table) {
@@ -592,9 +593,13 @@ impl Session {
         }
         self.cover_roots = covered;
 
-        self.roots.clear();
         let root_count = (rev.header.roots as usize).min(rev.children.len());
-        self.roots.extend_from_slice(&rev.children[..root_count]);
+        let next_roots = &rev.children[..root_count];
+        let roots_changed = self.roots.as_slice() != next_roots;
+        if roots_changed {
+            self.roots.clear();
+            self.roots.extend_from_slice(next_roots);
+        }
 
         if !whole {
             node_entries.reserve(order.len());
@@ -667,6 +672,28 @@ impl Session {
                     }
                 }
             }
+        }
+
+        #[cfg(test)]
+        let force_full = self.seed_force_full_delta;
+        #[cfg(not(test))]
+        let force_full = false;
+        if !whole
+            && !force_full
+            && self.try_encode_positions_only(
+                rev.header.revision,
+                rev.header.generation,
+                rev,
+                roots_changed,
+                &removed,
+                renewed,
+                &node_entries,
+                &gesture_updates,
+                &removed_gestures,
+                rev_has_pos_only_move,
+            )
+        {
+            return;
         }
 
         self.encode_nodes(
@@ -747,94 +774,19 @@ impl Session {
 
             let bare = n.flags & flag::FIELDBARE != 0;
             if mask & MASK_GEOM != 0 {
-                let role = wire_role(self.snapshot.role(id).unwrap_or(Role::None));
-                let parent = self.snapshot.parent(id).unwrap_or(0);
-                let (ax, ax_value) = self
-                    .snapshot
-                    .row::<Authored>(id)
-                    .map_or((0, 0), |(a, _)| (a.state, a.value));
-                #[cfg(all(exact_native, exact_dialogs))]
-                let is_dialog_root = self.dialogs.hidden_roots.contains(&id);
-                #[cfg(not(all(exact_native, exact_dialogs)))]
-                let is_dialog_root = false;
-                let covered = self.cover_roots.contains(&id) || ax & state::DISPLAYNONE != 0;
-                let valued = ax & state::VALUED != 0;
-                let mut wire_flags = (n.flags & (NODE_WIRE_FLAGS_MASK & !FLAG_FIELD_BARE))
-                    | if bare { FLAG_FIELD_BARE } else { 0 }
-                    | if covered { FLAG_COVERED } else { 0 }
-                    | if is_dialog_root { FLAG_DIALOG_ROOT } else { 0 };
-                for &(src_bit, dst_bit) in &[
-                    (state::SELECTED, FLAG_AX_SELECTED),
-                    (state::CHECKED, FLAG_AX_CHECKED),
-                    (state::PRESSED, FLAG_AX_PRESSED),
-                    (state::EXPANDED, FLAG_AX_EXPANDED),
-                    (state::HIDDEN, FLAG_AX_HIDDEN),
-                    (state::INVALID, FLAG_AX_INVALID),
-                    (state::VALUED, FLAG_AX_VALUED),
-                ] {
-                    if ax & src_bit != 0 {
-                        wire_flags |= dst_bit;
-                    }
-                }
-                if ax & state::LIVEOFF != 0 {
-                    wire_flags |= FLAG_AX_LIVE_OFF;
-                } else if ax & state::LIVEASSERTIVE != 0 {
-                    wire_flags |= FLAG_AX_LIVE_ASSERTIVE;
-                } else if ax & state::LIVEPOLITE != 0 {
-                    wire_flags |= FLAG_AX_LIVE_POLITE;
-                }
-                if ax & state::EXPANDED == 0 && ax & state::COLLAPSED != 0 {
-                    wire_flags |= FLAG_AX_COLLAPSED;
-                }
-                let wire_kind = if n.kind == Kind::Video as u32 {
-                    KIND_VIDEO
-                } else {
-                    match n.kind {
-                        k if k == Kind::Box as u32 => 0,
-                        k if k == Kind::Text as u32 => 1,
-                        k if k == Kind::Pressable as u32 => 2,
-                        k if k == Kind::Button as u32 => 3,
-                        #[cfg(all(exact_native, exact_date_input))]
-                        k if k == Kind::Date as u32 => 3,
-                        k if k == Kind::Field as u32 => 4,
-                        k if k == Kind::Scroll as u32 => 5,
-                        #[cfg(exact_canvas_images)]
-                        k if k == Kind::Image as u32 => 6,
-                        #[cfg(exact_vectors)]
-                        k if k == Kind::Svg as u32 => KIND_SVG,
-                        #[cfg(all(exact_native, exact_native_views))]
-                        k if k == Kind::NativeView as u32
-                            && crate::native_views::live_native_view_payload(
-                                &self.snapshot,
-                                id,
-                            )
-                            .is_some() =>
-                        {
-                            KIND_NATIVE_VIEW
-                        }
-                        _ => 0,
-                    }
-                };
-                push_u32(&mut buf, n.generation);
-                buf.push(wire_kind);
-                buf.push(role);
-                push_u32(&mut buf, wire_flags);
-                push_u32(&mut buf, parent);
+                let (sg, valued, ax_value) = self.node_sent_geom(id, n, feedback);
+                push_u32(&mut buf, sg.generation);
+                buf.push(sg.wire_kind);
+                buf.push(sg.role);
+                push_u32(&mut buf, sg.wire_flags);
+                push_u32(&mut buf, sg.parent);
                 push_floats(&mut buf, [n.x, n.y, n.width, n.height]);
-                let authored_inert = self.sent_inert.contains(&id);
-                debug_assert_eq!(authored_inert, self.snapshot.authored_inert(id));
-                let across = feedback.is_some_and(|(_, _, across)| across);
-                // Scene bit 21 means checked in Android's accessibility flags.
-                let windowed = cfg!(exact_list_reveals)
-                    && feedback.is_some()
-                    && self.engine.list_rows(id).is_some();
-                let geometry = u8::from(covered || authored_inert)
-                    | (u8::from(windowed) << 7)
-                    | (u8::from(across) << 1)
-                    | (u8::from(n.flags & flag::AUTOFOCUS != 0) << 4);
                 #[cfg(exact_native)]
                 let flags_at = buf.len();
-                buf.push(geometry);
+                buf.push(sg.geometry);
+                if !self.sent_geom.is_empty() {
+                    self.sent_geom.insert(id, sg);
+                }
                 #[cfg(exact_native)]
                 if let Some((request, _)) =
                     feedback.and_then(|_| self.snapshot.row::<ScrollPosition>(id))
@@ -1093,6 +1045,9 @@ impl Session {
             }
 
             if mask & MASK_CHILDREN != 0 {
+                #[cfg(any(exact_android_child_order, not(target_os = "android")))]
+                children::encode(&mut buf, &self.snapshot, &item.children);
+                #[cfg(all(target_os = "android", not(exact_android_child_order)))]
                 push_ids(&mut buf, &item.children);
             }
 
@@ -1262,34 +1217,7 @@ impl Session {
             &mut self.dialogs,
         );
         #[cfg(any(exact_list_reveals, exact_field_commands))]
-        if !self.host_commands.is_empty() {
-            use exact_core_engine::{HostCommand as Command, RevealPosition::*};
-            push_u32(&mut buf, 0x4558_5256); // EXRV
-            push_u32(&mut buf, self.host_commands.len() as u32);
-            for command in self.host_commands.drain(..) {
-                let words = match command {
-                    Command::RevealInsets(id, edges) => {
-                        let [t, r, b, l] = edges.map(|v| v as u32);
-                        [id, 0, t, r, b, l]
-                    }
-                    Command::Reveal(
-                        id,
-                        Align {
-                            block,
-                            inline,
-                            smooth,
-                        },
-                    ) => [id, 1, block.into(), inline.into(), smooth.into(), 0],
-                    Command::Reveal(id, Offset(bits)) => [id, 2, bits, 0, 0, 0],
-                    Command::Focus(id) => [id, 3, 0, 0, 0, 0],
-                    Command::Blur => [0, 4, 0, 0, 0, 0],
-                    #[cfg(exact_field_commands)]
-                    Command::BlurField(id) => [id, 4, 0, 0, 0, 0],
-                    _ => unreachable!("only list and field commands enter this tail"),
-                };
-                buf.extend(words.into_iter().flat_map(u32::to_le_bytes));
-            }
-        }
+        commands::encode(&mut buf, &mut self.host_commands);
         #[cfg(all(exact_native, exact_android_placement))]
         self.encode_placements(&mut buf);
         #[cfg(all(exact_native, exact_native_views))]
@@ -1495,3 +1423,9 @@ fn encode_timing(buf: &mut Vec<u8>, curve: exact_scene::TransitionTiming) {
         push_floats(buf, [curve.stiffness, curve.damping, curve.mass]);
     }
 }
+
+#[cfg(any(exact_android_child_order, not(target_os = "android")))]
+mod children;
+#[cfg(any(exact_list_reveals, exact_field_commands))]
+mod commands;
+mod positions;

@@ -269,6 +269,14 @@ pub(crate) enum ExecBody {
 
 impl ExecBody {
     #[inline]
+    pub(crate) fn direct_item0(&self) -> Option<Option<u16>> {
+        match self {
+            Self::Direct(DirectOp::Item(0), field) => Some(*field),
+            _ => None,
+        }
+    }
+
+    #[inline]
     pub(crate) fn return_pc(&self) -> usize {
         match self {
             Self::Literal(code) => code.len as usize - 1,
@@ -422,7 +430,7 @@ impl super::Forest {
             .evaluate(entry, id, key, |fe| evaluate(fe, bodies.entry(fe.body)))
     }
 
-    pub(super) fn region_exec(&self, p: &Plan, region: u32) -> Result<crate::Region, Trap> {
+    pub(crate) fn region_exec(&self, p: &Plan, region: u32) -> Result<crate::Region, Trap> {
         let r = &p.regions[region as usize];
         let mut regions = self.regions.borrow_mut();
         let entry = regions.get_or_try_insert(region, || {

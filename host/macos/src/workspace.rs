@@ -1,6 +1,7 @@
 //! Manifest opt-ins for the native document workspace (LLP 1115.002).
 use crate::{admit::keyed, MacosAdmissionRefusal, MacosAppConfig};
 use exact_apple_tool::reject_if;
+use exact_diag::Range;
 use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -113,34 +114,24 @@ impl MacosAppConfig {
 }
 
 /// Resolve a missing reference or a malformed workspace against the manifest itself.
-pub(crate) fn workspace_range(text: &str, key: &str) -> Option<exact_diag::Range> {
+pub(crate) fn workspace_range(file: &str, text: &str, key: &str) -> Option<Range> {
     use serde_json::value::RawValue;
     use std::collections::BTreeMap;
     let mut value = text;
-    for part in ["host", "macos", "workspace"] {
+    let rows = (key == "host.macos.workspace.rows").then_some("rows");
+    for part in ["host", "macos", "workspace"].into_iter().chain(rows) {
         let obj: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
         value = obj.get(part)?.get();
     }
-    if key == "host.macos.workspace.rows" {
-        let fields: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
-        value = fields.get("rows")?.get();
-    } else if key == "host.macos.manifest" {
+    if key == "host.macos.manifest" {
         match serde_json::from_str::<WorkspaceConfig>(value) {
-            Ok(config) => {
-                config.validate().err()?;
-            }
-            Err(error) => {
-                value = invalid_field(value, error).unwrap_or(value);
-            }
-        };
+            Ok(config) if config.validate().is_ok() => return None,
+            Ok(_) => {}
+            Err(error) => value = invalid_field(value, error).unwrap_or(value),
+        }
     }
     let range = text.substr_range(value)?;
-    Some(exact_diag::Range::in_text(
-        "app.json",
-        text,
-        range.start,
-        range.end,
-    ))
+    Some(Range::in_text(file, text, range.start, range.end))
 }
 
 fn invalid_field(value: &str, error: serde_json::Error) -> Option<&str> {
