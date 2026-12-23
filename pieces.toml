@@ -3672,6 +3672,7 @@ grow = [
   [2, "Verify P9 WallClockNative class and JNI export parity against exactTime() plans (LLP 1027.000.000)."],
   [18, "Stage Android URL grants and verify both sides of the selected JNI bridge (LLP 1247.000 D2)."],
   [1, "Android content moves with the software keyboard frame by frame."],
+  [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
 ]
 
 [[piece]]
