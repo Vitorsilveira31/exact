@@ -3,6 +3,7 @@ use crate::Result;
 use exact_module_schema::{local, ModuleSchema};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -18,11 +19,13 @@ struct Contribution {
     manifests: Vec<Manifest>,
     refusals: Vec<String>,
     pins: Vec<Pin>,
+    notices: Vec<String>,
 }
 
 #[derive(Default)]
 pub(super) struct Libraries {
     pins: BTreeMap<String, Pin>,
+    notices: BTreeSet<String>,
     pub(super) resources: Resources,
     pub(super) refusals: Vec<String>,
 }
@@ -90,6 +93,18 @@ impl Libraries {
                 .args(artifacts);
             let bytes = super::output(&mut stage, id)?;
             result = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            for digest in result.notices.drain(..) {
+                let entry = scratch.path().join(&digest);
+                // The libraries of two modules can have the same license text.
+                if self.notices.insert(digest) {
+                    let all = std::fs::File::options()
+                        .create(true)
+                        .append(true)
+                        .open(dir.join("ExactNotices.txt"));
+                    all.and_then(|mut all| all.write_all(&std::fs::read(entry)?))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
         } else {
             for path in artifacts {
                 let name = path.file_name().unwrap().to_string_lossy();
@@ -239,18 +254,17 @@ out = scratch.parent
 manifests = []
 refusals = []
 pins = []
-notices = set()
+notices = []
 
 def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
     refusals.append(line if line.isprintable() else repr(line))
 
 def notice(source, text):
-    if text in notices:
-        return
-    notices.add(text)
-    with (out / 'ExactNotices.txt').open('ab') as f:
-        f.write(source.encode() + b'\n' + text + b'\n')
+    digest = hashlib.sha256(text).hexdigest()
+    if digest not in notices:
+        notices.append(digest)
+        (scratch / digest).write_bytes(source.encode() + b'\n' + text + b'\n')
 
 def resources(z, source, data, xml):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
@@ -359,7 +373,7 @@ for path in map(Path, sys.argv[2:]):
     stage(path.name, path.read_bytes())
 if (scratch/'graph.json').is_file():
     locked(json.loads((scratch/'graph.json').read_text()))
-print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins)))
+print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices)))
 "#;
 
 #[cfg(test)]
