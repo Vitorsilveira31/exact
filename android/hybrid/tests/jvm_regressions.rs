@@ -981,7 +981,7 @@ object PlainStubParityTest {
 #[test]
 #[ignore = "loads the selected hybrid JNI library into the desktop JVM"]
 fn open_url_and_haptics_across_jni() {
-    let jdk = tools::Jdk::resolve(&["java", "javap"]);
+    let jdk = tools::Jdk::resolve(&["java", "javac"]);
     let android_jar = tools::android_jar(36, false);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
     let lib = PathBuf::from(std::env::var_os("EXACT_ANDROID_JNI").expect("set EXACT_ANDROID_JNI"));
