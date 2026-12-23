@@ -8,6 +8,8 @@ const roots = new Map([
   ['-link-root', ['link href="/detail" height=96 ' + id + ':' + text, '']],
   ['-image-root', ['image "/row.svg" alt=`Row ${position - prepended}` width=60 height=96 ' + id + '\n', '']],
   ['-late-image-root', ['image `/row.svg?row=${position - prepended}` alt="" width=60 ' + id + '\n', '']],
+  ['-clipped-image-root', ['row height=(position - prepended == 1 ? 0 : 96) overflow="hidden" ' + id + ':\n' +
+    '                image `/row.svg?row=${position - prepended}` alt="" width=60 height=96\n', '']],
   ['-button-root', ['button press=pick(position) height=96 ' + id + ':' + text, '']],
   ['-margin-root', ['row height=80 margin-top=8 margin-bottom=8 ' + id + ':' + text, ' border-width=1 border-style="solid"']],
   ['-limit-root', ['row min-height=96 ' + id + ':' + text, '']],
@@ -41,21 +43,22 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
       if (selection === '-link-root') expect(rows[0].width, 'a link fills its row').toBeCloseTo(width, 0);
     }, selection));
   }
-  for (const mode of ['release', 'development']) {
-    test(mode + ' keeps the estimate of a row until its image loads or fails', () => withPage('element', mode, async page => {
+  for (const mode of ['release', 'development']) for (const selection of ['-late-image-root', '-clipped-image-root']) {
+    test(mode + selection + ' keeps the estimate of a row until its image loads or fails', () => withPage('element', mode, async page => {
       const held = [];
       await page.route('**/row.svg?row=*', route => { held.push(route); });
       await fill(page, 84);
       await frames(page);
       expect(await mounted(page), 'rows that wait for their images').toEqual([0, 1, 2, 3, 4, 5, 6]);
-      for (const route of held.splice(0)) await (route.request().url().endsWith('?row=1') ? route.abort() : route.continue());
-      // Row 1 failed and takes no space. The row that this brings in still waits for its image.
+      const fails = route => selection === '-late-image-root' && route.request().url().endsWith('?row=1');
+      for (const route of held.splice(0)) await (fails(route) ? route.abort() : route.continue());
+      // Row 1 takes no space, because its image failed or its own height hides it.
       await page.waitForFunction(() => {
         const [first, , third] = Array.from(document.querySelectorAll('[data-testid^=row-]'), row => row.getBoundingClientRect().top);
         return Math.round(third - first) === 96;
       });
       await frames(page);
       expect(await mounted(page), 'rows after the images').toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-    }, '-late-image-root'));
+    }, selection));
   }
 }

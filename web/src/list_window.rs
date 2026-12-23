@@ -1,7 +1,7 @@
 //! Plan facts shared by cold projection and the browser window.
 use crate::control_emission::{choose, pick, when};
 use crate::events::reach::EdgeMargin;
-use crate::plan::{descendants, first_prop, first_style, scalar_literal, Plan};
+use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +27,7 @@ pub(crate) struct Window {
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
+    images: bool,
     pub lazy: bool,
     pub recycle: bool,
     pub item_only_key: bool,
@@ -153,12 +154,15 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let (tag, _) = crate::projection::nodes::plan_element(plan, &row).ok()?;
     let kind = NodeType::from_wire(row.node_type);
     let passive = matches!(kind, Some(View | Text | Image));
-    // A slot's height comes from its row, so a limit in percent would lose the list's height.
-    let relative = |s| has_style(&row, s) && style(&row, s).and_then(fixed_pixels).is_none();
+    // A slot's height comes from its row, so a height in percent would lose the list's height.
+    let texts = |b: exact_plan::BindingsRow| crate::active::access(plan, b.expr, Opcode::Str);
+    let percent = |id| plan.str(exact_plan::StrId(id)).contains('%');
+    let relative =
+        |s| (first_style(plan, &row, s).map(texts)).is_some_and(|t| t.into_iter().any(percent));
     (plan.regions_at(None, Some(arm)).next().is_none()
         && (passive || matches!(tag.as_str(), "a" | "button"))
         && in_flow(&row)
-        && ![MinHeight, MaxHeight].into_iter().any(relative)
+        && ![Height, MinHeight, MaxHeight].into_iter().any(relative)
         && allows(&row, Display, &["block", "flex", "grid"]))
     .then_some(())?;
     // The platform button bezel can impose its own minimum height.
@@ -242,6 +246,8 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
         None => None,
     };
+    let image = |node: &NodesRow, _| node.node_type == Image as u8;
+    let images = image(&row, 0) || descendants(plan, parent, row.arm, 0, &image);
     let edge_margin =
         end && fixed.is_none() || (start || end) && margin.is_none_or(EdgeMargin::nonzero);
     let fragments = fragment_children || row_id(&row, 0);
@@ -274,6 +280,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         end,
         edge_margin,
         margin,
+        images,
         lazy,
         recycle,
         item_only_key,
@@ -301,15 +308,8 @@ fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
                 Some(PropId::Href | PropId::Focusable | PropId::Selectable | PropId::TabIndex)
             )
     }) || kind == Some(NodeType::Text)
-        && !matches!(
-            first_style(plan, node, StyleId::UserSelect)
-                .and_then(|b| exact_plan::bytecode::instructions(plan.code(b.expr))
-                    .next()?
-                    .ok())
-                .filter(|instruction| instruction.op == Opcode::Str)
-                .map(|instruction| plan.str(exact_plan::StrId(instruction.args[0] as u32))),
-            Some("none")
-        )
+        && first_style(plan, node, StyleId::UserSelect).and_then(|b| literal_string(plan, b.expr))
+            != Some("none")
 }
 
 pub(crate) fn visit_list(plan: &Plan, id: NodesId) -> bool {
@@ -560,6 +560,7 @@ window_flags! {
     fragment_children => window.fragment_children,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,
+    images => window.images && window.measured,
     no_recycle => !window.recycle,
 }
 
@@ -1135,6 +1136,7 @@ pub(crate) fn runtime(
             selection.measured_element,
         );
         let template = crate::routes::select_template(&template, "window-kept", kept);
+        let template = crate::routes::select_template(&template, "window-image", selection.images);
         let extent = crate::control_emission::parts(
             &template,
             &[

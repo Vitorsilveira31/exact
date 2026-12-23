@@ -54,7 +54,10 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
             measured,
         ),
         ("", r#"button press=select(i) appearance="none""#, measured),
+        ("", "row min-height=(i > 5 ? 36 : 24)", measured),
         ("", r#"row height=36 max-height="50%""#, none),
+        ("", r#"row height="50%""#, none),
+        ("", r#"row height=(i > 5 ? "50%" : "auto")"#, none),
         ("", r#"row height=36 position="relative" top=4"#, none),
         (r#"scroll-snap-type="y mandatory""#, "row height=36", none),
     ] {
@@ -81,6 +84,7 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
         if let Some(window) = admitted {
             assert_eq!(window.pitch, 36.);
             assert!(window.pins || !row.starts_with("button"));
+            assert_eq!(window.images, row.starts_with("image"));
         }
     }
 }

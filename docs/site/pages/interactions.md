@@ -231,7 +231,7 @@ component Groceries:
 - Every host draws a virtualized list and sends `reachstart` and `reachend`.
 - iOS, macOS and Android draw swipe to delete. The web and Linux refuse it.
 - The web refuses a `list` with a `for` that is not virtualized.
-- The web draws every row of a virtualized list that snaps. It does the same when the row's own element is positioned, is a field or a video, or has a `min-height` or `max-height` in percent.
+- The web draws every row of a virtualized list that snaps. It does the same when the row's own element is positioned, is a field or a video, or has a `height`, `min-height` or `max-height` in percent.
 
 ### Confirm before removing a row
 
