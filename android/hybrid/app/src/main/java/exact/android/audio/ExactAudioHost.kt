@@ -57,14 +57,17 @@ internal class ExactAudioHost(private val context: Context, private val address:
             val src = String(ByteArray(length).also(buf::get), Charsets.UTF_8)
             val old = sounds[node]
             val sound = if (old?.generation == generation && old.src == src) old else Sound(node, generation, src)
-            // A sound that ended starts over when the app plays it again.
-            if (sound.has(PAUSED) && flags and PAUSED == 0) sound.ended = false
+            // Playing again starts a sound that ended over, and opens one that failed.
+            val plays = sound.has(PAUSED) && flags and PAUSED == 0
+            if (plays) sound.ended = false
             sound.flags = flags
             sound.volume = volume
             sound.rate = rate
             if (sound !== old) {
                 old?.let(::release)
                 sounds[node] = sound
+                open(sound)
+            } else if (plays && sound.player == null) {
                 open(sound)
             }
             sync(sound)
@@ -111,7 +114,7 @@ internal class ExactAudioHost(private val context: Context, private val address:
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build(),
             )
-            if (player.open(context, sound.src, sound.has(BUNDLED), address)) {
+            if (player.open(context, sound.src, sound.has(BUNDLED), TYPES, address)) {
                 player.prepareAsync()
             } else {
                 fail(sound, "has a source that it may not open")
@@ -165,5 +168,6 @@ internal class ExactAudioHost(private val context: Context, private val address:
         const val MUTED = 1 shl 2
         const val BUNDLED = 1 shl 4
         const val COVERED = 1 shl 6
+        val TYPES = arrayOf(".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg")
     }
 }

@@ -212,6 +212,8 @@ impl Mirror {
                 masks,
                 #[cfg(all(exact_native, exact_video))]
                 video: None,
+                #[cfg(all(exact_native, exact_audio))]
+                audio: None,
             };
         }
         let whole = frame_kind != 0;

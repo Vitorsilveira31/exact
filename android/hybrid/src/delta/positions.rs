@@ -257,6 +257,14 @@ impl Session {
         if !self.live_videos.is_empty() || !_rev.videos.is_empty() {
             return false;
         }
+        #[cfg(all(exact_native, exact_audio))]
+        if !self
+            .snapshot
+            .rows::<exact_scene::AudioPlayback>()
+            .is_empty()
+        {
+            return false;
+        }
         #[cfg(exact_vectors)]
         if !self.live_vectors.is_empty() || !_rev.vectors.is_empty() {
             return false;

@@ -7,7 +7,7 @@ mod wire;
 /// Runs the source selection of `build.sh` for an app with a video, with images, both or neither.
 #[cfg(unix)]
 #[test]
-fn media_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
+fn each_kind_of_media_links_only_its_own_player_and_reader() {
     let hybrid = env!("CARGO_MANIFEST_DIR");
     let recipe = std::fs::read_to_string(format!("{hybrid}/build.sh")).unwrap();
     let block = |test: &str| {
@@ -19,18 +19,29 @@ fn media_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
     let script = format!(
         "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_image_events=0\n\
          has_image_sizes=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
-         set --\n{}{}printf '%s\\n' \"$@\"",
+         set --\n{}{}{}printf '%s\\n' \"$@\"",
+        block(r#""$has_audio" = "1""#),
         block(r#""$has_video$has_audio" != "00""#),
         block(r#""$has_images" = "1""#)
     );
     for (video, audio, images, expected) in [
         ("1", "0", "0", &["MediaSource.kt", "AppFiles.kt"][..]),
-        ("0", "1", "0", &["MediaSource.kt", "AppFiles.kt"]),
+        (
+            "0",
+            "1",
+            "0",
+            &["ExactAudioHost.kt", "MediaSource.kt", "AppFiles.kt"],
+        ),
         (
             "1",
             "1",
             "1",
-            &["MediaSource.kt", "AppFiles.kt", "AppImages.kt"],
+            &[
+                "ExactAudioHost.kt",
+                "MediaSource.kt",
+                "AppFiles.kt",
+                "AppImages.kt",
+            ],
         ),
         ("0", "0", "1", &["AppFiles.kt", "AppImages.kt"]),
         ("0", "0", "0", &[]),
@@ -46,7 +57,9 @@ fn media_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
         let names: Vec<_> = sources
             .lines()
             .filter_map(|path| path.rsplit('/').next())
-            .filter(|name| name.starts_with("App") || *name == "MediaSource.kt")
+            .filter(|name| {
+                name.starts_with("App") || ["ExactAudioHost.kt", "MediaSource.kt"].contains(name)
+            })
             .collect();
         assert_eq!(
             names, expected,

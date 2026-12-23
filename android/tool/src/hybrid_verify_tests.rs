@@ -1080,51 +1080,41 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
     .unwrap_err();
     assert!(err.contains("unexpected hybrid APK entry"), "{err}");
 
-    // Seed: per-clip (> 10 MiB) and total (> 32 MiB) video bounds fail closed.
+    // Seed: per-clip (> 10 MiB) and total (> 32 MiB) media bounds fail closed.
     let too_big_clip = vec![0xAAu8; (10 * 1024 * 1024) + 1];
-    let clip_err = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
-            ("assets/app_assets/videos/huge.mp4", &too_big_clip, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &clip_err,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.video", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("exceeds per-clip limit"), "{err}");
-
     let chunk = vec![0x55u8; 9 * 1024 * 1024];
-    let total_err = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", minimal_plan_bytes(), 0),
-            ("assets/app_assets/videos/a.mp4", &chunk, 0),
-            ("assets/app_assets/videos/b.mp4", &chunk, 0),
-            ("assets/app_assets/videos/c.mp4", &chunk, 0),
-            ("assets/app_assets/videos/d.mp4", &chunk, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &total_err,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.video", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("bundled video assets total"), "{err}");
+    for (kind, extension) in [("video", "mp4"), ("audio", "wav")] {
+        let refusal = |clips: &[&Vec<u8>]| {
+            let names: Vec<_> = (0..clips.len())
+                .map(|n| format!("assets/app_assets/media/{n}.{extension}"))
+                .collect();
+            let mut entries: Vec<(&str, &[u8], u16)> = vec![
+                ("AndroidManifest.xml", b"manifest", 0),
+                ("resources.arsc", b"res", 0),
+                ("classes.dex", &dex, 0),
+                ("assets/app.plan", minimal_plan_bytes(), 0),
+            ];
+            for (name, clip) in names.iter().zip(clips) {
+                entries.push((name, clip, 0));
+            }
+            entries.push(("lib/arm64-v8a/libexact_android.so", &so, 0));
+            verify_hybrid_with(
+                &build_zip(&entries, true),
+                &HybridVerifyOptions::default(),
+                &exp,
+                &MockTools::plain("com.exact.video", false),
+            )
+            .unwrap_err()
+        };
+        let err = refusal(&[&too_big_clip]);
+        assert!(err.contains(&format!("bundled {kind} asset")), "{err}");
+        assert!(err.contains("exceeds per-clip limit"), "{err}");
+        let err = refusal(&[&chunk; 4]);
+        assert!(
+            err.contains(&format!("bundled {kind} assets total")),
+            "{err}"
+        );
+    }
 }
 
 #[test]

@@ -874,7 +874,7 @@ internal class ExactVideoHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             )
-            if (!mp.open(context, spec.src, spec.bundled, address)) {
+            if (!mp.open(context, spec.src, spec.bundled, arrayOf(".mp4", ".m4v"), address)) {
                 mp.release()
                 return
             }

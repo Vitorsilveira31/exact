@@ -38,7 +38,8 @@ fn the_list_follows_each_sound_and_its_page() {
 routes nav
   home "/" Home
     detail "/detail" Detail
-    sheet "/sheet" Sheet present=sheet
+    sheet "/sheet" Sheet modal
+    full "/full" Sheet fullscreen
   notfound NotFound
 
 component App
@@ -130,18 +131,56 @@ component NotFound
     assert!(session.back(30));
     assert_eq!(next(&mut session).0, None, "nothing changed for the sounds");
 
-    assert!(session.open_url_at("/detail", 40));
     let covered = |row: &Audio| Audio {
         flags: row.flags | AUDIO_COVERED,
         ..row.clone()
     };
     let hidden = vec![covered(&playing), covered(wind)];
-    assert_eq!(next(&mut session).0, Some(hidden), "a page hides both");
-    assert!(session.back(50));
-    let (shown, _, remove) = next(&mut session);
-    assert_eq!(shown, Some(vec![playing, wind.clone()]));
+    let shown = vec![playing, wind.clone()];
+    let mut remove = None;
+    for page in ["/full", "/detail"] {
+        assert!(session.open_url_at(page, 40));
+        let list = next(&mut session).0;
+        assert_eq!(list.as_ref(), Some(&hidden), "{page} hides both");
+        assert!(session.back(50));
+        let (list, _, button) = next(&mut session);
+        assert_eq!(list.as_ref(), Some(&shown), "back from {page}");
+        remove = button;
+    }
 
     let (revision, node, generation) = remove.unwrap();
     assert!(session.press(revision, node, generation, 60));
     assert_eq!(next(&mut session).0, Some(vec![wind.clone()]));
+}
+
+/// A frame that only moves nodes has a short form without the list.
+#[cfg(all(exact_native, exact_audio))]
+#[test]
+fn a_move_never_hides_a_change_of_the_sound() {
+    let mut session = boot(
+        r#"component App
+  state step = 0
+  action go
+    step = step + 1
+  view
+    column width="100%" height="100%"
+      audio "assets/song.mp3" volume=(step / 10)
+      view position="absolute" left=(step * 10) top=200 width=20 height=20
+      button press=go testId="go"
+        text "Go"
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(session.take_and_acknowledge_delta().unwrap());
+    let button = mirror.by_test_id("go").unwrap();
+    let generation = mirror.nodes[&button].generation;
+    for step in 1..=3 {
+        assert!(session.press(mirror.revision, button, generation, step * 10));
+        let list = mirror
+            .apply(session.take_and_acknowledge_delta().unwrap())
+            .audio;
+        let volume = list.expect("the list follows its sound")[0].volume;
+        assert_eq!(volume, step as f32 / 10.0);
+    }
 }

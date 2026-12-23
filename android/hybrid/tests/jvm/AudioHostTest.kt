@@ -1,10 +1,14 @@
 package exact.android
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.MediaPlayer
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
 
 /** Sends `ExactAudioHost` the lists of a session and reads what its players were told. */
 object AudioHostTest {
@@ -17,9 +21,12 @@ object AudioHostTest {
 
     private class Row(val flags: Int, val volume: Float = 1f, val rate: Float = 1f, val src: String = SONG)
 
+    private val files = Files.createTempDirectory("exact-audio").toFile()
     private val context = object : Context() {
-        override fun getCacheDir() = File("cache")
-        override fun getFilesDir() = File("files")
+        override fun getCacheDir() = File(files, "cache")
+        override fun getFilesDir() = files
+        override fun registerReceiver(receiver: BroadcastReceiver, filter: IntentFilter): Intent? = null
+        override fun unregisterReceiver(receiver: BroadcastReceiver) {}
     }
     private val host = ExactAudioHost(context) { it }
 
@@ -62,9 +69,15 @@ object AudioHostTest {
         wind.prepared()
         expect(wind, "volume 1.0", "loop false")
         check(!wind.playing) { "a paused sound must stay silent when it is ready" }
+        // A sound that failed is opened again when the app plays it.
         wind.fail()
-        send(Row(0, src = "app:/assets/wind.ogg"))
+        send(Row(PAUSED, volume = 0.5f, src = "app:/assets/wind.ogg"))
         expect(wind, "release")
+        check(MediaPlayer.made.last() === wind) { "a paused sound must not open again" }
+        send(Row(0, src = "app:/assets/wind.ogg"))
+        val retry = MediaPlayer.made.last()
+        retry.prepared()
+        expect(retry, "asset", "volume 1.0", "loop false", "start")
 
         send(Row(0 or BUNDLED, src = "assets/rain.wav"))
         val rain = MediaPlayer.made.last()
@@ -84,8 +97,17 @@ object AudioHostTest {
         send()
         expect(again, "web $SONG", "volume 1.0", "loop false", "start", "release")
 
+        val saved = File(files, "data/song.mp3")
+        saved.parentFile.mkdirs()
+        saved.writeText("a saved song")
+        send(Row(0, src = "app:/data/song.mp3"))
+        expect(MediaPlayer.made.last(), "file")
+        files.deleteRecursively()
+
         val players = MediaPlayer.made.size
-        for (src in listOf("file:///data/song.mp3", "app:/data/missing.mp3", "app:/assets/../song.mp3")) send(Row(0, src = src))
+        for (src in listOf(
+            "file:///data/song.mp3", "app:/data/missing.mp3", "app:/assets/../song.mp3", "app:/assets/clip.mp4",
+        )) send(Row(0, src = src))
         check(MediaPlayer.made.drop(players).all { it.calls == listOf("release") }) { "a refused source opens nothing" }
 
         val other = ByteBuffer.allocate(8)
