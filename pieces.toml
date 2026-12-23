@@ -1463,6 +1463,7 @@ grow = [
   [5, "5 lines tell a build whether an app can ever set navigationBar to none, so that other apps link no code for it. host/macos: 20 lines leave the Back item out of the toolbar while the page in front hides its bar, in windows, sheets and splits inside a tab."],
   [49, "UIKit keeps VoiceOver hints current on controls in the scene and on native tabs without changing names, values or badges."],
   [60, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
+  [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
 ]
 
 [[piece]]
