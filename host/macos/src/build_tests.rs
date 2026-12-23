@@ -57,6 +57,12 @@ fn seeded_shared_development_host_links_no_playback_controls() {
 }
 
 #[test]
+fn the_shared_development_host_has_the_services_menu() {
+    let shared = crate::select::dynamic_dev_selection(crate::DEFAULT_MIN_OS);
+    assert!(super::emit_links(&shared).1.contains("NSApp.servicesMenu"));
+}
+
+#[test]
 fn only_an_app_with_an_image_or_a_video_gets_the_reader_of_app_files() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
