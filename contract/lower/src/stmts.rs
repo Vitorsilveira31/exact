@@ -347,10 +347,13 @@ impl Lowerer<'_> {
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
                 let args = expr::command_args(name, args);
-                if let ("share", [_, _, _, Some(Expr::List(files, _))]) =
-                    (name.as_str(), args.as_slice())
-                {
-                    share_files(&self.root.view, files, self.sites.as_mut())?;
+                if let ("share", [_, _, _, Some(files)]) = (name.as_str(), args.as_slice()) {
+                    if let Some(sites) = &mut self.sites {
+                        sites.share_files.insert(files.span());
+                    }
+                    if let Expr::List(files, _) = files {
+                        share_files(&self.root.view, files, self.sites.as_mut())?;
+                    }
                 }
                 if name == "scrollIntoView" {
                     crate::collection::check_reveal(self.reveal_view, &args)?;

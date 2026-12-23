@@ -190,13 +190,21 @@ impl SourceMap {
             self.sources
                 .resolve(contract_lower::LowerError { id, message, span }.into())
         };
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            return Err(sites
-                .share_paths
+        let shared = match target {
+            "ios" | "macos" => &sites.share_paths,
+            "android" => &sites.share_files,
+            _ => &Default::default(),
+        };
+        if !shared.is_empty() {
+            let message = if target == "android" {
+                "`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`.".to_owned()
+            } else {
+                format!(
+                    "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
+                     Share text with `text=` or a picture with `files=[\"#id\"]`."
+                )
+            };
+            return Err(shared
                 .iter()
                 .map(|&span| refusal("share-file-target", span, message.clone()))
                 .collect());

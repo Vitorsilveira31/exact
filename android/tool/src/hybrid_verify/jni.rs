@@ -1,5 +1,7 @@
 use super::{parse_nm_symbol_line, HashSet, Result};
-use exact_core_plan::{lists, needs_date_picker, open_url_required, wakelock_required};
+use exact_core_plan::{
+    lists, needs_date_picker, open_url_required, share_required, wakelock_required,
+};
 use exact_plan::Plan;
 
 pub(super) fn product(
@@ -57,7 +59,18 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
         ("PageNative", page, &["set"]),
         ("ExactPageStubKt", false, &[]),
         ("WallClockNative", wall_clock, &["create", "refresh"]),
-        ("OpenUrlNative", open_url_required(plan), &["take"]),
+        (
+            "HapticNative",
+            exact_core_plan::haptic_commands_required(plan),
+            &["take"],
+        ),
+        ("HapticsStubKt", false, &[]),
+        (
+            "OpenUrlNative",
+            open_url_required(plan) || share_required(plan),
+            &["take"],
+        ),
+        ("ShareStubKt", false, &[]),
     ];
     let exports: HashSet<_> = symbols
         .lines()

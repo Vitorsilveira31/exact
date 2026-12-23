@@ -1457,7 +1457,7 @@ names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker
 `share(title=, text=, url=, files=)` opens the system share sheet. Pass
 `text=` for a message or `url=` for a link. On iOS and macOS, each
 `"#id"` in `files=` shares a picture of that element as it appears on
-screen. The web rejects `files=`.
+screen. The web and Android reject `files=`.
 
 ```contract
 component App:

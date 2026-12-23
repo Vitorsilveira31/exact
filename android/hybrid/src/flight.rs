@@ -56,6 +56,24 @@ impl FlightState {
     }
 }
 
+/// The title, and the one text an Android app reads from a share: the words, then the link.
+/// The Activity refuses a request that leaves no text, as it does a picture or a file.
+#[cfg(exact_android_share)]
+fn share_text(request: exact_core_engine::ShareRequest<u32>) -> Option<[String; 2]> {
+    let mut text = request.text;
+    if let Some(url) = request.url {
+        let named = crate::window::url_named(&url);
+        if named == "file:" || !named.ends_with(':') {
+            return None;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&url);
+    }
+    request.pictures.is_empty().then_some([request.title, text])
+}
+
 impl Session {
     #[cfg(any(exact_android_open_url, exact_list_reveals, exact_field_commands))]
     fn queue_commands(&mut self, shown: Option<Acknowledgement>) {
@@ -67,14 +85,21 @@ impl Session {
         #[cfg(exact_android_open_url)]
         {
             let epoch = self.engine.seen_auth_epoch();
-            if self.open_urls.0 != epoch {
-                self.open_urls = (epoch, Vec::new());
+            if self.launches.0 != epoch {
+                self.launches = (epoch, Vec::new());
             }
         }
         for command in commands {
             match command {
                 #[cfg(exact_android_open_url)]
-                OpenUrl(url) => self.open_urls.1.push(url),
+                OpenUrl(url) => self.launches.1.push(url),
+                // NUL starts no URL, so it marks a share and ends the title.
+                #[cfg(exact_android_share)]
+                Share(request) => {
+                    let [title, text] = request.and_then(|r| share_text(*r)).unwrap_or_default();
+                    let title = title.replace('\0', "");
+                    self.launches.1.push(format!("\0{title}\0{text}"));
+                }
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
                 #[cfg(exact_field_commands)]

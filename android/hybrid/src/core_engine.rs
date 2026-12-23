@@ -104,10 +104,16 @@ pub(crate) fn boot_with_plan(
 #[cfg(not(exact_core_product))]
 fn check_presenters(plan: &Plan) -> Result<(), String> {
     use exact_core_link as link;
-    use exact_core_plan::{native_tables, needs_date_picker, open_url_required, presentation};
+    use exact_core_plan::{
+        native_tables, needs_date_picker, open_url_required, presentation, share_required,
+    };
     let native = cfg!(exact_native);
     let reason = if !cfg!(exact_android_open_url) && open_url_required(plan) {
         "Android openURL requires --cfg exact_android_open_url"
+    } else if !cfg!(exact_android_share) && share_required(plan) {
+        "Android share requires --cfg exact_android_share"
+    } else if !cfg!(exact_android_haptics) && exact_core_plan::haptic_commands_required(plan) {
+        "Android haptic requires --cfg exact_android_haptics"
     } else if !cfg!(exact_canvas_images) && link::plan_uses_images(plan) {
         "node.Image requires --cfg exact_canvas_images on Android"
     } else if cfg!(exact_canvas_images) && !native && link::plan_uses_image_events(plan) {

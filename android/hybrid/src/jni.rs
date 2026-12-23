@@ -522,6 +522,19 @@ unsafe fn window_font(env: JNIEnv, words: JWindowFont) -> Option<exact_core::sty
     font
 }
 
+#[cfg(exact_android_haptics)]
+session_jni!(Java_exact_android_HapticNative_take(
+    env, session: &mut Session
+) -> JByteArray, fallback(ptr::null_mut()) {
+    let mut kinds = Vec::new();
+    session.engine.take_haptics(|kind| kinds.push(kind));
+    if kinds.is_empty() {
+        ptr::null_mut()
+    } else {
+        new_byte_array(env, &kinds)
+    }
+});
+
 session_jni!(Java_exact_android_Native_takeKept(
     env, session: &mut Session
 ) -> JByteArray, fallback(ptr::null_mut()) {
@@ -1191,12 +1204,12 @@ pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
     let Some(session) = (handle as *mut Session).as_mut() else {
         return ptr::null_mut();
     };
-    let (issued, urls) = &mut session.open_urls;
+    let (issued, launches) = &mut session.launches;
     let mut result = ptr::null_mut();
-    if *issued == epoch as u64 && !urls.is_empty() {
-        result = new_string_array(env, urls);
+    if *issued == epoch as u64 && !launches.is_empty() {
+        result = new_string_array(env, launches);
     }
-    urls.clear();
+    launches.clear();
     result
 }
 

@@ -504,8 +504,9 @@ fn link_product<const EMIT: bool>(
     let used = &admission.used;
     let has = |key: &str| used.contains_key(key);
     let android = host == AdmissionHost::AndroidCanvas;
-    if android && has("command.openURL") && !exact_core_plan::ANDROID_URL_BRIDGE {
-        return Err("Android openURL requires --cfg exact_android_open_url".into());
+    let leaves_app = has("command.openURL") || has("command.share");
+    if android && leaves_app && !exact_core_plan::ANDROID_URL_BRIDGE {
+        return Err("Android openURL and share require --cfg exact_android_open_url".into());
     }
     native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
@@ -779,8 +780,7 @@ fn link_product<const EMIT: bool>(
     select(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
-            || (android || apple) && (plan_uses_element_scroll(p) || has("command.openURL"))
-            || apple && has("command.share")
+            || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));

@@ -374,10 +374,10 @@ echo "[2/6] Building libexact_android.so (aarch64-linux-android, profile=$profil
 # Decode the plan once. The answers follow the query order.
 host_tool exact-core-link \
     --has-images --has-clock --has-wall-clock --has-app-sources --has-video --has-video-controls --has-audio --has-transforms --has-gradients --has-scene-overflow --has-rounded-clips --has-scroll-snap --has-layout-motion --has-list-reveals --has-field-commands --has-list-placement "--has-clipboard-writer=$app_dir/app.json" --has-hrefs --has-vectors --has-fonts \
-    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-image-sizes --has-page --has-bundle-version \
+    --has-font-typography --has-text-decoration --has-text-box --material-sp --has-color-scheme --has-accent-color --has-colour-roles --has-dialogs --has-popovers --has-invokers --has-date-picker --has-routes --tier2-text --has-markdown --has-paragraphs --has-inline-controls --has-wakelock --has-root-settings --has-field-sizing --has-image-events --has-image-sizes --has-page --has-bundle-version --has-haptic-commands --has-share \
     "$stage/assets/app.plan" > "$stage/plan-flags"
 read -r has_images has_clock has_wall_clock has_ibc has_video has_video_controls has_audio has_transforms has_gradients has_scene_overflow has_rounded_clips has_scroll_snap has_layout_motion has_list_reveals has_field_commands has_placement has_clipboard has_hrefs has_vectors has_fonts \
-    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_image_sizes has_page has_bundle_version < "$stage/plan-flags"
+    has_font_typography has_text_decoration has_text_box material_sp has_color_scheme has_accent_color has_colour_roles has_dialogs has_popovers has_invokers has_date_picker has_routes has_tier2 has_markdown has_paragraphs has_inline_controls has_wakelock has_root_settings has_field_sizing has_image_events has_image_sizes has_page has_bundle_version has_haptics has_share < "$stage/plan-flags"
 # The installed version travels with the launch sample before the first frame.
 version_source=clock/InstalledVersionStub.kt
 if [ "$has_bundle_version" = "1" ]; then
@@ -500,6 +500,9 @@ fi
 if [ "$has_open_url" = 1 ]; then
     rustflags="--cfg exact_android_open_url $rustflags"
 fi
+if [ "$has_share" = 1 ]; then
+    rustflags="--cfg exact_android_share $rustflags"
+fi
 if [ "$has_root_settings" = 1 ]; then
     rustflags="--cfg exact_root_settings $rustflags"
 fi
@@ -559,6 +562,9 @@ jni_map_file="$storage/jni.map"
 if [ "$has_image_sizes" = "1" ]; then
     rustflags="--cfg exact_android_image_sizes $rustflags"
 fi
+if [ "$has_haptics" = 1 ]; then
+    rustflags="--cfg exact_android_haptics $rustflags"
+fi
 for option in \
     "$has_dialogs:dialogs" \
     "$has_popovers:popovers" \
@@ -575,7 +581,8 @@ for option in \
     "$has_page:page" \
     "$has_image_sizes:images" \
     "$has_placement:placement" \
-    "$has_open_url:url"
+    "$has_open_url:url" \
+    "$has_haptics:haptics"
 do
     if [ "${option%%:*}" = 1 ]; then
         jni_map_file="${jni_map_file%.map}-${option#*:}.map"
@@ -593,6 +600,9 @@ done
     fi
     if [ "$has_open_url" = 1 ]; then
         echo "    Java_exact_android_OpenUrlNative_take;"
+    fi
+    if [ "$has_haptics" = 1 ]; then
+        echo "    Java_exact_android_HapticNative_take;"
     fi
     if [ "$has_root_settings" = 1 ]; then
         echo "    Java_exact_android_SettingsNative_createApp;"
@@ -800,6 +810,12 @@ set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 for f in "$host_dir"/*.kt; do
     base=$(basename "$f")
+    if [ "$base" = HapticsStub.kt ] && [ "$has_haptics" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/haptics/Haptics.kt"
+    fi
+    if [ "$base" = ShareStub.kt ] && [ "$has_share" = 1 ]; then
+        f="$root/android/hybrid/app/src/main/java/exact/android/url/Share.kt"
+    fi
     if [ "$base" = OpenUrlStub.kt ] && [ "$has_open_url" = 1 ]; then
         set -- "$@" "$nv_stage/src/url/OpenUrlGrants.kt"
         f="$root/android/hybrid/app/src/main/java/exact/android/url/OpenUrl.kt"
@@ -1216,7 +1232,8 @@ compile_host() {
     rm -f "$stage/classes/exact/android/PopoverStubKt.class"
     rm -f "$stage/classes/exact/android/RoundedClipsStubKt.class" "$stage/classes/exact/android/VirtualHitTestStubKt.class" \
         "$stage/classes/exact/android/InlineControlsStubKt.class"
-    rm -f "$stage/classes/exact/android/OpenUrlStubKt.class"
+    rm -f "$stage/classes/exact/android/HapticsStubKt.class" "$stage/classes/exact/android/OpenUrlStubKt.class" \
+        "$stage/classes/exact/android/ShareStubKt.class"
     rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class"
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"

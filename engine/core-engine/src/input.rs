@@ -1214,10 +1214,10 @@ where
             }
         }
         let did_reset = session.take_did_reset() && window.record_reset(plan);
-        // A later timer in this clock batch can already open a URL for the new account.
+        // A later timer in this clock batch can already open a URL or share for the new account.
         #[cfg(not(exact_core_no_std))]
         if did_reset {
-            Self::discard_android_urls(Some(session), window);
+            Self::discard_android_launches(Some(session), window);
         }
         let commands = session.drain_named_commands("openWindow");
         let mut opened_windows = Vec::new();

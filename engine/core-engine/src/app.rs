@@ -4,6 +4,7 @@
 //! Zero process-wide mutable state (`P12`, `LLP 1172.017` E11): each host/app owns its
 //! own `Arc<ExactApp>` instance; two `ExactApp` handles in the same process share nothing.
 
+use exact_core_plan::host_facts::NATIVE_SHARE;
 use exact_core_plan::{IntoPlan, PlanInput, PlanRef};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -587,18 +588,23 @@ where
 
     // A window can cross the fence before collection, behind an older
     // publication or while the host applies this one. Keep other commands.
-    pub(super) fn discard_android_urls(
+    pub(super) fn discard_android_launches(
         session: Option<&mut exact_core_plan::Session<DATA, SELECT>>,
         window: &mut crate::WindowState,
     ) {
         fn kept<Id, Target>(command: &crate::HostCommand<Id, Target>) -> bool {
-            !matches!(command, crate::HostCommand::OpenUrl(_))
+            use crate::HostCommand::{OpenUrl, Share};
+            !matches!(command, OpenUrl(_)) && !(NATIVE_SHARE && matches!(command, Share(_)))
         }
         if const { !exact_core_plan::ANDROID_URL_BRIDGE } {
             return;
         }
         if let Some(session) = session {
-            session.drain_command_overloads(|name, n| name == "openURL" && n == 1);
+            session.drain_command_overloads(|name, n| match name {
+                "openURL" => n == 1,
+                "share" => NATIVE_SHARE,
+                _ => false,
+            });
         }
         window.pending_host_commands.retain(kept);
         window.resolved_host_commands.retain(kept);
@@ -636,7 +642,7 @@ where
             return false;
         }
         self.window.seen_auth_epoch = epoch;
-        Self::discard_android_urls(self.session.as_mut(), &mut self.window);
+        Self::discard_android_launches(self.session.as_mut(), &mut self.window);
         // Drop all pre-fence queued inputs and rotate async reply authority (`P14`).
         // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
         // `apply_local_fence_reset` mints disjoint VisitIds and fresh mounted node ids.

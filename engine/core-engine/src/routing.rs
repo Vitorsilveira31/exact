@@ -582,7 +582,7 @@ where
         );
         if broadcast && verdict == Verdict::Accepted && self.window.record_reset(&self.plan) {
             #[cfg(not(exact_core_no_std))]
-            Self::discard_android_urls(self.session.as_mut(), &mut self.window);
+            Self::discard_android_launches(self.session.as_mut(), &mut self.window);
             self.broadcast_auth_fence_if_attached();
         }
         self.record(Cause::Open(self.url.clone()), verdict, writes);

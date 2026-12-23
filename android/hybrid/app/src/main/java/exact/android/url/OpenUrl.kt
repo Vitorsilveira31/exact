@@ -55,14 +55,19 @@ internal fun openUrlScheme(text: String): String? {
         else -> scheme.takeIf { it in openUrlGrants }
     }
 }
-
-internal fun ExactActivity.drainOpenUrls(handle: Long, app: Long, active: () -> Boolean) {
+internal fun ExactActivity.drainActions(handle: Long, app: Long, active: () -> Boolean) {
+    if (HAPTIC_COMMANDS) drainHaptics(handle, active)
     val epoch = Native.appAuthEpoch(app)
     val urls = OpenUrlNative.take(handle, epoch) ?: return
     postOwnerResult {
         for (text in urls) {
             if (!active() || isDestroyed || isFinishing) return@postOwnerResult
             if (epoch != Native.appAuthEpoch(app)) return@postOwnerResult
+            // The engine marks a share with NUL, which starts no URL.
+            if (SHARE_COMMANDS && text.startsWith('\u0000')) {
+                share(text)
+                continue
+            }
             val scheme = openUrlScheme(text)
             if (scheme == null) {
                 Log.w("Exact", "URL refused. Check open_url.schemes in app.json.")
