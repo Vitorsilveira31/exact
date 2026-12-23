@@ -1286,29 +1286,27 @@ pub(crate) fn viewport_meta(plan: &Plan, fragment: bool) -> Result<String, (usiz
 }
 
 impl MountedIds {
-    // Shared calls can supply different IDs at one site. Count printed names
-    // across all roots so a reference can precede its target.
+    // A reference can precede its target, including in another root.
     pub(super) fn check(
         &self,
         runner: &exact_core_engine::DevStyleSnapshot,
         census: &mut crate::census::Census,
     ) {
-        if self.references.is_empty() {
-            return;
-        }
-        let mut counts = std::collections::BTreeMap::new();
-        for name in &self.names {
-            *counts.entry(name).or_insert(0) += 1;
+        for (name, &(count, site, id)) in &self.names {
+            if count > 1 {
+                census.refuse(
+                    super::property_owner(runner, site, id),
+                    format!("id {name:?} matches {count} elements; give each target a distinct id"),
+                );
+            }
         }
         for (name, site, id) in &self.references {
-            let why = match counts.get(name) {
-                Some(1) => continue,
-                None => idref::nonconstant(),
-                Some(n) => format!(
-                    "id reference {name:?} matches {n} elements; give each target a distinct id"
-                ),
-            };
-            census.refuse(super::property_owner(runner, *site, *id), why);
+            if !self.names.contains_key(name) {
+                census.refuse(
+                    super::property_owner(runner, *site, *id),
+                    idref::nonconstant(),
+                );
+            }
         }
     }
 }
@@ -1417,9 +1415,7 @@ pub(crate) fn attribute_at(
             }
         };
         let attr = html_attribute("id", &name);
-        if shared {
-            ids.names.push(name);
-        }
+        ids.declare(plan, name, source, id);
         return Ok(attr);
     }
     if id == PropId::AccessibilityLabel
