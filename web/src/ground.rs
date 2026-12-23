@@ -28,6 +28,8 @@ fn covers(id: StyleId, style: &StyleProps) -> bool {
         Display => matches!(value, RowValue::Enum("block" | "flex" | "grid")),
         Visibility => value == RowValue::Enum("visible"),
         BackgroundClip => value == RowValue::Enum("border-box"),
+        // A person can drag such a root narrower than the page.
+        Resize => matches!(value, RowValue::Enum("none" | "vertical" | "block")),
         Top
         | Right
         | Bottom

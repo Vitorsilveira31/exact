@@ -310,7 +310,7 @@ component App:
     };
     check(fixed, "background-color:#102a43ff", false);
     check(
-        &format!(r#"width="100%" margin=0 position="relative" top=0 {fixed}"#),
+        &format!(r#"width="100%" margin=0 position="relative" top=0 resize="vertical" {fixed}"#),
         "background-color:#102a43ff",
         false,
     );
@@ -344,6 +344,7 @@ component App:
         r#"width="50%""#,
         r#"width=(on ? "50%" : "100%")"#,
         r#"display="none""#,
+        r#"overflow="auto" resize="horizontal""#,
         "margin=8",
         "border-radius=8",
         "opacity=0.5",
