@@ -4,15 +4,15 @@
 // module when it first shows the route and never again. Nothing violates the policy before or
 // after a reload, a tampered module never runs, text typed while the modules load is kept, a
 // press held while the modules load sends what its fields held when it was pressed and keeps
-// what it wrote into them, and a press held for a fetch that fails is refused while the next
-// press fetches again and lands once (LLP 1177.022 I1, I2). A navigation waiting for its
-// route's module is dropped when Back or a new visit supersedes it. A cold entry reads
-// its query as the monolithic publication does, and an app that only reads data splits and
-// navigates the same way, drawing both branches of its item route and a home branch on a query
-// that names a route. A stack view whose `notfound` screen the compiler wrote draws both
-// branches of its item route from the item's module. The loader's manifest work is counted
-// at 8, 64 and 512 units against LLP 1177.022 §4.3, and loaders that fetch twice or scan the
-// manifest are refused.
+// what it wrote into them, a held click changes its checkbox once, and a press held for a fetch
+// that fails is refused while the next press fetches again and lands once (LLP 1177.022 I1, I2).
+// A navigation waiting for its route's module is dropped when Back or a new visit supersedes it.
+// A cold entry reads its query as the monolithic publication does, and an app that only reads
+// data splits and navigates the same way, drawing both branches of its item route and a home
+// branch on a query that names a route. A stack view whose `notfound` screen the compiler wrote
+// draws both branches of its item route from the item's module. The loader's manifest work is
+// counted at 8, 64 and 512 units against LLP 1177.022 §4.3, and loaders that fetch twice or scan
+// the manifest are refused.
 import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
@@ -663,6 +663,26 @@ for (const engine of Object.keys(engines)) {
 
   test(`${engine} a press held after a clearing press leaves the cleared field empty`, async () => {
     stayedCleared(await clearedEarly(await suiteBrowser(engine, engines[engine]), undefined, true));
+  }, 120000);
+
+  test(`${engine} a checkbox changes once for each click held while the modules load`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(sites.read.out, async origin => {
+      const {page, errors} = await openPage(browser);
+      const held = Promise.withResolvers();
+      await page.route('**/regions/**', async route => { await held.promise; await route.fallback(); });
+      await page.goto(origin, {waitUntil: 'domcontentloaded'});
+      const box = page.getByTestId('keep');
+      await box.click();
+      await page.getByTestId('clear').click();
+      await box.press('Space');
+      await box.click();
+      held.resolve();
+      await page.waitForFunction(() => document.querySelector('[data-testid=changes]').textContent.length > 2);
+      assert.deepEqual([await page.getByTestId('changes').textContent(), await box.isChecked()], ['101', true]);
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
   }, 120000);
 
   test(`${engine} a replace that starts a visit supersedes a pending navigation`, async () => {
