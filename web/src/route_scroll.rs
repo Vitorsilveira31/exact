@@ -320,9 +320,10 @@ pub(crate) fn scroll_selector(plan: &Plan, kinds: &[usize], literal: bool) -> St
             selectors.push(format!("[data-k^=n{id}]"));
         } else {
             selectors.push(format!(r#"[data-k=n{id}],[data-k^="n{id}["]"#));
-            let arm = plan.nodes.get(id).unwrap().arm;
-            if (plan.arm_path(arm)).any(|(arm, _)| plan.component_defs.iter().any(|d| d.arm == arm))
-            {
+            // A slot's content belongs to the component that wrote it.
+            let arms = plan.lexical_arms(plan.nodes.get(id).unwrap().arm);
+            let shared = |arm| plan.component_defs.iter().any(|def| def.arm == arm);
+            if arms.iter().any(|(arm, _)| shared(*arm)) {
                 selectors.push(format!(r#"[data-k^="n{id}:"]"#));
             }
         }

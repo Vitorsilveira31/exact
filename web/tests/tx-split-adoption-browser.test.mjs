@@ -809,6 +809,28 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
+    // Forward to an interrupted link keeps the tab that the link left, not the opening one.
+    {
+      const {targetId, evaluate} = await openPage('/away');
+      const [b] = held = [{text: 'id:"b"', ...Promise.withResolvers()}];
+      try {
+        await evaluate(`document.querySelector('a[href="/"]').click()`);
+        await fixtureReady({evaluate}, 'Home', "document.getElementById('home')");
+        await evaluate(`document.querySelector('a[href="/b"]').click()`);
+        await fixtureReady({evaluate: () => b.asked}, 'The template of B', 'asked');
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'Back to Home', "location.pathname === '/'");
+        b.resolve();
+        await evaluate('history.forward()');
+        await fixtureReady({evaluate}, 'Forward to B', "document.getElementById('b')");
+        expect(await evaluate('navigation.currentEntry.getState().router.tab')).toBe('home');
+      } finally {
+        held = [];
+        b.resolve();
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
     // A link that replaces the entry leaves no place behind. It can be the first one, or follow
     // a return that came before the router. Another link can leave the new page before it shows.
     currentRoot = join(dir, 'boxes');
@@ -885,6 +907,22 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
             await fixtureReady({evaluate}, `${from} again`, `!window.sameDocument && document.readyState === 'complete'`);
           }
         }
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // Back focuses the link that left the page.
+    {
+      const {targetId, evaluate} = await openPage('/');
+      try {
+        const link = (href) => `document.querySelector('a[href="${href}"]')`;
+        await evaluate(`${link('/secret')}.click()`);
+        await fixtureReady({evaluate}, 'Home to the form', "location.pathname === '/secret' && document.querySelector('input')");
+        await evaluate(`${link('/other')}.focus(); ${link('/other')}.click()`);
+        await fixtureReady({evaluate}, 'The form to Other', "document.getElementById('other')");
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'The focused link', `${link('/other')} && document.activeElement === ${link('/other')}`);
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }

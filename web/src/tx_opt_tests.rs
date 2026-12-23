@@ -451,13 +451,14 @@ component App:
 
 /// The router arrives with the first link, in an app with scroll boxes too. The page then only
 /// remembers the entry that the link leaves.
+fn paragraphs(page: &str) -> String {
+    (0..45)
+        .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
+        .collect()
+}
+
 #[test]
 fn a_split_page_waits_for_its_first_link_to_load_the_router() {
-    let paragraphs = |page: &str| -> String {
-        (0..45)
-            .map(|i| format!("        text \"{page} paragraph {i}, long enough for a file.\"\n"))
-            .collect()
-    };
     let rows = concat!(
         "        input type=\"password\" autocomplete=\"new-password\" aria-label=\"Secret\"\n",
         "        column:\n",
@@ -550,6 +551,44 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
     // Text that matches the adoption site leaves the page awake instead of stopping the build.
     let (page, ..) = publish_text("fresh=false;node._k=row.key;", "", "");
     assert!(page.contains("\"fresh=false;node._k=row.key;\""));
+}
+
+#[test]
+fn a_split_page_that_keeps_its_panes_keeps_its_router() {
+    let source = [
+        "routes nav:\n  tab home \"/\"\n  tab about \"/about\"\n  notfound render=build\n",
+        "component App:\n  state count = 0\n  action add():\n    count = count + 1\n",
+        "  action follow(url: string):\n",
+        "    nav = go(nav, url)\n",
+        "  view:\n",
+        "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+        "      button \"Count\" press=add\n      text `${count}`\n",
+        "      for tab in nav.tabs key=tab.name:\n",
+        "        for visit in tab.stack key=visit.id:\n",
+        "          column navigationKey=`${visit.id}`:\n",
+        "            scroll height=200:\n",
+        "              text visit.name\n",
+        "      if top(nav).name == \"home\":\n",
+        "        link \"About\" href=\"/about\"\n",
+        &paragraphs("Home"),
+        "      if top(nav).name == \"about\":\n",
+        &paragraphs("About"),
+    ]
+    .concat();
+    let manifest = r#"{"name":"Panes","app":{"id":"test.panes","name":"Panes"}}"#;
+    let (dir, built) = build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let out = dir.path().join("out");
+    let page = std::fs::read_to_string(out.join("index.html")).unwrap();
+    let regions = std::fs::read_dir(out.join("regions")).unwrap();
+    let files: Vec<_> = regions
+        .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+        .chain([page])
+        .collect();
+    let holds = |text: &str| files.iter().filter(|js| js.contains(text)).count();
+    assert!(holds("routeScrollAdd(node)") > 0);
+    // A router in a file of its own would come after the boxes that register with it.
+    assert_eq!(holds("async handleLink("), 0);
 }
 
 #[test]

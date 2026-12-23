@@ -496,6 +496,8 @@ pub(crate) fn defer_nav_eligible(
         && plan.route_guards.is_empty()
         && plan.redirects.is_empty()
         && plan.query_params.is_empty()
+        // The scroll boxes of the pages it keeps register with the router as they mount.
+        && !route_scroll::enabled(plan)
         // A measured band retries restoration before the first navigation.
         && !matches!(crate::list_window::kept_ports(plan, true), Some((true, _)))
         && !needs_boot_url_parse(plan)
@@ -776,10 +778,11 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     tail_part = tail_part.replace("routeMove(", "_routeMove(");
 
     // The cold page saved no router in its own entry. The one it started with finds that visit,
-    // also at an address that the codec would write in another way.
+    // also at an address that the codec would write in another way. An interrupted link leaves
+    // an entry without a router too, at an address of its own.
     tail_part.patch(
         "txAt,current().router)",
-        "txAt,current().router??launch)",
+        "txAt,current().router??(txRaw===launch.stack.at(-1)[2]?launch:void 0))",
     )?;
 
     let boxes = route_scroll::scroll_kinds(plan);

@@ -107,6 +107,47 @@ fn seeded_plain_heading_hooks_refuse_missing_and_duplicate_anchors() {
     }
     assert_route_hook_seeds(&source, HEADING_CHILD, &[(HEADING_CHILD, "")]);
 }
+
+#[test]
+fn a_box_in_the_slot_of_a_shared_component_is_found_by_its_use() {
+    let lines = "      text \"Line\"\n".repeat(80);
+    let source = format!(
+        r#"routes nav:
+  home "/"
+component App:
+  state total = 0
+  view:
+    column:
+      Pane(total=total)
+      Pane(total=total)
+component Pane:
+  props:
+    total: number
+  view:
+    column:
+      Card():
+        column overflow-y="auto":
+          text `${{total}}`
+{lines}component Card:
+  slot
+  view:
+    column:
+      children
+"#
+    );
+    let plan = contract::compile(&source).unwrap();
+    let plan = Plan::new(&plan);
+    let [id] = scroll_kinds(&plan)[..] else {
+        panic!("expected one scroll box");
+    };
+    assert!(id * 10 < plan.nodes.len(), "{id}");
+    let selector = crate::route_scroll::scroll_selector(&plan, &[id], false);
+    assert!(
+        selector.contains(&format!(r#"[data-k^="n{id}:"]"#)),
+        "{selector}"
+    );
+}
+
 #[test]
 fn route_source_stays_within_its_ceiling() {
     crate::recorded::assert_route_source(&crate::recorded::ratchets());
