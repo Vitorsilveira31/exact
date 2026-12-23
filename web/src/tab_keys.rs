@@ -210,19 +210,19 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             can_open || !complete
         })
     };
-    let automatic_menus: BTreeSet<_> = lists
+    // A shared component can hold the items of any menu.
+    let shared = !plan.component_uses.is_empty();
+    let mut automatic_menus: BTreeSet<_> = lists
         .iter()
         .filter_map(|(id, roles)| {
-            (roles.contains("menu")
-                && (held.contains(id) || !plan.component_uses.is_empty())
-                && automatic(id))
-            .then_some(*id)
+            (roles.contains("menu") && (shared || held.contains(id)) && automatic(id))
+                .then_some(*id)
         })
         .collect();
     let menu = !automatic_menus.is_empty();
-    seen_menus.retain(|id| !authored.contains(id) && automatic_menus.contains(id));
-    let keys = if !seen_menus.is_empty() {
-        guarded_openers.retain(|&site| opens_menu(plan, site as usize, &seen_menus));
+    automatic_menus.retain(|id| !authored.contains(id) && (shared || seen_menus.contains(id)));
+    let keys = if !automatic_menus.is_empty() {
+        guarded_openers.retain(|&site| opens_menu(plan, site as usize, &automatic_menus));
         Some(Keys::Menus)
     } else if !roving.is_subset(&authored) {
         Some(Keys::Roving)

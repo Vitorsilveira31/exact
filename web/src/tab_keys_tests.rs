@@ -230,7 +230,7 @@ fn only_an_automatic_menu_popover_selects_the_menu_exit() {
 }
 
 #[test]
-fn a_menu_of_a_shared_component_selects_the_menu_exit() {
+fn a_menu_of_a_shared_component_selects_the_menu_entry_and_exit() {
     let source = r#"component App:
   view:
     column role="menu" id="menu" popover="auto":
@@ -245,5 +245,9 @@ component Item:
     let compiled = contract::compile(source).unwrap();
     assert!(!compiled.component_uses.is_empty(), "the item is shared");
     let script = select(&Plan::new(&compiled)).script;
-    assert!(script.is_some_and(|s| s.menu));
+    let expected = Script {
+        keys: Some(Keys::Menus),
+        menu: true,
+    };
+    assert_eq!(script, Some(expected));
 }
