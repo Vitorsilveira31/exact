@@ -1473,6 +1473,7 @@ grow = [
   [9, "An app can play a video or a sound that it saved in its own folders, with the same path checks as a saved photo."],
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
+  [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
 ]
 
 [[piece]]
@@ -2311,6 +2312,8 @@ grow = [
   [4, "The engine decides from the node a style is mounted at whether the host needs a size that moves no layout box, so that launching an app does not search its whole plan for each computed width and height."],
   [17, "Hold a reload's visits and the send counter of development engines in one named allocation, so that an engine without them stays within the terminal host's size (LLP 1172.006)."],
   [124, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
+  [1, "The shipping iOS session builds without warnings: the shared spacing reader is compiled only where something reads it."],
+  [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
 ]
 
 [[piece]]
@@ -3838,6 +3841,7 @@ grow = [
   [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
   [82, "Search saved text on the directory worker and keep only the confirmed group of matching snapshots and the next position (LLP 1197 D6)."],
   [17, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
+  [318, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
 ]
 
 [[piece]]
@@ -4079,6 +4083,7 @@ grow = [
   [11, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
   [6, "A Rust host can link one consented still of every display through an optional feature."],
   [329, "A Windows app can draw its page into the title bar, where its buttons keep their clicks, the space beside them moves the window and the system buttons stay visible."],
+  [10, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
 ]
 
 [[piece]]

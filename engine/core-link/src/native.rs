@@ -129,11 +129,14 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::header;
+    use exact_plan::code_links::{header, FAMILY_HEADINGS};
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
+    }
+    if !links.contains(FAMILY_HEADINGS) {
+        links.insert_str(header(true).len(), FAMILY_HEADINGS);
     }
 }
 
