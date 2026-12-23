@@ -366,7 +366,7 @@ theme
     const host = await suiteBrowser(engine);
     const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'content-type':'text/html'}})});
     try {
-      const page = await host.newPage({ deviceScaleFactor: 1, hasTouch: true });
+      const page = await host.newPage({ deviceScaleFactor: 1 });
       await page.goto(server.url.href);
       const range = page.getByLabel('Gain');
       const amount = page.getByLabel('Amount');
@@ -424,6 +424,10 @@ theme
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
         await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
         expect(await range.evaluate(n=>[n.dataset.cancelled,n.matches(':active')])).toEqual(['yes',false]);
+        await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+        await page.mouse.move(x, y);
+        expect(await range.evaluate(n=>n.matches(':hover'))).toBe(true);
+        await halo(8,9,[255,255,255]);
         await cdp.detach();
       }
     } finally {
