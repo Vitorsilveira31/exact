@@ -1492,3 +1492,9 @@ mod capture_owner;
 
 #[path = "feedback.rs"]
 mod feedback;
+
+#[path = "reach.rs"]
+pub(super) mod reach;
+
+#[path = "pinned_bars.rs"]
+mod pinned_bars;

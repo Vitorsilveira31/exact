@@ -310,6 +310,22 @@ and a spacer cannot dispatch. The navigation controller shows the
 destination’s toolbar and restores the source’s on cancellation.
 The scroller uses its automatic inset once.
 
+For an authored overlay, reserve the band once with local safe-area
+padding. Extend the list’s wrapper back into the band. Keep the list’s
+own clearance active so its document, indicator and visible accessibility
+frame all clear the overlay. Size the overlay from the same local inset.
+A second bar in flow takes its own height and margin once.
+
+In a standalone iOS app, use `hatch="scroll-edge-bar"` on the overlay
+box and set `data-edge` to `top`, `bottom`, `left` or `right`. Declare
+the hatch for iOS and the data key `edge` in the manifest. The hatch
+keeps a transparent container mounted. On iOS 26 and later, attach one
+`UIScrollEdgeElementContainerInteraction` to that container. Use the
+route’s nominated content scroll view in the same page. Reuse the
+interaction through resizing. Remove it for `none` or a missing target.
+The interaction controls the system effect. The reservation determines
+clearance even when the interaction is absent.
+
 ### D13 — Reach and extension
 
 A background can extend into a band without moving its label or changing
@@ -317,6 +333,13 @@ its hit target. A scroller can extend its native frame to an adjoining
 edge while keeping its first item clear. A composer or another pane
 between the scroller and the edge breaks that adjacency. Check drawing,
 hit testing and the visible accessibility frame separately.
+
+For a button at the foot of a page, give the background its own
+noninteractive box. Let that box ignore the container’s bottom inset
+where the button meets the guide. A gap breaks the connection. Keep
+the caption above the paint and the button inside the guide. Read
+geometry from the button. In Duo Lab, Reach checks the pixels on
+both sides of the edge, native hits and the frames exposed to XCTest.
 
 For a photo at a safe edge, extend only its paint (LLP 1263.001 D2).
 Keep its frame and the sharp bitmap inside the guide. In Duo Lab,
@@ -429,7 +452,7 @@ animation, focus or pixels.
 | C33, C33a, C40 | Adjacent and contained scrollers keep content, tracks and effects independent. | Duo Lab Carousel and Composer, D13–D14 and LLP 1245.000 S3–S4. Only the list reaches under the side strip. Its text and accessibility frame stay clear. |
 | C34 | Each view reports its own margins, corners, readable region and guide. | Duo Lab Margins and `view_margins` compare readings and text edges with UIKit within half a point before and after exchanging directional margins and restoring them. |
 | C35, C36 | Logic and reservations follow the reader’s own column. | LLP 1263.000 D5. Change only the column minimum, then withdraw it. |
-| C37, C39 | Edge bars and surface reach have distinct effects. | D11–D13. Check adjoining and separated surfaces with opaque and transparent bars. |
+| C37, C39 | Edge bars and surface reach have distinct effects. | D11–D13. Duo Lab Bars switches from a transparent filter to an opaque one and back. Reach checks adjoining and separated surfaces under system chrome. |
 | C38 | Extending the controller under translucent bars preserves the first line’s window position. | D12. `duo_extended_edges_keep_the_first_line_at_the_guide` changes the edges and opaque-bar flag on the same controller and checks the frame, guide, scroll view and line. |
 | C41 | Controller numbers stop at the top of the containment chain. Named relationships can cross a presentation. | Duo Lab Ancestors and `check_ancestors` compare the mounted views and layout lengths with UIKit within half a point. Change the sheet container’s extra insets, restore them and dismiss. In Captures, change the presenting navigation controller’s inset while the sheet stays open. See LLP 1245.000 S3. |
 | C42, C43 | Embedded views and split columns follow native containment. | LLP 1263.000 D6 and LLP 1263.001. Collapse a column and check for stale ancestors. |
