@@ -452,7 +452,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     const shopRoutes = JSON.parse(readFileSync(join(shopDir, 'routes.json'), 'utf8'));
 
     let currentRoot = shopDir;
-    let gate, held = null;
+    let gate, held = [];
     server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
@@ -477,9 +477,10 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           : ext === '.png' ? 'image/png'
           : 'application/octet-stream';
         const body = readFileSync(fp);
-        if (held && ext === '.js' && body.includes(held.text)) {
-          held.asked = true;
-          await held.promise;
+        const wait = ext === '.js' && held.find(({text}) => body.includes(text));
+        if (wait) {
+          wait.asked = true;
+          await wait.promise;
         }
         return new Response(body, {headers: {'content-type': type}});
       },
@@ -627,23 +628,48 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     // reply must not reset it.
     {
       const {targetId, evaluate} = await openPage('/', true);
-      const {promise, resolve: release} = Promise.withResolvers();
-      held = {text: 'Full Catalog Route', promise};
+      const catalog = {text: 'Full Catalog Route', ...Promise.withResolvers()};
+      held = [catalog];
       try {
         const box = `document.querySelector('[data-testid="home-box"]')`;
         await evaluate(`${box}.scrollTop = 600; document.querySelector('[data-testid="nav-catalog"]').click()`);
-        await fixtureReady({evaluate: () => held.asked}, 'Held template', 'asked');
+        await fixtureReady({evaluate: () => catalog.asked}, 'Held template', 'asked');
         await evaluate('history.back()');
         await fixtureReady({evaluate}, 'Return to the box', `location.pathname === '/' && ${box}.scrollTop === 600`);
-        release();
+        catalog.resolve();
         // Forward waits for the same template, so the interrupted link's handler has ended by then.
         await evaluate('history.forward()');
         await fixtureReady({evaluate}, 'Forward to the template', `document.querySelector('[data-testid="sort-btn"]')`);
         await evaluate('history.back()');
         await fixtureReady({evaluate}, 'Back to the box', `${box}?.scrollTop === 600`);
       } finally {
-        held = null;
-        release();
+        held = [];
+        catalog.resolve();
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // The interrupted link's template arrives while the next link still waits for its own.
+    // The next link adds one entry.
+    {
+      const {targetId, evaluate} = await openPage('/', true);
+      const [catalog, product] = held = ['Full Catalog Route', 'go-item-2'].map((text) => ({text, ...Promise.withResolvers()}));
+      try {
+        // The loader revokes a template's URL once the template has run.
+        await evaluate(`self.loaded = 0;
+          const revoke = URL.revokeObjectURL;
+          URL.revokeObjectURL = (url) => {revoke.call(URL, url); self.loaded++;};
+          for (const id of ['nav-catalog', 'go-item-1']) document.querySelector(\`[data-testid="\${id}"]\`).click()`);
+        await fixtureReady({evaluate: () => catalog.asked && product.asked}, 'Both templates', 'asked');
+        catalog.resolve();
+        await fixtureReady({evaluate}, 'The interrupted template', 'self.loaded === 1');
+        product.resolve();
+        await fixtureReady({evaluate}, 'The next link', `document.querySelector('[data-testid="pdp-title"]')`);
+        expect(await evaluate('navigation.entries().map((entry) => new URL(entry.url).pathname)')).toEqual(['/', '/catalog', '/products/item-1']);
+      } finally {
+        held = [];
+        catalog.resolve();
+        product.resolve();
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
     }
