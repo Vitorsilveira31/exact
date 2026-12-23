@@ -4,7 +4,7 @@ use crate::control_emission::{optional, pick};
 use crate::expr::{finite, Scope};
 use crate::projection::styles::{self, Printer};
 use crate::{bindings, census::Census, mode, plan::Plan};
-use exact_kernel_style::style::{ColorValue, Dimension, RowValue};
+use exact_kernel_style::style::{roles, ColorValue, Dimension, RowValue};
 use exact_kernel_style::{
     PropId,
     StyleId::{self, *},
@@ -91,6 +91,13 @@ fn whole(style: &StyleProps, fades: bool) -> Option<ColorValue> {
     let RowValue::ColorValue(color) = style.get(BackgroundColor) else {
         return None;
     };
+    // The fallback of a color with a web value of its own, or in another space, says nothing
+    // about the alpha that the page paints.
+    match roles::painted_override(color).unwrap_or(color) {
+        ColorValue::Platform(id) if roles::platform(id)?.web.is_some() => return None,
+        ColorValue::Profiled(_) => return None,
+        _ => {}
+    }
     let [light, dark] = [false, true].map(|dark| color.resolve(dark).a());
     (light == dark && (light == 255 || light == 0 && !fades)).then_some(color)
 }
@@ -146,7 +153,8 @@ pub(crate) fn of(
     let declared = |id| mode::style(plan, &node, id);
     // A popover is hidden until it opens over the page.
     let popover = crate::plan::first_prop(plan, &node, PropId::Popover).is_some();
-    let page = census.embed.is_none() && census.fragment.is_none();
+    // A server-driven document holds the root's paint in a class, which the script can't read.
+    let page = census.embed.is_none() && census.fragment.is_none() && !census.sdui_document;
     let page = page && !popover && wide(plan, &node);
     let fades = declared(Transition).is_some();
     let (Some(background), Some(initial)) = (

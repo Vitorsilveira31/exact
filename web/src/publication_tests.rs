@@ -331,6 +331,15 @@ component App:
     );
     // The body would show through these, or show where they end.
     check(&choice("#102a4380"), "", false);
+    check(&choice("color(--rec709 1 0 0 / 0.5)"), "", false);
+    let platform =
+        r#""-exact-platform-color(ios systemBackgroundColor, web rgb(0 0 0 / 50%), #fff)""#;
+    check(&format!("background-color={platform}"), "", false);
+    check(
+        &format!(r##"background-color=(on ? {platform} : "#f0b429")"##),
+        "",
+        false,
+    );
     let fading = format!(
         r#"transition="background-color 1s" {}"#,
         choice("#00000000")
@@ -354,6 +363,8 @@ component App:
         r#"display="unset""#,
         r#"display=(on ? "unset" : "flex")"#,
         r#"overflow="auto" resize="horizontal""#,
+        r#"overflow="auto" resize="both""#,
+        r#"overflow="auto" resize="inline""#,
         "margin=8",
         r#"margin="1em" font-size=(on ? 16 : 0)"#,
         "border-radius=8",
@@ -404,4 +415,24 @@ component App:
         assert!(page.contains("@media (pointer: coarse)"));
         assert_eq!(page.contains("body{background-color:"), follows, "{props}");
     }
+}
+
+#[test]
+fn server_driven_documents_do_not_copy_the_hoisted_background() {
+    let html = crate::expr_tests::build(
+        r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column background-color=(on ? "#102a43" : "#f0b429"):
+      button "Flip" press=flip
+      remote-surface:
+        text "Waiting"
+"##,
+    )
+    .unwrap();
+    assert!(html.contains("x3s-0"));
+    assert!(!html.contains("body{background-color:"));
+    assert!(!html.contains("new MutationObserver("));
 }
