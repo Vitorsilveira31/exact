@@ -907,10 +907,10 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
 `);
     browser = await suiteBrowser();
     const page = await publishedPage(app, site, browser);
-    async function pick(name, file = { name, mimeType: 'text/plain', buffer: Buffer.from('memo') }) {
+    async function pick(name) {
       const chooser = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: 'Attach' }).click();
-      await (await chooser).setFiles(file);
+      await (await chooser).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('memo') });
     }
     expect(readFileSync(join(site, 'index.html'), 'utf8').includes('dataTransfer')).toBe(false);
     await pick('retired.txt');
@@ -923,11 +923,13 @@ test('a hidden file picker sends typed metadata and saves via its app host', asy
     await page.evaluate(() => window.enablePicker());
     await page.getByText('memo.txt text/plain').waitFor();
     await page.waitForFunction(() => window.saved?.length > 1);
-    // A browser compares a choice with the input's value when the file is on disk.
-    const again = join(app, 'again.txt');
-    writeFileSync(again, 'memo');
+    // Playwright writes the files with script here. The browser itself compares a choice with the input's value.
+    const files = [join(app, 'again.txt')];
+    writeFileSync(files[0], 'memo');
+    const cdp = await page.context().newCDPSession(page);
+    const { result: { objectId } } = await cdp.send('Runtime.evaluate', { expression: 'document.getElementById("files")' });
     for (const count of [4, 6]) {
-      await pick('again.txt', again);
+      await cdp.send('DOM.setFileInputFiles', { files, objectId });
       await page.waitForFunction(count => window.saved.length === count, count);
     }
     expect(await page.evaluate(() => window.saved.map(([, name]) => name))).toEqual([
