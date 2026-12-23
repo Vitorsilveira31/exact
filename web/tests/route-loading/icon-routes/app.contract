@@ -1,13 +1,18 @@
 // A button whose icon changes at the first press, a drawing and an icon that are buttons, a
-// card with an icon and a checkbox, and a plain button. Each press adds its control's letter.
+// card with an icon and a checkbox, a plain button, and a button that another hides and shows
+// again. Each press adds its control's letter.
 routes nav:
   home "/" render=build
   item "/items/:id" render=build pages=["one", "two"]
 
 component Icons:
   state presses = ""
+  state shown = true
   action add(letter: string):
     presses = presses + letter
+  action swap:
+    presses = presses + "w"
+    shown = !shown
   view:
     column:
       button aria-label="Add" press=add("a") testId="add":
@@ -19,5 +24,8 @@ component Icons:
         image (presses == "" ? "symbol:icon.plus" : "symbol:icon.minus") alt="" width="24px" height="24px"
         text "Inner" role="checkbox" aria-checked=(presses != "") aria-label="Inner" press=add("i") testId="inner"
       button "Plain" press=add("p") testId="plain"
+      button "Swap" press=swap testId="swap"
+      if shown:
+        button aria-label="Extra" press=add("x") testId="extra" width="48px" height="24px"
       link "One" href="/items/one"
       text presses testId="presses"

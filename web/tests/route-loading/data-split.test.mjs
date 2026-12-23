@@ -670,12 +670,12 @@ for (const engine of Object.keys(engines)) {
       await page.goto(origin, {waitUntil: 'domcontentloaded'});
       for (const id of ['add', 'add', 'star', 'own', 'inner']) await page.getByTestId(id).click();
       await page.getByTestId('card').locator('svg').click();
-      await page.getByTestId('plain').click();
+      for (const id of ['plain', 'swap', 'swap', 'extra']) await page.getByTestId(id).click();
       const presses = page.getByTestId('presses');
       assert.equal(await presses.textContent(), '', 'the presses wait for the modules');
       release();
       await page.waitForFunction(() => document.querySelector('[data-testid=presses]').textContent.includes('p'));
-      assert.equal(await presses.textContent(), 'aasoicp');
+      assert.equal(await presses.textContent(), 'aasoicpww', 'a button that a press removed drops the later press on it');
       assert.deepEqual(errors, []);
       await page.close();
     });

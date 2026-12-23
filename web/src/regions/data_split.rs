@@ -84,22 +84,16 @@ fn runtime(
             "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}",
-            "{key}let last;for({binding}[n,values{event}]of held){{{unclicked}put(values,last);last=values;{again}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "{redrawn}let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         write = crate::control::restore_held(),
-        binding = if icons { "let" } else { "const" },
-        event = match (icons, mouse) {
-            (true, _) => ",e,parent",
-            (_, true) => ",e",
-            _ => "",
-        },
-        // An icon that was drawn again since its press has the same key under the same parent.
-        // The key of an icon that the script draws has a prefix.
-        key = pick(icons, "const key=n=>n.dataset.k?.replace('svg:','')??n;"),
-        again = pick(
+        event = if mouse { ",e" } else { "" },
+        // The activation can draw an icon again, under the same parent. The new icon has the
+        // printed one's key with a prefix.
+        redrawn = pick(
             icons,
-            "if(!n.isConnected)n=[...parent.children].find(c=>key(c)===key(n))??n;"
+            "for(const h of held)if(!h[0].isConnected)h[0]=[...h[3].children].find(c=>c.dataset.k==='svg:'+h[0].dataset.k)??h[0];"
         ),
         unclicked = pick(
             checkbox,
