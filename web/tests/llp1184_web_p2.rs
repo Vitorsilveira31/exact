@@ -618,9 +618,8 @@ const events = [];
 const btnA = {
   connected: true,
   disabled: false,
-  _press: true,
   closest: () => null,
-  _door() {
+  click() {
     events.push("A");
     btnB.disabled = true;
     inertActive = true;
@@ -629,16 +628,14 @@ const btnA = {
 const btnB = {
   connected: true,
   disabled: false,
-  _press: true,
   closest: () => null,
-  _door() { events.push("B-LEAKED"); },
+  click() { events.push("B-LEAKED"); },
 };
 const btnC = {
   connected: true,
   disabled: false,
-  _press: true,
   closest: (sel) => (sel === "[inert]" && inertActive ? {} : null),
-  _door() { events.push("C-LEAKED"); },
+  click() { events.push("C-LEAKED"); },
 };
 const field = (type, value, checked, model) => ({
   type, value, checked, model,

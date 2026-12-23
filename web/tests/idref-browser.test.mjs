@@ -2,7 +2,7 @@ import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {brotliCompressSync, constants} from 'node:zlib';
-import {basename, join, resolve} from 'node:path';
+import {basename, extname, join, resolve} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
 import attributes from './fixtures/idref-attributes.json';
@@ -42,7 +42,8 @@ beforeAll(async () => {
       const url = new URL(request.url);
       // Route links use the publisher's canonical paths. Associate each direct
       // entry with its publication through the host, without rewriting HTML.
-      const file = join(temp, url.hostname.split('.')[0], url.pathname, 'index.html');
+      const path = join(temp, url.hostname.split('.')[0], url.pathname);
+      const file = extname(path) ? path : join(path, 'index.html');
       if (!existsSync(file)) return new Response(null, {status:404});
       const headers = {'cache-control':'no-store'};
       if (url.searchParams.has('cold')) headers['content-security-policy'] = "script-src 'none'";
@@ -118,6 +119,51 @@ component Chart(bars: number[]):
       '0.0=4', '0.1=8', '1.0=5', '1.1=10', '2.0=6', '2.1=12',
     ]);
     expect(await evaluate(`Array.from(${selector}).every((node, index) => node === chartRows[index])`)).toBe(true);
+  }
+});
+
+test('the press that starts a large page also opens what its button names', async () => {
+  const each = line => Array.from({length:70}, (_, i) => line(i)).join('\n');
+  const popover = 'popovertarget="box"';
+  for (const [names, box] of [
+    // The first press on these two pages fetches the script.
+    [popover, 'column id="box" popover="auto"'],
+    ['commandfor="box" command="show-modal"', 'dialog id="box" aria-label="Sort"'],
+    // A menu needs a keyboard helper, so this page has its script and starts it late.
+    [popover, 'column id="box" popover="auto" role="menu"'],
+  ]) {
+    const out = accepted(await publish('release', `routes nav:
+  home "/" render=build
+  about "/about" render=build
+component App:
+  state heard = 0
+${each(i => `  state n${i} = ${i}`)}
+  action hear:
+    heard = heard + 1
+  action follow(url: string):
+    nav = go(nav, url)
+${each(i => `  action add${i}:\n    n${i} = n${i} + 1`)}
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        button "Sort" ${names} press=hear testId="open"
+        ${box}:
+          button "Name"
+          button "Date"
+        text \`\${heard}\` testId="heard"
+${each(i => `        button "Add" press=add${i}\n        text \`Item ${i}: \${n${i}}\``)}
+      if top(nav).name == "about":
+${each(i => `        text "Line ${i} of this page"`)}
+`));
+    await open(out);
+    expect(await evaluate(active('open')), 'the page has not started').toBe(false);
+    expect(await evaluate(`new Promise(done => {
+      const heard = ${query('heard')};
+      new MutationObserver(() => done([heard.textContent,
+        document.getElementById('box').matches(':popover-open,[open]')]))
+        .observe(heard, {subtree:true, childList:true, characterData:true});
+      ${query('open')}.click();
+    })`), box).toEqual(['1', true]);
   }
 });
 

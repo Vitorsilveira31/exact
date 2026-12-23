@@ -186,7 +186,7 @@ const wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;
 api=fn(r,verifiedRegion,iu);\
 /*replay*/\
 for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
-if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t./*click*/;}\
+if(k)ev(t,'submit');else t./*click*/;}\
 return api;});\
 on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
 on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{});});\

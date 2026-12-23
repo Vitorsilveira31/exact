@@ -537,12 +537,12 @@ fn build_lazy_door_body(
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
-    // A checkbox is already toggled during click capture. Keep that value through boot and
-    // let the click finish. A click cancelled before the shared script loaded needs native
-    // activation again so the browser toggles the field and sends input and change.
+    // Boot is synchronous, so the click that wakes the page can finish. A second click inside it
+    // would do nothing when software sent the first one. A checkbox is already toggled during
+    // click capture. Keep that value through boot. A click cancelled before the shared script
+    // loaded needs native activation again so the browser toggles a field or opens a popover.
     let controls = crate::projection::nodes::controlled(plan);
     let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
-    let button = pick(controls, "t.localName!=='input'&&");
     // While starting a session, distinguish live text from a completed edit.
     let text = plan.view_nodes().any(|(_, n)| managed_text(plan, &n));
     let (begin, end) = pick(text, ("r._ed=e;try{", "}finally{delete r._ed}"));
@@ -559,14 +559,15 @@ function wake(){{if(aw)return api;aw=1;ac.abort();\
 api=_boot(1,iu);\
 {REPLAY_EDITS}\
 for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
-if(k)ev(t,'submit');else if({button}t._door&&t._press)t._door(e);else t.{click};}}\
+if(k)ev(t,'submit');else t.{click};}}\
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 {keydown}\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}wake();\
+if(!r.contains(t)||t.disabled||t.closest('[inert]')){{e.preventDefault();e.stopPropagation();}}}});\
 on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
 sig.capture=0;if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
