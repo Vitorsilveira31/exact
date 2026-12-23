@@ -1,5 +1,4 @@
 const _: &str = include_str!("../../ratchets/tab_focus.toml");
-use super::generate::root;
 use std::{fmt::Write, path::Path};
 
 #[test]
@@ -9,11 +8,8 @@ fn tab_stop_publications() {
         std::env::var_os("EXACT_TAB_STOPS").expect("Set EXACT_TAB_STOPS to the output directory");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    std::fs::copy(
-        root().join("web/tests/routes/history-app.json"),
-        app.join("app.json"),
-    )
-    .unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(include_str!("history-app.json")).unwrap();
     let history = include_str!("history.contract");
     let dialog = history.replace(r#" role="menu""#, "").replace(
         r#"dialog aria-label="Suggestions":"#,
@@ -21,6 +17,8 @@ fn tab_stop_publications() {
       text rows.toString() testId="presses"
       dialog id="suggestions" aria-label="Suggestions":"#,
     );
+    // With fewer documents the lazy script stays inline.
+    let inline = dialog.replace("  tab search \"/search\"\n  tab cart \"/cart\"\n", "");
     let menu = history.replace(
         "      row height=56:",
         r#"      button "Sort" press=load(rows + 1) popovertarget="sort" testId="sort"
@@ -37,11 +35,15 @@ fn tab_stop_publications() {
             ROUTED.replace("role=\"tab\"", "role=\"tab\" tabindex=0"),
         ),
         ("routed-history", history.into()),
-        // With fewer documents the lazy script stays inline.
         (
-            "inline-dialog",
-            dialog.replace("  tab search \"/search\"\n  tab cart \"/cart\"\n", ""),
+            "inline-mounted",
+            inline.replace(
+                r#"column popover="manual":"#,
+                r#"button "Info" popovertarget="info" press=load(rows + 1) testId="info"
+      column id="info" popover="manual":"#,
+            ),
         ),
+        ("inline-dialog", inline),
         ("routed-dialog", dialog),
         (
             "routed-mouse",
@@ -94,6 +96,8 @@ fn tab_stop_publications() {
         ("local-fragment-recovery", REMOVABLE.into()),
         ("local-fragment-second", standalone(8)),
     ] {
+        manifest["web_mounted_references"] = (kind == "inline-mounted").into();
+        std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
         std::fs::write(app.join("app.contract"), source).unwrap();
         for (mode, development) in [("release", false), ("dev", true)] {
             let cold_entries = match kind {

@@ -792,6 +792,19 @@ export function tabStopTests({test,tab,afterAll}) {
     assert.equal(await p.evaluate(`${node('presses')}.textContent`),'1');
     assert.equal(await p.evaluate("document.querySelector('dialog').matches(':modal')"),true);
   }),300000);
+  test('tab lists a scripted first press resolves mounted targets once',async()=>{
+    for(const [id,attr,open] of [['sort','commandfor',':modal'],['info','popovertarget',':popover-open']]){
+      await serve('inline-mounted','release',async p=>{
+        const button=node(id);
+        assert.equal(await p.evaluate(`${button}.hasAttribute('data-exact-ref-${attr}')`),true);
+        await p.evaluate("self.openings=0;document.addEventListener('beforetoggle',e=>{if(e.newState==='open')openings++},true)");
+        await p.evaluate(`${button}.click()`);
+        assert.equal(await p.evaluate(`${node('presses')}.textContent`),'1',attr);
+        assert.equal(await p.evaluate('openings'),1,attr);
+        assert.equal(await p.evaluate(`!!document.querySelector('${open}')`),true,attr);
+      });
+    }
+  },300000);
   for(const [kind,name,item] of [
     ['routed-menu','Enter','name'],['routed-menu','ArrowUp','date'],
     ['routed-menu','intercepted Up then Enter','name'],

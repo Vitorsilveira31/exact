@@ -541,10 +541,17 @@ fn build_lazy_door_body(
     // activation again so the browser toggles the field and sends input and change.
     let controls = crate::projection::nodes::controlled(plan);
     let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
-    // A nested click() on the same button does nothing. Start the session
-    // during capture so the original click delivers the press and command.
+    // A nested click() on the same button does nothing. A mounted target
+    // may resolve only during wake, while the original click is in capture.
     let target = crate::tx_wake::invoker(plan);
-    let invoke = pick(!target.is_empty(), format!("if({target})return wake();"));
+    let pending = pick(
+        plan.facts.mounted_refs,
+        "||t.matches('[data-exact-ref-commandfor],[data-exact-ref-popovertarget]')",
+    );
+    let invoke = pick(
+        !target.is_empty(),
+        format!("if({target}{pending})return wake();"),
+    );
     let arrow = plan.facts.tab_keys.replay_arrow();
     let press = crate::tx_wake::replay_press(plan, controls);
     // While starting a session, distinguish live text from a completed edit.
@@ -597,6 +604,29 @@ mod tests {
         maybe_wrap_documents(plan, &opts, &census, &docs, &mut files);
         let page = String::from_utf8(files.remove("index.html").unwrap()).unwrap();
         (page, files)
+    }
+
+    #[test]
+    fn lazy_capture_checks_pending_targets_only_for_mounted_references() {
+        let compiled = contract::compile(
+            r#"component App:
+  view:
+    column:
+      button "Show" commandfor="dialog" command="show-modal"
+      button "Info" popovertarget="info"
+      dialog id="dialog" aria-label="Details"
+      column id="info" popover="auto"
+"#,
+        )
+        .unwrap();
+        let mut plan = Plan::new(&compiled);
+        for mounted in [false, true] {
+            plan.facts.mounted_refs = mounted;
+            let script = build_lazy_door_body("", "", "", "", &plan);
+            for name in ["commandfor", "popovertarget"] {
+                assert_eq!(script.contains(&format!("data-exact-ref-{name}")), mounted);
+            }
+        }
     }
 
     #[test]
