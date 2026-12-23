@@ -6,6 +6,7 @@ use crate::projection::styles::{self, Printer};
 use crate::{bindings, census::Census, mode, plan::Plan};
 use exact_kernel_style::style::{ColorValue, Dimension, RowValue};
 use exact_kernel_style::{
+    PropId,
     StyleId::{self, *},
     StyleProps,
 };
@@ -130,7 +131,10 @@ pub(crate) fn of(
 ) -> Result<Ground, String> {
     let node = plan.node(site);
     let declared = |id| mode::style(plan, &node, id);
-    let page = census.embed.is_none() && census.fragment.is_none() && wide(plan, &node);
+    // A popover is hidden until it opens over the page.
+    let popover = crate::plan::first_prop(plan, &node, PropId::Popover).is_some();
+    let page = census.embed.is_none() && census.fragment.is_none();
+    let page = page && !popover && wide(plan, &node);
     let fades = declared(Transition).is_some();
     let (Some(background), Some(initial)) = (
         declared(BackgroundColor).filter(|_| page),

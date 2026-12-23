@@ -334,6 +334,7 @@ component App:
     check(r#"background-color="light-dark(#fff, #0008)""#, "", false);
     check("padding=8", "", false);
     for panel in [
+        r#"popover="manual""#,
         r#"position="absolute" inset=16"#,
         r#"position="relative" inset-inline-start=8"#,
         r#"background-clip="content-box" padding=8"#,
