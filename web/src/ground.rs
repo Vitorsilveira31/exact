@@ -3,7 +3,10 @@
 use crate::control_emission::{optional, pick};
 use crate::expr::{finite, Scope};
 use crate::projection::styles::{self, Printer};
+use crate::projection::unsupported;
 use crate::{bindings, census::Census, mode, plan::Plan};
+use exact_core_engine::{DevStyleSnapshot, SsrNode};
+use exact_diag::Diagnostic;
 use exact_kernel_style::style::{roles, ColorValue, Dimension, RowValue};
 use exact_kernel_style::{
     PropId,
@@ -246,4 +249,32 @@ pub(crate) fn of(
         format!("<script>{body}</script>")
     });
     Ok(Ground { css, script })
+}
+
+impl crate::projection::Page {
+    /// Read what a document root asks of the page. The canvas follows the first one.
+    pub(crate) fn open_root(
+        &mut self,
+        plan: &Plan,
+        site: NodesId,
+        node: &SsrNode<'_>,
+        live: bool,
+        runner: &DevStyleSnapshot,
+        census: &mut Census,
+    ) -> Result<(), Diagnostic> {
+        self.root_height |= styles::root_value(node.style);
+        if runner.roots().first() == Some(&node.id) {
+            self.ground = of(plan, site, node.style, live, census).map_err(unsupported)?;
+            census.inline_ground = (!self.ground.script.is_empty()).then_some(site);
+        }
+        Ok(())
+    }
+
+    /// The canvas script stands beside the root. The shared rows stay last, because the
+    /// activation reads them from its preceding sibling.
+    pub(crate) fn close_root(&mut self) {
+        self.html.push_str(&self.ground.script);
+        self.has_inline_script |= !self.ground.script.is_empty();
+        self.html.push_str(&self.shape_data);
+    }
 }

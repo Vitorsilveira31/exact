@@ -497,10 +497,7 @@ pub(crate) fn project_plan<'p>(
     if let Some(policy) = &plan.facts.shortcuts {
         crate::shortcuts::publish(policy, &mut page, crate::events::modal_keys(plan));
     }
-    page.html.push_str(&page.ground.script);
-    page.has_inline_script |= !page.ground.script.is_empty();
-    // Activation reads the shared rows from its preceding sibling.
-    page.html.push_str(&page.shape_data);
+    page.close_root();
     crate::routes::requests::join_constant_launch(&mut page, context.census);
     page.tail = page.html.len() - tail;
     if !context.census.defer_activation() {
@@ -711,12 +708,7 @@ fn open(
         }
     })?;
     if node.is_root {
-        page.root_height |= styles::root_value(node.style);
-        if runner.roots().first() == Some(&node.id) {
-            page.ground =
-                crate::ground::of(plan, site, node.style, *live, census).map_err(unsupported)?;
-            census.inline_ground = (!page.ground.script.is_empty()).then_some(site);
-        }
+        page.open_root(plan, site, &node, *live, runner, census)?;
     }
     if !*live
         && !*split
