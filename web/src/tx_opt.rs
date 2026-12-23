@@ -689,12 +689,13 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let leave = route_scroll::leave(plan, "event");
     let scroll = route_scroll::link_scroll(plan, "url");
     // Only the accepted link owns the turn. A superseded handler can finish while the
-    // next link is loading, or after Back has restored the source.
+    // next link is loading, or after Back has restored the source. When a file is missing, the
+    // address is in place already. Assigning it would come back to this listener without end.
     Ok(format!(
         "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;}}}}\
 async function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
 try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq===regionNavSeq)await nm.handleLink(event,url,owner,seq);}}\
-catch(error){{if(!event.signal.aborted)location.assign(event.destination.url);}}}}\
+catch(error){{if(!event.signal.aborted)location.reload();}}}}\
 function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;\
 const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([loadNav(),guess?regionLoad(guess):null]).then(([nm])=>{{if(seq===regionNavSeq&&!hidden)nm.onEntryChange(e);}},()=>{{if(seq===regionNavSeq&&!hidden)location.reload();}});}}\
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\

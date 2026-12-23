@@ -311,7 +311,7 @@ test('Waves 0-2 & Cold-Dormant Wake-Up, fast /order hydration, zero SSR destruct
     }
 
     // 2C. Seeded W1 SRI tamper refusal on Cold-Dormant boot module: tampered regions/<boot>.js
-    // MUST NOT execute, and clicking `<a href="/order">` falls back to location.assign('/order').
+    // MUST NOT execute, and clicking `<a href="/order">` asks for the document of /order.
     {
       tamperBoot = true;
       regionRequests = [];
@@ -452,7 +452,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     const shopRoutes = JSON.parse(readFileSync(join(shopDir, 'routes.json'), 'utf8'));
 
     let currentRoot = shopDir;
-    let gate, held = [];
+    let gate, held = [], missing;
     server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
@@ -477,6 +477,10 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           : ext === '.png' ? 'image/png'
           : 'application/octet-stream';
         const body = readFileSync(fp);
+        if (missing && ext === '.js') {
+          missing.push(pathname);
+          return new Response('not found', {status: 404});
+        }
         const wait = ext === '.js' && held.find(({text}) => body.includes(text));
         if (wait) {
           wait.asked = true;
@@ -827,6 +831,23 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       } finally {
         held = [];
         b.resolve();
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // Without its router, a page asks for the document of the link once instead of retrying.
+    for (const awake of [false, true]) {
+      const {targetId, evaluate} = await openPage('/a');
+      try {
+        if (awake) await evaluate("document.body.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}))");
+        await evaluate('window.sameDocument = true');
+        missing = [];
+        await evaluate(`document.querySelector('a[href="/b"]').click()`);
+        await fixtureReady({evaluate}, 'The document of B', "!window.sameDocument && document.getElementById('b')");
+        expect(await evaluate('location.pathname + navigation.currentEntry.index')).toBe('/b1');
+        expect(new Set(missing).size).toBe(missing.length);
+      } finally {
+        missing = undefined;
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
     }
