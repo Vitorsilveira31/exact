@@ -157,6 +157,43 @@ component App:
 }
 
 #[test]
+fn a_world_record_does_not_select_the_function() {
+    // The second page has the same caches and a list that repeats its records.
+    for (rows, defined) in [("", false), (" keep", true)] {
+        let (_dir, request) = crate::regressions_tests::fixture(&format!(
+            r#"type Row = {{ name: string }}
+type Hud = {{ coins: number }}
+source load(kind: string) -> Row[]:
+  url "https://rows.example/rows/{{kind}}"
+component App:
+  state query = ""
+  resource rows = load("all") as shape Row[]{rows}
+  resource hud = exactSurface("world") as shape Hud keep
+  derive found = rows.filter(row => row.name.includes(query))
+  action typed(value: string):
+    query = value
+  view:
+    column:
+      input value=query input=typed aria-label="Find"
+      canvas surface=world() width=100 height=100 aria-label="World"
+      text hud.coins
+      for row in found key=row.name:
+        text row.name
+"#
+        ));
+        std::fs::write(
+            request.app.join("app.json"),
+            r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"worlds":{"world":"exact-game-plant-life"}}"#,
+        )
+        .unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("data-exact-world=\"world\""));
+        assert_eq!(html.contains("function $retain("), defined, "{rows}");
+    }
+}
+
+#[test]
 fn an_app_answer_calls_the_function_only_where_it_repeats_records() {
     let quote = "type Quote = { price: string }\n";
     // The timer is the last part of a page that is emitted, and here the only one that parses.
