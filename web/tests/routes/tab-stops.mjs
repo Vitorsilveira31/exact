@@ -145,7 +145,15 @@ const recovery = {
     await settle(p);
     assert.equal(await active(p),'after');
     await stop(p,'menu','open');
-    await p.evaluate(`${menu}.hidePopover();${node('save')}.autofocus=true;${node('save')}.popoverTargetElement=${menu}`);
+    await p.evaluate(`${menu}.hidePopover();${node('one')}.popoverTargetElement=${menu}`);
+    for(const [item,why] of [['open','a tab list leaves Down to its button'],['one','a list with its own keys keeps Down']]) {
+      await focus(p,'one');
+      await key(p,'ArrowDown');
+      await settle(p);
+      assert.equal(await active(p),item,why);
+      await p.evaluate(`${menu}.hidePopover();${node('one')}.closest('[role=tablist]').dataset.exactKey=''`);
+    }
+    await p.evaluate(`${node('save')}.autofocus=true;${node('save')}.popoverTargetElement=${menu}`);
     await focus(p,'before');
     await key(p,'ArrowDown');
     await settle(p);
