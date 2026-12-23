@@ -342,6 +342,7 @@ impl Layout {
             cross: c.used_inner(1 - c.main, ZERO),
             ratio_block_floor: s.aspect_ratio.is_some()
                 && s.ratio_can_grow_to_content(1)
+                && space.ratio_block_grows_to_content(s)
                 && !s.leaf_sizing.is_replaced(),
             cross_sum: 0,
             resolution: None,
@@ -381,6 +382,10 @@ impl Layout {
         let id = self.items[idx].final_id.take()?;
         self.held_count -= 1;
         Some(id)
+    }
+    /// Whether a row's items are laid out at the height of its line from the start.
+    fn knows_row_height(&self, parent: &BoxStyle) -> bool {
+        parent.flex_wrap == FlexWrap::Nowrap && self.c.definite[1] && !self.c.content_limits.any()
     }
     fn first_phase(inline_size: bool, empty: bool, resume: bool) -> Phase {
         if resume {
@@ -450,7 +455,7 @@ impl Layout {
                 && (style.min_size[0] == LengthValue::Auto || style.min_size[0].is_zero_px())
                 && style.max_size[0] == LengthValue::Auto
                 && (!item.stretch
-                    || (parent.flex_wrap == FlexWrap::Nowrap && self.c.definite[1])
+                    || self.knows_row_height(parent)
                     || natural_height_item(ctx.tree, ctx.arena, item.node, style))
                 && !ctx
                     .tree
@@ -503,6 +508,12 @@ impl Layout {
         } else {
             [self.cross, self.main]
         }
+    }
+    /// Whether the content of a row can still change the height the row was given.
+    fn cross_grows(&self) -> bool {
+        self.c.main == 0
+            && (self.c.content_limits.any()
+                || self.c.ratio_axis == Some(1) && self.ratio_block_floor)
     }
     fn used_inner(&self, axis: usize, content: U) -> U {
         let used = self.c.used_inner(axis, content);
@@ -685,7 +696,10 @@ impl Layout {
                 style.inset,
                 [
                     Some(self.inner()[0]),
-                    c.definite[1].then_some(self.inner()[1]),
+                    // Before a content-based limit changes the height.
+                    c.inner[1]
+                        .or(Some(self.inner()[1]))
+                        .filter(|_| c.definite[1]),
                 ],
                 c.writing,
                 ctx.tree.calc_table(),
@@ -886,14 +900,14 @@ impl Layout {
                         unreachable!()
                     };
                     self.hold_final(ctx.arena, last, id);
+                    let stretches = self.items[last].stretch && !self.knows_row_height(parent);
                     let item = &mut self.items[last];
                     if a == 0 {
                         let size =
                             logical_size(style.writing, ctx.arena.with(id, |f| f.size))[item.axis];
                         item.base = Some((size - item.metrics.edges[item.axis]).max(ZERO));
                         item.deferred |= item.minimum.is_none();
-                        item.natural_cross = item.stretch
-                            && !(parent.flex_wrap == FlexWrap::Nowrap && self.c.definite[1]);
+                        item.natural_cross = stretches;
                     } else {
                         item.natural_cross = item.stretch && !self.c.definite[0];
                     }
@@ -1065,6 +1079,7 @@ impl Layout {
                         && self.c.inner[a].is_some()
                         && self.c.definite[a]
                         && self.c.ratio_axis != Some(a)
+                        && !(a == 1 && self.c.content_limits.any())
                         && parent.flex_wrap == FlexWrap::Nowrap
                         && self.space.fragmentainer.is_none()
                         && s.flex_grow >= 1.
@@ -1226,11 +1241,10 @@ impl Layout {
             }
 
             if matches!(self.phase, Phase::Cross) {
+                let grows = self.cross_grows();
                 let skip_cross = parent.flex_wrap == FlexWrap::Nowrap
                     && self.c.inner[b].is_some()
-                    && !(b == 1
-                        && (self.c.content_limits.any()
-                            || (self.c.ratio_axis == Some(1) && self.ratio_block_floor)))
+                    && !grows
                     && !self.lines[self.line].has_baseline;
                 loop {
                     charge!();
@@ -1275,6 +1289,8 @@ impl Layout {
                     if skip_cross {
                         self.i += 1;
                     } else if let Some(natural) = self.items[self.i].final_id {
+                        // Placement compares its height with the line's again.
+                        self.items[self.i].natural_cross |= grows && self.items[self.i].stretch;
                         self.collect_cross(
                             ctx,
                             natural,
@@ -1415,11 +1431,11 @@ impl Layout {
 
     #[inline(never)]
     fn ask_cross(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> FrameStep {
+        let growing_cross = self.cross_grows();
         let c = &self.c;
         let b = 1 - c.main;
         let item = &mut self.items[self.i];
         let style = ctx.tree.style(item.node);
-        let growing_ratio_cross = b == 1 && c.ratio_axis == Some(1) && self.ratio_block_floor;
         let known = if parent.flex_wrap == FlexWrap::Nowrap {
             c.inner[b]
         } else {
@@ -1435,14 +1451,14 @@ impl Layout {
             && style.leaf_sizing.is_replaced()
             && (style.min_size[1].is_percentage() || style.max_size[1].is_percentage());
         let mut measure = item.quirks_bound
-            || (item.stretch && (growing_ratio_cross || (stretch.is_none() && !self.fast)))
-            || (item.stretch_bound && (growing_ratio_cross || known.is_none() || !c.definite[b]));
+            || (item.stretch && (growing_cross || (stretch.is_none() && !self.fast)))
+            || (item.stretch_bound && (growing_cross || known.is_none() || !c.definite[b]));
         let natural_cross = measure
             && !item.quirks_bound
             && !item.stretch_bound
             && b == 1
             && item.axis == 0
-            && !growing_ratio_cross
+            && !growing_cross
             && stretch.is_none()
             && self.space.fragmentainer.is_none()
             && item.cross.is_none()

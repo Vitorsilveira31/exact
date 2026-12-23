@@ -826,7 +826,8 @@ pub(super) fn upper_min_content_inline(
             && s.max_size[1] == LengthValue::Auto);
     let one_column = matches!(s.display, Display::Grid | Display::GridLanes);
     let solvable = match s.display {
-        Display::Block | Display::Flex => true,
+        Display::Block => true,
+        Display::Flex => s.flex_wrap == FlexWrap::Nowrap || !s.flex_direction.is_column(),
         // The minimum of a grid without items is its edges unless it has columns. One
         // flexible or automatic column is no wider than its widest item, as a block's
         // content is.
@@ -855,6 +856,10 @@ pub(super) fn upper_min_content_inline(
     } else {
         let (edges, min_b, max_b) = intrinsic_inline_bounds(s, calc)?;
         if s.size[0] != LengthValue::Auto {
+            // Its smallest content width is its largest.
+            if s.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent) {
+                return None;
+            }
             if let Some(v) = resolve_length(s.size[0], None, calc).ok()? {
                 return Some(s.specified_border_size(v, 0, edges).min(max_b).max(min_b));
             }
@@ -873,7 +878,7 @@ pub(super) fn upper_min_content_inline(
         return None;
     }
     let is_nowrap_row = s.display == Display::Flex
-        && s.flex_direction == FlexDirection::Row
+        && !s.flex_direction.is_column()
         && s.flex_wrap == FlexWrap::Nowrap;
     let gap = flex_row_gap(s, is_nowrap_row, calc)?;
     let mut acc = 0i64;
@@ -967,6 +972,8 @@ pub(super) fn exact_intrinsic_inline(
         && (!matches!(s.flex_direction, FlexDirection::Row | FlexDirection::Column)
             || !matches!(s.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)))
         || s.gap[0].reads_basis(calc)
+        // A height, its own or one around it, can break a column's lines and widen it.
+        || is_wrap && !is_row
     {
         return None;
     }

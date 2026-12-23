@@ -9,6 +9,8 @@ mod keyword_heights;
 mod lanes;
 #[path = "cold_and_general/positioned.rs"]
 mod positioned;
+#[path = "cold_and_general/ratios.rs"]
+mod ratios;
 #[path = "cold_and_general/scroll.rs"]
 mod scroll;
 #[path = "cold_and_general/tracks.rs"]
@@ -65,6 +67,14 @@ impl MeasureLeaf for Words {
 
 struct Node(BoxStyle, bool, Vec<Node>);
 
+/// An image of 40 by 20.
+fn image(mut s: BoxStyle) -> Node {
+    s.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    Node(s, true, vec![])
+}
+
 fn text(mut s: BoxStyle) -> Node {
     s.display = Display::Block;
     s.leaf_sizing = LeafSizing::BlockText;
@@ -79,8 +89,15 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
     let key = tree.insert(parent, node.0.clone());
     if node.1 {
         let epoch = tree.epoch(key);
-        tree.set_measured_leaf(key, epoch, Some(Rc::new(Words)))
-            .unwrap();
+        let source: Rc<dyn MeasureLeaf> = if node.0.leaf_sizing.is_replaced() {
+            let mut image = LeafMetrics::fixed([40, 20].map(units));
+            image.has_natural_size = true;
+            image.ratio = Some(2.);
+            Rc::new(image)
+        } else {
+            Rc::new(Words)
+        };
+        tree.set_measured_leaf(key, epoch, Some(source)).unwrap();
     }
     for child in &node.2 {
         insert(tree, Some(key), child);
