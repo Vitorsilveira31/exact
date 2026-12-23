@@ -98,7 +98,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}{early}",
-            "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         opens = opens,
@@ -113,6 +113,10 @@ fn runtime(
         unclicked = pick(
             checkbox,
             "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];"
+        ),
+        closed = pick(
+            checkbox && media,
+            "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
         enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
         click = crate::active::events::replay_click(mouse),

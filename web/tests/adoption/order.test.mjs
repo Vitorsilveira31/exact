@@ -71,7 +71,7 @@ const locked = `component App:
       input type="checkbox" checked=first change=check disabled=locked aria-label="First"
       if !locked:
         input type="checkbox" checked=second change=pick aria-label="Second"
-      button "Press" press=press
+      button "Press" press=press testId="press"
       text (locked ? \`\${first} \${second}\` : "") testId="heard"
 `;
 // A text field gives the page the other replay.
@@ -130,7 +130,7 @@ const type = (...keys) => async page => {
   for (const key of keys) await page.getByTestId('draft').press(key);
 };
 const check = async page => {
-  for (const name of ['First','Second']) await page.getByLabel(name).check();
+  for (const name of ['First','Second']) await page.getByLabel(name).click();
 };
 // A browser restores a field without an event.
 const restore = page => page.getByTestId('draft').evaluate(n => { n.value = 'a'; });
@@ -482,6 +482,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ['press',pressed,press,null,'photo press error'],
     ['split',share(pressed),press,null,'photo press error'],
     ['split fields',share(closed),click,write,'true k k'],
+    ['split checks',share(locked),click,check,'true true'],
     ['split submit',share(sent),click,type('k','Enter'),'press;error;send k;'],
     ['edit',edited,type('a'),type('b'),'a;'],
     ['split edit',share(edited),type('a'),type('b'),'a;'],
