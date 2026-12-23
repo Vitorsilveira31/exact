@@ -129,19 +129,9 @@ const recovery = {
   async 'a menu takes focus from its button or the page when it opens'(p) {
     const menu="document.querySelector('[role=menu]')";
     await p.evaluate(`${node('before')}.popoverTargetElement=${menu}`);
-    for(const [name,item,held] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save'],['ArrowUp','save',true],['Enter','open']]) {
-      // While a page loads its code, it holds a press and sends it again later.
-      if(held)await p.evaluate(`addEventListener('click',e=>{
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        self.replay=()=>e.target.click();
-      },{capture:true,once:true})`);
+    for(const [name,item] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save'],['Enter','open']]) {
       await focus(p,'before');
       await key(p,name);
-      if(held){
-        await key(p,'KeyA','before');
-        await p.evaluate('replay()');
-      }
       await settle(p);
       assert.equal(await active(p),item,name);
       await stop(p,'menu',item);
@@ -722,6 +712,32 @@ export function tabStopTests({test,tab,afterAll}) {
         assert.deepEqual(p.errors().map(({exceptionDetails:d})=>d.exception?.description?.split('\n',1)[0]??d.text),errors);
       } finally {await p.close();}
     });
+  }
+  for(const [name,item] of [['Enter','name'],['ArrowUp','date']]){
+    test(`tab lists menu press before the shared script loads/${name}`,async()=>{
+      await (built??=fixtures());
+      const site=join(output,'routed-menu','release'),held=Promise.withResolvers();
+      await siteFor(async(req,res)=>{
+        if(req.url.startsWith('/regions/'))await held.promise;
+        return serveStatic(site,req,res);
+      },async origin=>{
+        const p=await tab();
+        try {
+          await p.call('Page.navigate',{url:origin+'/'});
+          await fixtureReady(p,'menu button',`document.readyState==='interactive'&&!!${node('sort')}`);
+          await focus(p,'sort');
+          await key(p,name);
+          await key(p,'KeyA','sort');
+          assert.equal(await p.evaluate(`${node('presses')}.textContent`),'0');
+          held.resolve();
+          await fixtureReady(p,'menu activation',"document.readyState==='complete'");
+          await settle(p);
+          assert.equal(await p.evaluate(`${node('presses')}.textContent`),'1');
+          assert.equal(await active(p),item);
+          assert.deepEqual(p.errors(),[]);
+        } finally {held.resolve();await p.close();}
+      });
+    },300000);
   }
   test('tab lists release focus bytes stay under the ceiling',async()=>{
     await (built??=fixtures());

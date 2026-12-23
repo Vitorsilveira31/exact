@@ -165,8 +165,25 @@ pub(crate) const HELD_EDITS: &str = "const vs=[...dirty].map(([n,k])=>{const p=n
 /// is not sent twice.
 pub(crate) const REPLAY_EDITS: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}";
 
+// Capture canceled the default action. Inputs and popover buttons need a
+// browser click to perform it and deliver the handler once.
+pub(crate) fn replay_press(plan: &Plan, controls: bool) -> String {
+    use crate::control_emission::pick;
+    let button = pick(controls, "t.localName!=='input'&&");
+    let plain = pick(
+        crate::plan::has_prop(
+            plan.bindings.iter(),
+            exact_kernel_style::PropId::Popovertarget,
+        ),
+        "!t.popoverTargetElement&&",
+    );
+    let click = crate::active::events::replay_click(plan.takes_mouse_record());
+    format!(
+        "if(k)ev(t,'submit');else if({button}{plain}t._door&&t._press)t._door(e);else t.{click};"
+    )
+}
+
 fn build_wake_door(plan: &Plan) -> String {
-    let mouse = plan.takes_mouse_record();
     let script = "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
 async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw Error('SRI');\
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
@@ -186,7 +203,7 @@ const wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;
 api=fn(r,verifiedRegion,iu);\
 /*replay*/\
 for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
-if(k)ev(t,'submit');else if(t._door&&t._press)t._door(e);else t./*click*/;}\
+/*press*/}\
 return api;});\
 on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{});});\
 on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{});});\
@@ -208,7 +225,7 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
         .replace("/*replay*/", REPLAY_EDITS)
         .replace("/*note*/", NOTE_EDIT)
         .replace("/*native-link*/", crate::routes::NATIVE_LINK)
-        .replace("/*click*/", crate::active::events::replay_click(mouse))
+        .replace("/*press*/", &replay_press(plan, false))
         .replace("/*out*/", &external_guard(plan, "e.target?.closest?.('a')"))
         .replace("/*external*/", &external_guard(plan, "a"))
         .replace("/*scroll*/", &crate::route_scroll::link_scroll(plan, "u"))

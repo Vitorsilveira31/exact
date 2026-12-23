@@ -21,6 +21,18 @@ fn tab_stop_publications() {
             ROUTED.replace("role=\"tab\"", "role=\"tab\" tabindex=0"),
         ),
         ("routed-history", include_str!("history.contract").into()),
+        (
+            "routed-menu",
+            include_str!("history.contract").replace(
+                "      row height=56:",
+                r#"      button "Sort" press=load(rows + 1) popovertarget="sort" testId="sort"
+      column role="menu" id="sort" popover="auto":
+        button "Name" testId="name"
+        button "Date" testId="date"
+      text rows.toString() testId="presses"
+      row height=56:"#,
+            ),
+        ),
         ("local-live", LIVE.into()),
         ("local-menu", MENU.into()),
         (
