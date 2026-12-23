@@ -441,6 +441,8 @@ fn media_events_are_held_for_the_documents_that_record_them() {
     let frame = r#"iframe src="https://example.com/a" sandbox="" title="A" load=hear"#;
     // Only the first page has an image.
     let beside = &format!("{}\n      {apart}", page("one", image));
+    // The number of rows decides whether their style is a class, also in the script.
+    let rows = "for i in range(top(nav).params.slug == \"one\" ? 1 : 9) key=i:\n        text \"Row\" padding=8 color=\"#223344\"";
     for (element, test, press, field, recording, logging, split) in [
         (
             image,
@@ -475,6 +477,7 @@ fn media_events_are_held_for_the_documents_that_record_them() {
         (frame, "heard > 0", "", edits, "", "", 5),
         // A frame's event is never too early for an inline script.
         (frame, pages, elsewhere, apart, "", "404.html index.html", 2),
+        (frame, pages, elsewhere, rows, "", "404.html index.html", 2),
         (
             frame,
             pages,

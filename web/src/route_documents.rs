@@ -565,30 +565,19 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Whether these documents have the same script.
-fn agree<'f>(
-    documents: impl IntoIterator<Item = &'f String>,
-    files: &BTreeMap<String, Vec<u8>>,
-    activations: &BTreeMap<String, Range<usize>>,
-) -> bool {
-    let script = |file| Some(&files.get(file)?[activations.get(file)?.clone()]);
-    let mut scripts = documents.into_iter().map(script);
-    let first = scripts.next().flatten();
-    scripts.all(|script| script == first)
-}
-
-/// Projects again the documents of each route in `out` that can end with other scripts. With
-/// `true`, they all keep a log, without which they cannot share a script. The media events of some
-/// need one, and the others hear none or have no control in it. With `false`, each keeps its own
-/// script, which runs before any frame is filled.
+/// Projects again the documents of each route that do not have the same script. First they all
+/// keep a log, without which they cannot share one: the media events of some need it, and the
+/// others hear none or have no control in it. Where they still differ, each keeps its own script,
+/// which runs before any frame is filled and so needs no early event of one.
 pub(crate) fn project_again(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
     snapshot: Option<&snapshot::Snapshot>,
     without_drawing: Option<&plan::Plan<'_>>,
-    out: &Out,
-) -> Result<Vec<(bool, Out)>, Box<Diagnostic>> {
+    files: &mut BTreeMap<String, Vec<u8>>,
+    activations: &mut BTreeMap<String, Range<usize>>,
+) -> Result<(), Box<Diagnostic>> {
     let mut routes = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
     for (url, file) in shared.routes {
         let Some(cold) = census.cold_documents.get(file) else {
@@ -600,66 +589,55 @@ pub(crate) fn project_again(
         docs.push((url.clone(), file.clone()));
         colds.push(*cold);
     }
-    let mut again = Vec::new();
     for (docs, colds) in routes.into_values() {
+        let agree = |files: &BTreeMap<_, Vec<u8>>, activations: &BTreeMap<_, Range<usize>>| {
+            let mut scripts = docs.iter().map(|(_, file)| {
+                let range = activations.get(file)?;
+                Some(&files[file][range.clone()])
+            });
+            let first = scripts.next().flatten();
+            scripts.all(|script| script == first)
+        };
         let log = |cold: &control::ColdControls| (cold.actions(), cold.choice_reader);
         // A press or a submit keeps a log of its own, which the other documents would not have.
         let logged = colds.iter().any(|cold| cold.actions())
             && !colds.iter().any(|cold| cold.press || cold.submit)
             && !colds.windows(2).all(|pair| log(&pair[0]) == log(&pair[1]));
-        let frames = colds.iter().any(|cold| cold.frames);
         let choices = colds.iter().any(|cold| cold.choice_reader);
-        let agree = |out: &Out| agree(docs.iter().map(|doc| &doc.1), &out.files, &out.activations);
-        let mut project = |logged: bool| {
+        let frames = colds.iter().any(|cold| cold.frames);
+        for (logged, wanted) in [(true, logged), (false, frames)] {
+            if !wanted || agree(files, activations) {
+                continue;
+            }
             census.shared_log = logged.then_some(choices);
             census.own_scripts = !logged;
+            census.css_sheet.resume();
             let alone = Alone {
                 snapshot,
                 without_drawing,
                 readers: &mut Default::default(),
             };
             let mut out = Out::default();
-            project(shared, plan, census, &docs, alone, &mut out).map(|()| out)
-        };
-        let mut same = agree(out);
-        if logged {
-            let out = project(true)?;
-            same = agree(&out);
-            again.push((true, out));
-        }
-        if frames && !same {
-            again.push((false, project(false)?));
+            project(shared, plan, census, &docs, alone, &mut out)?;
+            census.css_sheet.finalize_files(
+                &out.document_files,
+                &mut out.files,
+                &mut out.region_scripts,
+                &mut out.activations,
+                &mut census.boots,
+            );
+            if agree(&out.files, &out.activations) == logged {
+                files.extend(out.files);
+                activations.extend(out.activations);
+                if !logged {
+                    census.cold_documents.extend(out.colds);
+                }
+            }
         }
     }
     census.shared_log = None;
     census.own_scripts = false;
-    Ok(again)
-}
-
-/// Takes the documents that have the same script once they all keep a log, and those that have
-/// different ones however they are projected. The others stay as they are.
-pub(crate) fn take_again(
-    again: Vec<(bool, Out)>,
-    census: &mut census::Census,
-    files: &mut BTreeMap<String, Vec<u8>>,
-    activations: &mut BTreeMap<String, Range<usize>>,
-) {
-    for (logged, mut out) in again {
-        census.css_sheet.finalize_files(
-            &out.document_files,
-            &mut out.files,
-            &mut out.region_scripts,
-            &mut out.activations,
-            &mut census.boots,
-        );
-        if agree(&out.document_files, &out.files, &out.activations) == logged {
-            files.extend(out.files);
-            activations.extend(out.activations);
-            if !logged {
-                census.cold_documents.extend(out.colds);
-            }
-        }
-    }
+    Ok(())
 }
 
 /// Only independent release documents can run on different threads.
