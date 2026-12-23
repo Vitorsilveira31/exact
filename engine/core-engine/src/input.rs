@@ -937,6 +937,11 @@ where
                 return Verdict::Dropped;
             }
         }
+        // A sign-out in a `cancel` handler retires the launches before it.
+        #[cfg(not(exact_core_no_std))]
+        if exact_core_plan::ANDROID_URL_BRIDGE && event == EventKind::Cancel {
+            self.collect_host_commands(None);
+        }
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {
@@ -983,8 +988,6 @@ where
             self.window.export_activation = 0;
             return verdict;
         }
-        #[cfg(not(exact_core_no_std))]
-        let epoch = self.window.seen_auth_epoch;
         let verdict = if has {
             self.deliver_action(id, event, payload, writes)
         } else {
@@ -998,11 +1001,6 @@ where
             let mut allowed = self.pending_dialog_command_count() == dialog_cmds_before;
             #[cfg(exact_core_no_std)]
             let mut allowed = true;
-            // The reset in this handler could not see the commands set aside.
-            #[cfg(not(exact_core_no_std))]
-            if exact_core_plan::ANDROID_URL_BRIDGE && epoch != self.window.seen_auth_epoch {
-                prior.retain(|(name, args)| !Self::leaves_app(name, args.len()));
-            }
             let session = self.session.as_mut().expect("displayed document");
             for c in session.drain_commands() {
                 match c.0.as_str() {
