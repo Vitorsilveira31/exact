@@ -75,13 +75,14 @@ fn runtime(
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
             "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
-            "n.value=value;n.checked=checked;{open}",
+            "{write}{open}",
             "for(const type of['input','change']){tell}n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}{early}",
             "let last;for(const[n,values{event}]of held){{put(values,last);last=values;{send}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
+        write = crate::control::restore_held(),
         // A media event's action can disable or remove a field that the person changed after it.
         // The change still reaches the field's action.
         present = pick(!media, "n.isConnected&&"),

@@ -228,6 +228,11 @@ pub(crate) fn drain_button(button: &str, action: &str) -> String {
     format!("const log=r._log||[];r._log=r.onclick=null;for(const [t,e] of log)if(t==={button}&&e instanceof Event&&e.isTrusted){action}(e);")
 }
 
+/// Puts back what a split page's field held at a press made before its script was ready.
+pub(crate) fn restore_held() -> std::borrow::Cow<'static, str> {
+    owned("n.value=value;n.checked=checked;")
+}
+
 /// Opens the script that keeps early input and media events.
 pub(crate) const RECORDER: &str = "<script>{const s=document.currentScript,r=s.parentNode;";
 
@@ -363,7 +368,7 @@ pub(crate) fn cold_doors(
         }
         // Native history restoration counts this position, even if scripts were blocked.
         script.push_str("s.replaceWith('');}</script>");
-        html.insert_str(0, &script);
+        html.insert_str(0, &owned(&script));
     } else if retain_focus {
         html.push_str("<script>(()=>{const script=document.currentScript,r=script.parentElement;\nscript.remove();\n");
         html.push_str(focus);

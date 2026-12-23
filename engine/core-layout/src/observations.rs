@@ -262,7 +262,7 @@ impl CoreLayoutDriver {
         if let Some(meta) = self
             .nodes
             .find(&slot_key(id))
-            .filter(|m| m.kind == LayoutKind::Dialog)
+            .filter(|m| m.kind.is_top_layer())
         {
             if let Some(viewport) = meta.viewport() {
                 let style = self.dialog_viewport(id, meta.root_space().unwrap_or_default());
@@ -469,7 +469,7 @@ impl CoreLayoutDriver {
             if let Some(owner) = observations.owners.get(&id) {
                 break Some((Some(owner), 0i64, 0i64));
             }
-            let Some(parent) = meta.parent else {
+            let Some(parent) = meta.parent.filter(|_| !meta.kind.is_top_layer()) else {
                 break Some((None, 0, 0));
             };
             id = parent;
@@ -511,6 +511,7 @@ impl CoreLayoutDriver {
         slices: &LayoutCheckpoints,
         dirty_emit: &mut Vec<SlotId>,
         released: &mut BTreeMap<SlotId, u8>,
+        _last_pass: bool,
     ) -> Result<bool, CoreFault> {
         let Some(state) = self.observations.as_ref().filter(|s| {
             !s.expansions.is_empty() || !s.readers.is_empty() || !s.card_ports.is_empty()
@@ -597,10 +598,29 @@ impl CoreLayoutDriver {
                     }
                 }
             }
-            if let Some(new) = depth {
-                state.readers.insert(id, new);
+            // Only report an edge the reader actually consumed. Wrapping can
+            // change its right overlap even when only the top drove its width.
+            let _depths = depth.and_then(|new| {
+                let after = new.insets;
+                let old = state.readers.insert(id, new)?;
+                _last_pass.then_some((old.insets, after))
+            });
+            exact_core::layout_diagnostics! { self.inset_changes.reads = 0; }
+            if self.restyle_slot(id)? {
+                dirty = true;
+                exact_core::layout_diagnostics! {
+                    if let Some((before, after)) = _depths {
+                        for edge in 0..before.len() {
+                            let read = self.inset_changes.reads & (1 << edge) != 0;
+                            if read && before[edge] != after[edge] {
+                                self.inset_changes.changes.push(
+                                    (id, edge, before[edge], after[edge])
+                                );
+                            }
+                        }
+                    }
+                }
             }
-            dirty |= self.restyle_slot(id)?;
         }
         Ok(dirty)
     }
@@ -750,7 +770,7 @@ impl CoreLayoutDriver {
                 let delta = -(amount as f32) / 64.;
                 style.margin[i] = match style.margin[i] {
                     LengthValue::Px(n) => LengthValue::Px(n + delta),
-                    v => self.add_px(v, delta),
+                    v => self.job.add_px(v, delta),
                 };
             }
         }
@@ -806,7 +826,7 @@ impl CoreLayoutDriver {
                 &mut style.max_size[axis],
             ] {
                 if !length.is_auto_or_intrinsic() {
-                    *length = self.add_px(*length, extra);
+                    *length = self.job.add_px(*length, extra);
                 }
             }
             if main && (based || !size.is_auto_or_intrinsic()) {
@@ -814,7 +834,7 @@ impl CoreLayoutDriver {
                     outset.fixed = LayoutUnit::from_raw(if border { fixed } else { uncovered });
                 }
                 if based && border {
-                    style.flex_basis = self.add_px(style.flex_basis, extra);
+                    style.flex_basis = self.job.add_px(style.flex_basis, extra);
                 }
             } else if size.is_auto_or_intrinsic() && uncovered > 0 {
                 let extra = uncovered as f32 / 64.;
@@ -829,7 +849,7 @@ impl CoreLayoutDriver {
                         .map_or(axis == 1, |_| main || !expansion.stretch)
                 };
                 if intrinsic {
-                    style.padding[end] = self.add_px(style.padding[end], extra);
+                    style.padding[end] = self.job.add_px(style.padding[end], extra);
                 }
             }
         }

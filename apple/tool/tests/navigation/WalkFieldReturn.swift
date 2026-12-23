@@ -385,10 +385,37 @@ extension FrameObserver {
     }
   }
 
+  private func captureController(_ view: UIView) -> UIViewController? {
+    sequence(first: view as UIResponder, next: { $0.next })
+      .lazy.compactMap { $0 as? UIViewController }.first
+  }
+
+  func changeCaptureTop(_ step: [String: String], _ h: SessionView) {
+    guard let extra = step["capture-top"].flatMap(Double.init),
+      let strip = h.views.first(where: { h.testIdentifier($0.key) == "capture-strip" })?.value,
+      let nav = captureController(strip)?.navigationController
+    else { return }
+    nav.additionalSafeAreaInsets.top = extra
+  }
+
   @MainActor func readWalkFields(
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-capture"] != nil {
+      var capture: [String: Any] = [:]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key), id.hasPrefix("capture-") else { continue }
+        capture[id] = rect(view.bounds)
+        if id == "capture-strip" || id == "capture-sheet" {
+          let page = captureController(view)
+          capture[id + "-top"] = page?.viewIfLoaded?.safeAreaInsets.top
+          capture[id + "-navigation"] = page?.navigationController?.viewIfLoaded?.safeAreaInsets.top
+          capture[id + "-id"] = page.map { String(describing: ObjectIdentifier($0)) }
+        }
+      }
+      reading["capture"] = capture
+    }
     if steps.first?["check-strip"] != nil {
       for (key, view) in h.views {
         guard let id = h.testIdentifier(key), view.window === window else { continue }
@@ -476,15 +503,125 @@ extension FrameObserver {
       for (key, view) in h.views where view.window === window {
         guard let id = h.testIdentifier(key),
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
-            || id.hasPrefix("sa-additional-")
+            || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
+            || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-") || id.hasPrefix("dialog-")
+            || id.hasPrefix("extended-") || id.hasPrefix("feedback-") || id.hasPrefix("reach-")
+            || id.hasPrefix("bars-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
+        if ["reach-plain", "reach-stop", "reach-border"].contains(id) {
+          let frame = view.convert(view.bounds, to: window)
+          func hits(_ y: CGFloat) -> Bool {
+            let target = window.hitTest(CGPoint(x: frame.midX, y: y), with: nil)
+            return target?.isDescendant(of: view) == true
+          }
+          layout[id + "-tap"] = hits(frame.midY)
+          layout[id + "-outside"] = hits(frame.maxY + 2)
+        }
+        if id == "reach-scroll", let scroll = view as? UIScrollView {
+          layout["reach-adjusted"] = scroll.adjustedContentInset.top
+          layout["reach-visible"] = rect(
+            window.convert(scroll.accessibilityFrame, from: window.screen.coordinateSpace))
+        }
+        if id == "bars-filters", #available(iOS 26.0, *) {
+          let links = view.interactions.compactMap {
+            $0 as? UIScrollEdgeElementContainerInteraction
+          }
+          layout["links"] = links.count
+          if let link = links.first, let target = link.scrollView {
+            layout["link"] = String(describing: ObjectIdentifier(link))
+            layout["target"] = String(describing: ObjectIdentifier(target))
+            layout["top"] = link.edge == .top
+          }
+        }
+        if id == "bars-list", let scroll = view as? UIScrollView {
+          layout["scrollID"] = String(describing: ObjectIdentifier(scroll))
+          layout["adjusted"] = scroll.adjustedContentInset.top
+          layout["offset"] = scroll.contentOffset.y
+          layout["track"] = scroll.verticalScrollIndicatorInsets.top
+          layout["visible"] = rect(
+            window.convert(scroll.accessibilityFrame, from: window.screen.coordinateSpace))
+        }
+        if id == "extended-line",
+          let page = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first,
+          let scroll = sequence(first: view, next: { $0.superview })
+            .compactMap({ $0 as? UIScrollView }).first
+        {
+          let root = page.view!
+          layout["pageID"] = String(describing: ObjectIdentifier(page))
+          layout["scrollID"] = String(describing: ObjectIdentifier(scroll))
+          layout["window"] = rect(window.bounds)
+          layout["owner"] = rect(root.convert(root.bounds, to: window))
+          layout["safe"] = rect(root.convert(root.safeAreaLayoutGuide.layoutFrame, to: window))
+          layout["underTop"] = page.edgesForExtendedLayout.contains(.top)
+          layout["underBottom"] = page.edgesForExtendedLayout.contains(.bottom)
+          layout["opaque"] = page.extendedLayoutIncludesOpaqueBars
+        }
+        if id.hasPrefix("dialog-") {
+          layout["document"] = rect(h.convert(h.bounds, to: window))
+          layout["documentTop"] = h.safeAreaInsets.top
+          if id == "dialog-centred" {
+            layout["modal"] = view.superview?.accessibilityViewIsModal == true
+          }
+          if id == "dialog-open-banner" {
+            let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+            let hit = window.hitTest(center, with: nil)
+            layout["openerHittable"] = hit?.isDescendant(of: view) == true
+          }
+        }
+        if id == "popover-content" || id == "popover-adaptive",
+          let controller = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first,
+          let root = controller.viewIfLoaded
+        {
+          let panel = controller.popoverPresentationController
+          layout["panelID"] = String(describing: ObjectIdentifier(controller))
+          layout["compact"] = window.traitCollection.horizontalSizeClass == .compact
+          layout["window"] = rect(window.bounds)
+          if id == "popover-adaptive", let sheet = panel?.adaptiveSheetPresentationController {
+            let heights = sheet.detents.map { $0.identifier }
+            layout["mediumLarge"] = heights == [.medium, .large]
+            layout["medium"] = (sheet.selectedDetentIdentifier ?? heights.first) == .medium
+            layout["noArrow"] = panel?.arrowDirection == .unknown
+            let inset = root.safeAreaInsets
+            layout["panelEdges"] = [inset.top, inset.right, inset.bottom, inset.left]
+            layout["grabber"] = sheet.prefersGrabberVisible
+          }
+          layout["windowBottom"] = window.safeAreaInsets.bottom
+          layout["owner"] = rect(root.convert(root.bounds, to: window))
+          layout["safe"] = rect(root.convert(root.safeAreaLayoutGuide.layoutFrame, to: window))
+          layout["arrow"] = panel?.arrowDirection.rawValue
+          if let source = panel?.sourceItem as? UIView {
+            layout["anchor"] = rect(source.convert(source.bounds, to: window))
+          }
+          if let presenter = controller.presentingViewController?.viewIfLoaded {
+            let edges = presenter.safeAreaInsets
+            layout["presenter"] = [edges.top, edges.right, edges.bottom, edges.left]
+          }
+        }
         if let picture = view as? UIImageView, id == "sa-art-hero" {
           layout["loaded"] = picture.image != nil
           layout["cover"] = picture.contentMode == .scaleAspectFill
         }
-        if id == "sa-art-hero" || id == "sa-ignore-top-text" || id == "sa-padding-row-text"
-          || id == "sa-additional-title",
+        if #available(iOS 26.0, *), id.hasPrefix("sa-extend-"), let image = view as? UIImageView,
+          let background = image.subviews.compactMap({ $0 as? UIBackgroundExtensionView }).first,
+          let photo = background.contentView as? UIImageView
+        {
+          layout[id + "-sharp"] = rect(photo.convert(photo.bounds, to: window))
+          layout[id + "-paint"] = rect(background.convert(background.bounds, to: window))
+          let outside = CGPoint(
+            x: image.bounds.midX, y: id == "sa-extend-picture" ? -1 : image.bounds.maxY + 1)
+          layout[id + "-outside"] = image.point(inside: outside, with: nil)
+          layout[id + "-single"] =
+            image.image == nil && photo.image != nil
+            && photo.contentMode == .scaleAspectFill && !background.isUserInteractionEnabled
+            && background.accessibilityElementsHidden
+        }
+        if id == "sa-extend-picture" || id == "sa-art-hero" || id == "sa-ignore-top-text"
+          || id == "sa-padding-row-text"
+          || id == "sa-additional-title" || id == "sa-geometry-units" || id == "feedback-strip"
+          || id == "reach-scroll" || id == "bars-list",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
         {

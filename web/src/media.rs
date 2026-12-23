@@ -147,9 +147,14 @@ pub(crate) fn parts<'a>(
 }
 
 impl ColdControls {
-    /// Takes what the script needs for the media events in `early`. In a `module`, the script
-    /// has the parts of every document between marks, so that all documents write the same one.
-    pub(crate) fn hear(&mut self, plan: &Plan, early: &Early, module: bool) {
+    /// Takes what the script needs for the media events in `early`. In a module, the script has
+    /// the parts of every document between marks, so that all documents write the same one.
+    pub(crate) fn hear(&mut self, plan: &Plan, early: &mut Early, census: &crate::census::Census) {
+        // An embedding module writes the markup and attaches the actions in one task.
+        if census.embed.is_some() {
+            *early = Early::default();
+        }
+        let module = census.data_regions && plan.facts.cold_region.is_none();
         let hears = |node: &NodesRow| !crate::active::events::media(plan, node).is_empty();
         self.shared = module && plan.view_nodes().any(|(_, node)| hears(&node));
         self.media = self.shared || !early.kinds.is_empty();

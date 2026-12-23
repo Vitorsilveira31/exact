@@ -29,16 +29,22 @@ pub(super) enum Binding {
     Clear(StylePropId),
 }
 
-pub(super) fn href(s: &str) -> bool {
+/// Empty links, absolute app paths and URLs are valid. Only non-native hosts accept fragments.
+#[inline]
+pub fn href(s: &str) -> bool {
     s.is_empty()
         || (!cfg!(exact_native) && s.starts_with('#'))
         || (s.starts_with('/') && !s.starts_with("//"))
-        || s.split_once(':').is_some_and(|(scheme, _)| {
-            !scheme.is_empty()
-                && scheme.chars().enumerate().all(|(i, c)| {
-                    c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
-                })
-        })
+        || valid_href_scheme(s)
+}
+
+pub fn valid_href_scheme(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme.chars().enumerate().all(|(i, c)| {
+                c.is_ascii_alphabetic() || (i > 0 && (c.is_ascii_digit() || "+-.".contains(c)))
+            })
+    })
 }
 
 /// A named value that cannot produce the first revision in this catalogue.
