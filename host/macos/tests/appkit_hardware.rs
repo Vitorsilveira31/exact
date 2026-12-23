@@ -1309,7 +1309,7 @@ fn build_window_fixture(
         compile.arg(ws.join("apple/worker/CoreTextMeasure.swift"));
     }
     if selected.archive_plan.images || selected.video {
-        compile.arg(ws.join("apple/image-pipeline/AppFiles.swift"));
+        compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
     }
     if selected.video {
         compile

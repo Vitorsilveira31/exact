@@ -449,7 +449,7 @@ literal `false`. On iOS, macOS and Android, remote videos use `http` or
 can also play a file that native code in the app put in its
 `app:/data/`, `app:/cache/` or `app:/tmp/` folder, such as
 `app:/data/movie.mp4`. On iOS, `audio` can too. Save the file before you
-set `src`, because a player does not look again for a missing file.
+set `src`, because saving it later does not start the player.
 
 ```contract
 component App:

@@ -1023,7 +1023,7 @@ print("OK_1240_005")
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args([
                 "swiftc",
-                "image-pipeline/AppFiles.swift",
+                "image-pipeline/ExactAppFiles.swift",
                 "image-pipeline/ImagePixels.swift",
                 out_dir.join("Disk.swift").to_str().unwrap(),
                 out_dir.join("Sched.swift").to_str().unwrap(),

@@ -5,7 +5,7 @@ fn foreground_audio_loops_pauses_and_releases_on_retirement() {
     let (view, _) = include_str!("../../../video/Audio.swift")
         .split_once("extension SessionView {")
         .unwrap();
-    let files = include_str!("../../../image-pipeline/AppFiles.swift");
+    let files = include_str!("../../../image-pipeline/ExactAppFiles.swift");
     let probe = include_str!("../AudioPlayback.swift");
     check_simulator_probe(
         &format!("{view}\n{files}\n{probe}"),

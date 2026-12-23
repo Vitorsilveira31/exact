@@ -25,7 +25,8 @@ extension SceneAudioView {
     let source = "app:/tmp/\(kept.lastPathComponent)"
     precondition(Self.url(source, bundle: bundle) == kept.resolvingSymlinksInPath())
     // The second name starts with a combining mark, which joins the slash in a character.
-    for gone in ["gone.wav", "\u{301}gone.wav"] {
+    let missing = "\(UUID().uuidString).wav"
+    for gone in [missing, "\u{301}\(missing)"] {
       try FileManager.default.copyItem(at: file, to: duplicate.appendingPathComponent(gone))
       precondition(
         Self.url("app:/tmp/\(gone)", bundle: bundle) == nil,
