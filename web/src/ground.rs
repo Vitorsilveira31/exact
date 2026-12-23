@@ -44,7 +44,11 @@ fn covers(id: StyleId, style: &StyleProps) -> bool {
         | Filter
         | ClipPath
         | MaskImage
-        | BackgroundClip => false,
+        | BackgroundClip
+        | PressScale
+        | PressOpacity
+        | PressOpacityTo
+        | PressBackgroundColor => false,
         _ => true,
     }
 }
@@ -91,13 +95,14 @@ fn looks<'a>(plan: &'a Plan, site: NodesId) -> impl Iterator<Item = BindingsRow>
         .map(|id| plan.binding(id))
 }
 
-/// The root's color in each appearance, when none shows what is behind it: opaque or clear.
-fn whole(style: &StyleProps) -> Option<ColorValue> {
+/// The root's color in each appearance, when none shows what is behind it: opaque or clear. A
+/// root that `fades` between two colors shows it on the way to a clear one.
+fn whole(style: &StyleProps, fades: bool) -> Option<ColorValue> {
     let RowValue::ColorValue(color) = style.get(BackgroundColor) else {
         return None;
     };
     let [light, dark] = [false, true].map(|dark| color.resolve(dark).a());
-    (light == dark && matches!(light, 0 | 255)).then_some(color)
+    (light == dark && (light == 255 || light == 0 && !fades)).then_some(color)
 }
 
 /// Whether each value that a style can have passes, in each of the modes.
@@ -130,14 +135,16 @@ fn always(
 pub(crate) fn takes(plan: &Plan, binding: usize, value: &Value) -> Vec<bool> {
     let id = BindingsId(binding as u32);
     let row = plan.binding(id);
-    let root = |node: NodesRow| {
+    let root = |node: &NodesRow| {
         node.parent.is_none() && node.arm.is_none() && node.bindings.iter().any(|own| own == id)
     };
-    if row.id != BackgroundColor as u16 || !plan.nodes.iter().any(root) {
+    let root = plan.nodes.iter().find(root);
+    let Some(root) = root.filter(|_| row.id == BackgroundColor as u16) else {
         return Vec::new();
-    }
+    };
+    let fades = mode::style(plan, &root, Transition).is_some();
     let takes = |tuple| {
-        mode::read(plan, &row, value, tuple).is_ok_and(|(style, _)| whole(&style).is_some())
+        mode::read(plan, &row, value, tuple).is_ok_and(|(style, _)| whole(&style, fades).is_some())
     };
     (0..bridge::tuples(plan)).map(takes).collect()
 }
@@ -171,10 +178,11 @@ pub(crate) fn of(
                 id != BackgroundColor && always(plan, &b, &tuples, &|style| covers(id, style))
             })
         });
-    let (Some(background), Some(color)) = (declared(BackgroundColor), whole(style)) else {
+    let fades = declared(Transition).is_some();
+    let (Some(background), Some(color)) = (declared(BackgroundColor), whole(style, fades)) else {
         return Ok(Ground::default());
     };
-    if !fills || !holds(&background, &|style| whole(style).is_some()) {
+    if !fills || !holds(&background, &|style| whole(style, fades).is_some()) {
         return Ok(Ground::default());
     }
     // An edit of a development page changes the root alone, so its body only follows the root.

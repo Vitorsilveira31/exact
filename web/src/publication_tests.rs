@@ -271,7 +271,7 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
 fn the_body_takes_the_opaque_background_of_the_root() {
     let publish = |root: &str| {
         crate::expr_tests::build(&format!(
-            "keyframes appear:\n  from opacity=0\n  to opacity=1\n\nstyle Faint:\n  :hover:\n    opacity=0.5\n\ncomponent App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    {root}"
+            "keyframes appear:\n  from opacity=0\n  to opacity=1\n\nstyle Faint:\n  :hover:\n    opacity=0.5\n\nstyle Pressed:\n  :active:\n    background-color=\"#00000000\"\n\ncomponent App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    {root}"
         ))
         .unwrap()
     };
@@ -294,8 +294,14 @@ fn the_body_takes_the_opaque_background_of_the_root() {
             false,
         ),
         (choice("#102a43"), "background-color:#f0b429ff", true),
+        (choice("#00000000"), "background-color:#f0b429ff", true),
         // The body would show through these, or show where they end.
         (choice("#102a4380"), "", false),
+        (
+            format!("transition=\"background-color 1s\" {}", choice("#00000000")),
+            "",
+            false,
+        ),
         ("background-color=\"#102a4380\"".into(), "", false),
         ("padding=8".into(), "", false),
     ]
@@ -311,6 +317,7 @@ fn the_body_takes_the_opaque_background_of_the_root() {
             "filter=\"opacity(0.5)\"",
             "animation=\"appear 1s\"",
             "class=Faint",
+            "class=Pressed",
         ]
         .map(|style| (format!("{style} background-color=\"#102a43\""), "", false)),
     ) {
