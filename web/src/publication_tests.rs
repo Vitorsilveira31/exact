@@ -284,6 +284,7 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             card(r#""https://example.com/b.svg""#)
         )
     };
+    let still = "Still(start=`https://example.com/${heard}.svg`, loaded=hear)";
     // With the types it records, whether an element gets commands and whether its source changes.
     for (element, types, commands, sources) in [
         (image, r#""load""#, false, false),
@@ -308,6 +309,12 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             false,
         ),
         (
+            &format!("{video} autoplay=true paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
             &format!("{video} currentTime=at timeupdate=move"),
             r#""seeking", "timeupdate""#,
             true,
@@ -321,6 +328,13 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             false,
         ),
         (&row(&format!("[{choice}]")), r#""load""#, false, true),
+        // A component keeps the source that it starts with.
+        (
+            &format!("if heard > 0:\n        {still}\n      {still}"),
+            r#""load""#,
+            false,
+            false,
+        ),
         // The document has only the image.
         (
             &format!(
@@ -349,6 +363,10 @@ component Photo(card: Card, loaded: action()):
   view:
     column:
       image card.image alt="" load=loaded
+component Still(start: string, loaded: action()):
+  state source = start
+  view:
+    image source alt="" load=loaded
 "#
         ));
         let site = crate::prepare(&request).unwrap();
@@ -364,6 +382,8 @@ component Photo(card: Card, loaded: action()):
         assert_eq!(html.contains("_early"), commands, "{element}");
         assert_eq!(html.contains("_load"), commands || sources, "{element}");
         assert_eq!(html.contains("renew(list)"), sources, "{element}");
+        let starts = element.contains("autoplay");
+        assert_eq!(html.contains("userActivation"), starts, "{element}");
         let built = crate::build_embed(&request, &Default::default());
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();

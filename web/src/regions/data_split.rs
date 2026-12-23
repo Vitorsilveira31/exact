@@ -6,12 +6,13 @@
 //! fetches the shared runtime module and the modules of its document's routes at once, holds
 //! the presses that arrive before activation, and leaves typing to the fields, whose text the
 //! activation adopts (LLP 1177.022 I2). A media event that follows a held press is held with
-//! it. The runtime names each route's module first (`const regionPaths=`, as a continuation
-//! does, so the host checks it the same way), runs the document's, and delivers the held
-//! presses in order, once, to the controls still present. A navigation fetches any missing
-//! views of its route, including shared views (`data_arms`). Every module is authenticated by
-//! the import map's integrity before it runs (I8). A failed fetch refuses the presses held for
-//! it, and the next press fetches again (I1).
+//! it, and so is a submit in a document that records such events. The runtime names each
+//! route's module first (`const regionPaths=`, as a continuation does, so the host checks it
+//! the same way), runs the document's, and delivers the held presses in order, once, to the
+//! controls still present. A navigation fetches any missing views of its route, including
+//! shared views (`data_arms`). Every module is authenticated by the import map's integrity
+//! before it runs (I8). A failed fetch refuses the presses held for it, and the next press
+//! fetches again (I1).
 use super::{chunk, cold, data_arms::GROUP, Files};
 use crate::control_emission::pick;
 use crate::{census::Census, plan::Plan, resource};
@@ -423,13 +424,18 @@ pub(crate) fn split(
             );
             html.splice(range, inline.bytes());
             if own.is_some() {
-                // The title comes first and can quote the hook that goes with the boot.
+                // The rest of the document can quote the hooks that go with the boot.
                 let text = std::str::from_utf8(html).map_err(|error| error.to_string())?;
-                let start = text
-                    .find(crate::control::RECORDER)
+                let (before, rest) = text
+                    .split_once(crate::control::RECORDER)
                     .ok_or("Missing recorder of early media events")?;
-                let recorder = text[start..].replacen(crate::media::HELD, "", 1);
-                html.splice(start.., recorder.bytes());
+                let recorder = rest.split("</script>").next().unwrap_or_default();
+                let start = before.len() + crate::control::RECORDER.len();
+                let range = start..start + recorder.len();
+                let recorder = recorder
+                    .replace(crate::media::HELD, "")
+                    .replace(crate::media::HELD_SUBMIT, "");
+                html.splice(range, recorder.bytes());
             }
             continue;
         };

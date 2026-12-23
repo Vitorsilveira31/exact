@@ -424,10 +424,12 @@ fn media_events_are_held_for_the_documents_that_record_them() {
     let image = "image \"https://example.com/a.svg\" alt=\"\" load=hear";
     let video = "video src=\"https://example.com/a.mp4\" paused=true play=hear";
     let pages = "top(nav).name == \"page\" && top(nav).params.slug != \"two\"";
-    let field = "if top(nav).name == \"page\" && top(nav).params.slug == \"one\":
-        input input=write aria-label=\"Name\"";
+    let sends = "input value=name input=write submit=hear aria-label=\"Name\"";
+    let field = &format!(
+        "if top(nav).name == \"page\" && top(nav).params.slug == \"one\":\n        {sends}"
+    );
     for (test, media, field, recording, split) in [
-        ("top(nav).name == \"home\"", image, "", "index.html", 5),
+        ("top(nav).name == \"home\"", image, sends, "index.html", 5),
         ("heard > 0", image, "", "", 5),
         (pages, video, "", PAGES, 5),
         (pages, image, field, PAGES, 2),
@@ -478,6 +480,8 @@ component App:
         };
         assert_eq!(naming("log.push([n,send]);"), recording, "{test}");
         assert_eq!(naming(crate::media::HELD), holding, "{test}");
+        let sending = if field.is_empty() { "" } else { holding };
+        assert_eq!(naming(crate::media::HELD_SUBMIT), sending, "{test}");
         assert_eq!(naming("r._boot="), holding, "{test}");
         assert_eq!(naming("early=r._media;"), sender, "{test}");
         assert_eq!(naming("/*media."), "", "{test}");

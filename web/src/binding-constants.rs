@@ -1,8 +1,10 @@
 //! Evaluate a binding only after proving that every input is fixed at build time.
-use crate::{bindings::fixed_slot, plan::Plan};
+use crate::plan::Plan;
 use exact_core_eval::{lower, run, ResourcePart, Scope, Step, Trap};
 use exact_plan::{bytecode::Instruction, ArgsId, ArmsId, Code, Opcode, SlotsId, Stdlib, Value};
 use std::collections::HashSet;
+
+use super::{changing_slots, fixed_slot};
 
 pub(crate) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
     Constants {
@@ -118,9 +120,10 @@ impl Constants<'_> {
 /// what a component's callers pass, when those are fixed too.
 pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
     use Opcode::{LoadBound, LoadDerive, LoadIndex, LoadItem, LoadSlot};
-    let (mut seen, mut pending) = (HashSet::new(), vec![(code, arm)]);
-    while let Some((code, arm)) = pending.pop() {
-        if !seen.insert((code, arm)) {
+    // With `start`, a state counts by the value it begins with, which the document shows.
+    let (mut seen, mut pending) = (HashSet::new(), vec![(code, arm, false)]);
+    while let Some((code, arm, start)) = pending.pop() {
+        if !seen.insert((code, arm, start)) {
             continue;
         }
         for instruction in exact_plan::bytecode::instructions(plan.code(code)) {
@@ -129,25 +132,32 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
             };
             let id = instruction.args[0] as usize;
             match instruction.op {
-                LoadSlot if fixed_slot(plan, id as u32) => {
-                    pending.push((plan.slots[id].init, None));
+                LoadSlot => {
+                    let (slot, id) = (&plan.slots[id], SlotsId(id as u32));
+                    // The browser and the address choose where these begin.
+                    let chosen = [plan.router, plan.locale, plan.format].contains(&Some(id));
+                    let written = !start && changing_slots(plan).contains(&id.0);
+                    if slot.persist || chosen || written {
+                        return false;
+                    }
+                    pending.push((slot.init, slot.owner, true));
                 }
                 LoadDerive => match plan.component_prop(id as u32) {
                     Some((def, prop)) => {
                         let uses = plan.component_uses.iter().filter(|site| site.def == def);
                         pending.extend(uses.map(|site| {
                             let arg = plan.arg(ArgsId(site.args.start + prop));
-                            (arg.expr, plan.caller_arm(site))
+                            (arg.expr, plan.caller_arm(site), start)
                         }));
                     }
-                    None => pending.push((plan.derives[id].body, plan.derives[id].owner)),
+                    None => pending.push((plan.derives[id].body, plan.derives[id].owner, start)),
                 },
                 LoadItem | LoadIndex | LoadBound => {
                     let Some(&(_, region)) = plan.lexical_arms(arm).get(id) else {
                         return false;
                     };
                     let region = plan.region(region);
-                    pending.push((region.subject, region.arm));
+                    pending.push((region.subject, region.arm, start));
                 }
                 _ if keeps(&instruction) => {}
                 _ => return false,

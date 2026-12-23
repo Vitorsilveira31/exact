@@ -356,11 +356,12 @@ pub(crate) fn cold_doors(
             );
         }
         if cold.submit {
+            let held = pick(recording && module, crate::media::HELD_SUBMIT);
             script.push_script(
                 &include_str!("control/early-submit.js")
                     .replace("/*control.event*/", event)
                     .replace("/*control.target*/", if choices { "mark(n)" } else { "n" })
-                    .replace("/*control.sample*/", sample),
+                    .replace("/*control.sample*/", &format!("{sample}{held}")),
             );
         }
         if retain_focus {

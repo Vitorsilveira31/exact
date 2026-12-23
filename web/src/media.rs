@@ -85,6 +85,8 @@ pub(crate) struct Needs {
     /// An element with `paused` tells in an event that it plays or stopped.
     /// `mediaSyncPlayback` then gives no command for what the element already does.
     playback: bool,
+    /// Such an element can also play without anyone's choice.
+    autoplay: bool,
     /// An action that hears where an element is can also move it.
     times: bool,
     /// An element can take another source.
@@ -116,16 +118,21 @@ impl Early {
         let needs = &mut self.needs;
         needs.sources |= changes(PropId::Src) || changes(PropId::ImageSource);
         needs.times |= heard.contains(&"timeupdate") && changes(PropId::CurrentTime);
-        needs.playback |= first_prop(plan, node, PropId::Paused).is_some()
+        let has = |prop| first_prop(plan, node, prop).is_some();
+        let playback = has(PropId::Paused)
             && ["play", "playing", "pause", "ended"]
                 .iter()
                 .any(|kind| heard.contains(kind));
+        needs.playback |= playback;
+        needs.autoplay |= playback && has(PropId::Autoplay);
         self.kinds.extend(heard);
     }
 }
 
 /// The boot of a data split keeps an event that follows a press it holds.
 pub(crate) const HELD: &str = "r._boot?.([n,send])||";
+/// A submit that follows one also waits, and the browser then sends it again.
+pub(crate) const HELD_SUBMIT: &str = "r._boot?.([n,()=>n.form?.requestSubmit()])||";
 
 /// Sends the events of a page that logs no press, after the elements have their listeners.
 const SEND: &str = "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [,send] of early??[])send();});";
@@ -201,12 +208,16 @@ impl ColdControls {
             (format!(",{{{values}}}=n"), target)
         };
         // A command from before a choice that a person made would undo it, so the choices that
-        // wait in the log are counted. Only a first `play` can come from `autoplay`.
+        // wait in the log are counted. A first `play` can come from `autoplay`, unless a person
+        // just acted: a browser that blocks it leaves the start to them.
         let mut types = kinds.clone();
         let (mut choice, mut chosen) = Default::default();
         if early.commands() {
-            let plays =
-                "type==='pause'||type==='play'&&(!n.autoplay||n._early!==undefined)?'plays':";
+            let plays = choose(
+                early.autoplay,
+                "type==='pause'||type==='play'&&(!n.autoplay||n._early!==undefined||navigator.userActivation?.isActive)?'plays':",
+                "type==='pause'||type==='play'?'plays':",
+            );
             types.extend(["pause", "play"].into_iter().filter(|_| early.playback));
             types.extend(early.times.then_some("seeking"));
             choice = format!(

@@ -100,6 +100,24 @@ const closed = `component App:
       button "Press" press=press testId="press"
       text (locked ? \`\${pressed} \${first} \${second}\` : "") testId="heard"
 `;
+const sent = `component App:
+  state heard = ""
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action send:
+    heard = \`\${heard}send \${draft};\`
+  action press:
+    heard = \`\${heard}press;\`
+  action missing(message: string):
+    heard = \`\${heard}\${message};\`
+  view:
+    column:
+      input value=draft input=edit submit=send aria-label="Draft" testId="draft"
+      button "Press" press=press testId="press"
+      image "/late.svg" alt="" error=missing
+      text heard testId="heard"
+`;
 const click = page => page.getByTestId('press').click();
 const press = async page => {
   await page.waitForFunction(has, 'img load');
@@ -108,7 +126,9 @@ const press = async page => {
 const write = async page => {
   for (const name of ['First','Second']) await page.getByLabel(name).press('k');
 };
-const type = key => page => page.getByTestId('draft').press(key);
+const type = (...keys) => async page => {
+  for (const key of keys) await page.getByTestId('draft').press(key);
+};
 const check = async page => {
   for (const name of ['First','Second']) await page.getByLabel(name).check();
 };
@@ -439,6 +459,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ['press',pressed,press,null,'photo press error'],
     ['split',share(pressed),press,null,'photo press error'],
     ['split fields',share(closed),click,write,'true k k'],
+    ['split submit',share(sent),click,type('k','Enter'),'press;error;send k;'],
     ['edit',edited,type('a'),type('b'),'a;'],
     ['restored',edited,restore,type('b'),'a;'],
     ['locked',locked,null,check,'true true'],
@@ -467,8 +488,9 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
   },15000);
 
-  for (const paused of ['paused','true']) for (const away of [false,true]) test([engine,mode,'an early play','paused='+paused,away?'stops off the screen':'goes on'].join('/'),async()=>{
-    const origin=site(publication('media','player-'+paused,mode,player.replace('paused=paused','paused='+paused)),'script');
+  // A browser blocks the `autoplay` of a video with sound.
+  for (const start of ['muted','autoplay']) for (const paused of ['paused','true']) for (const away of [false,true]) test([engine,mode,'an early play',start,'paused='+paused,away?'stops off the screen':'goes on'].join('/'),async()=>{
+    const origin=site(publication('media',['player',start,paused].join('-'),mode,player.replace('muted',start).replace('paused=paused','paused='+paused)),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
       await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
@@ -488,6 +510,24 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       }
       await heard.filter({hasText:'pause;'}).waitFor();
       expect([await heard.textContent(),await video.evaluate(n=>n.paused)]).toEqual(['play;pause;',true]);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a start by autoplay is no choice'].join('/'),async()=>{
+    const origin=site(publication('media','autoplay',mode,player.replace('muted=true','autoplay=true muted=true').replace(' playbackVisibilityThreshold=0.5','')),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      // The browser takes an evaluation for an act of a person.
+      await page.addInitScript(()=>document.addEventListener('playing',()=>console.log('plays'),true));
+      const plays=page.waitForEvent('console');
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      await plays;
+      origin.release();
+      const heard=page.getByTestId('heard');
+      await heard.filter({hasText:'pause;'}).waitFor();
+      expect([await heard.textContent(),await page.getByTestId('player').evaluate(n=>n.paused)]).toEqual(['play;pause;',true]);
     } finally {origin.close();await browser.close();}
   },15000);
 
