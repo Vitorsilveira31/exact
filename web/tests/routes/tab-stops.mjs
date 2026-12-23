@@ -168,6 +168,35 @@ const recovery = {
     await settle(p);
     assert.equal(await active(p),'save','autofocus keeps its item');
   },
+  async 'a menu takes focus when its first item can have it'(p) {
+    const menu="document.querySelector('[role=menu]')";
+    const items=disabled=>`for(const item of [${node('open')},${node('save')}])item.disabled=${disabled}`;
+    await p.evaluate(`${menu}.popover='auto';${node('before')}.popoverTargetElement=${menu}`);
+    const opens=async(name,first)=>{
+      await p.evaluate(`${menu}.hidePopover()`);
+      await settle(p);
+      await p.evaluate(first);
+      await focus(p,'before');
+      await key(p,name);
+      await settle(p);
+    };
+    for(const [name,item] of [['ArrowDown','open'],['ArrowUp','save']]) {
+      await opens(name,`${items(true)};${menu}.ontoggle=()=>{${items(false)}}`);
+      assert.equal(await active(p),item,`${name}, items of the toggle action`);
+      await opens(name,`${items(true)};${menu}.ontoggle=null`);
+      assert.equal(await active(p),'before');
+      await p.evaluate(items(false));
+      assert.equal(await active(p),item,`${name}, items that come later`);
+    }
+    await opens('ArrowDown',items(true));
+    await p.evaluate(`${node('after')}.focus();${items(false)}`);
+    assert.equal(await active(p),'after','the focus went on before the items came');
+    await opens('ArrowUp',`${node('before')}.addEventListener('click',e=>e.preventDefault(),{once:true})`);
+    assert.equal(await p.evaluate(`${menu}.matches(':popover-open')`),false);
+    await click(p,'before');
+    await settle(p);
+    assert.equal(await active(p),'open','a click does not keep the end that Up asked for');
+  },
   async 'a group is entered at its checked or selected member'(p) {
     await focus(p,'blue');
     await focus(p,'after');

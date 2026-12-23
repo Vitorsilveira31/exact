@@ -15,7 +15,7 @@ function members(p){
 const eligible=n=>!n.closest(':disabled,[inert],[aria-disabled=true],dialog:not([open])')&&
     n.checkVisibility({visibilityProperty:1})&&[...n.getClientRects()].some(r=>r.width*r.height);
 const state=new WeakMap();
-let focused=doc.activeElement,last;
+let focused=doc.activeElement,opened,last;
 function update(p){
     if(!rules[p?.role]||!p.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||
         p.closest('[data-exact-tabs]')!==mount)return;
@@ -38,6 +38,12 @@ function update(p){
     if(lost)focused=null;
     if(take)stop?.focus();
 }
+function enter(){
+    const item=state.get(opened)?.all.filter(eligible).at(opened===last?-1:0),from=doc.activeElement;
+    if(!item)return;
+    if(!opened.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===opened))item.focus();
+    opened=last=0;
+}
 root.addEventListener('focusin',e=>update(group(focused=e.target)));
 root.addEventListener('focusout',({target,relatedTarget})=>{
     if(relatedTarget)focused=null;
@@ -56,12 +62,17 @@ new MutationObserver(records=>{
         if(attributeName&&!p&&target.childElementCount)scan(target,add);
     }
     dirty.forEach(update);
+    enter();
 }).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','aria-selected','aria-checked','inert','open','hidden','tabindex','style','class']});
+root.addEventListener('click',e=>{if(e.isTrusted)last=0},true);
 root.addEventListener('toggle',({target:p,newState})=>{
     scan(p,update);
-    const from=doc.activeElement;
-    if(newState==='open'&&automatic(p)&&!p.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===p))
-        state.get(p)?.all.filter(eligible).at(p===last?-1:0)?.focus();
-    if(p===last)last=0;
+    if(newState==='open'&&automatic(p)){
+        opened=p;
+        p.addEventListener('toggle',enter,{once:true});
+    }else{
+        if(p===opened)opened=0;
+        if(p===last)last=0;
+    }
 },true);
 scan(root,update);
