@@ -136,12 +136,12 @@ function mediaSync(el, props = {}) {
   if ('disablepictureinpicture' in props || 'allowsPictureInPicturePlayback' in props) {
     el.disablePictureInPicture = !!props.disablepictureinpicture || props.allowsPictureInPicturePlayback === false;
   }
-  if ('volume' in props && props.volume !== prev.volume) {
+  if ('volume' in props && !Object.is(props.volume, prev.volume)) {
     const v = props.volume == null ? 1 : Number(props.volume);
     if (!Number.isFinite(v) || v < 0 || v > 1) mediaEmitError(el, 'invalid-value');
     else if (el.volume !== v) { try { el.volume = v; } catch { mediaEmitError(el, 'invalid-value'); } }
   }
-  if ('playbackRate' in props && props.playbackRate !== prev.playbackRate) {
+  if ('playbackRate' in props && !Object.is(props.playbackRate, prev.playbackRate)) {
     const v = props.playbackRate == null ? 1 : Number(props.playbackRate);
     if (!Number.isFinite(v) || v < 0.25 || v > 4) mediaEmitError(el, 'invalid-value');
     else if (el.playbackRate !== v) { try { el.playbackRate = v; } catch { mediaEmitError(el, 'invalid-value'); } }
@@ -150,7 +150,7 @@ function mediaSync(el, props = {}) {
     const v = props.preservesPitch !== false;
     if ('preservesPitch' in el) el.preservesPitch = v;
   }
-  if ('currentTime' in props && (props.currentTime !== prev.currentTime || (srcChanged && props.currentTime != null))) {
+  if ('currentTime' in props && (!Object.is(props.currentTime, prev.currentTime) || (srcChanged && props.currentTime != null))) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
     if (!Number.isFinite(v) || v < 0) mediaEmitError(el, 'invalid-value');
     else if (!el.readyState) st.seek = v;

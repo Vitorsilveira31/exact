@@ -77,8 +77,11 @@ beforeAll(async () => {
   state events = ""
   state errors = ""
   state level = 1.0
+  state nought = 0.0
   action tooLoud
     level = 3.0
+  action unknown
+    level = nought / nought
   action nextSlide
     slide = (slide + 1) % 3
   action togglePlay
@@ -98,6 +101,8 @@ beforeAll(async () => {
           text "Next"
         button press=tooLoud testId="loud"
           text "Louder"
+        button press=unknown testId="unknown"
+          text "Unknown"
       text \`slide:\${slide}|paused:\${paused}|events:\${events}|errors:\${errors}\` testId="status"
       if slide == 0
         video src="/clip.webm" poster="assets/poster.svg" muted=true volume=level playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
@@ -355,8 +360,10 @@ test('web <video> dispatches playback events and releases media only when its sl
   );
 
   // A volume out of range keeps the old one, and its error runs the action once.
-  await evaluate(`document.querySelector('[data-testid="loud"]').click();`);
-  expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe('invalid-value;');
+  for (const [name, errors] of [['loud', 'invalid-value;'], ['unknown', 'invalid-value;invalid-value;']]) {
+    await evaluate(`document.querySelector('[data-testid="${name}"]').click();`);
+    expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe(errors);
+  }
   expect(await evaluate(`document.querySelector('[data-testid="v0"]').volume`)).toBe(1);
 }, 60000);
 
