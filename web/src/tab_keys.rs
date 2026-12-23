@@ -54,10 +54,14 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 Ok(String::new())
             });
         }
-        let handles_keys = node.handlers.iter().any(|h| {
-            crate::active::events::admit(plan.handler(h).event)
-                .is_ok_and(|row| matches!(row.dom, "keydown" | "keyup" | "keypress"))
-        });
+        let mut handles_keys = false;
+        let mut keyup = false;
+        for handler in node.handlers.iter() {
+            if let Ok(row) = crate::active::events::admit(plan.handler(handler).event) {
+                handles_keys |= matches!(row.dom, "keydown" | "keyup" | "keypress");
+                keyup |= row.dom == "keyup";
+            }
+        }
         if roles
             .iter()
             .any(|r| r == "toolbar" || ROLE_KEYS.iter().any(|k| k.role == r))
@@ -65,18 +69,17 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && !roles.contains("toolbar") {
                 authored.insert(id as u32);
             }
-            lists.insert(id as u32, (roles, handles_keys));
+            lists.insert(id as u32, (roles, keyup));
         } else if button {
-            members.push((id, roles, handles_keys));
+            members.push((id, roles, handles_keys, keyup));
         }
     }
     let mut roving = BTreeSet::new();
     let mut guarded_openers = BTreeSet::new();
     // A single fixed menu item has no arrow destination. An automatic popover still takes focus.
     let mut seen_menus = BTreeSet::new();
-    for (id, roles, handles_keys) in members {
+    for (id, roles, handles_keys, mut keyup) in members {
         let has = |prop| props::has_prop(plan, id, prop);
-        let mut own_keys = handles_keys;
         let indexed = has(PropId::TabIndex);
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         let mut node = plan.node(exact_plan::NodesId(id as u32));
@@ -84,10 +87,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let child = node;
             node = plan.node(parent);
             changing |= child.arm != node.arm;
-            let Some((groups, group_keys)) = lists.get(&parent.0) else {
+            let Some((groups, group_keyup)) = lists.get(&parent.0) else {
                 continue;
             };
-            own_keys |= group_keys;
+            keyup |= group_keyup;
             let tab = groups.contains("tablist") && roles.contains("tab");
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
@@ -106,7 +109,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 break;
             }
         }
-        if own_keys && has(PropId::Popovertarget) {
+        // A keydown action can cancel the press. A keyup action needs focus to stay put.
+        if keyup && has(PropId::Popovertarget) {
             guarded_openers.insert(id as u32);
         }
     }

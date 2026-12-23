@@ -107,6 +107,41 @@ fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
 }
 
 #[test]
+fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
+    let row = r#" role="toolbar""#;
+    for (toolbar, button, kept) in [
+        (format!("{row} keydown=remember"), "", false),
+        (format!("{row} keyup=remember"), "", true),
+        (" keyup=remember".into(), "", false),
+        (row.into(), " keydown=remember", false),
+        (row.into(), " keyup=remember", true),
+        (String::new(), " keyup=remember", true),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state key = ""
+  action remember(value: string):
+    key = value
+  view:
+    column:
+      row{toolbar}:
+        button "Sort" popovertarget="sort"{button}
+      column id="sort" role="menu" popover="auto":
+        button "Name" role="menuitem"
+      text key
+"#
+        ))
+        .unwrap();
+        let plan = Plan::new(&compiled);
+        let authored = select(&plan).authored;
+        let opener = authored
+            .iter()
+            .map(|id| props::direct(&plan, *id as usize, PropId::Popovertarget));
+        assert!(opener.eq(kept.then_some(Some("sort"))), "{toolbar}{button}");
+    }
+}
+
+#[test]
 fn a_selected_arm_takes_precedence_without_changing_the_cached_guard() {
     let compiled = contract::compile(
         r#"component App:

@@ -131,11 +131,14 @@ const MENU: &str = r#"component Sort:
   state key = ""
   action record(value: string):
     key = value
+    if value == "ArrowUp":
+      preventDefault()
   view:
     column:
       button "Sort" popovertarget="sort" testId="sort"
       column id="sort" popover="auto" role="menu" aria-label="Sort":
         button "Name" popovertarget="sort" popovertargetaction="hide" testId="name"
+      button "Sort options" popovertarget="sort" keydown=record testId="options"
       row role="toolbar" aria-label="Tools" keyup=record:
         button "Sort by" popovertarget="sort" testId="tool"
       text key testId="key"

@@ -776,6 +776,14 @@ export function tabStopTests({test,tab,afterAll}) {
       await settle(p);
       assert.equal(await active(p),'tool');
       assert.equal(await p.evaluate(`${node('key')}.textContent`),'ArrowDown');
+      await focus(p,'options');
+      await key(p,'ArrowUp');
+      await settle(p);
+      assert.equal(await active(p),'options');
+      assert.equal(await p.evaluate(`${node('key')}.textContent`),'ArrowUp');
+      await key(p,'ArrowDown');
+      await settle(p);
+      assert.equal(await active(p),'name');
     }),300000);
     test(`tab lists enter at the selected route after traversal/${mode}`,()=>serve('routed-roving',mode,async p=>{
       await click(p,'two');
