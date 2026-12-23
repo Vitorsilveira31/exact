@@ -309,13 +309,14 @@ fn seeded_the_license_texts_of_libraries_go_into_the_app_once() {
     let files = "third_party_licenses.json third_party_licenses.txt";
     aar(&root, "one", "example.first", files, "Leaf:\nTerms", "");
     fs::rename(android.join("widgets.aar"), android.join("common.aar")).unwrap();
-    aar(&root, "one", "example.second", files, "Scan:\nTerms", "");
+    // This text is also the end of the first one.
+    aar(&root, "one", "example.second", files, "Terms", "");
     aar(&root, "two", "example.third", files, "Leaf:\nTerms", "");
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &root, &out).unwrap();
     assert_eq!(
         fs::read_to_string(out.join("ExactNotices.txt")).unwrap(),
-        "common.aar\nLeaf:\nTerms\nwidgets.aar\nScan:\nTerms\n"
+        "common.aar\nLeaf:\nTerms\nwidgets.aar\nTerms\n"
     );
 }
 

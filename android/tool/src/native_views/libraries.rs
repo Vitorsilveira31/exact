@@ -239,16 +239,18 @@ out = scratch.parent
 manifests = []
 refusals = []
 pins = []
+notices = set()
 
 def refuse(source, problem, remedy):
     line = f'{source}: {problem}. {remedy}.'
     refusals.append(line if line.isprintable() else repr(line))
 
 def notice(source, text):
-    path = out / 'ExactNotices.txt'
-    kept = path.read_bytes() if path.exists() else b''
-    if text not in kept:
-        path.write_bytes(kept + source.encode() + b'\n' + text + b'\n')
+    if text in notices:
+        return
+    notices.add(text)
+    with (out / 'ExactNotices.txt').open('ab') as f:
+        f.write(source.encode() + b'\n' + text + b'\n')
 
 def resources(z, source, data, xml):
     entries = [e for e in z.infolist() if e.filename.startswith('res/') and not e.is_dir()]
