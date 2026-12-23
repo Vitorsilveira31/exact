@@ -32,8 +32,8 @@ const SCRIPT_END: &str = "})();</script>";
 /// press gets back the values its fields held when it was pressed, a later one only the edits made
 /// since the press before it, and after the last a field edited since gets what it holds now, each
 /// change delivered as the input it was. Any other field keeps what the presses left in it.
-/// A checkbox changes before its click arrives and again when the click is delivered, so the click
-/// is held with the box as it was before.
+/// The browser toggles a checkbox before dispatching its click and rolls it back when the boot
+/// cancels the click. Undo the toggle in the saved fields too, so only replay delivers the change.
 fn runtime(
     library: Option<&str>,
     mouse: bool,

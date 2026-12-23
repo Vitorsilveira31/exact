@@ -2,10 +2,10 @@
 // their build records in Chromium, Firefox and WebKit. A cold load fetches the shared runtime
 // and its routes' modules at once and no other route's view; a navigation fetches a route's
 // module when it first shows the route and never again. Nothing violates the policy before or
-// after a reload, a tampered module never runs, text typed while the modules load is kept, a
-// press held while the modules load sends what its fields held when it was pressed and keeps
-// what it wrote into them, a held click changes its checkbox once, and a press held for a fetch
-// that fails is refused while the next press fetches again and lands once (LLP 1177.022 I1, I2).
+// after a reload. A tampered module never runs. The page keeps text typed during loading.
+// A held press sends the field values at that press and keeps what it wrote into them.
+// Each held checkbox click delivers one change. A failed fetch refuses held presses and the
+// next press fetches again and lands once (LLP 1177.022 I1, I2).
 // A navigation waiting for its route's module is dropped when Back or a new visit supersedes it.
 // A cold entry reads its query as the monolithic publication does, and an app that only reads
 // data splits and navigates the same way, drawing both branches of its item route and a home
@@ -254,10 +254,17 @@ async function clickCounts(browser, seed) {
     await page.route('**/regions/**', async route => { await held; await route.fallback(); });
     await page.goto(origin, {waitUntil: 'domcontentloaded'});
     const button = page.getByTestId('clear');
+    const box = page.getByTestId('keep');
+    const changes = page.getByTestId('changes');
+    await box.click();
     await button.dblclick();
+    await box.press('Space');
+    await box.click();
     await button.press('Space');
+    assert.equal(await changes.textContent(), '', 'the checkbox changes are still pending');
     release();
     await page.waitForFunction(() => document.querySelector('[data-testid=clicks]').textContent.length === 3);
+    assert.deepEqual([await changes.textContent(), await box.isChecked()], ['101', true]);
     await button.click();
     await button.press('Space');
     assert.deepEqual(errors, []);
@@ -645,7 +652,7 @@ for (const engine of Object.keys(engines)) {
     });
   }, 120000);
 
-  test(`${engine} held and live presses preserve click counts`, async () => {
+  test(`${engine} held and live presses preserve click counts and each held checkbox click toggles once`, async () => {
     await clickCounts(await suiteBrowser(engine, engines[engine]));
   }, 120000);
 
@@ -663,26 +670,6 @@ for (const engine of Object.keys(engines)) {
 
   test(`${engine} a press held after a clearing press leaves the cleared field empty`, async () => {
     stayedCleared(await clearedEarly(await suiteBrowser(engine, engines[engine]), undefined, true));
-  }, 120000);
-
-  test(`${engine} a checkbox changes once for each click held while the modules load`, async () => {
-    const browser = await suiteBrowser(engine, engines[engine]);
-    await withPublicationHost(sites.read.out, async origin => {
-      const {page, errors} = await openPage(browser);
-      const held = Promise.withResolvers();
-      await page.route('**/regions/**', async route => { await held.promise; await route.fallback(); });
-      await page.goto(origin, {waitUntil: 'domcontentloaded'});
-      const box = page.getByTestId('keep');
-      await box.click();
-      await page.getByTestId('clear').click();
-      await box.press('Space');
-      await box.click();
-      held.resolve();
-      await page.waitForFunction(() => document.querySelector('[data-testid=changes]').textContent.length > 2);
-      assert.deepEqual([await page.getByTestId('changes').textContent(), await box.isChecked()], ['101', true]);
-      assert.deepEqual(errors, []);
-      await page.close();
-    });
   }, 120000);
 
   test(`${engine} a replace that starts a visit supersedes a pending navigation`, async () => {

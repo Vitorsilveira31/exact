@@ -1,7 +1,6 @@
-// The routed fixture with nothing to send: URL state is read from the router, the item route
-// reads its resource, and only the item route owns local state. Clear empties the draft. The box
-// keeps every change it hears. The item route draws in two separate branches, and the home view
-// has a branch on the query that compares it with a route's name, which selects no route.
+// The item route reads a resource and draws two branches. The home view compares a query
+// with a route name without selecting that route. Clear empties the draft and records each
+// click count. Keep records every checkbox change in order.
 routes nav:
   home "/":
     about "/about"
