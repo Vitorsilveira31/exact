@@ -223,6 +223,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     automatic_menus.retain(|id| !authored.contains(id) && (shared || seen_menus.contains(id)));
     let keys = if !automatic_menus.is_empty() {
         guarded_openers.retain(|&site| opens_menu(plan, site as usize, &automatic_menus));
+        if shared {
+            // The plan keeps a shared button apart from the toolbar around its use. Mark the
+            // toolbar too, and the script finds it from the button on the page.
+            guarded_openers.append(&mut keyup_sites);
+        }
         Some(Keys::Menus)
     } else if !roving.is_subset(&authored) {
         Some(Keys::Roving)

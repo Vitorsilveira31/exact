@@ -230,6 +230,37 @@ fn only_an_automatic_menu_popover_selects_the_menu_exit() {
 }
 
 #[test]
+fn a_toolbar_keeps_the_arrows_of_a_shared_menu_button() {
+    let source = r#"component App:
+  state key = ""
+  action remember(value: string):
+    key = value
+  view:
+    column:
+      row role="toolbar" keyup=remember:
+        Tool(name="Sort")
+        Tool(name="Order")
+      column id="menu" role="menu" popover="auto":
+        button "Name" role="menuitem"
+      text key
+component Tool:
+  props:
+    name: string
+  view:
+    button name popovertarget="menu"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    assert!(!compiled.component_uses.is_empty(), "the button is shared");
+    let plan = Plan::new(&compiled);
+    let selection = select(&plan);
+    let marked = |id: &u32| {
+        let role = props::direct(&plan, *id as usize, PropId::AccessibilityRole);
+        role == Some("toolbar") && selection.marker(*id) == Some("data-exact-keyup")
+    };
+    assert!(selection.guarded_openers.iter().any(marked));
+}
+
+#[test]
 fn a_menu_of_a_shared_component_selects_the_menu_entry_and_exit() {
     let source = r#"component App:
   view:
