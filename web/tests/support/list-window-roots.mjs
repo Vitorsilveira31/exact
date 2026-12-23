@@ -114,12 +114,11 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
   for (const mode of ['release', 'development']) {
     test(mode + '-failed-image-root passes a run of failures and remeasures a mounted retry', () => withPage('element', mode, async page => {
       await page.addStyleTag({ content: '[data-testid=list]{height:48px!important}' });
-      const retried = [];
       await page.route('**/row.svg?row=*', route => {
         const query = new URL(route.request().url()).searchParams;
         const row = Number(query.get('row'));
-        if (query.get('rows') === '84' && row < 80) return route.abort();
-        if (query.get('rows') !== '84') retried.push(row);
+        // When row 79 recovers, the window reaches one row farther back.
+        if (row === 78 || (query.get('rows') === '84' && row < 80)) return route.abort();
         return route.continue();
       });
       await fill(page, 84);
@@ -127,11 +126,10 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
         document.querySelector('[data-k=window-rail]').offsetHeight === 4 * 96);
       expect(await mounted(page)).toEqual([79, 80, 81, 82]);
       await page.getByTestId('append').evaluate(button => button.click());
-      await page.waitForFunction(() => document.images.length &&
-        [...document.images].every(img => img.src.endsWith('rows=96') && img.complete));
-      await frames(page);
-      expect(await mounted(page)).toEqual([79, 80, 81]);
-      expect(Math.min(...retried)).toBe(79);
+      await page.waitForFunction(() => document.querySelector('[data-testid=row-78]')?.complete &&
+        document.querySelector('[data-k=window-rail]').offsetHeight === 17 * 96);
+      expect(await mounted(page)).toEqual([78, 79, 80, 81]);
+      expect(await page.getByTestId('row-79').evaluate(img => img.offsetHeight)).toBe(96);
     }, '-failed-image-root'));
   }
   for (const selection of ['-link-root', '-button-root', '-markdown-root', '-shared-root']) {
