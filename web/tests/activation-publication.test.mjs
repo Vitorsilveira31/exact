@@ -409,6 +409,7 @@ ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    h
       // The browser's own events, each with its element's place in the page.
       await page.addInitScript(() => {
         window.sent = [];
+        window.old = new Event('canplay');
         for (const type of ['load', 'error', 'playing', 'canplaythrough']) document.addEventListener(type, event => {
           if (event.isTrusted) sent.push(`${type} ${[...document.querySelectorAll('img,video,audio')].indexOf(event.target)}`);
         }, true);
@@ -428,6 +429,8 @@ ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    h
           await new Promise(done => setTimeout(done));
           await Promise.allSettled([...document.images].map(image => image.decode()));
         });
+        // The browser's own event can come after the page's repeat of it. It is the older one.
+        if (early) await page.evaluate(() => document.querySelector('video').dispatchEvent(old));
         const heard = (await page.getByTestId('heard').textContent()).trim().split(' ');
         expect(heard.sort(), `${early ? 'late' : 'prompt'} script`).toEqual(Object.keys(words).sort());
         expect(await page.evaluate(() => [...document.images].every(image => image.complete)), 'no image loads again').toBe(true);
@@ -453,6 +456,25 @@ ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    h
     });
   }
 }, 30000);
+
+test('a page carries only the repeats that its actions can hear', () => {
+  for (const [photo, film, input, parts] of [
+    [' load=hear', ' pause=hear', '', [true, false]],
+    ['', ' error=hear', '(message: string)', [false, true]],
+  ]) {
+    const {html} = publicationFixture(build('repeats-', `component App:
+  state heard = 0
+  action hear${input}:
+    heard = heard + 1
+  view:
+    column:
+      image "/photo.svg" alt="Photo" width=20 height=20${photo}
+      video src="/film.mp4" controls=true${film}
+      text \`\${heard}\`
+`));
+    expect(['.decode()', 'canplay'].map(part => html.includes(part))).toEqual(parts);
+  }
+});
 
 test('small and large releases carry inline activation with no activation manifest', () => {
   for (const site of [small, plain, route]) {

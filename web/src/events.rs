@@ -369,6 +369,18 @@ pub(crate) fn extended_events(
 pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     plan.handlers.iter().map(|handler| handler.event).collect()
 }
+/// Whether an image, or a video or sound, has an action for an event that it can send before the script listens.
+pub(crate) fn early(plan: &Plan, node: exact_kernel_style::NodeType) -> bool {
+    use EventKind::{Canplay, Durationchange, Ended, Error, Load, Loadedmetadata, Play, Playing};
+    let early = |id| {
+        matches!(
+            plan.handler(id).event,
+            Canplay | Durationchange | Ended | Error | Load | Loadedmetadata | Play | Playing
+        )
+    };
+    let mut nodes = plan.nodes.iter().filter(|n| n.node_type == node as u8);
+    nodes.any(|n| n.handlers.iter().any(early))
+}
 /// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
 pub(crate) fn node_has_gesture(plan: &Plan, site: usize) -> bool {
     plan.node(exact_plan::NodesId(site as u32))
@@ -462,6 +474,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String 
             root_capture: root_capture(plan),
             layout_pan: layout_pan(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
+            early_images: early(plan, exact_kernel_style::NodeType::Image),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
@@ -752,7 +765,7 @@ fn runtime_for(
     }
     // An image in the page's HTML can finish before this script listens. It then sends its event once more.
     // A loaded SVG can have no width, and only its decoding tells it from a failed image.
-    out.push_if(kinds.contains(&Load) || kinds.contains(&EventKind::Error), "{const type=row.event[0],src=n.currentSrc;let heard;if(n.complete&&src&&(type==='load'||type==='error')){n.addEventListener(type,()=>heard=1,{once:true});setTimeout(async()=>{const loaded=n.naturalWidth||await n.decode().then(()=>1,()=>0);heard||!n.complete||n.currentSrc!==src||(loaded?'load':'error')!==type||n.dispatchEvent(new Event(type));});}}");
+    out.push_if(hooks.early_images, "{const type=row.event[0],src=n.currentSrc;let heard;if(n.complete&&src&&(type==='load'||type==='error')){n.addEventListener(type,()=>heard=1,{once:true});setTimeout(async()=>{const loaded=n.naturalWidth||await n.decode().then(()=>1,()=>0);heard||!n.complete||n.currentSrc!==src||(loaded?'load':'error')!==type||n.dispatchEvent(new Event(type));});}}");
     out.push_str(if hooks.text_input {
         "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
     } else {

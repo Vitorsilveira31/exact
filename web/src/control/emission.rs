@@ -98,6 +98,8 @@ row_hooks! {
     root_capture: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    /// An image has a `load` or `error` action.
+    early_images: bool = false,
     layout_pan: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,

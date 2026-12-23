@@ -75,9 +75,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     if !plan.facts.media.enabled() {
         return String::new();
     }
-    let heard = |n: NodesRow| n.node_type == NodeType::Video as u8 && n.handlers.len > 0;
-    let heard = plan.nodes.iter().any(heard);
-    let source = crate::routes::select_template(include_str!("media.js"), "past", heard);
+    let early = crate::events::early(plan, NodeType::Video);
+    let source = crate::routes::select_template(include_str!("media.js"), "past", early);
     crate::events::compact_script(&source)
 }
 
