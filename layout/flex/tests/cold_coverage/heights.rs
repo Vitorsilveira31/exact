@@ -60,3 +60,60 @@ fn a_percentage_height_set_by_an_edit_reads_the_stretched_height() {
     assert_eq!(size_of(&layout, line).height, px(16.));
     assert_eq!(size_of(&layout, word).height, px(8.));
 }
+
+#[test]
+fn a_column_item_with_a_maximum_height_takes_the_fast_path_unless_its_line_shrinks() {
+    // A 120 px card at most `max` tall above a 50 px box, in a column of `height` px or
+    // automatic height. A capped card's flex base size, which a shrinking line weighs, is
+    // unknown.
+    let maximums = [
+        LengthValue::Px(80.),
+        LengthValue::Px(150.),
+        LengthValue::Percent(0.5),
+        LengthValue::Percent(1.),
+    ];
+    for height in [Some(300.), Some(90.), None] {
+        for max in maximums {
+            for shrink in [0., 1.] {
+                let build = || {
+                    let column = BoxStyle {
+                        flex_direction: FlexDirection::Column,
+                        size: [
+                            LengthValue::Px(100.),
+                            height.map_or(LengthValue::Auto, LengthValue::Px),
+                        ],
+                        ..container()
+                    };
+                    let (mut tree, root) = flat(column, &[]);
+                    let card = tree.insert(
+                        Some(root),
+                        BoxStyle {
+                            display: Display::Flex,
+                            min_size: [LengthValue::Px(0.); 2],
+                            max_size: [LengthValue::Auto, max],
+                            flex_shrink: shrink,
+                            ..Default::default()
+                        },
+                    );
+                    for parent in [card, root] {
+                        let height = if parent == card { 120. } else { 50. };
+                        tree.insert(
+                            Some(parent),
+                            BoxStyle {
+                                display: Display::Flex,
+                                size: [LengthValue::Px(40.), LengthValue::Px(height)],
+                                flex_shrink: shrink,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    (tree, root)
+                };
+                let (fast, reference, took_fast) = solve(build);
+                let case = format!("height {height:?} max {max:?} shrink {shrink}");
+                assert_eq!(shapes(&fast), shapes(&reference), "{case}");
+                assert!(took_fast || (height == Some(90.) && shrink == 1.), "{case}");
+            }
+        }
+    }
+}

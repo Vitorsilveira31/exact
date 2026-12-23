@@ -2,7 +2,7 @@ use super::*;
 use exact_windows::{Display, Held, Input};
 use std::{sync::mpsc, time::Duration};
 
-fn listing(
+pub(super) fn listing(
     names: &[String],
 ) -> (
     tempfile::TempDir,
@@ -29,7 +29,7 @@ fn listing(
     (temp, app, receive, wait)
 }
 
-fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
+pub(super) fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
     let show = |frame, _| Ok(frame);
     while app.host.unanswered() > 0 {
         wait.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -42,7 +42,7 @@ fn settle(app: &mut Display<DirectoryCalls>, wait: &mpsc::Receiver<()>) {
     assert!(app.host.deadline().is_none());
 }
 
-fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
+pub(super) fn key(app: &mut Display<DirectoryCalls>, name: &'static str, held: Held) {
     app.dispatch(Input::Stroke(name, held, false), |frame, _| Ok(frame))
         .unwrap();
 }

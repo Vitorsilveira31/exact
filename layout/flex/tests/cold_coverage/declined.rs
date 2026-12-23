@@ -38,19 +38,39 @@ fn nest(levels: impl Iterator<Item = (BoxStyle, bool)>) -> (SimpleTree, NodeKey)
 
 /// The charges and the general solver's steps in a whole first layout.
 fn work((tree, root): (SimpleTree, NodeKey)) -> (u32, usize) {
+    works(tree, root, &[])[0]
+}
+
+/// As [`work`], followed by the same for each width then given to the root.
+fn works(tree: SimpleTree, root: NodeKey, widths: &[f32]) -> Vec<(u32, usize)> {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.flex = counted;
     let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
-    job.begin_txn();
-    let slices = LayoutCheckpoints::default();
-    let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
-    let mut budget = Budget::new(u32::MAX);
-    STEPS.with(|s| s.set(0));
-    let mut task = job.txn_revalidate_roots(&roots, &slices);
-    slices
-        .run_to_completion(task.as_mut(), &mut budget)
-        .unwrap();
-    (u32::MAX - budget.remaining, STEPS.with(|s| s.get()))
+    let mut lay_out = |width: Option<&f32>| {
+        job.begin_txn();
+        if let Some(&width) = width {
+            let mut style = job.tree().style(root).clone();
+            style.size[0] = LengthValue::Px(width);
+            job.txn_set_style(root, style);
+        }
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        let mut budget = Budget::new(u32::MAX);
+        STEPS.with(|s| s.set(0));
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut budget)
+            .unwrap();
+        drop(task);
+        let work = (u32::MAX - budget.remaining, STEPS.with(|s| s.get()));
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        work
+    };
+    let widths = widths.iter().map(Some);
+    core::iter::once(None)
+        .chain(widths)
+        .map(&mut lay_out)
+        .collect()
 }
 
 fn check(build: impl Fn() -> (SimpleTree, NodeKey)) -> (u32, usize) {
@@ -220,4 +240,110 @@ fn boxes_inside_each_other_laid_out_again_do_not_multiply_the_work() {
         deep <= 3 * shallow,
         "{shallow} charges at 12 levels, {deep} at 24"
     );
+}
+
+/// A box is measured at its content height and then laid out at the height it is given. A
+/// resize reuses the first layout in the second, as a first layout does.
+#[test]
+fn a_resize_of_boxes_inside_each_other_costs_what_their_first_layout_did() {
+    let growing = |flex_direction| BoxStyle {
+        flex_grow: 1.,
+        ..plain(flex_direction)
+    };
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..plain(FlexDirection::Row)
+    };
+    let [row, column] = [FlexDirection::Row, FlexDirection::Column].map(growing);
+    let root_style = BoxStyle {
+        size: [300., 400.].map(LengthValue::Px),
+        ..plain(FlexDirection::Column)
+    };
+    for levels in [
+        &[column.clone()][..],
+        &[column.clone(), row.clone()],
+        &[column.clone(), wrapping.clone()],
+        &[column.clone(), column, row, wrapping],
+    ] {
+        let (mut tree, root) = flat(root_style.clone(), &[]);
+        let mut at = root;
+        for style in levels.iter().cycle().take(24) {
+            at = tree.insert(Some(at), style.clone());
+            tree.insert(Some(at), item(20.));
+        }
+        let works = works(tree, root, &[310., 290.]);
+        assert!(works
+            .iter()
+            .all(|&(charges, steps)| charges <= works[0].0 && steps == 0));
+    }
+}
+
+/// A growing row takes the height of a taller box beside it. It holds a wrapping column as
+/// wide as its content, whose line that height does not break.
+#[test]
+fn a_resize_around_a_wrapping_column_stays_on_the_fast_path() {
+    let root_style = BoxStyle {
+        size: [LengthValue::Px(300.), LengthValue::Auto],
+        ..plain(FlexDirection::Row)
+    };
+    let row = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Px(0.),
+        ..plain(FlexDirection::Row)
+    };
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..rigid(FlexDirection::Column)
+    };
+    let (mut tree, root) = flat(root_style, &[]);
+    tree.insert(Some(root), sized([20., 60.].map(LengthValue::Px)));
+    let row = tree.insert(Some(root), row);
+    let column = tree.insert(Some(row), wrapping);
+    for _ in 0..3 {
+        tree.insert(Some(column), sized([12., 4.].map(LengthValue::Px)));
+    }
+    let works = works(tree, root, &[310., 290.]);
+    assert!(works.iter().all(|&(_, steps)| steps == 0));
+}
+
+/// A box of a given width beside a taller one is asked its content height and then given its
+/// height. Resizes leave its width as it is, and the later ones lay out nothing inside.
+#[test]
+fn a_resize_lays_out_nothing_in_a_box_whose_width_stays() {
+    let growing = |flex_direction| BoxStyle {
+        flex_grow: 1.,
+        ..plain(flex_direction)
+    };
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..plain(FlexDirection::Column)
+    };
+    let last_resize = |inside: &[BoxStyle]| {
+        let root_style = BoxStyle {
+            size: [300., 400.].map(LengthValue::Px),
+            ..plain(FlexDirection::Column)
+        };
+        let (mut tree, root) = flat(root_style, &[]);
+        let outer = tree.insert(Some(root), growing(FlexDirection::Column));
+        let row = tree.insert(Some(outer), rigid(FlexDirection::Row));
+        let tall = BoxStyle {
+            flex_grow: 1.,
+            ..sized([0., 60.].map(LengthValue::Px))
+        };
+        tree.insert(Some(row), tall);
+        let mut at = tree.insert(Some(row), sized([LengthValue::Px(40.), LengthValue::Auto]));
+        for style in inside {
+            at = tree.insert(Some(at), style.clone());
+        }
+        let widths = [310., 290., 280., 270.];
+        works(tree, root, &widths)[widths.len()]
+    };
+    let inside = [
+        growing(FlexDirection::Column),
+        growing(FlexDirection::Column),
+        growing(FlexDirection::Row),
+        wrapping,
+        sized([12., 4.].map(LengthValue::Px)),
+    ];
+    assert_eq!(last_resize(&inside), last_resize(&[]));
 }

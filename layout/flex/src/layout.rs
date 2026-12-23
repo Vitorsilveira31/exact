@@ -12,6 +12,7 @@ use exact_layout::*;
 use exact_layout_block::positioned::{PositionedBox, PositionedStep};
 
 mod cold;
+mod lines;
 
 #[derive(Default)]
 struct Line {
@@ -40,6 +41,10 @@ struct SmallLines {
 }
 
 impl SmallLines {
+    fn clear(&mut self) {
+        self.first = None;
+        self.rest.clear();
+    }
     #[inline]
     fn len(&self) -> usize {
         usize::from(self.first.is_some()) + self.rest.len()
@@ -108,6 +113,8 @@ enum Phase {
     /// asked for max-content alone.
     BaseFitAnswer(U, bool, bool),
     BaseAnswer(bool),
+    /// Collecting the lines again, at the height the column was given.
+    Rebreak,
     Line,
     Minimum,
     MinimumFitAnswer(U),
@@ -386,39 +393,6 @@ impl Layout {
             Phase::Collect
         }
     }
-    fn add_to_line(&mut self, parent: &BoxStyle, s: &BoxStyle) {
-        let item = self.items.last().unwrap();
-        let c = &self.c;
-        let a = c.main;
-        let mut target = Target::new(item.target(s));
-        let extras = item.margin_sum(c, a) + i64::from(item.metrics.edges[item.axis].raw());
-        let outer = extras + i64::from(target.hypothetical().raw());
-        let gap = i64::from(c.gap[a].raw());
-        let limit = self.wrap_limit();
-        if self.lines.last().is_none_or(|l| {
-            parent.flex_wrap != FlexWrap::Nowrap
-                && limit.is_some_and(|v| l.hypothetical.raw() + gap + outer > i64::from(v.raw()))
-        }) {
-            if let Some(l) = self.lines.last() {
-                self.natural_main = self.natural_main.max(l.hypothetical.saturate_to_unit());
-            }
-            self.lines.push(Line {
-                start: self.targets.len(),
-                end: self.targets.len(),
-                ..Default::default()
-            });
-        }
-        let l = self.lines.last_mut().unwrap();
-        let gap = if l.start == l.end { 0 } else { gap };
-        l.end += 1;
-        l.extras += extras + gap;
-        l.hypothetical = LayoutSum::from_raw(l.hypothetical.raw() + gap + outer);
-        l.bases.add(item.node, target.css.base, s);
-        target.through = l.bases.grows;
-        l.auto_margins += c.sides(a).iter().filter(|&&i| item.auto[i]).count();
-        l.has_baseline |= item.shares_baseline(c);
-        self.targets.push(target);
-    }
     #[inline(never)]
     fn measure_base(
         &mut self,
@@ -452,6 +426,7 @@ impl Layout {
                 && (self.c.definite[0]
                     || !item.stretch
                     || natural_width_item(ctx.tree, ctx.arena, item.node, style))
+                && !(fitted_cross && item.refits_to_percentages(&self.c, ctx.tree))
                 && natural_height_column_item(
                     ctx.tree,
                     ctx.arena,
@@ -516,17 +491,6 @@ impl Layout {
         self.add_to_line(parent, style);
         self.phase = Phase::Base;
         None
-    }
-    fn wrap_limit(&self) -> Option<U> {
-        let a = self.c.main;
-        self.c.inner[a].or_else(|| {
-            let available = match self.space.available[a] {
-                Available::Definite(v) if a == 0 => Some(v),
-                Available::MinContent => Some(ZERO),
-                _ => self.c.metrics.max[a],
-            }?;
-            Some((self.c.metrics.clamp(a, available) - self.c.metrics.edges[a]).max(ZERO))
-        })
     }
     fn begin_cross(&mut self) {
         let l = &self.lines[self.line];
@@ -633,7 +597,8 @@ impl Layout {
     ) {
         let port = parent.scrollport(self.border_size());
         let axes = self.scroll_axes();
-        self.bounds.include_in_flow(f_overflow, offset, port, axes);
+        self.bounds
+            .include_reachable(f_overflow, offset, port, axes);
         self.bounds.include_flow(
             flow_offset,
             f_size,
@@ -1140,6 +1105,10 @@ impl Layout {
                     if let Some(l) = self.lines.last() {
                         self.natural_main =
                             self.natural_main.max(l.hypothetical.saturate_to_unit());
+                    }
+                    if self.breaks_again(parent) {
+                        self.phase = Phase::Rebreak;
+                        break;
                     }
                     let mut content = self.natural_main;
                     if let (0, Available::Definite(v)) = (a, self.space.available[a]) {

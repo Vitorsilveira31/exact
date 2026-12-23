@@ -742,7 +742,7 @@ impl SpaceInterner {
     pub fn intern(&mut self, value: &ConstraintSpace, deps: &SubtreeDeps) -> SpaceId {
         self.intern_for(value, deps, SubtreeHints::UNPROVEN)
     }
-    #[inline]
+    #[inline(never)]
     pub fn intern_for(
         &mut self,
         value: &ConstraintSpace,
@@ -775,6 +775,16 @@ impl SpaceInterner {
             self.last_compact = compact;
             return id;
         }
+        self.intern_rare(value, deps, hints)
+    }
+    #[cold]
+    #[inline(never)]
+    fn intern_rare(
+        &mut self,
+        value: &ConstraintSpace,
+        deps: &SubtreeDeps,
+        hints: SubtreeHints,
+    ) -> SpaceId {
         let norm = value.normalize_for(deps, hints);
         let hash = fast_hash(&norm);
         self.intern_hashed(norm, hash)

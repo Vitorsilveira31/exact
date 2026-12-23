@@ -1,6 +1,6 @@
 //! Session-owned workers for declared HTTP reads (LLP 1231.000 D7).
 pub(crate) use crate::http_agent::agent;
-#[cfg(all(target_os = "linux", feature = "reads"))]
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 use crate::Http;
 use crate::HttpAnswer;
 use exact_core_engine::Capability;
@@ -27,7 +27,7 @@ pub struct Reads(mpsc::SyncSender<Read>);
 type Response = ureq::http::Response<ureq::Body>;
 
 impl Reads {
-    #[cfg(all(target_os = "linux", feature = "reads"))]
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
     pub fn open() -> Result<Self, String> {
         Self::workers(&agent(), 4, 16, response)
     }
@@ -73,8 +73,9 @@ impl Reads {
     }
 }
 
-#[cfg(all(target_os = "linux", feature = "reads"))]
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 impl Http for Reads {
+    #[cfg(all(target_os = "linux", feature = "reads"))]
     fn image(
         &self,
         url: String,
@@ -101,7 +102,7 @@ impl Http for Reads {
         let Some(accept) = accepted.filter(|_| {
             work.method == "GET" && work.body.is_empty() && exact_linux_api::read_url(&work.url)
         }) else {
-            return answer.give(refused("request outside the Linux read provider"));
+            return answer.give(refused("request outside the declared read provider"));
         };
         let job = Read {
             url: work.url.clone(),
@@ -111,6 +112,17 @@ impl Http for Reads {
             body: None,
         };
         self.queue(job);
+    }
+}
+
+/// A session whose plan declares no reads keeps no workers.
+#[cfg(feature = "web-reads")]
+impl Http for Option<Reads> {
+    fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
+        match self {
+            Some(reads) => reads.submit(work, answer),
+            None => answer.give(refused("this session has no read provider")),
+        }
     }
 }
 

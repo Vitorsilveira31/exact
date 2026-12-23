@@ -127,7 +127,9 @@ fn assemble(
     run(
         aapt()
             .current_dir(dir)
-            .args(["package", "-u", "-0", "dex", "-0", "so", "-0", "plan"])
+            .args([
+                "package", "-u", "-0", "dex", "-0", "so", "-0", "plan", "-0", "exls",
+            ])
             // Staging already filtered the assets. AAPT defaults also drop _* and CVS directories.
             .args(["--ignore-assets", "!.git"])
             .args(["-F", "unsigned.apk", "payload"])
@@ -298,7 +300,7 @@ fn check_plan(bytes: &[u8], plan: &Plan, installed: bool) -> Result<()> {
         let item = item?;
         match item.name {
             HYBRID_PLAN if stored.is_none() && item.method == 0 => stored = Some(item.data),
-            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION => {}
+            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION | HYBRID_LAUNCH_EXLS => {}
             name if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) => {}
             name => return Err(format!("Cannot relink Android host entry {name}")),
         }

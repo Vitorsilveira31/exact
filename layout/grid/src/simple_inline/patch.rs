@@ -757,6 +757,9 @@ fn patch_single_sparse_row(
     }
     drop(prebuilts);
 
+    if dy < LayoutUnit::ZERO && !arena.holds_overflow(tree, &list, row_lo, new_size.height) {
+        return None;
+    }
     if dy != LayoutUnit::ZERO {
         list.shift_y_from(arena, row_hi, dy);
         if target_row < env.max_row {

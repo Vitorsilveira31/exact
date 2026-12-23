@@ -1,4 +1,24 @@
+import SwiftUI
 import UIKit
+
+// Compare with the native modifier on the same display, outside the measured page.
+@available(iOS 17.0, *)
+@MainActor private func verticalPadding(in window: UIWindow) -> [CGFloat]? {
+  var insets: EdgeInsets?
+  let content = GeometryReader { proxy in
+    let _ = insets = proxy.safeAreaInsets
+    Color.clear
+  }.safeAreaPadding(.vertical)
+  let reference = UIHostingController(rootView: content)
+  reference.safeAreaRegions = []
+  reference.view.frame = window.bounds
+  reference.view.isUserInteractionEnabled = false
+  window.insertSubview(reference.view, at: 0)
+  defer { reference.view.removeFromSuperview() }
+  reference.view.layoutIfNeeded()
+  guard let insets else { return nil }
+  return [insets.top, insets.trailing, insets.bottom, insets.leading]
+}
 
 #if FIELD
   final class FieldWriteProbe {
@@ -450,6 +470,207 @@ extension FrameObserver {
       }
       reading["navigation"] = controller(page.navigationController)
       reading["tab"] = controller(page.tabBarController)
+    }
+    if steps.first?["check-edge-art"] != nil {
+      var layout: [String: Any] = [:]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key),
+          id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
+            || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
+            || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-")
+        else { continue }
+        layout[id] = rect(view.convert(view.bounds, to: window))
+        if id == "popover-content" || id == "popover-adaptive",
+          let controller = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first,
+          let root = controller.viewIfLoaded
+        {
+          let panel = controller.popoverPresentationController
+          layout["panelID"] = String(describing: ObjectIdentifier(controller))
+          layout["compact"] = window.traitCollection.horizontalSizeClass == .compact
+          layout["window"] = rect(window.bounds)
+          if id == "popover-adaptive", let sheet = panel?.adaptiveSheetPresentationController {
+            let heights = sheet.detents.map { $0.identifier }
+            layout["mediumLarge"] = heights == [.medium, .large]
+            layout["medium"] = (sheet.selectedDetentIdentifier ?? heights.first) == .medium
+            layout["noArrow"] = panel?.arrowDirection == .unknown
+            let inset = root.safeAreaInsets
+            layout["panelEdges"] = [inset.top, inset.right, inset.bottom, inset.left]
+            layout["grabber"] = sheet.prefersGrabberVisible
+          }
+          layout["windowBottom"] = window.safeAreaInsets.bottom
+          layout["owner"] = rect(root.convert(root.bounds, to: window))
+          layout["safe"] = rect(root.convert(root.safeAreaLayoutGuide.layoutFrame, to: window))
+          layout["arrow"] = panel?.arrowDirection.rawValue
+          if let source = panel?.sourceItem as? UIView {
+            layout["anchor"] = rect(source.convert(source.bounds, to: window))
+          }
+          if let presenter = controller.presentingViewController?.viewIfLoaded {
+            let edges = presenter.safeAreaInsets
+            layout["presenter"] = [edges.top, edges.right, edges.bottom, edges.left]
+          }
+        }
+        if let picture = view as? UIImageView, id == "sa-art-hero" {
+          layout["loaded"] = picture.image != nil
+          layout["cover"] = picture.contentMode == .scaleAspectFill
+        }
+        if #available(iOS 26.0, *), id.hasPrefix("sa-extend-"), let image = view as? UIImageView,
+          let background = image.subviews.compactMap({ $0 as? UIBackgroundExtensionView }).first,
+          let photo = background.contentView as? UIImageView
+        {
+          layout[id + "-sharp"] = rect(photo.convert(photo.bounds, to: window))
+          layout[id + "-paint"] = rect(background.convert(background.bounds, to: window))
+          let outside = CGPoint(
+            x: image.bounds.midX, y: id == "sa-extend-picture" ? -1 : image.bounds.maxY + 1)
+          layout[id + "-outside"] = image.point(inside: outside, with: nil)
+          layout[id + "-single"] =
+            image.image == nil && photo.image != nil
+            && photo.contentMode == .scaleAspectFill && !background.isUserInteractionEnabled
+            && background.accessibilityElementsHidden
+        }
+        if id == "sa-extend-picture" || id == "sa-art-hero" || id == "sa-ignore-top-text"
+          || id == "sa-padding-row-text"
+          || id == "sa-additional-title" || id == "sa-geometry-units",
+          let page = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
+        {
+          layout["safe"] = rect(page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))
+          layout["owner"] = rect(page.convert(page.bounds, to: window))
+        }
+      }
+      if #available(iOS 17.0, *), layout["sa-padding-auto"] != nil {
+        layout["verticalPadding"] = verticalPadding(in: window)
+      }
+      reading["artLayout"] = layout
+    }
+    if steps.first?["check-keyboard-layout"] != nil,
+      let root = window.rootViewController?.viewIfLoaded
+    {
+      let guide = root.keyboardLayoutGuide
+      let rtl = root.effectiveUserInterfaceLayoutDirection == .rightToLeft
+      let edges: [NSDirectionalRectEdge] = [
+        .top, rtl ? .leading : .trailing, .bottom, rtl ? .trailing : .leading,
+      ]
+      var layout: [String: Any] = [
+        "near": edges.map {
+          guide.constraints(activeWhenNearEdge: $0).contains(where: { $0.isActive })
+        },
+        "away": edges.map {
+          guide.constraints(activeWhenAwayFrom: $0).contains(where: { $0.isActive })
+        },
+      ]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key),
+          id.hasPrefix("sa-tracking-") || id.hasPrefix("sa-composer-")
+            || id.hasPrefix("sa-keyboard-") || id.hasPrefix("sa-resize-")
+        else { continue }
+        if id == "sa-composer-list" || id == "sa-keyboard-list", let list = view as? UIScrollView {
+          let a = list.adjustedContentInset
+          layout["adjusted"] = [a.top, a.right, a.bottom, a.left]
+          layout[id] = rect(list.convert(list.bounds, to: window))
+          layout["accessible"] = rect(list.accessibilityFrame)
+          layout["automatic"] = list.contentInsetAdjustmentBehavior == .automatic
+        }
+        if id.hasSuffix("-field") || id == "sa-tracking-caption" || id == "sa-tracking-mode"
+          || id.hasPrefix("sa-resize-") || id == "sa-composer-send" || id == "sa-composer-done"
+          || id == "sa-composer-message-23"
+          || id == "sa-composer-all" || id == "sa-composer-filter"
+        {
+          layout[id] = rect(view.convert(view.bounds, to: window))
+        }
+        guard id.hasSuffix("-field"), let edit = view as? UITextField,
+          let page = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
+        else { continue }
+        layout["window"] = rect(window.bounds)
+        layout["focused"] = edit.isFirstResponder
+        layout["text"] = edit.text
+        layout["safe"] = rect(page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))
+        layout["owner"] = rect(page.convert(page.bounds, to: window))
+        layout["keyboard"] = rect(root.convert(guide.layoutFrame, to: window))
+      }
+      reading["keyboardLayout"] = layout
+    }
+    if steps.first?["check-ancestors"] != nil {
+      var edges: [String: [CGFloat]] = [:]
+      var widths: [String: CGFloat] = [:]
+      func record(_ id: String, _ e: UIEdgeInsets?) {
+        if let e { edges[id] = [e.top, e.right, e.bottom, e.left] }
+      }
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key), id.hasPrefix("sa-anc-") else { continue }
+        if id.hasSuffix("-bar") { widths[id] = view.bounds.width }
+        guard id == "sa-anc-scroll" || id == "sa-anc-sheet-scroll",
+          let owner = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first
+        else { continue }
+        let prefix = String(id.dropLast("scroll".count))
+        let parents = Array(sequence(first: owner, next: { $0.parent }))
+        for (index, controller) in parents.enumerated() {
+          record(prefix + "native-\(index + 1)", controller.viewIfLoaded?.safeAreaInsets)
+        }
+        let column = parents.first { $0.parent is UISplitViewController }
+        let tabs = owner.tabBarController
+        record(prefix + "owner", owner.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "parent", owner.parent?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "navigation", owner.navigationController?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "tab", tabs?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "split", owner.splitViewController?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "column", column?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "presenter", owner.presentingViewController?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "session", h.safeAreaInsets)
+        record(prefix + "root", window.rootViewController?.viewIfLoaded?.safeAreaInsets)
+        record(prefix + "window", window.safeAreaInsets)
+        if #available(iOS 26.0, *), let tabs, let b = tabs.viewIfLoaded?.bounds {
+          let f = tabs.contentLayoutGuide.layoutFrame
+          record(
+            prefix + "tab-content",
+            UIEdgeInsets(
+              top: f.minY - b.minY, left: f.minX - b.minX,
+              bottom: b.maxY - f.maxY, right: b.maxX - f.maxX))
+        }
+      }
+      reading["controllerEdges"] = edges
+      reading["controllerBars"] = widths
+    }
+    if steps.first?["check-margins"] != nil, #available(iOS 26.0, *) {
+      func edges(_ e: UIEdgeInsets) -> [CGFloat] { [e.top, e.right, e.bottom, e.left] }
+      var regions: [String: Any] = [:]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key), id.hasPrefix("sa-margins-") else { continue }
+        switch id {
+        case "sa-margins-route", "sa-margins-plain", "sa-margins-preserving":
+          regions[id] = edges(view.edgeInsets(for: .margins()))
+          if id == "sa-margins-plain" {
+            let x = view.edgeInsets(for: .margins(cornerAdaptation: .horizontal))
+            let y = view.edgeInsets(for: .margins(cornerAdaptation: .vertical))
+            regions["sa-margins-corners"] = [y.top, x.right, y.bottom, x.left]
+          }
+        case "sa-margins-readable":
+          regions[id] = edges(view.edgeInsets(for: .readableContent()))
+          let frame = view.readableContentGuide.layoutFrame
+          let b = view.bounds
+          regions["sa-margins-guide"] = [
+            frame.minY - b.minY, b.maxX - frame.maxX, b.maxY - frame.maxY, frame.minX - b.minX,
+          ]
+        default: continue
+        }
+        regions[id + "-frame"] = rect(view.convert(view.bounds, to: window))
+      }
+      reading["viewRegions"] = regions
+    }
+    if steps.first?["check-panes"] != nil {
+      for (key, view) in h.views {
+        guard let id = h.testIdentifier(key), id == "panes-top" || id == "panes-bottom",
+          let scroll = view as? UIScrollView, let owner = scroll.superview, scroll.window === window
+        else { continue }
+        reading[id] =
+          [
+            "frame": rect(owner.convert(owner.bounds, to: window)),
+            "bottom": owner.safeAreaInsets.bottom, "content": scroll.contentSize.height,
+          ] as [String: Any]
+      }
+      if #available(iOS 27.1, *) { reading["nativePanes"] = true }
     }
     if steps.first?["check-regions"] != nil {
       let nav = h.navigation.values.first {

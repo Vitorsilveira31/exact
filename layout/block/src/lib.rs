@@ -703,11 +703,7 @@ impl MeasuredBlockFrame {
         if let Some(scroll) = self.scroll_content_mut() {
             let port = owner.scrollport(size);
             let axes = owner.writing.reversed_physical_axes();
-            if positioned(style) {
-                scroll.include_positioned(r, offset, child.size, port, axes);
-            } else {
-                scroll.include_in_flow(r, offset, port, axes);
-            }
+            scroll.include_reachable(r, offset, port, axes);
         } else if has_scrollable_area(r) {
             self.include_overflow(r, offset);
         }
@@ -925,7 +921,7 @@ impl MeasuredBlockFrame {
         let free = LayoutSum::ZERO
             .add_unit(self.height)
             .sub_unit(self.metrics.edges[1])
-            .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit())
+            .sub_unit(end.sub_unit(self.metrics.start.y).saturate_to_unit().max(Z))
             .saturate_to_unit();
         if self
             .extras

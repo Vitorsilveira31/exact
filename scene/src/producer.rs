@@ -825,7 +825,7 @@ impl Producer {
         if self.out.is_some() {
             return Err("acknowledge the revision in flight before publishing its successor".into());
         }
-        let revision = effect_revision(&self.walked, *base)?;
+        let revision = effect_revision(&self.walked, *base, self.revision)?;
         let number = revision.header.revision;
         self.walked.header = revision.header;
         self.revision = number;
@@ -834,8 +834,8 @@ impl Producer {
     }
 }
 
-pub(super) fn effect_revision(shown: &Snapshot, base: u64) -> Refused<Revision> {
-    let revision = base.checked_add(1).ok_or("revision sequence exhausted; restart the session")?;
+pub(super) fn effect_revision(shown: &Snapshot, base: u64, last: u64) -> Refused<Revision> {
+    let revision = last.checked_add(1).ok_or("revision sequence exhausted; restart the session")?;
     let header = Header { revision, base, whole: 0, tables: 0, ..shown.header };
     encode(header, &shown.roots, &[], &Sides::default(), vec![])
 }

@@ -495,17 +495,17 @@ impl crate::job::JobState {
     }
 }
 impl ObservedNode {
-    // Descendants record the questions of the accepted layout. An answer at
-    // another width can change even when the accepted layout's answer holds.
+    // Descendants record the questions of the accepted layout and of measuring frames. An
+    // answer at another width can change even when the accepted layout's answer holds.
     fn covers_descendants(&self) -> bool {
-        !self.ineligible
-            && (self.questions.len() <= 1
-                || self.questions.iter().all(|answer| match answer {
-                    super::ObservedEntry::Box(CacheKind::Layout, _, _, fragment) => {
-                        Some(*fragment) == self.accepted()
-                    }
-                    _ => true,
-                }))
+        use CacheKind::{Layout, MeasuredByLayout};
+        let holds = |answer: &super::ObservedEntry| match answer {
+            super::ObservedEntry::Box(Layout | MeasuredByLayout, _, _, fragment) => {
+                Some(*fragment) == self.accepted()
+            }
+            _ => true,
+        };
+        !self.ineligible && self.questions.iter().all(holds)
     }
 }
 impl LayoutJob {

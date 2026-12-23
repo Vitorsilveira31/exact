@@ -299,7 +299,8 @@ fn try_answer_cold_block_inner(
     let separate = tree.parent(node).is_none() || sp.new_formatting_context || super::separate(s);
     let rec_obs = cold.recording_obs();
     let (my_serial, keeps_run) = cold.start_run(ctx, (node, &info), sp, total_kids);
-    let mut can_bookmark = abs_kids == 0
+    // A bookmark names children by their index in the box, hidden ones included.
+    let mut can_bookmark = visible_kids == kids.len()
         && rec_obs
         && !shrink_to_fit
         && super::resume::container(&metrics, s, sp, separate);
@@ -427,11 +428,13 @@ fn try_answer_cold_block_inner(
         };
         place_child(ctx.arena, &mut placed, patching_list, child_idx, item);
         if let (Some(sc), Some(port)) = (&mut scroll_content, scroll_port) {
-            sc.include_in_flow(child.overflow, offset, port, [false, false]);
+            sc.include_reachable(child.overflow, offset, port, [false, false]);
             let mut flow_m = m;
             if child.self_collapsing {
                 flow_m.top = Z;
                 flow_m.bottom = Z;
+            } else {
+                flow_m.bottom = sum(margin(child.end_margin_strut, m.bottom));
             }
             sc.include_flow(
                 flow_offset,
@@ -444,10 +447,10 @@ fn try_answer_cold_block_inner(
             extend_overflow(&mut overflow, child.overflow, offset);
         }
         if baselines.first.is_none() {
-            baselines.first = child.baselines.first.map(|n| offset.y + n);
+            baselines.first = child.baselines.first.map(|n| flow_offset.y + n);
         }
         if let Some(n) = super::alignment_baseline(cs.display, child.baselines) {
-            baselines.last = Some(offset.y + n);
+            baselines.last = Some(flow_offset.y + n);
         }
         if child.self_collapsing {
             pending = margin(join(strut, child.end_margin_strut), m.bottom);
@@ -501,10 +504,7 @@ fn try_answer_cold_block_inner(
     let collapsing = !separate && !has_content && metrics.empty();
     let end_strut = if collapsing {
         join(leading, pending)
-    } else if !separate
-        && metrics.can_collapse_end()
-        && (metrics.min[1] == metrics.edges[1] || cursor.saturate_to_unit() >= metrics.min[1])
-    {
+    } else if !separate && metrics.can_collapse_end() && metrics.ends_at(height, cursor) {
         pending
     } else {
         MarginStrut::default()
@@ -659,7 +659,7 @@ fn solve_simple_child(
 }
 
 /// Sizes and publishes a leaf or an empty box, and returns its run.
-#[inline]
+#[inline(never)]
 fn solve_childless(
     (ch, cinfo): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,

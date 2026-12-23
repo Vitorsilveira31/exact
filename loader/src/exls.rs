@@ -52,35 +52,37 @@ pub fn encode_for_plan(plan_bytes: &[u8]) -> Option<Vec<u8>> {
     if set.rows.is_empty() {
         return None;
     }
-    let mut flags: u16 = 0;
+    let pre_url_rows: Vec<_> = set
+        .rows
+        .iter()
+        .filter(|row| guard_safe_pre_url(&plan, row))
+        .filter_map(|row| resolve(&plan, row, "/"))
+        .map(|req| ExlsRow {
+            method: req.method,
+            url: req.url,
+            headers: req.headers,
+            body: req.body,
+        })
+        .filter(|row| validate_row(row, true).is_ok())
+        .collect();
+    let mut flags = 0;
     if !plan.route_guards.is_empty() {
         flags |= EXLS_FLAG_HAS_ROUTE_GUARDS;
     }
-    let mut pre_url_rows = Vec::new();
-    for row in &set.rows {
-        if guard_safe_pre_url(&plan, row) {
-            if let Some(req) = resolve(&plan, row, "/") {
-                if (req.method == "GET" || req.method == "POST")
-                    && req.headers.len() <= EXLS_MAX_HEADERS
-                    && req.body.len() <= EXLS_MAX_BODY_BYTES
-                {
-                    pre_url_rows.push(ExlsRow {
-                        method: req.method,
-                        url: req.url,
-                        headers: req.headers,
-                        body: req.body,
-                    });
-                }
-            }
-        } else {
-            flags |= EXLS_FLAG_HAS_ROUTE_DEPENDENT;
-        }
+    if pre_url_rows.len() != set.rows.len() {
+        flags |= EXLS_FLAG_HAS_ROUTE_DEPENDENT;
     }
-    let manifest = ExlsManifest {
+    let mut manifest = ExlsManifest {
         flags,
         plan_sha256_prefix: sha256_prefix_8(plan_bytes),
         pre_url_rows,
     };
+    if let Ok(bytes) = encode(&manifest) {
+        return Some(bytes);
+    }
+    // A manifest that cannot fit still tells the host to resolve the plan at the launch URL.
+    manifest.pre_url_rows.clear();
+    manifest.flags |= EXLS_FLAG_HAS_ROUTE_DEPENDENT;
     encode(&manifest).ok()
 }
 
@@ -272,11 +274,7 @@ fn validate_row(row: &ExlsRow, allow_cleartext_http: bool) -> Result<(), String>
 /// Parses the authority cleanly instead of prefix-matching so non-loopback hosts like
 /// `http://127.0.0.1.evil.example/` or `http://localhost@evil.example/` are refused.
 pub(crate) fn is_allowed_url(url: &str, allow_cleartext_http: bool) -> bool {
-    if url.is_empty()
-        || url
-            .bytes()
-            .any(|b| b < 0x21 || b == 0x7F || b == b'\\' || b == b'\r' || b == b'\n')
-    {
+    if url.bytes().any(|b| b <= b' ' || b == 0x7F || b == b'\\') {
         return false;
     }
     let Some((scheme_raw, after_scheme)) = url.split_once("://") else {
@@ -534,6 +532,28 @@ mod tests {
             decoded_notes.has_route_dependent(),
             "notes detail row is route-dependent"
         );
+    }
+
+    #[test]
+    fn seeded_exls_defers_rows_that_exceed_the_header_or_file_limit() {
+        use exact_plan::{builder::PlanBuilder, TypeKind};
+
+        for (headers, path) in [(EXLS_MAX_HEADERS + 1, 0), (0, EXLS_MAX_BYTES)] {
+            let mut builder = PlanBuilder::new(0, 1);
+            let string = builder.primitive(TypeKind::String);
+            let source = builder.source("load", &[], string);
+            let origin = "https://example.test";
+            let url = format!("{origin}/{}", "x".repeat(path));
+            let names: Vec<_> = (0..headers).map(|i| format!("X-{i}")).collect();
+            let headers: Vec<_> = names.iter().map(|name| (name.as_str(), "v")).collect();
+            builder.fetch(source, "GET", &url, origin, &[], &headers, "", "", "");
+            builder.resource("items", "load", &[], string, None);
+            let plan = builder.finish().unwrap().encode();
+            assert_eq!(crate::launch::requests(&plan, "/").len(), 1);
+            let bytes = encode_for_plan(&plan).expect("a launch row needs a manifest");
+            let manifest = decode(&bytes, Some(&plan), false).unwrap();
+            assert!(manifest.has_route_dependent() && manifest.pre_url_rows.is_empty());
+        }
     }
 
     #[test]

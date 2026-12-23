@@ -8,6 +8,36 @@ const FIELD: Field = Field {
     node: 3,
 };
 
+#[cfg(windows)]
+#[test]
+fn seeded_link_target_and_undo_use_the_selected_utf16_range() -> windows_core::Result<()> {
+    use exact_windows_editor::{tsf::Store, Format};
+    use windows::Win32::Foundation::HWND;
+    let before = "🌳\n\nTea 🍵 now";
+    let doc = Document::new(FIELD, 1, before).unwrap().with_markdown();
+    let store = Store::multiline(HWND::default(), doc);
+    store.enable_history();
+    store.select_span(4..10)?;
+    assert!(store.format(Format::Link)?);
+    assert_eq!(store.value()?, "🌳\n\n[Tea 🍵]() now");
+    assert_eq!(store.selection(), 13..13);
+    assert_eq!(store.take_edits().len(), 1);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, before);
+    assert_eq!(store.selection(), 4..10);
+    assert!(store.redo()?);
+    store.insert("menu.md")?;
+    let linked = "🌳\n\n[Tea 🍵](menu.md) now";
+    assert_eq!(store.value()?, linked);
+    store.select_span(6..6)?;
+    assert!(store.format(Format::Link)?);
+    assert_eq!(store.value()?, before);
+    assert_eq!(store.selection(), 5..5);
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, linked);
+    Ok(())
+}
+
 #[test]
 fn seeded_heading_navigation_wraps_at_the_active_line_and_tracks_edits() {
     let source = format!(

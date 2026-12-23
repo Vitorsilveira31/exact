@@ -143,7 +143,7 @@ impl CoreLayoutDriver {
         meta.root_mut().space = Some(space);
         let is_top = meta.kind.is_top_layer();
         if let Some(viewport) = meta.viewport() {
-            let vp = if meta.kind == LayoutKind::Dialog {
+            let vp = if is_top {
                 self.dialog_viewport(id, space)
             } else {
                 self.viewport_box_style(space)

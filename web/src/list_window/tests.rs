@@ -93,7 +93,7 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
             // Markdown can hold a link.
             let focusable = row.starts_with("button") || row.contains("markup");
             assert!(window.pins || !focusable);
-            assert_eq!(window.images, row.starts_with("image"));
+            assert_eq!(window.image_rows, row.starts_with("image"));
         }
     }
 }
@@ -132,7 +132,7 @@ component Card(label: string, pick: action(string))
         assert_eq!(compiled.component_defs.len(), 1, "{body}");
         let plan = Plan::new(&compiled);
         let window = windows(&plan).values().next().unwrap();
-        assert_eq!((window.images, window.pins), found, "{body}");
+        assert_eq!((window.image_rows, window.pins), found, "{body}");
     }
 }
 

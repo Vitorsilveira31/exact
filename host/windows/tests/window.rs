@@ -273,7 +273,7 @@ component App:
 "#,
     )
     .unwrap();
-    refused(plan, "text services");
+    refused(plan, "no text field");
 }
 
 fn refused(plan: exact_plan::Plan, reason: &str) {
@@ -1177,7 +1177,7 @@ mod entry {
     }
 
     #[test]
-    fn seeded_persistent_input_rejects_other_writers_and_unstable_mounts() {
+    fn seeded_input_rejects_other_writers_and_invalid_limits() {
         let input = SOURCE.lines().find(|s| s.contains("input value")).unwrap();
         for invalid in [
             SOURCE.replace("input value", "textarea value").replace(
@@ -1199,7 +1199,6 @@ mod entry {
             SOURCE.replace("maxlength=80", ""),
             SOURCE.replace("input=update", "readonly=true"),
             SOURCE.replace(input, &format!("{input}\n{input}")),
-            SOURCE.replace(input, &format!("      if query == \"\":\n  {input}")),
             SOURCE
                 .replace("  view:", "  action reset:\n    query = \"\"\n  view:")
                 .replace(

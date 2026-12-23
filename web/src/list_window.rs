@@ -27,10 +27,11 @@ pub(crate) struct Window {
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
-    images: bool,
+    image_rows: bool,
     pub lazy: bool,
     pub recycle: bool,
     pub item_only_key: bool,
+    images: bool,
     pub row_root: usize,
 }
 
@@ -78,6 +79,7 @@ impl Window {
                 ",windowMargin:true",
             ),
             (self.recycle && mixed(|w| w.recycle), ",windowRecycle:true"),
+            (self.images && mixed(|w| w.images), ",windowImages:true"),
         ] {
             if selected {
                 fields.push_str(property);
@@ -253,10 +255,10 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
         None => None,
     };
-    let mut images = row.node_type == Image as u8;
+    let mut image_rows = row.node_type == Image as u8;
     let mut pins = keep.is_some() || can_pin(plan, &row);
     reached(plan, vec![(parent, row.arm)], |node| {
-        images |= node.node_type == Image as u8;
+        image_rows |= node.node_type == Image as u8;
         pins |= can_pin(plan, node);
         true
     });
@@ -290,10 +292,15 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         end,
         edge_margin,
         margin,
-        images,
+        image_rows,
         lazy,
         recycle,
         item_only_key,
+        images: lazy
+            && (lazy::image(plan, &row, 0)
+                || descendants(plan, parent, row.arm, 0, &|node, depth| {
+                    lazy::image(plan, node, depth)
+                })),
         row_root: root,
     })
 }
@@ -585,9 +592,11 @@ window_flags! {
     pub(crate) patch_items => window.patch_items,
     literal_items => !window.patch_items,
     fragment_children => window.fragment_children,
+    images => window.images,
+    no_images => !window.images,
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,
-    images => window.images && window.measured,
+    image_rows => window.image_rows && window.measured,
     no_recycle => !window.recycle,
 }
 
@@ -685,6 +694,8 @@ pub(crate) fn runtime(
     let mixed_margin = selection.edge_margin && selection.no_edge_margin;
     let mixed_items = selection.patch_items && selection.literal_items;
     let mixed_recycle = selection.recycle && selection.no_recycle;
+    let images = selection.images && selection.lazy;
+    let mixed_images = images && selection.no_images;
     let lazy_parts = lazy::parts(
         development,
         selection,
@@ -832,10 +843,7 @@ pub(crate) fn runtime(
                 format!("{height_guard}for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);")
             } else { String::new() }),
             ("retry-before", keep("const i=state.indexed;")),
-            ("retry-after", &if kept {
-                let identity = crate::route_scroll::RETRY_IDENTITY;
-                format!("i!==state.indexed&&{identity}&&routeScrollRestore(true);")
-            } else { String::new() }),
+            ("retry-after", keep("i!==state.indexed&&retryScroll();")),
             ("leading", &if kept {
                 let document = kept_port("", ",scrollY+offset-actual", ",port===node?undefined:scrollY+offset-actual");
                 let scrolled = kept_port("", "&&scrollY>0", "&&(port===node||scrollY>0)");
@@ -1039,6 +1047,12 @@ pub(crate) fn runtime(
             ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
             ("skip-pin", pins("if(slots.has(i))return;")),
             ("save-pins", pins("state.pins=pins;")),
+            ("image-selection", pick(mixed_images, "fetches:row.windowImages,")),
+            ("fetch-images", match (images, mixed_images) {
+                (_, true) => "if(state.fetches)windowImages(state);",
+                (true, _) => "windowImages(state);",
+                _ => "",
+            }),
             ("queue-edge", match (selection.start, selection.end) {
                 (true, true) => "node._edgeQueue?.();node._startQueue?.();",
                 (true, false) => "node._startQueue?.();",
@@ -1168,7 +1182,8 @@ pub(crate) fn runtime(
             selection.measured_element,
         );
         let template = crate::routes::select_template(&template, "window-kept", kept);
-        let template = crate::routes::select_template(&template, "window-image", selection.images);
+        let template =
+            crate::routes::select_template(&template, "window-image", selection.image_rows);
         let extent = crate::control_emission::parts(
             &template,
             &[

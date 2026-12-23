@@ -17,6 +17,7 @@ import { journeys, journeySource, registerCaptureJourneys } from './support/list
 import { routeReadings, routeReadingSource, registerRouteReadings } from './support/list-window-route-readings.mjs';
 import { registerMountedControls } from './support/list-window-controls.mjs';
 import { registerRoots, rootSelections, rootSource } from './support/list-window-roots.mjs';
+import { registerListImages } from './support/list-window-images.mjs';
 import { brotliCompressSync, constants } from 'node:zlib';
 const root = resolve(import.meta.dir, '../..');
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
@@ -362,6 +363,7 @@ test('an excess retained-row walk fails the counted scroll acceptance', async ()
 registerFirstMeasuredPaint(withPage, seed, engine);
 registerMeasuredCases({ withPage, seed, frames, changeDocument, engine, replyUrl });
 registerMountedControls({ cli, engine });
+registerListImages({ cli, engine });
 async function layoutsDuringCrossing(page, port) {
   const cdp = await page.context().newCDPSession(page);
   const framesAndLayouts = [];

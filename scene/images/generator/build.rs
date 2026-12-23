@@ -351,6 +351,9 @@ fn raises(table: &Value, rust: &mut String, swift: &mut String) {
             )
         };
         w!(held, "if {raises} {{ let r = match host {{ {tier} }}; if r as u32 > t as u32 {{ t = r; }} }}\n");
+        if let Some(arena) = t["exclusive_arena"].as_str() {
+            w!(named, "n.extend(self.{arena}.iter().map(|r| r.node));\n");
+        }
         w!(named, "n.extend(self.{rows}.iter().map(|r| r.node));\nn.extend(self.removals.iter().filter(|x| x.table == Table::{name} as u32).map(|x| x.key as u32));\n");
         w!(
             uikit,
@@ -893,7 +896,7 @@ impl Runtime {
             let version = if self.admission { "admission_version" } else { "native_version" };
             table["typography_version"] = table[version].clone();
         } else {
-            omit(table, &["tables", "records", "observations"], "native");
+            omit(table, &["tables", "records", "observations", "arenas"], "native");
         }
     }
 
@@ -1060,7 +1063,7 @@ fn generate_tier2_headers(source: &Value) {
     }
     let mut non_native = base;
     omit(&mut non_native, &["tables"], "admission");
-    omit(&mut non_native, &["tables", "records", "observations"], "native");
+    omit(&mut non_native, &["tables", "records", "observations", "arenas"], "native");
     generate_pair(with_typography(&non_native, "typography"), "-typography-tier2");
     non_native["version"] = non_native["core_version"].clone();
     generate_pair(non_native, "-tier2");

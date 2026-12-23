@@ -27,3 +27,49 @@ fn plain_sites_fit_the_authored_vector() {
     assert_eq!(bytes, size_of::<Vec<(super::Kind, super::Site)>>());
     assert!(sites.repeated.is_none());
 }
+
+#[cfg(all(exact_native, exact_positions))]
+#[test]
+fn a_column_retired_at_its_published_offsets_leaves_nothing_pending() {
+    use exact_engine_api::*;
+
+    let plan = contract::compile(
+        r#"component App:
+  state t = 0
+  state n = 3
+  action move:
+    t = 1
+  action add:
+    t = 0
+    n = 4
+  action drop:
+    n = 3
+  view:
+    column:
+      button press=move testId="move":
+        text "Move"
+      button press=add testId="add":
+        text "Add"
+      button press=drop testId="drop":
+        text "Drop"
+      for i in range(n) key=i:
+        box height=5 background-color="blue" translate=`${t}px ${i}px`
+"#,
+    )
+    .unwrap();
+    let mut engine = crate::failure_tests::grid_engine(&plan, 1, 480.);
+    engine.open("/").unwrap();
+    let shown = engine.take_revision().unwrap().unwrap().header;
+    let shown = Acknowledgement::new(shown.session, shown.revision, shown.generation);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    for id in ["move", "add", "drop"] {
+        let question = Question::Find { test_id: id.into() };
+        let Ok(Answered::Node(Some(node))) = engine.sync(question) else {
+            panic!("{id}");
+        };
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    assert!(engine.take_revision().unwrap().is_none());
+    assert!(!engine.session.as_ref().unwrap().core().has_revision());
+}
