@@ -23,7 +23,7 @@ const pressed = `component App:
     column:
       image "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" load=photo
       button "Press" press=press testId="press"
-      image "/late.svg" alt="" error=missing
+      image "/late.svg" alt="" load=photo error=missing
       text heard testId="heard"
 `;
 // The same view in an app whose documents share modules.
