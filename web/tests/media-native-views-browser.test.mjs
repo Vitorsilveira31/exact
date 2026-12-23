@@ -356,6 +356,8 @@ test('web <video> dispatches playback events and releases media only when its sl
     `(() => { const v = document.querySelector('[data-testid="v0"]'); return v && !v.paused && v.readyState >= 2; })()`,
   );
 
+  await fixtureReady({ evaluate }, 'video played on', `document.querySelector('[data-testid="v0"]').currentTime > 0`);
+
   // Explicit pause via Contract state pauses element and fires pause event.
   await evaluate(`document.querySelector('[data-testid="toggle"]').click();`);
   await fixtureReady(
@@ -374,6 +376,10 @@ test('web <video> dispatches playback events and releases media only when its sl
     expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe('invalid-value;'.repeat(errors));
   }
   expect(await evaluate(`document.querySelector('[data-testid="v0"]').volume`)).toBe(1);
+
+  // An element that leaves the page before its error arrives reports nothing.
+  await evaluate(`for (const id of ['loud', 'next']) document.querySelector('[data-testid="' + id + '"]').click();`);
+  expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe('invalid-value;'.repeat(4));
 }, 60000);
 
 test('the unchanged device adapter runs as an app-owned package beside a legacy widget', async () => {

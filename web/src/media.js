@@ -23,7 +23,7 @@ function mediaInactive(el) {
 
 // The action waits for the end of the turn. A turn inside it would send the same error again.
 function mediaEmitError(el, code) {
-  queueMicrotask(() => mediaStates.has(el) && el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} }));
+  queueMicrotask(() => el.isConnected && el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} }));
 }
 
 // A value that is not a number equals itself here, and 0 equals -0.
