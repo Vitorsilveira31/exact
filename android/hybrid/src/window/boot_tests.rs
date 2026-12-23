@@ -553,9 +553,8 @@ fn a_dialog_that_signs_out_as_it_closes_retires_the_launch_before_it() {
             .replace(
                 "component Home\n",
                 r#"component Home
-  state stays = 0
   action stay
-    stays = stays + 1
+    share(text="Stay")
 "#,
             )
             .replace(
@@ -586,7 +585,11 @@ fn a_dialog_that_signs_out_as_it_closes_retires_the_launch_before_it() {
         );
         assert!(session.request_close_dialog(dialog, None, false, 60));
         let _ = session.take_and_acknowledge_delta();
-        let expected = if cancel == "stay" { &LAUNCHED[..] } else { &[] };
+        let mut expected = Vec::new();
+        if cancel == "stay" {
+            expected.extend(LAUNCHED);
+            expected.push("\0\0Stay");
+        }
         assert_eq!(session.launches.1, expected, "{cancel}, {attached}");
     }
 }
