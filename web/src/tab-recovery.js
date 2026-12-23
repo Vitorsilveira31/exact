@@ -3,7 +3,7 @@ const groups=Object.keys(rules).map(r=>'[role='+r+']').join(',');
 const group=n=>n?.closest?.(groups);
 const mount=root.nodeType===1?root:null;
 /*menus{*/const automatic=p=>p?.role==='menu'&&p.popover==='auto';
-const named=n=>n?.commandForElement?/^(show|toggle)-popover$/.test(n.command)&&n.commandForElement:n?.popoverTargetElement;
+const named=n=>n?.commandForElement?/^(show|toggle)-popover$/i.test(n.command)&&n.commandForElement:n?.popoverTargetElement;
 let opened,last;/*}else{*//*}menus*/
 function takes(p,i){
     const {axis,orient}=rules[p.role];

@@ -47,6 +47,16 @@ fn tab_stop_publications() {
                 r#"commandfor="sort" command="show-popover""#,
             ),
         ),
+        (
+            "routed-split",
+            menu.replace(
+                "  notfound",
+                r#"  tab sale "/sale"
+  tab offers "/offers"
+  tab saved "/saved"
+  notfound"#,
+            ),
+        ),
         ("routed-menu", menu),
         ("routed-wake", wake_popover()),
         ("local-live", LIVE.into()),
@@ -94,6 +104,9 @@ fn tab_stop_publications() {
                 cold_entries,
             );
             assert_eq!(result.exit_code, 0, "{kind}/{mode}: {:?}", result.findings);
+            if kind == "routed-split" && !development {
+                assert_eq!(result.result["regions"]["data"], true);
+            }
             println!("{kind}/{mode}: {}", result.result["files"]);
         }
     }

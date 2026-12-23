@@ -174,8 +174,7 @@ pub(crate) fn replay_press(plan: &Plan, controls: bool) -> String {
     let has = |id| crate::plan::has_prop(plan.bindings.iter(), id);
     let plain = pick(has(PropId::Popovertarget), "!t.popoverTargetElement&&");
     let command = pick(
-        plan.facts.tab_keys.script == Some(crate::tab_keys::Script::Menus)
-            && has(PropId::Commandfor),
+        plan.facts.tab_keys.menus() && has(PropId::Commandfor),
         "!t.commandForElement&&",
     );
     let click = crate::active::events::replay_click(plan.takes_mouse_record());

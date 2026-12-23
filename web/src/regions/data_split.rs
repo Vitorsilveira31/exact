@@ -36,11 +36,16 @@ const SCRIPT_END: &str = "})();</script>";
 /// cancels the click. Undo the toggle in the saved fields too, so only replay delivers the change.
 fn runtime(
     library: Option<&str>,
-    mouse: bool,
-    checkbox: bool,
+    plan: &Plan,
+    event: &str,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
 ) -> String {
+    let mouse = plan.takes_mouse_record();
+    let checkbox = plan.view_nodes().any(|(site, _)| {
+        let kind = crate::projection::props::literal(plan, site, PropId::Type);
+        matches!(kind.as_deref(), Some("checkbox" | "switch"))
+    });
     let restore = if groups.is_empty() {
         String::new()
     } else {
@@ -81,11 +86,12 @@ fn runtime(
             "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}",
-            "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled}){up}n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         write = crate::control::restore_held(),
-        event = if mouse { ",e" } else { "" },
+        event = event,
+        up = plan.facts.tab_keys.replay_up(),
         unclicked = pick(
             checkbox,
             "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];"
@@ -141,7 +147,7 @@ pub(crate) fn tab_panel_active_expr(
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
 /// it was pressed, and a failed fetch refuses the presses held until then.
-fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool) -> String {
+fn boot(runtime: &str, routes: &[(&str, &str)], event: &str) -> String {
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -159,7 +165,7 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool) -> String {
             "d.held=[];r.addEventListener('click',d,true);open();}}",
             "</script>"
         ),
-        event = if mouse { ",e" } else { "" },
+        event = event,
         runtime = resource::quote(runtime),
         names = serde_json::to_string(&names).unwrap(),
         imports = imports,
@@ -350,17 +356,16 @@ pub(crate) fn split(
         }
     }
     let manifest = serde_json::to_string(&templates).unwrap();
-    let mouse = plan.takes_mouse_record();
-    let checkbox = plan.view_nodes().any(|(site, _)| {
-        let kind = crate::projection::props::literal(plan, site, PropId::Type);
-        matches!(kind.as_deref(), Some("checkbox" | "switch"))
-    });
+    let event = pick(
+        plan.takes_mouse_record() || plan.facts.tab_keys.menus(),
+        ",e",
+    );
     let cooperative = census.cooperative_boot;
     let runtime = chunk(
         &mut region_files,
         format!(
             "const regionPaths={manifest};{}",
-            runtime(library.as_deref(), mouse, checkbox, &groups, cooperative)
+            runtime(library.as_deref(), plan, event, &groups, cooperative)
         ),
     );
     let integrity = cold::integrity(region_files.keys().map(String::as_str));
@@ -404,7 +409,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let boot = boot(&runtime, &routes, mouse);
+        let boot = boot(&runtime, &routes, event);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
         entries.insert(

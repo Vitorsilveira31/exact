@@ -177,6 +177,19 @@ const recovery = {
       assert.equal(await active(p),'save',command);
     }
   },
+  async 'a menu command accepts the original letter case'(p) {
+    // Expose the authored spelling even in browsers that lowercase the reflected command.
+    await p.evaluate(`(()=>{
+      const b=${node('before')};
+      b.commandForElement=document.querySelector('[role=menu]');
+      b.command='Toggle-Popover';
+      Object.defineProperty(b,'command',{get(){return this.getAttribute('command')}});
+      b.focus();
+    })()`);
+    await key(p,'ArrowUp');
+    await settle(p);
+    assert.equal(await active(p),'save');
+  },
   async 'Up opens on the last eligible item while another popover closes'(p) {
     await p.evaluate(`(()=>{
       const other=document.body.appendChild(document.createElement('div'));
@@ -772,6 +785,7 @@ export function tabStopTests({test,tab,afterAll}) {
   for(const [kind,name,item] of [
     ['routed-menu','Enter','name'],['routed-menu','ArrowUp','date'],
     ['routed-menu','intercepted Up then Enter','name'],
+    ['routed-split','ArrowUp','date'],
     ['routed-command','Enter','name'],['routed-mouse','mouse','name'],['routed-wake','mouse','sort']
   ]){
     test(`tab lists popover press before the script loads/${kind}/${name}`,async()=>{
@@ -787,7 +801,7 @@ export function tabStopTests({test,tab,afterAll}) {
           if(wake)await p.navigate(origin+'/');
           else{
             await p.call('Page.navigate',{url:origin+'/'});
-            await fixtureReady(p,'menu button',`document.readyState==='interactive'&&!!${node('sort')}`);
+            await fixtureReady(p,'menu button',`document.readyState!=='loading'&&!!${node('sort')}`);
           }
           await p.evaluate("self.openings=0;document.addEventListener('beforetoggle',e=>{if(e.newState==='open')openings++},true)");
           if(name==='mouse')await mouseClick(p,'sort');

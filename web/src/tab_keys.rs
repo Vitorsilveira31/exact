@@ -12,10 +12,19 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
+    pub(crate) fn menus(&self) -> bool {
+        self.script == Some(Script::Menus)
+    }
+
+    // Only the click sent by Up can request the last item on replay.
+    pub(crate) fn replay_up(&self) -> &'static str {
+        crate::control_emission::pick(self.menus(), "if(e._exactUp)e._exactUp();else ")
+    }
+
     pub(crate) fn marker(&self, site: u32) -> Option<&'static str> {
         if self.authored.contains(&site) {
             Some("data-exact-key")
-        } else if self.script == Some(Script::Menus) && self.guarded_openers.contains(&site) {
+        } else if self.menus() && self.guarded_openers.contains(&site) {
             Some("data-exact-keyup")
         } else {
             None
@@ -148,7 +157,20 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             can_open || !complete
         })
     };
-    let script = if seen_menus.difference(&authored).any(automatic) {
+    seen_menus.retain(|id| !authored.contains(id) && automatic(id));
+    let script = if !seen_menus.is_empty() {
+        guarded_openers.retain(|&site| {
+            let site = site as usize;
+            let value = |prop| props::direct(plan, site, prop);
+            if value(PropId::Popovertargetaction).is_some_and(|a| a.eq_ignore_ascii_case("hide")) {
+                return false;
+            }
+            // A bound target may name a menu on a later turn.
+            value(PropId::Commandfor)
+                .or_else(|| value(PropId::Popovertarget))
+                .and_then(|name| props::idref::target_site(plan, Some(site), name).ok())
+                .is_none_or(|id| seen_menus.contains(&(id as u32)))
+        });
         Script::Menus
     } else if !roving.is_subset(&authored) {
         Script::Roving

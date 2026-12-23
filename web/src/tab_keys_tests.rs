@@ -136,6 +136,13 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
     column:
       row{toolbar}:
         button "Sort" {menu}{button}
+        button "Hide" popovertarget="sort" popovertargetaction="hide" keyup=remember
+        button "Info" popovertarget="info" keyup=remember
+        button "Filter" commandfor="filter" command="show-modal" keyup=remember
+      column id="info" popover="auto":
+        text "Details"
+      dialog id="filter" aria-label="Filter":
+        text "Filter"
       column id="sort" role="menu" popover="auto":
         button "Name" role="menuitem"
       text key
