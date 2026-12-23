@@ -27,6 +27,9 @@ pub(crate) struct Launch {
     pub sources: BTreeSet<usize>,
     constant: bool,
     pub eager: bool,
+    /// Whether the session can move to its own file. A built page keeps it inline, so a saved
+    /// copy and a visit that sends no early request still start.
+    pub external: bool,
 }
 
 /// A constant launch and an adjacent inline turn can share one classic script.
@@ -272,6 +275,7 @@ pub(crate) fn document(
         preconnect,
         sources,
         eager,
+        external: plan.routes[route].render != RenderPolicy::Build,
         constant: set.rows.iter().all(|row| {
             matches!(row.gate, Term::Literal(_))
                 && row
@@ -285,7 +289,8 @@ pub(crate) fn document(
 fn entry_matches(plan: &Plan, row: &exact_plan::RoutesRow, name: &str) -> bool {
     !row.notfound
         && plan.str(row.name) == name
-        && matches!(row.render, RenderPolicy::Request | RenderPolicy::Client)
+        && (matches!(row.render, RenderPolicy::Request | RenderPolicy::Client)
+            || row.render == RenderPolicy::Build && mutation::large_view(plan))
 }
 
 /// The places in the route table's parameter record of route `route`'s own path parameters,
@@ -365,8 +370,7 @@ fn at<'t>(t: &'t Term, name: &str, held: &mut Vec<(&'t Term, bool)>) -> Option<V
 /// spells it.
 fn js(t: &Term) -> String {
     match t {
-        Term::Literal(Value::Number(n)) if n.is_sign_negative() => format!("({n})"),
-        Term::Literal(Value::Number(n)) => n.to_string(),
+        Term::Literal(Value::Number(n)) => exact_plan::bytecode::js_number_expr(*n),
         Term::Literal(Value::Bool(b)) => b.to_string(),
         Term::Literal(v) => quote(v.as_str().unwrap_or_default()),
         Term::RouteName => "routeTop()[1]".into(),
