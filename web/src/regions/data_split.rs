@@ -67,14 +67,16 @@ fn runtime(
         "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];",
     );
     // The activation delivers the log and reads the fields. An edit from after the first held
-    // press would get there before a media event that it follows, and can end the load of that
-    // event. The fields go back to that press, and what the log has from then on is left to the
-    // last `put`.
+    // entry would get there before a media event that it follows, and can end the load of that
+    // event. The fields go back to that entry, and what the log has from then on is left to the
+    // next `put`.
     let rewind = optional(media, || {
         let unclicked = optional(checkbox, || {
             format!("for(const[n,values]of held){unclicked}")
         });
-        format!("{unclicked}if(held[0]){{put(held[0][1]);if(door.at>=0)r._log.length=door.at;}}")
+        format!(
+            "{unclicked}if(held[0]){{put(held[0][1]);if(held[0][3]>=0)r._log.length=held[0][3];}}"
+        )
     });
     // A media event's action can disable or remove a field that the person changed after it.
     // The change still reaches the field's action.
@@ -181,7 +183,8 @@ pub(crate) fn tab_panel_active_expr(
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
 /// it was pressed, and a failed fetch refuses the presses held until then. It keeps the media
-/// events, which do not happen again.
+/// events, which do not happen again. In a document that logs edits, each held entry has where
+/// the log ended.
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
@@ -189,6 +192,7 @@ fn boot(
     cold: crate::control::ColdControls,
 ) -> String {
     let media = cold.media;
+    let logged = media && cold.edits();
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -200,7 +204,7 @@ fn boot(
             "open=()=>Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))",
             ".catch(e=>{{{refuse};console.error(e)}}),",
             "d=e=>{{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();{first}d.held.push([e.target,d.values(){event}]);open();}};",
+            "e.preventDefault();e.stopImmediatePropagation();d.held.push([e.target,d.values(){event}]);open();}};",
             "d.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
             "n=>[n,n.value,n.checked]);",
             "{take}d.held=[];r.addEventListener('click',d,true);open();}}",
@@ -211,13 +215,15 @@ fn boot(
         } else {
             "d.held?.splice(0)"
         },
-        take = pick(
-            media,
-            "r._boot=x=>d.held?.[0]&&d.held.push([x[0],d.values(),x[1]]);"
-        ),
-        // Where the log ends when the first press is held.
-        first = pick(media && cold.edits(), "d.held[0]||(d.at=r._log.length);"),
-        event = if mouse { ",e" } else { "" },
+        take = optional(media, || {
+            let end = pick(logged, ",r._log.length");
+            format!("r._boot=x=>d.held?.[0]&&d.held.push([x[0],d.values(),x[1]{end}]);")
+        }),
+        event = match (logged, mouse) {
+            (true, _) => ",e,r._log.length",
+            (_, true) => ",e",
+            _ => "",
+        },
         runtime = resource::quote(runtime),
         names = serde_json::to_string(&names).unwrap(),
         imports = imports,

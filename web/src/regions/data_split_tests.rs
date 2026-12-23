@@ -419,7 +419,7 @@ fn published(app: &Path, work: PublicationWork) -> (serde_json::Value, BTreeMap<
 /// The documents of a route share a module, whichever of them record media events, and the boot
 /// of those that do holds the events. The module that fills a frame can be done before theirs.
 /// Each logs the edits of its fields when one of them records, and a boot marks where they are
-/// when it starts to hold.
+/// with all that it holds.
 /// A document that keeps its script inline has no boot, and no log that only another one needs.
 #[test]
 fn media_events_are_held_for_the_documents_that_record_them() {
@@ -542,7 +542,7 @@ component App:
             ("log.push([n,send]);", recording),
             (crate::media::HELD, holding),
             (crate::media::HELD_SUBMIT, holds("submit")),
-            ("d.at=r._log.length", holds("input")),
+            (",r._log.length]", holds("input")),
             ("r._boot=", holding),
             ("early=r._media;", sender),
             ("/*media.", ""),

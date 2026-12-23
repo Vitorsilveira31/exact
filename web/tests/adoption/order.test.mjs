@@ -109,10 +109,13 @@ const sent = `component App:
     heard = \`\${heard}send \${draft};\`
   action press:
     heard = \`\${heard}press;\`
+  action photo:
+    heard = \`\${heard}photo \${draft};\`
   action missing(message: string):
-    heard = \`\${heard}\${message};\`
+    heard = \`\${heard}\${message} \${draft};\`
   view:
     column:
+      image "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" load=photo
       input value=draft input=edit submit=send aria-label="Draft" testId="draft"
       button "Press" press=press testId="press"
       image "/late.svg" alt="" error=missing
@@ -531,7 +534,10 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ['split',share(pressed),press,null,'photo press error'],
     ['split fields',share(closed),click,write,'true k k'],
     ['split checks',share(locked),checks('First'),checks('Second'),'true true'],
-    ['split submit',share(sent),click,type('k','Enter'),'press;error;send k;'],
+    ['split submit',share(sent),press,type('k','Enter'),'photo ;press;error ;send k;'],
+    // The press is lost with the first fetch of the modules.
+    ...mode==='release'?[['split retry',share(sent),async page=>{await press(page);await type('k')(page);},
+      async (page,fail)=>{await fail();await click(page);},'photo ;error k;press;']]:[],
     ['split source',share(taken),click,type('k'),'press;error;'],
     ['edit',edited,type('a'),type('b'),'a;'],
     ['split edit',share(edited),type('a'),type('b'),'a;'],
@@ -543,17 +549,22 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const split=doc.startsWith('split')&&mode==='release';
     const origin=site(publication('image',doc,mode,source),split?null:'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
-    const image=Promise.withResolvers(),modules=Promise.withResolvers();
-    let requested=false;
+    const image=Promise.withResolvers();
+    let modules=Promise.withResolvers(),requested=false;
     try {
       await page.addInitScript(report);
       await page.route('**/late.svg',route=>image.promise.then(()=>route.abort()));
-      await page.route('**/regions/*',route=>{requested=true;return modules.promise.then(()=>route.continue());});
+      await page.route('**/regions/*',route=>{requested=true;return modules.promise.then(()=>route.continue(),()=>route.abort());});
       await page.goto(origin.url,{waitUntil:'commit'});
       await before?.(page);
       image.resolve();
       await page.waitForFunction(has,'img error');
-      await after?.(page);
+      await after?.(page,async()=>{
+        const said=page.waitForEvent('console',message=>/dynamically imported module/.test(message.text()));
+        modules.reject();
+        await said;
+        modules=Promise.withResolvers();
+      });
       origin.release();modules.resolve();
       const heard=page.getByTestId('heard').filter({hasText:/./});
       await heard.waitFor();
