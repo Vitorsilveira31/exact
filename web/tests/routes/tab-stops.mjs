@@ -204,7 +204,7 @@ const recovery = {
     await settle(p);
     assert.equal(await active(p),'save');
   },
-  async 'a canceled Up leaves a later opening on the first item'(p) {
+  async 'a canceled Up keeps its place only when its press opens the menu'(p) {
     const menu="document.querySelector('[role=menu]')",button=node('before');
     await p.evaluate(`${button}.popoverTargetElement=${menu}`);
     for(const [cancel,mouse] of [['click',true],['click',false],['beforetoggle',false]]) {
@@ -218,6 +218,11 @@ const recovery = {
       assert.equal(await active(p),'open',cancel);
       await p.evaluate(`${menu}.hidePopover()`);
     }
+    await focus(p,'before');
+    await p.evaluate(`${button}.addEventListener('click',e=>{e.preventDefault();${menu}.showPopover()},{once:true})`);
+    await key(p,'ArrowUp');
+    await settle(p);
+    assert.equal(await active(p),'save','a press that opens the menu itself');
   },
   async 'a menu takes focus when its first item can have it'(p) {
     const menu="document.querySelector('[role=menu]')";
