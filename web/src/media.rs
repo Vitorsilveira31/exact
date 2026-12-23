@@ -3,6 +3,7 @@
 use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::{
+    census::Census,
     control::ColdControls,
     expr::{lower, Scope},
     plan::{first_prop, Plan},
@@ -18,7 +19,7 @@ pub(crate) struct Media {
 }
 
 impl Media {
-    pub(crate) fn init(plan: &mut Plan, census: &mut crate::census::Census) {
+    pub(crate) fn init(plan: &mut Plan, census: &mut Census) {
         if plan
             .nodes
             .iter()
@@ -78,6 +79,10 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
 pub(crate) struct Early {
     pub(crate) kinds: BTreeSet<&'static str>,
     pub(crate) needs: Needs,
+    /// A managed frame has an action, whose event only a script in a module can miss.
+    frames: bool,
+    /// A player without an action can take another source, and it has `paused` or `currentTime`.
+    silent: [bool; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -106,30 +111,46 @@ impl Needs {
 }
 
 impl Early {
-    /// `props` are what the document prints for the element. `module` says that the actions
-    /// come in modules.
-    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow, props: &PropList, module: bool) {
+    /// `props` are what the document prints for the element.
+    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow, props: &PropList, census: &Census) {
         let heard = crate::active::events::media(plan, node);
         // A module of its own fills a managed frame, after an inline script has run.
-        let filled_later = !module && crate::preview::managed(plan, node);
-        if heard.is_empty() || filled_later {
+        let frame = !heard.is_empty() && crate::preview::managed(plan, node);
+        self.frames |= frame;
+        let silent = heard.is_empty();
+        if silent && node.node_type != NodeType::Video as u8
+            || frame && (census.own_scripts || !census.data_regions)
+        {
             return;
         }
         let changes = |prop| {
             first_prop(plan, node, prop)
                 .is_some_and(|row| !crate::bindings::settled(plan, row.expr, node.arm))
         };
+        let sources = changes(PropId::Src) || changes(PropId::ImageSource);
+        let paused = first_prop(plan, node, PropId::Paused).is_some();
         let needs = &mut self.needs;
-        needs.sources |= changes(PropId::Src) || changes(PropId::ImageSource);
+        needs.autoplay |= paused && props.bool(PropId::Autoplay) == Some(true);
+        if silent {
+            self.silent[0] |= sources && paused;
+            self.silent[1] |= sources && changes(PropId::CurrentTime);
+            return;
+        }
+        needs.sources |= sources;
         needs.times |= heard.contains(&"timeupdate") && changes(PropId::CurrentTime);
-        let has = |prop| first_prop(plan, node, prop).is_some();
-        let playback = has(PropId::Paused)
+        needs.playback |= paused
             && ["play", "playing", "pause", "ended"]
                 .iter()
                 .any(|kind| heard.contains(kind));
-        needs.playback |= playback;
-        needs.autoplay |= playback && props.bool(PropId::Autoplay) == Some(true);
         self.kinds.extend(heard);
+    }
+
+    /// The recorder hears every player of the document. One without an action needs a part of it
+    /// only beside one that has an action.
+    fn settle(&mut self) {
+        let needs = &mut self.needs;
+        needs.autoplay &= needs.playback;
+        needs.sources |= self.silent[0] && needs.playback || self.silent[1] && needs.times;
     }
 }
 
@@ -150,11 +171,12 @@ pub(crate) fn parts(records: bool, inline: bool) -> [(&'static str, bool); 2] {
 impl ColdControls {
     /// Takes what the script needs for the media events in `early`. In a module, the script has
     /// the parts of every document between marks, so that all documents write the same one.
-    pub(crate) fn hear(&mut self, plan: &Plan, early: &mut Early, census: &crate::census::Census) {
+    pub(crate) fn hear(&mut self, plan: &Plan, early: &mut Early, census: &Census) {
         // An embedding module writes the markup and attaches the actions in one task.
         if census.embed.is_some() {
             *early = Early::default();
         }
+        early.settle();
         let hears = |node: &NodesRow| !crate::active::events::media(plan, node).is_empty();
         self.shared = census.data_regions
             && plan.facts.cold_region.is_none()
@@ -165,6 +187,7 @@ impl ColdControls {
             self.choice_reader |= choices;
         }
         self.early = pick(!self.shared, early.needs);
+        self.frames = early.frames;
     }
 
     fn part(self, name: &str, text: &str) -> String {

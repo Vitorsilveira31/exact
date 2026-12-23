@@ -285,6 +285,11 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
         )
     };
     let still = "Still(start=`https://example.com/${heard}.svg`, loaded=hear)";
+    let plays = format!("{video} paused=true play=hear");
+    let moves = format!("{video} currentTime=at timeupdate=move");
+    let beside = |first: &str, second: &str| format!("{first}\n      {second}");
+    let automatic = format!("{video} autoplay=true paused=true");
+    let replaced = format!("video src={choice} paused=true");
     // With the types it records, whether an element gets commands and whether its source changes.
     for (element, types, commands, sources) in [
         (image, r#""load""#, false, false),
@@ -302,12 +307,7 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             false,
         ),
         (&format!("{video} play=hear"), r#""play""#, false, false),
-        (
-            &format!("{video} paused=true play=hear"),
-            r#""pause", "play""#,
-            true,
-            false,
-        ),
+        (&plays, r#""pause", "play""#, true, false),
         (
             &format!("{video} autoplay=true paused=true play=hear"),
             r#""pause", "play""#,
@@ -332,12 +332,23 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             true,
             false,
         ),
+        (&moves, r#""seeking", "timeupdate""#, true, false),
+        // A player without an action counts beside one that has one and gets commands.
         (
-            &format!("{video} currentTime=at timeupdate=move"),
-            r#""seeking", "timeupdate""#,
+            &beside(&plays, &automatic),
+            r#""pause", "play""#,
             true,
             false,
         ),
+        (&beside(&plays, &replaced), r#""pause", "play""#, true, true),
+        (
+            &beside(&moves, &format!("video src={choice} currentTime=at")),
+            r#""seeking", "timeupdate""#,
+            true,
+            true,
+        ),
+        (&beside(image, &automatic), r#""load""#, false, false),
+        (&beside(image, &replaced), r#""load""#, false, false),
         // A row keeps its source when its list does, also behind a component's prop.
         (
             &row(r#"["https://example.com/a.svg"]"#),
@@ -400,7 +411,8 @@ component Still(start: string, loaded: action()):
         assert_eq!(html.contains("_early"), commands, "{element}");
         assert_eq!(html.contains("_load"), commands || sources, "{element}");
         assert_eq!(html.contains("renew(list)"), sources, "{element}");
-        let starts = element.contains("autoplay=true") || element.contains("heard == 0");
+        let starts = ["autoplay=true", "heard == 0"].map(|start| element.contains(start));
+        let starts = commands && starts.contains(&true);
         for part in ["userActivation", "stopImmediatePropagation"] {
             assert_eq!(html.contains(part), starts, "{element}: {part}");
         }

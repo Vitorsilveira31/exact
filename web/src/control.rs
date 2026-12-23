@@ -94,6 +94,8 @@ pub(crate) struct ColdControls {
     pub early: crate::media::Needs,
     /// Documents that record different media events share the script (`crate::media::parts`).
     pub shared: bool,
+    /// The document has an action for a frame, which a module fills.
+    pub frames: bool,
 }
 
 impl ColdControls {

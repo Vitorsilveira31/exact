@@ -5,6 +5,7 @@
 use super::*;
 use crate::control_emission::pick;
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 /// What every route of one publication reads.
 pub(crate) struct Shared<'a> {
@@ -52,10 +53,11 @@ pub(crate) struct Out {
     pub(crate) control_needs: BTreeMap<String, control::Needs>,
     pub(crate) elements: BTreeMap<String, exact_diag::Range>,
     pub(crate) region_links: BTreeMap<String, Vec<String>>,
-    pub(crate) activations: BTreeMap<String, std::ops::Range<usize>>,
+    pub(crate) activations: BTreeMap<String, Range<usize>>,
     pub(crate) region_scripts: BTreeMap<String, regions::Document>,
     pub(crate) long_list_hints: BTreeMap<String, list_hint::Hint>,
     pub(crate) tx_docs: Vec<region_tx::TxDoc>,
+    pub(crate) colds: BTreeMap<String, control::ColdControls>,
 }
 
 /// What only the sequential projection reads.
@@ -513,11 +515,7 @@ pub(crate) fn project(
             out.activations
                 .insert(file.clone(), html.len() - page.activation.len()..html.len());
             if page.activation_module {
-                // A second projection with a shared log leaves what the document itself needs.
-                census
-                    .cold_documents
-                    .entry(file.clone())
-                    .or_insert(page.cold);
+                out.colds.insert(file.clone(), page.cold);
             }
         }
         if census.split_regions {
@@ -567,15 +565,17 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Projects again the documents of each route that can share a script only if all of them keep a
-/// log. The media events of some need one, and the others hear none or have no control in it.
-pub(crate) fn project_logged(
+/// Projects again the documents of each route that can end with other scripts. With `true`, they
+/// all keep a log, without which they cannot share a script. The media events of some need one,
+/// and the others hear none or have no control in it. With `false`, each keeps its own script,
+/// which runs before any frame is filled.
+pub(crate) fn project_again(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
     census: &mut census::Census,
     snapshot: Option<&snapshot::Snapshot>,
     without_drawing: Option<&plan::Plan<'_>>,
-) -> Result<Vec<Out>, Box<Diagnostic>> {
+) -> Result<Vec<(bool, Out)>, Box<Diagnostic>> {
     let mut routes = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
     for (url, file) in shared.routes {
         let Some(cold) = census.cold_documents.get(file) else {
@@ -587,39 +587,43 @@ pub(crate) fn project_logged(
         docs.push((url.clone(), file.clone()));
         colds.push(*cold);
     }
-    let mut logged = Vec::new();
+    let mut again = Vec::new();
     for (docs, colds) in routes.into_values() {
         let log = |cold: &control::ColdControls| (cold.actions(), cold.choice_reader);
         // A press or a submit keeps a log of its own, which the other documents would not have.
-        if !colds.iter().any(|cold| cold.actions())
-            || colds.iter().any(|cold| cold.press || cold.submit)
-            || colds.windows(2).all(|pair| log(&pair[0]) == log(&pair[1]))
-        {
-            continue;
+        let logged = colds.iter().any(|cold| cold.actions())
+            && !colds.iter().any(|cold| cold.press || cold.submit)
+            && !colds.windows(2).all(|pair| log(&pair[0]) == log(&pair[1]));
+        let apart = docs.len() > 1 && colds.iter().any(|cold| cold.frames);
+        let choices = colds.iter().any(|cold| cold.choice_reader);
+        let versions = [logged.then_some(true), apart.then_some(false)];
+        for logged in versions.into_iter().flatten() {
+            census.shared_log = logged.then_some(choices);
+            census.own_scripts = !logged;
+            let alone = Alone {
+                snapshot,
+                without_drawing,
+                readers: &mut Default::default(),
+            };
+            let mut out = Out::default();
+            project(shared, plan, census, &docs, alone, &mut out)?;
+            again.push((logged, out));
         }
-        census.shared_log = Some(colds.iter().any(|cold| cold.choice_reader));
-        let alone = Alone {
-            snapshot,
-            without_drawing,
-            readers: &mut Default::default(),
-        };
-        let mut out = Out::default();
-        project(shared, plan, census, &docs, alone, &mut out)?;
-        logged.push(out);
     }
     census.shared_log = None;
-    Ok(logged)
+    census.own_scripts = false;
+    Ok(again)
 }
 
-/// Takes the documents of each route in `logged` that then have the same script. The others keep
-/// the script that they need by themselves.
-pub(crate) fn take_logged(
-    logged: Vec<Out>,
+/// Takes the documents that have the same script once they all keep a log, and those that have
+/// different ones however they are projected. The others stay as they are.
+pub(crate) fn take_again(
+    again: Vec<(bool, Out)>,
     census: &mut census::Census,
     files: &mut BTreeMap<String, Vec<u8>>,
-    activations: &mut BTreeMap<String, std::ops::Range<usize>>,
+    activations: &mut BTreeMap<String, Range<usize>>,
 ) {
-    for mut out in logged {
+    for (logged, mut out) in again {
         census.css_sheet.finalize_files(
             &out.document_files,
             &mut out.files,
@@ -627,12 +631,19 @@ pub(crate) fn take_logged(
             &mut out.activations,
             &mut census.boots,
         );
-        let scripts = out.activations.iter();
-        let mut scripts = scripts.map(|(file, range)| &out.files[file][range.clone()]);
-        let first = scripts.next();
-        if scripts.all(|script| Some(script) == first) {
+        let agree = |files: &BTreeMap<String, Vec<u8>>, scripts: &BTreeMap<_, Range<usize>>| {
+            let script = |file| &files[file][scripts[file].clone()];
+            let mut scripts = out.activations.keys().map(script);
+            let first = scripts.next();
+            scripts.all(|script| Some(script) == first)
+        };
+        let same = agree(&out.files, &out.activations);
+        if same == logged && (logged || !agree(files, activations)) {
             files.extend(out.files);
             activations.extend(out.activations);
+            if !logged {
+                census.cold_documents.extend(out.colds);
+            }
         }
     }
 }
@@ -779,5 +790,6 @@ impl Out {
         self.region_scripts.extend(part.region_scripts);
         self.long_list_hints.extend(part.long_list_hints);
         self.tx_docs.extend(part.tx_docs);
+        self.colds.extend(part.colds);
     }
 }

@@ -216,6 +216,33 @@ const chosen = `component App:
       button "Stop" press=press testId="press"
       text (paused ? "stopped" : "plays") testId="heard"
 `;
+// A press gives three players another source, and the next one starts two and moves the third.
+const several = `component App:
+  state source = "/sound.wav"
+  state paused = true
+  state place = 0
+  state at = 0
+  state starts = 0
+  action played:
+    starts = starts + 1
+  action moved(currentTime: number):
+    at = currentTime
+  action next:
+    source = "/sound.wav?2"
+  action press:
+    paused = false
+    place = 0.3
+  view:
+    column:
+      video src=source loop=true muted=true paused=paused play=played testId="heard"
+      video src=source loop=true muted=true paused=paused testId="silent"
+      video src=source muted=true currentTime=place testId="sought"
+      video src="/sound.wav" loop=true muted=true autoplay=true paused=true testId="automatic"
+      audio src="/sound.wav" preload="none" currentTime=at timeupdate=moved
+      button "Next" press=next testId="next"
+      button "Play" press=press testId="press"
+      text \`\${starts} \${at}\`
+`;
 // Lists what the script does to a player.
 const command = n => {
   window.commands = [];
@@ -649,6 +676,33 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       origin.release();
       await page.getByTestId('heard').filter({hasText:'plays'}).waitFor();
       expect([await page.evaluate(()=>commands),await video.evaluate(n=>n.paused)]).toEqual([[],false]);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a command reaches each player, whatever someone did before'].join('/'),async()=>{
+    const origin=site(publication('media','several',mode,several),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav*',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const [heard,silent,sought,automatic]=['heard','silent','sought','automatic'].map(id=>page.getByTestId(id));
+      await automatic.evaluate(n=>n.paused&&new Promise(done=>n.addEventListener('playing',done,{once:true})));
+      await page.getByTestId('next').click();
+      await click(page);
+      for(const player of [heard,silent])await player.evaluate(n=>n.play());
+      await sought.evaluate(async n=>{
+        if(!n.readyState)await new Promise(done=>n.addEventListener('loadedmetadata',done,{once:true}));
+        await new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.1;});
+      });
+      origin.release();
+      const reaches=(player,state)=>player.evaluate(async(n,state)=>{
+        while(!n.currentSrc.endsWith('?2')||(state==='plays'?n.paused||!n.currentTime:n.currentTime!==.3))await new Promise(done=>n.addEventListener('timeupdate',done,{once:true}));
+      },state);
+      for(const player of [heard,silent])await reaches(player,'plays');
+      await reaches(sought,'moved');
+      // The page keeps this one paused, and no one started it.
+      expect(await automatic.evaluate(n=>n.paused)).toBe(true);
     } finally {origin.close();await browser.close();}
   },15000);
 

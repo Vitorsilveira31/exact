@@ -76,7 +76,7 @@ function mediaSyncPlayback(el, st) {
     /*media.early{*/
     // An early event of this source tells what the element already does. A choice that a person
     // made after this command stays.
-    if ((el._load?.plays || paused === el._early) && (st.applied.src ?? props.src) === props.src) return;
+    if (el._load?.plays || paused === el._early) return;
     /*}else{*//*}media.early*/
     /*media.auto{*/
     // A start by `autoplay` counts until the first command. No action hears of it later, nor of
@@ -125,7 +125,12 @@ function mediaSync(el, props = {}) {
   const prev = st.applied;
   st.props = props;
   const srcChanged = 'src' in prev && props.src !== prev.src;
-  /*media.loads{*/if (srcChanged) el._load = {};/*}else{*//*}media.loads*/
+  /*media.loads{*/
+  if (srcChanged) {
+    el._load = {};
+    el._early = undefined;
+  }
+  /*}else{*//*}media.loads*/
   const changed = name => name in props && (prev === mediaInitial ? props[name] ?? prev[name] : props[name]) !== prev[name];
   if ('muted' in props) mediaSet(el, 'muted', !!props.muted);
   if ('disablepictureinpicture' in props || 'allowsPictureInPicturePlayback' in props) {

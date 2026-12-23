@@ -437,8 +437,13 @@ fn media_events_are_held_for_the_documents_that_record_them() {
     };
     let once = &page("one", sends);
     let apart = &page("two", edits);
-    for (test, press, field, recording, logging, split) in [
+    let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
+    let frame = r#"iframe src="https://example.com/a" sandbox="" title="A" load=hear"#;
+    // Only the first page has an image.
+    let beside = &format!("{}\n      {apart}", page("one", image));
+    for (element, test, press, field, recording, logging, split) in [
         (
+            image,
             "top(nav).name == \"home\"",
             press,
             sends.as_str(),
@@ -446,9 +451,10 @@ fn media_events_are_held_for_the_documents_that_record_them() {
             all.as_str(),
             5,
         ),
-        ("heard > 0", press, "", "", all, 5),
-        (pages, press, "", PAGES, all, 5),
+        (image, "heard > 0", press, "", "", all, 5),
+        (image, pages, press, "", PAGES, all, 5),
         (
+            image,
             pages,
             elsewhere,
             once,
@@ -456,16 +462,30 @@ fn media_events_are_held_for_the_documents_that_record_them() {
             "404.html index.html page/one/index.html",
             2,
         ),
-        (pages, elsewhere, apart, PAGES, "404.html index.html", 2),
-        (pages, "", edits, PAGES, ROUTE, 5),
-        ("heard > 0", "", edits, "", "", 5),
+        (
+            image,
+            pages,
+            elsewhere,
+            apart,
+            PAGES,
+            "404.html index.html",
+            2,
+        ),
+        (frame, pages, "", edits, PAGES, ROUTE, 5),
+        (frame, "heard > 0", "", edits, "", "", 5),
+        // A frame's event is never too early for an inline script.
+        (frame, pages, elsewhere, apart, "", "404.html index.html", 2),
+        (
+            frame,
+            pages,
+            elsewhere,
+            beside,
+            "page/one/index.html",
+            "404.html index.html",
+            2,
+        ),
     ] {
         let app = tempfile::tempdir().unwrap();
-        let element = if field == edits {
-            r#"iframe src="https://example.com/a" sandbox="" title="A" load=hear"#
-        } else {
-            r#"image "https://example.com/a.svg" alt="" load=hear"#
-        };
         let source = format!(
             r#"routes nav:
   home "/" render=build
