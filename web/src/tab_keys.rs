@@ -34,6 +34,17 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let mut guarded = plan.unselected();
     guarded.facts.route_arms = (!arms.is_empty()).then_some(arms);
+    // Passes on each text that a binding can have, and tells whether it found all of them.
+    let texts = |code, arm, each: &mut dyn FnMut(&str)| {
+        let mut scope = crate::expr::Scope::at_arm(&guarded, arm);
+        scope.finite_items = true;
+        scope.budget = Some(Default::default());
+        let found = expr::finite(&guarded, code, &scope, &mut |value| {
+            value.as_str().into_iter().for_each(&mut *each);
+            Ok(String::new())
+        });
+        found.is_ok()
+    };
     for (id, node) in plan.nodes.iter().enumerate() {
         let role = props::binding(plan, id, PropId::AccessibilityRole);
         let button = node.node_type == NodeType::Control as u8
@@ -44,14 +55,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
         let mut roles = BTreeSet::new();
         if let Some(binding) = role {
-            let mut scope = crate::expr::Scope::at_arm(&guarded, node.arm);
-            scope.finite_items = true;
-            scope.budget = Some(Default::default());
-            let _ = expr::finite(&guarded, binding.expr, &scope, &mut |value| {
-                if let Some(role) = value.as_str() {
-                    roles.insert(role.to_owned());
-                }
-                Ok(String::new())
+            texts(binding.expr, node.arm, &mut |role| {
+                roles.insert(role.to_owned());
             });
         }
         let mut handles_keys = false;
@@ -116,8 +121,12 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     }
     let automatic = |&id: &u32| {
         props::binding(plan, id as usize, PropId::Popover).is_some_and(|binding| {
-            crate::plan::literal_string(plan, binding.expr)
-                .is_none_or(|value| value.is_empty() || value.eq_ignore_ascii_case("auto"))
+            let arm = plan.node(exact_plan::NodesId(id)).arm;
+            let mut can_open = false;
+            let complete = texts(binding.expr, arm, &mut |value| {
+                can_open |= value.is_empty() || value.eq_ignore_ascii_case("auto");
+            });
+            can_open || !complete
         })
     };
     let script = if seen_menus.difference(&authored).any(automatic) {
