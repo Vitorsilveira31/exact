@@ -592,6 +592,10 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
     expect(await read(page, 'last')).toBe('zzKeyZ');
     expect(await key({ key: 'ArrowRight', repeat: true, altKey: true })).toEqual([false, true]);
     expect(await read(page, 'count')).toBe('11');
+    // Autofill sends a keydown that is a plain event.
+    const last = await read(page, 'last');
+    await canvas.evaluate(node => { node.dispatchEvent(new Event('keydown', { bubbles: true })); });
+    expect(await read(page, 'last')).toBe(last);
     await page.getByRole('textbox').press('z');
     expect(await page.getByRole('textbox').inputValue()).toBe('z');
     await page.getByRole('button').press('Space');

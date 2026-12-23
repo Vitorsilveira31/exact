@@ -105,11 +105,18 @@ component Field(name: string):
       await page.reload();
       await checkSearch();
       await page.goto(url.href);
-      await page.evaluate(() => { window.openingDocument = document; });
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.evaluate(() => {
+        window.openingDocument = document;
+        // Autofill sends a keydown that is a plain event, here before the page has its script.
+        document.querySelector('a').dispatchEvent(new Event('keydown', {bubbles: true}));
+      });
       await page.getByRole('link', {name: 'Search'}).click();
       await page.waitForFunction(() => !navigation.transition);
       expect(await page.evaluate(() => window.openingDocument === document)).toBe(true);
       await checkSearch();
+      expect(errors).toEqual([]);
     }, path => {
       if (path === '/item/7') return new Response(Bun.file(join(out, 'routes/1.html')));
       if (path === '/search') return new Response(Bun.file(join(out, 'search/index.html')));

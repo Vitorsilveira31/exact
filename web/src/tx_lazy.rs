@@ -533,7 +533,7 @@ fn build_lazy_door_body(
     let keydown = match crate::events::root_capture(plan) {
         true if warm.is_empty() => "on(self,'keydown',wake);".into(),
         true => format!("on(self,'keydown',e=>{{{warm}wake();}});"),
-        false => format!("on(r,'keydown',e=>{{{warm}if(e.key==='Enter'||e.key===' '||e.key.startsWith('Arrow'))wake();}});"),
+        false => format!("on(r,'keydown',e=>{{{warm}if(e.key==='Enter'||e.key===' '||e.key?.startsWith('Arrow'))wake();}});"),
     };
     let head = format!("{root_init}function _boot(_s,initUrl){{");
     let native = crate::routes::NATIVE_LINK;
