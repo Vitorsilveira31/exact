@@ -77,11 +77,12 @@ beforeAll(async () => {
   state events = ""
   state errors = ""
   state level = 1.0
-  state nought = 0.0
+  state whole = 1.0
   action tooLoud
     level = 3.0
   action unknown
-    level = nought / nought
+    level = 0.0
+    whole = 0.0
   action nextSlide
     slide = (slide + 1) % 3
   action togglePlay
@@ -105,7 +106,7 @@ beforeAll(async () => {
           text "Unknown"
       text \`slide:\${slide}|paused:\${paused}|events:\${events}|errors:\${errors}\` testId="status"
       if slide == 0
-        video src="/clip.webm" poster="assets/poster.svg" muted=true volume=level playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
+        video src="/clip.webm" poster="assets/poster.svg" muted=true volume=(level / whole) playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
       if slide == 1
         box inert=true testId="inert-wrap"
           video src="/clip.webm" muted=true playsinline=true paused=false testId="v1-inert" width=160 height=90
