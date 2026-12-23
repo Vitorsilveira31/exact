@@ -590,7 +590,7 @@ pub(crate) fn wire(
     let operations = graphql(plan).map(quote).collect::<Vec<_>>();
     if !operations.is_empty() {
         // GraphQL can report errors with status 200. The runner uses the first one.
-        let decode = "try{return {value:row.decode(";
+        let decode = "try{return {value:";
         let envelope = format!(
             "if([{}].includes(source)&&Array.isArray(parsed?.errors)&&parsed.errors.length){{const first=parsed.errors[0],code=first?.extensions?.code;return {{failure:['error',source+': '+(typeof first?.message==='string'?first.message:'the GraphQL operation failed'),typeof code==='string'?code:'']}};}}",
             operations.join(",")

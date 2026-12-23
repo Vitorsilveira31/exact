@@ -54,21 +54,29 @@ fn parsed_record_fields_follow_decoded_changes_without_retaining_retired_rows() 
 fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
     let declared =
         "source load(kind: string) -> Row[]:\n  url \"https://rows.example/rows/{kind}\"\n";
-    let list = "resource rows = load(\"all\") as shape Row[]";
+    let graphql = "source load(kind: string) -> Row[]:\n  url \"https://rows.example/graphql\"\n  graphql \"query($kind: String!) { rows(kind: $kind) { name } }\"\n  pointer \"/data/rows\"\n";
     let own = "export const load = (kind: string) => [{name: kind}]";
+    let list = "resource rows = load(\"all\") as shape Row[]";
+    let by_query = "resource rows = load(query) as shape Row[]";
+    let pages = "resource pages = load(cursor ?? \"all\")\n    pages cursor: string\n    next page => page.length == 0 ? none : some(page.length.toString())\n    limit 3\n    as shape Row[]\n  derive rows = pages.flat()";
+    let beside = format!("{pages}\n  resource first = load(\"first\") as shape Row[]\n  derive one = first.filter(row => row.name.includes(query))");
     let refresh = "refresh rows";
+    let none = "query = \"\"";
     for (source, module, resource, action, kept) in [
-        (declared, "", list, refresh, true),
-        (declared, "", list, "query = \"\"", false),
+        (declared, "", list, refresh, "row.value,row.decode(parsed)"),
+        (declared, "", list, none, ""),
+        (declared, "", by_query, none, "row.value,row.decode(parsed)"),
+        (graphql, "", list, refresh, "row.value,row.decode("),
+        (declared, "", pages, "refresh pages", ""),
         (
             declared,
             "",
-            "resource rows = load(query) as shape Row[]",
-            "query = \"\"",
-            true,
+            &beside,
+            "refresh first",
+            "row.chunks?0:row.value,row.decode(parsed)",
         ),
-        ("", own, list, refresh, true),
-        ("", own, list, "query = \"\"", false),
+        ("", own, list, refresh, "cur.value,cur.decode(val)"),
+        ("", own, list, none, ""),
     ] {
         let (_dir, request) = crate::regressions_tests::fixture(&format!(
             r#"type Row = {{ name: string }}
@@ -95,20 +103,14 @@ component App:
         }
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        let answer = if module.is_empty() {
-            "row.value,row.decode(parsed)"
-        } else {
-            "cur.value,cur.decode(val)"
-        };
-        assert_eq!(
-            html.contains(&format!("$retain({answer})")),
-            kept,
-            "{answer}: {resource}, {action}"
-        );
         assert_eq!(
             html.contains("function $retain("),
-            kept,
-            "{resource}, {action}"
+            !kept.is_empty(),
+            "{source}: {resource}, {action}"
+        );
+        assert!(
+            kept.is_empty() || html.contains(&format!("$retain({kept}")),
+            "{kept}: {source}, {resource}, {action}"
         );
     }
 }
