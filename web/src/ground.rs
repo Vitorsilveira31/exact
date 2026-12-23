@@ -22,62 +22,34 @@ fn fixed(plan: &Plan, b: &BindingsRow) -> bool {
         || bindings::constant_value(plan, b.expr).is_some()
 }
 
-/// A short page can fill the canvas. A panel with gutters or holes cannot.
-fn partial(
-    plan: &Plan,
-    site: NodesId,
-    style: &StyleProps,
-    live: bool,
-    tuples: &mode::Tuples,
-    media: &crate::viewport_pointer::Sheet,
-) -> bool {
-    crate::plan::bindings(plan, &plan.node(site)).any(|b| {
-        if b.kind != BindingKind::Style {
-            return false;
-        }
-        let id = StyleId::from_bit(b.id.into()).expect("validated style");
-        let full = match id {
-            BackgroundColor | ColorScheme => return media.style(site.0, id),
-            Width | MaxWidth => style.get(id) == RowValue::Dimension(Dimension::Percent(100.)),
-            PositionType => matches!(style.get(id), RowValue::Enum("relative" | "static")),
-            Display => matches!(style.get(id), RowValue::Enum("block" | "flex" | "grid")),
-            Visibility => style.get(id) == RowValue::Enum("visible"),
-            BackgroundClip => style.get(id) == RowValue::Enum("border-box"),
-            Top
-            | Right
-            | Bottom
-            | Left
-            | InsetBlockStart
-            | InsetBlockEnd
-            | InsetInlineStart
-            | InsetInlineEnd
-            | MarginTop
-            | MarginRight
-            | MarginBottom
-            | MarginLeft
-            | BorderRadiusTopLeft
-            | BorderRadiusTopRight
-            | BorderRadiusBottomRight
-            | BorderRadiusBottomLeft => style.get(id) == RowValue::Dimension(Dimension::Points(0.)),
-            Opacity | ClipPath | MaskImage | Transform | Translate | Scale | Rotate | Filter => {
-                return true
-            }
-            _ => return false,
-        };
-        if !full || media.style(site.0, id) || live && !fixed(plan, &b) {
-            return true;
-        }
-        // A literal length token can change with the mode even when its binding is fixed.
-        if tuples.len() == 1 || !matches!(style.get(id), RowValue::Dimension(_)) {
-            return false;
-        }
-        let Some(value) = crate::plan::style_literal(plan, b.expr) else {
-            return true;
-        };
-        tuples.iter().any(|&tuple| {
-            !mode::read(plan, &b, &value, tuple)
-                .is_ok_and(|(other, _)| other.get(id) == style.get(id))
-        })
+/// Only styles that can leave part of the canvas exposed need a coverage check.
+fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
+    let value = style.get(id);
+    Some(match id {
+        Width | MaxWidth => value == RowValue::Dimension(Dimension::Percent(100.)),
+        PositionType => matches!(value, RowValue::Enum("relative" | "static")),
+        Display => matches!(value, RowValue::Enum("block" | "flex" | "grid")),
+        Visibility => value == RowValue::Enum("visible"),
+        BackgroundClip => value == RowValue::Enum("border-box"),
+        Top
+        | Right
+        | Bottom
+        | Left
+        | InsetBlockStart
+        | InsetBlockEnd
+        | InsetInlineStart
+        | InsetInlineEnd
+        | MarginTop
+        | MarginRight
+        | MarginBottom
+        | MarginLeft
+        | BorderRadiusTopLeft
+        | BorderRadiusTopRight
+        | BorderRadiusBottomRight
+        | BorderRadiusBottomLeft => value == RowValue::Dimension(Dimension::Points(0.)),
+        Opacity | ClipPath | MaskImage | Transform | Translate | TranslatePercent | Scale
+        | Rotate | Filter | AspectRatio => false,
+        _ => return None,
     })
 }
 
@@ -93,35 +65,30 @@ pub(crate) fn opaque(style: &StyleProps) -> bool {
     whole(style).is_some_and(|color| color.resolve(false).a() == 255)
 }
 
-/// An unset or clear arm clears the canvas. A translucent arm would paint twice.
-fn varies(
+/// Whether each value that a style can have passes, in each of the modes.
+fn always(
     plan: &Plan,
-    background: &BindingsRow,
+    row: &BindingsRow,
     tuples: &mode::Tuples,
-    initial: ColorValue,
-) -> Option<bool> {
-    let mut changes = false;
+    mut passes: impl FnMut(Option<&StyleProps>) -> bool,
+) -> bool {
     let mut scope = Scope::default();
     scope.string_choices = true;
     scope.optional_style = true;
-    scope.root_background = true;
+    scope.root_background = row.id == BackgroundColor as u16;
     let mut leaf = |value: &Value| {
         let value = match value {
-            Value::Option(None) => {
-                changes |= initial.resolve(false).a() != 0;
-                return Ok(String::new());
-            }
+            Value::Option(None) => return passes(None).then(String::new).ok_or("unset".into()),
             Value::Option(Some(payload)) => payload.as_ref(),
             value => value,
         };
         for &tuple in tuples {
-            let (style, _) = mode::read(plan, background, value, tuple)?;
-            changes |= whole(&style).ok_or("translucent")? != initial;
+            let (style, _) = mode::read(plan, row, value, tuple)?;
+            passes(Some(&style)).then_some(()).ok_or("another value")?;
         }
         Ok(String::new())
     };
-    finite(plan, background.expr, &scope, &mut leaf).ok()?;
-    Some(changes)
+    finite(plan, row.expr, &scope, &mut leaf).is_ok()
 }
 
 pub(crate) fn of(
@@ -143,18 +110,51 @@ pub(crate) fn of(
     };
     let tuples = mode::control_tuples(plan, site);
     let modes = tuples.len() > 1;
-    if partial(plan, site, style, live, &tuples, &census.pointer) {
+    let fills = crate::plan::bindings(plan, &node).all(|b| {
+        if b.kind != BindingKind::Style {
+            return true;
+        }
+        let id = StyleId::from_bit(b.id.into()).expect("validated style");
+        let media = census.pointer.style(site.0, id);
+        if matches!(id, BackgroundColor | ColorScheme) {
+            return !media;
+        }
+        let Some(full) = covers(id, style) else {
+            return true;
+        };
+        if !full || media {
+            return false;
+        }
+        let moves = modes || live && !fixed(plan, &b);
+        !moves
+            || always(plan, &b, &tuples, |other| {
+                other.is_none_or(|s| covers(id, s) == Some(true))
+            })
+    });
+    if !fills {
         return Ok(Ground::default());
     }
     let state = live && !fixed(plan, &background);
-    let changing = if state || modes {
-        varies(plan, &background, &tuples, initial)
-    } else {
-        Some(false)
-    };
-    let Some(changing) = changing.filter(|&changes| changes || opaque(style)) else {
+    let mut changing = false;
+    // An unset or clear arm clears the canvas. A translucent arm would paint twice.
+    if (state || modes)
+        && !always(plan, &background, &tuples, |other| {
+            let Some(other) = other else {
+                changing |= opaque(style);
+                return true;
+            };
+            let Some(color) = whole(other) else {
+                return false;
+            };
+            changing |= color != initial;
+            true
+        })
+    {
         return Ok(Ground::default());
-    };
+    }
+    if !changing && !opaque(style) {
+        return Ok(Ground::default());
+    }
     let pinned = modes && mode::has_pin(plan, site);
     // Window variables already live on the body. Share the root's declaration
     // even when a single button changes the mode without a live template.

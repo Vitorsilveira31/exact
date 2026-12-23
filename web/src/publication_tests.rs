@@ -290,6 +290,11 @@ fn the_body_takes_the_opaque_background_of_the_root() {
     };
     check(fixed, "background-color:#102a43ff", false);
     check(
+        &format!(r#"width="100%" margin=0 position="relative" top=0 {fixed}"#),
+        "background-color:#102a43ff",
+        false,
+    );
+    check(
         r#"color-scheme="dark" background-color="light-dark(#fff, #000)""#,
         "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
         false,
@@ -306,6 +311,10 @@ fn the_body_takes_the_opaque_background_of_the_root() {
     check("padding=8", "", false);
     for panel in [
         r#"position="absolute" inset=16"#,
+        r#"position="absolute""#,
+        r#"position="relative" left=8"#,
+        r#"width=(on ? "50%" : "100%")"#,
+        r#"aspect-ratio="2 / 1""#,
         r#"position="relative" inset-inline-start=8"#,
         r#"background-clip="content-box" padding=8"#,
         r#"width="50%""#,
