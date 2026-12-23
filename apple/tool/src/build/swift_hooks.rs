@@ -377,6 +377,7 @@ pub(super) struct SwiftHooks {
     pub date_picker: selection::DatePickers,
     pub material: bool,
     pub box_shadow: bool,
+    pub keyframe_shadows: bool,
     pub transform: bool,
     pub uses_transform: bool,
     pub scroll_edge: bool,
@@ -1185,6 +1186,11 @@ impl SwiftHooks {
         }
         if self.observation && self.has_acceptance() {
             out.push_str("extension FrameObserver {\n");
+            if self.scene_admission_acceptance {
+                methods! { out, "@available(iOS 26, *) ";
+                    self.material, "glassSpacing(_ effect: UIVisualEffect?) -> CGFloat?" => "(effect as? UIGlassContainerEffect)?.spacing", "nil";
+                }
+            }
             methods! { out;
                 self.nested_paging_fixture, "readPagingFixture(_ controller: ScreenController) -> Bool" =>
                     "acceptanceObject(PagingWitness.self, create: PagingWitness.init).read(self, controller)", "false";

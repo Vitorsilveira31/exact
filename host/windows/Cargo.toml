@@ -7,7 +7,6 @@ description = "Win32 carrier trial over the shared CPU painter"
 publish = false
 
 [lib]
-test = false
 bench = false
 
 [[bin]]
@@ -47,12 +46,15 @@ required-features = ["sheet"]
 bench = false
 
 [features]
+global-shortcuts = ["button-access", "dep:serde_json", "windows-sys/Win32_System_Registry"]
 follow-end = ["display/follow-end"]
 local-chat = ["button-access", "follow-end", "dep:exact-core-link", "script-file", "local-stream", "text-export", "range-text", "before-unload", "post-attention"]
 post-attention = ["local-form", "display/post-attention"]
 local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_System_IO"]
 local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
+reads = ["display/web-reads", "dep:exact-linux-api"]
+web-pictures = ["reads", "picture-preview"]
 system-theme = ["windows/UI_ViewManagement", "windows-sys/Win32_Graphics_Dwm"]
 fields = [
     "clipboard-paste",
@@ -90,7 +92,9 @@ button-access = [
     "windows/Win32_System_Variant",
     "windows/Win32_UI_Accessibility",
 ]
+full-screen = []
 player = [
+    "full-screen",
     "button-access",
     "paired-arrows",
     "file-picker",
@@ -152,7 +156,12 @@ shortcut-menu = ["display/shortcut-menu"]
 chat = ["button-access", "file-picker", "fields", "script-file", "list-seek", "text-export", "embedded-pictures"]
 embedded-pictures = ["picture-preview", "dep:base64"]
 picture-preview = ["dep:exact-linux-api", "dep:getrandom", "dep:image", "display/smooth-pictures"]
-local-photos = ["picture-preview", "exact-linux-api/local-photos"]
+local-photos = [
+    "picture-preview",
+    "exact-linux-api/local-photos",
+    "windows/Win32_Graphics_Imaging",
+    "windows/Win32_System_Com",
+]
 script-file = [
     "system-theme",
     "copy-text",
@@ -166,6 +175,7 @@ script-file = [
 folder-drop = ["windows/Win32_UI_Shell", "windows/Win32_UI_WindowsAndMessaging"]
 paired-arrows = ["display/paired-arrows"]
 files = [
+    "full-screen",
     "text-drag",
     "button-access",
     "file-picker",

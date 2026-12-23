@@ -401,16 +401,13 @@ struct ArchiveInputs {
 }
 
 fn cargo_metadata(recipe: &[String], loader: &[PathBuf]) -> Result<Metadata> {
-    let mut args = strings(&["metadata", "--locked", "--offline", "--format-version", "1"]);
-    if let Some(manifest) = flag(recipe, "--manifest-path") {
-        args.extend(strings(&["--manifest-path", manifest]));
-    }
+    let mut args = metadata_args(flag(recipe, "--manifest-path"));
     // The release config is checked to contain only compiler and profile settings.
     for config in resolution_configs(recipe).filter(|config| *config != RELEASE_CONFIG) {
         args.extend(strings(&["--config", config]));
     }
-    let mut metadata: Metadata = serde_json::from_str(&run_catalogue_tool("cargo", &args, loader)?)
-        .map_err(|error| error.to_string())?;
+    let output = run_catalogue_tool("cargo", &args, loader).map_err(metadata_failure)?;
+    let mut metadata: Metadata = serde_json::from_str(&output)?;
     for package in &mut metadata.packages {
         for target in &mut package.targets {
             let path = &target.src_path;
@@ -483,7 +480,7 @@ impl Inputs {
             watch(path)?;
             read(path)
         };
-        let cargo_home = cargo_home(workspace);
+        let cargo_home = cargo_home_env(workspace);
         let loader = compiler_loader();
         let representative = recipes.first().ok_or("Apple catalogue has no recipes")?;
         let lockfile = workspace.join("Cargo.lock");
@@ -846,21 +843,6 @@ pub(super) fn archive_key(common: &Hash, sources: &Hash, args: &[String]) -> Str
     format!("{:x}", hash.finalize())
 }
 
-fn source_args<'a>(workspace: &Path, roots: impl IntoIterator<Item = &'a Path>) -> Vec<String> {
-    let mut args = strings(&[
-        "-C",
-        &workspace.to_string_lossy(),
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-    ]);
-    args.extend(roots.into_iter().map(|p| p.display().to_string()));
-    args
-}
-
 fn source_list(workspace: &Path, roots: &BTreeSet<PathBuf>) -> Result<(Vec<String>, String)> {
     let args = source_args(
         workspace,
@@ -1110,7 +1092,7 @@ pub(super) fn settings(
         frame(&mut hash, identity.as_bytes());
     }
     let sdk_settings = Path::new(&sdk_path).join("SDKSettings.json");
-    frame(&mut hash, &read(&sdk_settings).map_err(|e| e.to_string())?);
+    frame(&mut hash, &read(&sdk_settings)?);
     let mut vars: Vec<_> = std::env::vars_os().collect();
     vars.sort_unstable();
     for (name, value) in vars {
@@ -1139,30 +1121,16 @@ pub(super) fn settings(
             }
         }
     }
-    for (depth, dir) in workspace
-        .ancestors()
-        .enumerate()
-        .map(|(d, p)| (Some(d), p.join(".cargo")))
-        .filter(|(_, p)| Some(p) != cargo_home.as_ref())
-        .chain(cargo_home.clone().map(|p| (None, p)))
-    {
-        for file in ["config", "config.toml"] {
-            match read(&dir.join(file)) {
-                Ok(bytes) => {
-                    match depth {
-                        Some(d) => frame(&mut hash, &(d as u64).to_le_bytes()),
-                        None => frame(&mut hash, b"user"),
-                    }
-                    frame(&mut hash, file.as_bytes());
-                    frame(&mut hash, &bytes);
-                    bypass =
-                        bypass.or_else(|| config_bypass(&bytes, tool_roots, false, inherited_lock));
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("read Cargo configuration: {e}").into()),
-            }
-        }
-    }
+    hash_cargo_config(
+        &mut hash,
+        workspace,
+        cargo_home.as_deref(),
+        read,
+        false,
+        |bytes| {
+            bypass = bypass.or_else(|| config_bypass(bytes, tool_roots, false, inherited_lock));
+        },
+    )?;
     if let Some(reason) = bypass {
         frame(&mut hash, reason.as_bytes());
         frame(&mut hash, workspace.as_os_str().as_encoded_bytes());
@@ -1339,11 +1307,18 @@ fn config_bypass(
     None
 }
 
-fn cargo_home(workspace: &Path) -> Option<PathBuf> {
-    std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".cargo")))
+pub(in crate::build) fn cargo_home(
+    workspace: &Path,
+    env: &BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let home = |key: &str| env.get(OsStr::new(key)).map(PathBuf::from);
+    home("CARGO_HOME")
+        .or_else(|| home("HOME").map(|p| p.join(".cargo")))
         .map(|path| workspace.join(path))
+}
+
+fn cargo_home_env(workspace: &Path) -> Option<PathBuf> {
+    cargo_home(workspace, &std::env::vars_os().collect())
 }
 
 pub(super) const LOADER: &str = "DYLD_FALLBACK_LIBRARY_PATH";

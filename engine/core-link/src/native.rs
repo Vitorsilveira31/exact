@@ -388,6 +388,8 @@ pub(super) fn supports_open_paint(
                     field,
                     Some(F::Fill | F::Stroke | F::CaretColor | F::ColorScheme)
                 ))
+        || host == AdmissionHost::AndroidCanvas
+            && matches!(field, Some(F::Fill | F::Stroke | F::ColorScheme))
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
@@ -480,7 +482,18 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     {
         return Err("An inline text run supports text, color, font styles and letter spacing. Set padding and background-color on the paragraph. Place images outside it.".into());
     }
-    let supported = |b: BindingsRow, button: bool| {
+    let supported = |b: BindingsRow, button: bool, field: bool| {
+        if field {
+            if b.is_prop(PropId::Value) {
+                return interactive::slot_read(plan, b.expr, exact_plan::TypeKind::String);
+            }
+            if b.is_prop(PropId::Placeholder) || b.is_prop(PropId::AccessibilityLabel) {
+                return b.direct_text(plan).is_some();
+            }
+            if b.is_prop(PropId::Type) {
+                return b.direct_text(plan) == Some("text");
+            }
+        }
         if button
             && !b.written
             && (b.is_prop(PropId::Type)
@@ -519,17 +532,23 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
     };
     if !plan.nodes.iter().all(|n| {
         let button = exact_core_plan::button_box(plan, &n) || exact_core_plan::button(plan, &n);
-        (button
+        let input = exact_core_plan::handles(plan, &n, exact_plan::EventKind::Input);
+        let field = n.node_type == NodeType::TextInput as u8
+            && n.handlers.len == 1
+            && input
+            && exact_core_plan::node_bindings(plan, &n).any(|b| b.is_prop(PropId::Value));
+        ((button && !input)
+            || field
             || (n.handlers.is_empty()
                 && matches!(
                     NodeType::from_wire(n.node_type),
                     Some(NodeType::View | NodeType::Text | NodeType::Image)
                 )))
-            && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button))
+            && exact_core_plan::node_bindings(plan, &n).all(|b| supported(b, button, field))
     }) || !plan.looks.iter().all(|look| {
         look.bindings
             .iter()
-            .all(|id| supported(plan.binding(id), false))
+            .all(|id| supported(plan.binding(id), false, false))
     }) || !interactive::supported(plan)
         || !plan.resources.is_empty()
         || !plan.routes.is_empty()
@@ -540,7 +559,7 @@ pub fn check_android_source_plan(plan: &Plan) -> Result<(), String> {
         || exact_core_plan::wakelock_required(plan)
         || (paragraphs && super::plan_needs_tier2_text(plan))
     {
-        return Err("Windows source builds support views, text, bundled images and buttons with local state. Supply --host-pack STAGE for another app.".into());
+        return Err("Windows source builds support views, text, bundled images, buttons, keyed rows and text inputs with local state. Supply --host-pack STAGE for another app.".into());
     }
     Ok(())
 }

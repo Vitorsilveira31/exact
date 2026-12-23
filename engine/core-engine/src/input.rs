@@ -1,5 +1,8 @@
 use super::*;
-use exact_plan::{EventKind, Value};
+use exact_core_plan::WINDOWS;
+use exact_scene::Snapshot;
+#[cfg(exact_native)]
+use exact_scene::{NativeDecision, Observed};
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
 
@@ -20,14 +23,14 @@ impl WindowCommit {
 }
 
 #[cfg(not(exact_core_no_std))]
-pub(super) fn field_kind(action: &exact_engine_api::FieldAction) -> EventKind {
+pub(super) fn field_kind(action: &FieldAction) -> EventKind {
     use exact_engine_api::FieldAction::*;
     match action {
         Focus => EventKind::Focus,
         Hover(_) => EventKind::Hover,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
-        Control(exact_engine_api::ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
+        Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,
         Change(_) | Control(_) | Choose(_) | Files(_) => EventKind::Change,
         Blur => EventKind::Blur,
         Submit => EventKind::Submit,
@@ -36,7 +39,7 @@ pub(super) fn field_kind(action: &exact_engine_api::FieldAction) -> EventKind {
 
 /// Intrinsic measurements update layout without invoking a handler.
 #[cfg(exact_native)]
-pub(super) fn native_kind(kind: exact_scene::NativeEvent) -> Option<exact_plan::EventKind> {
+pub(super) fn native_kind(kind: exact_scene::NativeEvent) -> Option<EventKind> {
     use exact_scene::NativeEvent;
     Some(match kind {
         NativeEvent::Activate => EventKind::Press,
@@ -158,10 +161,7 @@ where
         }
     }
 
-    pub(super) fn mounted_node(
-        &self,
-        node: u32,
-    ) -> Option<(&Session<DATA, SELECT>, exact_core::SlotId)> {
+    pub(super) fn mounted_node(&self, node: u32) -> Option<(&Session<DATA, SELECT>, SlotId)> {
         let session = self.session.as_ref()?;
         let id = self.view.numbers.resolve(&session.reader(), node)?;
         Some((session, id))
@@ -171,7 +171,7 @@ where
         &self,
         node: u32,
         generation: u32,
-    ) -> Option<(&Session<DATA, SELECT>, exact_core::SlotId)> {
+    ) -> Option<(&Session<DATA, SELECT>, SlotId)> {
         let session = self.session.as_ref()?;
         let id = session.shown_target(&self.view.numbers, node, generation)?;
         Some((session, id))
@@ -180,13 +180,13 @@ where
     pub(super) fn is_secure_slot(
         &self,
         session: &Session<DATA, SELECT>,
-        id: exact_core::SlotId,
+        id: SlotId,
         site: exact_core_plan::Site,
     ) -> bool {
         let row = session.reader().get(id);
         let textarea = row.as_ref().is_some_and(|row| {
             row.properties
-                .string(exact_core::scene_delta::StringProperty::SemanticTag)
+                .string(StringProperty::SemanticTag)
                 .is_some_and(|tag| tag == "textarea")
         }) || (site.declaration != exact_core_plan::lists::VIEW
             && self
@@ -222,8 +222,8 @@ where
             } => target.node,
             Event::Observed { record, .. }
                 if matches!(
-                    exact_scene::Observed::of(record.kind),
-                    Some(exact_scene::Observed::Value | exact_scene::Observed::Composition)
+                    Observed::of(record.kind),
+                    Some(Observed::Value | Observed::Composition)
                 ) =>
             {
                 if self
@@ -245,7 +245,7 @@ where
             .is_some_and(|(_, site)| self.is_secure_slot(session, id, site))
     }
 
-    pub(super) fn test_target(&self, name: &str) -> Option<exact_core::SlotId> {
+    pub(super) fn test_target(&self, name: &str) -> Option<SlotId> {
         let session = self.session.as_ref()?;
         let first = session.target(name)?;
         #[cfg(exact_engine_development)]
@@ -298,12 +298,12 @@ where
         &self,
         target: Target,
         kind: exact_scene::NativeEvent,
-    ) -> Option<exact_core::SlotId> {
+    ) -> Option<SlotId> {
         use exact_scene::NativeEvent as E;
         // Finishing an existing drag needs the original mount, even under a modal.
         let finish = match kind {
-            E::DragEnd => Some(exact_plan::EventKind::Dragend),
-            E::LocalLeave => Some(exact_plan::EventKind::Dragleave),
+            E::DragEnd => Some(EventKind::Dragend),
+            E::LocalLeave => Some(EventKind::Dragleave),
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -348,11 +348,7 @@ where
                 FieldAction::Hover(_) => None,
                 FieldAction::Control(ControlEdit::Adjust { .. }) => Some(Kind::Range),
                 FieldAction::Dialog(d) if d.command.is_none() => Some(Kind::Box),
-                _ => {
-                    return self
-                        .displayed(target, exact_scene::Snapshot::accepts_target)
-                        .is_some()
-                }
+                _ => return self.displayed(target, Snapshot::accepts_target).is_some(),
             };
             return self
                 .displayed(target, |scene, t| {
@@ -368,15 +364,14 @@ where
                 .is_some();
         }
         let _ = input;
-        self.displayed(target, exact_scene::Snapshot::accepts_target)
-            .is_some()
+        self.displayed(target, Snapshot::accepts_target).is_some()
     }
 
     pub(super) fn displayed(
         &self,
         mut target: Target,
-        accepts: impl Fn(&exact_scene::Snapshot, &Target) -> bool,
-    ) -> Option<exact_core::SlotId> {
+        accepts: impl Fn(&Snapshot, &Target) -> bool,
+    ) -> Option<SlotId> {
         let (s, id) = self.shown_node(target.node, target.generation)?;
         if self.view.status.recovering() || !accepts(&self.view.scene.snapshot(), &target) {
             return None;
@@ -421,17 +416,17 @@ where
         Some(id)
     }
 
-    pub(super) fn slot_generation(&self, id: exact_core::SlotId) -> Option<u32> {
+    pub(super) fn slot_generation(&self, id: SlotId) -> Option<u32> {
         let reader = self.session.as_ref()?.style_reader();
         let mount = reader.reader().get(id)?.mount_generation;
-        Some(if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+        Some(if const { SELECT & WINDOWS != 0 } {
             reader.list_generation(id).unwrap_or(mount)
         } else {
             mount
         })
     }
 
-    pub(super) fn edit_kind(&self, id: exact_core::SlotId) -> Option<EventKind> {
+    pub(super) fn edit_kind(&self, id: SlotId) -> Option<EventKind> {
         let session = self.session.as_ref()?;
         [EventKind::Input, EventKind::Change]
             .into_iter()
@@ -542,11 +537,7 @@ where
                     if session.handler(id, EventKind::Press).is_none() {
                         let href_and_target = session.reader().get(id).and_then(|row| {
                             let target = carried::target_prop(&row.properties).unwrap_or_default();
-                            let href = row
-                                .properties
-                                .owned(exact_core::scene_delta::StringProperty::Href)
-                                .ok()
-                                .flatten()?;
+                            let href = row.properties.owned(StringProperty::Href).ok().flatten()?;
                             Some((href, target))
                         });
                         #[cfg(not(exact_core_no_std))]
@@ -674,12 +665,8 @@ where
                     .and_then(|row| carried::target_prop(&row.properties));
                 let verdict = self.navigate_link(id, value, link_target.as_deref(), writes);
                 if verdict == Verdict::Accepted {
-                    self.view.native_decision = exact_scene::NativeDecision::new(
-                        request,
-                        target.node,
-                        target.generation,
-                        0,
-                    );
+                    self.view.native_decision =
+                        NativeDecision::new(request, target.node, target.generation, 0);
                 }
                 verdict
             }
@@ -754,7 +741,6 @@ where
                 };
                 // Field Return goes through submit_field. A native view
                 // supplies its own Submit. Only images can signal an image error.
-                use exact_core_plan::vocab::NodeType;
                 let (node, image) = match self.view.sites.site(session.core(), id) {
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),
@@ -870,8 +856,8 @@ where
     #[cfg(exact_native)]
     pub(super) fn deliver_key(
         &mut self,
-        id: exact_core::SlotId,
-        kind: exact_plan::EventKind,
+        id: SlotId,
+        kind: EventKind,
         (key, record): (String, Value),
         writes: &mut Vec<Write>,
     ) -> Verdict {
@@ -900,8 +886,8 @@ where
 
     pub(super) fn deliver_action_args(
         &mut self,
-        id: exact_core::SlotId,
-        kind: exact_plan::EventKind,
+        id: SlotId,
+        kind: EventKind,
         extra_args: &[Value],
         writes: &mut Vec<Write>,
     ) -> Verdict {
@@ -915,7 +901,7 @@ where
     fn dispatch_native_dialog(
         &mut self,
         target: Target,
-        event: exact_plan::EventKind,
+        event: EventKind,
         request: u64,
         value: &str,
         writes: &mut Vec<Write>,
@@ -997,15 +983,15 @@ where
         if verdict == Verdict::Accepted {
             let (node, generation) = (target.node, target.generation);
             self.view.native_decision =
-                exact_scene::NativeDecision::new(request, node, generation, u32::from(allowed));
+                NativeDecision::new(request, node, generation, u32::from(allowed));
         }
         verdict
     }
 
     pub(super) fn deliver_action(
         &mut self,
-        id: exact_core::SlotId,
-        kind: exact_plan::EventKind,
+        id: SlotId,
+        kind: EventKind,
         payload: Option<Value>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
@@ -1023,9 +1009,9 @@ where
 
     fn finish_input(
         &mut self,
-        id: exact_core::SlotId,
-        kind: exact_plan::EventKind,
-        result: Result<Vec<exact_plan::SlotsId>, exact_core_plan::ActionError>,
+        id: SlotId,
+        kind: EventKind,
+        result: Result<Vec<SlotsId>, exact_core_plan::ActionError>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let session = self.session.as_mut().expect("mounted target");
@@ -1043,17 +1029,15 @@ where
                 return Verdict::CommitRefused;
             }
         };
-        let offset_only = kind == exact_plan::EventKind::Scroll
-            && changed.is_empty()
-            && session.commands().is_empty();
+        let offset_only =
+            kind == EventKind::Scroll && changed.is_empty() && session.commands().is_empty();
         self.append_writes(&changed, writes);
         let windows = self.project_changes(&changed, offset_only);
         #[cfg(not(exact_core_no_std))]
         self.collect_host_commands(Some(id));
         self.apply_changes(windows);
         #[cfg(all(exact_native, exact_invokers, not(exact_core_no_std)))]
-        if kind == exact_plan::EventKind::Press && self.view.dialogs.selected && !changed.is_empty()
-        {
+        if kind == EventKind::Press && self.view.dialogs.selected && !changed.is_empty() {
             if let Some(button) = self.idle_invoker(id) {
                 self.view.dialogs.openers.push(button);
             }
@@ -1067,10 +1051,7 @@ where
             && exact_core_plan::native_tables::appkit_window_name(link_target)
             && url.starts_with('/')
             && !url.starts_with("//");
-        if !named
-            && !link_target.eq_ignore_ascii_case("_blank")
-            && !link_target.starts_with("_exact_")
-        {
+        if !named && !exact_core_plan::native_tables::new_window_target(link_target) {
             return None;
         }
         let session = self.session.as_ref()?;
@@ -1176,15 +1157,11 @@ where
         out
     }
 
-    pub(super) fn project_changes(
-        &mut self,
-        slots: &[exact_plan::SlotsId],
-        offset_only: bool,
-    ) -> WindowCommit {
+    pub(super) fn project_changes(&mut self, slots: &[SlotsId], offset_only: bool) -> WindowCommit {
         self.project_window(self.router_changed(slots), offset_only)
     }
 
-    pub(super) fn router_changed(&self, slots: &[exact_plan::SlotsId]) -> bool {
+    pub(super) fn router_changed(&self, slots: &[SlotsId]) -> bool {
         ROUTES && self.plan.router.is_some_and(|id| slots.contains(&id))
     }
 
@@ -1222,7 +1199,7 @@ where
         let display = window.display_list_seek;
         #[cfg(not(feature = "display-list-seek"))]
         let display = false;
-        if const { SELECT & exact_core_plan::WINDOWS != 0 && !Self::HOST_REVEALS }
+        if const { SELECT & WINDOWS != 0 && !Self::HOST_REVEALS }
             && !display
             && !session.hostless_lists()
         {
@@ -1316,21 +1293,36 @@ where
         Some(ScrollPosition { offset, maximum })
     }
 
+    /// A desktop host with no pending input can move a buffered list in place.
+    #[cfg(not(exact_core_no_std))]
+    pub fn move_quiet_window(&mut self, node: u32, offset: f64) -> bool {
+        if const { SELECT & WINDOWS == 0 } {
+            return false;
+        }
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let within = |(_, max)| (0.0..=max).contains(&offset);
+        if self.covers(id, node) || !session.window_position(id).is_some_and(within) {
+            return false;
+        }
+        let moved = self.session.as_mut().unwrap().move_quiet_window(id, offset);
+        if moved {
+            self.view.forget_frames();
+        }
+        moved
+    }
+
     /// Safe scroll-offset interval over which active drag/deceleration frames
     /// need not wake the engine.
     pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
         let (session, id) = self.mounted_node(node)?;
-        if !matches!(
-            self.view.sites.site(session.core(), id),
-            Some((Kind::Scroll, _))
-        ) || session.handler(id, exact_plan::EventKind::Scroll).is_some()
-        {
+        let (kind, _) = self.view.sites.site(session.core(), id)?;
+        if kind != Kind::Scroll || session.handler(id, EventKind::Scroll).is_some() {
             return None;
         }
-        if const { SELECT & exact_core_plan::WINDOWS != 0 } {
-            if session.window_position(id).is_some() {
-                return session.window_quiet_interval(id);
-            }
+        if const { SELECT & WINDOWS != 0 } && session.window_position(id).is_some() {
+            return session.window_quiet_interval(id);
         }
         Some((f64::NEG_INFINITY, f64::INFINITY))
     }
@@ -1372,7 +1364,7 @@ where
     }
 
     #[cfg(exact_native)]
-    pub fn native_decision(&self) -> exact_scene::NativeDecision {
+    pub fn native_decision(&self) -> NativeDecision {
         self.view.native_decision
     }
 

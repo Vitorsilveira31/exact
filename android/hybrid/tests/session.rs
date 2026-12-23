@@ -1346,3 +1346,101 @@ fn pre_text_remeasures_when_android_wraps_at_a_narrower_width() {
         assert_eq!(&node.frame[2..], &[width, height]);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
+    let build = include_str!("../build.sh");
+    let section = |start, end| {
+        build
+            .split_once(start)
+            .unwrap()
+            .1
+            .split_once(end)
+            .unwrap()
+            .0
+    };
+    let metadata = section("> \"$stage/providers.meta\"\n", "api_level=");
+    let fonts = section("has_scene_admission=0\n", "if [ \"$has_clock\"");
+    let selection = section("links=\"\"\nstub_gestures=0\n", "sysroot=\"\"");
+    let probe = format!(
+        r#"set -eu
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+app_dir=$stage
+use_core=1
+has_ibc=0
+has_native_views=0
+has_local_calls=0
+has_color_scheme=0
+has_accent_color=0
+has_images=0
+has_fonts=0
+has_font_typography=0
+has_text_box=0
+has_text_decoration=0
+has_scene_admission=0
+material_sp=0
+has_tier2=0
+force_tier2=0
+has_markdown=0
+host_tool() {{ :; }}
+printf '%s\n' single_line_inputs=0 child_order=0 "$1" "$2" "$4" > "$stage/providers.meta"
+{metadata}
+if [ "$3" = font ]; then
+    mkdir -p "$stage/assets/fonts"
+    touch "$stage/assets/fonts/Book.ttf"
+fi
+{fonts}
+links=""
+stub_gestures=0
+{selection}
+echo "$stub_gestures $rustflags"
+"#
+    );
+    let select = |profile, root, gestures, assets, backdrop| {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &probe, "build", root, gestures, assets, backdrop])
+            .env("profile", profile)
+            .output()
+            .unwrap()
+    };
+    let plain = "material_backdrop=0";
+    let glass = "material_backdrop=1";
+    for (profile, assets, backdrop, expected) in [
+        ("release", "", plain, [true, true, true, false, false]),
+        ("host-dev", "", plain, [false; 5]),
+        ("release", "font", plain, [false, true, true, true, false]),
+        ("host-dev", "", glass, [false, false, false, false, true]),
+    ] {
+        let out = select(profile, "text_root=1", "gestures=0", assets, backdrop);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(flags.starts_with("1 "), expected[2], "{flags}");
+        let names = [
+            "exact_text_root",
+            "exact_no_markdown",
+            "exact_no_gestures",
+            "exact_typography",
+            "exact_material_backdrop",
+        ];
+        assert_eq!(
+            names.map(|name| flags.split_whitespace().any(|arg| arg == name)),
+            expected,
+            "{profile} {assets}"
+        );
+    }
+    for (root, gestures, backdrop, key) in [
+        ("text_root=1", "", plain, "gestures"),
+        ("", "gestures=0", plain, "text_root"),
+        ("text_root=1", "gestures=0", "", "material_backdrop"),
+    ] {
+        let out = select("release", root, gestures, "", backdrop);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(key));
+    }
+}

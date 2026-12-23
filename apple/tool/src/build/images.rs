@@ -131,7 +131,7 @@ pub(super) fn refresh_assets(
     let assets = bundle.join("assets");
     for dir in [&assets, &bundle.join("ExactImages")] {
         if dir.is_dir() {
-            fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
+            fs::remove_dir_all(dir)?;
         }
     }
     if copy && app_dir.join("assets").is_dir() {
