@@ -703,3 +703,28 @@ fn optional_block_properties_fit_the_existing_box_style() {
     assert!(core::mem::size_of::<BoxStyle>() <= 728);
     assert!(core::mem::size_of::<BlockStyle>() <= 48);
 }
+
+#[test]
+fn only_a_resize_in_pixels_keeps_the_answers_cached_for_a_tree() {
+    use LengthValue::{Auto, Percent, Px};
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let key = tree.insert(Some(root), BoxStyle::default());
+    let mut set = |size, min| {
+        let before = tree.natural_gen();
+        let style = BoxStyle {
+            size: [size, Px(20.)],
+            min_size: [min, Auto],
+            ..Default::default()
+        };
+        tree.set_style_local(key, style, &mut Vec::new());
+        tree.natural_gen() == before
+    };
+    assert!(!set(Px(10.), Px(5.)));
+    assert!(set(Px(0.), Px(5.)));
+    assert!(set(Px(30.), Px(5.)));
+    assert!(!set(Px(30.), Px(0.)));
+    for size in [Px(-1.), Px(30.), Percent(0.5), Auto, Px(30.)] {
+        assert!(!set(size, Px(0.)), "{size:?}");
+    }
+}

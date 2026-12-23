@@ -641,7 +641,7 @@ fn build_at(
             || search
             || selection::navigation_chrome(&plan)
             || hooks.native_tab_bar
-            || (owner.enabled && owner.routed);
+            || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
@@ -777,7 +777,7 @@ fn build_at(
         let navigation = router || dynamic_core;
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         sources.swift(
-            (owner.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
+            (owner.insets.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
             "swift/ReservedRegions",
         );
         if owner.reports_owners() && navigation {

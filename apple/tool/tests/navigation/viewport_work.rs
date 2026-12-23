@@ -988,6 +988,9 @@ fn duo_form_sheet_follows_the_window_edge() -> Result<()> {
 #[path = "duo_navigation.rs"]
 mod duo_navigation;
 
+#[path = "native_views.rs"]
+mod native_views;
+
 #[path = "duo_status_bar.rs"]
 mod duo_status_bar;
 
