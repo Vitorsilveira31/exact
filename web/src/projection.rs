@@ -1453,10 +1453,7 @@ fn emit_window(
                 " style=\"position:absolute;inset-inline:0;top:{}px\"",
                 index as f64 * window.pitch,
             ));
-        } else if child.style.mask.has(StyleId::MarginTop)
-            || child.style.mask.has(StyleId::MarginBottom)
-        {
-            // Keep margins from collapsing before the script positions the slots.
+        } else if crate::list_window::contains_margin(child) {
             page.html.push_str(" style=\"display:flow-root\"");
         }
         page.html.push('>');

@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import { once } from './differential.mjs';
 
-// The root of the row and the style of its list. Each row takes 96 px.
+// Rows near the scroll target take 96 px. Some image cases collapse row 1.
 const id = 'id=`row-${position - prepended}` testId=`row-${position - prepended}`';
 const text = '\n                text `Row ${position - prepended}`\n';
 const roots = new Map([
@@ -15,15 +15,53 @@ const roots = new Map([
     '                image `/row.svg?row=${position - prepended}` alt="" loading="lazy" display=(position - prepended == 1 ? "none" : "block")\n', '']],
   ['-button-root', ['button press=pick(position) height=96 ' + id + ':' + text, '']],
   ['-margin-root-baked', ['row height=80 margin-top=8 margin-bottom=8 ' + id + ':' + text, ' border-width=1 border-style="solid"']],
+  ['-child-margin-root-baked', ['link href="/detail" aria-label="Open" ' + id + ':\n' +
+    '                view height=80 margin-block=8\n', '']],
+  ['-markdown-root', ['text "[Open](/detail)" markup="markdown" user-select="none" min-height=96 ' + id + '\n', '']],
+  ['-shared-root', ['row min-height=96 ' + id + ':\n                Card(n=position, pick=pick)\n', '']],
   ['-limit-root', ['row min-height=96 ' + id + ':' + text, '']],
 ]);
-export const rootSelections = [...roots.keys()];
+const retry = 'image `/row.svg?row=${position}&try=${picked}` alt="" loading="eager" width=60';
+const variants = new Map([
+  ['-nested-retry', 'view display="block" min-height=0 ' + id + ':\n                ' + retry + ' display="block"'],
+  ['-visit-retry', retry.replace('&try=', '&visit=${top(nav).name}&try=') + ' ' + id],
+  ['-queued-retry', retry + ' ' + id],
+  ['-sized-images', 'row min-height=96 ' + id + ':\n                image `/row.svg?row=${position}` alt="" width=60 height=48 loading="eager"'],
+]);
+export const rootSelections = [...roots.keys(), ...variants.keys()];
 const reportKey = new Set(['-link-root', '-button-root', '-image-root']);
 
 export function rootSource(source, selection) {
+  if (variants.has(selection)) {
+    const list = source.slice(source.indexOf('          list virtualized'), source.indexOf('row height=96 gap=8'));
+    source = source.slice(0, source.indexOf(list)) + list + variants.get(selection) + '\n';
+    if (selection === '-sized-images') {
+      return source + list.replace('testId="list"', 'testId="second"') + 'row min-height=96:\n                text position.toString()\n';
+    }
+    source = once(source, 'button press=divide(0) testId="refuse"', 'button press=pick(1) testId="retry"');
+    if (selection === '-nested-retry') return once(source, 'key=position - prepended', 'key=position');
+    if (selection === '-visit-retry') {
+      const body = source.slice(source.indexOf('      else:\n        column'));
+      source = once(source, body, body.split('\n').slice(1).map(line => line.slice(2)).join('\n'));
+      source = once(source, '          button press=append', '          link "Open" href="/detail" testId="open"\n          button press=append');
+    }
+    return source;
+  }
   if (!roots.has(selection)) return source;
   const [row, list] = roots.get(selection);
   source = once(source, source.slice(source.indexOf('row height=96 gap=8')), row);
+  if (selection === '-button-root' || selection === '-shared-root') {
+    source = once(source, 'text `${edges}` testId="edges"', 'text `${edges}` testId="edges"\n            text `${picked}` testId="selected"');
+  }
+  if (selection === '-shared-root') {
+    source = once(source, '            text `${picked}`', '            Card(n=-1, pick=pick)\n            Card(n=-2, pick=pick)\n            text `${picked}`');
+    source += `
+component Card(n: number, pick: action(number)):
+  view:
+    button press=pick(n):
+      text n.toString() user-select="none"
+`;
+  }
   if (reportKey.has(selection)) {
     source = once(source, '  action fill', `  state first = "none"
   action moved(x: number, y: number, e: ScrollEvent):
@@ -40,9 +78,9 @@ export function rootSource(source, selection) {
 }
 
 export function registerRoots(test, withPage, { fill, frames, mounted, scroll }) {
-  for (const selection of rootSelections) for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
+  for (const selection of roots.keys()) for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
     test(port + ' ' + mode + selection + ' mounts one row on each line near the viewport', () => withPage(port, mode, async page => {
-      await fill(page, 84);
+      if (!selection.endsWith('-baked')) await fill(page, 84);
       await scroll(page, port, 960);
       await frames(page);
       const near = await mounted(page);
@@ -60,16 +98,16 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
       if (selection === '-link-root') expect(rows[0].width, 'a link fills its row').toBeCloseTo(width, 0);
     }, selection));
   }
-  for (const mode of ['release', 'development']) {
-    test(mode + '-hidden-image-root gives no space to a row whose image is hidden', () => withPage('element', mode, async page => {
+  for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
+    test(port + ' ' + mode + '-hidden-image-root gives no space to a row whose image is hidden', () => withPage(port, mode, async page => {
       await page.route('**/row.svg?row=*', () => {});
       await fill(page, 84);
       await frames(page);
       expect(await mounted(page), 'row 1 takes no space before any image loads').toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     }, '-hidden-image-root'));
   }
-  for (const mode of ['release', 'development']) for (const selection of ['-late-image-root', '-clipped-image-root']) {
-    test(mode + selection + ' keeps the estimate of a row until its image loads or fails', () => withPage('element', mode, async page => {
+  for (const port of ['document', 'element']) for (const mode of ['release', 'development']) for (const selection of ['-late-image-root', '-clipped-image-root']) {
+    test(port + ' ' + mode + selection + ' keeps the estimate of a row until its image loads or fails', () => withPage(port, mode, async page => {
       const held = Promise.withResolvers();
       await page.route('**/row.svg?row=*', async route => {
         await held.promise;
@@ -111,5 +149,83 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
       expect(await mounted(page)).toEqual([0, 1, 2]);
       expect(empty.length, 'failed images stay within the mounted band').toBeLessThan(5);
     }, '-retried-image-root'));
+  }
+  for (const selection of ['-link-root', '-button-root', '-markdown-root', '-shared-root']) {
+    test(selection + ' keeps focus off screen and activates the visible row', () => withPage('element', 'release', async page => {
+      const target = i => {
+        const row = page.getByTestId('row-' + i);
+        if (selection === '-shared-root') return row.locator('button');
+        if (selection === '-markdown-root') return row.locator('a');
+        return row;
+      };
+      await fill(page, 84);
+      await target(2).focus();
+      await scroll(page, 'element', 40 * 96);
+      await target(40).waitFor();
+      expect(await mounted(page)).not.toContain(3);
+      expect(await page.evaluate(() => document.activeElement.closest('[data-testid^=row-]')?.dataset.testid)).toBe('row-2');
+      await target(40).click();
+      if (selection === '-button-root' || selection === '-shared-root') {
+        await page.getByTestId('selected').filter({ hasText: '40' }).waitFor();
+      } else await page.getByTestId('detail').waitFor();
+    }, selection));
+  }
+  test('sized images leave measured rows alone and only their list listens', () => withPage('element', 'development', async page => {
+    const held = Promise.withResolvers();
+    await page.route('**/row.svg?row=*', async route => {
+      await held.promise;
+      await route.continue();
+    });
+    const work = () => page.getByTestId('list').evaluate(list => list.windowRowWork.measurements);
+    await fill(page, 84);
+    await frames(page);
+    const before = await work();
+    held.resolve();
+    await page.waitForFunction(() => document.images.length && [...document.images].every(img => img.complete));
+    await frames(page);
+    expect(await work()).toBe(before);
+    expect(await page.evaluate(() => window.listListeners)).not.toContain('second');
+  }, '-sized-images', () => {
+    const listen = EventTarget.prototype.addEventListener;
+    window.listListeners = [];
+    EventTarget.prototype.addEventListener = function (type, ...args) {
+      if (this.dataset?.k === 'window-rail' && ['load', 'error'].includes(type)) window.listListeners.push(this.parentElement.dataset.testid);
+      return listen.call(this, type, ...args);
+    };
+  }));
+  for (const selection of ['-visit-retry', '-nested-retry', '-queued-retry']) {
+    test(selection + ' restores only rows with changed image sources', () => withPage('element', 'release', async page => {
+      await page.addStyleTag({ content: '[data-testid=list]{height:48px!important}' });
+      await page.route('**/row.svg?row=*', route =>
+        route.request().url().endsWith('&try=1') ? route.continue() : route.abort());
+      await fill(page, 84);
+      const rail = () => page.locator('[data-k=window-rail]').evaluate(node => node.offsetHeight);
+      await page.waitForFunction(() => document.querySelector('[data-testid=row-83]') &&
+        document.querySelector('[data-k=window-rail]').offsetHeight === 0);
+      const click = id => page.getByTestId(id).evaluate(node => node.click());
+      if (selection === '-visit-retry') {
+        await click('open');
+        await page.getByTestId('detail').waitFor();
+        await click('retry');
+        await page.waitForFunction(() => document.querySelector('[data-testid=row-0]')?.offsetHeight === 96);
+        await page.goBack();
+        await page.getByTestId('detail').waitFor({ state: 'detached' });
+      } else if (selection === '-nested-retry') {
+        await click('append');
+        await frames(page);
+        expect(await rail(), 'only the 12 new rows need estimates').toBeLessThanOrEqual(12 * 96);
+        await click('retry');
+      } else {
+        // Deliver a zero for the last slot between the append and the next placement.
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => {
+          requestAnimationFrame(() => { document.querySelector('[data-testid=retry]').click(); done(); });
+          document.querySelector('[data-testid=append]').click();
+          document.querySelector('[data-testid=row-83]').parentElement.style.width = '99%';
+        })));
+      }
+      await frames(page);
+      expect(await rail()).toBe((selection === '-visit-retry' ? 84 : 96) * 96);
+      expect(await mounted(page)).toEqual([0, 1, 2]);
+    }, selection));
   }
 }

@@ -80,6 +80,10 @@ impl Window {
             ),
             (self.recycle && mixed(|w| w.recycle), ",windowRecycle:true"),
             (self.images && mixed(|w| w.images), ",windowImages:true"),
+            (
+                self.measured && self.image_rows && mixed(|w| !w.measured || w.image_rows),
+                ",windowImageRows:true",
+            ),
         ] {
             if selected {
                 fields.push_str(property);
@@ -121,6 +125,20 @@ fn fixed_pixels(value: Value) -> Option<f64> {
         }
         _ => None,
     }
+}
+
+// Descendant margins can collapse through a block row before its slot becomes absolute.
+pub(crate) fn contains_margin(node: exact_core_engine::SsrNode<'_>) -> bool {
+    [StyleId::MarginTop, StyleId::MarginBottom]
+        .into_iter()
+        .any(|side| {
+            node.style.mask.has(side)
+                && !matches!(
+                    node.style.get(side),
+                    RowValue::Dimension(Dimension::Points(0.))
+                )
+        })
+        || node.child_nodes().any(contains_margin)
 }
 
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
@@ -612,6 +630,7 @@ window_flags! {
     pub edge_margin => window.edge_margin,
     no_edge_margin => !window.edge_margin,
     image_rows => window.image_rows && window.measured,
+    no_image_rows => !window.image_rows && window.measured,
     no_recycle => !window.recycle,
 }
 
@@ -711,6 +730,7 @@ pub(crate) fn runtime(
     let mixed_recycle = selection.recycle && selection.no_recycle;
     let images = selection.images && selection.lazy;
     let mixed_images = images && selection.no_images;
+    let mixed_rows = selection.image_rows && selection.no_image_rows;
     let lazy_parts = lazy::parts(
         development,
         selection,
@@ -1057,7 +1077,9 @@ pub(crate) fn runtime(
             ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
             ("skip-pin", pins("if(slots.has(i))return;")),
             ("save-pins", pins("state.pins=pins;")),
-            ("image-selection", pick(mixed_images, "fetches:row.windowImages,")),
+            ("image-selection", &format!("{}{}",
+                pick(mixed_images, "fetches:row.windowImages,"),
+                pick(mixed_rows, "imageRows:row.windowImageRows,"))),
             ("fetch-images", match (images, mixed_images) {
                 (_, true) => "if(state.fetches)windowImages(state);",
                 (true, _) => "windowImages(state);",
@@ -1148,13 +1170,13 @@ pub(crate) fn runtime(
             ],
         )?);
     }
+    // Inspect a copy so an off-screen row keeps neither a descriptor nor a live scope.
+    let preview = when(selection.lazy)(if scoped {
+        "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
+    } else {
+        "if(row._w)row=row._r||windowResolve(null,{...row});"
+    });
     if selection.fragments {
-        // Search copies of unmounted rows, including stubs inside another list.
-        let preview = when(selection.lazy)(if scoped {
-            "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
-        } else {
-            "if(row._w)row=row._r||windowResolve(null,{...row});"
-        });
         let read = counter("state.node.windowRowWork.fragments++;");
         let (test, target) = if selection.fragment_children {
             let arg = counter(",work");
@@ -1192,6 +1214,13 @@ pub(crate) fn runtime(
             selection.measured_element,
         );
         let template = crate::routes::select_template(&template, "window-kept", kept);
+        let template = crate::control_emission::parts(
+            &template,
+            &[
+                ("image-guard", pick(mixed_rows, "state.imageRows&&")),
+                ("image-preview", preview),
+            ],
+        )?;
         let template =
             crate::routes::select_template(&template, "window-image", selection.image_rows);
         let extent = crate::control_emission::parts(

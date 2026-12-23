@@ -557,7 +557,7 @@ for (const port of ['document', 'element']) for (const mode of ['release', 'deve
 }
 
 for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
-  for (const suffix of ['-variable-baked', '-margin-root-baked'])
+  for (const suffix of ['-variable-baked', '-margin-root-baked', '-child-margin-root-baked'])
   test(port + ' ' + mode + suffix + ' adopts the naturally laid out measured first paint', async () => {
     const visible = page => page.getByTestId('list').evaluate((list,port) => {
       const top = port === 'document' ? 0 : list.getBoundingClientRect().top;
