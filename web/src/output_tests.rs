@@ -1297,6 +1297,7 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     assert!(html.contains(recorder) && html.contains("if(r._media)"));
+    assert!(!html.contains("_early"), "an image does not play");
     let built = crate::build_embed(&request, &Default::default());
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();

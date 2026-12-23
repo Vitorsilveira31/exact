@@ -56,6 +56,22 @@ const press = async page => {
   await page.getByTestId('press').click();
 };
 const type = key => page => page.getByTestId('draft').press(key);
+// A browser restores a field without an event.
+const restore = page => page.getByTestId('draft').evaluate(n => { n.value = 'a'; });
+const player = `component App:
+  state paused = true
+  state heard = ""
+  action played:
+    paused = false
+    heard = \`\${heard}play;\`
+  action stopped:
+    paused = true
+    heard = \`\${heard}pause;\`
+  view:
+    column:
+      video src="/sound.wav" loop=true muted=true paused=paused play=played pause=stopped testId="player"
+      text heard testId="heard"
+`;
 const played = `component App:
   state heard = ""
   state source = "/sound.wav"
@@ -310,6 +326,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ['press',pressed,press,null,'photo press error'],
     ['split',shared,press,null,'photo press error'],
     ['edit',edited,type('a'),type('b'),'a;'],
+    ['restored',edited,restore,type('b'),'a;'],
   ]) test([engine,mode,doc,'image events keep their place'].join('/'),async()=>{
     // Only a release shares modules between documents.
     const split=doc==='split'&&mode==='release';
@@ -332,6 +349,25 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       expect(await heard.textContent()).toBe(expected);
       expect(requested).toBe(split);
     } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'an early play goes on'].join('/'),async()=>{
+    const origin=site(publication('media','player',mode,player),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const video=page.getByTestId('player'),heard=page.getByTestId('heard').filter({hasText:/./});
+      // `play` is reported before the promise settles.
+      await video.evaluate(n=>n.play());
+      origin.release();
+      await heard.waitFor();
+      // A command of the first turn would report before the next time does.
+      await video.evaluate(n=>new Promise(done=>n.addEventListener('timeupdate',done,{once:true})));
+      expect(await heard.textContent()).toBe('play;');
+      expect(await video.evaluate(n=>n.paused)).toBe(false);
+    } finally {origin.close();await browser.close();}
   },15000);
 
   test([engine,mode,'media events keep their values'].join('/'),async()=>{

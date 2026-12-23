@@ -195,12 +195,16 @@ impl ColdControls {
                 .replace("/*control.staged*/", if self.single { "staged" } else { "[...staged].sort(([a],[b])=>(a===focus)-(b===focus))" })
                 .replace("/*control.declined*/", pick(self.routed, "if(refused)for(const n of readers.keys())n._declined=[n.value,n.model];"))
                 .replace("/*control.choice*/", &(pick(self.choice_reader, "if(e===0){jobs.set(entry,()=>{if(!refused)replayChoice(n,entry[2]);});continue;}").to_owned()
-                    + pick(self.media, "if(e.call){jobs.set(entry,()=>{if(!refused)e();});continue;}")))
+                    + pick(self.media, "if(e.call){jobs.set(entry,e);continue;}")))
         } else {
             let item = choose(self.choice_reader, "[n,e,p]", "[n,e]");
             let choice = pick(self.choice_reader, "if(e===0){replayChoice(n,p);continue;}");
-            let media = pick(self.media, "if(e.call){e();continue;}");
-            format!("function drain(refused){{const log=r._log||[];{clear}if(!refused)for(const {item} of log){{{choice}{media}if(e instanceof Event&&e.isTrusted){{const action=acts.get(n);action?.call(n,e);}}}}acts=null;}}")
+            let (every, media) = if self.media {
+                ("", "if(e.call){e(refused);continue;}if(refused)continue;")
+            } else {
+                ("if(!refused)", "")
+            };
+            format!("function drain(refused){{const log=r._log||[];{clear}{every}for(const {item} of log){{{media}{choice}if(e instanceof Event&&e.isTrusted){{const action=acts.get(n);action?.call(n,e);}}}}acts=null;}}")
         };
         // Only a routed document's recorder installs the sample.
         let handoff = pick(
@@ -235,19 +239,38 @@ pub(crate) fn cold_doors(
         let mut script = String::from("<script>{const s=document.currentScript,r=s.parentNode;");
         script.push_if(cold.actions(), "const q=r._log=[];");
         script.push_if(cold.media_alone(), "r._media=[];");
+        let sample = pick(cold.ordered(), "sample();");
+        let choices = cold.actions() && cold.choice_reader;
         if cold.media {
+            // An event keeps the values it carried. An action can change a source, and its old
+            // events then no longer count.
             let mut read = String::from("src");
             read.push_if(media.contains("timeupdate"), ",currentTime");
             read.push_if(media.contains("durationchange"), ",duration");
             read.push_if(media.contains("error"), ",error");
-            let types = Vec::from_iter(media);
-            let log = choose(cold.media_alone(), "_media", "_log");
+            // An event of playback tells what its element already does, and `mediaSyncPlayback`
+            // gives no command for that. Before the first one, it did the opposite.
+            let playback = ["play", "playing", "pause", "ended"]
+                .iter()
+                .any(|kind| media.contains(kind));
             // The boot of a data split keeps an event that follows a press it holds.
-            let boot = pick(module, "r._boot?.(x)||");
-            // An event keeps the values it carried. An action can change a source, and its old events then no longer count.
-            script.push_str(&format!("for(const type of {types:?})r.addEventListener(type,e=>{{const n=e.target,{{{read}}}=n,x=[n,()=>{{if(n.src===src){{Object.defineProperty(e,'target',{{value:{{{read}}}}});n.dispatchEvent(e);}}}}];{boot}r.{log}?.push(x);}},true);"));
+            let push = choose(
+                module,
+                "r._boot?.([n,send])||log.push([n,send]);",
+                "log.push([n,send]);",
+            );
+            script.push_script(
+                &include_str!("control/early-media.js")
+                    .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(media)))
+                    .replace("/*control.log*/", choose(cold.media_alone(), "_media", "_log"))
+                    .replace("/*control.read*/", &read)
+                    .replace("/*control.halted*/", pick(playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early??=!halted&&!n.autoplay;"))
+                    .replace("/*control.hold*/", pick(playback, "n._early=halted;"))
+                    .replace("/*control.free*/", pick(playback, "n._early=undefined;"))
+                    .replace("/*control.sample*/", &(sample.to_owned() + pick(choices, "sampleChoices();")))
+                    .replace("/*control.push*/", push),
+            );
         }
-        let sample = pick(cold.ordered(), "sample();");
         if cold.ordered() {
             let fields = format!(
                 "{}{}",
@@ -278,7 +301,6 @@ pub(crate) fn cold_doors(
                     .replace("/*control.last*/", last),
             );
         }
-        let choices = cold.actions() && cold.choice_reader;
         if choices {
             let targets = crate::resource::comma(
                 [
