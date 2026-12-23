@@ -31,7 +31,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     // A `keydown` action of a toolbar or a menu button can take a key first. A `keyup` action
     // hears a key only where the button keeps the focus.
     let (mut released, mut openers) = (BTreeSet::new(), BTreeSet::new());
-    // The lists that can open as an automatic popover.
+    // The lists that can open as an automatic popover. An empty `popover` is one too.
     let mut opening = BTreeSet::new();
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
@@ -83,7 +83,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if let Some(binding) = props::binding(plan, id, PropId::Popover) {
                 let mut automatic = false;
                 let all = texts(binding.expr, node.arm, &mut |kind| {
-                    automatic |= kind == "auto"
+                    automatic |= kind.is_empty() || kind.eq_ignore_ascii_case("auto");
                 });
                 opening.extend((automatic || !all).then_some(id as u32));
             }

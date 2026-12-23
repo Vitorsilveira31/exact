@@ -84,6 +84,8 @@ fn a_menu_with_one_item_selects_recovery_where_it_can_take_focus() {
         (r#" popover="hint""#, None),
         (r#" popover=(kept ? "manual" : "hint")"#, None),
         (r#" popover="auto""#, Some(Script::Roving)),
+        (r#" popover="AUTO""#, Some(Script::Roving)),
+        (r#" popover="""#, Some(Script::Roving)),
         (
             r#" popover=(kept ? "manual" : "auto")"#,
             Some(Script::Roving),
