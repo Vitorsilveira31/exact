@@ -214,6 +214,45 @@ extension ExactMacAppDelegate {
     }
     pick(45)
     let clip = port.contentView
+    // A freshly attached clip starts at -13. Align both origins before moving
+    // horizontally so AppKit reveals the same overlay on each view.
+    do {
+      let reference = NSScrollView(frame: port.convert(port.bounds, to: child))
+      reference.hasVerticalScroller = true
+      reference.hasHorizontalScroller = true
+      reference.autohidesScrollers = true
+      reference.scrollerStyle = .overlay
+      reference.documentView = FlippedDocumentView(frame: port.flippedDoc.frame)
+      child.addSubview(reference, positioned: .below, relativeTo: nil)
+      defer { reference.removeFromSuperview() }
+      options.layoutIfNeeded()
+      let start = clip.bounds.origin
+      reference.contentView.scroll(to: start)
+      let row = host.views[find("pick-55")!]!
+      func center() -> NSPoint {
+        row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+      }
+      func waitForRow() {
+        until("scrollbars release row 55") {
+          let point = center()
+          return reference.hitTest(child.convert(point, from: nil)) === reference.documentView
+            && host.contentHit(at: point) === row
+        }
+      }
+      waitForRow()
+      let target = NSPoint(x: start.x + 5, y: start.y)
+      clip.scroll(to: target)
+      reference.contentView.scroll(to: target)
+      let point = center()
+      let bar = port.horizontalScroller!
+      precondition(bar.bounds.contains(bar.convert(point, from: nil)))
+      precondition(
+        reference.hitTest(child.convert(point, from: nil)) === reference.horizontalScroller)
+      precondition(host.contentHit(at: point) === bar, "row intercepted a visible scrollbar")
+      waitForRow()
+      pick(55)
+      clip.scroll(to: start)
+    }
     let full = child.bounds.size
     let height = clip.bounds.height
     let bottom = clip.contentInsets.bottom
