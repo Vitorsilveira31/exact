@@ -180,8 +180,15 @@ function mediaSync(el, props = {}) {
   if ((changed('currentTime') || srcChanged && props.currentTime != null)/*media.times{*/ && (srcChanged || !el._load?.moves && props.currentTime !== el._early)/*}else{*//*}media.times*/) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
     if (!Number.isFinite(v) || v < 0) mediaEmitError(el, 'invalid-value');
-    else if (!el.readyState) st.seek = v;
-    else mediaSet(el, 'currentTime', v);
+    else {
+      /*media.times{*/
+      // A seek supersedes buffered time updates for this load. A later press can still
+      // request the position reported by one of those updates.
+      if (el._load) el._load.sought = true;
+      /*}else{*//*}media.times*/
+      if (!el.readyState) st.seek = v;
+      else mediaSet(el, 'currentTime', v);
+    }
   }
   /*media.early{*/
   // A start whose event is still on its way counts like one in the log. Where `autoplay` can

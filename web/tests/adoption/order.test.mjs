@@ -225,6 +225,8 @@ const chosen = `component App:
   action press:
     paused = true
     at = 0.4
+  action back:
+    at = 0.3
   action cover:
     covered = !covered
   view:
@@ -232,8 +234,10 @@ const chosen = `component App:
       column inert=covered:
         video src="/sound.wav" loop=true muted=true paused=paused currentTime=at play=played pause=stopped timeupdate=moved testId="player"
       button "Stop" press=press testId="press"
+      button "Back" press=back testId="back"
       button "Cover" press=cover testId="cover"
       text (paused ? "stopped" : "plays") testId="heard"
+      text \`\${at}\` testId="position"
 `;
 // A press gives three players another source, and the next one starts two and moves the third.
 const several = `component App:
@@ -792,6 +796,34 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       origin.release();
       await page.getByTestId('heard').filter({hasText:'plays'}).waitFor();
       expect([await page.evaluate(()=>commands),await video.evaluate(n=>n.paused)]).toEqual([[],false]);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a later press can seek to the time of a delayed update'].join('/'),async()=>{
+    const origin=site(publication('media','chosen',mode,chosen),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const video=page.getByTestId('player');
+      // Deliver the seek's timeupdate after the press that jumps to 0.4.
+      await video.evaluate(async n=>{
+        if(!n.readyState)await new Promise(done=>n.addEventListener('loadedmetadata',done,{once:true}));
+        document.addEventListener('timeupdate',e=>{e.stopPropagation();n.update=e;},{capture:true,once:true});
+        await new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.3;});
+      });
+      await click(page);
+      await video.evaluate(n=>n.dispatchEvent(n.update));
+      await page.getByTestId('back').click();
+      origin.release();
+      await page.waitForLoadState();
+      const position=await video.evaluate(async n=>{
+        if(n.seeking)await new Promise(done=>n.addEventListener('seeked',done,{once:true}));
+        return n.currentTime;
+      });
+      expect(position).toBeCloseTo(.3,3);
+      expect(Number(await page.getByTestId('position').textContent())).toBeCloseTo(.3,3);
     } finally {origin.close();await browser.close();}
   },15000);
 
