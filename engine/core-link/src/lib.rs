@@ -510,6 +510,9 @@ fn link_product<const EMIT: bool>(
     native::require_presenters(p, native_target)?;
     let session = exact_core_plan::needs_session(p, used, base_links.opcodes);
     let mut out = native::body_links(p, session, module_development)?;
+    if module_development || plan_uses_family_headings(p) {
+        out.push_str(exact_plan::code_links::FAMILY_HEADINGS);
+    }
     if !EMIT {
         return Ok((out, false, 0));
     }
@@ -1360,9 +1363,9 @@ fn style_entries(
             (_, true) => "bind_guarded_border",
             _ => "bind_border",
         };
-        out.push_str("Some(|p,b,parse| match b.id { ");
+        out.push_str("Some(|p,b,parse,at| match b.id { ");
         if !fields.is_empty() {
-            write!(out, "{fields} => exact_core_plan::{edge}(p,b,parse), ").unwrap();
+            write!(out, "{fields} => exact_core_plan::{edge}(p,b,parse,at), ").unwrap();
         }
         for (mask, id) in [
             (DISPLAY_CHOICES, StyleId::Display),
@@ -1371,13 +1374,13 @@ fn style_entries(
             if choices & mask != 0 {
                 write!(
                     out,
-                    "{} => exact_core_plan::bind_selected_style::<{choices}>(p,b,parse), ",
+                    "{} => exact_core_plan::bind_selected_style::<{choices}>(p,b,parse,at), ",
                     id as u16
                 )
                 .unwrap();
             }
         }
-        write!(out, "_ => exact_core_plan::{bind}(p,b,parse) }})").unwrap();
+        write!(out, "_ => exact_core_plan::{bind}(p,b,parse,at) }})").unwrap();
     }
     if metrics.is_empty() {
         out.push_str(", metric: None");
