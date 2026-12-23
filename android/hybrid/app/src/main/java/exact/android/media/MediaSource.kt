@@ -7,8 +7,8 @@ import exact.android.images.AppFiles
 import java.io.FileInputStream
 
 /**
- * Gives a new player the `src` of a `video` or an `audio`: a bundled asset, which `app:/assets/`
- * names too, a file in the app's storage or a web address. False means that no player may open it.
+ * Gives a new player the `src` of a `video` or an `audio`: a bundled asset, a file in the app's
+ * storage or a web address. False means that no player may open it.
  * `types` are the extensions of a bundled asset. `address` maps a web address to the server that answers for it.
  */
 internal fun MediaPlayer.open(
@@ -18,15 +18,16 @@ internal fun MediaPlayer.open(
     types: Array<String>,
     address: (String) -> String,
 ): Boolean {
-    if (bundled || src.startsWith("app:/assets/")) {
-        val asset = normalizeBundledAssetPath(src.removePrefix("app:"), types) ?: return false
+    if (bundled) {
+        val asset = normalizeBundledAssetPath(src, types) ?: return false
         context.assets.openFd(asset).use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
     } else if (src.startsWith("app:/")) {
         val file = AppFiles.forApp(context.filesDir, context.cacheDir).path(src) ?: return false
         FileInputStream(file.toFile()).use { setDataSource(it.fd) }
     } else {
         val uri = Uri.parse(address(src).trim())
-        if (uri.scheme?.lowercase() !in arrayOf("https", "http") || uri.host.isNullOrEmpty()) return false
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "https" && scheme != "http" || uri.host.isNullOrEmpty()) return false
         setDataSource(context, uri)
     }
     return true

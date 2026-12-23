@@ -18,14 +18,20 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
     };
     let script = format!(
         "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_image_events=0\n\
-         has_image_sizes=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
-         set --\n{}{}{}printf '%s\\n' \"$@\"",
+         has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         set --\n{}{}{}{}printf '%s\\n' \"$@\"",
+        block(r#""$has_video" = "1""#),
         block(r#""$has_audio" = "1""#),
         block(r#""$has_video$has_audio" != "00""#),
         block(r#""$has_images" = "1""#)
     );
     for (video, audio, images, expected) in [
-        ("1", "0", "0", &["MediaSource.kt", "AppFiles.kt"][..]),
+        (
+            "1",
+            "0",
+            "0",
+            &["ExactVideoHost.kt", "MediaSource.kt", "AppFiles.kt"][..],
+        ),
         (
             "0",
             "1",
@@ -37,6 +43,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             "1",
             "1",
             &[
+                "ExactVideoHost.kt",
                 "ExactAudioHost.kt",
                 "MediaSource.kt",
                 "AppFiles.kt",
@@ -58,7 +65,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             .lines()
             .filter_map(|path| path.rsplit('/').next())
             .filter(|name| {
-                name.starts_with("App") || ["ExactAudioHost.kt", "MediaSource.kt"].contains(name)
+                name.starts_with("App") || name.ends_with("Host.kt") || *name == "MediaSource.kt"
             })
             .collect();
         assert_eq!(
@@ -66,6 +73,55 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             "video {video}, audio {audio}, images {images}"
         );
     }
+}
+
+/// Runs the asset staging of `build.sh` on every kind of sound beside a clip.
+#[cfg(unix)]
+#[test]
+fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
+    let recipe = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/build.sh")).unwrap();
+    let (_, rest) = recipe
+        .split_once("\"$has_images\" \"$has_video\" \"$has_fonts\" \"$has_audio\" <<'PYEOF'\n")
+        .unwrap();
+    let (script, _) = rest.split_once("\nPYEOF\n").unwrap();
+    let stage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("staged-sounds-{}", std::process::id()));
+    let (assets, upper) = (stage.join("assets"), stage.join("upper"));
+    for (folder, names) in [
+        (
+            &assets,
+            &[
+                "a.mp3", "b.m4a", "c.aac", "d.wav", "e.flac", "f.ogg", "g.mp4",
+            ][..],
+        ),
+        (&upper, &["h.WAV"]),
+    ] {
+        std::fs::create_dir_all(folder).unwrap();
+        for name in names {
+            std::fs::write(folder.join(name), b"x").unwrap();
+        }
+    }
+    let run = |from: &std::path::Path, to: &str, audio: &str| {
+        let to = stage.join(to);
+        let run = std::process::Command::new("python3")
+            .args(["-c", script])
+            .args([from, &to])
+            .args(["0", "0", "0", audio])
+            .output()
+            .unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(to)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        (run.status.success(), names.join(" "))
+    };
+    let sounds = "a.mp3 b.m4a c.aac d.wav e.flac f.ogg";
+    assert_eq!(run(&assets, "with", "1"), (true, sounds.into()));
+    assert_eq!(run(&assets, "without", "0"), (true, String::new()));
+    assert_eq!(run(&upper, "upper", "1"), (false, String::new()));
+    std::fs::remove_dir_all(stage).unwrap();
 }
 
 #[cfg(all(exact_native, exact_video))]

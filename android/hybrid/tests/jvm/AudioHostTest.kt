@@ -74,10 +74,21 @@ object AudioHostTest {
         send(Row(PAUSED, volume = 0.5f, src = "app:/assets/wind.ogg"))
         expect(wind, "release")
         check(MediaPlayer.made.last() === wind) { "a paused sound must not open again" }
-        send(Row(0, src = "app:/assets/wind.ogg"))
+        send(Row(0, rate = 2f, src = "app:/assets/wind.ogg"))
         val retry = MediaPlayer.made.last()
         retry.prepared()
-        expect(retry, "asset", "volume 1.0", "loop false", "start")
+        expect(retry, "asset", "volume 1.0", "loop false", "start", "speed 2.0")
+        retry.fail()
+        send(Row(PAUSED, rate = 2f, src = "app:/assets/wind.ogg"))
+        send(Row(0, rate = 2f, src = "app:/assets/wind.ogg"))
+        val faster = MediaPlayer.made.last()
+        faster.prepared()
+        expect(faster, "asset", "volume 1.0", "loop false", "start", "speed 2.0")
+
+        // An empty source is a sound that the app has not picked yet.
+        val picked = MediaPlayer.made.size
+        send(Row(0, src = ""))
+        check(MediaPlayer.made.size == picked) { "an empty source makes no player" }
 
         send(Row(0 or BUNDLED, src = "assets/rain.wav"))
         val rain = MediaPlayer.made.last()

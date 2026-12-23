@@ -7,10 +7,38 @@ import android.util.Log
 import java.nio.ByteBuffer
 
 internal const val EXACT_AUDIO = true
-internal typealias AudioHostSlot = ExactAudioHost
 
-internal fun createAudioHost(context: Context, address: (String) -> String): AudioHostSlot =
-    ExactAudioHost(context, address)
+/** Holds the sounds of the scene, so an activity without an `audio` has no field for them. */
+open class AudioActivity : HapticActivity() {
+    private var audio: ExactAudioHost? = null
+
+    internal fun bindAudio(address: (String) -> String) {
+        audio = ExactAudioHost(this, address)
+    }
+
+    internal fun applyAudio(tail: ByteBuffer) {
+        audio?.applyTail(tail)
+    }
+
+    internal fun clearAudio() {
+        audio?.clear()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        audio?.setOnScreen(true)
+    }
+
+    override fun onStop() {
+        audio?.setOnScreen(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        clearAudio()
+        super.onDestroy()
+    }
+}
 
 /**
  * Plays the scene's `audio` elements. They draw nothing, so each is a `MediaPlayer` that lives as
@@ -76,7 +104,6 @@ internal class ExactAudioHost(private val context: Context, private val address:
         for (node in gone) sounds.remove(node)?.let(::release)
     }
 
-    /** From the activity's `onStart` and `onStop`. */
     fun setOnScreen(value: Boolean) {
         onScreen = value
         for (sound in sounds.values) sync(sound)
@@ -89,6 +116,10 @@ internal class ExactAudioHost(private val context: Context, private val address:
     }
 
     private fun open(sound: Sound) {
+        if (sound.src.isEmpty()) return
+        // Only an `audio` plays a bundled file by its `app:` address.
+        val bundled = sound.has(BUNDLED) || sound.src.startsWith("app:/assets/")
+        val src = if (bundled) sound.src.removePrefix("app:") else sound.src
         val player = MediaPlayer()
         sound.player = player
         player.setOnPreparedListener {
@@ -114,7 +145,7 @@ internal class ExactAudioHost(private val context: Context, private val address:
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build(),
             )
-            if (player.open(context, sound.src, sound.has(BUNDLED), TYPES, address)) {
+            if (player.open(context, src, bundled, TYPES, address)) {
                 player.prepareAsync()
             } else {
                 fail(sound, "has a source that it may not open")
@@ -159,6 +190,7 @@ internal class ExactAudioHost(private val context: Context, private val address:
         sound.player = null
         sound.prepared = false
         sound.started = false
+        sound.appliedRate = 1f
     }
 
     private companion object {

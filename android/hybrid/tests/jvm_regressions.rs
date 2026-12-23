@@ -576,6 +576,7 @@ object PlainStubParityTest {
             "ChildOrder.class",
             "MaterialBackdrop.class",
             "GrowingEditText.class",
+            "AudioActivity.class",
             "HapticActivity.class",
             "HapticNative.class",
             "OpenUrlNative.class",
@@ -598,18 +599,23 @@ object PlainStubParityTest {
         assert!(!activity.contains("HapticsStubKt."));
         assert_eq!(activity.contains("OpenUrlKt.drainActions:"), selected);
         assert!(!activity.contains("OpenUrlStubKt."));
-        assert_eq!(activity.contains("exact.android.HapticActivity"), selected);
+        assert_eq!(activity.contains("exact.android.AudioActivity"), selected);
+        assert_eq!(activity.contains("Method bindAudio"), selected);
+        assert!(!activity.contains("ExactAudioHostStubKt."));
+        assert!(!activity.contains("java.lang.Object audio;"));
         assert_eq!(activity.contains("Method bindMotion"), selected);
         assert!(!activity.contains("java.lang.Object motion;"));
         if selected {
             let bases = run_checked(
                 jdk.command("javap")
                     .args(["-p", "-c"])
+                    .arg(host.join("AudioActivity.class"))
                     .arg(host.join("HapticActivity.class"))
                     .arg(host.join("MotionActivity.class"))
                     .arg(host.join("OpenUrlKt.class")),
                 "javap action and motion bridges",
             );
+            assert!(bases.contains("AudioActivity extends exact.android.HapticActivity"));
             assert!(bases.contains("HapticActivity extends exact.android.MotionActivity"));
             assert!(bases.contains("MotionActivity extends exact.android.PageActivity"));
             assert!(bases.contains("HapticNative.take:"));

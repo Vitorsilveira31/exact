@@ -1,14 +1,12 @@
 @file:Suppress("NOTHING_TO_INLINE", "UNUSED_PARAMETER")
 package exact.android
 
-import android.content.Context
 import java.nio.ByteBuffer
 
-/** Compiled into APKs without an `audio`. The constant leaves no class or call behind. */
+/** Compiled into APKs without an `audio`. The constant leaves no class, field or call behind. */
 internal const val EXACT_AUDIO = false
-internal typealias AudioHostSlot = Any
+typealias AudioActivity = HapticActivity
 
-internal inline fun createAudioHost(context: Context, address: (String) -> String): AudioHostSlot? = null
-internal inline fun AudioHostSlot.applyTail(buf: ByteBuffer) {}
-internal inline fun AudioHostSlot.setOnScreen(value: Boolean) {}
-internal inline fun AudioHostSlot.clear() {}
+internal inline fun AudioActivity.bindAudio(address: (String) -> String) {}
+internal inline fun AudioActivity.applyAudio(tail: ByteBuffer) {}
+internal inline fun AudioActivity.clearAudio() {}

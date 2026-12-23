@@ -1083,7 +1083,11 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
     // Seed: per-clip (> 10 MiB) and total (> 32 MiB) media bounds fail closed.
     let too_big_clip = vec![0xAAu8; (10 * 1024 * 1024) + 1];
     let chunk = vec![0x55u8; 9 * 1024 * 1024];
-    for (kind, extension) in [("video", "mp4"), ("audio", "wav")] {
+    let sounds = ["wav", "mp3", "m4a", "aac", "flac", "ogg"];
+    for (kind, extension) in [("video", "mp4")]
+        .into_iter()
+        .chain(sounds.map(|sound| ("audio", sound)))
+    {
         let refusal = |clips: &[&Vec<u8>]| {
             let names: Vec<_> = (0..clips.len())
                 .map(|n| format!("assets/app_assets/media/{n}.{extension}"))
@@ -1109,6 +1113,9 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
         let err = refusal(&[&too_big_clip]);
         assert!(err.contains(&format!("bundled {kind} asset")), "{err}");
         assert!(err.contains("exceeds per-clip limit"), "{err}");
+        if sounds[1..].contains(&extension) {
+            continue;
+        }
         let err = refusal(&[&chunk; 4]);
         assert!(
             err.contains(&format!("bundled {kind} assets total")),

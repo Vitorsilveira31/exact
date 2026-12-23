@@ -26,7 +26,7 @@ internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
-class ExactActivity : HapticActivity() {
+class ExactActivity : AudioActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -70,7 +70,6 @@ class ExactActivity : HapticActivity() {
     private lateinit var canvasView: ExactCanvasView
     private lateinit var fieldHost: ExactFieldHost
     private lateinit var videoHost: ExactVideoHost
-    private var audioHost: AudioHostSlot? = null
     private val localCalls: LocalCallSlot? = if (EXACT_LOCAL_CALLS) localCallHost(this) else null
     private var nativeViewHost: NativeViewHostSlot? = null
     private lateinit var dialogHost: ExactDialogHost
@@ -389,14 +388,14 @@ class ExactActivity : HapticActivity() {
             ),
         )
         videoHost = ExactVideoHost(this, rootLayout, scene, canvasView, preloadCache::rewriteOrigin)
-        if (EXACT_AUDIO) audioHost = createAudioHost(this, preloadCache::rewriteOrigin)
+        if (EXACT_AUDIO) bindAudio(preloadCache::rewriteOrigin)
         scene.videoTailHook = { buf ->
             videoHost.applyTail(buf)
-            if (EXACT_AUDIO) audioHost?.applyTail(buf)
+            if (EXACT_AUDIO) applyAudio(buf)
         }
         scene.videoClearHook = { hardReset ->
             if (hardReset) videoHost.resetAll() else videoHost.clear()
-            if (EXACT_AUDIO && hardReset) audioHost?.clear()
+            if (EXACT_AUDIO && hardReset) clearAudio()
         }
         if (EXACT_NATIVE_VIEWS_ENABLED) {
             nativeViewHost = createNativeViewHostSlot(
@@ -637,14 +636,12 @@ class ExactActivity : HapticActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (EXACT_AUDIO) audioHost?.setOnScreen(true)
         worldHost.onStart()
         syncAuthFenceAsync()
     }
 
     override fun onStop() {
         worldHost.onStop()
-        if (EXACT_AUDIO) audioHost?.setOnScreen(false)
         super.onStop()
     }
 
@@ -1346,7 +1343,6 @@ class ExactActivity : HapticActivity() {
             if (EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_CONTROLS_ENABLED) canvasView.setVideoTransformListener(null)
             videoHost.onDestroy()
         }
-        if (EXACT_AUDIO) audioHost?.clear()
         worldHost.onDestroy()
         foldBridge?.stop()
         foldBridge = null

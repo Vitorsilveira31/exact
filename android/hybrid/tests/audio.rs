@@ -81,7 +81,14 @@ component NotFound
   view
     text url
 "##;
-    let mut session = boot(APP).unwrap();
+    let clip = "      video \"assets/clip.mp4\" width=320 height=180\n";
+    assert!(APP.contains(clip));
+    let app = if cfg!(exact_video) {
+        APP.to_owned()
+    } else {
+        APP.replace(clip, "")
+    };
+    let mut session = boot(&app).unwrap();
     let mut mirror = Mirror::default();
     let mut next = |session: &mut Session| {
         let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
