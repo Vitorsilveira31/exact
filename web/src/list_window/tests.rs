@@ -103,7 +103,7 @@ fn a_shared_component_brings_its_image_and_its_button_to_the_row() {
     for (body, found) in [
         (r#"image "/a.png" alt=label"#, (true, false)),
         (
-            r#"button press=pick(label) appearance="none""#,
+            "button press=pick(label) appearance=\"none\"\n        text label user-select=\"none\"",
             (false, true),
         ),
         (r#"text label user-select="none""#, (false, false)),
