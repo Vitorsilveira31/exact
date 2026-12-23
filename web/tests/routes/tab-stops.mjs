@@ -224,9 +224,12 @@ const recovery = {
       await opens(name,`${node(item)}.disabled=true;${menu}.ontoggle=()=>{${items(false)}}`);
       assert.equal(await active(p),item,`${name}, toggle changes the first or last eligible item`);
       await opens(name,`${items(true)};${menu}.ontoggle=null`);
-      assert.equal(await active(p),'before');
+      assert.equal(await canceled(p,name,'before'),true,'a held key repeats while the menu waits');
+      await key(p,'KeyA','before');
       await p.evaluate(items(false));
       assert.equal(await active(p),item,`${name}, items that come later`);
+      await focus(p,'before');
+      await key(p,name,item);
     }
     await opens('ArrowDown',items(true));
     await p.evaluate(`${node('after')}.focus();${items(false)}`);
