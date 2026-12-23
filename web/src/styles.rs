@@ -7,7 +7,8 @@
 //! `web/tests/styles-browser.test.mjs`; its recorded verdicts are
 //! `web/tests/styles-chrome.json`.
 
-use crate::{control_emission::when, events::Template};
+use crate::control_emission::{choose, when};
+use crate::events::Template;
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
 use exact_kernel_style::style::env::{Edge, InlineInset, Region, KEYBOARD_BOTTOM, LOCAL_PREFIX};
@@ -911,12 +912,7 @@ pub(crate) fn value(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     if !style.mask.has(id) {
-        return Ok(if id == StyleId::PressHaptic {
-            "none"
-        } else {
-            "unset"
-        }
-        .into());
+        return Ok(choose(id == StyleId::PressHaptic, "none", "unset").into());
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();
