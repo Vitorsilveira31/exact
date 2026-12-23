@@ -304,6 +304,8 @@ pub struct Host<
     search: Search,
     /// The app's pictures, and the one it last gave for each image source.
     pictures: Option<Pictures>,
+    #[cfg(feature = "web-reads")]
+    stills: bool,
     pub(crate) sampling: crate::frame::Sampling,
     given: HashMap<String, Picture>,
     /// The system's keyboard, where the system has one.
@@ -330,7 +332,7 @@ pub struct Host<
 }
 
 #[cfg(feature = "loopback")]
-impl<C: Calls> Host<C> {
+impl<C: Calls, H: Http> Host<C, H> {
     pub fn loopback_with(&mut self, plan: &Arc<Plan>) -> Result<(), String> {
         self.loopback = Some(Box::new(crate::Loopback::open(plan)?));
         Ok(())
@@ -1100,6 +1102,8 @@ where
         self.given
             .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
         self.stale |= self.given.len() != before;
+        #[cfg(feature = "web-reads")]
+        held.retain(|&source| !self.stills || !self.given.contains_key(source));
         for source in held {
             if let Some(picture) = pictures(source) {
                 self.given.insert(source.to_string(), picture);

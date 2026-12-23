@@ -635,26 +635,13 @@ pub struct DurableCompletion {
     pub outcome: Result<Vec<u8>, DurableFailure>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Cause<F = Box<ClockFiring>> {
+pub enum Cause {
     Open(String),
     Event(Event),
     Deliver(Ticket),
     Edit(String),
     /// One step of a native wake, with the arm captured when scheduling it.
-    ClockFired(F),
-}
-
-impl<F> Cause<F> {
-    #[doc(hidden)]
-    pub fn map_firing<G>(self, map: impl FnOnce(F) -> G) -> Cause<G> {
-        match self {
-            Self::Open(url) => Cause::Open(url),
-            Self::Event(event) => Cause::Event(event),
-            Self::Deliver(ticket) => Cause::Deliver(ticket),
-            Self::Edit(edit) => Cause::Edit(edit),
-            Self::ClockFired(firing) => Cause::ClockFired(map(firing)),
-        }
-    }
+    ClockFired(Box<ClockFiring>),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Write {
@@ -680,13 +667,9 @@ pub struct Read {
     pub scope: String,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(bound(
-    serialize = "F: Serialize, A: Serialize + Default + PartialEq",
-    deserialize = "F: Deserialize<'de>, A: Deserialize<'de> + Default"
-))]
-pub struct Turn<F = Box<ClockFiring>, A = Option<Arrival>> {
+pub struct Turn {
     pub index: u64,
-    pub cause: Cause<F>,
+    pub cause: Cause,
     pub reads: Vec<Read>,
     pub writes: Vec<Write>,
     pub verdict: Verdict,
@@ -694,31 +677,8 @@ pub struct Turn<F = Box<ClockFiring>, A = Option<Arrival>> {
     pub cancelled: Vec<Ticket>,
     pub url: String,
     /// The ingress reading carried by the posted input that ran.
-    #[serde(default, skip_serializing_if = "absent_arrival")]
-    pub arrival: A,
-}
-fn absent_arrival<A: Default + PartialEq>(arrival: &A) -> bool {
-    *arrival == A::default()
-}
-impl<F, A> Turn<F, A> {
-    #[doc(hidden)]
-    pub fn map_record<G, B>(
-        self,
-        firing: impl FnOnce(F) -> G,
-        arrival: impl FnOnce(A) -> B,
-    ) -> Turn<G, B> {
-        Turn {
-            index: self.index,
-            cause: self.cause.map_firing(firing),
-            reads: self.reads,
-            writes: self.writes,
-            verdict: self.verdict,
-            released: self.released,
-            cancelled: self.cancelled,
-            url: self.url,
-            arrival: arrival(self.arrival),
-        }
-    }
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<Arrival>,
 }
 pub trait Engine {
     type Capability: Clone + core::fmt::Debug;

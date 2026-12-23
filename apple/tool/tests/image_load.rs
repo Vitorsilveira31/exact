@@ -972,8 +972,11 @@ struct ImageLoadMain {
         check(hero.frame == box && sharp.image === bitmap && hero.convert(sharp.bounds, from: sharp) == hero.bounds, "moved subtree changed crop")
         check(insetScroll.safeAreaInsets.top == host.safeAreaInsets.top - 22 && edge.frame.minY == -insetScroll.safeAreaInsets.top, "reparented subtree kept old band")
       }
+      let mounted = hero.edgeBindings
+      check(!mounted.isEmpty && mounted.allSatisfy { $0.isActive }, "incomplete edge constraints")
       snap.styles[12] = nil
       host.imageFace(12)
+      check(hero.edgeBindings.isEmpty && mounted.allSatisfy { !$0.isActive }, "stale edge constraints")
       check(hero.subviews.isEmpty && hero.image === bitmap, "removing extension lost image")
       hero.imageEdges = 2
       hero.resetRecycledImage()

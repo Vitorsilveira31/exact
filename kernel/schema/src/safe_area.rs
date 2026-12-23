@@ -89,16 +89,39 @@ pub enum Policy {
     Ignore(Ignore),
     /// Add a band inside the box, in 1/64 point units.
     Padding([u16; 4]),
+    /// Signed change passed to descendants, independent of the box's own waiver.
+    Additional(Ignore, [i16; 4]),
+    /// Native contribution. Only the host's resulting measurement reaches layout.
+    Controller(Ignore, [i16; 4]),
 }
 
 impl Policy {
     /// Decode a validated policy without changing legacy edge lists.
     pub fn from_plan(value: &str, auto: f32) -> Option<Self> {
+        if let Some((declaration, waiver)) = value.split_once(" / ") {
+            let (target, edges) = declaration.split_once(' ')?;
+            let waiver = Ignore::from_plan(waiver)?;
+            let edges = additional(edges)?;
+            return match target {
+                "additional" => Some(Self::Additional(waiver, edges)),
+                "controller" => Some(Self::Controller(waiver, edges)),
+                _ => None,
+            };
+        }
         match value.strip_prefix("padding ") {
             Some(lengths) => padding(lengths, auto).map(Self::Padding),
             None => Ignore::from_plan(value).map(Self::Ignore),
         }
     }
+}
+
+/// Signed physical lengths at layout precision. Never truncate an overflowing edge.
+pub fn additional(value: &str) -> Option<[i16; 4]> {
+    let mut edges = [0; 4];
+    for (edge, n) in edges.iter_mut().zip(lengths(value, false, None)?) {
+        *edge = i16::try_from((n * 64. + n.signum() * 0.5) as i32).ok()?;
+    }
+    Some(edges)
 }
 
 /// Nonnegative physical lengths in layout units. A reservation cannot

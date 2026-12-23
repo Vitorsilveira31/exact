@@ -579,6 +579,8 @@ pub struct DevStyleSnapshot {
     tokens: HashMap<(ViewId, StyleId), SharedToken>,
     /// Safe-area padding in layout units by mounted view, separate from waiver bits.
     pub safe_padding: HashMap<ViewId, [u16; 4]>,
+    /// Signed adjustments in layout units. The ordinary style byte carries the waiver.
+    pub additional: HashMap<ViewId, [i16; 4]>,
     /// Sparse non-zero mode tuples (`view_tuple_at` defaults to 0).
     tuples: HashMap<ViewId, u32>,
     collections: HashMap<ViewId, SsrCollection>,
@@ -1022,6 +1024,7 @@ fn build_snapshot(
         sites,
         tokens,
         safe_padding,
+        additional,
         tuples,
         collections,
         active_regions,
@@ -1036,6 +1039,7 @@ fn build_snapshot(
         sites,
         tokens,
         safe_padding,
+        additional,
         tuples,
         collections,
         active_regions,

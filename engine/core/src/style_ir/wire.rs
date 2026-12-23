@@ -38,9 +38,7 @@ impl StyleValue {
 // SIR1, rule count, body length; each declaration has a u16 byte length.
 // All operands are packed little-endian values and are read without casts.
 fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], CoreFault> {
-    let (value, rest) = input.split_at_checked(len).ok_or(MalformedStyle)?;
-    *input = rest;
-    Ok(value)
+    input.split_off(..len).ok_or(MalformedStyle)
 }
 fn bytes<const N: usize>(input: &mut &[u8]) -> Result<[u8; N], CoreFault> {
     take(input, N)?.try_into().map_err(|_| MalformedStyle)
@@ -65,6 +63,9 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
             .get(byte(input)? as usize)
             .copied()
             .ok_or(MalformedStyle)
+    }
+    fn edges(input: &mut &[u8]) -> Result<[u16; 4], CoreFault> {
+        Ok([short(input)?, short(input)?, short(input)?, short(input)?])
     }
     Ok(match tag {
         1 => V::Length(i32_le(input)?),
@@ -101,7 +102,9 @@ fn read_value(tag: u8, input: &mut &[u8]) -> Result<StyleValue, CoreFault> {
         27 => V::GridPlacement([u32_le(input)?, u32_le(input)?]),
         13 => V::Factor(u32_le(input)?),
         34 => V::OverlayWidth(u32_le(input)?),
-        35 => V::SafePadding([short(input)?, short(input)?, short(input)?, short(input)?]),
+        35 => V::SafePadding(edges(input)?),
+        36 => V::SafeAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
+        37 => V::ControllerAdjustment(short(input)?, edges(input)?.map(|e| e as i16)),
         9 if byte(input)? == 1 => V::Calc(CalcExpr {
             length: i32_le(input)?,
             basis_points: i32_le(input)?,
@@ -203,9 +206,12 @@ fn write_value(out: &mut Vec<u8>, value: StyleValue) {
         V::OverlayWidth(x) => word(out, 34, x),
         V::SafePadding(edges) => {
             out.push(35);
-            for edge in edges {
-                out.extend_from_slice(&edge.to_le_bytes());
-            }
+            out.extend(edges.into_iter().flat_map(u16::to_le_bytes));
+        }
+        V::SafeAdjustment(bits, edges) | V::ControllerAdjustment(bits, edges) => {
+            let controller = matches!(value, V::ControllerAdjustment(..));
+            short_value(out, 36 + u8::from(controller), bits);
+            out.extend(edges.into_iter().flat_map(i16::to_le_bytes));
         }
         V::Calc(c) => {
             out.extend_from_slice(&[9, 1]);

@@ -27,6 +27,7 @@ pub(super) struct Builder<'a> {
     pub(super) tuples: HashMap<ViewId, u32>,
     pub(super) auto_padding: f32,
     pub(super) safe_padding: HashMap<ViewId, [u16; 4]>,
+    pub(super) additional: HashMap<ViewId, [i16; 4]>,
     pub(super) collections: HashMap<ViewId, SsrCollection>,
     pub(super) active_regions: BTreeSet<(RegionsId, usize, Option<ComponentUsesId>)>,
     pub(super) journal: Vec<String>,
@@ -96,6 +97,7 @@ impl<'a> Builder<'a> {
             tokens: HashMap::new(),
             auto_padding: 0.,
             safe_padding: HashMap::new(),
+            additional: HashMap::new(),
             tuples: HashMap::new(),
             collections: HashMap::new(),
             active_regions: BTreeSet::new(),
@@ -461,12 +463,29 @@ impl<'a> Builder<'a> {
                     // The legacy snapshot byte holds edge waivers only. Preserve
                     // all four lengths for both literal and computed reservations.
                     if style_id == StyleId::SafeArea {
-                        if let Some(Policy::Padding(edges)) = val
+                        match val
                             .as_str()
                             .and_then(|s| Policy::from_plan(s, self.auto_padding))
                         {
-                            self.safe_padding.insert(id, edges);
-                            continue;
+                            Some(Policy::Padding(edges)) => {
+                                self.safe_padding.insert(id, edges);
+                                continue;
+                            }
+                            Some(
+                                Policy::Additional(waiver, edges)
+                                | Policy::Controller(waiver, edges),
+                            ) => {
+                                self.additional.insert(id, edges);
+                                let patch = style_patch.get_or_insert_with(Default::default);
+                                patch.mask.set(style_id);
+                                if b.written {
+                                    patch.written.set(style_id);
+                                }
+                                patch.rare.safe_area = waiver.bits() as u8;
+                                has_style = true;
+                                continue;
+                            }
+                            _ => {}
                         }
                     }
                     let patch = style_patch.get_or_insert_with(|| Box::new(StyleProps::default()));

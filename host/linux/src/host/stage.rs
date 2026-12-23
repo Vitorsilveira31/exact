@@ -510,6 +510,13 @@ where
         self.sampling = crate::frame::Sampling::Linear;
     }
 
+    /// Ask for each source only until it has a picture, and again if it leaves and returns.
+    #[cfg(all(feature = "smooth-pictures", feature = "web-reads"))]
+    pub fn still_pictures_with(&mut self, pictures: Pictures) {
+        self.stills = true;
+        self.smooth_pictures_with(pictures);
+    }
+
     /// A platform that returns true for a node draws its face over the frame.
     pub fn stage_with(&self, native: impl FnMut(u32, Kind, Rect) -> bool) -> Painted {
         self.stage_in(Vec::new(), native)

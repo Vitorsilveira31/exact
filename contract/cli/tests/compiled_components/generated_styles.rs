@@ -116,6 +116,7 @@ fn examples(property: &str) -> Option<(&'static str, &'static str)> {
         "-exact-drag-timeline" => ("--first x", "--second y"),
         "-exact-safe-area" => ("top", "bottom"),
         "-exact-safe-area-padding" => ("20px", "2px 1px"),
+        "-exact-additional-safe-area" => ("20px", "-2px 1px"),
         "-exact-safe-area-ignore" => ("container top", "keyboard bottom"),
         "-exact-translate-velocity" => ("2 4", "4 8"),
         "mask" => ("none", "url(#mask)"),
@@ -270,6 +271,10 @@ fn generated_prop_fed_styles_have_inline_plan_and_scene_semantics() {
                         .map(|id| {
                             let view = find_by_test_id(&runner, id)?;
                             let node = runner.kernel().node(view)?;
+                            if property == "-exact-additional-safe-area" {
+                                let edges = runner.snapshot().additional.get(&view)?;
+                                return Some(vec![format!("{edges:?}")]);
+                            }
                             if property == "-exact-safe-area-padding" {
                                 let edges = runner.snapshot().safe_padding.get(&view)?;
                                 return Some(vec![format!("{edges:?}")]);

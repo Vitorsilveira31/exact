@@ -134,11 +134,6 @@ impl ViewportFold {
             .flatten()
     }
 
-    /// True iff this fold separates horizontally across columns (`cols >= 2`).
-    pub const fn is_vertical_split(&self) -> bool {
-        self.cols >= 2
-    }
-
     /// Canonical side-by-side vertical split bounds `(left_w, right_x, right_w)` in points
     /// when this fold separates two horizontal columns (`cols >= 2 && separating`), preserving
     /// zero-width separating creases and fractional segment widths. Returns `None` on continuous
@@ -231,7 +226,7 @@ impl LayoutRegions {
 /// Stored strictly behind opt-in `Option<Box<...>>` pointers on `LayoutSeam` so
 /// `size_of::<LayoutSeam>() <= 96` and `apps/hello` pays `+0 B`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutEnv {
     /// `[top, right, bottom, left]` safe-area insets in CSS points.
     pub safe_area: [f32; 4],
@@ -252,22 +247,6 @@ pub struct LayoutEnv {
     /// controls, `None` where the host reports none and every
     /// `env(titlebar-area-*)` is undefined.
     pub titlebar_area: Option<[f32; 4]>,
-}
-
-impl Default for LayoutEnv {
-    fn default() -> Self {
-        Self {
-            safe_area: [0.0; 4],
-            viewport: [0.0; 2],
-            regions: LayoutRegions::none(),
-            fold: ViewportFold::continuous(),
-            keyboard_height: 0.0,
-            keyboard_gap: 0.0,
-            window_content: None,
-            screen: None,
-            titlebar_area: None,
-        }
-    }
 }
 
 impl LayoutEnv {

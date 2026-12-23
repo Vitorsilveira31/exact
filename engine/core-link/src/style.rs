@@ -45,6 +45,10 @@ fn safe_area(value: &Value, column: Column) -> Option<Declaration> {
         match Policy::from_plan(value.as_str()?, auto)? {
             Policy::Ignore(p) => StyleValue::Keyword(p.bits()),
             Policy::Padding(edges) => StyleValue::SafePadding(edges),
+            Policy::Additional(waiver, edges) => StyleValue::SafeAdjustment(waiver.bits(), edges),
+            Policy::Controller(waiver, edges) => {
+                StyleValue::ControllerAdjustment(waiver.bits(), edges)
+            }
         },
     ))
 }
@@ -908,17 +912,7 @@ fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
     if let Some((_, id)) = stack_keys(plan).find(|(k, _)| *k == key) {
         return Some(id);
     }
-    match family.to_ascii_lowercase().as_str() {
-        "system-ui" | "-apple-system" => Some(0),
-        "ui-sans-serif" => Some(1),
-        "sans-serif" => Some(2),
-        "ui-serif" => Some(3),
-        "serif" => Some(4),
-        "ui-monospace" => Some(5),
-        "monospace" => Some(6),
-        "ui-rounded" => Some(7),
-        _ => None,
-    }
+    exact_core_plan::generic_font_stack(family).map(|(_, index)| index)
 }
 
 #[cfg(test)]

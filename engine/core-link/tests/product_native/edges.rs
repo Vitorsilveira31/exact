@@ -757,3 +757,32 @@ component App
         }
     }
 }
+
+#[test]
+fn apple_products_keep_signed_adjustments_with_independent_waivers() {
+    let plan = contract::compile(
+        r#"
+component App
+  state active = true
+  state reach = true
+  action toggle
+    active = !active
+    reach = !reach
+  view
+    column
+      column -exact-additional-safe-area="-0.5px 1px"
+      column -exact-additional-safe-area=(active ? "0 0 -20px" : "0") -exact-safe-area-ignore=(reach ? "container bottom" : "none")
+      button "Toggle" press=toggle
+"#,
+    ).unwrap();
+    for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
+        let product = emit(&plan, false, false, true, true).unwrap();
+        for expected in [
+            "SafeAdjustment(0, [-32, 64, -32, 64])",
+            "SafeAdjustment(4, [0, 0, -1280, 0])",
+            "SafeAdjustment(0, [0, 0, 0, 0])",
+        ] {
+            assert!(product.contains(expected), "missing {expected}");
+        }
+    }
+}

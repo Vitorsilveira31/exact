@@ -753,3 +753,146 @@ fn signed_appkit_sheet_reports_preserve_raw_insets_and_withdraw_layout_clearance
         assert!(engine.take_revision().unwrap().is_none());
     }
 }
+
+#[test]
+fn signed_box_adjustment_changes_only_the_band_passed_to_children() {
+    let plan = compile(
+        r#"
+style AddBottom
+  -exact-additional-safe-area="0 0 20px 0"
+style TakeBottom
+  -exact-additional-safe-area="0 0 -20px 0"
+routes nav
+  home "/"
+component App
+  state mode = 0
+  action cycle
+    mode = (mode + 1) % 3
+  view
+    main width="100%" height="100%"
+      for page in stack(nav) key=page.id
+        column navigationKey=`${page.id}` position="absolute" inset=0 testId="page"
+          button "Cycle" press=cycle testId="cycle"
+          column flex=1
+          column height=90 -exact-safe-area-ignore="container bottom" class=(mode == 1 ? AddBottom : mode == 2 ? TakeBottom : none) testId="box"
+            column flex=1 -exact-safe-area-ignore="container bottom" padding-bottom="calc(var(--exact-safe-area-inset-bottom) + 8px)" testId="child"
+              column flex=1 testId="probe"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "page");
+    for bottom in [34., 12., 0., 34.] {
+        let sample = OwnerSample {
+            width: 402.,
+            height: 874.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                bottom,
+                ..Default::default()
+            },
+        };
+        assert!(matches!(
+            engine.update_owner(page, Some(sample)),
+            Verdict::Accepted | Verdict::Idle
+        ));
+        sync_snapshot(&mut engine, &mut scene);
+        for delta in [0., 20., -20.] {
+            let expected = (bottom + delta).max(0.);
+            let mut read = |id| {
+                let key = mounted(&mut engine, &scene, id);
+                engine.local_safe_area(key).unwrap().bottom
+            };
+            assert_eq!(read("box"), bottom);
+            assert_eq!(read("child"), expected);
+            let mut frame = |id| node_frame(&mut engine, &scene, id);
+            let (_, top, _, height) = frame("box");
+            assert_eq!((top, height), (784. - bottom, 90. + bottom));
+            assert_eq!(frame("child"), (0., 0., 402., height));
+            assert_eq!(
+                frame("probe").3,
+                height - expected - 8.,
+                "bottom {bottom} delta {delta}"
+            );
+            let node = node_id(&mut engine, "cycle");
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+            sync_snapshot(&mut engine, &mut scene);
+        }
+    }
+}
+
+#[test]
+fn route_adjustment_waits_for_the_native_report_without_charging_children_twice() {
+    let plan = compile(
+        r#"
+style AddTop
+  -exact-additional-safe-area="20px 0 0"
+style TakeTop
+  -exact-additional-safe-area="-20px 0 0"
+routes nav
+  home "/"
+component App
+  state mode = 0
+  action cycle
+    mode = (mode + 1) % 3
+  view
+    main width="100%" height="100%"
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` position="absolute" inset=0 class=(mode == 1 ? AddTop : mode == 2 ? TakeTop : none) testId="page"
+          column testId="probe" height=110 padding-top="var(--exact-safe-area-inset-top)"
+            button "Cycle" testId="cycle" press=cycle
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "page");
+    let sample = |top| OwnerSample {
+        width: 402.,
+        height: 874.,
+        cover: 1,
+        safe_area: SafeAreaInsets {
+            top,
+            ..Default::default()
+        },
+    };
+    let mut previous = 68.;
+    engine.update_owner(page, Some(sample(previous)));
+    sync_snapshot(&mut engine, &mut scene);
+    for top in [88., 48., 68.] {
+        let node = node_id(&mut engine, "cycle");
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node }),
+            Verdict::Queued
+        );
+        let result = engine.run();
+        assert!(matches!(result, Verdict::Accepted | Verdict::Idle));
+        sync_snapshot(&mut engine, &mut scene);
+        #[cfg(exact_native)]
+        assert_eq!(
+            scene
+                .row::<exact_scene::ControllerMargins>(page.node)
+                .map(|p| p.0.additional_top),
+            (top != 68.).then_some(top - 68.)
+        );
+        let probe = mounted(&mut engine, &scene, "probe");
+        assert_eq!(engine.local_safe_area(probe).unwrap().top, previous);
+        assert_eq!(node_frame(&mut engine, &scene, "cycle").1, previous);
+        assert_eq!(
+            engine.update_owner(page, Some(sample(top))),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(engine.local_safe_area(probe).unwrap().top, top);
+        assert_eq!(node_frame(&mut engine, &scene, "cycle").1, top);
+        assert_eq!(engine.update_owner(page, Some(sample(top))), Verdict::Idle);
+        previous = top;
+    }
+}

@@ -61,13 +61,13 @@ pub struct OwnerBlock {
     pub regions: Option<[[i32; 4]; 5]>,
 }
 
-/// Distances from one reader to the padding boxes between it and its
+/// Distances from one reader to the reserving boxes between it and its
 /// controller or scroll view. An ordinary path allocates nothing.
 #[derive(Default)]
-pub struct PaddingPath(alloc::vec::Vec<([i64; 2], Constraints, [u16; 4])>);
+pub struct PaddingPath(alloc::vec::Vec<([i64; 2], Constraints, [i32; 4])>);
 
 impl PaddingPath {
-    pub fn push(&mut self, offset: [i64; 2], width: i32, height: i32, edges: [u16; 4]) {
+    pub fn push(&mut self, offset: [i64; 2], width: i32, height: i32, edges: [i32; 4]) {
         self.0.push((offset, Constraints { width, height }, edges));
     }
 
@@ -95,26 +95,19 @@ impl PaddingPath {
         let mut result = outer;
         for ([x, y], size, edges) in self.0.into_iter().rev() {
             let mut band = result.map_or([0; 4], |(owner, left, top)| {
-                owner.overlap(
-                    left - x,
-                    top - y,
-                    i64::from(size.width),
-                    i64::from(size.height),
-                )
+                let (w, h) = (i64::from(size.width), i64::from(size.height));
+                owner.overlap(left - x, top - y, w, h)
             });
             for (depth, edge) in band.iter_mut().zip(edges) {
-                *depth = depth.saturating_add(i32::from(edge));
+                *depth = depth.saturating_add(edge).max(0);
             }
-            result = Some((
-                OwnerBlock {
-                    size,
-                    band,
-                    reserved: 15,
-                    ..Default::default()
-                },
-                x,
-                y,
-            ));
+            let local = OwnerBlock {
+                size,
+                band,
+                reserved: 15,
+                ..Default::default()
+            };
+            result = Some((local, x, y));
         }
         result
     }
@@ -343,11 +336,6 @@ impl super::LayoutRow {
                 flags |= (width as u8) << 4;
             }
         }
-        #[cfg(exact_native)]
-        if matches!(style.extension(StylePropId::SAFE_AREA), Some(StyleValue::Keyword(bits)) if bits & 4 != 0)
-        {
-            flags |= super::IGNORES_BOTTOM;
-        }
         flags
     }
 }
@@ -445,9 +433,38 @@ pub type LayoutFlush<'a> =
 /// A closing host keeps polling this queue until it reports that storage is empty.
 pub type LayoutRetirement = Box<dyn FnMut() -> bool>;
 
+/// A reader that changed its computed layout on the final pass. Depths are
+/// top, right, bottom, left and keyboard clearance in layout units.
+pub type InsetChange = (SlotId, usize, i32, i32);
+
+// The session, driver and host share the core's diagnostic selection.
+#[cfg(exact_layout_diagnostics)]
+#[derive(Default)]
+pub struct InsetChanges {
+    pub reads: u8,
+    pub changes: alloc::vec::Vec<InsetChange>,
+}
+#[cfg(not(exact_layout_diagnostics))]
+pub type InsetChanges = ();
+
+#[cfg(exact_layout_diagnostics)]
+#[macro_export]
+macro_rules! layout_diagnostics {
+    ($($body:tt)*) => { $($body)* };
+}
+#[cfg(not(exact_layout_diagnostics))]
+#[macro_export]
+macro_rules! layout_diagnostics {
+    ($($body:tt)*) => {};
+}
+
 /// Per-session persistent layout driver. All mutations and flushes between `begin`
 /// and `commit`/`rollback` are transactional (LLP 1190 C5).
 pub trait LayoutDriver: core::any::Any {
+    #[cfg(exact_layout_diagnostics)]
+    fn inset_changes(&self) -> &[InsetChange] {
+        &[]
+    }
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.
     fn set_text_source(&mut self, source: &TextSource);
