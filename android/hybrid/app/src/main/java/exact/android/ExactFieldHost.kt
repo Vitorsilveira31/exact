@@ -678,6 +678,7 @@ internal class ExactFieldHost(
         bindings[id] = binding
         setEditTextSafely(binding, node.text, preserveCursor = false)
         rootLayout.addView(edit)
+        if (NATIVE_CONTROLS) edit.standFor(id)
         return binding
     }
 
