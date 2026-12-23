@@ -159,9 +159,13 @@ presentation separate. Reserve intrinsic
 `fit-content` measurement for a sheet with a content-driven height.
 
 Use the immediate presenter for nested sheets. Follow the presented
-controller through detents, adaptation and dismissal. Determine docking
-at the screen controller. A floating keyboard can span a narrower
-child and touch its bottom. Convert the docked rectangle into the
+controller through detents, adaptation and dismissal. When a dialog
+and a modal route overlap, check both orders of presentation. A new
+panel waits for a live presenter. Check that cancelling dismissal keeps
+the original content attached.
+
+Determine docking at the screen controller. A floating keyboard can
+span a narrower child and touch its bottom. Convert the docked rectangle into the
 child’s coordinates before intersecting it with the child’s bounds. When
 the system has already enlarged or moved the sheet, clear only the
 remaining overlap. A 34-point bottom band inside 200 points of docked
