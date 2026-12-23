@@ -263,11 +263,11 @@ impl ColdControls {
             early.playback,
             "&&(halted!==false||load.stop!==(load.plays|0))",
         );
-        let load = choose(
-            early.commands(),
-            ",load=n._load??={}",
-            pick(early.sources, ",load=n._load"),
-        );
+        let load = match (early.commands(), early.sources) {
+            (true, true) => ",load=n._load??={src:n.getAttribute('src')}",
+            (true, false) => ",load=n._load??={}",
+            (false, sources) => pick(sources, ",load=n._load"),
+        };
         let hold = match (early.playback, early.times) {
             (true, true) => "n._early=halted??currentTime;",
             (true, false) => "n._early=halted;",
@@ -303,8 +303,9 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     }
     let early = cold.early;
     let source = include_str!("media.js");
-    let source = crate::routes::select_template(source, "media.early", early.playback);
-    let source = crate::routes::select_template(&source, "media.auto", early.autoplay);
+    // A part for `autoplay` is inside one for early events, so its choice comes first.
+    let source = crate::routes::select_template(source, "media.auto", early.autoplay);
+    let source = crate::routes::select_template(&source, "media.early", early.playback);
     let source = crate::routes::select_template(&source, "media.times", early.times);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
     crate::events::compact_script(&source)

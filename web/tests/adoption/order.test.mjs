@@ -1,6 +1,6 @@
 import {afterAll, expect, test} from 'bun:test';
 import {observedBrowser} from './observed-browser.mjs';
-import {activateLoaded, publications, site} from './sites.mjs';
+import {activateLoaded, activationScript, publications, site} from './sites.mjs';
 import {contract} from './shapes.mjs';
 
 const docs = new Map();
@@ -261,6 +261,24 @@ const several = `component App:
       button "Next" press=next testId="next"
       button "Play" press=press testId="press"
       text \`\${starts} \${at}\`
+`;
+// The page keeps the source that a press took. The row can also change what is above the player.
+const stored = `component App:
+  state source = "/sound.wav" persist
+  state extra = false persist
+  state heard = ""
+  action played:
+    heard = \`\${heard}play;\`
+  action next:
+    source = "/sound.wav?2"
+    extra = true
+  view:
+    column:
+      if extra:
+        text "Extra"
+      video src=source loop=true muted=true paused=false play=played testId="player"
+      button "Next" press=next testId="next"
+      text heard testId="heard"
 `;
 // Lists what the script does to a player.
 const command = n => {
@@ -682,6 +700,48 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       }
     } finally {loaded.resolve();origin.close();await browser.close();}
   },15000);
+
+  // Someone starts the player just before the script, whose first command then comes before the event.
+  for (const [app,source,says] of [['both',automatics.both,'play;'],['starts',automatics.starts,'play;'],['chosen',chosen,'plays']])
+    test([engine,mode,'a start that the script has yet to hear of',app].join('/'),async()=>{
+      const origin=site(publication('media',app==='chosen'?app:'automatic-'+app,mode,source),'script',html=>{
+        const {bodyStart}=activationScript(html);
+        return html.slice(0,bodyStart)+"document.querySelector('[data-testid=player]').play();"+html.slice(bodyStart);
+      });
+      const browser=await observedBrowser(engine),page=await browser.newPage(),loaded=Promise.withResolvers();
+      try {
+        // `autoplay` waits for the sound.
+        await page.route('**/sound.wav',async route=>{await loaded.promise;await play(route);});
+        await page.goto(origin.url,{waitUntil:'commit'});
+        await origin.requested;
+        const video=page.getByTestId('player'),heard=page.getByTestId('heard');
+        await video.click();
+        origin.release();
+        await heard.filter({hasText:says}).waitFor();
+        loaded.resolve();
+        await video.evaluate(n=>new Promise(done=>n.addEventListener('timeupdate',done,{once:true})));
+        expect([await heard.textContent(),await video.evaluate(n=>n.paused)]).toEqual([says,false]);
+      } finally {loaded.resolve();origin.close();await browser.close();}
+    },15000);
+
+  for (const [doc,source] of [['stored',stored],['stored-alone',stored.replace('      if extra:\n        text "Extra"\n','')]])
+    test([engine,mode,'a stored source plays, whatever someone did before',doc].join('/'),async()=>{
+      const origin=site(publication('media',doc,mode,source),'back');
+      const browser=await observedBrowser(engine),page=await browser.newPage();
+      try {
+        await page.route('**/sound.wav*',play);
+        await page.goto(origin.url);
+        await page.getByTestId('next').click();
+        await page.waitForFunction(()=>localStorage.length===2);
+        await page.goto(origin.url,{waitUntil:'commit'});
+        await origin.requested;
+        const video=page.getByTestId('player'),heard=page.getByTestId('heard');
+        await video.evaluate(n=>n.play());
+        origin.release();
+        await heard.filter({hasText:'play;'}).waitFor();
+        expect([await heard.textContent(),await video.evaluate(n=>[n.paused,new URL(n.src).search])]).toEqual(['play;',[false,'?2']]);
+      } finally {origin.close();await browser.close();}
+    },15000);
 
   test([engine,mode,'a player that someone stopped or moved stays there'].join('/'),async()=>{
     const origin=site(publication('media','stopped',mode,stopped),'script');

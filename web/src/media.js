@@ -154,8 +154,10 @@ function mediaSync(el, props = {}) {
   if (st.retired) return;
   const prev = st.applied;
   st.props = props;
-  const srcChanged = 'src' in prev && props.src !== prev.src;
+  let srcChanged = 'src' in prev && props.src !== prev.src;
   /*media.loads{*/
+  // The first command can be for a source that the page had stored, not for the published one.
+  if (prev === mediaInitial) srcChanged = 'src' in props && props.src != (el._load?.src ?? el.getAttribute('src'));
   if (srcChanged) {
     el._load = {};
     el._early = undefined;
@@ -181,8 +183,17 @@ function mediaSync(el, props = {}) {
     else if (!el.readyState) st.seek = v;
     else mediaSet(el, 'currentTime', v);
   }
+  /*media.early{*/
+  // A start whose event is still on its way counts like one in the log. Where `autoplay` can
+  // start the element, the pointer or the focus on it tells that a person did.
+  const begun = prev === mediaInitial && !srcChanged && !el.paused && el._early === undefined/*media.auto{*/ && (!el.autoplay || navigator.userActivation?.isActive && el.matches(':hover,:focus-within'))/*}else{*//*}media.auto*/;
+  if (begun) (el._load ??= {}).plays = 1;
+  /*}else{*//*}media.early*/
   mediaSyncVisibility(el, st);
   mediaSyncPlayback(el, st);
+  /*media.early{*/
+  if (begun) el._load.plays = 0;
+  /*}else{*//*}media.early*/
   st.applied = { ...props };
 }
 
