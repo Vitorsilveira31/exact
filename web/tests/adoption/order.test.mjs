@@ -234,8 +234,12 @@ const header = 'UklGRsQPAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAPAAA=';
 const sound = Buffer.concat([Buffer.from(header, 'base64'), Buffer.alloc(4000, 128)]);
 const report = () => {
   window.reported = [];
-  for (const type of ['load','error','durationchange','timeupdate','ended']) document.addEventListener(type, ({isTrusted,target:n}) => {
-    if (isTrusted && n.matches('img,video,audio')) reported.push([n.localName, type, type === 'timeupdate' ? n.currentTime : n.duration]);
+  window.events = [];
+  for (const type of ['load','error','durationchange','timeupdate','ended']) document.addEventListener(type, event => {
+    const {isTrusted,target:n} = event;
+    if (!isTrusted || !n.matches('img,video,audio')) return;
+    reported.push([n.localName, type, type === 'timeupdate' ? n.currentTime : n.duration]);
+    events.push(new WeakRef(event));
   }, true);
 };
 const has = event => reported.some(([name,type]) => name + ' ' + type === event);
@@ -510,6 +514,12 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await heard.waitFor();
       expect(await heard.textContent()).toBe(expected);
       expect(requested).toBe(split);
+      if(engine==='chromium'){
+        // The page keeps no event that it has delivered.
+        const session=await page.context().newCDPSession(page);
+        await session.send('HeapProfiler.collectGarbage');
+        expect(await page.evaluate(()=>events.filter(event=>event.deref()).length)).toBe(0);
+      }
     } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
   },15000);
 

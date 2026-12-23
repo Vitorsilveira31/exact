@@ -418,7 +418,7 @@ fn published(app: &Path, work: PublicationWork) -> (serde_json::Value, BTreeMap<
 
 /// The documents of a route share a module, whichever of them record media events, and the boot
 /// of those that do holds the events. Each logs the edits of its fields when one of them records.
-/// A document that keeps its script inline has no boot.
+/// A document that keeps its script inline has no boot, and no log that only another one needs.
 #[test]
 fn media_events_are_held_for_the_documents_that_record_them() {
     const ROUTE: &str = "page/one/index.html page/three/index.html page/two/index.html";
@@ -429,9 +429,12 @@ fn media_events_are_held_for_the_documents_that_record_them() {
     let elsewhere = &format!("if top(nav).name != \"page\":\n        {press}");
     let edits = "input value=name input=write aria-label=\"Name\"";
     let sends = &format!("{edits} submit=hear");
-    let once = &format!(
-        "if top(nav).name == \"page\" && top(nav).params.slug == \"one\":\n        {sends}"
-    );
+    let page = |slug: &str, field: &str| {
+        let test = format!("top(nav).name == \"page\" && top(nav).params.slug == \"{slug}\"");
+        format!("if {test}:\n        {field}")
+    };
+    let once = &page("one", sends);
+    let apart = &page("two", edits);
     for (test, press, field, recording, logging, split) in [
         (
             "top(nav).name == \"home\"",
@@ -451,6 +454,7 @@ fn media_events_are_held_for_the_documents_that_record_them() {
             "404.html index.html page/one/index.html",
             2,
         ),
+        (pages, elsewhere, apart, PAGES, "404.html index.html", 2),
         (pages, "", edits, PAGES, ROUTE, 5),
         ("heard > 0", "", edits, "", "", 5),
     ] {
@@ -494,9 +498,11 @@ component App:
                 .join(" ")
         };
         let runtime = &regions["continuation"].as_str().unwrap()[1..];
-        // The route's documents keep their scripts. The one with an image and no field has no log.
+        // With two boots, the route's documents keep their scripts. One without a log sends its events.
+        let unlogged = recording.split(' ').filter(|page| !logging.contains(page));
+        let unlogged = unlogged.collect::<Vec<_>>().join(" ");
         let (holding, sender) = match (split, recording) {
-            (2, _) => ("", "page/three/index.html"),
+            (2, _) => ("", unlogged.as_str()),
             (_, "") => ("", ""),
             _ => (recording, runtime),
         };

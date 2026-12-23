@@ -6,9 +6,8 @@ use crate::{
     control::ColdControls,
     expr::{lower, Scope},
     plan::{first_prop, Plan},
-    projection::{nodes::reads_control, props},
+    projection::props,
 };
-use exact_core_engine::DevStyleSnapshot;
 use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{BindingKind, NodesRow};
 use std::collections::BTreeSet;
@@ -148,34 +147,21 @@ pub(crate) fn parts(records: bool, inline: bool) -> [(&'static str, bool); 2] {
 impl ColdControls {
     /// Takes what the script needs for the media events in `early`. In a module, the script has
     /// the parts of every document between marks, so that all documents write the same one.
-    pub(crate) fn hear(
-        &mut self,
-        plan: &Plan,
-        early: &mut Early,
-        census: &crate::census::Census,
-        runner: &DevStyleSnapshot,
-    ) {
+    pub(crate) fn hear(&mut self, plan: &Plan, early: &mut Early, census: &crate::census::Census) {
         // An embedding module writes the markup and attaches the actions in one task.
         if census.embed.is_some() {
             *early = Early::default();
         }
-        let module = census.data_regions && plan.facts.cold_region.is_none();
         let hears = |node: &NodesRow| !crate::active::events::media(plan, node).is_empty();
-        self.shared = module && plan.view_nodes().any(|(_, node)| hears(&node));
-        // The documents of a route run one script, so what any of them shows counts for it.
-        let shared = self.shared;
-        let route = |test: &dyn Fn(usize, &NodesRow) -> bool| {
-            shared && crate::regions::siblings_have(plan, runner, test)
-        };
-        let chooses = |site, node: &NodesRow| {
-            crate::control::row_kind(plan, site, node) == 1 && reads_control(plan, node)
-        };
-        self.media = !early.kinds.is_empty() || route(&|_, node| hears(node));
-        self.choice_reader |= self.media
-            && !(self.press || self.submit)
-            && !crate::control::admission::outside(plan)
-            && route(&chooses);
-        self.early = pick(!shared, early.needs);
+        self.shared = census.data_regions
+            && plan.facts.cold_region.is_none()
+            && plan.view_nodes().any(|(_, node)| hears(&node));
+        self.media = !early.kinds.is_empty();
+        if let Some(choices) = census.shared_log {
+            self.media = true;
+            self.choice_reader |= choices;
+        }
+        self.early = pick(!self.shared, early.needs);
     }
 
     fn part(self, name: &str, text: &str) -> String {
@@ -255,8 +241,7 @@ impl ColdControls {
             (true, false) => "n._early=halted;",
             (false, times) => pick(times, "n._early=currentTime;"),
         };
-        let sample =
-            pick(self.ordered(), "sample();").to_owned() + pick(self.choices(), "sampleChoices();");
+        let sample = pick(self.ordered() || self.choices(), "log.sample();");
         let push = pick(module, HELD).to_owned() + "log.push([n,send]);";
         let source = include_str!("control/early-media.js");
         crate::routes::select_template(source, "control.sources", early.sources)
@@ -273,7 +258,7 @@ impl ColdControls {
                 "/*control.free*/",
                 pick(!hold.is_empty(), "n._early=undefined;"),
             )
-            .replace("/*control.sample*/", &sample)
+            .replace("/*control.sample*/", sample)
             .replace("/*control.push*/", &push)
     }
 }

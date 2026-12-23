@@ -366,8 +366,7 @@ pub(crate) fn split(
     };
     let moved = !views.is_empty();
     let media = placed.iter().any(|(file, index, _)| {
-        modules.contains_key(plan.str(plan.routes[*index].name))
-            && census.early_media.contains(file)
+        modules.contains_key(plan.str(plan.routes[*index].name)) && census.records_media(file)
     });
     let early = crate::media::parts(media, false);
     let library = library
@@ -441,7 +440,7 @@ pub(crate) fn split(
         let route = plan.str(plan.routes[index].name);
         let Some(template) = templates.get(route) else {
             // Its own script stands in for the boot the activation names.
-            let own = census.early_media.contains(&file);
+            let own = census.records_media(&file);
             let body = activation_body(html, range.clone(), &file)?;
             let inline = format!(
                 "{}const regionScript=document.currentScript;{}{}",
@@ -481,7 +480,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let media = census.early_media.contains(&file);
+        let media = census.records_media(&file);
         let boot = boot(&runtime, &routes, mouse, media);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));

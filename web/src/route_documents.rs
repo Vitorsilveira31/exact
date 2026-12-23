@@ -512,8 +512,12 @@ pub(crate) fn project(
         if (page.activation_module || shared.cache_session) && !page.activation.is_empty() {
             out.activations
                 .insert(file.clone(), html.len() - page.activation.len()..html.len());
-            if page.activation_module && !page.media.kinds.is_empty() {
-                census.early_media.insert(file.clone());
+            if page.activation_module {
+                // A second projection with a shared log leaves what the document itself needs.
+                census
+                    .cold_documents
+                    .entry(file.clone())
+                    .or_insert(page.cold);
             }
         }
         if census.split_regions {
@@ -561,6 +565,76 @@ pub(crate) fn project(
         );
     }
     Ok(())
+}
+
+/// Projects again the documents of each route that can share a script only if all of them keep a
+/// log. The media events of some need one, and the others hear none or have no control in it.
+pub(crate) fn project_logged(
+    shared: &Shared<'_>,
+    plan: &plan::Plan<'_>,
+    census: &mut census::Census,
+    snapshot: Option<&snapshot::Snapshot>,
+    without_drawing: Option<&plan::Plan<'_>>,
+) -> Result<Vec<Out>, Box<Diagnostic>> {
+    let mut routes = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
+    for (url, file) in shared.routes {
+        let Some(cold) = census.cold_documents.get(file) else {
+            continue;
+        };
+        let route = plan.route_pattern(url);
+        let route = route.or_else(|| plan.route_index().fallback());
+        let (docs, colds) = routes.entry(route).or_default();
+        docs.push((url.clone(), file.clone()));
+        colds.push(*cold);
+    }
+    let mut logged = Vec::new();
+    for (docs, colds) in routes.into_values() {
+        let log = |cold: &control::ColdControls| (cold.actions(), cold.choice_reader);
+        // A press or a submit keeps a log of its own, which the other documents would not have.
+        if !colds.iter().any(|cold| cold.actions())
+            || colds.iter().any(|cold| cold.press || cold.submit)
+            || colds.windows(2).all(|pair| log(&pair[0]) == log(&pair[1]))
+        {
+            continue;
+        }
+        census.shared_log = Some(colds.iter().any(|cold| cold.choice_reader));
+        let alone = Alone {
+            snapshot,
+            without_drawing,
+            readers: &mut Default::default(),
+        };
+        let mut out = Out::default();
+        project(shared, plan, census, &docs, alone, &mut out)?;
+        logged.push(out);
+    }
+    census.shared_log = None;
+    Ok(logged)
+}
+
+/// Takes the documents of each route in `logged` that then have the same script. The others keep
+/// the script that they need by themselves.
+pub(crate) fn take_logged(
+    logged: Vec<Out>,
+    census: &mut census::Census,
+    files: &mut BTreeMap<String, Vec<u8>>,
+    activations: &mut BTreeMap<String, std::ops::Range<usize>>,
+) {
+    for mut out in logged {
+        census.css_sheet.finalize_files(
+            &out.document_files,
+            &mut out.files,
+            &mut out.region_scripts,
+            &mut out.activations,
+            &mut census.boots,
+        );
+        let scripts = out.activations.iter();
+        let mut scripts = scripts.map(|(file, range)| &out.files[file][range.clone()]);
+        let first = scripts.next();
+        if scripts.all(|script| Some(script) == first) {
+            files.extend(out.files);
+            activations.extend(out.activations);
+        }
+    }
 }
 
 /// Only independent release documents can run on different threads.

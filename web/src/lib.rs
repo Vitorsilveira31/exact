@@ -1041,6 +1041,13 @@ fn prepare_inner(
         };
         route_documents::project(&shared, &plan, census, &routes, alone, &mut out)?;
     }
+    let logged = route_documents::project_logged(
+        &shared,
+        &plan,
+        census,
+        snapshot.as_ref(),
+        without_drawing.as_ref(),
+    )?;
     OpenStage::Assemble.report(options, census)?;
     let route_documents::Out {
         mut files,
@@ -1064,6 +1071,7 @@ fn prepare_inner(
         &mut activations,
         &mut census.boots,
     );
+    route_documents::take_logged(logged, census, &mut files, &mut activations);
     if cache_session {
         output::cache_session(&mut files, &activations);
     }

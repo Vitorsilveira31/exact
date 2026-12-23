@@ -259,13 +259,17 @@ pub(crate) fn cold_doors(
     if active && (cold.actions() || cold.reader || recording) {
         (cold.actions() || cold.reader).then(admission::writer);
         let mut script = String::from(RECORDER);
+        // The listener of the media events stays on the root, so it closes over nothing of the
+        // log, which has a block of its own.
+        if recording {
+            script.push_script(&cold.recorder(media, module));
+        }
+        let apart = recording && cold.actions();
+        script.push_if(apart, "{");
         script.push_if(cold.actions(), "const q=r._log=[];");
         script.push_if(recording && !cold.actions(), "r._media=[];");
         let sample = pick(cold.ordered(), "sample();");
         let choices = cold.choices();
-        if recording {
-            script.push_script(&cold.recorder(media, module));
-        }
         if cold.ordered() {
             let fields = format!(
                 "{}{}",
@@ -334,9 +338,15 @@ pub(crate) fn cold_doors(
                 &include_str!("control/early-composition.js").replace("/*control.edit*/", edit),
             );
         }
-        if cold.routed && (cold.ordered() || choices) {
+        let watched = cold.routed && (cold.ordered() || choices);
+        if watched || apart && (cold.ordered() || choices) {
             let discrete = pick(choices, "sampleChoices();");
-            script.push_str(&format!("r._sample=()=>{{{sample}{discrete}}};const watch=r._watch=new AbortController();for(const type of ['beforeinput','pointerdown','keydown','compositionstart'])r.addEventListener(type,r._sample,{{capture:true,signal:watch.signal}});"));
+            let of_log = pick(apart, "q.sample=");
+            let of_root = pick(watched, "r._sample=");
+            script.push_str(&format!("{of_log}{of_root}()=>{{{sample}{discrete}}};"));
+        }
+        if watched {
+            script.push_str("const watch=r._watch=new AbortController();for(const type of ['beforeinput','pointerdown','keydown','compositionstart'])r.addEventListener(type,r._sample,{capture:true,signal:watch.signal});");
             script.push_str("const input=r.oninput;r.oninput=null;addEventListener('input',e=>{if(e.target instanceof Node&&r.contains(e.target))input(e);},{capture:true,signal:watch.signal});");
         }
         if cold.actions() && !unread.is_empty() {
@@ -373,6 +383,7 @@ pub(crate) fn cold_doors(
         if retain_focus {
             script.push_script(focus);
         }
+        script.push_if(apart, "}");
         // Native history restoration counts this position, even if scripts were blocked.
         script.push_str("s.replaceWith('');}</script>");
         html.insert_str(0, &owned(&script));

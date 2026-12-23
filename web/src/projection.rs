@@ -414,8 +414,7 @@ pub(crate) fn project_plan<'p>(
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
         page.cold.cut(plan, &facts);
     }
-    page.cold
-        .hear(plan, &mut page.media, context.census, runner);
+    page.cold.hear(plan, &mut page.media, context.census);
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
