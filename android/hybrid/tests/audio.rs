@@ -38,8 +38,8 @@ fn the_list_follows_each_sound_and_its_page() {
 routes nav
   home "/" Home
     detail "/detail" Detail
-    sheet "/sheet" Sheet modal
-    full "/full" Sheet fullscreen
+    sheet "/sheet" modal Sheet
+    full "/full" fullscreen Sheet
   notfound NotFound
 
 component App

@@ -120,7 +120,7 @@ fn the_build_stages_every_kind_of_sound_for_an_app_with_an_audio() {
     let sounds = "a.mp3 b.m4a c.aac d.wav e.flac f.ogg";
     assert_eq!(run(&assets, "with", "1"), (true, sounds.into()));
     assert_eq!(run(&assets, "without", "0"), (true, String::new()));
-    assert_eq!(run(&upper, "upper", "1"), (false, String::new()));
+    assert_eq!(run(&upper, "refused", "1"), (false, String::new()));
     std::fs::remove_dir_all(stage).unwrap();
 }
 
