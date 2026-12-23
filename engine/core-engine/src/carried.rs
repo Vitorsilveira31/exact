@@ -980,16 +980,19 @@ pub(super) fn uses_pointer(uses: &exact_core_plan::Counts) -> bool {
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
-pub(super) fn keyboard_hints(carried: &dyn Set, node: u32, sides: &mut exact_scene::Sides) {
-    let (rank, explicit) = match carried.get(PropId::TabIndex as u16) {
+pub(super) fn keyboard_hints(
+    carried: Option<&dyn Set>,
+    paste: bool,
+    node: u32,
+    sides: &mut exact_scene::Sides,
+) {
+    let get = |id: PropId| carried?.get(id as u16);
+    let (rank, explicit) = match get(PropId::TabIndex) {
         Some(Value::Int(rank)) => (*rank, 1),
         _ => (0, 0),
     };
-    let retain = matches!(
-        carried.get(PropId::RetainFocus as u16),
-        Some(Value::Bool(true))
-    );
-    let activation = match carried.get(PropId::ReturnPresses as u16) {
+    let retain = matches!(get(PropId::RetainFocus), Some(Value::Bool(true)));
+    let activation = match get(PropId::ReturnPresses) {
         Some(Value::Str(policy)) => policy.with_str(|word| match word {
             "descendants" => 2,
             "none" => 1,
@@ -997,7 +1000,7 @@ pub(super) fn keyboard_hints(carried: &dyn Set, node: u32, sides: &mut exact_sce
         }),
         _ => 0,
     };
-    let flags = explicit | (u32::from(retain) << 1) | (activation << 2);
+    let flags = explicit | (u32::from(retain) << 1) | (activation << 2) | (u32::from(paste) << 4);
     if flags != 0 {
         crate::publication::side(sides, exact_scene::KeyboardHints::new(node, flags, rank));
     }
@@ -1245,19 +1248,24 @@ pub(crate) fn progress_valued_state(
 mod material_tests;
 
 #[cfg(exact_advisory)]
-pub(super) fn button_hint(
+pub(super) fn control_hint(
     kind: exact_scene::Kind,
+    role: Option<u32>,
     set: Option<&dyn Set>,
 ) -> Result<Option<String>, exact_core::CoreFault> {
-    use exact_scene::Kind::{Button, Pressable};
-    if !matches!(kind, Button | Pressable) {
+    use exact_scene::{Kind, Role};
+    let Some(hint) = set.and_then(|s| column_text(s, PropId::AccessibilityHint)) else {
         return Ok(None);
+    };
+    let role = role.unwrap_or(kind.role() as u32);
+    match kind {
+        Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
+        Kind::NativeView => return Ok(None),
+        _ if role == Role::Link as u32 || role == Role::Image as u32 => {}
+        _ => return Ok(None),
     }
-    let hint = set.and_then(|s| column_text(s, PropId::AccessibilityHint));
-    Ok(hint
-        .map(Text::try_string)
-        .transpose()?
-        .filter(|s| !s.is_empty()))
+    let hint = hint.try_string()?;
+    Ok((!hint.is_empty()).then_some(hint))
 }
 
 pub(super) fn display_fields(

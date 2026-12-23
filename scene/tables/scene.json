@@ -3839,7 +3839,7 @@
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
       "standalone": "advisory",
-      "source": "UIKit builds with button hints publish aria-description on buttons and pressables. Other builds publish title.",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -4372,7 +4372,7 @@
           "u32",
           [
             0,
-            11
+            27
           ]
         ],
         [
@@ -4381,7 +4381,7 @@
         ]
       ],
       "rules": {
-        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space."
+        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 4 marks a field with a `paste` handler."
       }
     },
     {
@@ -6203,6 +6203,10 @@
     [
       "file-cancel",
       48
+    ],
+    [
+      "paste",
+      49
     ]
   ],
   "geometry_events": [

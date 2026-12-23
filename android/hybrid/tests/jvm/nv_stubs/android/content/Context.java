@@ -11,6 +11,9 @@ public class Context {
     /** Holds the app's private folders. */
     public java.io.File storage = new java.io.File("no-storage");
 
+    public int edgePulls;
+    public int edgeReleases;
+
     public Resources getResources() { return resources; }
     public android.content.res.AssetManager getAssets() { throw new UnsupportedOperationException(); }
     public java.io.File getFilesDir() { return new java.io.File(storage, "files"); }
