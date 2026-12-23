@@ -244,7 +244,7 @@ pub(crate) struct Facts {
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,
     pub(crate) unscoped_dialog: Cell<bool>,
-    pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) tab_keys: crate::tab_keys::Selection,
     pub(crate) action_clock: OnceCell<bool>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
@@ -432,7 +432,7 @@ impl Facts {
             media,
             development,
             test_hooks,
-            authored_tab_keys,
+            tab_keys,
             route_options,
             app_id,
             tx_split,
@@ -470,7 +470,7 @@ impl Facts {
         target.live_style_choice = self.live_style_choice;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
-        target.authored_tab_keys = self.authored_tab_keys.clone();
+        target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
         target.tx_split = self.tx_split;
         target.variable_address = self.variable_address;

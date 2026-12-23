@@ -541,6 +541,11 @@ fn build_lazy_door_body(
     // activation again so the browser toggles the field and sends input and change.
     let controls = crate::projection::nodes::controlled(plan);
     let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
+    // Only the held Up click can request the last item on replay.
+    let up = pick(
+        plan.facts.tab_keys.script == Some(crate::tab_keys::Script::Menus),
+        "if(e._exactUp)e._exactUp();else ",
+    );
     let press = crate::tx_wake::replay_press(plan, controls);
     // While starting a session, distinguish live text from a completed edit.
     let text = plan.view_nodes().any(|(_, n)| managed_text(plan, &n));
@@ -558,7 +563,7 @@ function wake(){{if(aw)return api;aw=1;ac.abort();\
 api=_boot(1,iu);\
 {REPLAY_EDITS}\
 for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
-{press}}}\
+{up}{press}}}\
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\

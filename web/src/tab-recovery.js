@@ -44,13 +44,13 @@ function update(p){
     }
     if(lost)focused=null;
     if(take)stop?.focus();
+    /*menus{*/if(p===opened&&live.length){
+        opened=null;
+        if(!p.contains(active)&&(document.activeElement===document.body||active?.popoverTargetElement===p))
+            live.at(last===p?-1:0).focus();
+        if(p===last)last=null;
+    }/*}else{*//*}menus*/
 }
-/*menus{*/function enter(){
-    const item=state.get(opened)?.all.filter(eligible).at(opened===last?-1:0),from=doc.activeElement;
-    if(!item)return;
-    if(!opened.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===opened))item.focus();
-    opened=last=0;
-}/*}else{*//*}menus*/
 root.addEventListener('focusin',e=>update(group(focused=e.target)));
 root.addEventListener('focusout',({target,relatedTarget})=>{
     if(relatedTarget)focused=null;
@@ -73,16 +73,17 @@ new MutationObserver(records=>{
         if(attributeName&&!p&&target.childElementCount)scan(target,add);
     }
     dirty.forEach(update);
-    /*menus{*/enter();/*}else{*//*}menus*/
 }).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','aria-selected','aria-checked','inert','open','hidden','tabindex','style','class']});
 root.addEventListener('toggle',({target:p,newState})=>{
-    scan(p,update);
     /*menus{*/if(newState==='open'&&automatic(p)){
-        opened=p;
-        p.addEventListener('toggle',enter,{once:true});
+        p.addEventListener('toggle',()=>{
+            opened=p;
+            scan(p,update);
+        },{once:true});
     }else{
-        if(p===opened)opened=0;
-        if(p===last)last=0;
-    }/*}else{*//*}menus*/
+        if(p===opened)opened=null;
+        if(p===last)last=null;
+        scan(p,update);
+    }/*}else{*/scan(p,update);/*}menus*/
 },true);
 root.querySelectorAll(groups).forEach(update);

@@ -213,6 +213,8 @@ const recovery = {
     for(const [name,item] of [['ArrowDown','open'],['ArrowUp','save']]) {
       await opens(name,`${items(true)};${menu}.ontoggle=()=>{${items(false)}}`);
       assert.equal(await active(p),item,`${name}, items of the toggle action`);
+      await opens(name,`${node(item)}.disabled=true;${menu}.ontoggle=()=>{${items(false)}}`);
+      assert.equal(await active(p),item,`${name}, toggle changes the first or last eligible item`);
       await opens(name,`${items(true)};${menu}.ontoggle=null`);
       assert.equal(await active(p),'before');
       await p.evaluate(items(false));
@@ -747,9 +749,11 @@ export function tabStopTests({test,tab,afterAll}) {
     });
   }
   for(const [kind,name,item] of [
-    ['routed-menu','Enter','name'],['routed-menu','ArrowUp','date'],['routed-wake','mouse','sort']
+    ['routed-menu','Enter','name'],['routed-menu','ArrowUp','date'],
+    ['routed-menu','intercepted Up then Enter','name'],
+    ['routed-mouse','mouse','name'],['routed-wake','mouse','sort']
   ]){
-    test(`tab lists popover press before the script loads/${name}`,async()=>{
+    test(`tab lists popover press before the script loads/${kind}/${name}`,async()=>{
       await (built??=fixtures());
       const wake=kind==='routed-wake',initial=wake?'':'0';
       const site=join(output,kind,'release'),held=Promise.withResolvers();
@@ -759,14 +763,19 @@ export function tabStopTests({test,tab,afterAll}) {
       },async origin=>{
         const p=await tab();
         try {
-          if(wake){
-            await p.navigate(origin+'/');
-            await mouseClick(p,'sort');
-          }else{
+          if(wake)await p.navigate(origin+'/');
+          else{
             await p.call('Page.navigate',{url:origin+'/'});
             await fixtureReady(p,'menu button',`document.readyState==='interactive'&&!!${node('sort')}`);
+          }
+          if(name==='mouse')await mouseClick(p,'sort');
+          else{
             await focus(p,'sort');
-            await key(p,name);
+            if(name==='intercepted Up then Enter'){
+              await p.evaluate("document.addEventListener('click',e=>{e.preventDefault();e.stopPropagation()},{capture:true,once:true})");
+              await key(p,'ArrowUp','sort');
+              await key(p,'Enter','sort');
+            }else await key(p,name);
             await key(p,'KeyA','sort');
           }
           const presses=`${node('presses')}.textContent`;
@@ -790,6 +799,9 @@ export function tabStopTests({test,tab,afterAll}) {
     const brotli=body=>brotliCompressSync(body,{params:{
       [constants.BROTLI_PARAM_QUALITY]:11,[constants.BROTLI_PARAM_LGWIN]:22,
     }}).length;
+    const roving=readFileSync(join(output,'routed-roving','release','index.html'),'utf8');
+    assert.match(roving,/new MutationObserver/);
+    assert.doesNotMatch(roving,/popoverTargetElement|:popover-open|hidePopover/);
     for(const kind of ['routed-history','local-static','local-live']){
       const site=join(output,kind,'release'), page=readFileSync(join(site,'index.html'),'utf8');
       const scripts=[...page.matchAll(/<script(?: data-exact-tabs)?>document\.addEventListener\((?:'keydown'|"keydown"),[\s\S]*?<\/script>/g)];
@@ -807,7 +819,7 @@ export function tabStopTests({test,tab,afterAll}) {
     }
   },300000);
   for (const mode of ['release','dev']) {
-    test(`tab lists single menu item and authored toolbar keys/${mode}`,()=>serve('local-menu',mode,async p=>{
+    test(`tab lists single menu item and authored toolbar keys/${mode}`,()=>serve('routed-toolbar',mode,async p=>{
       for(const name of ['Enter','ArrowDown','ArrowUp']){
         await focus(p,'sort');
         await key(p,name);
@@ -832,6 +844,25 @@ export function tabStopTests({test,tab,afterAll}) {
       await key(p,'ArrowDown');
       await settle(p);
       assert.equal(await active(p),'name');
+    }),300000);
+    test(`tab lists leave focus set by the press action/${mode}`,()=>serve('routed-toolbar',mode,async p=>{
+      await focus(p,'search');
+      await key(p,'ArrowDown');
+      await settle(p);
+      assert.equal(await p.evaluate(`${node('search')}.popoverTargetElement.matches(':popover-open')`),true);
+      assert.equal(await active(p),'field');
+    }),300000);
+    test(`tab lists skip control snapshots on horizontal arrows/${mode}`,()=>serve('routed-toolbar',mode,async p=>{
+      await focus(p,'nested');
+      await p.evaluate(`(()=>{
+        const value=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
+        self.reads=0;
+        Object.defineProperty(${node('field')},'value',{...value,get(){reads++;return value.get.call(this)}});
+      })()`);
+      await key(p,'ArrowLeft','more');
+      assert.equal(await p.evaluate('reads'),0);
+      await key(p,'KeyA');
+      assert.ok(await p.evaluate('reads')>0,'a regular key samples the field');
     }),300000);
     test(`tab lists enter at the selected route after traversal/${mode}`,()=>serve('routed-roving',mode,async p=>{
       await click(p,'two');

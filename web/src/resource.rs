@@ -540,8 +540,8 @@ impl<'a> NodeContext<'a> {
                 crate::bindings::keep(plan, scope, &format!("'p{id}'"), inputs, &body, census);
             format!(",pins:{value}")
         };
-        if plan.facts.authored_tab_keys.contains(&(id as u32)) {
-            attrs.push("'data-exact-key':''".into());
+        if let Some(name) = plan.facts.tab_keys.marker(id as u32) {
+            attrs.push(format!("'{name}':''"));
         }
         if scope.instances && plan.router.is_some() && crate::routes::entry_frame(plan, &node) {
             attrs.push("'data-route-frame':k".into());

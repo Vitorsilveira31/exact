@@ -4,13 +4,26 @@ use crate::{expr, plan::Plan, projection::props, routes::select_template};
 use exact_kernel_style::{NodeType, PropId, RoleAxis, ROLE_KEYS};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Selection {
     pub(crate) script: Option<Script>,
     pub(crate) authored: BTreeSet<u32>,
+    guarded_openers: BTreeSet<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl Selection {
+    pub(crate) fn marker(&self, site: u32) -> Option<&'static str> {
+        if self.authored.contains(&site) {
+            Some("data-exact-key")
+        } else if self.script == Some(Script::Menus) && self.guarded_openers.contains(&site) {
+            Some("data-exact-keyup")
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Script {
     Tabs,
     Guarded,
@@ -136,7 +149,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         })
     };
     let script = if seen_menus.difference(&authored).any(automatic) {
-        authored.extend(guarded_openers);
         Script::Menus
     } else if !roving.is_subset(&authored) {
         Script::Roving
@@ -155,6 +167,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     Selection {
         script: Some(script),
         authored,
+        guarded_openers,
     }
 }
 

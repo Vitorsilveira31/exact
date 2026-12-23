@@ -5,7 +5,7 @@ let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"].indexOf(e.key);
 if(/*menus{*/!tab&&(i<0||e.shiftKey)/*}else{*/i<0/*}menus*/||e.defaultPrevented||e.exactTabs||/*menus{*//*}else{*/e.shiftKey||/*}menus*/e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.keyCode==229)return;
 let n=e.target,p=/*roving{*/group(n)/*}else{*/n.closest?.("[role=tablist]")/*}roving*/;
 /*menus{*/const menu=n.popoverTargetElement;
-const opens=!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key],[aria-disabled=true]')&&
+const opens=!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key],[data-exact-keyup],[aria-disabled=true]')&&
     n.popoverTargetAction!=='hide'&&!menu.matches(':popover-open');
 if(opens)p=menu;/*}else{*//*}menus*/
 if(!p||/*roving{*/(/*menus{*/tab?!automatic(p):/*}else{*//*}menus*/!takes(p,i))/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
@@ -16,10 +16,17 @@ e.exactTabs=1;
 /*guarded{*/if(p.hasAttribute('data-exact-key'))return;/*}else{*//*}guarded*/
 /*menus{*/if(opens){
     e.preventDefault();
-    if(!i)n.addEventListener('click',click=>queueMicrotask(()=>{
-        if(!click.isTrusted&&!click.defaultPrevented&&p.matches(':popover-open'))last=p;
-    }),{capture:true,once:true});
-    return n.click();
+    if(i)return n.click();
+    function up(){
+        let click;
+        const remember=e=>click=e;
+        root.addEventListener('click',remember,{capture:true,once:true});
+        n.click();
+        root.removeEventListener('click',remember,true);
+        if(click?.defaultPrevented)click._exactUp=up;
+        else if(click&&p.matches(':popover-open'))last=p;
+    }
+    return up();
 }/*}else{*//*}menus*/
 /*roving{*/let m=members(p);
 /*menus{*/if(tab)return requestAnimationFrame(()=>{

@@ -14,6 +14,15 @@ fn tab_stop_publications() {
         app.join("app.json"),
     )
     .unwrap();
+    let menu = include_str!("history.contract").replace(
+        "      row height=56:",
+        r#"      button "Sort" press=load(rows + 1) popovertarget="sort" testId="sort"
+      column role="menu" id="sort" popover="auto":
+        button "Name" testId="name"
+        button "Date" testId="date"
+      text rows.toString() testId="presses"
+      row height=56:"#,
+    );
     for (kind, source) in [
         ("routed", ROUTED.into()),
         (
@@ -22,20 +31,19 @@ fn tab_stop_publications() {
         ),
         ("routed-history", include_str!("history.contract").into()),
         (
-            "routed-menu",
-            include_str!("history.contract").replace(
-                "      row height=56:",
-                r#"      button "Sort" press=load(rows + 1) popovertarget="sort" testId="sort"
-      column role="menu" id="sort" popover="auto":
-        button "Name" testId="name"
-        button "Date" testId="date"
-      text rows.toString() testId="presses"
-      row height=56:"#,
-            ),
+            "routed-mouse",
+            menu.replace("press=load(rows + 1)", "press=record")
+                .replace(
+                    "  view:",
+                    r#"  action record(e: MouseEvent):
+    rows = rows + e.detail
+  view:"#,
+                ),
         ),
+        ("routed-menu", menu),
         ("routed-wake", wake_popover()),
         ("local-live", LIVE.into()),
-        ("local-menu", MENU.into()),
+        ("routed-toolbar", MENU.into()),
         (
             "local-recovery",
             include_str!("focus-recovery.contract").into(),
@@ -164,8 +172,17 @@ component App:
     source
 }
 
-const MENU: &str = r#"component Sort:
+const MENU: &str = r#"routes nav:
+  home "/"
+component Sort:
+  state draft = ""
   state key = ""
+  action edit(value: string):
+    draft = value
+  action save:
+    key = draft
+  action search:
+    focus("field")
   action record(value: string):
     key = value
     if value == "ArrowUp":
@@ -180,6 +197,10 @@ const MENU: &str = r#"component Sort:
         button "Sort by" popovertarget="sort" testId="tool"
         row role="tablist" aria-label="Views":
           button "Views" role="tab" popovertarget="sort" testId="nested"
+          button "More" role="tab" testId="more"
+      input id="field" value=draft input=edit aria-label="Query" testId="field"
+      button "Save" press=save
+      button "Search" popovertarget="sort" press=search testId="search"
       text key testId="key"
 "#;
 

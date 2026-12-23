@@ -138,8 +138,10 @@ fn a_menu_button_keeps_the_arrows_that_a_keyup_action_hears_on_it() {
         ))
         .unwrap();
         let plan = Plan::new(&compiled);
-        let authored = select(&plan).authored;
-        let opener = authored
+        let selection = select(&plan);
+        assert!(selection.authored.is_empty());
+        let opener = selection
+            .guarded_openers
             .iter()
             .map(|id| props::direct(&plan, *id as usize, PropId::Popovertarget));
         assert!(opener.eq(kept.then_some(Some("sort"))), "{toolbar}{button}");
