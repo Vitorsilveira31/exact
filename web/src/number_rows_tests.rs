@@ -49,3 +49,66 @@ fn parsed_record_fields_follow_decoded_changes_without_retaining_retired_rows() 
         ));
     }
 }
+
+#[test]
+fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
+    let declared =
+        "source load(kind: string) -> Row[]:\n  url \"https://rows.example/rows/{kind}\"\n";
+    let list = "resource rows = load(\"all\") as shape Row[]";
+    let own = "export const load = (kind: string) => [{name: kind}]";
+    let refresh = "refresh rows";
+    for (source, module, resource, action, kept) in [
+        (declared, "", list, refresh, true),
+        (declared, "", list, "query = \"\"", false),
+        (
+            declared,
+            "",
+            "resource rows = load(query) as shape Row[]",
+            "query = \"\"",
+            true,
+        ),
+        ("", own, list, refresh, true),
+        ("", own, list, "query = \"\"", false),
+    ] {
+        let (_dir, request) = crate::regressions_tests::fixture(&format!(
+            r#"type Row = {{ name: string }}
+{source}
+component App:
+  state query = ""
+  {resource}
+  derive found = rows.filter(row => row.name.includes(query))
+  action typed(value: string):
+    query = value
+  action again:
+    {action}
+  view:
+    column:
+      input value=query input=typed aria-label="Find"
+      button "Again" press=again
+      text found.length
+      for row in found key=row.name:
+        text row.name
+"#
+        ));
+        if !module.is_empty() {
+            std::fs::write(request.app.join("app.ts"), module).unwrap();
+        }
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        let answer = if module.is_empty() {
+            "row.value,row.decode(parsed)"
+        } else {
+            "cur.value,cur.decode(val)"
+        };
+        assert_eq!(
+            html.contains(&format!("$retain({answer})")),
+            kept,
+            "{answer}: {resource}, {action}"
+        );
+        assert_eq!(
+            html.contains("function $retain("),
+            kept,
+            "{resource}, {action}"
+        );
+    }
+}

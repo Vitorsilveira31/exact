@@ -1170,6 +1170,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             String::new(),
         )
     };
+    let [answer, late_answer] = [("row", "out"), ("cur", "val")].map(|(row, value)| {
+        let answer = format!("{row}.decode({value})");
+        if crate::number_rows::retained(plan) {
+            format!("$retain({row}.value,{answer})")
+        } else {
+            answer
+        }
+    });
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
@@ -1194,7 +1202,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                  if(typeof fn!=='function')throw Error('missing export '+fnName);\
                  const out={call};\
                  if(out&&typeof out.then==='function'){{row.pending=true;row.failed=false;row.failure=null;$appPending.push([i,seq,fnName,null,out]);}}\
-                 else{{try{{row.value=row.decode(out);{immediate}row.pending=false;row.failed=false;row.failure=null;}}catch(de){{row.pending=false;row.failed=true;row.failure=['shape',fnName+': '+$appMessage(de),''];}}}}\
+                 else{{try{{row.value={answer};{immediate}row.pending=false;row.failed=false;row.failure=null;}}catch(de){{row.pending=false;row.failed=true;row.failure=['shape',fnName+': '+$appMessage(de),''];}}}}\
                }}catch(e){{row.pending=false;row.failed=true;row.failure=[$appCode(e),fnName+': '+$appMessage(e),''];}}\
              }}else{{\
                row.pending=true;row.failed=false;row.failure=null;\
@@ -1212,7 +1220,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\
-                   try{{cur.value=cur.decode(val);{landed}cur.failed=false;cur.failure=null;}}\
+                   try{{cur.value={late_answer};{landed}cur.failed=false;cur.failure=null;}}\
                    catch(e){{cur.failed=true;cur.failure=['shape',fnName+': '+$appMessage(e),''];}}\
                  }}else{{cur.failed=true;cur.failure=[$appCode(val),fnName+': '+$appMessage(val),''];}}\
                }});\
