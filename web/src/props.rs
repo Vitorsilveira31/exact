@@ -1445,7 +1445,7 @@ pub(crate) fn image_runtime(plan: &Plan) -> String {
 pub(crate) fn media_runtime(plan: &Plan) -> String {
     asset_runtime(plan, crate::sanitize::media_runtime_js, "$mediaAssets")
 }
-/// Only a web module can give a page a `blob:` URL, such as the preview of a picked photo.
+/// A web module can create object URLs for picked files and media streams.
 fn asset_runtime(plan: &Plan, guard: fn(&[&str]) -> String, name: &str) -> String {
     let base = guard(pick(plan.facts.modules.enabled(), &["blob"]));
     if plan.facts.asset_urls.is_empty() {
