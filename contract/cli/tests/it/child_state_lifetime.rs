@@ -863,6 +863,13 @@ component App:
         let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{case}: {e:?}"));
         assert_eq!(plan.component_uses.len(), shared, "{case}");
         assert_eq!(boot(&src).take_requests().len(), asked, "{case}");
+
+        let frames = contract::ComponentTier::Frames;
+        let tier = contract::compile_at_tier(&src, frames).unwrap();
+        assert_eq!(tier.component_uses.len(), shared, "{case}");
+        let file = contract_syntax::parse(&src).unwrap();
+        let why = contract::why_json(&file, "App.beats");
+        assert_eq!(why["matches"][0]["type"], "number", "{case}: {why}");
     }
 }
 
@@ -902,10 +909,10 @@ component Again:
     }
 }
 
-/// The checker and lowering expand the same calls, so each timer in the plan has a
-/// checked task. They keep different components, so they reach the size limit apart.
+/// The checker and lowering can expand different calls, so a computed delay is checked on
+/// the task that lowering read it from. They also reach the size limit apart.
 #[test]
-fn each_timer_has_a_checked_task() {
+fn a_computed_delay_is_checked_on_its_own_task() {
     let page = |rows: &str, delay: &str, body: &str| {
         format!(
             "component App:
@@ -965,11 +972,102 @@ component Feed(beat: action()):
     ] {
         let plan = contract::compile(&page(rows, "100 + 50", &body)).unwrap();
         assert_eq!(plan.timers.len(), timers);
-        let id = contract::compile(&page(rows, "1 - 1", &body))
-            .unwrap_err()
-            .id;
-        assert_eq!(id, "lower-timer-interval");
+        let zero = page(rows, "1 - 1", &body);
+        for refused in [contract::compile(&zero), contract::compile_inline(&zero)] {
+            assert_eq!(refused.unwrap_err().id, "lower-timer-interval");
+        }
     }
+
+    // `scrollIntoView` needs its target once for each place, so lowering inlines `Twice`,
+    // which the checker shares when the rows are large.
+    let row = format!("      row:\n{}", many.repeat(100)).repeat(17);
+    for rows in [0, 8] {
+        let rows = "      button(press=jump):\n        Row(name=\"row\")\n".repeat(rows);
+        let src = |delay: &str| {
+            format!(
+                "component App:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  action jump:
+    scrollIntoView(\"box\")
+  view:
+    column:
+      button(\"jump\", press=jump)
+{rows}      Twice():
+        First(beat=beat)
+      Twice():
+        Second(beat=beat)
+component Row(name: string):
+  view:
+    column:
+{row}component Twice():
+  slot
+  view:
+    column id=\"box\":
+      children
+      children
+component First(beat: action()):
+  action tick:
+    beat()
+  task refresh when true:
+    after(100 + 50, tick)
+  view:
+    text(\"first\")
+component Second(beat: action()):
+  action tick:
+    beat()
+  task refresh when true:
+    after({delay}, tick)
+  view:
+    text(\"second\")
+"
+            )
+        };
+        assert_eq!(contract::compile(&src("150 + 50")).unwrap().timers.len(), 4);
+        let zero = src("1 - 1");
+        let error = contract::compile(&zero).unwrap_err();
+        assert_eq!(error.id, "lower-timer-interval");
+        assert_eq!(error.span.line as usize, line_of(&zero, "1 - 1"));
+    }
+
+    // The plan leaves out the arm that is off, and its task.
+    let off = "component App:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  view:
+    column:
+      Panel(show=false):
+        First(beat=beat)
+      Second(beat=beat)
+component Panel(show: bool):
+  slot
+  view:
+    column:
+      if show:
+        children
+component First(beat: action()):
+  action tick:
+    beat()
+  task refresh when true:
+    after(100 + 50, tick)
+  view:
+    text(\"first\")
+component Second(beat: action()):
+  action tick:
+    beat()
+  task refresh when true:
+    after(1 - 1, tick)
+  view:
+    text(\"second\")
+";
+    let error = contract::compile(off).unwrap_err();
+    assert_eq!(error.span.line as usize, line_of(off, "1 - 1"));
+}
+
+fn line_of(src: &str, text: &str) -> usize {
+    src.lines().position(|l| l.contains(text)).unwrap() + 1
 }
 
 /// Each wrapper shows its `children` in four arms, so inlining makes four times as many

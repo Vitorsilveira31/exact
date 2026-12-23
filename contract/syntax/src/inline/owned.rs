@@ -70,12 +70,17 @@ pub fn or_shared<T, E>(
     mut compile: impl FnMut(&File) -> Result<T, E>,
 ) -> Result<T, E> {
     let result = compile(file);
-    if result.is_ok() || parted_slots(file).is_empty() {
+    if result.is_ok() || !inlines_shared_calls(file) {
         return result;
     }
     let mut shared = file.clone();
     shared.names.vnext_mut().share_all_calls = true;
     compile(&shared)
+}
+
+/// Whether [`or_shared`] can compile `file` twice.
+pub fn inlines_shared_calls(file: &File) -> bool {
+    !parted_slots(file).is_empty()
 }
 
 /// The slot components that pass [`parts_fill`].

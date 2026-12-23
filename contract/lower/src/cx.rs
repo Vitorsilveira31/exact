@@ -70,6 +70,8 @@ pub struct LowerCapture {
     pub framing_census: Option<crate::FramingCensus>,
     /// Files and targets consulted by this run, when requested.
     pub reads: Option<LowerReads>,
+    /// The task of each `timer_delays` row of the plan, in order.
+    pub delays: Vec<contract_syntax::Task>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -188,6 +190,8 @@ pub(crate) struct LowerCx {
     pub capture_framing_census: bool,
     /// Collected opt-in framing admission census, populated only when requested.
     pub framing_census: Option<crate::FramingCensus>,
+    /// [`LowerCapture::delays`].
+    pub delays: Vec<contract_syntax::Task>,
 }
 
 impl LowerCx {
@@ -236,6 +240,7 @@ impl LowerCx {
             left: std::mem::take(&mut self.left),
             design_scan: self.design_scan.take(),
             framing_census: self.framing_census.take(),
+            delays: std::mem::take(&mut self.delays),
         }
     }
 }

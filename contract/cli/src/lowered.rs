@@ -639,11 +639,12 @@ fn compile_loaded_lowered_with_holes(
         reach::from_manifest(path, &app_root, &file, plan, manifest, &sources)
     };
     let mut finalization_errors = None;
+    const ACCOUNT_REFUSED: &str = "lower-account-admission";
     let mut finish_account = |plan: &mut Plan| {
         finish(plan).map_err(|errors| {
             finalization_errors = Some(errors);
             contract_lower::LowerError {
-                id: "lower-account-admission",
+                id: ACCOUNT_REFUSED,
                 message: "the account plan did not pass app admission".into(),
                 span: Span::default(),
             }
@@ -694,8 +695,11 @@ fn compile_loaded_lowered_with_holes(
             declared_views,
         ),
     };
-    if let Some(errors) = finalization_errors {
-        return Err(joined(errors));
+    // An earlier try can leave errors that are not this result's.
+    if let (Err(all), Some(errors)) = (&compiled, finalization_errors) {
+        if all.iter().any(|e| e.id == ACCOUNT_REFUSED) {
+            return Err(joined(errors));
+        }
     }
     let (lowered, sites) = compiled.map_err(|mut all| {
         if all.iter().any(|e| e.id == "type-child-resource") {
@@ -870,14 +874,33 @@ fn compile_file_lowered_with_holes<'a>(
     android_target: bool,
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
-    let before = warned.as_ref().map_or(0, |w| w.len());
-    contract_syntax::inline::or_shared(file, |file| {
-        if let Some(warned) = &mut warned {
-            warned.truncate(before);
+    // The second try starts from what the build held before the first.
+    let mut held = contract_syntax::inline::inlines_shared_calls(file).then(|| {
+        (
+            warned.as_ref().map_or(0, |w| w.len()),
+            cx.observed_paths.as_ref().map_or(0, |p| p.len()),
+            holes_out.as_deref().cloned(),
+            cx.retention.clone(),
+        )
+    });
+    contract_syntax::inline::or_shared(file, |shared| {
+        if let Some((warnings, paths, holes, retention)) =
+            held.take_if(|_| !std::ptr::eq(shared, file))
+        {
+            if let Some(warned) = &mut warned {
+                warned.truncate(warnings);
+            }
+            if let Some(observed) = &mut cx.observed_paths {
+                observed.truncate(paths);
+            }
+            if let (Some(out), Some(holes)) = (holes_out.as_deref_mut(), holes) {
+                *out = holes;
+            }
+            cx.retention = retention;
         }
-        compile_file_as_shared(
+        let result = compile_file_as_shared(
             cx,
-            file,
+            (shared, file),
             assets,
             strings.clone(),
             target,
@@ -886,15 +909,20 @@ fn compile_file_lowered_with_holes<'a>(
             holes_out.as_deref_mut(),
             android_target,
             declared_views.clone(),
-        )
-    })
+        );
+        // No errors means that the build stopped where the design server asked.
+        match result {
+            Err(all) if !all.is_empty() => Err(all),
+            done => Ok(done),
+        }
+    })?
 }
 
-/// One compile, with the calls shared that `file` says.
+/// One compile of `file`, which is `authored` with the calls shared that it says.
 #[allow(clippy::too_many_arguments)]
 fn compile_file_as_shared<'a>(
     cx: &mut CompileCx<'_>,
-    file: &File,
+    (file, authored): (&File, &File),
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     (capture, profile, port, tier): (CaptureSites, contract_lower::Profile, bool, ComponentTier),
@@ -957,7 +985,7 @@ fn compile_file_as_shared<'a>(
         if let Some(last) = cx
             .cache
             .as_deref_mut()
-            .and_then(|c| c.reuse_lowered(file, key))
+            .and_then(|c| c.reuse_lowered(authored, key))
         {
             let (plan, sites) = (last.plan.clone(), last.sites.clone());
             if let Some(paths) = &mut cx.observed_paths {
@@ -1034,8 +1062,7 @@ fn compile_file_as_shared<'a>(
         capture_framing_census: false,
         record_reads: cache_key.is_some(),
     };
-    let mut capture_slot = (cx.retention.is_some() || lower_options.observe_icon_paths)
-        .then(contract_lower::LowerCapture::default);
+    let mut captured = contract_lower::LowerCapture::default();
     let result = match analysis {
         Ok(analysis) => {
             vnext::eval_asserts(&checked)?;
@@ -1067,7 +1094,7 @@ fn compile_file_as_shared<'a>(
                     warned.as_ref().map(|_| &mut lower_warnings),
                     finalize,
                     lower_options,
-                    capture_slot.as_mut(),
+                    Some(&mut captured),
                 ),
                 (None, true, Some(finalize)) => {
                     contract_lower::lower_with_collection_port_finalizing_account(
@@ -1086,7 +1113,7 @@ fn compile_file_as_shared<'a>(
                     warned.as_ref().map(|_| &mut lower_warnings),
                     tier,
                     lower_options,
-                    capture_slot.as_mut(),
+                    Some(&mut captured),
                 )
                 .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
             }
@@ -1096,7 +1123,7 @@ fn compile_file_as_shared<'a>(
                     LoweredPlan::Ordinary(p) => p,
                     LoweredPlan::Collection(p, _) => p.plan(),
                 };
-                crate::vnext::check_delays(plan, &checked.expanded.root)
+                crate::vnext::check_delays(plan, &captured.delays)
                     .map_err(|all| each(all, |e| e))?;
                 for row in plan.resources.iter() {
                     if plan.str(row.source) != exact_plan_analysis::page::SOURCE {
@@ -1132,27 +1159,23 @@ fn compile_file_as_shared<'a>(
     if let Some(warned) = warned {
         warned.extend(lower_warnings.into_iter().map(CompileError::warning));
     }
-    if let (Some(key), Some(cap), Ok((LoweredPlan::Ordinary(plan), sites))) =
-        (cache_key, &mut capture_slot, &result)
-    {
-        if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), cap.reads.take()) {
+    if let (Some(key), Ok((LoweredPlan::Ordinary(plan), sites))) = (cache_key, &result) {
+        if let (Some(cache), Some(reads)) = (cx.cache.as_deref_mut(), captured.reads.take()) {
             cache.lowered = Some(Box::new(crate::cache::Lowered {
-                file: file.clone(),
+                file: authored.clone(),
                 key,
                 reads,
                 plan: plan.clone(),
                 sites: sites.clone(),
-                icon_paths: cap.icon_paths.clone(),
+                icon_paths: captured.icon_paths.clone(),
             }));
         }
     }
-    if let (Some(paths), Some(cap)) = (&mut cx.observed_paths, &mut capture_slot) {
-        paths.append(&mut cap.icon_paths);
+    if let Some(paths) = &mut cx.observed_paths {
+        paths.append(&mut captured.icon_paths);
     }
     if let Some(ret) = cx.retention.as_mut() {
-        if let Some(cap) = capture_slot {
-            ret.capture = cap;
-        }
+        ret.capture = captured;
         ret.keep(file, &held, mapped, checked);
     }
     result

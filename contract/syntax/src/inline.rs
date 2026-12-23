@@ -34,7 +34,7 @@ mod use_node;
 mod vnext;
 
 pub use derives::resolved_derives;
-pub use owned::or_shared;
+pub use owned::{inlines_shared_calls, or_shared};
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::is_popover;
