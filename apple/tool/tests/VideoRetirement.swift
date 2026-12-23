@@ -87,8 +87,12 @@ extension SceneVideoView {
     author(1 | 4, 1, 1, 2)
     author(4, 1, 1, 2)
     precondition(player.rate == 1, "the next Play did not start")
-    // The system pauses a video in the background, and a seek there does not end playback.
+    // The system pauses a video in the background, here just before its end. It has not finished.
     player.pause()
+    player.seek(
+      to: CMTime(seconds: 7.96, preferredTimescale: 600), toleranceBefore: .zero,
+      toleranceAfter: .zero)
+    waitFor("no time near the end") { abs(player.currentTime().seconds - 7.96) < 0.01 }
     author(4, 1, 1, 3)
     NotificationCenter.default.post(
       name: UIApplication.willEnterForegroundNotification, object: nil)

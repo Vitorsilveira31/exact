@@ -16,13 +16,13 @@ internal object VideoPlaybackTest {
     private const val PLAYING = 0
     private const val CONTROLS = 1 shl 5
 
-    private class Clip {
+    private class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
         private val scene = SceneState()
         private val context = Context().apply { resources.displayMetrics.density = 1f }
         val layout = FrameLayout(context)
         private val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
         val host = ExactVideoHost(context, layout, scene, canvas) { it }
-        var player: MediaPlayer
+        lateinit var player: MediaPlayer
             private set
 
         init {
@@ -32,15 +32,16 @@ internal object VideoPlaybackTest {
                 width = 100f
                 height = 100f
             }
-            scene.roots = intArrayOf(1)
-            row(PAUSED)
-            player = attach()
+            beforeShown()
+            show()
         }
 
-        private fun attach(): MediaPlayer {
+        private fun show() {
+            scene.roots = intArrayOf(1)
+            host.sync()
             val view = layout.getChildAt(0) as TextureView
             view.surfaceTextureListener.onSurfaceTextureAvailable(SurfaceTexture(), 100, 100)
-            return MediaPlayer.latest
+            player = MediaPlayer.latest
         }
 
         /** Takes the video off screen and back, which gives it another player. */
@@ -48,9 +49,7 @@ internal object VideoPlaybackTest {
             scene.roots = intArrayOf()
             host.sync()
             offScreen()
-            scene.roots = intArrayOf(1)
-            host.sync()
-            player = attach()
+            show()
         }
 
         fun row(
@@ -128,7 +127,6 @@ internal object VideoPlaybackTest {
         clip.host.onPause()
         clip.host.onResume()
         clip.told("seek 3000 closest", "a new time after the end")
-        clip.player.position = 3000
         clip.leaveAndReturn()
         clip.player.prepare()
         clip.told("volume 1.0,1.0 seek 3000 closest", "back on screen")
@@ -137,14 +135,12 @@ internal object VideoPlaybackTest {
         clip.told("start", "the next Play")
         clip.player.complete()
         clip.row(PLAYING, position = 5f)
-        clip.player.position = 5000
         clip.leaveAndReturn()
         clip.row(PAUSED, position = 5f)
         clip.row(PLAYING, position = 5f)
         clip.player.prepare()
         clip.told("volume 1.0,1.0 seek 5000 closest start", "Play while the next player prepares")
         clip.player.complete()
-        clip.player.position = 60_000
         clip.leaveAndReturn()
         clip.row(PAUSED, position = 5f)
         clip.row(PLAYING, position = 5f)
@@ -157,6 +153,14 @@ internal object VideoPlaybackTest {
         }
         clip.player.prepare()
         clip.told("volume 1.0,1.0 start", "Play in a whole snapshot while off screen")
+        clip.player.complete()
+        clip.row(PAUSED, position = 5f)
+        clip.host.onPause()
+        clip.row(PLAYING, position = 5f)
+        clip.leaveAndReturn()
+        clip.host.onResume()
+        clip.player.prepare()
+        clip.told("volume 1.0,1.0 start", "Play in the background before the surface is lost")
     }
 
     private fun beforePreparation() {
@@ -169,6 +173,12 @@ internal object VideoPlaybackTest {
         clip.told("volume 0.5,0.5 seek 7000 closest start speed 4.0", "ready")
         clip.row(PLAYING, volume = 0.5f, rate = 4f, position = 7f)
         clip.told("seek 7000 closest", "the same time after the app cleared it")
+        val below = Clip {
+            row(PAUSED, position = 7f)
+            row(PLAYING)
+        }
+        below.player.prepare()
+        below.told("volume 1.0,1.0 seek 7000 closest start", "before the video is on screen")
         val leaving = Clip()
         leaving.row(PAUSED, position = 7f)
         leaving.row(PLAYING)

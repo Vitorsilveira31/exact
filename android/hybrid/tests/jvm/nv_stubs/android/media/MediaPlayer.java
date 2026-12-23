@@ -29,7 +29,10 @@ public class MediaPlayer {
     public MediaPlayer() { latest = this; }
 
     public void prepare() { prepared.onPrepared(this); }
-    public void complete() { completion.onCompletion(this); }
+    public void complete() {
+        position = getDuration();
+        completion.onCompletion(this);
+    }
     /** The calls since the last one, joined with spaces. */
     public String take() {
         String taken = String.join(" ", calls);
@@ -55,8 +58,14 @@ public class MediaPlayer {
     public boolean isLooping() { return looping; }
     public void setLooping(boolean value) { looping = value; }
     public void setVolume(float left, float right) { calls.add("volume " + left + "," + right); }
-    public void seekTo(int ms) { calls.add("seek " + ms); }
-    public void seekTo(long ms, int mode) { calls.add("seek " + ms + (mode == SEEK_CLOSEST ? " closest" : " mode " + mode)); }
+    public void seekTo(int ms) {
+        position = ms;
+        calls.add("seek " + ms);
+    }
+    public void seekTo(long ms, int mode) {
+        position = (int) ms;
+        calls.add("seek " + ms + (mode == SEEK_CLOSEST ? " closest" : " mode " + mode));
+    }
     public void start() { calls.add("start"); }
     public void pause() { calls.add("pause"); }
     public PlaybackParams getPlaybackParams() { return params; }

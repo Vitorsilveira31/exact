@@ -145,7 +145,7 @@ final class SceneVideoView: UIView {
         if player.rate != 0 { player.rate = rate }
       }
       if seeks {
-        waitsForPlay = player.rate == 0 && (waitsForPlay || isAtEnd)
+        waitsForPlay = player.rate == 0 && (waitsForPlay || isAtEnd())
         seek(player, to: requested)
       }
       if pausedChanged {
@@ -154,7 +154,8 @@ final class SceneVideoView: UIView {
           player.pause()
         } else {
           // A requested frame just before the end is where Play starts.
-          if explicitResume && !loop && !seeks && isAtEnd, let item = player.currentItem,
+          if explicitResume && !loop && !seeks && isAtEnd(within: 0.05),
+            let item = player.currentItem,
             item.currentTime() != requested || requested >= item.duration
           {
             player.seek(to: .zero)
@@ -389,10 +390,10 @@ final class SceneVideoView: UIView {
     installPlayer(url, seekTo: seekTo)
   }
 
-  /// An unknown duration compares as not a number.
-  private var isAtEnd: Bool {
+  /// A finished item is exactly at its end. An unknown duration compares as not a number.
+  private func isAtEnd(within slack: Double = 0) -> Bool {
     guard let item = player?.currentItem else { return false }
-    return item.duration.seconds > 0 && item.currentTime().seconds >= item.duration.seconds - 0.05
+    return item.duration.seconds > 0 && item.currentTime().seconds >= item.duration.seconds - slack
   }
 
   private func seek(_ player: AVQueuePlayer, to time: CMTime) {
