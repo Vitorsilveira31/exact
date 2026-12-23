@@ -224,8 +224,9 @@ impl PlacementGroup {
 pub struct GridPlacement {
     pub(crate) items: Vec<Item>,
     pub(crate) has_table_cells: bool,
-    pub(crate) cells_size_columns: bool,
     table: bool,
+    /// Whether a child is a cell or another part of a table, as in every table of a document.
+    pub(crate) has_table_parts: bool,
     pub(crate) measure_intrinsic_rows: bool,
     pub(crate) intrinsic_grid_mode: Option<WritingMode>,
     pub(crate) out_of_flow: Vec<NodeKey>,
@@ -292,8 +293,8 @@ impl GridPlacement {
         Ok(Self {
             items: Vec::with_capacity(tree.children(grid).len()),
             has_table_cells: false,
-            cells_size_columns: false,
             table: style.display == Display::Table,
+            has_table_parts: false,
             measure_intrinsic_rows: false,
             intrinsic_grid_mode: None,
             out_of_flow: Vec::new(),
@@ -458,8 +459,9 @@ impl GridPlacement {
                     self.out_of_flow.push(node);
                     return Ok(false);
                 }
-                self.has_table_cells |= self.table && style.display == Display::TableCell;
-                self.cells_size_columns |= self.table && style.part == Some(BoxPart::TableCell);
+                let cell = style.display == Display::TableCell;
+                self.has_table_cells |= self.table && cell;
+                self.has_table_parts |= self.table && (cell || style.part.is_some());
                 if self
                     .intrinsic_grid_mode
                     .is_some_and(|mode| mode.is_vertical() != style.writing.mode.is_vertical())

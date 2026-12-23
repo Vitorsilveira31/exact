@@ -30,6 +30,7 @@ mod sizing;
 mod style;
 mod table;
 mod table_columns;
+mod table_rows;
 mod tracks;
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -44,8 +45,8 @@ use repeat::RepeatPlan;
 use simple_inline::support::{retire_fragments, ChildFragments};
 use sizing::{AxisSizing, Progress};
 use style::{as_self, resolve_alignment, ContentAlign};
+use table::TableTracks;
 pub use table::{set_part_sizes, set_table_tracks, TableArea, TableGroup, MAX_TABLE_COLUMNS};
-use table_columns::{CellWidths, TableColumns};
 use tracks::{unit, Contribution};
 
 pub fn register_grid(registry: &mut SolverRegistry) {
@@ -378,12 +379,8 @@ impl GridFrame {
         // GRIDMIN and the row minimums take precedence over the table's
         // preferred size and maximum (CSS Tables 3 §3.9–10).
         if style.display == Display::Table {
-            sizing.fit.table_max = Some(LayoutSum::ZERO);
-            sizing.fit.table_rows = axis == 1;
             sizing.fit.intrinsic_bounds[0] |= axis == 1 || basis.is_some();
-            if axis == 0 && placement.cells_size_columns {
-                sizing.table = Some(TableColumns::new(sizing.count()));
-            }
+            sizing.table = Some(TableTracks::new(axis, sizing.count(), style, &self.kind));
         }
         sizing.fit_range =
             self.repeats[axis].fit_range(style.grid_container.auto_repeat[axis].as_ref());
@@ -437,7 +434,8 @@ impl GridFrame {
             geometry.resolve_inline_fit(style, parent, None, ctx.tree.calc_table())?;
         }
         if geometry.fit_inline {
-            let input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            let mut input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            input.fits_nested_table = style.part == Some(BoxPart::NestedTable);
             let kind = QuestionKind::Intrinsic(input);
             self.pending = Some(Pending::FitInline(index, geometry, measure));
             return Ok(Self::child_question(ctx, node, kind));
@@ -561,7 +559,7 @@ impl GridFrame {
                 }
                 _ => contribution.initial,
             };
-            self.contribute_or_widen(ctx, axis, item, part)?;
+            self.contribute_to(ctx, axis, item, part)?;
             return Ok(None);
         }
         if self.axes[1].is_none()
@@ -601,6 +599,11 @@ impl GridFrame {
         self.measure_column(ctx, index).map(Some)
     }
 
+    /// Items stacked in lanes read percentages from the container and do not stretch.
+    fn stacks_items(&self) -> bool {
+        self.lanes.as_ref().is_some_and(|l| l.grid_axis == 0)
+    }
+
     fn measure_column(
         &mut self,
         ctx: &StepContext<'_>,
@@ -620,7 +623,8 @@ impl GridFrame {
             row_dependent || child.part == Some(BoxPart::TableCell) && has_inline_sizes(child);
         // A replaced item's ratio can come from its host. Measure the
         // leaf again once the rows supply the missing block constraint.
-        let (block_basis, definite_block) = if !child.leaf_sizing.is_replaced() {
+        let waits_for_rows = child.leaf_sizing.is_replaced() && !self.stacks_items();
+        let (block_basis, definite_block) = if !waits_for_rows {
             (parent.basis[1].filter(|_| !row_dependent), None)
         } else if matches!(self.phase, Phase::ReviewInline) {
             let rows = self.axes[1].as_ref().unwrap();
@@ -760,6 +764,12 @@ impl GridFrame {
         let max_bound = resolve_length(style.max_size[child_axis], None, calc)?
             .map_or(LayoutUnit::MAX, outer_size);
         let limits = [min_bound, max_bound];
+        // A replaced item's cyclic percentage can shrink its min-content
+        // contribution to the independent minimum. Its max-content size
+        // still uses the natural dimensions (CSS Sizing 3 §5.2.2).
+        let shrinks = child_axis == 0
+            && style.leaf_sizing.is_replaced()
+            && (style.size[0].reads_basis(calc) || style.max_size[0].reads_basis(calc));
         let MinMaxSizes {
             min_content,
             max_content,
@@ -771,12 +781,7 @@ impl GridFrame {
                 style.size[0].intrinsic_keyword(),
                 preferred.map(outer_size),
             );
-            // A replaced item's cyclic percentage can shrink its min-content
-            // contribution to the independent minimum. Its max-content size
-            // still uses the natural dimensions (CSS Sizing 3 §5.2.1).
-            if style.leaf_sizing.is_replaced()
-                && (style.size[0].reads_basis(calc) || style.max_size[0].reads_basis(calc))
-            {
+            if shrinks {
                 sizes.min_content = limits[0];
             } else if let Some(block) = parent.basis[1] {
                 sizes.max_content = sizes
@@ -787,14 +792,20 @@ impl GridFrame {
             sizes
         } else if let Some(ratio) = column_ratio {
             let rows = self.axes[1].as_ref().unwrap();
-            let area = rows
-                .fixed_maximum(&self.range(item, 1))
+            let stacked = self.stacks_items();
+            let row = if stacked {
+                parent.basis[1]
+            } else {
+                rows.fixed_maximum(&self.range(item, 1))
+            };
+            let area = row
                 .map(|row| {
-                    ItemGeometry::new(
+                    ItemGeometry::with_block_basis(
                         (parent, ctx.tree.style(ctx.node)),
                         (style, ctx.tree.has_measured_leaf(item.node)),
                         [(0, LayoutUnit::ZERO), (0, row)],
-                        false,
+                        stacked,
+                        Some(row),
                         calc,
                     )
                 })
@@ -808,7 +819,11 @@ impl GridFrame {
             content
         } else {
             let specified = preferred.filter(|_| !style.has_intrinsic_bounds(child_axis));
-            content.constrained(limits, None, specified.map(outer_size))
+            let mut sizes = content.constrained(limits, None, specified.map(outer_size));
+            if shrinks {
+                sizes.min_content = limits[0];
+            }
+            sizes
         };
         let mut baseline = None;
         let align = item_alignment(ctx.tree.style(ctx.node), style, axis).0;
@@ -914,36 +929,23 @@ impl GridFrame {
                 },
             ));
         }
-        self.contribute_or_widen(ctx, axis, item, contribution)?;
+        self.contribute_to(ctx, axis, item, contribution)?;
         Ok(None)
     }
 
-    /// Add an item's contribution to the tracks, or to the columns of a table whose cells
-    /// size them.
-    fn contribute_or_widen(
+    /// Add an item's contribution to the tracks by the rules of a grid or a table.
+    fn contribute_to(
         &mut self,
         ctx: &StepContext<'_>,
         axis: usize,
         item: Item,
         contribution: Contribution,
     ) -> Result<(), UnitDiagnostic> {
-        let range = self.range(item, axis);
-        let Some(table) = &mut self.axes[axis].as_mut().unwrap().table else {
-            self.contribute(axis, item, range, contribution);
-            return Ok(());
-        };
-        let style = ctx.tree.style(item.node);
-        if style.part != Some(BoxPart::TableCell) {
-            table.caption(contribution.min_content);
-            return Ok(());
+        if self.axes[axis].as_ref().unwrap().table.is_none()
+            || self.read_table_item(ctx, axis, item, contribution)?
+        {
+            self.contribute(axis, item, self.range(item, axis), contribution);
         }
-        let calc = ctx.tree.calc_table();
-        let content = MinMaxSizes {
-            min_content: contribution.min_content,
-            max_content: contribution.max_content,
-        };
-        let edges = box_edges(style, None, calc)?[0];
-        table.cell(range, CellWidths::new(style, content, edges, calc)?);
         Ok(())
     }
 
