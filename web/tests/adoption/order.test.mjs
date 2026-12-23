@@ -106,6 +106,8 @@ const stopped = `component App:
   state paused = false
   state at = 0
   state from = 0.1
+  state place = 0
+  state stream = "/sound.wav"
   state heard = ""
   action played:
     paused = false
@@ -117,10 +119,15 @@ const stopped = `component App:
     at = currentTime
   action sought(currentTime: number):
     from = currentTime
+  action switched(currentTime: number):
+    if currentTime > 0:
+      place = currentTime
+      stream = "/sound.wav?2"
   view:
     column:
       video src="/sound.wav" muted=true paused=paused currentTime=at play=played pause=stopped timeupdate=moved testId="player"
       video src="/sound.wav" muted=true currentTime=from timeupdate=sought testId="sought"
+      video src=stream muted=true currentTime=place timeupdate=switched testId="switched"
       text heard testId="heard"
 `;
 // Lists what the script does to a player.
@@ -438,7 +445,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const origin=site(publication('media','stopped',mode,stopped),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
-      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.route('**/sound.wav*',route=>route.fulfill({contentType:'audio/wav',body:sound}));
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       const video=page.getByTestId('player'),heard=page.getByTestId('heard');
@@ -447,8 +454,8 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         while(!n.currentTime)await new Promise(done=>n.addEventListener('timeupdate',done,{once:true}));
         await new Promise(done=>{n.addEventListener('pause',done,{once:true});n.pause();});
       });
-      const sought=page.getByTestId('sought');
-      await sought.evaluate(async n=>{
+      const [sought,switched]=['sought','switched'].map(id=>page.getByTestId(id));
+      for(const player of [sought,switched])await player.evaluate(async n=>{
         if(!n.readyState)await new Promise(done=>n.addEventListener('loadedmetadata',done,{once:true}));
         await new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.3;});
       });
@@ -458,6 +465,8 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       expect(await heard.textContent()).toBe('play;pause;');
       expect(await page.evaluate(()=>commands)).toEqual([]);
       expect(await sought.evaluate(n=>n.currentTime)).toBe(.3);
+      // A source that an action takes goes on from there.
+      await page.waitForFunction(()=>{const n=document.querySelector('[data-testid=switched]');return n.currentSrc.endsWith('?2')&&n.currentTime===.3;});
     } finally {origin.close();await browser.close();}
   },15000);
 

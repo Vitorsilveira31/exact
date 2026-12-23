@@ -515,6 +515,9 @@ pub(crate) fn project(
         if (page.activation_module || shared.cache_session) && !page.activation.is_empty() {
             out.activations
                 .insert(file.clone(), html.len() - page.activation.len()..html.len());
+            if page.activation_module && page.cold.media {
+                census.early_media.insert(file.clone());
+            }
         }
         if census.split_regions {
             if let Some(view) = page.activation_view {

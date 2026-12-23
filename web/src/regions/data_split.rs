@@ -360,9 +360,10 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let mouse = plan.takes_mouse_record();
-    let media = plan
-        .view_nodes()
-        .any(|(_, node)| !crate::active::events::media(plan, &node).is_empty());
+    let media = placed.iter().any(|(file, index, _)| {
+        census.early_media.contains(file)
+            && templates.contains_key(plan.str(plan.routes[*index].name))
+    });
     let cooperative = census.cooperative_boot;
     let runtime = chunk(
         &mut region_files,
@@ -412,6 +413,7 @@ pub(crate) fn split(
                 }
             }
         }
+        let media = census.early_media.contains(&file);
         let boot = boot(&runtime, &routes, mouse, media);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));

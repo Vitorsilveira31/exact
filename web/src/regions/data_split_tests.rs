@@ -416,6 +416,58 @@ fn published(app: &Path, work: PublicationWork) -> (serde_json::Value, BTreeMap<
     (result.result["regions"].clone(), files)
 }
 
+/// Only the documents that record media events have a boot that holds them.
+#[test]
+fn media_events_are_held_for_the_documents_that_record_them() {
+    for (test, holding) in [
+        ("top(nav).name == \"home\"", &["index.html"][..]),
+        ("heard > 0", &[]),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let source = format!(
+            r#"source lines(id: string) -> string[]:
+  url "https://rows.example/lines/{{id}}"
+
+routes nav:
+  home "/"
+  page "/page/:id"
+
+component App:
+  state heard = 0
+  resource read = lines(top(nav).params.id) when top(nav).name == "page"
+  action hear:
+    heard = heard + 1
+  view:
+    column:
+      if {test}:
+        image "https://example.com/a.svg" alt="" load=hear
+      button "Hear" press=hear
+      text heard.toString()
+      link "Page" href="/page/1"
+      for line in read key=line:
+        text line
+"#
+        );
+        std::fs::write(app.path().join("app.contract"), source).unwrap();
+        std::fs::write(
+            app.path().join("app.json"),
+            r#"{"app": {"id": "test.media", "name": "Media"}}"#,
+        )
+        .unwrap();
+        let (regions, files) = published(app.path(), Default::default());
+        assert_eq!(regions["data"], true);
+        let naming = |word: &str| -> Vec<&str> {
+            files
+                .iter()
+                .filter(|(_, bytes)| String::from_utf8_lossy(bytes).contains(word))
+                .map(|(path, _)| path.to_str().unwrap())
+                .collect()
+        };
+        assert_eq!(naming("r._boot="), holding, "{test}");
+        assert_eq!(naming("r._media;").len(), holding.len(), "{test}");
+    }
+}
+
 #[test]
 fn a_read_the_route_does_not_address_keeps_every_byte() {
     // The clock reads a resource of local state; the route-requests fixture renders a route

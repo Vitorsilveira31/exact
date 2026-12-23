@@ -53,6 +53,8 @@ pub(crate) struct Census {
     pub(crate) data_regions: bool,
     /// A route module hands the loader a continuation after preparing its first view.
     pub(crate) cooperative_boot: bool,
+    /// The documents of a data split that record early media events.
+    pub(crate) early_media: BTreeSet<String>,
     pub(crate) route_targets: crate::regions::RouteTargets,
     /// The region that emitted each (test, arm function) pair.
     pub(crate) route_selectors: BTreeMap<(String, String), usize>,

@@ -349,10 +349,11 @@ pub(crate) fn extended_events(
 pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     plan.handlers.iter().map(|handler| handler.event).collect()
 }
-/// The names of the media events that the document sends to `node`. A native view's events come
-/// from its module.
+/// The names of the media events that the document sends to `node`. The events of a native view
+/// and of a canvas come from their modules.
 pub(crate) fn media(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
-    if node.node_type == exact_kernel_style::NodeType::NativeView as u8 {
+    use exact_kernel_style::NodeType::{Canvas, NativeView};
+    if [NativeView as u8, Canvas as u8].contains(&node.node_type) {
         return vec![];
     }
     node.handlers

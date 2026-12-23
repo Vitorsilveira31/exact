@@ -357,25 +357,39 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }
     }
-    // The module of a native view sends the view's `load`.
+    // Their modules send the `load` of a native view and the `error` of a canvas.
     let (_dir, request) = crate::regressions_tests::fixture(
-        r#"component App:
+        r#"type Hud = { count: number }
+component App:
+  resource hud = exactSurface("world") as shape Hud
   state heard = 0
   action hear:
+    heard = heard + 1
+  action fail(message: string):
     heard = heard + 1
   view:
     column:
       map-view load=hear
-      text `${heard}`
+      canvas surface=world() width=20 height=20 error=fail
+      text `${heard} ${hud.count}`
 "#,
     );
-    let manifest =
-        r#"{"name": "Map", "app": {"id": "test.map", "name": "Map"}, "modules": ["map-view"]}"#;
-    std::fs::write(request.app.join("app.json"), manifest).unwrap();
     let module = "export const abi = 1, roster = {'map-view': {}}, create = (tag, el) => ({el});";
-    std::fs::create_dir_all(request.app.join("modules/web")).unwrap();
-    std::fs::write(request.app.join("modules/web/index.js"), module).unwrap();
+    for (file, text) in [
+        (
+            "app.json",
+            r#"{"name": "Map", "app": {"id": "test.map", "name": "Map"}, "modules": ["map-view"], "web_worlds": {"world": {"dir": "preview"}}}"#,
+        ),
+        ("modules/web/index.js", module),
+        ("preview/bridge.json", r#"{"files": ["embed.mjs"]}"#),
+        ("preview/embed.mjs", "export const mount = () => ({});"),
+    ] {
+        let path = request.app.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
     let site = crate::prepare(&request).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-    assert!(html.contains("_modEvents") && !html.contains("r._media"));
+    assert!(html.contains("_modEvents") && html.contains("gameOpen"));
+    assert!(!html.contains("r._media"));
 }

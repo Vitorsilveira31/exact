@@ -123,9 +123,9 @@ function mediaSync(el, props = {}) {
     else mediaEmitError(el, 'invalid-value');
   }
   if ('preservesPitch' in props && 'preservesPitch' in el) mediaSet(el, 'preservesPitch', props.preservesPitch !== false);
-  // An early event tells where its element was, not where it should go. The first command leaves an
-  // element where a person moved it.
-  if ((changed('currentTime') || srcChanged && props.currentTime != null)/*media.times{*/ && props.currentTime !== el._early/*}else{*//*}media.times*//*media.starts{*/ && !(el._sought && prev === mediaInitial)/*}else{*//*}media.starts*/) {
+  // An early event tells where its element was, not where it should go, unless its action takes
+  // another source. The first command leaves an element where a person moved it.
+  if ((changed('currentTime') || srcChanged && props.currentTime != null)/*media.times{*/ && (srcChanged || props.currentTime !== el._early)/*}else{*//*}media.times*//*media.starts{*/ && !(el._sought && prev === mediaInitial)/*}else{*//*}media.starts*/) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
     if (!Number.isFinite(v) || v < 0) mediaEmitError(el, 'invalid-value');
     else if (!el.readyState) st.seek = v;
