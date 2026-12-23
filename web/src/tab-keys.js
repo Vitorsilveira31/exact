@@ -1,13 +1,12 @@
 /*fragment{*/r/*}else{*/document/*}fragment*/.addEventListener("keydown",e=>{
 /*fragment{*/const document=r.getRootNode();/*}else{*//*}fragment*/
 let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"].indexOf(e.key);
-/*menus{*/const tab=e.key==="Tab";/*}else{*//*}menus*/
-if(/*menus{*/!tab&&(i<0||e.shiftKey)/*}else{*/i<0/*}menus*/||e.defaultPrevented||e.exactTabs||/*menus{*//*}else{*/e.shiftKey||/*}menus*/e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.keyCode==229)return;
+if(i<0||e.defaultPrevented||e.exactTabs||e.shiftKey||e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.keyCode==229)return;
 let n=e.target,p=/*roving{*/group(n)/*}else{*/n.closest?.("[role=tablist]")/*}roving*/;
 /*menus{*/const menu=opens(n);
 const enters=!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key],[data-exact-keyup],[aria-disabled=true]');
 if(enters)p=menu;/*}else{*//*}menus*/
-if(!p||/*roving{*/(/*menus{*/tab?!automatic(p):/*}else{*//*}menus*/!takes(p,i))/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
+if(!p||/*roving{*/!takes(p,i)/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
 /*fragment{*/
 if(!r.isConnected||!r.contains(p)||(n.closest('[data-exact-tabs]')??r.host)!==h)return;
 e.exactTabs=1;
@@ -31,12 +30,7 @@ e.exactTabs=1;
     opened=p;
     return update(p);
 }/*}else{*//*}menus*/
-/*roving{*/let m=members(p);
-/*menus{*/if(tab)return requestAnimationFrame(()=>{
-    if(!e.defaultPrevented&&m.includes(n)&&p.matches(':popover-open')&&!p.contains(document.activeElement))
-        p.hidePopover();
-});/*}else{*//*}menus*/
-/*}else{*/
+/*roving{*/let m=members(p);/*}else{*/
 let m=[...p.querySelectorAll("[role=tab]:is(button:enabled,a[href]):not(:scope [role=tablist] *,dialog:not([open]) *)")];
 /*}roving*/
 if(i<2!=(i%2&&getComputedStyle(p).direction=="rtl"))m.reverse();

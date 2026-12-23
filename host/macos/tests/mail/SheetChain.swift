@@ -213,5 +213,36 @@ extension ExactMacAppDelegate {
           NSPoint(x: row.bounds.midX, y: row.bounds.midY))
     }
     pick(45)
+    let clip = port.contentView
+    let full = child.bounds.size
+    let height = clip.bounds.height
+    let bottom = clip.contentInsets.bottom
+    precondition(bottom == 5)
+    let end = port.flippedDoc.bounds.height + bottom - height
+    func resize(_ delta: CGFloat, extra: CGFloat = 0) {
+      child.additionalSafeAreaInsets.bottom = local.bottom + extra
+      options.setContentSize(NSSize(width: full.width, height: full.height + delta))
+      until("resize nested list") {
+        options.layoutIfNeeded()
+        return clip.bounds.height == height + delta && clip.contentInsets.bottom == bottom + extra
+      }
+    }
+    for distance in [CGFloat(0), 2, 12] {
+      let y = end - distance
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+      port.reflectScrolledClipView(clip)
+      for extra in [CGFloat(0), 16] {
+        resize(-80, extra: extra)
+        precondition(clip.bounds.minY == y)
+        resize(0)
+        precondition(clip.bounds.minY == y, "nested list moved from \(y) to \(clip.bounds.minY)")
+      }
+    }
+    // A real clamp remains in effect when the sheet gets smaller again.
+    resize(80)
+    precondition(clip.bounds.minY == end - 80)
+    resize(0)
+    precondition(clip.bounds.minY == end - 80)
+    pick(77)
   }
 }
