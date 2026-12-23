@@ -315,6 +315,12 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             false,
         ),
         (
+            &format!("{video} autoplay=false paused=true play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
             &format!("{video} currentTime=at timeupdate=move"),
             r#""seeking", "timeupdate""#,
             true,
@@ -382,7 +388,7 @@ component Still(start: string, loaded: action()):
         assert_eq!(html.contains("_early"), commands, "{element}");
         assert_eq!(html.contains("_load"), commands || sources, "{element}");
         assert_eq!(html.contains("renew(list)"), sources, "{element}");
-        let starts = element.contains("autoplay");
+        let starts = element.contains("autoplay=true");
         assert_eq!(html.contains("userActivation"), starts, "{element}");
         let built = crate::build_embed(&request, &Default::default());
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);

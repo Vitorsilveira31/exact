@@ -497,7 +497,8 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       const video=page.getByTestId('player'),heard=page.getByTestId('heard');
-      // `play` is reported before the promise settles.
+      // Someone who starts a player points at it. `play` is reported before the promise settles.
+      await video.hover();
       await video.evaluate(n=>n.play());
       if(away)await page.evaluate(()=>scrollTo(0,2000));
       origin.release();
@@ -513,16 +514,19 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
-  test([engine,mode,'a start by autoplay is no choice'].join('/'),async()=>{
+  for (const click of [false,true]) test([engine,mode,'a start by autoplay is no choice',click?'after a click beside it':'at once'].join('/'),async()=>{
     const origin=site(publication('media','autoplay',mode,player.replace('muted=true','autoplay=true muted=true').replace(' playbackVisibilityThreshold=0.5','')),'script');
-    const browser=await observedBrowser(engine),page=await browser.newPage();
+    const browser=await observedBrowser(engine),page=await browser.newPage(),loaded=Promise.withResolvers();
     try {
-      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.route('**/sound.wav',async route=>{await loaded.promise;await route.fulfill({contentType:'audio/wav',body:sound});});
       // The browser takes an evaluation for an act of a person.
       await page.addInitScript(()=>document.addEventListener('playing',()=>console.log('plays'),true));
       const plays=page.waitForEvent('console');
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
+      const {x,y,height}=click?await page.getByTestId('player').boundingBox():{};
+      if(click)await page.mouse.click(x+8,y+height+8);
+      loaded.resolve();
       await plays;
       origin.release();
       const heard=page.getByTestId('heard');

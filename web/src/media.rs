@@ -9,7 +9,7 @@ use crate::{
     projection::props,
 };
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::{BindingKind, NodesRow};
+use exact_plan::{BindingKind, NodesRow, Value};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Default)]
@@ -124,7 +124,12 @@ impl Early {
                 .iter()
                 .any(|kind| heard.contains(kind));
         needs.playback |= playback;
-        needs.autoplay |= playback && has(PropId::Autoplay);
+        needs.autoplay |= playback
+            && first_prop(plan, node, PropId::Autoplay).is_some_and(|row| {
+                let fixed = crate::plan::scalar_literal(plan, row.expr)
+                    .or_else(|| crate::bindings::fixed_value(plan, row.expr));
+                !matches!(fixed, Some(Value::Bool(false)))
+            });
         self.kinds.extend(heard);
     }
 }
@@ -209,13 +214,14 @@ impl ColdControls {
         };
         // A command from before a choice that a person made would undo it, so the choices that
         // wait in the log are counted. A first `play` can come from `autoplay`, unless a person
-        // just acted: a browser that blocks it leaves the start to them.
+        // just used the player: a browser that blocks it leaves the start to them. The player's
+        // own buttons send the page no event, so the pointer or the focus on it tells that.
         let mut types = kinds.clone();
         let (mut choice, mut chosen) = Default::default();
         if early.commands() {
             let plays = choose(
                 early.autoplay,
-                "type==='pause'||type==='play'&&(!n.autoplay||n._early!==undefined||navigator.userActivation?.isActive)?'plays':",
+                "type==='pause'||type==='play'&&(!n.autoplay||n._early!==undefined||navigator.userActivation?.isActive&&n.matches(':hover,:focus-within'))?'plays':",
                 "type==='pause'||type==='play'?'plays':",
             );
             types.extend(["pause", "play"].into_iter().filter(|_| early.playback));
