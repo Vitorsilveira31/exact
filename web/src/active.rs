@@ -607,7 +607,7 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
-                cold.media_alone(),
+                cold.sent(),
             ));
         }
         let mut attribute_writer = "";

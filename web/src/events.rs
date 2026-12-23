@@ -444,7 +444,7 @@ pub(crate) fn direct_form_runtime() -> String {
         &RowHooks::plain(),
     )
 }
-pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: bool) -> String {
+pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: String) -> String {
     runtime_for(
         &kinds(plan),
         multi,
@@ -746,7 +746,7 @@ fn runtime_for(
         out.push_str(ROOT_CAPTURE);
     }
     // The attachments finish first.
-    out.push_if(hooks.early_media, "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [,send] of early??[])send();});");
+    out.push_str(&hooks.early_media);
     out.push_str(if hooks.text_input {
         "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
     } else {
@@ -803,7 +803,7 @@ pub(crate) fn wire(
     multi: bool,
     runtime: &str,
     anchor: &str,
-    early: bool,
+    early: String,
 ) -> Result<String, String> {
     let helper = runtime_for_plan(plan, multi, true, early);
     if helper.is_empty() {

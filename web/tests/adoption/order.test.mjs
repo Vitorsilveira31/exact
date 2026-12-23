@@ -421,8 +421,8 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
   },15000);
 
-  for (const away of [false,true]) test([engine,mode,'an early play',away?'stops off the screen':'goes on'].join('/'),async()=>{
-    const origin=site(publication('media','player',mode,player),'script');
+  for (const paused of ['paused','true']) for (const away of [false,true]) test([engine,mode,'an early play','paused='+paused,away?'stops off the screen':'goes on'].join('/'),async()=>{
+    const origin=site(publication('media','player-'+paused,mode,player.replace('paused=paused','paused='+paused)),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
       await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
@@ -433,11 +433,15 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await video.evaluate(n=>n.play());
       if(away)await page.evaluate(()=>scrollTo(0,2000));
       origin.release();
-      await heard.filter({hasText:away?'pause;':'play;'}).waitFor();
-      // A command of the first turn would report before the next time does.
-      if(!away)await video.evaluate(n=>new Promise(done=>n.addEventListener('timeupdate',done,{once:true})));
-      expect(await heard.textContent()).toBe(away?'play;pause;':'play;');
-      expect(await video.evaluate(n=>n.paused)).toBe(away);
+      await heard.filter({hasText:'play;'}).waitFor();
+      if(!away){
+        // A command of the first turn would report before the next time does.
+        await video.evaluate(n=>new Promise(done=>n.addEventListener('timeupdate',done,{once:true})));
+        expect([await heard.textContent(),await video.evaluate(n=>n.paused)]).toEqual(['play;',false]);
+        await page.evaluate(()=>scrollTo(0,2000));
+      }
+      await heard.filter({hasText:'pause;'}).waitFor();
+      expect([await heard.textContent(),await video.evaluate(n=>n.paused)]).toEqual(['play;pause;',true]);
     } finally {origin.close();await browser.close();}
   },15000);
 

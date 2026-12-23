@@ -515,8 +515,8 @@ pub(crate) fn project(
         if (page.activation_module || shared.cache_session) && !page.activation.is_empty() {
             out.activations
                 .insert(file.clone(), html.len() - page.activation.len()..html.len());
-            if page.activation_module && page.cold.media {
-                census.early_media.insert(file.clone());
+            if page.activation_module && !page.media.kinds.is_empty() {
+                census.early_media.insert(file.clone(), page.media.needs);
             }
         }
         if census.split_regions {

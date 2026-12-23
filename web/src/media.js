@@ -100,6 +100,10 @@ function mediaSyncVisibility(el, st) {
     if (st.retired || st.threshold !== threshold || !el.isConnected) return;
     const entry = entries[entries.length - 1];
     st.visibilityBlocked = !entry.isIntersecting || entry.intersectionRatio <= 0 || entry.intersectionRatio < threshold;
+    /*media.early{*/
+    // A play that the script let stand ends out of view.
+    if (st.visibilityBlocked && !el.paused) st.paused = undefined;
+    /*}else{*//*}media.early*/
     mediaSyncPlayback(el, st);
   }, { threshold: [0, Math.max(Number.EPSILON, threshold)] });
   st.observer.observe(el);

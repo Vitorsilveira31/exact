@@ -92,12 +92,14 @@ pub(crate) struct ColdControls {
     /// The document has an action for a media event, which can happen before the script runs.
     pub media: bool,
     pub early: crate::media::Needs,
+    /// Documents that record different media events share the script (`crate::media::parts`).
+    pub shared: bool,
 }
 
 impl ColdControls {
     /// The document logs its presses and submits, or keeps its edits in order with its media events.
     pub fn actions(self) -> bool {
-        self.gestures() || self.media && (self.reader || self.choice_reader)
+        self.gestures() || self.media && !self.shared && (self.reader || self.choice_reader)
     }
 
     fn gestures(self) -> bool {
@@ -167,11 +169,6 @@ impl ColdControls {
         format!("if(r._log?.length)acts.set(node,{callback});")
     }
 
-    /// The page records its media events, and no log of early input delivers them.
-    pub fn media_alone(self) -> bool {
-        self.media && !self.actions()
-    }
-
     pub fn activation(self) -> String {
         if !self.actions() {
             return String::new();
@@ -186,34 +183,35 @@ impl ColdControls {
         );
         // A media event's action can disable or remove a control. An edit that the control took
         // before still reaches its reader, as in a text field.
-        let outlives = self.choice_reader && self.media;
-        let choices = if outlives {
-            "function replayChoice(n,p){for(const type of ['input','change']){const run=n['_'+type],e={type,target:p,stopPropagation(){}};if(run&&controlRun(n,e,run,p)==='Dropped'&&p.open)run(e);}}"
-        } else {
-            pick(self.choice_reader, "function replayChoice(n,p){for(const type of ['input','change'])if(n['_'+type])controlRun(n,{type,stopPropagation(){}},n['_'+type],p);}")
-        };
+        let choices = optional(self.choice_reader, || {
+            format!(
+                "function replayChoice(n,p){{for(const type of ['input','change'])if(n['_'+type]){}controlRun(n,{{type,{}stopPropagation(){{}}}},n['_'+type],p){};}}",
+                self.logged("if("),
+                self.logged("target:p,"),
+                self.logged("==='Dropped'&&p.open)n['_'+type]({type,target:p,stopPropagation(){}})"),
+            )
+        });
         let clear = pick(
             self.routed && (self.reader || self.choice_reader || self.unread),
             "r._watch?.abort();r._watch=r._sample=null;",
         )
         .to_owned()
             + &clear
-            + pick(outlives, "for(const [n,e,p] of log)if(e===0)p.open=!n.matches(':disabled,[inert],[inert] *');");
+            + &optional(self.choice_reader, || {
+                self.logged("for(const [n,e,p] of log)if(e===0)p.open=!n.matches(':disabled,[inert],[inert] *');")
+            });
         let drain = if self.ordered() {
             include_str!("control/drain.js").replace("/*control.clear*/", &clear)
                 .replace("/*control.staged*/", if self.single { "staged" } else { "[...staged].sort(([a],[b])=>(a===focus)-(b===focus))" })
                 .replace("/*control.declined*/", pick(self.routed, "if(refused)for(const n of readers.keys())n._declined=[n.value,n.model];"))
                 .replace("/*control.choice*/", &(pick(self.choice_reader, "if(e===0){jobs.set(entry,()=>{if(!refused)replayChoice(n,entry[2]);});continue;}").to_owned()
-                    + pick(self.media, "if(e.call){jobs.set(entry,e);continue;}")))
+                    + &self.logged("if(e.call){jobs.set(entry,e);continue;}")))
         } else {
             let item = choose(self.choice_reader, "[n,e,p]", "[n,e]");
             let choice = pick(self.choice_reader, "if(e===0){replayChoice(n,p);continue;}");
-            let (every, media) = if self.media {
-                ("", "if(e.call){e(refused);continue;}if(refused)continue;")
-            } else {
-                ("if(!refused)", "")
-            };
-            format!("function drain(refused){{const log=r._log||[];{clear}{every}for(const {item} of log){{{media}{choice}if(e instanceof Event&&e.isTrusted){{const action=acts.get(n);action?.call(n,e);}}}}acts=null;}}")
+            let refuse = self.logged("if(refused)for(const [,e] of log)if(e.call)e(refused);");
+            let send = self.logged("if(e.call){e();continue;}");
+            format!("function drain(refused){{const log=r._log||[];{clear}{refuse}if(!refused)for(const {item} of log){{{send}{choice}if(e instanceof Event&&e.isTrusted){{const action=acts.get(n);action?.call(n,e);}}}}acts=null;}}")
         };
         // Only a routed document's recorder installs the sample.
         let handoff = pick(
@@ -230,10 +228,13 @@ pub(crate) fn drain_button(button: &str, action: &str) -> String {
     format!("const log=r._log||[];r._log=r.onclick=null;for(const [t,e] of log)if(t==={button}&&e instanceof Event&&e.isTrusted){action}(e);")
 }
 
+/// Opens the script that keeps early input and media events.
+pub(crate) const RECORDER: &str = "<script>{const s=document.currentScript,r=s.parentNode;";
+
 pub(crate) fn cold_doors(
     html: &mut String,
     cold: ColdControls,
-    media: &std::collections::BTreeSet<&str>,
+    media: &crate::media::Early,
     unread: &[u32],
     active: bool,
     module: bool,
@@ -243,14 +244,15 @@ pub(crate) fn cold_doors(
     if active && cold.persisted_text {
         html.insert_str(0, ordinary::RELOAD_EDITS);
     }
-    if active && (cold.actions() || cold.reader || cold.media) {
+    let recording = !media.kinds.is_empty();
+    if active && (cold.actions() || cold.reader || recording) {
         (cold.actions() || cold.reader).then(admission::writer);
-        let mut script = String::from("<script>{const s=document.currentScript,r=s.parentNode;");
+        let mut script = String::from(RECORDER);
         script.push_if(cold.actions(), "const q=r._log=[];");
-        script.push_if(cold.media_alone(), "r._media=[];");
+        script.push_if(recording && !cold.actions(), "r._media=[];");
         let sample = pick(cold.ordered(), "sample();");
         let choices = cold.actions() && cold.choice_reader;
-        if cold.media {
+        if recording {
             script.push_script(&cold.recorder(media, module));
         }
         if cold.ordered() {

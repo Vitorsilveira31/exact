@@ -1,6 +1,6 @@
 //! Pay-for-use HTML `<video>` / `<audio>` playback and gallery/route transition support.
 //! Emits zero bytes on plans with no `NodeType::Video` nodes (`P9`, `P12`).
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::{
     control::ColdControls,
@@ -119,11 +119,61 @@ impl Early {
     }
 }
 
+/// The boot of a data split keeps an event that follows a press it holds.
+pub(crate) const HELD: &str = "r._boot?.([n,send])||";
+
+/// Sends the events of a page that logs no press, after the elements have their listeners.
+const SEND: &str = "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [,send] of early??[])send();});";
+
+/// Whether to keep each marked part of a script, from what the documents that run it record.
+/// The runtime module of a data split sends what no log delivers; an `inline` script does it itself.
+pub(crate) fn parts<'a>(
+    documents: impl Iterator<Item = &'a Needs> + Clone,
+    inline: bool,
+) -> [(&'static str, bool); 5] {
+    let any = |need: fn(&Needs) -> bool| documents.clone().any(need);
+    let records = any(|_| true);
+    [
+        ("media.log", records),
+        ("media.send", records && inline),
+        ("media.early", any(|needs| needs.playback)),
+        ("media.times", any(|needs| needs.times)),
+        ("media.starts", any(|needs| needs.starts)),
+    ]
+}
+
 impl ColdControls {
-    /// The listeners that keep the document's media events, named in `kinds`, for the script.
+    /// Takes what the script needs for the media events in `early`. In a `module`, the script
+    /// has the parts of every document between marks, so that all documents write the same one.
+    pub(crate) fn hear(&mut self, plan: &Plan, early: &Early, module: bool) {
+        let hears = |node: &NodesRow| !crate::active::events::media(plan, node).is_empty();
+        self.shared = module && plan.view_nodes().any(|(_, node)| hears(&node));
+        self.media = self.shared || !early.kinds.is_empty();
+        self.early = pick(!self.shared, early.needs);
+    }
+
+    fn part(self, name: &str, text: &str) -> String {
+        if self.shared {
+            format!("/*{name}{{*/{text}/*}}{name}*/")
+        } else {
+            pick(self.media, text).into()
+        }
+    }
+
+    /// A part of the script that delivers the log.
+    pub(crate) fn logged(self, text: &str) -> String {
+        self.part("media.log", text)
+    }
+
+    /// The delivery of a page that records its media events and has no log.
+    pub(crate) fn sent(self) -> String {
+        optional(!self.actions(), || self.part("media.send", SEND))
+    }
+
+    /// The listeners that keep the document's media events, in `early`, for the script.
     /// `module` says that the actions come in modules.
-    pub(crate) fn recorder(self, kinds: &BTreeSet<&str>, module: bool) -> String {
-        let early = self.early;
+    pub(crate) fn recorder(self, early: &Early, module: bool) -> String {
+        let (kinds, early) = (&early.kinds, early.needs);
         // An event keeps the values it carried. Where an action can change a source, or
         // change it away and back, it counts while its element keeps the load that sent it.
         let read = [
@@ -152,20 +202,12 @@ impl ColdControls {
         let choices = self.actions() && self.choice_reader;
         let sample =
             pick(self.ordered(), "sample();").to_owned() + pick(choices, "sampleChoices();");
-        // The boot of a data split keeps an event that follows a press it holds.
-        let push = choose(
-            module,
-            "r._boot?.([n,send])||log.push([n,send]);",
-            "log.push([n,send]);",
-        );
+        let push = pick(module, HELD).to_owned() + "log.push([n,send]);";
         let source = include_str!("control/early-media.js");
         let source = crate::routes::select_template(source, "control.starts", early.starts);
         crate::routes::select_template(&source, "control.sources", early.sources)
             .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(kinds)))
-            .replace(
-                "/*control.log*/",
-                choose(self.media_alone(), "_media", "_log"),
-            )
+            .replace("/*control.log*/", choose(self.actions(), "_log", "_media"))
             .replace("/*control.read*/", &read)
             .replace("/*control.values*/", &values)
             .replace("/*control.halted*/", halted)
@@ -175,7 +217,7 @@ impl ColdControls {
                 pick(!hold.is_empty(), "n._early=undefined;"),
             )
             .replace("/*control.sample*/", &sample)
-            .replace("/*control.push*/", push)
+            .replace("/*control.push*/", &push)
     }
 }
 
@@ -186,6 +228,9 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
         return String::new();
     }
     let source = include_str!("media.js");
+    if cold.shared {
+        return crate::events::compact_script(&source.replace("/*}else{*//*}media.", "/*}media."));
+    }
     let early = cold.early;
     let source = crate::routes::select_template(source, "media.early", early.playback);
     let source = crate::routes::select_template(&source, "media.times", early.times);

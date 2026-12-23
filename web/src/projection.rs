@@ -78,7 +78,7 @@ pub(crate) struct Page {
     pub hero_preloads: Vec<String>,
     pub elements: BTreeMap<String, Range>,
     /// What the media events of the document's own nodes need.
-    media: crate::media::Early,
+    pub(crate) media: crate::media::Early,
     pub region_links: Vec<String>,
     pub(crate) deferred_href: bool,
     /// The activation resolves an href through the routing table at run time.
@@ -413,10 +413,11 @@ pub(crate) fn project_plan<'p>(
         page.cold.cut(plan, &facts);
     }
     // An embedding module writes the markup and attaches the actions in one task.
-    if context.census.embed.is_none() {
-        page.cold.media = !page.media.kinds.is_empty();
-        page.cold.early = page.media.needs;
+    if context.census.embed.is_some() {
+        page.media = Default::default();
     }
+    let module = context.census.data_regions && plan.facts.cold_region.is_none();
+    page.cold.hear(plan, &page.media, module);
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
@@ -467,7 +468,7 @@ pub(crate) fn project_plan<'p>(
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
-        &page.media.kinds,
+        &page.media,
         &page.cold_unread,
         !page.activation.is_empty() || page.inline_press,
         page.activation_module,

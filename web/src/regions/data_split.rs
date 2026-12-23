@@ -6,13 +6,12 @@
 //! fetches the shared runtime module and the modules of its document's routes at once, holds
 //! the presses that arrive before activation, and leaves typing to the fields, whose text the
 //! activation adopts (LLP 1177.022 I2). A media event that follows a held press is held with
-//! it. The runtime names each route's module first (`const
-//! regionPaths=`, as a continuation does, so the host checks it the same way), runs the
-//! document's, and delivers the held presses in order, once, to the controls still present.
-//! A navigation fetches any missing views of its route, including shared views
-//! (`data_arms`). Every module is authenticated by the import map's integrity
-//! before it runs (I8). A failed fetch refuses the presses held for it, and the next press
-//! fetches again (I1).
+//! it. The runtime names each route's module first (`const regionPaths=`, as a continuation
+//! does, so the host checks it the same way), runs the document's, and delivers the held
+//! presses in order, once, to the controls still present. A navigation fetches any missing
+//! views of its route, including shared views (`data_arms`). Every module is authenticated by
+//! the import map's integrity before it runs (I8). A failed fetch refuses the presses held for
+//! it, and the next press fetches again (I1).
 use super::{chunk, cold, data_arms::GROUP, Files};
 use crate::control_emission::pick;
 use crate::{census::Census, plan::Plan, resource};
@@ -243,10 +242,14 @@ fn route_module(body: &str, _census: &Census) -> String {
 
 // The listener stays in each module and the capture and stamp functions can
 // move to the library. Match comments so a field's label can quote a hook.
-fn select_waits(source: &str, moved: bool) -> Result<std::borrow::Cow<'_, str>, String> {
-    const START: &str = "/*split-blur{*/";
-    const END: &str = "/*}split-blur*/";
-    if !source.contains(START) {
+// The documents tell which parts for early media events they need (`crate::media::parts`).
+fn select_parts<'a>(
+    source: &'a str,
+    moved: bool,
+    media: &[(&str, bool)],
+) -> Result<std::borrow::Cow<'a, str>, String> {
+    let parts = || media.iter().copied().chain([("split-blur", moved)]);
+    if !parts().any(|(name, _)| source.contains(&format!("/*{name}{{*/"))) {
         return Ok(source.into());
     }
     let allocator = oxc_allocator::Allocator::default();
@@ -263,15 +266,17 @@ fn select_waits(source: &str, moved: bool) -> Result<std::borrow::Cow<'_, str>, 
     for comment in &parsed.program.comments {
         let start = comment.span.start as usize;
         let body = comment.span.end as usize;
-        if &source[start..body] == START {
-            let end = body
-                + source[body..]
-                    .find(END)
-                    .ok_or("Missing end of split-blur")?;
-            if moved {
-                cuts.extend([start..body, end..end + END.len()]);
+        let mark = &source[start..body];
+        if let Some((name, keep)) = parts().find(|(name, _)| mark == format!("/*{name}{{*/")) {
+            let close = format!("/*}}{name}*/");
+            let end = source[body..]
+                .find(&close)
+                .ok_or_else(|| format!("Missing end of {name}"))?;
+            let end = body + end..body + end + close.len();
+            if keep {
+                cuts.extend([start..body, end]);
             } else {
-                cuts.push(start..end + END.len());
+                cuts.push(start..end.end);
             }
         }
     }
@@ -330,9 +335,15 @@ pub(crate) fn split(
         None => None,
     };
     let moved = !views.is_empty();
+    let recorded = placed
+        .iter()
+        .filter(|(_, index, _)| modules.contains_key(plan.str(plan.routes[*index].name)))
+        .filter_map(|(file, ..)| census.early_media.get(file));
+    let early = crate::media::parts(recorded, false);
+    let [(_, media), ..] = early;
     let library = library
         .as_deref()
-        .map(|text| select_waits(text, moved))
+        .map(|text| select_parts(text, moved, &early))
         .transpose()?;
     let mut region_files = Files::new();
     let mut templates = BTreeMap::new();
@@ -342,7 +353,10 @@ pub(crate) fn split(
         }
         templates.insert(
             *route,
-            chunk(&mut region_files, select_waits(module, moved)?.into_owned()),
+            chunk(
+                &mut region_files,
+                select_parts(module, moved, &early)?.into_owned(),
+            ),
         );
     }
     let mut groups = BTreeMap::<_, Vec<_>>::new();
@@ -351,7 +365,10 @@ pub(crate) fn split(
         if let Some(group) = name.strip_prefix(GROUP) {
             templates.insert(
                 name,
-                chunk(&mut region_files, select_waits(view, true)?.into_owned()),
+                chunk(
+                    &mut region_files,
+                    select_parts(view, true, &early)?.into_owned(),
+                ),
             );
             for member in group.split('+') {
                 groups.entry(member).or_default().push(name);
@@ -360,10 +377,6 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let mouse = plan.takes_mouse_record();
-    let media = placed.iter().any(|(file, index, _)| {
-        census.early_media.contains(file)
-            && templates.contains_key(plan.str(plan.routes[*index].name))
-    });
     let cooperative = census.cooperative_boot;
     let runtime = chunk(
         &mut region_files,
@@ -388,14 +401,24 @@ pub(crate) fn split(
         let route = plan.str(plan.routes[index].name);
         let Some(template) = templates.get(route) else {
             // Its own script stands in for the boot the activation names.
+            let own = census.early_media.get(&file);
             let body = activation_body(html, range.clone(), &file)?;
             let inline = format!(
                 "{}const regionScript=document.currentScript;{}{}",
                 crate::expr::SCRIPT_START,
-                select_waits(body, false)?,
+                select_parts(body, false, &crate::media::parts(own.into_iter(), true))?,
                 SCRIPT_END
             );
             html.splice(range, inline.bytes());
+            if own.is_some() {
+                // The title comes first and can quote the hook that goes with the boot.
+                let text = std::str::from_utf8(html).map_err(|error| error.to_string())?;
+                let start = text
+                    .find(crate::control::RECORDER)
+                    .ok_or("Missing recorder of early media events")?;
+                let recorder = text[start..].replacen(crate::media::HELD, "", 1);
+                html.splice(start.., recorder.bytes());
+            }
             continue;
         };
         // Its own module, and the module of each route below it that holds a view of its own.
@@ -413,7 +436,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let media = census.early_media.contains(&file);
+        let media = census.early_media.contains_key(&file);
         let boot = boot(&runtime, &routes, mouse, media);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));

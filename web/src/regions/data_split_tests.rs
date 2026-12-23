@@ -28,13 +28,13 @@ fn only_a_moved_view_needs_the_arrival_guard() {
     let label = format!("const label={hook:?};");
     let source = format!("{label}{hook}()=>0;");
     for moved in [false, true] {
-        let read = super::select_waits(&source, moved).unwrap();
+        let read = super::select_parts(&source, moved, &[]).unwrap();
         let prefix = if moved { "turn.receive=" } else { "" };
         assert_eq!(read, format!("{label}{prefix}()=>0;"));
     }
     let broken = source.replace("/*}split-blur*/", "");
     assert_eq!(
-        super::select_waits(&broken, false).unwrap_err(),
+        super::select_parts(&broken, false, &[]).unwrap_err(),
         "Missing end of split-blur"
     );
 }
@@ -45,10 +45,10 @@ fn field_retries_survive_only_in_the_shared_runtime_of_a_moved_view() {
     let body = format!("function turn(){{{entry}}}");
     let plain = crate::routes::split_hooks(&body, false);
     let deferred = crate::routes::split_hooks(&body, true);
-    let inline = super::select_waits(&deferred, false).unwrap();
+    let inline = super::select_parts(&deferred, false, &[]).unwrap();
     assert_eq!(inline, plain);
     assert!(!inline.contains("routeBlur.pending"));
-    let moved = super::select_waits(&deferred, true).unwrap();
+    let moved = super::select_parts(&deferred, true, &[]).unwrap();
     assert!(moved.contains("routeBlur.pending"));
     assert!(moved.contains("routeBlur.steps.push"));
     for source in [inline, moved] {
@@ -416,36 +416,43 @@ fn published(app: &Path, work: PublicationWork) -> (serde_json::Value, BTreeMap<
     (result.result["regions"].clone(), files)
 }
 
-/// Only the documents that record media events have a boot that holds them.
+/// The documents of a route share a module, whichever of them record media events, and the boot
+/// of those that do holds the events. A document that keeps its script inline has no boot.
 #[test]
 fn media_events_are_held_for_the_documents_that_record_them() {
-    for (test, holding) in [
-        ("top(nav).name == \"home\"", &["index.html"][..]),
-        ("heard > 0", &[]),
+    const PAGES: &str = "page/one/index.html page/three/index.html";
+    let image = "image \"https://example.com/a.svg\" alt=\"\" load=hear";
+    let video = "video src=\"https://example.com/a.mp4\" paused=true play=hear";
+    let pages = "top(nav).name == \"page\" && top(nav).params.slug != \"two\"";
+    let field = "if top(nav).name == \"page\" && top(nav).params.slug == \"one\":
+        input input=write aria-label=\"Name\"";
+    for (test, media, field, recording, split) in [
+        ("top(nav).name == \"home\"", image, "", "index.html", 5),
+        ("heard > 0", image, "", "", 5),
+        (pages, video, "", PAGES, 5),
+        (pages, image, field, PAGES, 2),
     ] {
         let app = tempfile::tempdir().unwrap();
         let source = format!(
-            r#"source lines(id: string) -> string[]:
-  url "https://rows.example/lines/{{id}}"
-
-routes nav:
-  home "/"
-  page "/page/:id"
+            r#"routes nav:
+  home "/" render=build
+  page "/page/:slug" render=build pages=["one", "two", "three"]
+  notfound render=build
 
 component App:
   state heard = 0
-  resource read = lines(top(nav).params.id) when top(nav).name == "page"
+  state name = ""
   action hear:
     heard = heard + 1
+  action write(value: string):
+    name = value
   view:
     column:
       if {test}:
-        image "https://example.com/a.svg" alt="" load=hear
+        {media}
       button "Hear" press=hear
-      text heard.toString()
-      link "Page" href="/page/1"
-      for line in read key=line:
-        text line
+      text `${{heard}} ${{name}}`
+      {field}
 "#
         );
         std::fs::write(app.path().join("app.contract"), source).unwrap();
@@ -455,16 +462,25 @@ component App:
         )
         .unwrap();
         let (regions, files) = published(app.path(), Default::default());
-        assert_eq!(regions["data"], true);
-        let naming = |word: &str| -> Vec<&str> {
+        assert_eq!(regions["entries"].as_object().unwrap().len(), split);
+        let naming = |word: &str| -> String {
             files
                 .iter()
                 .filter(|(_, bytes)| String::from_utf8_lossy(bytes).contains(word))
                 .map(|(path, _)| path.to_str().unwrap())
-                .collect()
+                .collect::<Vec<_>>()
+                .join(" ")
         };
+        let runtime = &regions["continuation"].as_str().unwrap()[1..];
+        let (holding, sender) = match (split, recording) {
+            (2, _) | (_, "") => ("", recording),
+            _ => (recording, runtime),
+        };
+        assert_eq!(naming("log.push([n,send]);"), recording, "{test}");
+        assert_eq!(naming(crate::media::HELD), holding, "{test}");
         assert_eq!(naming("r._boot="), holding, "{test}");
-        assert_eq!(naming("r._media;").len(), holding.len(), "{test}");
+        assert_eq!(naming("early=r._media;"), sender, "{test}");
+        assert_eq!(naming("/*media."), "", "{test}");
     }
 }
 
