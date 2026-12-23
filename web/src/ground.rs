@@ -22,6 +22,8 @@ pub(crate) struct Ground {
 /// or fades. `None` is for a style that changes none of this, whatever its value.
 fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
     let value = style.get(id);
+    // `1em` is zero while the font is.
+    let absolute = style.relative.get(id).is_none_or(|(_, n)| n == 0.);
     Some(match id {
         Width | MaxWidth => value == RowValue::Dimension(Dimension::Percent(100.)),
         PositionType => matches!(value, RowValue::Enum("relative" | "static")),
@@ -45,7 +47,7 @@ fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
         | BorderRadiusTopLeft
         | BorderRadiusTopRight
         | BorderRadiusBottomRight
-        | BorderRadiusBottomLeft => value == RowValue::Dimension(Dimension::Points(0.)),
+        | BorderRadiusBottomLeft => absolute && value == RowValue::Dimension(Dimension::Points(0.)),
         Opacity | ClipPath | MaskImage | Transform | Translate | TranslatePercent | Scale
         | Rotate | Filter | Animation | AspectRatio | PressScale | PressOpacity
         | PressOpacityTo | PressBackgroundColor => false,
@@ -164,11 +166,10 @@ pub(crate) fn of(
         // query has only its value for a mouse left.
         let media = census.pointer.style(site.0, id);
         let paints = matches!(id, BackgroundColor | ColorScheme) && (look || media);
-        // On a live page the styles count as written. A length in `em` is zero while the font is.
         !paints
             && !(media && covers(id, style).is_some())
             && (look || passes(Some(style)))
-            && (!(look || modes || live) || always(plan, b, &tuples, &mut passes))
+            && (!(look || modes || state(b)) || always(plan, b, &tuples, &mut passes))
     };
     let own = crate::plan::bindings(plan, &node).filter(|b| b.kind == BindingKind::Style);
     let looks = plan.looks.iter().filter(|look| look.node == site);
@@ -202,31 +203,28 @@ pub(crate) fn of(
                 .text
         }
         None => {
-            // Set only private variables inline so a later app stylesheet still wins.
+            // Set only private variables inline so a later app stylesheet still wins. The body
+            // starts with the first color in one, not behind it: a root that clears its own
+            // unsets the variable, and what is behind the page shows again.
             // Resolve a pin's variable in its own scope, keeping light-dark() live in CSS.
             let own = pick(
                 pinned,
                 "if(c.startsWith('var(--exact-mode-'))c=getComputedStyle(e).getPropertyValue(c.slice(4,-1));",
             );
-            // This word would unset the variable, and with it bring back the first color.
-            let word = |s: &str| s.trim().eq_ignore_ascii_case("unset");
-            let unset = plan.strings.iter().any(word);
-            let unset = pick(unset, "if(c==='unset')c='';");
-            follow = format!("let c=e.style.backgroundColor;{own}{unset}r.style.setProperty('--exact-ground',c||'transparent');");
+            follow = format!("let c=e.style.backgroundColor;{own}r.style.setProperty('--exact-ground',c||'unset');");
             // An edit of the color changes the root alone, so its page doesn't state it.
             let color = styles::value(style, BackgroundColor, Printer::Color, plan)?;
-            let color = optional(!edited, || format!(",{color}"));
-            format!("background-color:var(--exact-ground{color})")
+            let color = optional(!edited, || format!("--exact-ground:{color};"));
+            format!("{color}background-color:var(--exact-ground)")
         }
     };
     let scheme = match declared(ColorScheme) {
         None => String::new(),
         Some(b) if edited || state(&b) => {
-            follow
-                .push_str("r.style.setProperty('--exact-scheme',e.style.colorScheme||'inherit');");
+            follow.push_str("r.style.setProperty('--exact-scheme',e.style.colorScheme||'unset');");
             let initial = styles::value(style, ColorScheme, Printer::Keyword, plan)?;
-            let initial = optional(!edited, || format!(",{initial}"));
-            format!("color-scheme:var(--exact-scheme{initial});")
+            let initial = optional(!edited, || format!("--exact-scheme:{initial};"));
+            format!("{initial}color-scheme:var(--exact-scheme);")
         }
         Some(_) => styles::declaration(style, ColorScheme, plan)?,
     };

@@ -350,6 +350,35 @@ test('a pinned root can clear and restore a system background', async () => {
   }, {'app.forma':groundTheme});
 }, 30000);
 
+for (const [what, styles, first, last] of [
+  ['color', 'background-color=(on ? "" : "#102a43")', 'rgb(16, 42, 67)', clear],
+  ['scheme', 'class=(on ? Plain : Dark) background-color="light-dark(#fff, #102a43)"', 'rgb(16, 42, 67)', 'rgb(255, 255, 255)'],
+]) test(`a root that clears its ${what} leaves none on the page`, async () => {
+  await publications(`style Dark:
+  color-scheme="dark"
+
+style Plain:
+  padding=4
+
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column testId="root" ${styles}:
+      button (on ? "Restore" : "Clear") press=flip
+`, {}, async (page, url) => {
+    await page.emulateMedia({colorScheme:'light'});
+    await page.goto(url);
+    expect(await backgrounds(page)).toEqual([first, first]);
+    for (const [press, next, color] of [['Clear', 'Restore', last], ['Restore', 'Clear', first]]) {
+      await page.getByRole('button', {name:press}).click();
+      await page.getByRole('button', {name:next}).waitFor();
+      expect(await backgrounds(page)).toEqual([color, color]);
+    }
+  });
+}, 30000);
+
 test('a route background stays inside its pane after navigation', async () => {
   await publications(`routes nav:
   home "/"

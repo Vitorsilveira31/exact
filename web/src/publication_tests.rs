@@ -319,16 +319,16 @@ component App:
         "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
         false,
     );
-    let chosen = "background-color:var(--exact-ground,#f0b429ff)";
-    check(&choice("#102a43"), chosen, true);
-    check(&choice("#00000000"), chosen, true);
-    // The variable takes no word that would unset it.
-    let cleared = publish(&format!(
-        "column {}:\n      button \"Flip\" press=flip",
-        choice("unset")
-    ));
-    assert!(cleared.contains("if(c==='unset')c='';"));
-    check(&choice("unset"), chosen, true);
+    // A root that clears its color or scheme also clears the variable, so neither is a fallback.
+    let chosen = "--exact-ground:#f0b429ff;background-color:var(--exact-ground)}";
+    for other in ["#102a43", "#00000000", "unset", ""] {
+        check(&choice(other), chosen, true);
+    }
+    check(
+        &format!(r#"color-scheme=(on ? "light" : "dark") {fixed}"#),
+        "--exact-scheme:dark;color-scheme:var(--exact-scheme);background-color:#102a43ff}",
+        true,
+    );
     // The body would show through these, or show where they end.
     check(&choice("#102a4380"), "", false);
     let fading = format!(
@@ -363,11 +363,14 @@ component App:
     ] {
         check(&format!("{panel} {fixed}"), "", false);
     }
-    // The browser gives a picture a size of its own.
-    let picture = publish(
-        "svg viewBox=\"0 0 4 4\" background-color=\"#102a43\":\n      path d=\"M0 0h4v4z\"",
-    );
-    assert_eq!(picture.matches("body{").count(), 1);
+    // The browser gives a picture a size of its own, and a margin in `em` a width that the
+    // publisher computes as zero.
+    for page in [
+        format!("svg viewBox=\"0 0 4 4\" {fixed}:\n      path d=\"M0 0h4v4z\""),
+        format!("column font-size=\"4vw\" margin=\"1em\" {fixed}:\n      text \"Page\""),
+    ] {
+        assert_eq!(publish(&page).matches("body{").count(), 1, "{page}");
+    }
 }
 
 #[test]
