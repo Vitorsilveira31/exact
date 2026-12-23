@@ -399,6 +399,8 @@ impl Session {
             mark_rows!(roles, MASK_GEOM);
             #[cfg(exact_native)]
             if crate::core_engine::TABS {
+                #[cfg(feature = "material-tabs")]
+                material::tab_changes(rev, snapshot, &mut add_mask);
                 mark_rows!(tab_bar_items, MASK_PAINT);
             }
             #[cfg(all(exact_native, any(feature = "status-bar", not(target_os = "android"))))]
@@ -537,6 +539,8 @@ impl Session {
                 let id = r.key as u32;
                 let bit = match Table::of(r.table) {
                     Some(Table::Authored) => MASK_GEOM,
+                    #[cfg(all(exact_native, feature = "material-tabs"))]
+                    Some(Table::TabBar) if crate::core_engine::TABS => MASK_GEOM,
                     #[cfg(exact_native)]
                     Some(Table::TabBarItem) if crate::core_engine::TABS => MASK_PAINT,
                     #[cfg(exact_native)]

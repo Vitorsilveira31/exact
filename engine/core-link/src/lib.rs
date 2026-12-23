@@ -20,6 +20,10 @@ pub use android_url::android_open_url;
 mod appkit;
 pub use appkit::appkit_presenter_refusals;
 mod development;
+#[cfg(feature = "desktop")]
+mod dynamic_desktop;
+#[cfg(feature = "desktop")]
+pub use dynamic_desktop::dynamic_desktop;
 mod fonts;
 mod grid;
 mod layout;

@@ -489,7 +489,7 @@ impl crate::ConstraintSpace {
     }
 
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
-    #[inline(never)]
+    #[inline(always)]
     pub fn border_size(
         &self,
         style: &BoxStyle,
@@ -501,6 +501,18 @@ impl crate::ConstraintSpace {
         if value == LengthValue::Auto {
             return Ok(None);
         }
+        self.border_size_given(style, axis, value, edges, calc)
+    }
+
+    #[inline(never)]
+    fn border_size_given(
+        &self,
+        style: &BoxStyle,
+        axis: usize,
+        value: LengthValue,
+        edges: LayoutUnit,
+        calc: &CalcTable,
+    ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
         let basis = self.percent_basis[axis];
         if value.is_stretch() {
             if let Some(room) = self.stretch_fit[axis] {
@@ -712,6 +724,11 @@ fn resolve_edges_slow<const SIGNED: bool>(
         resolve_edge::<SIGNED>(values[2], basis, calc)?,
         resolve_edge::<SIGNED>(values[3], basis, calc)?,
     ])
+}
+
+#[inline]
+pub fn all_zero_edges(edges: &[LengthValue; 4]) -> bool {
+    edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
 }
 
 /// Resolve four non-negative edge lengths (such as padding) against a shared basis.

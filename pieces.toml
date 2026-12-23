@@ -521,6 +521,8 @@ grow = [
   [3, "Check Android URL commands against the APK builder’s product and reply rules (LLP 1247.000 D2)."],
   [25, "The command line refuses an iOS build or store export that Windows cannot finish before it downloads a host, and names the offline check of the same archive."],
   [169, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
+  [273, "Check, develop, build and archive an app for Windows by stamping an installed program (LLP 1271.001)."],
+  [20, "Share the development loop between the Linux and Windows hosts (LLP 1271.001 D5)."],
 ]
 
 [[piece]]
@@ -1474,6 +1476,7 @@ grow = [
   [131, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
   [147, "Apps can distinguish provisional text from a confirmed word on UIKit and get a build-time remedy on hosts without a completion signal."],
   [1, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
+  [25, "TypeScript mutations on iOS and macOS can send headers and binary bodies and read response fields within their byte limits."],
 ]
 
 [[piece]]
@@ -2317,6 +2320,7 @@ grow = [
   [44, "Headings in a bundled or generic font are drawn on iOS at the weight they are measured with."],
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
   [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
+  [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
 ]
 
 [[piece]]
@@ -3314,6 +3318,7 @@ grow = [
   [25, "Size a contained image from the sizes its style gives, once its host has measured it, without passing the image's own ratio to the boxes around it (LLP 1186.000)."],
   [414, "Place blocks under legacy text alignment, and find the gap between floats that Chromium takes for a box or a line, including floats whose edges cross and floats without height (LLP 1186.000 S4.2, S4.4, S7.2)."],
   [119, "Keep per box whether its style suits the cold flex path, so that a first layout does not ask again, and store what a resize replaces once for its root and in smaller records (LLP 1186.006 D6)."],
+  [170, "Release, compare and store the layouts a resize replaces with fewer steps and allocations, and keep the rows of a list as places where an edit can stop (LLP 1186, 1186.006)."],
 ]
 
 [[piece]]
@@ -3633,6 +3638,7 @@ grow = [
   [5, "The Android library links on a Mac again: the thread affinity call is compiled only where the system has it."],
   [50, "Android apps read the Remove animations setting before their first frame and follow it when it changes."],
   [8, "Android follows the visible page's status bar style and draws a box's outer shadow, each linked only into an app that declares it."],
+  [48, "Mark the tab list that a host with the optional controls can show as platform tabs, take the drawn one off the page there, and decide the room under the bar again with each page, scroll extent and padding (LLP 1209.005 D1)."],
 ]
 
 [[piece]]
@@ -3849,6 +3855,7 @@ grow = [
   [82, "Search saved text on the directory worker and keep only the confirmed group of matching snapshots and the next position (LLP 1197 D6)."],
   [17, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
   [318, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
+  [9, "Set the opt-in features that the shared field editor now requires (LLP 1271.002 D1)."],
 ]
 
 [[piece]]
@@ -3939,7 +3946,29 @@ grow = [
   [40, "Continue one short Markdown list item with a bounded parse and an atomic text store edit (LLP 1197 D2)."],
   [66, "Apply one UTF-16 replacement to the accepted Windows draft and restore its selection on undo and redo (LLP 1197 D2)."],
   [46, "Check a Windows edit target and byte limit and select the next original match in the same undo group (LLP 1197 D2)."],
+  [353, "Reconcile typing with app writes by revision and give fields the page's fonts, colours and scale (LLP 1271.002 D3 and D4)."],
 ]
+
+[[piece]]
+path = "host/windows/api"
+check = "cargo test -p exact-windows-api"
+seeded = "cargo test -p exact-windows-api seeded_"
+interface = "host/windows/api/src/lib.rs"
+ceiling = 978
+
+[[piece]]
+path = "host/windows/app"
+check = "cargo test -p exact-windows-app --features script"
+seeded = "cargo test -p exact-windows-app --features script seeded_"
+interface = "host/windows/app/src/lib.rs"
+ceiling = 435
+
+[[piece]]
+path = "host/windows/raster"
+check = "cargo test -p exact-windows-raster"
+seeded = "cargo test -p exact-windows-raster seeded_"
+interface = "host/windows/raster/src/lib.rs"
+ceiling = 153
 
 [[piece]]
 path = "host/windows"
@@ -4091,6 +4120,14 @@ grow = [
   [6, "A Rust host can link one consented still of every display through an optional feature."],
   [329, "A Windows app can draw its page into the title bar, where its buttons keep their clicks, the space beside them moves the window and the system buttons stay visible."],
   [10, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
+  [1161, "Publish the page as a UI Automation tree and run its actions (LLP 1271.006)."],
+  [890, "Edit plain, password and search fields in one shared editor over the page (LLP 1271.002 D1 to D4)."],
+  [430, "Measure and draw mixed runs, families, spacing and clamped lines with DirectWrite, and keep visible layouts (LLP 1271.007 D1 to D3)."],
+  [390, "Open, place, title and close an app's window, and report its first frame (LLP 1271.001 D3 and LLP 1271.005 D1)."],
+  [250, "Show an app's packaged pictures, symbols and vectors (LLP 1271.003)."],
+  [160, "Follow the system's text size, contrast theme, clock and zone (LLP 1271.004 D2 and LLP 1271.005 D4)."],
+  [108, "Keep an app's sample rows on this computer (LLP 1271.004 D4)."],
+  [94, "Offer a select's options in a system menu (LLP 1271.002 D5)."],
 ]
 
 [[piece]]
@@ -4375,6 +4412,14 @@ grow = [
   [107, "Direct CPU presenters soften visible content beneath glass while keeping borders and labels sharp as the box scrolls."],
   [14, "Linux averages the pixels of a picture drawn much smaller than its size, so photo thumbnails do not shimmer."],
   [28, "Place GTK text at the size the engine measured, so scrolling and resizing do not measure it again (LLP 1231.000 D3)."],
+  [377, "Paint a dialog's surface, and give each part of the shared painter its own entry for a host to select (LLP 1271.005 D2)."],
+  [460, "Follow the mouse over scroll bars, hover styles, sticky boxes and snap points (LLP 1271.002 D5 and LLP 1271.005 D4)."],
+  [330, "Draw and change checkboxes, switches, sliders, selects and progress bars (LLP 1271.002 D5)."],
+  [370, "Ask for, measure and paint pictures, symbols and vectors, and report each result once (LLP 1271.003 D1 and D2)."],
+  [205, "Give a field its place, colours and hint (LLP 1271.002 D1 and D2)."],
+  [186, "Name every painted colour once, for light, dark and contrast themes (LLP 1271.005 D4)."],
+  [103, "Contain focus in a dialog and answer Escape (LLP 1271.005 D2)."],
+  [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
 ]
 
 [[piece]]

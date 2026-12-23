@@ -218,7 +218,7 @@ impl ColdContext<'_> {
         space: &ConstraintSpace,
         children: usize,
     ) -> Option<u64> {
-        let prev = self.prev?;
+        let prev = self.prev.filter(|_| !self.records_anew())?;
         let same = ctx.arena.with_space(prev, |f, kept| {
             f.node == node
                 && f.children.len() == children
