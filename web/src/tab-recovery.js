@@ -56,10 +56,10 @@ new MutationObserver(records=>{
     }
     dirty.forEach(update);
 }).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','aria-selected','aria-checked','inert','open','hidden','tabindex','style','class']});
-root.addEventListener('toggle',({target:p})=>{
+root.addEventListener('toggle',({target:p,newState})=>{
     scan(p,update);
     const from=doc.activeElement;
-    if(p.role==='menu'&&p.popover==='auto'&&!p.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===p))
+    if(newState==='open'&&p.role==='menu'&&p.popover==='auto'&&!p.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===p))
         state.get(p)?.all.find(eligible)?.focus();
 },true);
 scan(root,update);
