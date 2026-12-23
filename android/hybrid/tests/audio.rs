@@ -172,13 +172,13 @@ fn a_move_never_hides_a_change_of_the_sound() {
     )
     .unwrap();
     let mut mirror = wire::Mirror::default();
-    mirror.apply(session.take_and_acknowledge_delta().unwrap());
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     let button = mirror.by_test_id("go").unwrap();
     let generation = mirror.nodes[&button].generation;
     for step in 1..=3 {
         assert!(session.press(mirror.revision, button, generation, step * 10));
         let list = mirror
-            .apply(session.take_and_acknowledge_delta().unwrap())
+            .apply(&session.take_and_acknowledge_delta().unwrap())
             .audio;
         let volume = list.expect("the list follows its sound")[0].volume;
         assert_eq!(volume, step as f32 / 10.0);
