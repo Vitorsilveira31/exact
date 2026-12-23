@@ -315,6 +315,18 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             false,
         ),
         (
+            &format!("{video} autoplay=true paused=(heard > 0) play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &format!("{video} autoplay=true paused=false play=hear"),
+            r#""pause", "play""#,
+            true,
+            false,
+        ),
+        (
             &format!("{video} autoplay=false paused=true play=hear"),
             r#""pause", "play""#,
             true,
@@ -412,7 +424,7 @@ component Still(start: string, loaded: action()):
         assert_eq!(html.contains("_load"), commands || sources, "{element}");
         assert_eq!(html.contains("renew(list)"), sources, "{element}");
         let starts = ["autoplay=true", "heard == 0"].map(|start| element.contains(start));
-        let starts = commands && starts.contains(&true);
+        let starts = commands && starts.contains(&true) && !element.contains("paused=false");
         for part in ["userActivation", "stopImmediatePropagation"] {
             assert_eq!(html.contains(part), starts, "{element}: {part}");
         }

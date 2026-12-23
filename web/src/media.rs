@@ -90,7 +90,7 @@ pub(crate) struct Needs {
     /// An element with `paused` tells in an event that it plays or stopped.
     /// `mediaSyncPlayback` then gives no command for what the element already does.
     playback: bool,
-    /// Such an element can also play without anyone's choice.
+    /// Such an element can start without anyone's choice, and the page can stop it.
     autoplay: bool,
     /// An action that hears where an element is can also move it.
     times: bool,
@@ -130,7 +130,8 @@ impl Early {
         let sources = changes(PropId::Src) || changes(PropId::ImageSource);
         let paused = first_prop(plan, node, PropId::Paused).is_some();
         let needs = &mut self.needs;
-        needs.autoplay |= paused && props.bool(PropId::Autoplay) == Some(true);
+        needs.autoplay |= props.bool(PropId::Autoplay) == Some(true)
+            && (props.bool(PropId::Paused) == Some(true) || changes(PropId::Paused));
         if silent {
             self.silent[0] |= sources && paused;
             self.silent[1] |= sources && changes(PropId::CurrentTime);
