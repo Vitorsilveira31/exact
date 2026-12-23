@@ -161,6 +161,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pictureinpictureerror => Disposition::Refused("pictureinpictureerror needs its own web delivery mechanism"),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
+        E::Compositionend => Disposition::Refused("compositionend requires UIKit. Use submit on a single-line input."),
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
@@ -239,6 +240,7 @@ pub(crate) trait Template {
     fn push_if(&mut self, enabled: bool, fragment: &str);
     fn push_script(&mut self, script: &str);
     fn patch(&mut self, anchor: &str, replacement: &str) -> Result<(), String>;
+    fn patch_all(&mut self, rows: &[(&str, &str)]) -> Result<(), String>;
     fn before(&mut self, anchor: &str, code: &str) -> Result<(), String>;
     fn after(&mut self, anchor: &str, code: &str) -> Result<(), String>;
 }
@@ -264,6 +266,13 @@ impl Template for String {
 
     fn patch(&mut self, anchor: &str, replacement: &str) -> Result<(), String> {
         self.replace_range(unique_hook(self, anchor)?, replacement);
+        Ok(())
+    }
+
+    fn patch_all(&mut self, rows: &[(&str, &str)]) -> Result<(), String> {
+        for &(anchor, replacement) in rows {
+            self.patch(anchor, replacement)?;
+        }
         Ok(())
     }
 }
