@@ -481,6 +481,34 @@ pub(super) fn ratio_transfer(
     r.transfer(from - re[1 - to], to == 0) + re[to]
 }
 
+/// The automatic minimum content size on `a` of a box with a preferred ratio: its size
+/// transferred through the ratio, held to its own bounds.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ratio_minimum(
+    r: AspectRatio,
+    cs: &BoxStyle,
+    edges: [U; 2],
+    a: usize,
+    cross_known: Option<U>,
+    min_cross: U,
+    max: [Option<U>; 2],
+    size: Option<U>,
+) -> U {
+    let across = |from| ratio_transfer(r, cs, edges, a, from);
+    let mut least = edges[a].max(across(min_cross));
+    if let Some(max_cross) = max[1 - a].filter(|_| a != 0 || cross_known.is_none()) {
+        least = least.min(across(max_cross.max(min_cross)));
+    }
+    if let Some(cross) = cross_known {
+        least = least.max(across(cross));
+    }
+    least = least
+        .min(size.unwrap_or(U::MAX))
+        .min(max[a].unwrap_or(U::MAX));
+    (least - edges[a]).max(ZERO)
+}
+
 /// Releases any speculatively built child fragments if the fast-path bails out.
 pub(super) struct PrebuiltGuard<'a> {
     pub(super) arena: &'a FragmentArena,
@@ -540,6 +568,7 @@ impl Drop for PrebuiltGuard<'_> {
 }
 
 pub(super) struct ContainerMetrics {
+    pub(super) node: NodeKey,
     pub(super) a: usize,
     pub(super) b: usize,
     pub(super) c_pad: [U; 4],
@@ -589,18 +618,30 @@ pub(super) fn prebuilt_info(
 
 /// Whether a container laid out at its content size on `axis` is laid out the same once
 /// that size is given. The cold solvers' own layouts are; one that holds an answer of the
-/// general solver needs that solver's natural-size proof.
+/// general solver needs that solver's natural-size proof, or to be a wrapping column in a
+/// column of indefinite height: its own is then indefinite too, and it keeps its single line.
 #[inline]
-pub(super) fn stands_at_its_size(it: &SimpleItem, axis: usize, ctx: &StepContext<'_>) -> bool {
+pub(super) fn stands_at_its_size(
+    it: &SimpleItem,
+    axis: usize,
+    m: &ContainerMetrics,
+    ctx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
+) -> bool {
     if !it.holds_taken_answer() {
-        return true;
+        // An edit does not tell a general answer it finds again from the cold solvers' own,
+        // which hold no column that breaks.
+        return axis == 0
+            || cold.answers_generally()
+            || !crate::intrinsic::breaks_at_content_height(ctx.tree, it.node);
     }
     let node = it.node;
     let s = ctx.tree.style(node);
     if axis == 0 {
         crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
-        natural_height_item(ctx.tree, ctx.arena, node, s)
+        (m.a == 1 && !m.c_definite[1] && crate::intrinsic::wraps_as_column(s))
+            || natural_height_item(ctx.tree, ctx.arena, node, s)
     }
 }
 
@@ -632,12 +673,56 @@ pub(super) fn root_container_is_simple(tree: &dyn LayoutTree, node: NodeKey, s: 
     s.display == Display::Flex
         && s.writing == Writing::default()
         && matches!(s.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
-        && matches!(s.flex_direction, FlexDirection::Row | FlexDirection::Column)
+        && match s.flex_direction {
+            FlexDirection::Row | FlexDirection::Column => true,
+            FlexDirection::RowReverse => !s.is_scroll_container(),
+            FlexDirection::ColumnReverse => false,
+        }
         && zero_gutter_overflow(s)
         && s.block.is_none()
         && !s.uses_intrinsic_keyword(0)
         && !needs_general_sizing(s)
         && tree.text(node).is_empty()
+}
+
+/// Whether the height of an item's container `m` can break the lines of a wrapping column in
+/// the item and so set its width, which its intrinsic widths, read as one line, would miss.
+#[inline]
+pub(super) fn height_sets_width(
+    m: &ContainerMetrics,
+    ctx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
+    item: NodeKey,
+) -> bool {
+    (m.c_definite[1] || m.c_max[1].is_some())
+        && crate::intrinsic::holds_wrapping_column(ctx.tree, item)
+        && (!keeps_content_height(m, ctx, cold)
+            || crate::intrinsic::breaks_at_content_height(ctx.tree, item))
+}
+
+/// Whether the container's height is at least its content height, which its earlier layout at
+/// an automatic height found: every box in it then keeps its natural height.
+#[inline(never)]
+fn keeps_content_height(
+    m: &ContainerMetrics,
+    ctx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
+) -> bool {
+    let (Some(prev), [Some(width), Some(height)]) = (cold.prev, m.c_inner) else {
+        return false;
+    };
+    let s = ctx.tree.style(m.node);
+    // An edit replays this layout without the question that found the content height.
+    !cold.recording_obs()
+        && s.size[1] == LengthValue::Auto
+        && s.max_size[1] == LengthValue::Auto
+        && ctx.arena.with(prev, |f| {
+            f.key.1 == ctx.tree.epoch(m.node)
+                && f.size.width == width + m.c_edges[0]
+                && f.size.height <= height + m.c_edges[1]
+                && ctx.arena.space(f.key.0).fixed[1].is_none()
+        })
+        && !crate::intrinsic::grows_by_percentage(ctx.tree, m.node)
 }
 
 #[inline]
@@ -750,10 +835,9 @@ pub(super) fn child_is_simple_inner(
             || (cs.flex_basis == LengthValue::Auto
                 && cs.size[a] == LengthValue::Auto
                 && cs.flex_grow == 0.
-                && (!(cs.min_size[a] == LengthValue::Auto
+                && !(cs.min_size[a] == LengthValue::Auto
                     || cs.min_size[a].is_zero_px()
                     || matches!(cs.min_size[a], LengthValue::Px(_)))
-                    || (a == 1 && cs.max_size[a] != LengthValue::Auto))
                 && !(a == 0
                     && cs.display == Display::Block
                     && block_has_only_abs_children(tree, cinfo.children)))
@@ -919,7 +1003,7 @@ pub(super) fn can_simple_flex_subtree(
     }
 }
 
-#[inline]
+#[inline(never)]
 pub(super) fn resolve_border_axis(
     value: LengthValue,
     basis: Option<U>,
@@ -993,13 +1077,31 @@ pub(super) fn insert_childless(
 /// An item's max-content border-box width, read without a layout and held to its bounds.
 pub(super) fn held_max_content_width(
     it: &SimpleItem,
+    m: &ContainerMetrics,
     env: EnvRevision,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
 ) -> Option<U> {
-    simple_max_content_width(it.node, env, ctx, cold, budget, depth).map(|w| it.clamp(0, w))
+    item_max_content_width(it.node, m, env, ctx, cold, budget, depth).map(|w| it.clamp(0, w))
+}
+
+/// An item's max-content border-box width, read without a layout. `m` is its
+/// container's.
+pub(super) fn item_max_content_width(
+    node: NodeKey,
+    m: &ContainerMetrics,
+    env: EnvRevision,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+    depth: u8,
+) -> Option<U> {
+    if height_sets_width(m, ctx, cold, node) {
+        return None;
+    }
+    simple_max_content_width(node, env, ctx, cold, budget, depth)
 }
 
 pub(super) use crate::intrinsic::{cold_child_intrinsic, simple_max_content_width};
@@ -1364,6 +1466,7 @@ pub(super) fn measure_leaf_cross(
 /// Fill exact automatic content minimums for shrinking row container items.
 pub(super) fn fill_container_minimums(
     line: &mut [SimpleItem],
+    m: &ContainerMetrics,
     env: EnvRevision,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
@@ -1373,6 +1476,9 @@ pub(super) fn fill_container_minimums(
     for it in line.iter_mut() {
         if !it.needs_auto_min() || factor(it.shrink) == 0. || !it.is_container() {
             continue;
+        }
+        if height_sets_width(m, ctx, cold, it.node) {
+            return None;
         }
         let min_w =
             crate::intrinsic::simple_min_content_width(it.node, env, ctx, cold, budget, depth)?;

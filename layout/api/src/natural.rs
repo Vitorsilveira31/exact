@@ -378,11 +378,12 @@ fn natural_box(
                 cs.aspect_ratio.is_none()
                     && (cs.size[1] == LengthValue::Auto
                         || matches!(resolve_length(cs.size[1], None, calc), Ok(Some(v)) if v >= LayoutUnit::ZERO))
-                    && (if wide {
-                        cs.min_size[1] == LengthValue::Auto || cs.min_size[1].is_nonneg_finite_px()
-                    } else {
-                        min_block_is_zero_or_unresolved(cs, calc)
-                    })
+                    && (cs.min_size[1] == LengthValue::Auto
+                        || if wide {
+                            cs.min_size[1].is_nonneg_finite_px()
+                        } else {
+                            cs.min_size[1].is_zero_px()
+                        })
                     && (cs.max_size[1] == LengthValue::Auto
                         || (wide && cs.max_size[1].is_nonneg_finite_px()))
                     && src.natural_block_is_final()
@@ -410,7 +411,10 @@ fn natural_box(
             automatic_height(cs, calc, false)
         } {
             false
-        } else if tree.hints(c).unproven_natural_height == 0 || parent.cached(c) == Some(true) {
+        } else if tree.hints(c).unproven_natural_height == 0
+            // Cached for `c` as an item, whose own bounds its parent resolves.
+            || (parent.cached(c) == Some(true) && !own_reads_block_basis(cs, col_flex, calc))
+        {
             true
         } else {
             let ok = natural_box(

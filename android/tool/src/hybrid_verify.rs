@@ -900,12 +900,19 @@ pub(crate) fn verify_hybrid_with(
         }
     }
 
-    // Fail-closed EXLS v1 validation & P9 zero-launch enforcement (`LLP 1240.002` D3).
+    // The host treats absence as proof that no requests can start early.
+    let rows = exact_plan::launch_set::LaunchSet::<String>::derive(&decoded_plan)
+        .rows
+        .len();
     if let Some(exls) = payload(HYBRID_LAUNCH_EXLS) {
         let manifest = exact_loader::exls::decode(exls, Some(raw_plan), expected.allow_cleartext)
             .map_err(|e| format!("{HYBRID_LAUNCH_EXLS} validation failed: {e}"))?;
-        reject_if!(manifest.pre_url_rows.is_empty() && !manifest.has_route_dependent() =>
+        reject_if!(rows == 0 || (manifest.pre_url_rows.is_empty() && !manifest.has_route_dependent()) =>
             "{HYBRID_LAUNCH_EXLS} has zero launch rows (violates P9 zero-cost isolation)");
+        reject_if!(!manifest.has_route_dependent() && manifest.pre_url_rows.len() != rows =>
+            "{HYBRID_LAUNCH_EXLS} is missing launch rows. Rebuild the manifest for this plan.");
+    } else if rows != 0 {
+        bail!("missing {HYBRID_LAUNCH_EXLS}. Rebuild the manifest for this plan.");
     }
 
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.

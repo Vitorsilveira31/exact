@@ -319,11 +319,10 @@ where
             _ => top + offset.as_number().unwrap_or(0.),
         };
         if wanted.is_finite() {
-            let before = self.offset(node);
-            self.scroll_to(node, wanted as f32, most);
+            let posted = self.scroll_to(node, wanted as f32, most);
             // A distant row and the end of its list can both be estimates.
             // Apply the same alignment once after measuring that window.
-            if measured.is_none() && before != self.offset(node) {
+            if measured.is_none() && posted {
                 let check = Correction {
                     list,
                     focus_from: None,
@@ -582,10 +581,10 @@ where
 
     /// Draw without native controls or per-frame effects. Only a presented
     /// frame of this revision can supply offscreen input targets.
-    pub fn stage_static_layers<const HARDWARE: bool>(
+    pub fn stage_static_layers<'a, const HARDWARE: bool>(
         &self,
         pixels: Vec<u32>,
-        quads: &mut Vec<crate::paint::Quad>,
+        quads: impl Into<Option<&'a mut Vec<crate::paint::Quad>>>,
     ) -> Painted {
         let previous = self.presented.as_ref().filter(|_| self.unshown.is_none());
         crate::paint::paint_static::<HARDWARE>(
@@ -594,7 +593,7 @@ where
             &self.navigation,
             self.palette(),
             pixels,
-            quads,
+            quads.into(),
             previous,
         )
     }
@@ -673,7 +672,8 @@ where
         if self.unshown.is_some() {
             self.observe_followers(&painted);
         }
-        let previous = self.presented.replace(painted);
+        let mut previous = self.presented.replace(painted);
+        self.presented.as_ref().unwrap().recycle(&mut previous);
         let held = std::mem::take(&mut self.awaiting_display);
         self.stale &= held;
         let revision = self.unshown.take();

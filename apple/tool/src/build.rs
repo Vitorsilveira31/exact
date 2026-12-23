@@ -660,7 +660,8 @@ fn build_at(
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
-        let companion = !canvas && !own.is_core() && !account && (images || vectors);
+        let companion =
+            !canvas && !(own.is_core() || dynamic_core || account) && (images || vectors);
         let dialogs =
             captured_inputs::DialogEntries::for_plan(&plan, canvas, is_resident, companion);
         (flags.dialog_commands, flags.back_guards) =
@@ -848,7 +849,7 @@ fn build_at(
         );
         piece = if companion && !is_resident && reports {
             "image_reports"
-        } else if vectors && clock && !own.is_core() {
+        } else if vectors && clock && companion {
             "vectors"
         } else if companion {
             swift(clock, "images", "images_shown")
@@ -967,13 +968,7 @@ fn build_at(
             );
         }
         own.emit_wall_clock(session_archive, worker_engine, &mut header, &mut registry);
-        own.emit_image_sizes(
-            images,
-            selected_inputs,
-            worker_engine,
-            &mut header,
-            &mut registry,
-        );
+        own.emit_image_sizes(selected_inputs, worker_engine, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
         let placement = list_placement::select(&plan, captured, is_resident, &mut sources)?;

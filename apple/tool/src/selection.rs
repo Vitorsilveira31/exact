@@ -1123,7 +1123,7 @@ pub fn hrefs(plan: &Plan) -> bool {
 #[path = "../../inset_readers.rs"]
 pub(crate) mod inset_readers;
 pub(crate) use inset_readers::style_reads;
-use inset_readers::{geometry_observations, reads_local_safe_area, reads_window_safe_area};
+use inset_readers::{reads_local_safe_area, reads_window_safe_area};
 
 pub fn geometry_scroll(plan: &Plan) -> bool {
     reads_resource(plan, "exactGeometry", &["scroll"])
@@ -1131,7 +1131,7 @@ pub fn geometry_scroll(plan: &Plan) -> bool {
 
 pub fn viewport(plan: &Plan) -> bool {
     native_property(plan, &[PropId::ViewportFit])
-        || geometry_observations(plan, false)
+        || reads_resource(plan, "exactGeometry", &["observations"])
         || reads_viewport(
             plan,
             &[
@@ -1178,12 +1178,7 @@ fn reads_viewport(plan: &Plan, names: &[&str]) -> bool {
     reads_resource(plan, "exactViewport", names)
 }
 
-pub fn reads_resource(plan: &Plan, source: &str, names: &[&str]) -> bool {
-    plan.resources.iter().any(|res| {
-        let reads = |id| names.contains(&plan.str(plan.field(id).name));
-        plan.str(res.source) == source && plan.type_(res.ty).fields.iter().any(reads)
-    })
-}
+pub use exact_core_plan::reads_resource;
 
 /// Preferences need reports on trait changes even at a fixed window size.
 pub fn viewport_preferences(plan: &Plan) -> bool {

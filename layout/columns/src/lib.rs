@@ -865,6 +865,7 @@ impl Columns {
                     height: self.size.height - b.top - b.bottom,
                 },
                 writing: style.writing,
+                scrolls: style.scrolls_to_low_edge(),
             };
             let solver = exact_layout_block::solver(child);
             match PositionedBox::new(e, solver, cb, self.space.env, ctx.tree) {

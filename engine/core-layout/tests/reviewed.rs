@@ -445,6 +445,25 @@ fn a_positioned_boxs_own_alignment_reaches_the_solver_and_is_refused_by_name() {
     );
 }
 
+/// `flex-basis` applies only to flex items (CSS Flexbox 1 §7.2.3): a block's child
+/// fills its width whatever the basis says.
+#[test]
+fn an_intrinsic_flex_basis_outside_a_flex_container_is_ignored() {
+    let mut s = session();
+    let child = s
+        .turn(|t| {
+            let space = Constraints::new(90 * 64, 400 * 64);
+            let parent = t.layout_node("", None, LayoutKind::Container, space, site(&[]))?;
+            let child = site(&[
+                (StylePropId::FLEX_BASIS, StyleValue::Keyword(1)),
+                (StylePropId::HEIGHT, px(10)),
+            ]);
+            t.layout_node("", Some(parent), LayoutKind::Container, NONE, child)
+        })
+        .unwrap();
+    assert_eq!(rect(&s, child), in_px(0, 0, 90, 10));
+}
+
 /// A bare grid of 4,097 children needs 4,097 implicit rows: the grid solver's limit
 /// of 4,096 tracks reaches the session as that refusal.
 #[test]

@@ -192,17 +192,13 @@ fn binding_in<const SELECT: u32>(
                         return Some(Binding::Linked(id, StyleValue::Keyword(n as u16)));
                     }
                     styles::Literal::Str(s) => {
-                        let resolved = links
-                            .theme
-                            .and_then(|t| {
-                                if t.contextual {
-                                    (t.colour)(plan, s)
-                                } else {
-                                    crate::theme::family(plan, s)
-                                }
-                            })
-                            .unwrap_or(s);
-                        if let Some(idx) = crate::theme::font_family_stack(plan, resolved) {
+                        let raw = |s| crate::theme::font_family_stack(plan, s);
+                        let index = match theme {
+                            Some(t) if t.contextual => raw((t.colour)(plan, s).unwrap_or(s)),
+                            Some(_) => crate::theme::family(plan, s).or_else(|| raw(s)),
+                            None => raw(s),
+                        };
+                        if let Some(idx) = index {
                             return Some(Binding::Linked(id, StyleValue::Keyword(idx)));
                         }
                     }

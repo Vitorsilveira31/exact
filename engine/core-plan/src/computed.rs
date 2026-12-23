@@ -742,7 +742,7 @@ fn parse_scalar(
             if css_wide(raw.trim(), &["initial", "revert", "revert-layer"]) {
                 return Some(Clear);
             }
-            crate::theme::font_family_stack(p, crate::theme::family(p, raw).unwrap_or(raw))
+            crate::theme::family(p, raw).or_else(|| crate::theme::font_family_stack(p, raw))
         };
         if let Some(i) = index {
             return Some(Set(StyleValue::Keyword(i)));

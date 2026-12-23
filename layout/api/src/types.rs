@@ -247,6 +247,8 @@ pub struct PositioningContainer {
     /// Padding rectangle in the same coordinates as the static corner.
     pub padding_box: LayoutRect,
     pub writing: Writing,
+    /// [`BoxStyle::scrolls_to_low_edge`] of the containing block.
+    pub scrolls: Option<[bool; 2]>,
 }
 /// Inline and block extents do not depend on which edge is the start.
 #[inline]
@@ -458,6 +460,7 @@ impl OutOfFlow {
                         height: fragment.size.height - border.top - border.bottom,
                     },
                     writing: style.writing,
+                    scrolls: style.scrolls_to_low_edge(),
                 });
             }
         }

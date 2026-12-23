@@ -137,9 +137,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/ExactProtocolStub.kt"));
     full_kt.push(root.join("modules/packages/clipboard/android/ClipboardText.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/AndroidHybridRegressionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/HttpTransportTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/PressAndPriorityTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/OwnerSettleWaitersTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/SplashExitTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/url/Grants.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GeometryProjectionTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/MotionPositionsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/GrowingFieldTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ListRevealsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ScrollSnapTest.kt"));
@@ -457,6 +461,9 @@ object PlainStubParityTest {
     image_kt.push(java.join("symbols/ExactSymbolRenderer.kt"));
     image_kt.push(java.join("images/AppFiles.kt"));
     image_kt.retain(|p| !p.ends_with("ImageSizesStub.kt"));
+    // This app reads the clock but no UTC offset.
+    image_kt.retain(|p| !p.ends_with("ExactWallClockStub.kt"));
+    image_kt.push(java.join("clock/ExactWallClock.kt"));
     image_kt.push(java.join("images/ImageSizes.kt"));
     image_kt.push(java.join("images/ImageStore.kt"));
     image_kt.push(java.join("images/ImageDiskCache.kt"));
@@ -472,6 +479,15 @@ object PlainStubParityTest {
         "kotlinc images without handlers",
     );
     fs::remove_file(image_classes.join("exact/android/images/ImageResultsStubKt.class")).unwrap();
+    let clock = run_checked(
+        jdk.command("javap")
+            .args(["-p", "-c"])
+            .arg(image_classes.join("exact/android/ExactWallClock.class")),
+        "javap ExactWallClock",
+    );
+    for absent in ["OffsetWake", "Offset(", "WallClockSnapshot.copy"] {
+        assert!(!clock.contains(absent), "{absent} in {clock}");
+    }
     let image_cp =
         std::env::join_paths([&stub_android_classes, &image_classes, &android_jar, &stdlib])
             .unwrap();
@@ -602,13 +618,15 @@ object PlainStubParityTest {
         stdout.contains("AndroidHybridRegressionTest passed"),
         "unexpected JVM output: {stdout}"
     );
-    run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&run_cp)
-            .arg("exact.android.ListPlacementTest"),
-        "java ListPlacementTest",
-    );
+    for suite in ["HttpTransportTest", "ListPlacementTest"] {
+        run_checked(
+            jdk.command("java")
+                .arg("-cp")
+                .arg(&run_cp)
+                .arg(format!("exact.android.{suite}")),
+            suite,
+        );
+    }
     let video_stdout = run_checked(
         jdk.command("java")
             .arg("-cp")

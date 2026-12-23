@@ -324,8 +324,8 @@ pub struct Extended {
     /// The border a host paints, resolved to the widths and colours a paint is built
     /// from, which can differ where the layout units do not.
     pub border: BorderPaint,
-    // Scrollports and text interiors are mutually exclusive. Both keep four
-    // edges in `padding`. A field uses the two vertical edges for its
+    // Scrollports, text interiors and route boxes are mutually exclusive.
+    // Each keeps four edges in `padding`. A field uses the two vertical edges for its
     // reveal margins. Only a scrollport sets the scroll presence bit.
     bounds: ScrollBounds,
     pub typography: crate::style_ir::TypographyRows,

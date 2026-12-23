@@ -188,3 +188,36 @@ fn boxes_inside_each_other_around_a_declined_one_do_not_multiply_the_work() {
         "{shallow} charges at 12 levels, {deep} at 24"
     );
 }
+
+/// With no box declined, a box laid out again at a given height asks its item once more for
+/// the content height it had.
+#[test]
+fn boxes_inside_each_other_laid_out_again_do_not_multiply_the_work() {
+    let levels = [
+        BoxStyle {
+            flex_grow: 1.,
+            flex_basis: LengthValue::Px(0.),
+            ..plain(FlexDirection::Column)
+        },
+        plain(FlexDirection::Column),
+        BoxStyle {
+            flex_wrap: FlexWrap::Wrap,
+            ..plain(FlexDirection::Row)
+        },
+    ];
+    let boxes = [
+        sized([LengthValue::Px(40.), LengthValue::Percent(1.)]),
+        sized([40., 16.].map(LengthValue::Px)),
+    ];
+    let cost = |depth| {
+        let outer: Vec<_> = levels.iter().cycle().take(depth).cloned().collect();
+        let (charges, steps) = check(|| boxes_in(AlignItems::Stretch, &outer, &boxes));
+        assert_eq!(steps, 0);
+        charges
+    };
+    let (shallow, deep) = (cost(12), cost(24));
+    assert!(
+        deep <= 3 * shallow,
+        "{shallow} charges at 12 levels, {deep} at 24"
+    );
+}

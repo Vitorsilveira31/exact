@@ -47,10 +47,7 @@ pub(super) fn to_core_env(sample: &ViewportSample) -> LayoutEnv {
         regions: sample.regions,
         fold: sample.fold,
         keyboard_height: sample.keyboard_height,
-        keyboard_gap: 0.,
-        window_content: None,
-        screen: None,
-        titlebar_area: None,
+        ..Default::default()
     }
 }
 

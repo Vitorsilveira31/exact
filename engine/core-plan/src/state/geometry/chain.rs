@@ -52,6 +52,10 @@ impl NativeBand {
     }
 
     pub fn valid_chain(entries: &[Self]) -> bool {
+        Self::validate(entries, false)
+    }
+
+    fn validate(entries: &[Self], appkit: bool) -> bool {
         let mut seen = 0u32;
         for (index, e) in entries.iter().enumerate() {
             if e.relation == 0 {
@@ -102,7 +106,9 @@ impl NativeBand {
                 || !e.frame.iter().all(|n| n.is_finite())
                 || e.frame[2] < 0.
                 || e.frame[3] < 0.
-                || !e.insets.iter().all(|n| n.is_finite() && *n >= 0.)
+                || !e.insets.iter().all(|n| {
+                    n.is_finite() && (*n >= 0. || (appkit && e.available == 1 && e.relation < 5))
+                })
             {
                 return false;
             }
@@ -213,12 +219,14 @@ pub struct ReservedRegion {
 pub struct NativeReport<'a> {
     pub bands: &'a [NativeBand],
     pub reserved: Option<&'a [ReservedRegion]>,
+    pub auxiliary: Option<&'a [[f32; 4]; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NativeSnapshot {
     pub bands: alloc::rc::Rc<[NativeBand]>,
     pub reserved: Option<alloc::rc::Rc<[ReservedRegion]>>,
+    pub auxiliary: Option<alloc::rc::Rc<[[f32; 4]; 2]>>,
 }
 
 impl NativeSnapshot {
@@ -226,6 +234,7 @@ impl NativeSnapshot {
         NativeReport {
             bands: &self.bands,
             reserved: self.reserved.as_deref(),
+            auxiliary: self.auxiliary.as_deref(),
         }
     }
 }
@@ -235,6 +244,7 @@ impl<'a> NativeReport<'a> {
         Self {
             bands,
             reserved: None,
+            auxiliary: None,
         }
     }
 
@@ -242,11 +252,27 @@ impl<'a> NativeReport<'a> {
         (!self.bands.is_empty()).then(|| NativeSnapshot {
             bands: self.bands.into(),
             reserved: self.reserved.map(Into::into),
+            auxiliary: self.auxiliary.copied().map(Into::into),
         })
     }
 
     pub fn valid(self) -> bool {
-        NativeBand::valid_chain(self.bands)
+        self.validate(false)
+    }
+
+    /// AppKit views can report negative safe area. Screen and content-layout
+    /// obstructions still describe nonnegative distances.
+    pub fn valid_appkit(self) -> bool {
+        self.validate(true)
+    }
+
+    fn validate(self, appkit: bool) -> bool {
+        NativeBand::validate(self.bands, appkit)
+            && self.auxiliary.is_none_or(|areas| {
+                areas
+                    .iter()
+                    .all(|r| r.iter().all(|v| v.is_finite()) && r[2] >= 0. && r[3] >= 0.)
+            })
             && self.reserved.is_none_or(|items| {
                 self.bands.first().is_some_and(|b| b.available == 1)
                     && items.iter().enumerate().all(|(i, r)| {

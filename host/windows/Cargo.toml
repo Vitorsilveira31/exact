@@ -168,6 +168,7 @@ script-file = [
 folder-drop = ["windows/Win32_UI_Shell", "windows/Win32_UI_WindowsAndMessaging"]
 paired-arrows = ["display/paired-arrows"]
 files = [
+    "full-screen",
     "text-drag",
     "button-access",
     "file-picker",

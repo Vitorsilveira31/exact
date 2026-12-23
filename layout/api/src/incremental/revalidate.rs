@@ -260,7 +260,7 @@ impl LayoutJob {
                         ObservedEntry::Box(CacheKind::Layout, _, space, _) => {
                             QuestionKind::Layout(self.state.arena.space(space))
                         }
-                        ObservedEntry::Box(CacheKind::Measure, _, space, _) => {
+                        ObservedEntry::Box(_, _, space, _) => {
                             QuestionKind::Measure(self.state.arena.space(space))
                         }
                         ObservedEntry::Intrinsic(_, ref old) => {

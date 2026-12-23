@@ -452,11 +452,12 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     const shopRoutes = JSON.parse(readFileSync(join(shopDir, 'routes.json'), 'utf8'));
 
     let currentRoot = shopDir;
-    let held = null;
+    let gate, held = null;
     server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
       async fetch(req) {
+        await gate;
         const pathname = decodeURI(new URL(req.url).pathname);
         let fp = join(currentRoot, pathname === '/' ? 'index.html' : pathname.slice(1));
         if (existsSync(fp) && statSync(fp).isDirectory()) fp = join(fp, 'index.html');
@@ -782,9 +783,42 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
+    // A link that replaces the entry leaves no place behind. It can be the first one, or follow
+    // a return that came before the router. Another link can leave the new page before it shows.
+    currentRoot = join(dir, 'boxes');
+    for (const [returned, shown] of [[false, true], [false, false], [true, true], [true, false]]) {
+      const {targetId, evaluate} = await openPage('/');
+      try {
+        const node = `document.querySelector('[data-testid="home"]')`;
+        const link = "document.querySelector('a').click()";
+        let arrive;
+        gate = new Promise(resolve => { arrive = resolve; });
+        await evaluate(`window.sameDocument = true; ${node}.scrollTop = 600`);
+        if (returned) {
+          await evaluate(`${link}; history.back()`);
+          await fixtureReady({evaluate}, 'Return to Home', 'navigation.entries().length === 2 && navigation.currentEntry.index === 0');
+        }
+        await evaluate(`navigation.navigate('/', {history: 'replace'}).finished.then(() => { window.replaced = true; }, () => {});
+          if (!${shown}) ${link}; 0`);
+        arrive();
+        if (shown) {
+          await fixtureReady({evaluate}, 'Home in its own place', 'window.replaced');
+          await evaluate(`${node}.scrollTop = 300; ${link}`);
+        }
+        await fixtureReady({evaluate}, 'Home to the form', `location.pathname === '/secret' && !${node}`);
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'Back to Home', `location.pathname === '/' && !!${node}`);
+        // The router places the boxes in the frame after it shows the page.
+        const top = await evaluate(`new Promise(requestAnimationFrame).then(() => ${node}.scrollTop)`);
+        expect(top).toBe(shown ? 300 : 0);
+        expect(await evaluate('!!window.sameDocument')).toBe(true);
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
     // A second click on the same URL can replace the first entry. Use two destinations
     // so Back has to show the interrupted route before restoring the source.
-    currentRoot = join(dir, 'boxes');
     for (const [from, box, to] of [['/', 'home', '/secret'], ['/secret', 'b', '/']]) {
       const {targetId, evaluate} = await openPage(from);
       try {

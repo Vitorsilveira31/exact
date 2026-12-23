@@ -274,3 +274,57 @@ fn a_fitted_column_item_follows_its_text_after_an_edit() {
         assert_eq!(lay_out(&[80., from, to]), px(to), "from {from} to {to}");
     }
 }
+
+/// A measure answered by an earlier layout at the same size records nothing inside, so an
+/// edit inside asks the boxes above again.
+#[test]
+fn an_edit_below_a_box_measured_by_its_earlier_layout_reaches_the_boxes_above() {
+    let px = LengthValue::Px;
+    let row = BoxStyle {
+        display: Display::Flex,
+        ..Default::default()
+    };
+    let wrapping = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        flex_wrap: FlexWrap::Wrap,
+        ..row.clone()
+    };
+    let build = |[outer, inner]: [&BoxStyle; 2]| {
+        let root = BoxStyle {
+            size: [px(300.), LengthValue::Auto],
+            ..row.clone()
+        };
+        let (mut tree, root) = flat(root, &[]);
+        let row = tree.insert(Some(root), row.clone());
+        let outer = tree.insert(Some(row), outer.clone());
+        let inner = tree.insert(Some(outer), inner.clone());
+        let style = BoxStyle {
+            display: Display::Block,
+            leaf_sizing: LeafSizing::BlockText,
+            ..Default::default()
+        };
+        let text = tree.insert(Some(inner), style);
+        let epoch = tree.epoch(text);
+        tree.set_measured_leaf(text, epoch, Some(std::rc::Rc::new(Line(40.))))
+            .unwrap();
+        (tree, root, [outer, inner])
+    };
+    let column = BoxStyle {
+        flex_direction: FlexDirection::Column,
+        size: [LengthValue::Auto, px(150.)],
+        ..row.clone()
+    };
+    let based = BoxStyle {
+        flex_basis: px(0.),
+        min_size: [LengthValue::Auto, px(0.)],
+        ..wrapping.clone()
+    };
+    let (tree, root, [outer, inner]) = build([&column, &based]);
+    let edited = relaid(
+        tree,
+        root,
+        &[(outer, wrapping.clone()), (inner, row.clone())],
+    );
+    let (tree, root, _) = build([&wrapping, &row]);
+    assert_eq!(edited, relaid(tree, root, &[]));
+}

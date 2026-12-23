@@ -203,7 +203,8 @@ impl<'a> ColdContext<'a> {
         answer
     }
 
-    /// Caches a child a declining box has solved.
+    /// Caches a child's layout for a later question of this run.
+    #[inline(never)]
     pub fn keep_layout(&mut self, node: NodeKey, solver: Solver, id: FragmentId) {
         let arena = &self.state.arena;
         let cache = self.state.caches.cache_for(arena, node);
@@ -343,6 +344,12 @@ impl<'a> ColdContext<'a> {
     #[inline]
     pub fn has_caches(&self) -> bool {
         !self.state.caches.is_empty()
+    }
+
+    /// Whether an answer for `node` may be cached.
+    #[inline]
+    pub fn has_cache(&self, node: NodeKey) -> bool {
+        self.has_caches() && self.state.caches.contains_key(&node)
     }
 
     /// Look up an already-cached `Layout` fragment for `node` at `(space, epoch)`,
@@ -650,12 +657,8 @@ impl<T: LayoutTree> Asking<'_, T> {
         let record_tx_cold = work.record_observations
             && budget.remaining > 1
             && match input {
-                CacheInput::Box(CacheKind::Layout, space, _) => {
+                CacheInput::Box(CacheKind::Layout, ..) => {
                     !self.state.patched_live.contains_key(&q.node)
-                        && (!self.state.bookmarks.get(&q.node).is_some_and(|b| {
-                            self.state.arena.with(b.fragment, |f| f.key.0) == space
-                        }) || (q.solver == Solver::Grid
-                            && self.tree.style(q.node).display.is_grid_lanes()))
                 }
                 _ => false,
             };

@@ -463,6 +463,10 @@ impl Metrics {
     pub fn can_collapse_end(&self) -> bool {
         self.edges[1] == self.start.y && self.size[1].is_none()
     }
+    /// Whether a box of this height ends where its content does, not at a limit.
+    pub fn ends_at(&self, height: U, cursor: LayoutSum) -> bool {
+        height == cursor.saturate_to_unit().max(self.edges[1])
+    }
     /// An intrinsic height limit measures content as for an automatic
     /// height. The actual height still governs which margins pass out.
     pub(crate) fn measures_end_margin(&self) -> bool {

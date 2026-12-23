@@ -4657,7 +4657,11 @@
           "u32",
           [0, 1],
           "A fitted route takes the container’s bottom edge independently of keyboard clearance (LLP 1123 D4)."
-        ]
+        ],
+        ["additional_top", "f32"],
+        ["additional_right", "f32"],
+        ["additional_bottom", "f32"],
+        ["additional_left", "f32"]
       ],
       "feature": "native",
       "presented": true,

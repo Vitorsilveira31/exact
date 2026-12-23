@@ -531,7 +531,10 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         route_bar,
         scroll_policy,
         scroll_content_inset,
-        controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins),
+        controller_margins: has(PropId::RespectsSystemMinimumLayoutMargins)
+            || selection::style_reads(plan, |id, _, s| {
+                id == exact_schema::StyleId::SafeArea as u16 && s.starts_with("controller ")
+            }),
         view_margins: selection::native_property(plan, &safe_area::MARGIN_PROPERTIES),
         enabled: chain
             || bar_width

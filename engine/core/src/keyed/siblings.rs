@@ -293,7 +293,8 @@ impl<V> Part<V> {
     }
 
     pub(super) fn below(&self) -> &[Self] {
-        if self.is_loop() || (self.item.is_some() && !self.partial) {
+        // A complete replacement must also retire the old arm's bindings.
+        if self.is_loop() || !self.partial {
             &[]
         } else {
             self.child_slice()

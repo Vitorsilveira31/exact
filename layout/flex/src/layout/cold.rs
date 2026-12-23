@@ -51,14 +51,8 @@ impl Layout {
             && item.axis == 0
             && measured_auto
             && item.stretched(&self.c, line_cross) == item.natural;
-        let stretch = (item.stretch && !unchanged_fit).then_some((
-            line_cross,
-            if measured_auto {
-                true
-            } else {
-                self.c.definite[b]
-            },
-        ));
+        let stretch = (item.stretch && !unchanged_fit)
+            .then_some((line_cross, measured_auto || self.c.stretches_definitely(b)));
         self.phase = Phase::PlaceAnswer;
         let mut question = item.layout_question(
             style,
@@ -249,6 +243,12 @@ impl Layout {
                         }
                         let empty = !renders && ctx.tree.children(ctx.node).is_empty();
                         self.phase = Self::first_phase(inline_size, empty, self.resume.is_some());
+                    }
+                }
+                Phase::Rebreak => {
+                    if self.rebreak(ctx.tree, parent) {
+                        self.main = self.used_inner(a, self.natural_main);
+                        self.phase = Phase::Line;
                     }
                 }
                 Phase::ResumeCheck => {
