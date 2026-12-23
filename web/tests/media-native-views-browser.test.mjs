@@ -78,6 +78,8 @@ beforeAll(async () => {
   state errors = ""
   state level = 1.0
   state whole = 1.0
+  state start = 0.0
+  state backup = false
   action tooLoud
     level = 3.0
   action unknown
@@ -87,12 +89,14 @@ beforeAll(async () => {
     slide = (slide + 1) % 3
   action togglePlay
     paused = !paused
+    start = start * -1.0
   action onPlay
     events = events + "play;"
   action onPause
     events = events + "pause;"
   action onErr(code: string)
     errors = errors + code + ";"
+    backup = !backup
   view
     column
       row
@@ -106,7 +110,7 @@ beforeAll(async () => {
           text "Unknown"
       text \`slide:\${slide}|paused:\${paused}|events:\${events}|errors:\${errors}\` testId="status"
       if slide == 0
-        video src="/clip.webm" poster="assets/poster.svg" muted=true volume=(level / whole) playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
+        video src=(backup ? "/clip.webm?backup" : "/clip.webm") poster="assets/poster.svg" muted=true volume=(level / whole) playbackRate=(level / whole) currentTime=(start / whole) playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
       if slide == 1
         box inert=true testId="inert-wrap"
           video src="/clip.webm" muted=true playsinline=true paused=false testId="v1-inert" width=160 height=90
@@ -360,10 +364,14 @@ test('web <video> dispatches playback events and releases media only when its sl
     `document.querySelector('[data-testid="v0"]').paused && document.querySelector('[data-testid="status"]').textContent.includes('pause;')`,
   );
 
-  // A volume out of range keeps the old one, and its error runs the action once.
-  for (const [name, errors] of [['loud', 'invalid-value;'], ['unknown', 'invalid-value;invalid-value;']]) {
+  // Pausing turned the start from 0 to -0, which is the same place.
+  expect(await evaluate(`document.querySelector('[data-testid="v0"]').currentTime`)).toBeGreaterThan(0);
+
+  // Each value out of range runs the error action once, also when the action changes the source:
+  // the volume alone, then the volume, the rate and the time, which are not numbers.
+  for (const [name, errors] of [['loud', 1], ['unknown', 4]]) {
     await evaluate(`document.querySelector('[data-testid="${name}"]').click();`);
-    expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe(errors);
+    expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe('invalid-value;'.repeat(errors));
   }
   expect(await evaluate(`document.querySelector('[data-testid="v0"]').volume`)).toBe(1);
 }, 60000);

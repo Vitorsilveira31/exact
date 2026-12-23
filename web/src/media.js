@@ -26,6 +26,11 @@ function mediaEmitError(el, code) {
   queueMicrotask(() => mediaStates.has(el) && el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} }));
 }
 
+// A value that is not a number equals itself here, and 0 equals -0.
+function mediaSame(a, b) {
+  return a === b || (a !== a && b !== b);
+}
+
 function mediaState(el) {
   let st = mediaStates.get(el);
   if (!st) {
@@ -136,12 +141,12 @@ function mediaSync(el, props = {}) {
   if ('disablepictureinpicture' in props || 'allowsPictureInPicturePlayback' in props) {
     el.disablePictureInPicture = !!props.disablepictureinpicture || props.allowsPictureInPicturePlayback === false;
   }
-  if ('volume' in props && !Object.is(props.volume, prev.volume)) {
+  if ('volume' in props && !mediaSame(props.volume, prev.volume)) {
     const v = props.volume == null ? 1 : Number(props.volume);
     if (!Number.isFinite(v) || v < 0 || v > 1) mediaEmitError(el, 'invalid-value');
     else if (el.volume !== v) { try { el.volume = v; } catch { mediaEmitError(el, 'invalid-value'); } }
   }
-  if ('playbackRate' in props && !Object.is(props.playbackRate, prev.playbackRate)) {
+  if ('playbackRate' in props && !mediaSame(props.playbackRate, prev.playbackRate)) {
     const v = props.playbackRate == null ? 1 : Number(props.playbackRate);
     if (!Number.isFinite(v) || v < 0.25 || v > 4) mediaEmitError(el, 'invalid-value');
     else if (el.playbackRate !== v) { try { el.playbackRate = v; } catch { mediaEmitError(el, 'invalid-value'); } }
@@ -150,9 +155,10 @@ function mediaSync(el, props = {}) {
     const v = props.preservesPitch !== false;
     if ('preservesPitch' in el) el.preservesPitch = v;
   }
-  if ('currentTime' in props && (!Object.is(props.currentTime, prev.currentTime) || (srcChanged && props.currentTime != null))) {
+  const timeChanged = !mediaSame(props.currentTime, prev.currentTime);
+  if ('currentTime' in props && (timeChanged || (srcChanged && props.currentTime != null))) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
-    if (!Number.isFinite(v) || v < 0) mediaEmitError(el, 'invalid-value');
+    if (!Number.isFinite(v) || v < 0) { if (timeChanged) mediaEmitError(el, 'invalid-value'); }
     else if (!el.readyState) st.seek = v;
     else if (el.currentTime !== v) { try { el.currentTime = v; } catch { mediaEmitError(el, 'invalid-value'); } }
   }
