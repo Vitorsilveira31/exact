@@ -51,11 +51,40 @@ const edited = `component App:
       image "/late.svg" alt="" error=missing
       text heard testId="heard"
 `;
+// The image's action disables the first control and removes the second.
+const locked = `component App:
+  state locked = false
+  state first = false
+  state second = false
+  state pressed = false
+  action missing(message: string):
+    locked = true
+  action check(value: bool):
+    first = value
+  action pick(value: bool):
+    second = value
+  action press:
+    pressed = true
+  view:
+    column:
+      image "/late.svg" alt="" error=missing
+      input type="checkbox" checked=first change=check disabled=locked aria-label="First"
+      if !locked:
+        input type="checkbox" checked=second change=pick aria-label="Second"
+      button "Press" press=press
+      text (locked ? \`\${first} \${second}\` : "") testId="heard"
+`;
+// A text field gives the page the other replay.
+const beside = locked.replace('  action missing', '  state draft = ""\n  action edit(value: string):\n    draft = value\n  action missing') +
+  '      input value=draft input=edit aria-label="Draft"\n';
 const press = async page => {
   await page.waitForFunction(has, 'img load');
   await page.getByTestId('press').click();
 };
 const type = key => page => page.getByTestId('draft').press(key);
+const check = async page => {
+  for (const name of ['First','Second']) await page.getByLabel(name).check();
+};
 // A browser restores a field without an event.
 const restore = page => page.getByTestId('draft').evaluate(n => { n.value = 'a'; });
 const player = `component App:
@@ -331,6 +360,8 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ['split',shared,press,null,'photo press error'],
     ['edit',edited,type('a'),type('b'),'a;'],
     ['restored',edited,restore,type('b'),'a;'],
+    ['locked',locked,null,check,'true true'],
+    ['beside',beside,null,check,'true true'],
   ]) test([engine,mode,doc,'image events keep their place'].join('/'),async()=>{
     // Only a release shares modules between documents.
     const split=doc==='split'&&mode==='release';
@@ -343,7 +374,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await page.route('**/late.svg',route=>image.promise.then(()=>route.abort()));
       await page.route('**/regions/*',route=>{requested=true;return modules.promise.then(()=>route.continue());});
       await page.goto(origin.url,{waitUntil:'commit'});
-      await before(page);
+      await before?.(page);
       image.resolve();
       await page.waitForFunction(has,'img error');
       await after?.(page);

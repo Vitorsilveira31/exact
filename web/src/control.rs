@@ -107,8 +107,10 @@ impl ColdControls {
             .any(|kind| kinds.contains(kind));
         self.sources = plan.view_nodes().any(|(_, node)| {
             !crate::active::events::media(plan, &node).is_empty()
-                && first_prop(plan, &node, PropId::Src)
-                    .is_some_and(|source| scalar_literal(plan, source.expr).is_none())
+                && [PropId::Src, PropId::ImageSource].into_iter().any(|prop| {
+                    first_prop(plan, &node, prop)
+                        .is_some_and(|source| scalar_literal(plan, source.expr).is_none())
+                })
         });
     }
 
@@ -201,13 +203,21 @@ impl ColdControls {
             pick(self.submit, "r.onsubmit="),
             pick(self.choice_reader, "r.oninput=r._before="),
         );
-        let choices = pick(self.choice_reader, "function replayChoice(n,p){for(const type of ['input','change'])if(n['_'+type])controlRun(n,{type,stopPropagation(){}},n['_'+type],p);}");
+        // A media event's action can disable or remove a control. An edit that the control took
+        // before still reaches its reader, as in a text field.
+        let outlives = self.choice_reader && self.media;
+        let choices = if outlives {
+            "function replayChoice(n,p){for(const type of ['input','change']){const run=n['_'+type],e={type,target:p,stopPropagation(){}};if(run&&controlRun(n,e,run,p)==='Dropped'&&p.open)run(e);}}"
+        } else {
+            pick(self.choice_reader, "function replayChoice(n,p){for(const type of ['input','change'])if(n['_'+type])controlRun(n,{type,stopPropagation(){}},n['_'+type],p);}")
+        };
         let clear = pick(
             self.routed && (self.reader || self.choice_reader || self.unread),
             "r._watch?.abort();r._watch=r._sample=null;",
         )
         .to_owned()
-            + &clear;
+            + &clear
+            + pick(outlives, "for(const [n,e,p] of log)if(e===0)p.open=!n.matches(':disabled,[inert],[inert] *');");
         let drain = if self.ordered() {
             include_str!("control/drain.js").replace("/*control.clear*/", &clear)
                 .replace("/*control.staged*/", if self.single { "staged" } else { "[...staged].sort(([a],[b])=>(a===focus)-(b===focus))" })
