@@ -124,13 +124,14 @@ final class SceneAudioView: UIView {
     var path = source
     if path.hasPrefix("app:/") {
       path.removeFirst(5)
-      let files = AppFiles(home: NSHomeDirectory(), mac: nil)
+      let files = ExactAppFiles(home: NSHomeDirectory(), mac: nil)
       // A missing file must not play a bundled one with the same name.
-      if files.root(String(path.prefix { $0 != "/" })) != nil { return files.url(source) }
+      let folder = String(decoding: path.utf8.prefix { $0 != UInt8(ascii: "/") }, as: UTF8.self)
+      if files.root(folder) != nil { return files.url(source) }
     }
     while path.hasPrefix("./") { path.removeFirst(2) }
     guard !path.contains(":") else { return nil }
-    return AppFiles.bundledMedia(path, in: bundle)
+    return ExactAppFiles.bundledMedia(path, in: bundle)
   }
 }
 

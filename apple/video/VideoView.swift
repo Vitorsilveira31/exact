@@ -333,7 +333,7 @@ final class SceneVideoView: UIView {
     guard !source.isEmpty else { return nil }
     if !isBundled {
       if source.hasPrefix("app:/") {
-        return AppFiles(home: NSHomeDirectory(), mac: nil).url(source)
+        return ExactAppFiles(home: NSHomeDirectory(), mac: nil).url(source)
       }
       guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
         scheme == "https" || scheme == "http", url.host?.isEmpty == false
@@ -345,7 +345,7 @@ final class SceneVideoView: UIView {
     while rel.hasPrefix("/") { rel.removeFirst() }
     let lower = rel.lowercased()
     guard lower.hasSuffix(".mp4") || lower.hasSuffix(".m4v") else { return nil }
-    return AppFiles.bundledMedia(rel, in: Bundle.main.bundleURL)
+    return ExactAppFiles.bundledMedia(rel, in: Bundle.main.bundleURL)
   }
 
   private func installForegroundObserverIfNeeded() {

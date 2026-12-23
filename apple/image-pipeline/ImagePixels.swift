@@ -116,7 +116,7 @@ enum ImagePixels {
   }
 }
 
-extension AppFiles {
+extension ExactAppFiles {
   func source(_ name: String) throws -> CGImageSource? {
     let (file, _, size) = try open(name)
     defer { try? file.close() }

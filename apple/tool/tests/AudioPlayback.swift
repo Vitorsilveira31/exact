@@ -24,10 +24,13 @@ extension SceneAudioView {
       at: file, to: duplicate.appendingPathComponent(kept.lastPathComponent))
     let source = "app:/tmp/\(kept.lastPathComponent)"
     precondition(Self.url(source, bundle: bundle) == kept.resolvingSymlinksInPath())
-    try FileManager.default.copyItem(at: file, to: duplicate.appendingPathComponent("gone.wav"))
-    precondition(
-      Self.url("app:/tmp/gone.wav", bundle: bundle) == nil,
-      "a bundled file played for a missing one")
+    // The second name starts with a combining mark, which joins the slash in a character.
+    for gone in ["gone.wav", "\u{301}gone.wav"] {
+      try FileManager.default.copyItem(at: file, to: duplicate.appendingPathComponent(gone))
+      precondition(
+        Self.url("app:/tmp/\(gone)", bundle: bundle) == nil,
+        "a bundled file played for a missing one")
+    }
     precondition(Self.url("app:/tmp/../\(kept.lastPathComponent)", bundle: bundle) == nil)
     precondition(Self.url("https://example.org/song.mp3")?.scheme == "https")
     resume()

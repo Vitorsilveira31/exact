@@ -3,7 +3,7 @@ import Foundation
 /// The app's own files that an `image`, a `video` or an `audio` can name, such as
 /// `app:/data/clip.mp4`. UIKit uses the app container. AppKit also needs the bundle
 /// identifier in each root.
-struct AppFiles {
+struct ExactAppFiles {
   let home: String
   let mac: (id: String, temporary: String)?
 

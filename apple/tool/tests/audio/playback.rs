@@ -37,7 +37,7 @@ fn foreground_audio_symbols_are_absent_from_hello() {
         let product = build_app_core_from(options, app, &entry).unwrap();
         let symbols =
             fs::read_to_string(product.bundle.parent().unwrap().join("symbols.txt")).unwrap();
-        for token in ["SceneAudioView", "OBJC_CLASS_$_AVPlayer"] {
+        for token in ["SceneAudioView", "OBJC_CLASS_$_AVPlayer", "ExactAppFiles"] {
             assert_eq!(symbols.contains(token), selected, "{app}: {token}");
         }
         assert!(!symbols.contains("SceneVideoView"));

@@ -20,7 +20,7 @@ extension MacImageLoader {
     let alias = base.appendingPathComponent("alias")
     try manager.createSymbolicLink(
       at: alias, withDestinationURL: base.appendingPathComponent("tmp"))
-    loader.appFiles = AppFiles(home: base.path, mac: (id, alias.path))
+    loader.appFiles = ExactAppFiles(home: base.path, mac: (id, alias.path))
     let pixels = CGSize(width: 10, height: 10)
     func load(_ name: String) -> Result<MacLoadedImage, Error> {
       var result: Result<MacLoadedImage, Error>?
@@ -40,7 +40,7 @@ extension MacImageLoader {
       else { preconditionFailure("\(name) was not refused with \(domain) \(code)") }
     }
     for invalid in ["", ".", "..", "a/b"] {
-      let files = AppFiles(home: base.path, mac: (invalid, alias.path))
+      let files = ExactAppFiles(home: base.path, mac: (invalid, alias.path))
       precondition(files.root("tmp") == nil, "invalid bundle identifier")
     }
     for root in ["data", "cache", "tmp"] {
@@ -119,7 +119,7 @@ extension MacImageLoader {
       precondition(loader.appFiles.url(escaped) == nil, "a player can open \(escaped)")
     }
 
-    let container = AppFiles(home: base.path, mac: nil)
+    let container = ExactAppFiles(home: base.path, mac: nil)
     for (root, path) in [
       ("data", "/Library/Application Support/data/"), ("cache", "/Library/Caches/cache/"),
       ("tmp", "/tmp/"),

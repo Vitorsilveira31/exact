@@ -188,7 +188,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     if !playback.bundled {
       if source.hasPrefix("app:/") {
         let mac = (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory())
-        return AppFiles(home: NSHomeDirectory(), mac: mac).url(source)
+        return ExactAppFiles(home: NSHomeDirectory(), mac: mac).url(source)
       }
       guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
         scheme == "https" || scheme == "http", url.host?.isEmpty == false
@@ -201,7 +201,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let lower = rel.lowercased()
     guard lower.hasSuffix(".mp4") || lower.hasSuffix(".m4v") else { return nil }
     guard let resources = Bundle.main.resourceURL else { return nil }
-    return AppFiles.bundledMedia(rel, in: resources)
+    return ExactAppFiles.bundledMedia(rel, in: resources)
   }
 
   private func observeItem(_ item: AVPlayerItem?) {

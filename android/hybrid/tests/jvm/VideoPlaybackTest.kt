@@ -8,6 +8,7 @@ import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -211,6 +212,11 @@ internal object VideoPlaybackTest {
             clip.row(PAUSED, file = "app:/data/clip.mp4")
             val opened = MediaPlayer.latest
             check(opened.source == "a saved clip" && !opened.released) { "a saved clip opened ${opened.source}" }
+            // An image of this size is refused.
+            val size = (16 shl 20) + 1
+            RandomAccessFile(File(data, "long.mp4"), "rw").use { it.setLength(size.toLong()) }
+            clip.row(PAUSED, file = "app:/data/long.mp4")
+            check(MediaPlayer.latest.source?.length == size) { "a long clip did not open" }
             for (name in listOf("missing.mp4", "../clip.mp4")) {
                 clip.row(PAUSED, file = "app:/data/$name")
                 val refused = MediaPlayer.latest

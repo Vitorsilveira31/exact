@@ -448,7 +448,8 @@ literal `false`. On iOS, macOS and Android, remote videos use `http` or
 `https` URLs, and bundled video files must be `.mp4` or `.m4v`. A video
 can also play a file that native code in the app put in its
 `app:/data/`, `app:/cache/` or `app:/tmp/` folder, such as
-`app:/data/movie.mp4`. On iOS, `audio` can too.
+`app:/data/movie.mp4`. On iOS, `audio` can too. Save the file before you
+set `src`, because a player does not look again for a missing file.
 
 ```contract
 component App:
