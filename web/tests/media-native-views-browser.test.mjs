@@ -75,7 +75,10 @@ beforeAll(async () => {
   state slide = 0
   state paused = true
   state events = ""
-  state lastErr = ""
+  state errors = ""
+  state level = 1.0
+  action tooLoud
+    level = 3.0
   action nextSlide
     slide = (slide + 1) % 3
   action togglePlay
@@ -85,7 +88,7 @@ beforeAll(async () => {
   action onPause
     events = events + "pause;"
   action onErr(code: string)
-    lastErr = code
+    errors = errors + code + ";"
   view
     column
       row
@@ -93,9 +96,11 @@ beforeAll(async () => {
           text (paused ? "Play" : "Pause")
         button press=nextSlide testId="next"
           text "Next"
-      text \`slide:\${slide}|paused:\${paused}|events:\${events}|err:\${lastErr}\` testId="status"
+        button press=tooLoud testId="loud"
+          text "Louder"
+      text \`slide:\${slide}|paused:\${paused}|events:\${events}|errors:\${errors}\` testId="status"
       if slide == 0
-        video src="/clip.webm" poster="assets/poster.svg" muted=true playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
+        video src="/clip.webm" poster="assets/poster.svg" muted=true volume=level playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
       if slide == 1
         box inert=true testId="inert-wrap"
           video src="/clip.webm" muted=true playsinline=true paused=false testId="v1-inert" width=160 height=90
@@ -348,6 +353,11 @@ test('web <video> dispatches playback events and releases media only when its sl
     'video paused again',
     `document.querySelector('[data-testid="v0"]').paused && document.querySelector('[data-testid="status"]').textContent.includes('pause;')`,
   );
+
+  // A volume out of range keeps the old one, and its error runs the action once.
+  await evaluate(`document.querySelector('[data-testid="loud"]').click();`);
+  expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe('invalid-value;');
+  expect(await evaluate(`document.querySelector('[data-testid="v0"]').volume`)).toBe(1);
 }, 60000);
 
 test('the unchanged device adapter runs as an app-owned package beside a legacy widget', async () => {

@@ -21,9 +21,9 @@ function mediaInactive(el) {
   return false;
 }
 
+// The action waits for the end of the turn. A turn inside it would send the same error again.
 function mediaEmitError(el, code) {
-  const fn = el._mediaError;
-  if (typeof fn === 'function') fn({ target: el, mediaError: code, stopPropagation() {} });
+  queueMicrotask(() => mediaStates.has(el) && el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} }));
 }
 
 function mediaState(el) {
