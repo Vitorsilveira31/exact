@@ -1202,7 +1202,8 @@ impl<'a> NodeContext<'a> {
                                 && matches!(tag, "input" | "select"))
                                 || plan.facts.modules.admits_view(plan, &node)))
                         || (*kind == exact_plan::EventKind::Input
-                            && !(census.development || transactional(plan)))
+                            && (!(census.development || transactional(plan))
+                                || crate::modules::is_file_input(plan, id, &node)))
                 })
                 .map(crate::active::events::event_field)
                 .unwrap_or_default();
@@ -1469,7 +1470,6 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         page.cold.sent(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
-    let runtime = runtime.as_str();
     if plan
         .nodes
         .iter()
@@ -1480,7 +1480,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             "node._press=row.press;node._door=e=>r.contains(node)?(node._press(e),'Accepted'):'Dropped';node.onclick=row.press?node._door:null;",
         ));
     } else {
-        js.push_str(runtime);
+        js.push_str(&runtime);
     }
     if page.cold.actions() {
         js.push_str(choose(turned, "drain(verdict!=='Accepted');", "drain();"));

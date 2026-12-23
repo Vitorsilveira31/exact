@@ -773,7 +773,7 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
   func hostViewController(for view: UIView? = nil) -> UIViewController? { nil }
   var viewportOutlet: UInt32? { nil }
   func fieldCompletionAcknowledged(_ accepted: Bool) {}
-  func take() {}
+  func take(resizingDialog: Bool = false) {}
   func presentDocumentTitle() {}
   func publishWindowActivity() {}
   func presentWaitingModals() {}
