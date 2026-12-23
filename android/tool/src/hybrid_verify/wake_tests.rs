@@ -125,7 +125,6 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
     for (command, bridge) in [
         (r#"haptic("impact-heavy")"#, "HapticNative"),
         (r#"openURL("app-settings:")"#, "OpenUrlNative"),
-        (r#"share(text="Hi")"#, "OpenUrlNative"),
     ] {
         let action = contract::compile(&format!(
             "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
@@ -146,6 +145,34 @@ fn action_bridges_require_both_the_dex_class_and_jni_export_only_when_used() {
                         "{bridge} required={required} class={class} exported={exported}"
                     );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_share_sheet_must_match_the_plan() {
+    for (command, shares) in [
+        (r#"openURL("app-settings:")"#, false),
+        (r#"share(text="Hi")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  action go:\n    {command}\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .unwrap();
+        for sheet in [false, true] {
+            for exported in [false, true] {
+                let classes = ["OpenUrlNative", "ShareKt"][..1 + usize::from(sheet)]
+                    .iter()
+                    .map(|class| format!("exact.android.{class}"))
+                    .collect();
+                let kind = if exported { "T" } else { "U" };
+                let symbol = format!("00000100 {kind} Java_exact_android_OpenUrlNative_take");
+                assert_eq!(
+                    verify(&plan, false, &classes, &symbol).is_ok(),
+                    sheet == shares && exported,
+                    "{command} sheet={sheet} exported={exported}"
+                );
             }
         }
     }

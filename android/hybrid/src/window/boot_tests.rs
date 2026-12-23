@@ -218,6 +218,26 @@ fn action_commands_need_their_bridges_at_boot() {
     }
 }
 
+#[test]
+fn the_page_offers_a_share_only_in_an_app_that_links_the_sheet() {
+    let plan = contract::compile(
+        r#"type Page = { canShare: bool }
+component App
+  resource page = exactPage() as shape Page
+  view
+    text (page.canShare ? "Share" : "Copy")
+"#,
+    )
+    .unwrap();
+    let mut session = open_with_kept(&Store::default(), &plan, None);
+    session.take_and_acknowledge_delta().unwrap();
+    let page = session.engine().resource_by_name("page");
+    let Some(Value::Record(page)) = page else {
+        panic!("missing page facts");
+    };
+    assert_eq!(page[0], Value::Bool(cfg!(exact_android_share)));
+}
+
 /// Two commands that open another app, and what the Activity takes for them.
 #[cfg(exact_android_share)]
 const LAUNCH: &str = r#"openURL("https://example.com")
