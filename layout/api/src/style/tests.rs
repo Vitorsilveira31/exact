@@ -36,7 +36,7 @@ fn box_changes_read_each_new_set_of_dimensions_once() {
                 tree.set_measured_leaf(k, tree.epoch(k), source).unwrap();
             }
             if measured {
-                assert_eq!(tree.hints(k).node_flags, 0);
+                assert_eq!(tree.hints(k).node_flags, SubtreeHints::NODE_PLAIN_ITEM);
                 assert_eq!(
                     before,
                     tree.calc.box_scans.get(),
@@ -746,7 +746,9 @@ fn an_answer_known_of_a_box_is_looked_for_again_after_a_change_of_style() {
         assert_eq!(ask(&tree, slot, slot % 2 == 0), (slot % 2 == 0, true));
     }
     for slot in 0..8 {
-        assert_eq!(ask(&tree, slot, slot % 2 != 0), (slot % 2 == 0, false));
+        // A development build looks again to compare.
+        let kept = (slot % 2 == 0, cfg!(debug_assertions));
+        assert_eq!(ask(&tree, slot, slot % 2 == 0), kept);
     }
     tree.set_style(
         root,

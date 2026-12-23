@@ -207,7 +207,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-empty-block`
@@ -1060,7 +1060,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-handler-payload`
@@ -1330,6 +1330,26 @@ component A:
 
 ```text
 4:17 [type-arrow-parameters] a `map` callback takes the item and its index, two different names at most: `(item, index) => …`
+```
+
+### `type-match-unreachable`
+
+```contract
+component A:
+  state note: string? = none
+  view:
+    column:
+      match note:
+        some(text):
+          text text
+        _:
+          text "Empty"
+        none:
+          text "None"
+```
+
+```text
+10:9 [type-match-unreachable] match arm is unreachable after wildcard `_`
 ```
 
 ### `type-callback-view`
@@ -1929,6 +1949,25 @@ component App:
 
 ```text
 4:7 [route-parent-param] edit cannot supply its parent's parameters
+```
+
+### `route-param-type`
+
+```contract
+routes nav:
+  home "/"
+  item "/item/:id" Item
+component App:
+  view:
+    main:
+      outlet
+component Item(id: number):
+  view:
+    text(`Item ${id}`)
+```
+
+```text
+3:3 [route-param-type] `Item` takes `id: number`, but `:id` on route `item` is a `string`: write `:id: uint`, or declare `id: string`
 ```
 
 ### `route-pattern`
@@ -2704,6 +2743,20 @@ component A:
 
 ```text
 1:1 [contract-use-unresolved] `use Row from "./row.contract"` needs this file's own path to resolve: compile it with `contract build <file>` (`compile_path`)
+```
+
+### `contract-match-arms`
+
+```contract
+component A:
+  state note: string? = none
+  derive label = match note { case some(text) => text }
+  view:
+    text label
+```
+
+```text
+3:18 [contract-match-arms] `match` on an option needs `case none`, or `case _` for the rest
 ```
 
 ### `contract-sequence-body`

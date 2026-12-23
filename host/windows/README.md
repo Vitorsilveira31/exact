@@ -11,9 +11,21 @@ tests need the signed-in desktop and run one at a time. Record
 
 ## Build an app from source
 
-Run `exact build windows --plan --json` to check packaging offline.
-A successful check can report `state: blocked`. The toolchain has no
-Windows packager. For a plain preview with the Contract compiler and
+From `apps/hello` in the checkout that built the CLI, use Windows x64
+MSVC with the Windows SDK and Cargo dependencies cached locally.
+
+```powershell
+exact build windows --plan --json
+exact build windows
+.\.exact\build\windows\Hello.exe
+```
+
+Copy just `Hello.exe` to run it elsewhere. It contains the compiled plan.
+Use `--out DIR` to choose another output directory. The executable is
+unsigned and for local development only. A blocked plan lists prerequisites
+and builds nothing. Installed toolchains and release builds remain blocked.
+
+For a plain preview of another app with the Contract compiler and
 the Windows runner, run these commands in your app directory.
 
 ```powershell
@@ -94,6 +106,29 @@ when an edit arrives. Windows checks the native draft revision again
 before exiting. Finish text composition or a save before retrying Close.
 This hook covers ordinary window close requests. A crash or Windows
 shutdown can still lose work.
+
+## Share the title bar with the page
+
+Enable the `titlebar` feature, which selects DirectWrite text, and set
+`COMMAND_BUTTONS` and `TITLE_BAR` to `true` in your
+[`Sources` implementation](chat/service.rs). The page then starts at the top of
+the window, as in [Local Chat](../../apps/local-chat/app.contract). A build with
+`quads` or `warp` keeps the usual title bar. Windows still draws and handles its
+own Minimize, Maximize and Close buttons. On Windows 11 they sit on the colour
+of the page beside them. Earlier versions show a dark or a light frame there.
+
+Drag or double-click the space beside your buttons to move or maximize the
+window. Use only named buttons in this row, because the host reads their
+places from the buttons it exposes to UI Automation. Leave about 140 pixels
+free at the right for the system buttons and eight at the top for resizing.
+The taskbar still shows the [window title](#name-a-display-window).
+
+On a signed-in desktop, compare the shared title bar with the one Windows
+reports before the change:
+
+```powershell
+cargo test -p exact-windows --features titlebar --test titlebar -- --ignored
+```
 
 ## Follow the Windows colour scheme
 
@@ -1743,10 +1778,11 @@ Bind the key to one `image` with explicit dimensions and
 `object-fit="contain"`, as in [Files](../../apps/files/app.contract).
 Each publication replaces any unclaimed snapshot. The painter holds
 the displayed picture until it unmounts. Ask for a fresh snapshot
-when reopening the preview. When you resize the window, the painter
-uses bilinear filtering for scaled stills, including thumbnails.
-It weights colours by alpha so transparent pixels leave no fringe.
-At the original size it copies pixels directly.
+when reopening the preview. The painter copies pixels directly at the
+original size. When each displayed pixel covers at least eight source
+pixels on both axes, it averages an eight-by-eight grid of samples.
+Other sizes use bilinear filtering. Both filters weight colours by
+alpha so transparent pixels leave no fringe.
 
 For user-selected local files, enable `local-photos` and construct
 the preview with `PicturePreview::local_files()`. Large sequential
@@ -2339,7 +2375,11 @@ The focus outline switches the frame to the software painter.
 Move the window to a display with a different scale.
 Text and buttons should redraw at the new resolution. A change of scale
 alone should preserve the line breaks at the same logical window size.
-The display-only build defaults to the bitmap font. Use the [combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
+The display-only build defaults to the bitmap font. To use
+`overflow-wrap="break-word"` or `overflow-wrap="anywhere"` with that font,
+build `exact-windows` with `--features bitmap-wrap`. The DirectWrite preview
+supports both values with `--features directwrite` alone. Use the
+[combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
 
 ## Compare Windows presentation on the tally
 
@@ -3442,8 +3482,9 @@ cargo test --release -p exact-windows-editor --test shaping -- --include-ignored
 Use trusted local plans. The preview checks the plan before creating a
 window, including controls behind conditions and unopened routes.
 The loose display accepts one text input with `fields`. The default `exact-windows-form`
-build opens fixed forms. Enable `apps` for routes, conditional fields
-and the general display. Loose plans cannot supply native providers
+build opens fixed forms. Enable `apps` for native menus on fixed forms,
+routes, conditional fields and the general display. A focused editor handles
+its editing shortcuts before the menu. Loose plans cannot supply native providers
 or call `copyText`. A user can still copy selected text from a form.
 
 The form links the carrier's `fields` feature. Its

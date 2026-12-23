@@ -36,6 +36,7 @@ impl LayoutJob {
             leaf_memos: _, // Non-owning epoch-keyed host-leaf memo hints.
             accepted_roots,
             patched_live,
+            placed: _, // Read again from the accepted layout.
             patched_above,
             txn,
             bookmarks: _, // Non-owning solver cache hints, stamped by the accepted fragment.
@@ -104,8 +105,7 @@ impl LayoutJob {
         let mut above: Vec<_> = patched_above.nodes().collect();
         above.sort_by_key(|(key, _)| *key);
         let _ = writeln!(out, "held below {above:?}\naccepted {accepted:?}");
-        let waiting =
-            || (deferred.waiting.iter()).flat_map(|r| r.records.iter().map(move |o| (r, o)));
+        let waiting = || (deferred.waiting.iter()).flat_map(|r| r.records().map(move |o| (r, o)));
         for (resize, o) in waiting() {
             let _ = writeln!(
                 out,
@@ -157,7 +157,8 @@ impl LayoutJob {
         for id in owners
             .chain(asked)
             .chain(tables)
-            .chain(waiting().map(|(_, o)| o.fragment))
+            .chain(waiting().filter(|(_, o)| o.held).map(|(_, o)| o.fragment))
+            .chain(deferred.waiting.iter().map(|r| r.layout))
             .chain(*accepted)
             .chain(held)
         {
@@ -210,6 +211,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         scratch_heap,
         scratch_queued,
         pending_obs: _,
+        run_before: _,
     } = txn;
     let _ = writeln!(
         out,

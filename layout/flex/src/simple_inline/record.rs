@@ -1,30 +1,8 @@
 //! What a flex container records of each item it read, for a later edit to ask again.
 use super::support::SimpleItem;
 use crate::geometry::*;
+use core::num::NonZeroU64;
 use exact_layout::*;
-
-/// Only for a run that records.
-#[inline(never)]
-pub(super) fn flex_prev_keep_serial(
-    node: NodeKey,
-    space: &ConstraintSpace,
-    info: &NodeInfo<'_>,
-    total_children: usize,
-    provisional: Option<EstimateRevision>,
-    ctx: &StepContext<'_>,
-    cold: &ColdContext<'_>,
-) -> Option<u64> {
-    let pf = cold.prev?;
-    let norm = space.normalize_for(info.deps, info.hints);
-    let ok = ctx.arena.with(pf, |f| {
-        f.node == node
-            && f.children.len() == total_children
-            && f.out_of_flow.is_empty()
-            && f.provisional == provisional
-            && ctx.arena.space(f.key.0) == norm
-    });
-    ok.then(|| cold.prev_serial(node)).flatten()
-}
 
 /// Out of line: a first layout records nothing.
 #[inline(never)]
@@ -32,7 +10,7 @@ pub(super) fn flex_prev_keep_serial(
 pub(super) fn record_flex_child_obs(
     node: NodeKey,
     my_serial: u64,
-    prev_keep_serial: Option<u64>,
+    keeps_run: bool,
     a: usize,
     b: usize,
     single_line: bool,
@@ -43,20 +21,26 @@ pub(super) fn record_flex_child_obs(
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
 ) {
-    let child_space_id = ctx.arena.with(child_id, |f| f.key.0);
-    let final_space = ctx.arena.space(child_space_id);
-    let mut main_ok = final_space.fixed[a].is_none()
+    let given = [it.given(0), it.given(1)];
+    debug_assert_eq!(
+        given,
+        (ctx.arena).with_space(child_id, |_, space| space.fixed.map(|size| size.is_some()))
+    );
+    // An automatic minimum is no more than the item's own size. It can have raised a smaller
+    // base size to that, which also counts where a row breaks its lines. An item that would
+    // shrink to its minimum is not laid out here.
+    let outer = |inner| inner + it.edges[a];
+    let hides_no_minimum = |size| outer(it.base) >= size || single_line && outer(it.target) > size;
+    let mut main_ok = !given[a]
         || (!it.obs_content_main()
             && !it.has_ratio()
-            && (!it.needs_auto_min()
-                || (it.size[a].is_some()
-                    && (it.target + it.edges[a]) >= it.size[a].unwrap_or(ZERO))));
+            && (!it.needs_auto_min() || it.size[a].get().is_some_and(hides_no_minimum)));
     let mut measure_unconstrained_block = false;
     if a == 1
         && !c_definite[1]
         && it.is_leaf()
         && !main_ok
-        && final_space.fixed[1].is_some()
+        && given[1]
         && it.target == it.nat_h
         && !it.size[1].is_some()
         && it.min[1] == it.edges[1]
@@ -67,7 +51,7 @@ pub(super) fn record_flex_child_obs(
     }
     // Laid out at its natural width, an item's layout alone does not show its minimum.
     let reads_minimum = it.shrinks() && ctx.tree.style(it.node).automatic_content_minimum(0);
-    main_ok &= final_space.fixed[0].is_some() || !reads_minimum;
+    main_ok &= given[0] || !reads_minimum;
     // Its limits hide the flex base size the line weighed.
     let base_hidden = || {
         let natural = it.nat_w + it.edges[0];
@@ -77,7 +61,7 @@ pub(super) fn record_flex_child_obs(
     let intrinsic_main = a == 0
         && it.is_leaf()
         && !main_ok
-        && (final_space.fixed[0].is_some() || reads_minimum)
+        && (given[0] || reads_minimum)
         && it.measured_unconstrained()
         && !it.has_ratio()
         && !it.nat_block_cap.is_some()
@@ -94,7 +78,7 @@ pub(super) fn record_flex_child_obs(
     // A container's fitted width comes from intrinsic widths this record cannot recheck.
     let fitted_container =
         a == 1 && it.is_container() && !(it.stretch() && single_line) && !it.size[0].is_some();
-    let cross_ok = final_space.fixed[b].is_none()
+    let cross_ok = !given[b]
         || (!fitted_container
             && (it.cross_known.is_some() || (single_line && c_inner[b].is_some())));
     let obs = ColdObs {
@@ -103,15 +87,15 @@ pub(super) fn record_flex_child_obs(
         parent_run: my_serial,
         child: it.node,
         child_solver: it.child_display.child_solver(),
-        child_run: (it.obs_serial != 0).then_some(it.obs_serial),
+        child_run: NonZeroU64::new(it.obs_serial),
         fragment: child_id,
-        space: child_space_id,
         ineligible: !(main_ok && cross_ok),
         measure_unconstrained_block,
         intrinsic_sizes,
         max_content_only: it.min_deferred(),
+        held: false,
     };
-    if prev_keep_serial.is_none() || !it.obs_reused_prev() || !cold.observed(&obs) {
+    if !keeps_run || !it.obs_reused_prev() || !cold.observed(&obs) {
         cold.record_obs(obs);
     }
 }

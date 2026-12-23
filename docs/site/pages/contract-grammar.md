@@ -397,8 +397,11 @@ component Edit(id: number):
 ```
 
 - `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or an enum: `/item/:id: uint`.
+- A `number` or `Id<Book, number>` prop requires a `uint` or `int` parameter. A `bool` prop requires a `bool` parameter. A `string` or `Id<Book>` prop takes the decoded text of any parameter, including an enum. Use `formatId(id)` to display either kind of ID. A route always passes a value, so the prop cannot be optional. A mismatch gives `route-param-type`.
 - An indented route opens on top of the one above it. Repeat the parent's parameters with their types, as `edit` does.
-- `search "/search" ?q: string = "" Search` declares a query parameter, which is also a prop. Separate two with `&`.
+- `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names.
+- The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
+- If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`).
 - The status of a redirect is 301, 302, 307 or 308, and 302 unless you set it.
 
@@ -832,7 +835,7 @@ list       = "[" [ expr { "," expr } [ "," ] ] "]" ;
 args       = arg { "," arg } [ "," ] ;
 arg        = expr | NAME "=" expr | arrow ;
 arrow      = ( NAME | "(" [ NAME { "," NAME } ] ")" ) "=>" expr ;
-match-expr = "match" expr "{" "case" pattern "=>" expr { "," "case" pattern "=>" expr } [ "," ] "}" ;
+match-expr = "match" expr "{" "case" pattern "=>" expr { [ "," ] "case" pattern "=>" expr } [ "," ] "}" ;
 match-block = "match" expr block( [ "case" ] pattern ":" expr NL ) ;
 pattern    = "some" "(" NAME ")" | "none"
            | [ NAME "." ] NAME [ "(" binding { "," binding } ")" ]
@@ -846,7 +849,9 @@ binding    = NAME | "_" ;
 
 ### match
 
-A `match` must cover each case (`type-match-nonexhaustive`), and `_` covers the rest. An option has the cases `some(x)` and `none`. A string enum's cases are strings, which `|` can join. `match` does not take a number: compare it with `==`.
+A `match` must cover every case. Write cases in any order, with `_` last to cover the rest. A string enum's cases are strings, which `|` can join. A plain string needs a final `_` (`type-match-nonexhaustive`). Compare numbers with `==`.
+
+An option has two cases, `some(x)` and `none`. You can replace the second case with `_`. For example, `match note { case none => "Empty", case _ => "Saved" }` tests for a value without naming it. Cover both cases (`contract-match-arms`) unless this is a view, where omitting `none` draws nothing for a missing value.
 
 ```contract
 enum Size = Small | Medium | Large
@@ -875,7 +880,7 @@ component App:
 
 The web refuses this example because `grow` changes both inputs to the label, the enum `size` and the option `note`. See [Restrictions on the web](#restrictions-on-the-web).
 
-Use the form in braces anywhere an expression goes. For an option, put `case some(x)` first and `case none` second. An indented `match` expression works for an enum as the result of a `fn` block or one of its `if` branches.
+Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` block or one of its `if` branches.
 
 ### Options
 
@@ -1278,7 +1283,10 @@ These events end a drag that resizes or moves an element:
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `copy`, `cut`, `paste` | The focused element | | `ClipboardEvent` | None yet |
+| `copy`, `cut` | The focused element | | `ClipboardEvent` | None yet |
+| `paste` | A `textarea` or text `input` | | `ClipboardEvent` | macOS |
+
+`paste` is sent before the text goes into the field, unless files from an earlier paste are still being copied. Copied files, or a picture with no text beside it, arrive in `files` instead, and the field stays as it was. Each entry is the path of a copy, such as `app:/tmp/picked/…/report.pdf`. A picture arrives as `image.png`. The system clears these copies, so move the ones the app keeps. A `password`, `search` or `multiple` input refuses `paste`.
 
 To put text on the clipboard, call [`copyText`](#text-and-the-clipboard).
 

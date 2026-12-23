@@ -693,6 +693,8 @@ fn seeded_kotlin_omissions_match_the_plain_hybrid_builder() {
 
     fs::remove_file(placement).unwrap();
     let plain = omitted();
+    assert!(plain.contains("StatusBarStubKt"));
+    assert!(plain.contains("BoxShadowStubKt"));
     assert!(!plain.contains("PlacementNative"));
     assert!(!plain.contains("PlacementStub"));
     for file in [field, list] {
@@ -965,6 +967,7 @@ fn seeded_source_selects_kotlin_sources_by_plan() {
         for name in [
             "ImageStore.kt",
             "AppFiles.kt",
+            "AppImages.kt",
             "ImageDiskCache.kt",
             "ExactSymbolRenderer.kt",
             "ImageResultsStub.kt",

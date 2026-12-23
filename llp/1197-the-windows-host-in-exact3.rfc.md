@@ -21,6 +21,27 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 `exact3`'s Windows UI host owns its Win32 window class, `CreateWindowExW`, `WndProc`, and message loop directly over `windows` / `windows-sys`. (`exact3`'s standalone `game/native` harness stays governed by `LLP 1183`.)
 
 - **Admission.** Derive capabilities from the selected links. Inspect the entire validated plan, including inactive routes, conditional bodies, application calls and the declared update envelope. Check at bake and again before creating a window or replacing a revision. Name the unsupported feature. Include the [shared repair advice](../engine/core-plan/src/admission_support.rs) for unsupported list layouts in a display plan. The loose-plan preview checks at load and has no update channel.
+- **Display stills.** The optional `screen-capture` link exposes
+  [the Windows provider](../modules/packages/screen-capture/src/capture.rs)
+  to Rust hosts under LLP 1172.008.000. Before arming a capture action,
+  call `Consent::request` with the session's grants. Require `native.module`
+  for `screen-capture` with `captureScreens` and ask for one capture of all
+  displays. Drop unused consent on session teardown. The action consumes
+  consent and checks the current grants. The worker samples the physical
+  pointer after enumerating displays. Refuse a pointer outside the captured
+  displays or a layout change during capture.
+  Start Windows Graphics Capture on every monitor before reading back
+  any still. The first frames can have different timestamps. Publish the
+  overlay only after the worker returns a complete set on unchanged bounds
+  and DPI. Keep the returned `Capture` in the requesting session and drop
+  it at teardown. The drop takes the lock under which the worker reads the
+  pointer and starts each display, so nothing starts after it returns. A
+  capture already under way returns no picture.
+  Convert local 96-DPI drag endpoints with each display's `desktop_edge`,
+  then clip the ordered physical rectangle with each display's `crop`.
+  [Check](../modules/packages/screen-capture/src/capture/tests.rs) a
+  negative origin at 144 DPI beside a 96-DPI display. Verify native pixels
+  with an owned window. Monitor qualification remains attended.
 - **Build diagnostics.** Name the authored input relative to the workspace.
   Preserve the compiler's location, diagnostic code and message. For a
   [missing binding](../host/windows/tests/loopback.rs), point to the name
@@ -43,6 +64,19 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   them in a dark scope. Preserve the fill and label inside the
   borders. [Check](../host/windows/tests/labels.rs) the rounded
   corners, label pixels and focus change at 96, 120, 144 and 192 DPI.
+- **Shared title bar.** A packaged window can extend its CPU surface into
+  the caption, as Local Chat does. Use the individual button rectangles in
+  the window’s DPI context for layout, clearing the surface and hit testing.
+  This keeps all three in client pixels at any scale. A disabled button keeps
+  its place because Windows still draws it. Exclude the area from each blit,
+  so a frame of any size leaves it clear, and give the window frame behind it
+  the colour of the page beside it. Windows handles the buttons first, and the
+  resize edge if the window can be resized. Blank space in the remaining band
+  moves the window when none of the buttons this window last displayed is
+  under the pointer. A window without a caption, as in full screen, gives the
+  page its whole client area. Check the [native window](../host/windows/tests/titlebar.rs)
+  against what Windows reports before the frame is extended, then maximize
+  and restore a page.
 - **Window title.** Admit one permanent `head` with only a title
   directly under the root view of a display. Use the shared desktop
   title after a successful turn, including a track change while
@@ -5608,6 +5642,17 @@ dismissal against the picker window itself.
 an opt-in [DirectWrite reference](../host/windows/src/labels.rs). Measure
 and draw plain labels with the same family, size, weight, slant, direction,
 whitespace and [word wrapping](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ne-dwrite-dwrite_word_wrapping).
+Use DirectWrite emergency breaks for `overflow-wrap="break-word"` and
+`"anywhere"` when the paragraph allows wrapping. Only `anywhere` permits
+these breaks when measuring the intrinsic minimum (LLP 1231 D5).
+[Check the ink below the first line and the position of the next row](../host/windows/tests/labels.rs)
+with twelve letters in 64 DIPs. Compare the intrinsic minimum of a word
+across two runs under all three policies. For a [form paragraph](../host/windows/form/tests/desktop/labels.rs),
+check the measured height and the ink on each line of an unbroken heading.
+A form label outside `pre-wrap` is painted on one line, so it reserves one line
+at any width. A row can still shrink it to its longest word
+(`seeded_form_labels_reserve_the_lines_they_paint`).
+DirectWrite supplies its own boundaries independently of the bitmap feature.
 By default use the first run for a paragraph. Center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
@@ -6571,9 +6616,38 @@ as well as [local light overrides and transparent labels](../host/windows/form/t
 1. **Preserve `LLP 1177` D6's per-control table:** Windows retains a per-control table rather than a platform-wide override. Because Windows lacks a lightweight windowless modern widget toolkit (Win32 `HWND`s carry legacy look and airspace limits; WinUI 3 XAML Islands require the ~54 MB Windows App Runtime), controls without a lightweight windowless system counterpart enter the table with Forma-spec painted controls (`LLP 1172.015` E15) as their candidate and `"no lightweight windowless system control"` as the reason, measured against a hand-built Fluent screen and the composition test. System dialogs (`IFileOpenDialog`/`IFileSaveDialog`, print, share), system tooltips (`TOOLTIPS_CLASS`), and owned top-level popup menus/flyouts stay open rows. A lightweight windowless OS control API or a failed `LLP 1115` comparison reverses any painted row.
 2. **Order Windows fidelity by what real users hit first:**
    - **Tier 1 (M3 Windows gate):** Light/dark theme + dark title bar, system accent (`UISettings.GetColorValue`) + Fluent colour tokens, High Contrast (`SPI_GETHIGHCONTRAST` / `GetSysColor`), `UISettings.TextScaleFactor` + Fluent type ramp, reduced motion (`SPI_GETCLIENTAREAANIMATION`), reduced transparency (`UISettings.AdvancedEffectsEnabled`, registry fallback), scrollbar auto-hide (`UISettings.AutoHideScrollBars`, registry fallback), caret width/blink and double-click metrics, DirectWrite (`D3`), Mica, DirectManipulation inertia, TSF text editing (`D2`), focus rings + access keys/keyboard cues/system menu/context-menu key (`Shift+F10` / `VK_APPS`), owned top-level popups extending outside window bounds, single-instance handoff + file-open args, Explorer drag-in and drag-out, notification-area status icon + acrylic flyout, global shortcuts, `keepRunning`, desktop utility overlays (`LLP 1185.003` D5), Restart Manager + orderly teardown, and UI Automation. (Toast notifications couple to D6's AppUserModelID + Start shortcut registration.)
-   - **Tier 2 (post-gate, consumer-driven):** Integrated title bar with Snap Layouts, `NavigationView` adaptive pane, declared menu bar row, and Fluent date/time picker zoom animations.
+   - **Tier 2 (post-gate, consumer-driven):** Integrated title bar with Snap Layouts, `NavigationView` adaptive pane, a painted menu bar, and Fluent date/time picker zoom animations.
 3. **Pay for what you use (P9):** Tray icon, global shortcuts, WebView2 hosting, and heavy text-editor services link only when the app's **generated reachability set** (plan, data code, and declared update envelope; `LLP 1172.006` E8, `LLP 1172.014` E7) reaches them.
 4. **Incremental scene-fed UI Automation:** UI Automation updates derive from `exact3`'s scene change receipts, item-keyed identities (`LLP 1172.015` E3, E6, E7), the window-thread live editing store (`D2`), and the displayed scroll offset (`D4`). Conformance is checked semantically against a hand-built Fluent screen and ARIA-AT (internal scene layout nodes and UIA elements are not 1:1). Whether M3 Windows keeps `accesskit-windows` directly (dropping `accesskit_winit`) or writes a direct on-demand UIA provider over `Snapshot` is Open Question 1.
+
+With `apps`, the private [Windows form runner](../host/windows/form/src/desktop/menu.rs)
+uses a [native menu bar](https://learn.microsoft.com/en-us/windows/win32/menurc/using-menus)
+for fixed plans with declared menu buttons, including plans without fields.
+Without fields, use the bar only when every button has a menu placement
+and the page has no scroll area, opacity or keyframes, and leave the
+standard editing commands out of it. Other fieldless plans keep their
+display buttons. A document window has its own menus, so refuse a document
+with menu buttons. Resolve the fixed commands once when the form opens.
+Each frame shares that list and leaves the placed controls out of the page.
+The window owns the bar, keyboard navigation and accessible menu items.
+Keep buttons in declaration order within File (including `app`), Edit,
+View and Help (including `about`). Omit empty menus. The button keeps its
+layout box but has no child window, tab stop or separate page caption.
+Accept one Control or Mod letter per command. Offer the key to the focused
+editor first. The first declared claimant owns the remaining shortcut and
+replaces the corresponding built-in item in the Edit menu. Without `apps`,
+refuse declared menus and omit their commands and native bar from the build.
+
+Send app commands through the displayed button queue after flushing the
+focused editor. For Undo, Redo, Cut, Copy, Paste and Select All, share the
+field menu's availability checks and reject changes to focus, selection
+or draft while the popup is open. Keep document windows on their own
+File, Format and Search menus. Conditional menu mounts remain deferred.
+
+[Check the action and draft](../host/windows/form/tests/plans.rs) and
+[drive the form on a private desktop](../host/windows/form/tests/desktop/runner.rs).
+Expect one menu entry per placed button, zero duplicate button windows
+and zero edits from stale choices.
 
 #### Global Print Screen in a packaged window
 
@@ -6828,6 +6902,16 @@ open a note. Invoke the new button and check the returned choice and
 UTF-16 caret position against the original notes.
 
 ### D6. Windows delivery, per-user packaging, unified CRT policy, Windows 10 floor, and durable-storage gate
+
+For a development build of [Hello](../apps/hello/app.contract), embed
+the compiled plan and Windows compatibility manifest in one executable.
+Before replacing the previous build, ask the executable to admit its plan
+and compare the returned bytes with a fresh compilation of the input.
+Report the host's admission error when a compiled plan cannot run.
+A failed compilation, refusal, mismatch or locked destination leaves the
+previous executable in place. On a clean machine, open the executable
+alone from an unrelated directory and read "Hello world" in the window.
+This unsigned build has no installer, update store or release qualification.
 
 The private [Notes document](../apps/notes/document/app.contract) uses
 one fixed textarea. Build the [Notes executable](../host/windows/form/src/notes.rs)

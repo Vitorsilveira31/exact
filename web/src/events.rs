@@ -120,7 +120,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Copy => Disposition::Refused("copy needs its own web delivery mechanism"),
         E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
-        E::Paste => Disposition::Refused("paste needs its own web delivery mechanism"),
+        E::Paste => Disposition::Refused("paste reaches no handler on the web yet. Read pasted text with input or change"),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Fixed(&["wheelPayload(e)"]), attachment: Attachment::Listener }),
@@ -161,6 +161,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Pictureinpictureerror => Disposition::Refused("pictureinpictureerror needs its own web delivery mechanism"),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
+        E::Compositionend => Disposition::Refused("compositionend requires UIKit. Use submit on a single-line input."),
         E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
         E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
@@ -213,7 +214,7 @@ pub(crate) fn replace_once(
     Ok([&source[..hook.start], replacement, &source[hook.end..]].concat())
 }
 
-fn unique_hook(source: &str, anchor: &str) -> Result<std::ops::Range<usize>, String> {
+pub(crate) fn unique_hook(source: &str, anchor: &str) -> Result<std::ops::Range<usize>, String> {
     let mut matches = source.match_indices(anchor);
     let (Some((at, _)), None) = (matches.next(), matches.next()) else {
         return Err(format!(
@@ -239,6 +240,7 @@ pub(crate) trait Template {
     fn push_if(&mut self, enabled: bool, fragment: &str);
     fn push_script(&mut self, script: &str);
     fn patch(&mut self, anchor: &str, replacement: &str) -> Result<(), String>;
+    fn patch_all(&mut self, rows: &[(&str, &str)]) -> Result<(), String>;
     fn before(&mut self, anchor: &str, code: &str) -> Result<(), String>;
     fn after(&mut self, anchor: &str, code: &str) -> Result<(), String>;
 }
@@ -264,6 +266,13 @@ impl Template for String {
 
     fn patch(&mut self, anchor: &str, replacement: &str) -> Result<(), String> {
         self.replace_range(unique_hook(self, anchor)?, replacement);
+        Ok(())
+    }
+
+    fn patch_all(&mut self, rows: &[(&str, &str)]) -> Result<(), String> {
+        for &(anchor, replacement) in rows {
+            self.patch(anchor, replacement)?;
+        }
         Ok(())
     }
 }
@@ -476,7 +485,7 @@ fn runtime_for(
         .filter(|k| {
             multi
                 || extended(*k)
-                || (input && *k == EventKind::Input)
+                || ((input || hooks.file_input) && *k == EventKind::Input)
                 || (hooks.native_views && *k == EventKind::Press)
         })
         .filter_map(|k| admit_for(k, true).ok().map(|row| row.attachment))
@@ -838,7 +847,7 @@ pub(crate) fn row_wire(
         "if(node.onclick!==(row.press?node._door:null))",
     );
     click.push_str(press);
-    if rows.native_views || kinds.iter().any(|kind| multi || extended(*kind)) {
+    if rows.native_views || rows.file_input || kinds.iter().any(|kind| multi || extended(*kind)) {
         click = attachment(multi, &click, rows.retain_events, rows.native_views);
     }
     Ok((helper, rows.runtime("", &click, inert)?))
