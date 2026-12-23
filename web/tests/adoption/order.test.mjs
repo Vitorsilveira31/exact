@@ -802,8 +802,12 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       });
       await page.getByTestId('end').click();
       origin.release();
-      await page.getByTestId('place').filter({hasText:'0.5'}).waitFor();
-      expect(await video.evaluate(n=>n.currentTime)).toBe(.5);
+      await page.waitForLoadState();
+      const position=await video.evaluate(async n=>{
+        if(n.seeking)await new Promise(done=>n.addEventListener('seeked',done,{once:true}));
+        return n.currentTime;
+      });
+      expect([position,await page.getByTestId('place').textContent()]).toEqual([.5,'0.5']);
     } finally {origin.close();await browser.close();}
   },15000);
 
