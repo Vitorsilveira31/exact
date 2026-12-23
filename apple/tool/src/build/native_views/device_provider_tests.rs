@@ -164,8 +164,10 @@ let again = try files.locked { try $0.remove("photo.jpg") }
 precondition(!again)
 
 "#;
+    // An app compiles this module together with the host's own reader of saved files.
+    let host = include_str!("../../../../image-pipeline/AppFiles.swift");
     let main = dir.path().join("main.swift");
-    fs::write(&main, source + cases).unwrap();
+    fs::write(&main, source + host + cases).unwrap();
     let result = std::process::Command::new("xcrun")
         .arg("swift")
         .arg(main)

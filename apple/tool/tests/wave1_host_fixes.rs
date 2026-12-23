@@ -309,7 +309,7 @@ import Foundation
 import UIKit
 
 typealias LaunchAppDelegate = UIResponder
-typealias LaunchScreen = UIViewController
+typealias WindowScreen = UIViewController
 func prepareAppTransport(_ screen: ScreenController) {}
 func installAppTransport(_ screen: ScreenController, _ view: SessionView) {}
 func observeLaunchForeground(_ screen: ScreenController) {}
@@ -1288,14 +1288,15 @@ fn pan_reports_incremental_window_points_and_one_release() {
 
 #[test]
 fn outgoing_video_pauses_without_losing_its_frame() {
+    // The probe's session view stands in for the scene that `syncVideoFace` reads.
     let (view, _) = include_str!("../../video/VideoView.swift")
-        .split_once("extension SessionView {")
+        .split_once("  func clipVideoCorners(")
         .unwrap();
     let files = include_str!("../../image-pipeline/AppFiles.swift");
     let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
     let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     check_simulator_probe(
-        &format!("{view}\n{files}\n{probe}"),
+        &format!("{view}}}\n{files}\n{probe}"),
         "video retirement passed",
     );
 }

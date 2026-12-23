@@ -78,7 +78,7 @@ Every host accepts all seven fields of `exactTime()`.
 | `utcOffset` | `number` | Minutes east of UTC |
 | `locale` | `string` | Language, such as `"en-US"` |
 | `formatLocale` | `string` | Locale for dates and numbers |
-| `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's `locale` on native hosts and `""` on the web |
+| `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `timeZone` | `string` | Time zone, such as `"Europe/Paris"` |
 | `seed` | `number` | Random whole number for each launch on the web and Linux. Always 0 on iOS, Android and macOS |
 
@@ -446,8 +446,10 @@ web, iOS, Android and macOS. If the app declares an origin collection,
 `exact check macos` requires you to omit `controls` or set it to the
 literal `false`. On iOS, macOS and Android, remote videos use `http` or
 `https` URLs, and bundled video files must be `.mp4` or `.m4v`. A video
-can also play a file from the app's own storage, such as
-`app:/data/movie.mp4`. On iOS and Android, `audio` can too.
+can also play a file that native code in the app put in its
+`app:/data/`, `app:/cache/` or `app:/tmp/` folder, such as
+`app:/data/movie.mp4`. On iOS and Android, `audio` can too. Save the file before you
+set `src`, because a player does not look again for a missing file.
 
 ```contract
 component App:

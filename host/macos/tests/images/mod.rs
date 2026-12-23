@@ -72,6 +72,12 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
             "true",
             "was not refused with NSCocoaErrorDomain 258",
         ),
+        (
+            "an image's limit on a player's file",
+            "== mode_t(S_IFREG)\n",
+            "== mode_t(S_IFREG), info.st_size <= 16 << 20\n",
+            "a player has the size limit of an image",
+        ),
     ];
     std::thread::scope(|scope| {
         let runs = seeds.map(|(seed, from, to, refusal)| {

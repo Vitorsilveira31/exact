@@ -49,6 +49,7 @@ public class ViewGroup extends View implements ViewParent {
     public int indexOfChild(View child) { return children.indexOf(child); }
 
     public void addView(View child) { addView(child, children.size(), child.getLayoutParams()); }
+    public void addView(View child, int index) { addView(child, index, child.getLayoutParams()); }
     public void addView(View child, LayoutParams lp) { addView(child, children.size(), lp); }
     public void addView(View child, int index, LayoutParams lp) {
         if (child.getParent() != null) throw new IllegalStateException("child already has a parent");

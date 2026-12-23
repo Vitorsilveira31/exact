@@ -113,15 +113,13 @@ pub fn decode_video_tail(slice: &[u8]) -> Option<VideoTail> {
     let mut reader = crate::wire::tagged(slice, VIDEO_TAIL_MAGIC)?;
     let whole = reader.u8().ok()? != 0;
     let removals = crate::wire::rows(&mut reader, 4, 1024, |row| row.u32().ok())?;
+    let value = |row: &mut exact_plan::bytes::Reader| row.u32().ok().map(f32::from_bits);
     let upserts = crate::wire::rows(&mut reader, 25, 1024, |row| {
         Some(VideoTailRow {
             node: row.u32().ok()?,
             flags: row.u32().ok()?,
             fit: row.u8().ok()?,
-            playback: {
-                let mut value = || row.u32().ok().map(f32::from_bits);
-                [value()?, value()?, value()?]
-            },
+            playback: [value(row)?, value(row)?, value(row)?],
             src: crate::wire::string(row)?,
         })
     })?;

@@ -111,6 +111,8 @@ public class View {
     public void setEnabled(boolean e) { enabled = e; }
     public boolean isClickable() { return clickable; }
     public void setClickable(boolean c) { clickable = c; }
+    public boolean isFocusable() { return false; }
+    public void setFocusable(boolean f) {}
     public float getAlpha() { return alpha; }
     public void setAlpha(float a) { alpha = a; }
     public float getScaleX() { return scaleX; }

@@ -4,6 +4,57 @@
 
 mod wire;
 
+/// Runs the source selection of `build.sh` for an app with a video, with images, both or neither.
+#[cfg(unix)]
+#[test]
+fn media_gets_the_reader_of_app_files_and_only_images_get_their_cache() {
+    let hybrid = env!("CARGO_MANIFEST_DIR");
+    let recipe = std::fs::read_to_string(format!("{hybrid}/build.sh")).unwrap();
+    let block = |test: &str| {
+        let start = format!("if [ {test} ]; then\n    set -- ");
+        assert_eq!(recipe.matches(&start).count(), 1, "{test}");
+        let (_, rest) = recipe.split_once(&start).unwrap();
+        format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
+    };
+    let script = format!(
+        "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_image_events=0\n\
+         has_image_sizes=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+         set --\n{}{}printf '%s\\n' \"$@\"",
+        block(r#""$has_video$has_audio" != "00""#),
+        block(r#""$has_images" = "1""#)
+    );
+    for (video, audio, images, expected) in [
+        ("1", "0", "0", &["MediaSource.kt", "AppFiles.kt"][..]),
+        ("0", "1", "0", &["MediaSource.kt", "AppFiles.kt"]),
+        (
+            "1",
+            "1",
+            "1",
+            &["MediaSource.kt", "AppFiles.kt", "AppImages.kt"],
+        ),
+        ("0", "0", "1", &["AppFiles.kt", "AppImages.kt"]),
+        ("0", "0", "0", &[]),
+    ] {
+        let run = std::process::Command::new("sh")
+            .args(["-euc", &script, "sh"])
+            .arg(format!("{hybrid}/../.."))
+            .args([video, audio, images])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let sources = String::from_utf8(run.stdout).unwrap();
+        let names: Vec<_> = sources
+            .lines()
+            .filter_map(|path| path.rsplit('/').next())
+            .filter(|name| name.starts_with("App") || *name == "MediaSource.kt")
+            .collect();
+        assert_eq!(
+            names, expected,
+            "video {video}, audio {audio}, images {images}"
+        );
+    }
+}
+
 #[cfg(all(exact_native, exact_video))]
 mod video_tests {
     use exact_android::{FixedMeasure, Session};

@@ -27,7 +27,12 @@ final class SceneVideoView: UIView {
   private var volume: Float = 1
   private var rate: Float = 1
   private var position: Float = -1
-  /// The playhead for the next current item. A looper fills its queue later.
+  /// The last time the app asked for, also after it cleared `currentTime`.
+  private var requested = CMTime.invalid
+  /// A video that had ended was moved. As in HTML, it waits there for the next Play.
+  private var waitsForPlay = false
+  /// The playhead that the player has yet to reach. A looper fills its queue later, and a ready
+  /// player reports the old time until its seek finishes.
   private var resumeAt: CMTime?
   private var fit: UInt32 = 0
   private var hasCornerClip = false
@@ -109,10 +114,13 @@ final class SceneVideoView: UIView {
     let explicitResume = self.isPaused && !paused
     let volumeChanged = self.volume != volume
     let rateChanged = self.rate != rate
-    let requested = CMTime(seconds: Double(position), preferredTimescale: 600)
     let seeks = position >= 0 && self.position != position
 
     (self.volume, self.rate, self.position) = (volume, rate, position)
+    if sourceChanged || seeks {
+      requested =
+        position >= 0 ? CMTime(seconds: Double(position), preferredTimescale: 600) : .invalid
+    }
     self.isPaused = paused
     self.isLooping = loop
     self.isMuted = muted
@@ -137,19 +145,24 @@ final class SceneVideoView: UIView {
         player.defaultRate = rate
         if player.rate != 0 { player.rate = rate }
       }
+      // The system transport can start playback again without an authored Play.
+      if player.rate != 0 {
+        waitsForPlay = false
+      } else if seeks && isAtEnd() {
+        waitsForPlay = true
+      }
       if seeks { seek(player, to: requested) }
       if pausedChanged {
+        waitsForPlay = false
         if paused {
           player.pause()
         } else {
-          if explicitResume && !loop && !seeks, let item = player.currentItem {
-            let dur = item.duration
-            let cur = item.currentTime()
-            if dur.isValid && dur.isNumeric && dur.seconds > 0 && cur.isValid && cur.isNumeric
-              && cur.seconds >= dur.seconds - 0.05
-            {
-              player.seek(to: .zero)
-            }
+          // A requested frame just before the end is where Play starts.
+          if explicitResume && !loop && !seeks && isAtEnd(within: 0.05),
+            let item = player.currentItem,
+            requested >= item.duration || (resumeAt == nil && item.currentTime() != requested)
+          {
+            player.seek(to: .zero)
           }
           player.play()
         }
@@ -193,7 +206,7 @@ final class SceneVideoView: UIView {
     isPaused = true
     isLooping = false
     isMuted = true
-    (volume, rate, position) = (1, 1, -1)
+    (volume, rate, position, requested) = (1, 1, -1, .invalid)
     fit = 0
     accessibilityLabel = nil
     isAccessibilityElement = false
@@ -218,6 +231,7 @@ final class SceneVideoView: UIView {
     looper?.disableLooping()
     looper = nil
     resumeAt = nil
+    waitsForPlay = false
     player?.removeAllItems()
     player = nil
     playerLayer.player = nil
@@ -238,10 +252,7 @@ final class SceneVideoView: UIView {
       updateVideoLayout()
       return
     }
-    if let resumeAt {
-      self.resumeAt = nil
-      item.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
-    }
+    if let resumeAt, let player { seek(player, to: resumeAt) }
     presentationSizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) {
       [weak self] observed, _ in
       DispatchQueue.main.async {
@@ -322,7 +333,7 @@ final class SceneVideoView: UIView {
     guard !source.isEmpty else { return nil }
     if !isBundled {
       if source.hasPrefix("app:/") {
-        return AppFiles(home: NSHomeDirectory(), mac: nil).url(source)
+        return ExactAppFiles(home: NSHomeDirectory(), mac: nil).url(source)
       }
       guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
         scheme == "https" || scheme == "http", url.host?.isEmpty == false
@@ -334,7 +345,7 @@ final class SceneVideoView: UIView {
     while rel.hasPrefix("/") { rel.removeFirst() }
     let lower = rel.lowercased()
     guard lower.hasSuffix(".mp4") || lower.hasSuffix(".m4v") else { return nil }
-    return AppFiles.bundledMedia(rel, in: Bundle.main.bundleURL)
+    return ExactAppFiles.bundledMedia(rel, in: Bundle.main.bundleURL)
   }
 
   private func installForegroundObserverIfNeeded() {
@@ -346,7 +357,9 @@ final class SceneVideoView: UIView {
     ) { [weak self] _ in
       // AVKit owns transport state while its controls are active. The authored default
       // does not track a pause made with the system controls.
-      guard let self, self.controls == nil, !self.isPaused, let player = self.player else { return }
+      guard let self, self.controls == nil, !self.isPaused, !self.waitsForPlay,
+        let player = self.player
+      else { return }
       player.play()
     }
   }
@@ -357,10 +370,29 @@ final class SceneVideoView: UIView {
     installPlayer(url, seekTo: seekTo)
   }
 
+  /// A finished item is exactly at its end. An unknown duration compares as not a number.
+  private func isAtEnd(within slack: Double = 0) -> Bool {
+    guard let item = player?.currentItem else { return false }
+    return item.duration.seconds > 0 && item.currentTime().seconds >= item.duration.seconds - slack
+  }
+
   private func seek(_ player: AVQueuePlayer, to time: CMTime) {
-    resumeAt = player.currentItem == nil ? time : nil
-    guard resumeAt == nil else { return }
-    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    resumeAt = time
+    guard let item = player.currentItem else { return }
+    guard item.status == .readyToPlay else {
+      // It reports the new time at once, and AVFoundation takes no completion handler yet.
+      resumeAt = nil
+      player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+      return
+    }
+    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
+      [weak self, weak player] _ in
+      DispatchQueue.main.async {
+        // A newer seek ends this one early.
+        guard let self, self.player === player, self.resumeAt == time else { return }
+        self.resumeAt = nil
+      }
+    }
   }
 
   private func installPlayer(_ url: URL, seekTo: CMTime?) {

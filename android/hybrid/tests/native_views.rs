@@ -6,6 +6,9 @@
 #[cfg(all(exact_native, exact_native_views))]
 #[path = "jvm/tools.rs"]
 mod tools;
+#[cfg(all(exact_native, exact_native_views))]
+#[path = "jvm/video_playback.rs"]
+mod video_playback;
 mod wire;
 
 fn compile_module_app(manifest_json: &str, source: &str) -> Vec<u8> {
@@ -1135,6 +1138,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             .arg(&prod_classes)
             .arg(&stub_kt)
             .arg(root.join("app/src/main/java/exact/android/Scene.kt"))
+            .arg(root.join("app/src/main/java/exact/android/ScenePositions.kt"))
             .arg(root.join("app/src/main/java/exact/android/order/ChildOrder.kt"))
             .arg(root.join("app/src/main/java/exact/android/ExactPickerHostStub.kt"))
             .arg(root.join("app/src/main/java/exact/android/ScrollSnapStub.kt"))
@@ -1303,6 +1307,7 @@ class ExactCanvasView(context: android.content.Context) : android.view.View(cont
             "NativeViewHostTest did not finish all suites:\nstdout: {stdout}\nstderr: {}",
             tools::diagnostic(&run.stderr)
         );
+        super::video_playback::check(&kotlinc, &jdk, &scratch.0, &test_cp, &prod_classes);
     }
 }
 

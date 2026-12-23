@@ -29,11 +29,8 @@ final class SceneVideoView: NSView, MacBorderSurface {
     var fit: UInt32 = 0
     var volume: Float = 1
     var rate: Float = 1
+    /// The second in `currentTime`, or -1 without one.
     var position: Float = -1
-    /// The `currentTime` in the row, or nil without one.
-    var time: CMTime? {
-      position < 0 ? nil : CMTime(seconds: Double(position), preferredTimescale: 600)
-    }
     var showsControls: Bool { flags & (1 << 5) != 0 }
     var paused: Bool { flags & 1 != 0 }
     var looping: Bool { flags & (1 << 1) != 0 }
@@ -144,13 +141,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
       player.defaultRate = rate
       if player.rate != 0 { player.rate = rate }
     }
-    if previous.position != position, let time = playback.time {
-      if resumeAt != nil || player.currentItem == nil {
-        resumeAt = time
-      } else {
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
-      }
-    }
+    if previous.position != position { seek(player) }
     if previous.paused != playback.paused {
       playback.paused ? player.pause() : player.play()
     }
@@ -197,7 +188,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     if !playback.bundled {
       if source.hasPrefix("app:/") {
         let mac = (Bundle.main.bundleIdentifier ?? "", NSTemporaryDirectory())
-        return AppFiles(home: NSHomeDirectory(), mac: mac).url(source)
+        return ExactAppFiles(home: NSHomeDirectory(), mac: mac).url(source)
       }
       guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
         scheme == "https" || scheme == "http", url.host?.isEmpty == false
@@ -210,7 +201,7 @@ final class SceneVideoView: NSView, MacBorderSurface {
     let lower = rel.lowercased()
     guard lower.hasSuffix(".mp4") || lower.hasSuffix(".m4v") else { return nil }
     guard let resources = Bundle.main.resourceURL else { return nil }
-    return AppFiles.bundledMedia(rel, in: resources)
+    return ExactAppFiles.bundledMedia(rel, in: resources)
   }
 
   private func observeItem(_ item: AVPlayerItem?) {
@@ -234,8 +225,8 @@ final class SceneVideoView: NSView, MacBorderSurface {
     queuePlayer.isMuted = playback.muted
     queuePlayer.volume = playback.volume
     queuePlayer.defaultRate = playback.rate
-    resumeAt = playback.time
     fillQueue(queuePlayer, url)
+    seek(queuePlayer)
     player = queuePlayer
     currentItemObserver = queuePlayer.observe(\.currentItem, options: [.initial, .new]) {
       [weak self] qPlayer, _ in
@@ -246,6 +237,17 @@ final class SceneVideoView: NSView, MacBorderSurface {
     }
     updateVideoLayout()
     if !playback.paused { queuePlayer.play() }
+  }
+
+  /// Seek to the authored `currentTime`, now or when a looper delivers its item.
+  private func seek(_ player: AVQueuePlayer) {
+    guard playback.position >= 0 else { return }
+    let time = CMTime(seconds: Double(playback.position), preferredTimescale: 600)
+    if resumeAt != nil || player.currentItem == nil {
+      resumeAt = time
+    } else {
+      player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
   }
 
   private func fillQueue(_ queuePlayer: AVQueuePlayer, _ url: URL) {
