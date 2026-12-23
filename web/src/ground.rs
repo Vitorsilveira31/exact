@@ -59,8 +59,8 @@ fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
     })
 }
 
-/// Whether the browser makes the element as wide as the page. It sizes a picture, a control or a
-/// run of text by what is in it.
+/// Whether the browser makes the element as wide as the page, with nothing around it. It sizes a
+/// picture, a control or a run of text by what is in it, and puts a margin above and below a list.
 fn wide(plan: &Plan, node: &NodesRow) -> bool {
     let element = crate::projection::nodes::plan_element(plan, node);
     element.is_ok_and(|(tag, _)| {
@@ -75,8 +75,6 @@ fn wide(plan: &Plan, node: &NodesRow) -> bool {
                 | "header"
                 | "footer"
                 | "form"
-                | "ul"
-                | "ol"
                 | "li"
                 | "h1"
                 | "h2"
