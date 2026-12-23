@@ -786,6 +786,7 @@ export function tabStopTests({test,tab,afterAll}) {
             await p.call('Page.navigate',{url:origin+'/'});
             await fixtureReady(p,'menu button',`document.readyState==='interactive'&&!!${node('sort')}`);
           }
+          await p.evaluate("self.openings=0;document.addEventListener('beforetoggle',e=>{if(e.newState==='open')openings++},true)");
           if(name==='mouse')await mouseClick(p,'sort');
           else{
             await focus(p,'sort');
@@ -803,6 +804,7 @@ export function tabStopTests({test,tab,afterAll}) {
           await fixtureReady(p,'popover press',`${presses}!==${JSON.stringify(initial)}`);
           await settle(p);
           assert.equal(await p.evaluate(presses),'1');
+          assert.equal(await p.evaluate('openings'),1);
           const target=kind==='routed-command'?'commandForElement':'popoverTargetElement';
           assert.equal(await p.evaluate(`${node('sort')}.${target}.matches(':popover-open')`),true);
           assert.equal(await active(p),item);

@@ -169,17 +169,18 @@ pub(crate) const REPLAY_EDITS: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n
 // browser click to perform it and deliver the handler once.
 pub(crate) fn replay_press(plan: &Plan, controls: bool) -> String {
     use crate::control_emission::pick;
+    use exact_kernel_style::PropId;
     let button = pick(controls, "t.localName!=='input'&&");
-    let plain = pick(
-        crate::plan::has_prop(
-            plan.bindings.iter(),
-            exact_kernel_style::PropId::Popovertarget,
-        ),
-        "!t.popoverTargetElement&&",
+    let has = |id| crate::plan::has_prop(plan.bindings.iter(), id);
+    let plain = pick(has(PropId::Popovertarget), "!t.popoverTargetElement&&");
+    let command = pick(
+        plan.facts.tab_keys.script == Some(crate::tab_keys::Script::Menus)
+            && has(PropId::Commandfor),
+        "!t.commandForElement&&",
     );
     let click = crate::active::events::replay_click(plan.takes_mouse_record());
     format!(
-        "if(k)ev(t,'submit');else if({button}{plain}t._door&&t._press)t._door(e);else t.{click};"
+        "if(k)ev(t,'submit');else if({button}{plain}{command}t._door&&t._press)t._door(e);else t.{click};"
     )
 }
 

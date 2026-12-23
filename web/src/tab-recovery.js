@@ -45,10 +45,12 @@ function update(p){
     }
     if(lost)focused=null;
     if(take)stop?.focus();
-    /*menus{*/if(p===opened&&live.length){
+    /*menus{*/if(p===opened){
+        const enter=p.matches(':popover-open')&&!p.contains(active)&&
+            (document.activeElement===document.body||named(active)===p);
+        if(enter&&!live.length)return;
         opened=null;
-        if(!p.contains(active)&&(document.activeElement===document.body||named(active)===p))
-            live.at(last===p?-1:0).focus();
+        if(enter)live.at(last===p?-1:0).focus();
         if(p===last)last=null;
     }/*}else{*//*}menus*/
 }
@@ -76,15 +78,12 @@ new MutationObserver(records=>{
     dirty.forEach(update);
 }).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','aria-selected','aria-checked','inert','open','hidden','tabindex','style','class']});
 root.addEventListener('toggle',({target:p,newState})=>{
-    /*menus{*/if(newState==='open'&&automatic(p)){
-        p.addEventListener('toggle',()=>{
-            opened=p;
-            scan(p,update);
-        },{once:true});
-    }else{
-        if(p===opened)opened=null;
-        if(p===last)last=null;
+    /*menus{*/if(p===opened)opened=null;
+    if(newState==='open'&&automatic(p))return p.addEventListener('toggle',()=>{
+        opened=p;
         scan(p,update);
-    }/*}else{*/scan(p,update);/*}menus*/
+    },{once:true});
+    if(p===last)last=null;/*}else{*//*}menus*/
+    scan(p,update);
 },true);
 root.querySelectorAll(groups).forEach(update);
