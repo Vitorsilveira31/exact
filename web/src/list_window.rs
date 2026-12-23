@@ -155,10 +155,17 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
     let kind = NodeType::from_wire(row.node_type);
     let passive = matches!(kind, Some(View | Text | Image));
     // A slot's height comes from its row, so a height in percent would lose the list's height.
-    let texts = |b: exact_plan::BindingsRow| crate::active::access(plan, b.expr, Opcode::Str);
-    let percent = |id| plan.str(exact_plan::StrId(id)).contains('%');
-    let relative =
-        |s| (first_style(plan, &row, s).map(texts)).is_some_and(|t| t.into_iter().any(percent));
+    let percent = |code| {
+        let mut texts = crate::active::access(plan, code, Opcode::Str).into_iter();
+        texts.any(|id| plan.str(exact_plan::StrId(id)).contains('%'))
+    };
+    // A state that nothing assigns prints its first value.
+    let relative = |style| {
+        first_style(plan, &row, style).is_some_and(|limit| {
+            let mut states = crate::active::access(plan, limit.expr, Opcode::LoadSlot).into_iter();
+            percent(limit.expr) || states.any(|id| percent(plan.slots[id as usize].init))
+        })
+    };
     (plan.regions_at(None, Some(arm)).next().is_none()
         && (passive || matches!(tag.as_str(), "a" | "button"))
         && in_flow(&row)
@@ -246,8 +253,13 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
         None => None,
     };
-    let image = |node: &NodesRow, _| node.node_type == Image as u8;
-    let images = image(&row, 0) || descendants(plan, parent, row.arm, 0, &image);
+    let mut images = row.node_type == Image as u8;
+    let mut pins = keep.is_some() || can_pin(plan, &row);
+    reached(plan, vec![(parent, row.arm)], |node| {
+        images |= node.node_type == Image as u8;
+        pins |= can_pin(plan, node);
+        true
+    });
     let edge_margin =
         end && fixed.is_none() || (start || end) && margin.is_none_or(EdgeMargin::nonzero);
     let fragments = fragment_children || row_id(&row, 0);
@@ -269,9 +281,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         padded,
         keep,
         estimate,
-        pins: keep.is_some()
-            || can_pin(plan, &row)
-            || descendants(plan, parent, row.arm, 0, &|node, _| can_pin(plan, node)),
+        pins,
         start,
         scroll,
         fragments,
@@ -352,22 +362,33 @@ pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
 }
 
 // A shared factory must emit element rows if any caller is in a window.
-// Its definition has no lexical parent, so walk from the windows to their calls.
 fn window_regions(plan: &Plan) -> BTreeSet<usize> {
-    let mut regions = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let scopes = exact_core_regions::template::component_scopes(plan);
-    let mut pending: Vec<_> = windows(plan)
+    let lists = windows(plan)
         .keys()
         .map(|&i| NodesId(i as u32))
         .map(|site| (Some(site), plan.node(site).arm))
         .collect();
+    reached(plan, lists, |node| {
+        !matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::List | NodeType::ScrollView)
+        )
+    })
+}
+
+// A shared component has no lexical parent, so walk to it from its calls. `enter` sees each
+// node on the way and says whether to walk its children. The answer is the regions reached.
+fn reached(
+    plan: &Plan,
+    mut pending: Vec<(Option<NodesId>, Option<exact_plan::ArmsId>)>,
+    mut enter: impl FnMut(&NodesRow) -> bool,
+) -> BTreeSet<usize> {
+    let mut regions = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let scopes = exact_core_regions::template::component_scopes(plan);
     while let Some((parent, arm)) = pending.pop() {
         for (i, node) in plan.nodes_at(parent, arm) {
-            if !matches!(
-                NodeType::from_wire(node.node_type),
-                Some(NodeType::List | NodeType::ScrollView)
-            ) {
+            if enter(&node) {
                 pending.push((Some(NodesId(i as u32)), arm));
             }
         }

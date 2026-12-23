@@ -58,12 +58,14 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
         ("", r#"row height=36 max-height="50%""#, none),
         ("", r#"row height="50%""#, none),
         ("", r#"row height=(i > 5 ? "50%" : "auto")"#, none),
+        ("", r#"row min-height=(i > 5 ? half : "24px")"#, none),
         ("", r#"row height=36 position="relative" top=4"#, none),
         (r#"scroll-snap-type="y mandatory""#, "row height=36", none),
     ] {
         let source = format!(
             r#"component App
   state current = 0
+  state half = "50%"
   action select(i: number)
     current = i
   view
@@ -86,6 +88,44 @@ fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
             assert!(window.pins || !row.starts_with("button"));
             assert_eq!(window.images, row.starts_with("image"));
         }
+    }
+}
+
+#[test]
+fn a_shared_component_brings_its_image_and_its_button_to_the_row() {
+    for (body, found) in [
+        (r#"image "/a.png" alt=label"#, (true, false)),
+        (
+            r#"button press=pick(label) appearance="none""#,
+            (false, true),
+        ),
+        (r#"text label user-select="none""#, (false, false)),
+    ] {
+        let source = format!(
+            r#"component App
+  state picked = ""
+  action pick(label: string)
+    picked = label
+  view
+    column
+      list virtualized=true height=360 estimated-item-height=36 listStyle="none"
+        for i in range(200) key=i
+          row
+            Card(label=i.toString(), pick=pick)
+      Card(label="a", pick=pick)
+      Card(label="b", pick=pick)
+
+component Card(label: string, pick: action(string))
+  view
+    row
+      {body}
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        assert_eq!(compiled.component_defs.len(), 1, "{body}");
+        let plan = Plan::new(&compiled);
+        let window = windows(&plan).values().next().unwrap();
+        assert_eq!((window.images, window.pins), found, "{body}");
     }
 }
 
