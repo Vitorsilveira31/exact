@@ -3,7 +3,8 @@ const groups=Object.keys(rules).map(r=>'[role='+r+']').join(',');
 const group=n=>n?.closest?.(groups);
 const mount=root.nodeType===1?root:null;
 /*menus{*/const automatic=p=>p?.role==='menu'&&p.popover==='auto';
-const named=n=>n?.commandForElement?/^(show|toggle)-popover$/i.test(n.command)&&n.commandForElement:n?.popoverTargetElement;
+const opens=n=>n?.commandForElement?/^(show|toggle)-popover$/i.test(n.command)&&n.commandForElement:
+    n?.popoverTargetAction!=='hide'&&n?.popoverTargetElement;
 let opened,last;/*}else{*//*}menus*/
 function takes(p,i){
     const {axis,orient}=rules[p.role];
@@ -47,7 +48,7 @@ function update(p){
     if(take)stop?.focus();
     /*menus{*/if(p===opened){
         const enter=p.matches(':popover-open')&&!p.contains(active)&&
-            (document.activeElement===document.body||named(active)===p);
+            (document.activeElement===document.body||opens(active)===p);
         if(enter&&!live.length)return;
         opened=null;
         if(enter)live.at(last===p?-1:0).focus();

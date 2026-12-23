@@ -541,6 +541,10 @@ fn build_lazy_door_body(
     // activation again so the browser toggles the field and sends input and change.
     let controls = crate::projection::nodes::controlled(plan);
     let toggle = pick(controls, "if(t.localName==='input')return mk(e);");
+    // A nested click() on the same button does nothing. Start the session
+    // during capture so the original click delivers the press and command.
+    let target = crate::tx_wake::invoker(plan);
+    let invoke = pick(!target.is_empty(), format!("if({target})return wake();"));
     let up = plan.facts.tab_keys.replay_up();
     let press = crate::tx_wake::replay_press(plan, controls);
     // While starting a session, distinguish live text from a completed edit.
@@ -566,7 +570,7 @@ on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 {keydown}\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.disabled||t.closest('a'))return;{toggle}{invoke}e.preventDefault();e.stopPropagation();q.push([0,t,e]);wake();}});\
 on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);wake();}});\
 sig.capture=0;if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\

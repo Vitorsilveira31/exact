@@ -165,21 +165,27 @@ pub(crate) const HELD_EDITS: &str = "const vs=[...dirty].map(([n,k])=>{const p=n
 /// is not sent twice.
 pub(crate) const REPLAY_EDITS: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}";
 
-// Capture canceled the default action. Inputs and popover buttons need a
+pub(crate) fn invoker(plan: &Plan) -> &'static str {
+    use exact_kernel_style::PropId;
+    let has = |id| crate::plan::has_prop(plan.bindings.iter(), id);
+    match (has(PropId::Commandfor), has(PropId::Popovertarget)) {
+        (true, true) => "t.commandForElement||t.popoverTargetElement",
+        (true, false) => "t.commandForElement",
+        (false, true) => "t.popoverTargetElement",
+        (false, false) => "",
+    }
+}
+
+// Capture canceled the default action. Inputs and invoker buttons need a
 // browser click to perform it and deliver the handler once.
 pub(crate) fn replay_press(plan: &Plan, controls: bool) -> String {
     use crate::control_emission::pick;
-    use exact_kernel_style::PropId;
     let button = pick(controls, "t.localName!=='input'&&");
-    let has = |id| crate::plan::has_prop(plan.bindings.iter(), id);
-    let plain = pick(has(PropId::Popovertarget), "!t.popoverTargetElement&&");
-    let command = pick(
-        plan.facts.tab_keys.menus() && has(PropId::Commandfor),
-        "!t.commandForElement&&",
-    );
+    let target = invoker(plan);
+    let plain = pick(!target.is_empty(), format!("!({target})&&"));
     let click = crate::active::events::replay_click(plan.takes_mouse_record());
     format!(
-        "if(k)ev(t,'submit');else if({button}{plain}{command}t._door&&t._press)t._door(e);else t.{click};"
+        "if(k)ev(t,'submit');else if({button}{plain}t._door&&t._press)t._door(e);else t.{click};"
     )
 }
 

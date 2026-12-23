@@ -44,6 +44,30 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default())
 }
 
+// Match opens() in tab-recovery.js. A bound action or target may change on a later turn.
+fn opens_menu(plan: &Plan, site: usize, menus: &BTreeSet<u32>) -> bool {
+    let value = |prop| props::direct(plan, site, prop);
+    let target = if props::has_prop(plan, site, PropId::Commandfor) {
+        let Some(command) = props::binding(plan, site, PropId::Command) else {
+            return false;
+        };
+        if crate::plan::literal_string(plan, command.expr).is_some_and(|c| {
+            !c.eq_ignore_ascii_case("show-popover") && !c.eq_ignore_ascii_case("toggle-popover")
+        }) {
+            return false;
+        }
+        PropId::Commandfor
+    } else {
+        if value(PropId::Popovertargetaction).is_some_and(|a| a.eq_ignore_ascii_case("hide")) {
+            return false;
+        }
+        PropId::Popovertarget
+    };
+    value(target)
+        .and_then(|name| props::idref::target_site(plan, Some(site), name).ok())
+        .is_none_or(|id| menus.contains(&(id as u32)))
+}
+
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
     if !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityRole) {
         return Selection::default();
@@ -159,18 +183,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     };
     seen_menus.retain(|id| !authored.contains(id) && automatic(id));
     let script = if !seen_menus.is_empty() {
-        guarded_openers.retain(|&site| {
-            let site = site as usize;
-            let value = |prop| props::direct(plan, site, prop);
-            if value(PropId::Popovertargetaction).is_some_and(|a| a.eq_ignore_ascii_case("hide")) {
-                return false;
-            }
-            // A bound target may name a menu on a later turn.
-            value(PropId::Commandfor)
-                .or_else(|| value(PropId::Popovertarget))
-                .and_then(|name| props::idref::target_site(plan, Some(site), name).ok())
-                .is_none_or(|id| seen_menus.contains(&(id as u32)))
-        });
+        guarded_openers.retain(|&site| opens_menu(plan, site as usize, &seen_menus));
         Script::Menus
     } else if !roving.is_subset(&authored) {
         Script::Roving

@@ -14,7 +14,14 @@ fn tab_stop_publications() {
         app.join("app.json"),
     )
     .unwrap();
-    let menu = include_str!("history.contract").replace(
+    let history = include_str!("history.contract");
+    let dialog = history.replace(r#" role="menu""#, "").replace(
+        r#"dialog aria-label="Suggestions":"#,
+        r#"button "Show" commandfor="suggestions" command="show-modal" press=load(rows + 1) testId="sort"
+      text rows.toString() testId="presses"
+      dialog id="suggestions" aria-label="Suggestions":"#,
+    );
+    let menu = history.replace(
         "      row height=56:",
         r#"      button "Sort" press=load(rows + 1) popovertarget="sort" testId="sort"
       column role="menu" id="sort" popover="auto":
@@ -29,7 +36,13 @@ fn tab_stop_publications() {
             "routed-roving",
             ROUTED.replace("role=\"tab\"", "role=\"tab\" tabindex=0"),
         ),
-        ("routed-history", include_str!("history.contract").into()),
+        ("routed-history", history.into()),
+        // With fewer documents the lazy script stays inline.
+        (
+            "inline-dialog",
+            dialog.replace("  tab search \"/search\"\n  tab cart \"/cart\"\n", ""),
+        ),
+        ("routed-dialog", dialog),
         (
             "routed-mouse",
             menu.replace("press=load(rows + 1)", "press=record")
@@ -215,9 +228,18 @@ component Sort:
       button "Sort options" popovertarget="sort" keydown=record testId="options"
       row role="toolbar" aria-label="Tools" keyup=record:
         button "Sort by" popovertarget="sort" testId="tool"
+        button "Hide" popovertarget="sort" popovertargetaction="hide" testId="hide"
+        button "Show" commandfor="sort" command="SHOW-POPOVER" popovertargetaction="hide" testId="show"
+        button "Toggle" commandfor="sort" command="toggle-popover" popovertarget="info" popovertargetaction="hide" testId="toggle"
+        button "Dismiss" commandfor="sort" command="hide-popover" popovertarget="sort" testId="dismiss"
+        button "Modal" commandfor="sort" command="show-modal" testId="modal"
+        button "No command" commandfor="sort" popovertarget="sort" testId="none"
+        button "Info" commandfor="info" command="show-popover" popovertarget="sort" testId="info"
         row role="tablist" aria-label="Views":
           button "Views" role="tab" popovertarget="sort" testId="nested"
           button "More" role="tab" testId="more"
+      column id="info" popover="auto":
+        text "Details"
       input id="field" value=draft input=edit aria-label="Query" testId="field"
       button "Save" press=save
       button "Search" popovertarget="sort" press=search testId="search"

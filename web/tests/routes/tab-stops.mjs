@@ -782,13 +782,19 @@ export function tabStopTests({test,tab,afterAll}) {
       } finally {await p.close();}
     });
   }
+  test('tab lists a script can open a dialog on the first press',()=>serve('inline-dialog','release',async p=>{
+    await p.evaluate(`${node('sort')}.click()`);
+    assert.equal(await p.evaluate(`${node('presses')}.textContent`),'1');
+    assert.equal(await p.evaluate("document.querySelector('dialog').matches(':modal')"),true);
+  }),300000);
   for(const [kind,name,item] of [
     ['routed-menu','Enter','name'],['routed-menu','ArrowUp','date'],
     ['routed-menu','intercepted Up then Enter','name'],
     ['routed-split','ArrowUp','date'],
+    ['routed-dialog','Enter','dialog-field'],
     ['routed-command','Enter','name'],['routed-mouse','mouse','name'],['routed-wake','mouse','sort']
   ]){
-    test(`tab lists popover press before the script loads/${kind}/${name}`,async()=>{
+    test(`tab lists press before the script loads/${kind}/${name}`,async()=>{
       await (built??=fixtures());
       const wake=kind==='routed-wake',initial=wake?'':'0';
       const site=join(output,kind,'release'),held=Promise.withResolvers();
@@ -801,7 +807,7 @@ export function tabStopTests({test,tab,afterAll}) {
           if(wake)await p.navigate(origin+'/');
           else{
             await p.call('Page.navigate',{url:origin+'/'});
-            await fixtureReady(p,'menu button',`document.readyState!=='loading'&&!!${node('sort')}`);
+            await fixtureReady(p,'button',`document.readyState!=='loading'&&!!${node('sort')}`);
           }
           await p.evaluate("self.openings=0;document.addEventListener('beforetoggle',e=>{if(e.newState==='open')openings++},true)");
           if(name==='mouse')await mouseClick(p,'sort');
@@ -816,14 +822,15 @@ export function tabStopTests({test,tab,afterAll}) {
           }
           const presses=`${node('presses')}.textContent`;
           assert.equal(await p.evaluate(presses),initial);
-          assert.equal(await p.evaluate("!!document.querySelector(':popover-open')"),false);
+          const opened=kind==='routed-dialog'?':modal':':popover-open';
+          assert.equal(await p.evaluate(`!!document.querySelector('${opened}')`),false);
           held.resolve();
-          await fixtureReady(p,'popover press',`${presses}!==${JSON.stringify(initial)}`);
+          await fixtureReady(p,'press',`${presses}!==${JSON.stringify(initial)}`);
           await settle(p);
           assert.equal(await p.evaluate(presses),'1');
           assert.equal(await p.evaluate('openings'),1);
-          const target=kind==='routed-command'?'commandForElement':'popoverTargetElement';
-          assert.equal(await p.evaluate(`${node('sort')}.${target}.matches(':popover-open')`),true);
+          const target=kind==='routed-command'||kind==='routed-dialog'?'commandForElement':'popoverTargetElement';
+          assert.equal(await p.evaluate(`${node('sort')}.${target}.matches('${opened}')`),true);
           assert.equal(await active(p),item);
           assert.deepEqual(p.errors(),[]);
         } finally {held.resolve();await p.close();}
@@ -857,6 +864,21 @@ export function tabStopTests({test,tab,afterAll}) {
     }
   },300000);
   for (const mode of ['release','dev']) {
+    test(`tab lists guard exactly the buttons that open the menu/${mode}`,()=>serve('routed-toolbar',mode,async p=>{
+      for(const [id,opens] of [
+        ['tool',true],['hide',false],['show',true],['toggle',true],
+        ['dismiss',false],['modal',false],['none',false],['info',false]
+      ]){
+        // Remove the toolbar guard to test the same button's default arrow behavior.
+        const marked=await p.evaluate(`${node(id)}.hasAttribute('data-exact-keyup')`);
+        await p.evaluate(`${node(id)}.removeAttribute('data-exact-keyup')`);
+        await focus(p,id);
+        assert.equal(await canceled(p,'ArrowUp'),opens,id);
+        await settle(p);
+        assert.deepEqual([marked,await active(p)],[opens,opens?'name':id],id);
+        await p.evaluate("document.querySelector('[role=menu]').hidePopover()");
+      }
+    }),300000);
     test(`tab lists single menu item and authored toolbar keys/${mode}`,()=>serve('routed-toolbar',mode,async p=>{
       for(const name of ['Enter','ArrowDown','ArrowUp']){
         await focus(p,'sort');
