@@ -36,6 +36,7 @@ impl LayoutJob {
             leaf_memos: _, // Non-owning epoch-keyed host-leaf memo hints.
             accepted_roots,
             patched_live,
+            placed: _, // Read again from the accepted layout.
             patched_above,
             txn,
             bookmarks: _, // Non-owning solver cache hints, stamped by the accepted fragment.
@@ -55,7 +56,8 @@ impl LayoutJob {
             inline_cache: _, // Non-owning epoch/version-keyed plain-text PreparedCore LRU cache.
             caches_peak: _, // Non-owning high-water mark for post-burst cache eviction.
             deferred,
-            any_patched_descendant: _, // Conservative hint: false implies no observed node has has_patched_descendant.
+            any_standing: _,           // As conservative: only ever set.
+            any_patched_descendant: _, // Conservative hint: false implies no box has `Held::Below`.
         } = state;
         let mut out = format!("session {session} generation {generation}\n");
         tree.state_text(&mut out);
@@ -71,13 +73,13 @@ impl LayoutJob {
         for (key, o) in &observed {
             let _ = writeln!(
                 out,
-                "observed {key:?} parent {:?} at {:?} run {} serial {} missed {:?} patched below {} standing {} mixed {} accepted {:?}",
+                "observed {key:?} parent {:?} at {:?} run {} serial {} missed {:?} held {:?} standing {} mixed {} accepted {:?}",
                 o.parent(),
                 o.parent_epoch,
                 o.parent_run,
                 o.run_serial,
                 o.missed,
-                o.has_patched_descendant,
+                o.held,
                 o.standing,
                 o.mixed,
                 o.accepted(),
@@ -209,6 +211,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         scratch_heap,
         scratch_queued,
         pending_obs: _,
+        run_before: _,
     } = txn;
     let _ = writeln!(
         out,
