@@ -53,13 +53,15 @@ class PackHost(unittest.TestCase):
             with zipfile.ZipFile(recipe) as apk:
                 self.assertEqual(apk.namelist(), ["assets/app.plan"])
                 self.assertEqual(apk.read("assets/app.plan"), b"hello")
-            self.assertFalse((part / "counter").exists())
+            for name in ("counter", "card", "editor"):
+                self.assertFalse((part / name).exists())
             other = Path(tmp) / "plain"
             shutil.copytree(core / "examples", other / "core/examples")
             pack.stage_windows_android(other / "core", other / "part", "exact.exe", "plain")
-            for name in ("counter", "card"):
+            for name in ("counter", "card", "editor"):
                 host = other / "part" / name
                 self.assertEqual((host / "unstripped/libexact_android.so").read_bytes(), name.encode())
+                self.assertEqual((host / "dex/classes.dex").read_bytes(), b"code")
                 recipe = other / "core/android" / name / "unsigned.apk"
                 self.assertEqual(recipe.read_bytes(), (host / "unsigned.apk").read_bytes())
                 with zipfile.ZipFile(recipe) as apk:
@@ -130,7 +132,8 @@ class PackHost(unittest.TestCase):
             core = Path(tmp) / "core"
             pack.stage_mac_sources(core)
             for name in ["modules/apple-runtime/ExactSDK.swift", "host/macos/swift/SessionView.swift",
-                         "apple/include/Session.h", "apple/swift/Clock.c"]:
+                         "apple/include/Session.h", "apple/swift/Clock.c",
+                         "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
             self.assertFalse(list(core.rglob("*.rs")))
             kit = Path(tmp) / "kit"
