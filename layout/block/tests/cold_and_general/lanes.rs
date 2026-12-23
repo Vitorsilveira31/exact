@@ -22,7 +22,10 @@ fn row_lanes_without_items_have_no_height() {
         lanes.size[1] = px(32.);
         assert_boxes(node(lanes.clone(), vec![]), &[[0., 0., 320., 32.]]);
         lanes.max_size[1] = LengthValue::Keyword(SizeKeyword::MaxContent);
-        assert_boxes(node(lanes, vec![]), &[[0., 0., 320., 10.]]);
+        assert_boxes(node(lanes.clone(), vec![]), &[[0., 0., 320., 10.]]);
+        lanes.max_size[1] = LengthValue::Auto;
+        lanes.min_size[1] = LengthValue::Keyword(SizeKeyword::MaxContent);
+        assert_boxes(node(lanes, vec![]), &[[0., 0., 320., 32.]]);
     }
 }
 
@@ -74,4 +77,76 @@ fn lanes_align_items_with_negative_margins() {
     place(own, AlignContent::FlexEnd, Stretch, [-3., 0.], 44.);
     place(auto, AlignContent::Stretch, FlexEnd, [0., -7.], 0.);
     place(auto, AlignContent::Stretch, FlexEnd, [0., -4.], 0.);
+}
+
+/// Row lanes export the baselines of the first item in their first and last rows, whether or
+/// not others share one there. A grid exports the shared one (CSS Grid 2 §11.6).
+#[test]
+fn row_lanes_export_the_baseline_of_an_item() {
+    let below = |items: &[(i32, f32, bool)], last, offset| {
+        let mut grid = columns(Display::Grid, &[160., 160.]);
+        grid.align_items = if last {
+            AlignItems::LastBaseline
+        } else {
+            AlignItems::Baseline
+        };
+        let mut lanes = style(Display::GridLanes);
+        lanes.grid.rows = vec![
+            GridTrackSize::Length(px(20.)),
+            GridTrackSize::Length(px(30.)),
+        ];
+        let items = items.iter().map(|&(row, height, shares)| {
+            let mut item = style(Display::Block);
+            item.size[1] = px(height);
+            item.grid_item.placement[1][0] = GridLine::Line(row);
+            if shares {
+                item.grid_item.align_self = GridAlignment::Standard(AlignSelf::Baseline);
+            }
+            node(item, vec![])
+        });
+        let mut tall = style(Display::Block);
+        tall.size[1] = px(60.);
+        let grid = node(grid, vec![node(lanes, items.collect()), node(tall, vec![])]);
+        assert_root(grid, |f| f.children[0].y, units(offset));
+    };
+    let shared = [
+        (2, 3., false),
+        (1, 5., false),
+        (1, 7., true),
+        (2, 11., true),
+    ];
+    below(&shared, false, 55);
+    below(&shared, true, 37);
+    below(&[(1, 9., true), (1, 19., true)], false, 41);
+}
+
+/// Column lanes export the first baseline of an item where the lanes placed it: aligning it
+/// in its space does not move the line, aligning the content does.
+#[test]
+fn column_lanes_export_baselines_before_items_align() {
+    let line = |align: fn(&mut BoxStyle), y| {
+        let mut grid = columns(Display::Grid, &[160., 160.]);
+        grid.align_items = AlignItems::Baseline;
+        let mut lanes = columns(Display::GridLanes, &[80., 80.]);
+        lanes.size[1] = px(100.);
+        align(&mut lanes);
+        let item = |height| {
+            let mut item = style(Display::Block);
+            item.size[1] = px(height);
+            text(item)
+        };
+        let lanes = node(lanes, vec![item(16.), item(40.)]);
+        let empty = node(style(Display::Block), vec![]);
+        assert_root(
+            node(grid, vec![lanes, empty]),
+            |f| f.children[1].y,
+            units(y),
+        );
+    };
+    line(|_| {}, 16);
+    line(
+        |s| s.grid_container.align_items = GridAlignment::Standard(AlignSelf::End),
+        16,
+    );
+    line(|s| s.align_content = AlignContent::End, 76);
 }

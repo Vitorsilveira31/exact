@@ -28,6 +28,34 @@ fn plain_sites_fit_the_authored_vector() {
     assert!(sites.repeated.is_none());
 }
 
+#[test]
+fn the_fixed_label_publishes_the_font_measured_after_each_resize() {
+    use crate::failure_tests::{Host, Op};
+    use exact_engine_api::{Engine, Verdict, Viewport};
+    let plan = contract::compile("component App:\n  view:\n    text \"A single label\"\n").unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    for font in [16., 22., 14.] {
+        if font != 16. {
+            let viewport = Viewport {
+                width: 320.,
+                height: 640.,
+                font,
+            };
+            assert_eq!(host.engine.resize(viewport), Verdict::Accepted);
+        }
+        host.apply(&Op::Present);
+        let reader = host.engine.session.as_ref().unwrap().reader();
+        let row = reader.get(exact_core::SlotId::initial(0)).unwrap();
+        let text = row.text.try_string().unwrap();
+        let label = super::HostRow::update(1, row, vec![]).unwrap();
+        let mut sides = exact_scene::Sides::default();
+        super::helpers::fixed_label(&label, &mut sides, text);
+        assert_eq!(sides.fonts[&1].0, exact_scene::Font::new(1, font));
+        assert_eq!(sides.texts[&1].1, "A single label");
+    }
+}
+
 #[cfg(all(exact_native, exact_positions))]
 #[test]
 fn a_column_retired_at_its_published_offsets_leaves_nothing_pending() {

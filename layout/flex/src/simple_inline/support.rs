@@ -648,7 +648,7 @@ fn read_stands(
 ) -> bool {
     let node = it.node;
     let s = ctx.tree.style(node);
-    if !it.holds_taken_answer() {
+    if axis == 1 && !(it.holds_taken_answer() && cold.answers_generally()) {
         let grid = s.display.child_solver() == Solver::Grid;
         // An edit does not tell a general answer it finds again from the cold solvers' own,
         // which hold no column that breaks and no grid that reads its height.
@@ -658,7 +658,10 @@ fn read_stands(
                     && !(grid && own_reads_block_basis(s, false, ctx.tree.calc_table())));
     }
     if axis == 0 {
-        crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
+        // An edit takes answers from earlier runs, which need no proof without a column that
+        // its given width can break or fit.
+        !cold.answers_generally() && !crate::intrinsic::holds_wrapping_column(ctx.tree, node)
+            || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
         (m.a == 1 && !m.c_definite[1] && crate::intrinsic::wraps_as_column(s))
             || natural_height_item(ctx.tree, ctx.arena, node, s)
@@ -1307,7 +1310,8 @@ pub(super) fn reads_incoming_percent(
     same_height: bool,
     depth: u8,
 ) -> bool {
-    reads_percent_inside(tree, &tree.node_info(node), axis, same_height, depth)
+    let info = tree.node_info(node);
+    info_may_read_basis(&info, axis) && reads_percent_inside(tree, &info, axis, same_height, depth)
 }
 
 fn reads_percent_inside(
@@ -1335,14 +1339,13 @@ fn reads_percent_inside(
     for &ch in children {
         // Without a reader in the summary, only the basis of a column's item can read a height.
         // It is then counted as a width.
-        let deps = tree.deps(ch);
-        let counted = deps.reads_basis(axis, false);
-        if !counted && (axis == 0 || !deps.reads_basis(0, false)) {
-            continue;
-        }
         let info = tree.node_info(ch);
-        let reads = counted || axis == 1 && may_hold_column_basis(&info);
-        if !reads && !col_flex {
+        let counted = info.deps.reads_basis(axis, false);
+        if !counted
+            && (axis == 0
+                || !info.deps.reads_basis(0, false)
+                || !col_flex && !may_hold_column_basis(&info))
+        {
             continue;
         }
         let cs = info.style;
@@ -1362,7 +1365,7 @@ fn reads_percent_inside(
         if basis && !fills {
             return true;
         }
-        if !reads || !counted && info.children.is_empty() {
+        if !counted && (info.children.is_empty() || !may_hold_column_basis(&info)) {
             continue;
         }
         if cs.writing.mode != WritingMode::HorizontalTb {

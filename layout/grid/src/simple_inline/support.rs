@@ -346,6 +346,9 @@ pub(crate) fn check_auto_min_col(
         if col.min == Breadth::Auto && matches!(col.max, Breadth::Flex(_)) {
             k_auto += 1;
             min_auto_w = min_auto_w.min(w);
+        } else if let Breadth::Fixed(minimum) = col.min {
+            // Items size the automatic tracks before the free space grows this one.
+            non_auto_sum += i64::from(minimum.raw());
         } else {
             non_auto_sum += w;
         }
@@ -988,8 +991,8 @@ pub(super) fn exact_intrinsic_inline(
         }
         let (cmin, cmax) = exact_intrinsic_inline(tree, ch, env, leaf_memos, depth - 1)?;
         let m = i64::from(signed_h_margin(cs, calc)?.raw());
-        let o_min = (i64::from(cmin.raw()) + m).max(0);
-        let o_max = (i64::from(cmax.raw()) + m).max(0);
+        let o_min = i64::from(cmin.raw()) + m;
+        let o_max = i64::from(cmax.raw()) + m;
         let g = if count > 0 { i64::from(gap.raw()) } else { 0 };
         if is_row {
             min_acc = if is_wrap {
@@ -1004,10 +1007,10 @@ pub(super) fn exact_intrinsic_inline(
         }
         count += 1;
     }
-    let lo = (LayoutSum::from_raw(min_acc).saturate_to_unit() + edges)
+    let lo = (LayoutSum::from_raw(min_acc.max(0)).saturate_to_unit() + edges)
         .min(max_b)
         .max(min_b);
-    let hi = (LayoutSum::from_raw(max_acc).saturate_to_unit() + edges)
+    let hi = (LayoutSum::from_raw(max_acc.max(0)).saturate_to_unit() + edges)
         .min(max_b)
         .max(lo);
     Some((lo, hi))

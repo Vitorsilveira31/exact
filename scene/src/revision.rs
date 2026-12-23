@@ -180,6 +180,8 @@ pub fn encode_iter<'a>(
     let mut feed = sides::Feed(&mut r, sides, Ok(()));
     if cfg!(exact_text_root) {
         feed.side::<Text>();
+        #[cfg(exact_android_canvas)]
+        feed.side::<Font>();
     } else {
         each_side(&mut feed);
     }

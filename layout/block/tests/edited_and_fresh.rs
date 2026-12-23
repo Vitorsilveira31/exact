@@ -368,3 +368,186 @@ fn a_text_held_at_a_limit_still_gives_its_line_its_content_width() {
         &[Edit::Text(2, 2), Edit::Text(2, 1)],
     );
 }
+
+fn column() -> BoxStyle {
+    BoxStyle {
+        flex_direction: FlexDirection::Column,
+        ..style(Display::Flex)
+    }
+}
+
+/// A percentage height resolves in a flex item that no longer has a height of its own.
+#[test]
+fn a_flex_item_that_loses_its_basis_is_laid_out_at_its_content_height() {
+    let low = |flex_basis| BoxStyle {
+        flex_basis,
+        min_size: [LengthValue::Auto, px(10.)],
+        ..style(Display::Block)
+    };
+    let full = sized(LengthValue::Auto, LengthValue::Percent(1.));
+    let tree = |direction| {
+        let inside = vec![
+            node(full.clone(), vec![]),
+            node(low(LengthValue::Auto), vec![]),
+        ];
+        let item = node(low(px(0.)), inside);
+        node(style(Display::Flex), vec![node(direction, vec![item])])
+    };
+    assert_fresh(tree(column()), &[Edit::Style(2, style(Display::Block))]);
+    assert_fresh(tree(column()), &[Edit::Style(1, style(Display::Block))]);
+    assert_fresh(tree(style(Display::Flex)), &[Edit::Style(1, column())]);
+}
+
+/// A percentage flex basis is a height once the box that holds the item is a column.
+#[test]
+fn a_flex_basis_that_becomes_a_height_resolves() {
+    let half = BoxStyle {
+        flex_basis: LengthValue::Percent(0.5),
+        min_size: [LengthValue::Auto, px(0.)],
+        ..style(Display::Block)
+    };
+    let item = node(half, vec![node(sized(px(40.), px(16.)), vec![])]);
+    let row = || style(Display::Flex);
+    assert_fresh(
+        node(row(), vec![node(row(), vec![node(row(), vec![item])])]),
+        &[Edit::Style(2, column())],
+    );
+}
+
+/// How far an item shrinks follows from its basis without its padding.
+#[test]
+fn padding_inside_a_flex_basis_changes_how_far_the_item_shrinks() {
+    let item = |left| BoxStyle {
+        padding: [px(0.), px(0.), px(0.), px(left)],
+        flex_basis: px(200.),
+        box_sizing: BoxSizing::BorderBox,
+        overflow: [Overflow::Hidden; 2],
+        ..style(Display::Block)
+    };
+    assert_fresh(
+        node(
+            style(Display::Flex),
+            (0..2)
+                .map(|_| {
+                    node(
+                        item(0.),
+                        vec![node(sized(LengthValue::Auto, px(8.)), vec![])],
+                    )
+                })
+                .collect(),
+        ),
+        &[Edit::Style(1, item(40.))],
+    );
+}
+
+/// Lanes that a box no longer holds show outside it.
+#[test]
+fn grid_lanes_overflow_a_box_that_gets_narrower() {
+    let mut lanes = grid(Display::GridLanes, 0);
+    lanes.grid.columns = vec![GridTrackSize::Length(px(60.))];
+    let narrow = BoxStyle {
+        size: [px(30.), LengthValue::Auto],
+        ..lanes.clone()
+    };
+    assert_fresh(
+        node(
+            style(Display::Block),
+            vec![node(lanes, vec![node(padded(8.), vec![])])],
+        ),
+        &[Edit::Style(1, narrow)],
+    );
+}
+
+/// An item wider than its lane that moves to the last one shows outside the box.
+#[test]
+fn a_wide_item_that_moves_to_the_last_lane_overflows() {
+    let row = |height| sized(LengthValue::Auto, px(height));
+    assert_fresh(
+        node(
+            grid(Display::GridLanes, 2),
+            vec![
+                node(row(10.), vec![]),
+                node(row(20.), vec![]),
+                node(sized(px(200.), px(10.)), vec![]),
+            ],
+        ),
+        &[Edit::Style(1, row(60.))],
+    );
+}
+
+/// An answer that an edit takes from an earlier run can come from the general solver, which
+/// sizes a wrapping column that its maximum width cuts short.
+#[test]
+fn a_wrapping_column_wider_than_its_maximum_is_laid_out_at_it() {
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        max_size: [px(120.), LengthValue::Auto],
+        position: Position::Relative,
+        ..column()
+    };
+    let positioned = BoxStyle {
+        position: Position::Absolute,
+        ..style(Display::Block)
+    };
+    let padded = BoxStyle {
+        padding: [px(0.), px(2.), px(0.), px(0.)],
+        ..style(Display::Block)
+    };
+    let inside = node(wrapping, vec![node(positioned, vec![text(padded, 3)])]);
+    assert_fresh(
+        node(
+            style(Display::Flex),
+            vec![node(style(Display::None), vec![inside])],
+        ),
+        &[
+            Edit::Style(1, column()),
+            Edit::Style(3, style(Display::Block)),
+        ],
+    );
+}
+
+/// An automatic column gives up the room that a flexible column's item needs, and takes it
+/// back when the item needs less.
+#[test]
+fn an_automatic_column_follows_the_minimum_of_a_flexible_one() {
+    let mut columns = grid(Display::Grid, 0);
+    columns.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Fr(1.)];
+    let item = |width| BoxStyle {
+        size: [px(width), px(10.)],
+        ..style(Display::Block)
+    };
+    assert_fresh(
+        node(
+            columns,
+            vec![
+                text(style(Display::Block), 6),
+                node(style(Display::Block), vec![]),
+                text(style(Display::Block), 2),
+                node(item(120.), vec![]),
+            ],
+        ),
+        &[Edit::Style(4, item(60.))],
+    );
+}
+
+/// A positioned box in a grid keeps its place when a row changes.
+#[test]
+fn a_positioned_box_in_a_grid_is_no_item_of_its_rows() {
+    let positioned = BoxStyle {
+        position: Position::Absolute,
+        inset: [px(16.), px(18.), LengthValue::Auto, px(18.)],
+        ..style(Display::Block)
+    };
+    assert_fresh(
+        node(
+            grid(Display::Grid, 3),
+            vec![
+                node(style(Display::Block), vec![]),
+                text(style(Display::Block), 1),
+                node(style(Display::Block), vec![]),
+                node(positioned, vec![]),
+            ],
+        ),
+        &[Edit::Text(2, 4)],
+    );
+}

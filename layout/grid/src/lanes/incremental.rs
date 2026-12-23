@@ -157,6 +157,8 @@ fn record_matches(
             .iter()
             .copied()
             .eq(p.tracks.iter().map(|t| t.base))
+        // The record says that the items stay inside the box, which has to be as wide.
+        || arena.with(pf, |f| f.size.width) > p.grid_inner + p.geom.edges[0]
     {
         return false;
     }
@@ -687,6 +689,7 @@ fn try_patch_grid_lanes(
     let mut checkpoints: Option<Vec<Rc<LaneCheckpoint>>> = None;
     let mut proved = ctx.arena.with(pf, |f| f.proof != HeightProof::Unproved);
     let mut resolved_count = 0u32;
+    let width = p.grid_inner + p.geom.edges[0];
 
     for i in first_dirty..n {
         if i % LANE_CHECKPOINT_STRIDE == 0 {
@@ -734,6 +737,12 @@ fn try_patch_grid_lanes(
                     x: unit(i64::from(old_placed.offset.x.raw()) + dx),
                     y: unit(i64::from(old_placed.offset.y.raw()) + dy),
                 };
+                // An item wider than its lane can stay inside the box in one lane only.
+                if dx > 0
+                    && new_off.x + ctx.arena.with(old_placed.fragment, |f| f.size.width) > width
+                {
+                    return None;
+                }
                 list.replace(
                     ctx.arena,
                     i,

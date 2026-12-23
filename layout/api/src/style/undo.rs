@@ -3,7 +3,7 @@ use super::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{own_reads_block_basis, row_basis_independent};
+use crate::{may_read_basis, own_reads_block_basis};
 use admission::BitmapEdit;
 use alloc::rc::Rc;
 
@@ -150,11 +150,14 @@ fn self_only_style_change(
             return false;
         }
         // Edges count in the flex base size of an item, which growing or shrinking hides,
-        // unless its basis or size holds them.
+        // unless its basis or size holds them. They always count in how far it shrinks.
         if parent_s.display == Display::Flex
             && a == usize::from(is_flex_column(parent_s))
             && old_e[a] != new_e[a]
         {
+            if old_s.flex_shrink != 0. {
+                return false;
+            }
             let basis = match old_s.flex_basis {
                 LengthValue::Auto => old_s.size[a],
                 basis => basis,
@@ -345,8 +348,29 @@ impl SimpleTree {
             && !matches!(n.style.position, Position::Absolute | Position::Fixed);
         [
             in_flow && own_reads_block_basis(&n.style, true, &self.calc),
-            in_flow && !self.has_given_height(k) && !row_basis_independent(&n.deps),
+            in_flow && !self.has_given_height(k) && may_read_basis(self, k, 1),
         ]
+    }
+
+    /// Whether `k` is an item whose flex basis gives its height, so that its natural height
+    /// was taken not to depend on a length in it (`natural_box`).
+    fn has_basis_height(&self, k: NodeKey) -> bool {
+        let s = self.style(k);
+        s.flex_basis.is_nonneg_finite_px()
+            && !s.automatic_content_minimum(1)
+            && self
+                .parent(k)
+                .is_some_and(|p| is_flex_column(self.style(p)))
+    }
+
+    /// Whether an item of `k` has a flex basis that decides, by the direction of `k`, whether
+    /// a length reads the height of `k`.
+    fn direction_decides_readers(&self, k: NodeKey) -> bool {
+        self.children(k).iter().any(|&c| {
+            let basis = self.style(c).flex_basis;
+            basis != LengthValue::Auto
+                && (basis.reads_basis(&self.calc) || may_read_basis(self, c, 1))
+        })
     }
 
     /// Whether `k`'s percentage heights inside resolve without the boxes above it.
@@ -357,7 +381,7 @@ impl SimpleTree {
     /// Tells the boxes above `k`, up to the first with a given height, that a length in its
     /// flow began to read their heights. One may have kept a layout at its content height,
     /// which the length now changes. The counts of [`Self::adjust_crossed_with`] miss this
-    /// where a hidden box already counts.
+    /// where a hidden box already counts, and where a flex basis stops giving a height.
     fn notify_block_reader(
         &self,
         k: NodeKey,
@@ -568,6 +592,10 @@ impl SimpleTree {
         let style = computed(style);
         let local = crossed.is_some();
         let readers = self.block_readers(k);
+        let basis_height = local && self.has_basis_height(k);
+        let turned = local
+            && is_flex_column(self.style(k)) != is_flex_column(&style)
+            && self.direction_decides_readers(k);
         let old = self.previous_box_deps(k);
         let cached_meta = (alloc::rc::Rc::strong_count(&style) > 1
             && self.calc.expressions.is_empty())
@@ -626,7 +654,12 @@ impl SimpleTree {
             self.notify_ancestors(self.parent(k), crossed.as_deref_mut());
         }
         self.adjust_maybe_crossed(Some(k), old, new, old_h, new_h, crossed.as_deref_mut());
-        self.notify_block_reader(k, readers, crossed);
+        let before = if turned || basis_height && !self.has_basis_height(k) {
+            [false; 2]
+        } else {
+            readers
+        };
+        self.notify_block_reader(k, before, crossed);
         match cached_meta {
             Some((_, h, _)) if plain_no_text && !self.node(k).has_leaf => {
                 self.node_mut(k).hints.node_flags = h.node_flags;
@@ -1010,8 +1043,16 @@ impl SimpleTree {
             && !matches!(s.max_size[0], LengthValue::Keyword(_))
             && s.flex_item_keywords == FlexItemKeywords::default()
             && s.aspect_ratio.is_none();
+        let no_own_block_basis = s.display == Display::Flex
+            && s.position != Position::Sticky
+            && s.writing.mode == WritingMode::HorizontalTb
+            && s.size_containment().is_none()
+            && !s.uses_stretch(1)
+            && box_deps.percentage[1] == 0
+            && box_deps.calc[1] == 0;
         (u8::from(no_own_inline_basis) * SubtreeHints::NODE_NO_OWN_INLINE_BASIS)
             | (u8::from(fixed_px_inline) * SubtreeHints::NODE_FIXED_PX_INLINE)
+            | (u8::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
     }
 
     /// Read before a style edit, while the subtree totals still describe the old box.

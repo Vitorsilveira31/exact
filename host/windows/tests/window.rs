@@ -391,7 +391,7 @@ component App:
             "component App:\n  view:\n    image \"cover.png\" aria-label=\"Cover\"\n",
         )
         .unwrap(),
-        "Image",
+        "picture",
     );
 }
 
@@ -1196,7 +1196,7 @@ mod entry {
                 )
                 .replace("query = value", "query = value\n    row = 0"),
             SOURCE.replace("maxlength=80", "maxlength=4097"),
-            SOURCE.replace("maxlength=80", ""),
+            SOURCE.replace("maxlength=80", "maxlength=0"),
             SOURCE.replace("input=update", "readonly=true"),
             SOURCE.replace(input, &format!("{input}\n{input}")),
             SOURCE

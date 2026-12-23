@@ -152,7 +152,7 @@ impl FindFr {
 }
 
 /// The track whose baseline group an item shares: its first, or its last for last baselines.
-fn sharing_track(span: &Range<usize>, end: bool) -> usize {
+pub(crate) fn sharing_track(span: &Range<usize>, end: bool) -> usize {
     if end {
         span.end - 1
     } else {
@@ -219,6 +219,8 @@ pub(crate) struct AxisSizing {
     has_spanning_flex: bool,
     baselines: Vec<(Range<usize>, Contribution)>,
     baseline_groups: Vec<[LayoutUnit; 2]>,
+    /// By track and edge, whether an item that sizes tracks shares a baseline there.
+    pub sized_baselines: Option<Vec<[bool; 2]>>,
     group_key: GroupKey,
     group_serial: usize,
     group: Group,
@@ -391,7 +393,9 @@ impl AxisSizing {
             }
             let shared = &mut self.baseline_groups[sharing_track(&span, end)][usize::from(end)];
             *shared = (*shared).max(distance);
-            self.baselines.push((span, contribution));
+            if self.contribution_need(&span) != ContributionNeed::None {
+                self.baselines.push((span, contribution));
+            }
             return;
         }
         let start = self.counts[span.start];
@@ -401,7 +405,7 @@ impl AxisSizing {
         // CSS Grid 2 §6.6 gives an item over no automatic track no automatic minimum, and
         // limits it by the maximum of the spanned tracks and intervening gaps otherwise.
         // Authored minima still win.
-        let max = if single || start.auto_min != end.auto_min {
+        let max = if start.auto_min != end.auto_min {
             self.fixed_maximum(&span)
         } else {
             Some(LayoutUnit::ZERO)

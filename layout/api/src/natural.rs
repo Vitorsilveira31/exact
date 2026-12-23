@@ -50,8 +50,12 @@ fn track_reads_block(track: &GridTrackSize, calc: &CalcTable) -> bool {
 /// The summary counts a `flex-basis` along the item's own direction and not its parent's,
 /// so an item of a column can read a height that the summary counts as a width.
 pub fn may_read_basis(tree: &dyn LayoutTree, node: NodeKey, axis: usize) -> bool {
-    tree.deps(node).reads_basis(axis, false)
-        || axis == 1 && may_hold_column_basis(&tree.node_info(node))
+    info_may_read_basis(&tree.node_info(node), axis)
+}
+
+#[inline]
+pub fn info_may_read_basis(info: &NodeInfo<'_>, axis: usize) -> bool {
+    info.deps.reads_basis(axis, false) || axis == 1 && may_hold_column_basis(info)
 }
 
 /// Whether a percentage that the summary counts as a width can be the `flex-basis` of a

@@ -4023,6 +4023,7 @@ grow = [
   [148, "Expose Windows slider ranges, edits and value changes to UI Automation (LLP 1197 D5)."],
   [57, "Keep optional playback clock updates from expiring queued Windows accessibility commands (LLP 1197 D5)."],
   [236, "Load declared GET sources and follow one native input through tabs and branches in the plain runner (LLP 1197 D1 and D2)."],
+  [135, "Fetch, decode and keep pictures named by URL in the plain runner (LLP 1197 D1)."],
 ]
 
 [[piece]]
@@ -4301,6 +4302,7 @@ grow = [
   [117, "Keep bounded Undo and Redo history in direct Wayland text fields and restore the selection with each edit (LLP 1231.000 D3)."],
   [6, "Focus enabled sliders by keyboard from desktop accessibility commands (LLP 1197 D5)."],
   [17, "Share the declared read workers with a display that has no desktop presenter (LLP 1197 D1)."],
+  [22, "Ask a still picture provider once while its source stays mounted (LLP 1197 D1)."],
 ]
 
 [[piece]]

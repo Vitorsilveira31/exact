@@ -317,6 +317,8 @@ fn empty_grid_ok(s: &BoxStyle) -> bool {
         && s.gap[0].is_zero_px()
 }
 
+/// The intrinsic widths of a child in a cold run. Nothing is recorded: the container that
+/// sizes an item by them records that it reads more of the item than its layout.
 pub(crate) fn cold_child_intrinsic(
     ctx: &StepContext<'_>,
     node: NodeKey,
@@ -326,7 +328,7 @@ pub(crate) fn cold_child_intrinsic(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<MinMaxSizes> {
-    if cold.recording_obs() || provisional.is_some() {
+    if provisional.is_some() {
         return None;
     }
     let solver = display.child_solver();
@@ -346,8 +348,8 @@ pub(crate) fn cold_child_intrinsic(
         inline_cache: None,
     };
     let q = QuestionKind::Intrinsic(input);
-    let Ok(FrameAnswer::Intrinsic(sz)) = cold.try_answer(solver, &q, &child_ctx, None, budget)?
-    else {
+    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child_ctx, None, budget))?;
+    let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
         return None;
     };
     Some(sz)
@@ -553,7 +555,7 @@ fn finds_wrapping_column(
 ) -> bool {
     let info = tree.node_info(node);
     // The hint includes every wrapping column.
-    if info.hints.unproven_natural_height == 0 || info.style.display == Display::None {
+    if info.hints.intrinsic_depends_on_block == 0 || info.style.display == Display::None {
         return false;
     }
     if *left == 0 || wraps_as_column(info.style) && counts(tree, info.children) {

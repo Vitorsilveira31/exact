@@ -41,7 +41,7 @@ fn earlier_layout(
             it.set_obs_reused_prev(true);
             let taken = cold.prev_holds_taken;
             cold.answers_taken += u32::from(taken);
-            it.set_holds_taken_answer(cold.answers_generally() && taken);
+            it.set_holds_taken_answer(taken);
             it.obs_serial = 0;
             return Some(reused);
         }
@@ -60,7 +60,7 @@ fn earlier_layout(
     )?;
     it.obs_serial = 0;
     cold.answers_taken += 1;
-    it.set_holds_taken_answer(cold.answers_generally());
+    it.set_holds_taken_answer(true);
     Some(found)
 }
 
@@ -133,7 +133,7 @@ pub(super) fn resolve_flex_child_container(
     );
     (cold.prev_holds_taken, cold.prev_of_this_run) = outer;
     let id = id?;
-    it.set_holds_taken_answer(cold.answers_generally() && cold.answers_taken != taken);
+    it.set_holds_taken_answer(cold.answers_taken != taken);
     it.obs_serial = if cold.recording_obs() {
         cold.last_serial()
     } else {

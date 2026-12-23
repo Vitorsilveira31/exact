@@ -152,7 +152,8 @@ pub struct ColdContext<'a> {
     pub general_held: bool,
     /// Answers so far that this run's cold solvers did not work out themselves.
     pub answers_taken: u32,
-    /// Whether `prev` may hold such an answer.
+    /// Whether `prev` may hold such an answer. An edit starts from an accepted layout, whose
+    /// boxes were proved to stand at their sizes.
     pub prev_holds_taken: bool,
     /// Whether `prev` was made in this run, whose observations are not yet applied.
     pub prev_of_this_run: bool,
@@ -272,6 +273,15 @@ impl<'a> ColdContext<'a> {
     #[inline]
     pub fn recording_obs(&self) -> bool {
         self.recording
+    }
+
+    /// Asks a question whose answer no observation of this run rests on.
+    #[inline]
+    pub fn unrecorded<R>(&mut self, ask: impl FnOnce(&mut Self) -> R) -> R {
+        let recording = core::mem::replace(&mut self.recording, false);
+        let answer = ask(self);
+        self.recording = recording;
+        answer
     }
 
     /// Snapshot current `(records, bookmarks)` lengths for rollback on cold decline.
@@ -764,7 +774,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             general: whole.then_some(&general),
             general_held: false,
             answers_taken: 0,
-            prev_holds_taken: true,
+            prev_holds_taken: !(record_tx_cold && allow_cold),
             prev_of_this_run: false,
         };
         let mut used_cold = false;
@@ -948,7 +958,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             general: None,
             general_held: false,
             answers_taken: 0,
-            prev_holds_taken: true,
+            prev_holds_taken: !record_tx_cold,
             prev_of_this_run: false,
         };
         let res = top

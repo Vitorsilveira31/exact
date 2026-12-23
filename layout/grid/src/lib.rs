@@ -516,7 +516,7 @@ impl GridFrame {
             .as_ref()
             .unwrap()
             .contribution_need(&self.sizing_range(item, axis));
-        if need == sizing::ContributionNeed::None {
+        if need == sizing::ContributionNeed::None && !self.moves_baseline(ctx, item, axis) {
             return Ok(None);
         }
         if axis == 1 {
@@ -1043,9 +1043,8 @@ impl GridFrame {
             let geometry = self.geometry.as_ref().unwrap();
             if self.lanes.is_some() && self.placement.as_ref().unwrap().items.is_empty() {
                 let fit = &mut self.axes[1].as_mut().unwrap().fit;
-                if geometry.basis[1].is_none() || fit.intrinsic_bounds[1] {
-                    fit.inner = geometry.limits[1][0];
-                }
+                let own = geometry.basis[1].filter(|_| !fit.intrinsic_bounds[1]);
+                fit.inner = own.unwrap_or(geometry.limits[1][0]);
             }
             self.start_layout();
         }

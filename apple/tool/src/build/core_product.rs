@@ -743,6 +743,14 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
                 "exact_positions",
             ),
             (plan.delivery_check, "exact_delivery_check"),
+            // An update can bring Markdown to an app that has none.
+            (
+                !(plan.markdown_runs
+                    || plan.delivery_check
+                    || plan.development
+                    || plan.appkit_host),
+                "exact_no_markdown",
+            ),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
@@ -767,7 +775,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         force(&mut args, "EXACT_CORE_LINKS", links);
     }
     flags.extend(host_cfgs(plan, links));
-    flags.extend_from_slice(macos_release_flags(target, plan.development));
+    flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
     args
 }

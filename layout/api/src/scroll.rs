@@ -272,13 +272,19 @@ impl ScrollContent {
             self.visits += 1;
         }
         let [x, y] = [raw(offset.x), raw(offset.y)];
-        let end = |a, b, reverse| if reverse { raw(a) } else { raw(b) };
-        let left = raw(margin.left) + end(padding.left, Z, reverse[0]);
-        let top = raw(margin.top) + end(padding.top, Z, reverse[1]);
-        // The pinned browser stops a negative right or bottom margin at the box's own left
-        // or top edge.
-        let right = raw(margin.right).max(-raw(size.width)) + end(Z, padding.right, reverse[0]);
-        let bottom = raw(margin.bottom).max(-raw(size.height)) + end(Z, padding.bottom, reverse[1]);
+        // The pinned browser stops a negative margin at an end side at the box's start edge.
+        // Padding counts at the end sides too.
+        let side = |margin, padding, size: U, end: bool| {
+            if end {
+                raw(margin).max(-raw(size)) + raw(padding)
+            } else {
+                raw(margin)
+            }
+        };
+        let left = side(margin.left, padding.left, size.width, reverse[0]);
+        let top = side(margin.top, padding.top, size.height, reverse[1]);
+        let right = side(margin.right, padding.right, size.width, !reverse[0]);
+        let bottom = side(margin.bottom, padding.bottom, size.height, !reverse[1]);
         let margin_box = [
             x - left,
             y - top,

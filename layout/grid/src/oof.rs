@@ -5,8 +5,13 @@ use super::*;
 use crate::no_std_prelude::*;
 
 impl GridBaselines {
-    fn export(&self, rows: &AxisSizing, start: LayoutUnit) -> Baselines {
+    /// The shared baselines of the first and last rows, or an item's where none is shared
+    /// and in lanes.
+    fn export(&self, rows: &AxisSizing, start: LayoutUnit, lanes: bool) -> Baselines {
         let line = |row, last, fallback| {
+            if lanes {
+                return fallback;
+            }
             let first = self.shared[1][0].get(&row);
             let end = self.shared[1][1].get(&(row + 1));
             if first.is_none() && end.is_none() {
@@ -195,7 +200,6 @@ impl GridFrame {
                 lines.last = Some((last, end));
             }
         }
-        let block = offset[1];
         let flow = physical_offset(writing, self.logical_size(), size, offset);
         let mut relative = LayoutPoint::default();
         if style.position == Position::Relative {
@@ -207,7 +211,7 @@ impl GridFrame {
         };
         if self.lanes.is_some() {
             self.note_placed(index, f_size, f_overflow, offset, relative);
-            self.note_lines(ctx, item, f_baselines, block);
+            self.note_lines(ctx, index, f_baselines);
         }
         let placed = PlacedChild {
             offset,
@@ -307,7 +311,10 @@ impl GridFrame {
         let lanes = self.lanes.as_ref();
         let baselines = lanes
             .and_then(|lanes| lanes.baselines())
-            .unwrap_or_else(|| self.baselines.export(rows, geometry.start[1]));
+            .unwrap_or_else(|| {
+                self.baselines
+                    .export(rows, geometry.start[1], lanes.is_some())
+            });
         let root = ctx.arena.insert(Fragment {
             node: ctx.node,
             key: ctx.key.expect("grid layout has a space key"),

@@ -216,10 +216,11 @@ impl Entry {
         if face.multiline {
             face.submit = C::CTRL_ENTER.is_some_and(|(id, _)| meta.id.as_deref() == Some(id));
         }
-        let max = face
-            .max_length
-            .filter(|n| (1..=4096).contains(n))
-            .ok_or("set maxlength between 1 and 4096 on the input")?;
+        let max = face.max_length.unwrap_or(4096);
+        if !(1..=4096).contains(&max) {
+            return Err("set maxlength between 1 and 4096 on the input".into());
+        }
+        face.max_length = Some(max);
         let flags = snap.item(node).unwrap().node.flags;
         if flags & (flag::EDITABLE | flag::DISABLED) != flag::EDITABLE
             || face.secure

@@ -826,6 +826,14 @@ impl Child {
                     });
                 f.pending = margin(end_margin_strut, lm.block_end);
             }
+            if self_collapsing {
+                let end = f.cursor.add_unit(sum(f.pending));
+                let padding_end =
+                    logical::physical_axis_sides(parent_writing, parent_padding)[1][1];
+                if let Some(scroll) = f.scroll_content_mut() {
+                    scroll.include_block_flow_end(end.add_unit(padding_end));
+                }
+            }
             if !self.bfc && exclusions_out != self.space.exclusions {
                 if let Some(e) = exclusions_out {
                     self.exports = ctx.arena.exclusions(e).rects.into_vec();

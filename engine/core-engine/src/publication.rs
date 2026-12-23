@@ -779,6 +779,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         if cfg!(exact_text_root) {
             let text = row.text.try_string().map_err(fault)?;
+            #[cfg(exact_android_canvas)]
+            helpers::fixed_label(&host, sides, text);
+            #[cfg(not(exact_android_canvas))]
             insert(sides, Text::new(node), text);
             return finish(record(kind.flags()), host.children);
         }
@@ -1362,7 +1365,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some((level, size, weight)) = fields.heading {
             side(sides, exact_scene::Heading::new(node, level, size, weight));
         }
-        let is_markdown = kind == Kind::Text && carried::markdown_in(carried_ref);
+        let is_markdown =
+            !cfg!(exact_no_markdown) && kind == Kind::Text && carried::markdown_in(carried_ref);
         if let Some(mut text) = fields.text {
             let record = Text::new(node);
             #[cfg(exact_native)]
@@ -1373,7 +1377,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     text =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
                 }
-                #[cfg(not(exact_core_no_std))]
+                #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
                     let pieces = exact_markdown::pieces(&text);
                     #[cfg(exact_native)]

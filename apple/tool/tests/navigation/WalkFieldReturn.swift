@@ -385,10 +385,37 @@ extension FrameObserver {
     }
   }
 
+  private func captureController(_ view: UIView) -> UIViewController? {
+    sequence(first: view as UIResponder, next: { $0.next })
+      .lazy.compactMap { $0 as? UIViewController }.first
+  }
+
+  func changeCaptureTop(_ step: [String: String], _ h: SessionView) {
+    guard let extra = step["capture-top"].flatMap(Double.init),
+      let strip = h.views.first(where: { h.testIdentifier($0.key) == "capture-strip" })?.value,
+      let nav = captureController(strip)?.navigationController
+    else { return }
+    nav.additionalSafeAreaInsets.top = extra
+  }
+
   @MainActor func readWalkFields(
     _ h: SessionView, _ window: UIWindow, _ steps: [[String: String]],
     into reading: inout [String: Any]
   ) throws {
+    if steps.first?["check-capture"] != nil {
+      var capture: [String: Any] = [:]
+      for (key, view) in h.views where view.window === window {
+        guard let id = h.testIdentifier(key), id.hasPrefix("capture-") else { continue }
+        capture[id] = rect(view.bounds)
+        if id == "capture-strip" || id == "capture-sheet" {
+          let page = captureController(view)
+          capture[id + "-top"] = page?.viewIfLoaded?.safeAreaInsets.top
+          capture[id + "-navigation"] = page?.navigationController?.viewIfLoaded?.safeAreaInsets.top
+          capture[id + "-id"] = page.map { String(describing: ObjectIdentifier($0)) }
+        }
+      }
+      reading["capture"] = capture
+    }
     if steps.first?["check-strip"] != nil {
       for (key, view) in h.views {
         guard let id = h.testIdentifier(key), view.window === window else { continue }
@@ -477,9 +504,38 @@ extension FrameObserver {
         guard let id = h.testIdentifier(key),
           id.hasPrefix("sa-art-") || id.hasPrefix("sa-ignore-") || id.hasPrefix("sa-padding-")
             || id.hasPrefix("sa-additional-") || id.hasPrefix("sa-geometry-")
-            || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-")
+            || id.hasPrefix("popover-") || id.hasPrefix("sa-extend-") || id.hasPrefix("dialog-")
+            || id.hasPrefix("extended-") || id.hasPrefix("feedback-")
         else { continue }
         layout[id] = rect(view.convert(view.bounds, to: window))
+        if id == "extended-line",
+          let page = sequence(first: view as UIResponder, next: { $0.next })
+            .compactMap({ $0 as? UIViewController }).first,
+          let scroll = sequence(first: view, next: { $0.superview })
+            .compactMap({ $0 as? UIScrollView }).first
+        {
+          let root = page.view!
+          layout["pageID"] = String(describing: ObjectIdentifier(page))
+          layout["scrollID"] = String(describing: ObjectIdentifier(scroll))
+          layout["window"] = rect(window.bounds)
+          layout["owner"] = rect(root.convert(root.bounds, to: window))
+          layout["safe"] = rect(root.convert(root.safeAreaLayoutGuide.layoutFrame, to: window))
+          layout["underTop"] = page.edgesForExtendedLayout.contains(.top)
+          layout["underBottom"] = page.edgesForExtendedLayout.contains(.bottom)
+          layout["opaque"] = page.extendedLayoutIncludesOpaqueBars
+        }
+        if id.hasPrefix("dialog-") {
+          layout["document"] = rect(h.convert(h.bounds, to: window))
+          layout["documentTop"] = h.safeAreaInsets.top
+          if id == "dialog-centred" {
+            layout["modal"] = view.superview?.accessibilityViewIsModal == true
+          }
+          if id == "dialog-open-banner" {
+            let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+            let hit = window.hitTest(center, with: nil)
+            layout["openerHittable"] = hit?.isDescendant(of: view) == true
+          }
+        }
         if id == "popover-content" || id == "popover-adaptive",
           let controller = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first,
@@ -530,7 +586,7 @@ extension FrameObserver {
         }
         if id == "sa-extend-picture" || id == "sa-art-hero" || id == "sa-ignore-top-text"
           || id == "sa-padding-row-text"
-          || id == "sa-additional-title" || id == "sa-geometry-units",
+          || id == "sa-additional-title" || id == "sa-geometry-units" || id == "feedback-strip",
           let page = sequence(first: view as UIResponder, next: { $0.next })
             .compactMap({ $0 as? UIViewController }).first?.viewIfLoaded
         {

@@ -146,12 +146,7 @@ impl Keyed {
         self.nodes.contains_key(&node) || self.backs.contains(&node)
     }
     pub(crate) fn walked_with_key(&mut self, host: &HostRow, key: Option<u64>) {
-        if host
-            .row
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
-        {
+        if has_back_action(&host.row) {
             self.backs.insert(host.node);
         }
         if let (Some(key), Some(outlet)) = (key, host.outlet) {
@@ -185,15 +180,18 @@ pub(crate) fn is_split_placeholder(row: &exact_core::scene_delta::TextNode) -> b
     })
 }
 
+pub(super) fn has_back_action(row: &TextNode) -> bool {
+    row.properties
+        .string(StringProperty::NavigationBack)
+        .is_some()
+}
+
 /// Whether a row carries a navigation key, a back action, or a split placeholder.
 pub(crate) fn navigates(row: &exact_core::scene_delta::TextNode) -> bool {
     row.properties
         .string(StringProperty::NavigationKey)
         .is_some()
-        || row
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
+        || has_back_action(row)
         || is_split_placeholder(row)
 }
 
@@ -372,5 +370,16 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
         }
+    }
+}
+
+#[cfg(any(test, exact_android_canvas))]
+pub(super) fn fixed_label(host: &HostRow, sides: &mut exact_scene::Sides, text: String) {
+    if !text.is_empty() {
+        insert(sides, Text::new(host.node), text);
+    }
+    if let Some(layout) = host.row.layout {
+        let size = layout.text.size(layout.font_size);
+        side(sides, Font::new(host.node, size));
     }
 }

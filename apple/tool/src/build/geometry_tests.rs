@@ -687,6 +687,29 @@ component App
 }
 
 #[test]
+fn only_navigation_hierarchy_readers_observe_stack_insets() {
+    for (window, chain, live, observes) in [
+        (true, true, false, true),
+        (true, false, true, true),
+        (true, false, false, false),
+        (false, true, false, false),
+    ] {
+        let mut hooks = crate::build::swift_hooks::SwiftHooks::default();
+        hooks.window_host = window;
+        hooks.owner.enabled = true;
+        hooks.owner.chain = chain;
+        hooks.owner.reloadable = live;
+        let mut out = String::new();
+        hooks.emit(&mut out);
+        assert_eq!(out.contains("class RouteStack:"), observes);
+        assert_eq!(
+            out.contains("typealias RouteStack = UINavigationController"),
+            !observes
+        );
+    }
+}
+
+#[test]
 fn route_bar_settings_link_without_arranged_panes() {
     for enabled in [false, true] {
         let source = r#"

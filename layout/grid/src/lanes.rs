@@ -542,16 +542,15 @@ impl GridFrame {
         lanes.contained &= stays_inside(size, overflow, offset, relative, margin, width);
     }
 
-    /// Counts the lines of an item whose block start is `top`.
-    pub(crate) fn note_lines(
-        &mut self,
-        ctx: &StepContext<'_>,
-        item: Item,
-        lines: Baselines,
-        top: i64,
-    ) {
-        let mode = ctx.tree.style(item.node).writing.mode;
+    /// Counts the lines of an item where the lanes placed it, before it aligns in the space
+    /// it has there.
+    pub(crate) fn note_lines(&mut self, ctx: &StepContext<'_>, index: usize, lines: Baselines) {
+        let mode = ctx.tree.style(self.item(index).node).writing.mode;
         if mode == self.geometry.as_ref().unwrap().writing.mode {
+            let geometry = &self.laid_out[index].geometry;
+            let before = i64::from(geometry.margin[1][0].unwrap_or_default().raw());
+            let start = self.axes[1].as_ref().unwrap().tracks[0].start;
+            let top = geometry.origin[1] + start + before;
             include_lines(&mut self.lanes.as_mut().unwrap().baselines, lines, top);
         }
     }

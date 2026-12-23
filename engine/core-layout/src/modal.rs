@@ -26,6 +26,7 @@ impl CoreLayoutDriver {
 
     /// Dialogs fit the block axis. Popovers fit both axes.
     pub(crate) fn fit_top_layer(out: &mut BoxStyle, kind: LayoutKind, space: Constraints) {
+        let positioned = out.position == Position::Absolute;
         let dialog = kind == LayoutKind::Dialog;
         if !dialog {
             out.position = Position::Absolute;
@@ -55,7 +56,16 @@ impl CoreLayoutDriver {
             if axis == 0 && dialog {
                 continue;
             }
-            for side in if axis == 0 { [1, 3] } else { [0, 2] } {
+            let sides = if axis == 0 { [1, 3] } else { [0, 2] };
+            // Explicit insets and auto margins place the box in its document viewport.
+            if positioned
+                && sides
+                    .iter()
+                    .any(|&side| out.inset[side] != LengthValue::Auto)
+            {
+                continue;
+            }
+            for side in sides {
                 out.inset[side] = LengthValue::Auto;
                 if matches!(out.margin[side], LengthValue::Auto) {
                     out.margin[side] = LengthValue::Px(0.);

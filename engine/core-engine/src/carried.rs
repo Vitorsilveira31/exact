@@ -1027,7 +1027,7 @@ pub(super) fn pointer_target(
 #[cfg(exact_markdown_runs)]
 pub(crate) mod markdown;
 
-#[cfg(not(exact_core_no_std))]
+#[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
 pub(super) fn markdown_text(text: &str) -> String {
     exact_markdown::pieces(text)
         .into_iter()
@@ -1035,7 +1035,7 @@ pub(super) fn markdown_text(text: &str) -> String {
         .collect()
 }
 
-#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[cfg(all(exact_native, not(any(exact_core_no_std, exact_no_markdown))))]
 pub(super) fn publish_markdown_links(
     sides: &mut exact_scene::Sides,
     node: u32,
@@ -1064,7 +1064,7 @@ pub(super) fn publish_markdown_links(
     }
 }
 
-#[cfg(all(exact_native, not(exact_core_no_std)))]
+#[cfg(all(exact_native, not(any(exact_core_no_std, exact_no_markdown))))]
 fn web_link(href: &str) -> bool {
     let Some((scheme, rest)) = href.split_once("://") else {
         return false;

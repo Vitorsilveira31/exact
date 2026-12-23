@@ -121,14 +121,18 @@ impl BoxGeometry {
         raw: MinMaxSizes,
         calc: &CalcTable,
     ) -> Result<MinMaxSizes, UnitDiagnostic> {
-        let mut limits = self.limits[0].map(|v| v + self.edges[0]);
         let mut sizes = raw;
         let space = input.constraint_space();
+        // The columns were measured without the grid's own bounds.
+        let mut limits = if input.ignore_inline_bounds {
+            self.limits[0].map(|v| v + self.edges[0])
+        } else {
+            space.border_limits(style, 0, self.box_edges[0], calc)?
+        };
         let specified = space.border_size(style, 0, style.size[0], self.box_edges[0], calc)?;
         if style.display == Display::Table {
             let mut floor = raw.min_content;
             if !input.ignore_inline_bounds {
-                limits = space.border_limits(style, 0, self.box_edges[0], calc)?;
                 if let Some(fit) = self.inline_transfer(style) {
                     // A definite height supplies a preferred width. Otherwise
                     // the block limits constrain the contribution of the columns.
@@ -998,6 +1002,51 @@ impl GridFrame {
             sizing_axis == Some(1),
             ctx.tree.calc_table(),
         )
+    }
+
+    /// Whether an item that sizes no track shares a baseline with one that does, which
+    /// moves with it (CSS Grid 2 §12.5).
+    pub(super) fn moves_baseline(
+        &mut self,
+        ctx: &StepContext<'_>,
+        item: Item,
+        axis: usize,
+    ) -> bool {
+        let parent = ctx.tree.style(ctx.node);
+        let shares = |item: Item| match item_alignment(parent, ctx.tree.style(item.node), axis).0 {
+            AlignSelf::Baseline => Some(false),
+            AlignSelf::LastBaseline => Some(true),
+            _ => None,
+        };
+        let Some(end) = shares(item) else {
+            return false;
+        };
+        let sizing = self.axes[axis].as_ref().unwrap();
+        if sizing.sized_baselines.is_none() {
+            let mut sized = vec![[false; 2]; sizing.tracks.len()];
+            for &other in &self.placement.as_ref().unwrap().items {
+                let Some(end) = shares(other) else {
+                    continue;
+                };
+                let tracks = self.sizing_range(other, axis);
+                if sizing.contribution_need(&tracks) == sizing::ContributionNeed::None {
+                    continue;
+                }
+                let span = self.range(other, axis).len();
+                for start in tracks.start..=tracks.end - span {
+                    sized[sizing::sharing_track(&(start..start + span), end)][usize::from(end)] =
+                        true;
+                }
+            }
+            self.axes[axis].as_mut().unwrap().sized_baselines = Some(sized);
+        }
+        let track = sizing::sharing_track(&self.range(item, axis), end);
+        self.axes[axis]
+            .as_ref()
+            .unwrap()
+            .sized_baselines
+            .as_ref()
+            .unwrap()[track][usize::from(end)]
     }
 
     pub(super) fn layout_geometry(

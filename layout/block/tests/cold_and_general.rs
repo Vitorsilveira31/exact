@@ -55,6 +55,7 @@ impl MeasureLeaf for Words {
         let natural = units(16 * ((5 + fit - 1) / fit));
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
+        metrics.baseline = Some(units(16));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
