@@ -722,28 +722,45 @@ object PlainStubParityTest {
 #[test]
 #[ignore = "loads the selected hybrid JNI library into the desktop JVM"]
 fn open_url_and_haptics_across_jni() {
-    let jdk = tools::Jdk::resolve(&["java"]);
+    let jdk = tools::Jdk::resolve(&["java", "javap"]);
     let android_jar = tools::android_jar(36, false);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
     let lib = PathBuf::from(std::env::var_os("EXACT_ANDROID_JNI").expect("set EXACT_ANDROID_JNI"));
     let root = repo_root().join("android/hybrid");
     let stage = TempDir(std::env::temp_dir().join(format!("exact-url-{}", std::process::id())));
     fs::create_dir(&stage.0).unwrap();
-    let jar = stage.0.join("url.jar");
     let mut sources = Vec::new();
     collect_files(&root.join("tests/jvm/url"), "kt", None, &mut sources);
-    run_checked(
-        kotlinc()
-            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-            .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
-            .arg(root.join("app/src/main/java/exact/android/url/OpenUrl.kt"))
-            .arg(root.join("app/src/main/java/exact/android/url/Share.kt"))
-            .arg(root.join("app/src/main/java/exact/android/haptics/Haptics.kt"))
-            .args(sources)
-            .arg("-d")
-            .arg(&jar),
-        "kotlinc OpenUrlTest",
-    );
+    let java = root.join("app/src/main/java/exact/android");
+    // An app that only opens URLs is built with the stub.
+    let [plain, jar] = ["ShareStub.kt", "url/Share.kt"].map(|share| {
+        let out = stage.0.join(share.replace('/', "-") + ".jar");
+        run_checked(
+            kotlinc()
+                .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
+                .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap())
+                .arg(java.join("url/OpenUrl.kt"))
+                .arg(java.join("haptics/Haptics.kt"))
+                .arg(java.join(share))
+                .args(&sources)
+                .arg("-d")
+                .arg(&out),
+            "kotlinc OpenUrlTest",
+        );
+        out
+    });
+    for (jar, shares) in [(&plain, false), (&jar, true)] {
+        let bridge = run_checked(
+            jdk.command("javap")
+                .args(["-p", "-c", "-cp"])
+                .arg(jar)
+                .arg("exact.android.OpenUrlKt"),
+            "javap OpenUrlKt",
+        );
+        assert!(bridge.contains("startActivity"));
+        assert_eq!(bridge.contains("ShareKt.share"), shares);
+        assert!(!bridge.contains("ShareStubKt"));
+    }
     let cues = exact_plan::HAPTIC_KINDS
         .map(|kind| format!(r#"    haptic("{kind}")"#))
         .join("\n");
