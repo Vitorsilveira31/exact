@@ -207,7 +207,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-empty-block`
@@ -1330,6 +1330,26 @@ component A:
 
 ```text
 4:17 [type-arrow-parameters] a `map` callback takes the item and its index, two different names at most: `(item, index) => …`
+```
+
+### `type-match-unreachable`
+
+```contract
+component A:
+  state note: string? = none
+  view:
+    column:
+      match note:
+        some(text):
+          text text
+        _:
+          text "Empty"
+        none:
+          text "None"
+```
+
+```text
+10:9 [type-match-unreachable] match arm is unreachable after wildcard `_`
 ```
 
 ### `type-callback-view`
@@ -2704,6 +2724,20 @@ component A:
 
 ```text
 1:1 [contract-use-unresolved] `use Row from "./row.contract"` needs this file's own path to resolve: compile it with `contract build <file>` (`compile_path`)
+```
+
+### `contract-match-arms`
+
+```contract
+component A:
+  state note: string? = none
+  derive label = match note { case some(text) => text }
+  view:
+    text label
+```
+
+```text
+3:18 [contract-match-arms] `match` on an option needs `case none`, or `case _` for the rest
 ```
 
 ### `contract-sequence-body`
