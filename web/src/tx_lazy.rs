@@ -413,6 +413,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             &boot_body,
             &settle_hook,
             &first_link,
+            external,
             plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -433,6 +434,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         &boot_body,
         &resume,
         &first_link,
+        external,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
@@ -524,10 +526,19 @@ fn build_lazy_door_body(
     boot_body: &str,
     settle_hook: &str,
     first_link: &str,
+    external: bool,
     plan: &Plan,
 ) -> String {
-    let click = crate::active::events::replay_click(plan.takes_mouse_record());
-    let external = crate::routes::external_guard(plan, "a");
+    // Only a page whose script is a file holds presses. They can come before that file.
+    let replay = if external {
+        use crate::projection::props::artwork::{pressed, Pressed};
+        let mouse = plan.takes_mouse_record() || pressed(plan) == Pressed::Itself;
+        let click = crate::active::events::replay_click(mouse);
+        format!("if(k)ev(t,'submit');else t.{click};")
+    } else {
+        "ev(t,'submit');".into()
+    };
+    let native_url = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
     let keydown = match crate::events::root_capture(plan) {
@@ -559,7 +570,7 @@ function wake(){{if(aw)return api;aw=1;ac.abort();\
 api=_boot(1,iu);\
 {REPLAY_EDITS}\
 for(const[k,t,e]of q.splice(0)){{if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;\
-if(k)ev(t,'submit');else t.{click};}}\
+{replay}}}\
 return api;}}\
 on(r,'pointerdown',e=>{{{warm}if(e.target?.closest?.('a,'+btn+','+inp+',label'))wake();}});\
 on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
@@ -572,7 +583,7 @@ on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.
 sig.capture=0;if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
-const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}{first_link}}});\
+const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{native_url}{first_link}}});\
 on(nv,'currententrychange',e=>{{if(!aw&&e.navigationType==='traverse')wake().ec?.(e);}});\
 }}else on(self,'popstate',()=>{{if(!aw)wake().ec?.({{navigationType:'traverse'}});}});\
 {settle_hook}"
@@ -611,6 +622,7 @@ mod tests {
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         assert!(wrapped.contains("on(r,'pointerdown'"));
         assert!(wrapped.contains("sig.capture=0;if(nv){on(nv,"));
+        assert!(!wrapped.contains("t.click()"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
         // Only a page whose router arrives with the first link intercepts it here. The browser
         // goes to the part that this link names. The commit places the others.
@@ -647,6 +659,7 @@ mod tests {
             "const r=document.body,iu=location.pathname+location.search;function _boot(_s,initUrl){"
         ));
         assert!(js_str.contains("_s||!startupBoundary(activate))activate();"));
+        assert!(js_str.contains("else t.click();"));
 
         let keys = contract::compile(
             r#"component App:

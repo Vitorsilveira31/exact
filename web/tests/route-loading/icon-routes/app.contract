@@ -1,0 +1,19 @@
+// A button whose icon changes at the first press, a drawing that is a button, and a plain
+// button. Each press adds its button's letter.
+routes nav:
+  home "/" render=build
+  item "/items/:id" render=build pages=["one", "two"]
+
+component Icons:
+  state presses = ""
+  action add(letter: string):
+    presses = presses + letter
+  view:
+    column:
+      button aria-label="Add" press=add("a") testId="add":
+        image (presses == "" ? "symbol:icon.plus" : "symbol:icon.minus") alt="" width="24px" height="24px"
+      svg role="button" aria-label="Star" press=add("s") testId="star" width="24px" height="24px" viewBox="0 0 24 24":
+        path d="M2 2h20v20H2z" fill="black"
+      button "Plain" press=add("p") testId="plain"
+      link "One" href="/items/one"
+      text presses testId="presses"

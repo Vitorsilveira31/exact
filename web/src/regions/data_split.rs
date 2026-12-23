@@ -14,6 +14,7 @@
 //! fetches again (I1).
 use super::{chunk, cold, data_arms::GROUP, Files};
 use crate::control_emission::pick;
+use crate::projection::props::artwork::{pressed, Pressed};
 use crate::{census::Census, plan::Plan, resource};
 use exact_kernel_style::PropId;
 use std::collections::BTreeMap;
@@ -37,6 +38,7 @@ const SCRIPT_END: &str = "})();</script>";
 fn runtime(
     library: Option<&str>,
     mouse: bool,
+    click: &str,
     checkbox: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
@@ -91,7 +93,7 @@ fn runtime(
             "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];"
         ),
         enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
-        click = crate::active::events::replay_click(mouse),
+        click = click,
         library = library.unwrap_or_default(),
         restore = restore,
         before = before,
@@ -140,8 +142,9 @@ pub(crate) fn tab_panel_active_expr(
 /// The inline boot, around the runtime's address and the document's routes, each with its
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
-/// it was pressed, and a failed fetch refuses the presses held until then.
-fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool) -> String {
+/// it was pressed, and a failed fetch refuses the presses held until then. A press on an icon
+/// is held for its button, as the activation can draw the icon again.
+fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, icons: bool) -> String {
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -153,12 +156,13 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool) -> String {
             "open=()=>Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))",
             ".catch(e=>{{d.held?.splice(0);console.error(e)}}),",
             "d=e=>{{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();d.held.push([e.target,d.values(){event}]);open();}};",
+            "e.preventDefault();e.stopImmediatePropagation();d.held.push([{button}e.target,d.values(){event}]);open();}};",
             "d.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
             "n=>[n,n.value,n.checked]);",
             "d.held=[];r.addEventListener('click',d,true);open();}}",
             "</script>"
         ),
+        button = pick(icons, "e.target.closest('button,[role=button]')??"),
         event = if mouse { ",e" } else { "" },
         runtime = resource::quote(runtime),
         names = serde_json::to_string(&names).unwrap(),
@@ -350,7 +354,13 @@ pub(crate) fn split(
         }
     }
     let manifest = serde_json::to_string(&templates).unwrap();
-    let mouse = plan.takes_mouse_record();
+    let drawings = pressed(plan);
+    let icons = drawings >= Pressed::InButton;
+    let mouse = icons || plan.takes_mouse_record();
+    let click = match drawings {
+        Pressed::OutsideButtons if !mouse => "click?.()",
+        _ => crate::active::events::replay_click(mouse),
+    };
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
@@ -360,7 +370,14 @@ pub(crate) fn split(
         &mut region_files,
         format!(
             "const regionPaths={manifest};{}",
-            runtime(library.as_deref(), mouse, checkbox, &groups, cooperative)
+            runtime(
+                library.as_deref(),
+                mouse,
+                click,
+                checkbox,
+                &groups,
+                cooperative
+            )
         ),
     );
     let integrity = cold::integrity(region_files.keys().map(String::as_str));
@@ -404,7 +421,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let boot = boot(&runtime, &routes, mouse);
+        let boot = boot(&runtime, &routes, mouse, icons);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
         entries.insert(

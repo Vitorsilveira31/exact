@@ -384,14 +384,54 @@ pub(super) fn live_source(
     Ok(format!("src:{src}"))
 }
 
-pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {
-    if node.node_type != NodeType::Image as u8
-        || !crate::plan::bindings(plan, node).any(|b| {
+/// Whether an image can go from one icon to another, or to a browser URL.
+fn changing(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::Image as u8
+        && crate::plan::bindings(plan, node).any(|b| {
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == PropId::ImageSource as u16
                 && dynamic(plan, b.expr)
         })
-    {
+}
+
+/// Where a press can land on an SVG element. SVG elements have no `click()`.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Pressed {
+    Nowhere,
+    /// The press does nothing here, or it follows a link.
+    OutsideButtons,
+    InButton,
+    Itself,
+}
+
+pub(crate) fn pressed(plan: &Plan) -> Pressed {
+    use crate::projection::nodes::{plan_element_in, SVG};
+    let probe = plan.unselected();
+    let svg = |node: &NodesRow| {
+        let mut scope = Scope::at_arm(&probe, node.arm);
+        scope.finite_items = true;
+        plan_element_in(&probe, node, Some(&scope)).is_ok_and(|(_, space)| space == SVG)
+    };
+    let button = |id: NodesId| {
+        plan.node(id).node_type == NodeType::Pressable as u8
+            && !has_prop(plan, id.0 as usize, PropId::Href)
+    };
+    let places = plan.view_nodes().map(|(_, node)| {
+        if !changing(plan, &node) && !svg(&node) {
+            Pressed::Nowhere
+        } else if !node.handlers.is_empty() {
+            Pressed::Itself
+        } else if crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(button) {
+            Pressed::InButton
+        } else {
+            Pressed::OutsideButtons
+        }
+    });
+    places.max().unwrap_or(Pressed::Nowhere)
+}
+
+pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {
+    if !changing(plan, node) {
         return row;
     }
     let tinted = crate::mode::style(plan, node, exact_kernel_style::StyleId::TintColor).is_some();

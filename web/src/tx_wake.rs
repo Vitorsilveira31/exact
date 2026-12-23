@@ -166,7 +166,8 @@ pub(crate) const HELD_EDITS: &str = "const vs=[...dirty].map(([n,k])=>{const p=n
 pub(crate) const REPLAY_EDITS: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}";
 
 fn build_wake_door(plan: &Plan) -> String {
-    let mouse = plan.takes_mouse_record();
+    use crate::projection::props::artwork::{pressed, Pressed};
+    let mouse = plan.takes_mouse_record() || pressed(plan) == Pressed::Itself;
     let script = "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
 async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw Error('SRI');\
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\

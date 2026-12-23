@@ -122,15 +122,18 @@ component Chart(bars: number[]):
   }
 });
 
-test('the press that starts a large page also opens what its button names', async () => {
+test('the press that starts a large page counts once and opens what its button names', async () => {
   const each = line => Array.from({length:70}, (_, i) => line(i)).join('\n');
-  const popover = 'popovertarget="box"';
-  for (const [names, box] of [
-    // The first press on these two pages fetches the script.
-    [popover, 'column id="box" popover="auto"'],
-    ['commandfor="box" command="show-modal"', 'dialog id="box" aria-label="Sort"'],
+  const button = 'button "Sort" press=hear testId="open"';
+  for (const [control, box, opens = true] of [
+    // The first press on these three pages fetches the script.
+    [`${button} popovertarget="box"`, 'column id="box" popover="auto"'],
+    [`${button} commandfor="box" command="show-modal"`, 'dialog id="box" aria-label="Sort"'],
+    // An SVG element has no `click()`, and it opens nothing.
+    ['svg role="button" aria-label="Sort" press=hear testId="open" viewBox="0 0 9 9":\n          path d="M0 0h9v9H0z"',
+      'column id="box" popover="auto"', false],
     // A menu needs a keyboard helper, so this page has its script and starts it late.
-    [popover, 'column id="box" popover="auto" role="menu"'],
+    [`${button} popovertarget="box"`, 'column id="box" popover="auto" role="menu"'],
   ]) {
     const out = accepted(await publish('release', `routes nav:
   home "/" render=build
@@ -146,7 +149,7 @@ ${each(i => `  action add${i}:\n    n${i} = n${i} + 1`)}
   view:
     column navigationKey=\`\${top(nav).id}\` navigate=follow:
       if top(nav).name == "home":
-        button "Sort" ${names} press=hear testId="open"
+        ${control}
         ${box}:
           button "Name"
           button "Date"
@@ -162,8 +165,10 @@ ${each(i => `        text "Line ${i} of this page"`)}
       new MutationObserver(() => done([heard.textContent,
         document.getElementById('box').matches(':popover-open,[open]')]))
         .observe(heard, {subtree:true, childList:true, characterData:true});
-      ${query('open')}.click();
-    })`), box).toEqual(['1', true]);
+      const open = ${query('open')};
+      if (open.click) open.click();
+      else open.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true}));
+    })`), control).toEqual(['1', opens]);
   }
 });
 

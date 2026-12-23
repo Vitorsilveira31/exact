@@ -4,8 +4,9 @@
 // module when it first shows the route and never again. Nothing violates the policy before or
 // after a reload. A tampered module never runs. The page keeps text typed during loading.
 // A held press sends the field values at that press and keeps what it wrote into them.
-// Each held checkbox click delivers one change. A failed fetch refuses held presses and the
-// next press fetches again and lands once (LLP 1177.022 I1, I2).
+// Each held checkbox click delivers one change. A held press on an icon reaches its button.
+// A failed fetch refuses held presses and the next press fetches again and lands once
+// (LLP 1177.022 I1, I2).
 // A navigation waiting for its route's module is dropped when Back or a new visit supersedes it.
 // A cold entry reads its query as the monolithic publication does, and an app that only reads
 // data splits and navigates the same way, drawing both branches of its item route and a home
@@ -54,7 +55,8 @@ beforeAll(async () => {
   publisher = messages.find(m => m.target?.name === 'cold-entries' && m.executable)?.executable;
   work = realpathSync(mkdtempSync(join(root, 'target/data-split-')));
   for (const [name, app] of [['notes', 'apps/notes'], ['routes', 'apps/web-fixture/routes'],
-    ['search', 'web/tests/route-loading/search'], ['read', 'web/tests/route-loading/read-routes'], ['stack', 'web/tests/route-loading/stack-routes']]) {
+    ['search', 'web/tests/route-loading/search'], ['read', 'web/tests/route-loading/read-routes'], ['stack', 'web/tests/route-loading/stack-routes'],
+    ['icons', 'web/tests/route-loading/icon-routes']]) {
     sites[name] = publish(name, app);
     sites[name + 'Whole'] = publish(name + '-whole', app, false);
     assert.equal(sites[name].regions.data, true, name);
@@ -654,6 +656,26 @@ for (const engine of Object.keys(engines)) {
 
   test(`${engine} held and live presses preserve click counts and each held checkbox click toggles once`, async () => {
     await clickCounts(await suiteBrowser(engine, engines[engine]));
+  }, 120000);
+
+  // Activation draws the icon that changes again, and an SVG element has no `click()`.
+  test(`${engine} a press held on an icon reaches its button and lets the next presses through`, async () => {
+    const browser = await suiteBrowser(engine, engines[engine]);
+    await withPublicationHost(sites.icons.out, async origin => {
+      const {page, errors} = await openPage(browser);
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await page.route('**/regions/**', async route => { await held; await route.fallback(); });
+      await page.goto(origin, {waitUntil: 'domcontentloaded'});
+      for (const id of ['add', 'star', 'plain']) await page.getByTestId(id).click();
+      const presses = page.getByTestId('presses');
+      assert.equal(await presses.textContent(), '', 'the presses wait for the modules');
+      release();
+      await page.waitForFunction(() => document.querySelector('[data-testid=presses]').textContent.includes('p'));
+      assert.equal(await presses.textContent(), 'asp');
+      assert.deepEqual(errors, []);
+      await page.close();
+    });
   }, 120000);
 
   test(`${engine} text typed while the modules load is kept`, async () => {
