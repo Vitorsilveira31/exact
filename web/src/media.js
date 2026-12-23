@@ -78,6 +78,15 @@ function mediaSyncPlayback(el, st) {
     // made after this command stays.
     if ((el._load?.plays || paused === el._early) && (st.applied.src ?? props.src) === props.src) return;
     /*}else{*//*}media.early*/
+    /*media.auto{*/
+    // A start by `autoplay` counts until the first command. No action hears of it later, nor of
+    // the stop that undoes it.
+    el._early = undefined;
+    if (el._load) el._load.given = true;
+    if (paused && st.applied === mediaInitial && !el.paused) el.addEventListener('pause', e => {
+      if (st.props.src === props.src) e.stopImmediatePropagation();
+    }, { once: true, capture: true });
+    /*}else{*//*}media.auto*/
     if (paused) el.pause();
     else mediaPlay(el, st);
   }

@@ -513,7 +513,7 @@ pub(crate) fn project(
             out.activations
                 .insert(file.clone(), html.len() - page.activation.len()..html.len());
             if page.activation_module && !page.media.kinds.is_empty() {
-                census.early_media.insert(file.clone(), page.media.needs);
+                census.early_media.insert(file.clone());
             }
         }
         if census.split_regions {

@@ -6,10 +6,11 @@ use crate::{
     control::ColdControls,
     expr::{lower, Scope},
     plan::{first_prop, Plan},
-    projection::props,
+    projection::{nodes::reads_control, props},
 };
-use exact_kernel_style::{NodeType, PropId};
-use exact_plan::{BindingKind, NodesRow, Value};
+use exact_core_engine::DevStyleSnapshot;
+use exact_kernel_style::{NodeType, PropId, PropList};
+use exact_plan::{BindingKind, NodesRow};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Default)]
@@ -106,7 +107,8 @@ impl Needs {
 }
 
 impl Early {
-    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow) {
+    /// `props` are what the document prints for the element.
+    pub(crate) fn hear(&mut self, plan: &Plan, node: &NodesRow, props: &PropList) {
         let heard = crate::active::events::media(plan, node);
         if heard.is_empty() {
             return;
@@ -124,12 +126,7 @@ impl Early {
                 .iter()
                 .any(|kind| heard.contains(kind));
         needs.playback |= playback;
-        needs.autoplay |= playback
-            && first_prop(plan, node, PropId::Autoplay).is_some_and(|row| {
-                let fixed = crate::plan::scalar_literal(plan, row.expr)
-                    .or_else(|| crate::bindings::fixed_value(plan, row.expr));
-                !matches!(fixed, Some(Value::Bool(false)))
-            });
+        needs.autoplay |= playback && props.bool(PropId::Autoplay) == Some(true);
         self.kinds.extend(heard);
     }
 }
@@ -142,27 +139,22 @@ pub(crate) const HELD_SUBMIT: &str = "r._boot?.([n,()=>n.form?.requestSubmit()])
 /// Sends the events of a page that logs no press, after the elements have their listeners.
 const SEND: &str = "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [,send] of early??[])send();});";
 
-/// Whether to keep each marked part of a script, from what the documents that run it record.
-/// The runtime module of a data split sends what no log delivers; an `inline` script does it itself.
-pub(crate) fn parts<'a>(
-    documents: impl Iterator<Item = &'a Needs> + Clone,
-    inline: bool,
-) -> [(&'static str, bool); 5] {
-    let any = |need: fn(&Needs) -> bool| documents.clone().any(need);
-    let records = any(|_| true);
-    [
-        ("media.log", records),
-        ("media.send", records && inline),
-        ("media.early", any(|needs| needs.playback)),
-        ("media.times", any(|needs| needs.times)),
-        ("media.loads", any(Needs::loads)),
-    ]
+/// Whether to keep each marked part of a script, whose documents can record media events. The
+/// runtime module of a data split sends what no log delivers; an `inline` script does it itself.
+pub(crate) fn parts(records: bool, inline: bool) -> [(&'static str, bool); 2] {
+    [("media.log", records), ("media.send", records && inline)]
 }
 
 impl ColdControls {
     /// Takes what the script needs for the media events in `early`. In a module, the script has
     /// the parts of every document between marks, so that all documents write the same one.
-    pub(crate) fn hear(&mut self, plan: &Plan, early: &mut Early, census: &crate::census::Census) {
+    pub(crate) fn hear(
+        &mut self,
+        plan: &Plan,
+        early: &mut Early,
+        census: &crate::census::Census,
+        runner: &DevStyleSnapshot,
+    ) {
         // An embedding module writes the markup and attaches the actions in one task.
         if census.embed.is_some() {
             *early = Early::default();
@@ -170,8 +162,20 @@ impl ColdControls {
         let module = census.data_regions && plan.facts.cold_region.is_none();
         let hears = |node: &NodesRow| !crate::active::events::media(plan, node).is_empty();
         self.shared = module && plan.view_nodes().any(|(_, node)| hears(&node));
-        self.media = self.shared || !early.kinds.is_empty();
-        self.early = pick(!self.shared, early.needs);
+        // The documents of a route run one script, so what any of them shows counts for it.
+        let shared = self.shared;
+        let route = |test: &dyn Fn(usize, &NodesRow) -> bool| {
+            shared && crate::regions::siblings_have(plan, runner, test)
+        };
+        let chooses = |site, node: &NodesRow| {
+            crate::control::row_kind(plan, site, node) == 1 && reads_control(plan, node)
+        };
+        self.media = !early.kinds.is_empty() || route(&|_, node| hears(node));
+        self.choice_reader |= self.media
+            && !(self.press || self.submit)
+            && !crate::control::admission::outside(plan)
+            && route(&chooses);
+        self.early = pick(!shared, early.needs);
     }
 
     fn part(self, name: &str, text: &str) -> String {
@@ -236,6 +240,11 @@ impl ColdControls {
         // Before the script, `_early` tells whether the element stopped. While an event is sent,
         // it is what that event tells.
         choice.push_str(pick(early.playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early=halted;"));
+        // A command of the page ends what `autoplay` started.
+        let undone = pick(
+            early.autoplay,
+            "&&(halted!==false||!load.given||load.plays)",
+        );
         let load = choose(
             early.commands(),
             ",load=n._load??={}",
@@ -246,9 +255,8 @@ impl ColdControls {
             (true, false) => "n._early=halted;",
             (false, times) => pick(times, "n._early=currentTime;"),
         };
-        let choices = self.actions() && self.choice_reader;
         let sample =
-            pick(self.ordered(), "sample();").to_owned() + pick(choices, "sampleChoices();");
+            pick(self.ordered(), "sample();").to_owned() + pick(self.choices(), "sampleChoices();");
         let push = pick(module, HELD).to_owned() + "log.push([n,send]);";
         let source = include_str!("control/early-media.js");
         crate::routes::select_template(source, "control.sources", early.sources)
@@ -259,6 +267,7 @@ impl ColdControls {
             .replace("/*control.load*/", load)
             .replace("/*control.choice*/", &choice)
             .replace("/*control.chosen*/", chosen)
+            .replace("/*control.undone*/", undone)
             .replace("/*control.hold*/", hold)
             .replace(
                 "/*control.free*/",
@@ -275,12 +284,10 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     if !plan.facts.media.enabled() {
         return String::new();
     }
-    let source = include_str!("media.js");
-    if cold.shared {
-        return crate::events::compact_script(&source.replace("/*}else{*//*}media.", "/*}media."));
-    }
     let early = cold.early;
+    let source = include_str!("media.js");
     let source = crate::routes::select_template(source, "media.early", early.playback);
+    let source = crate::routes::select_template(&source, "media.auto", early.autoplay);
     let source = crate::routes::select_template(&source, "media.times", early.times);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());
     crate::events::compact_script(&source)

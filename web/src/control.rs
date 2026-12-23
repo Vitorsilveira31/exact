@@ -99,7 +99,13 @@ pub(crate) struct ColdControls {
 impl ColdControls {
     /// The document logs its presses and submits, or keeps its edits in order with its media events.
     pub fn actions(self) -> bool {
-        self.gestures() || self.media && !self.shared && (self.reader || self.choice_reader)
+        self.gestures() || self.media && (self.reader || self.choice_reader)
+    }
+
+    /// The document has a choice whose edits go in that log.
+    pub fn choices(self) -> bool {
+        let checked = self.checked_reader || self.select_reader;
+        self.actions() && (checked || self.range_reader || self.calendar_reader)
     }
 
     fn gestures(self) -> bool {
@@ -256,7 +262,7 @@ pub(crate) fn cold_doors(
         script.push_if(cold.actions(), "const q=r._log=[];");
         script.push_if(recording && !cold.actions(), "r._media=[];");
         let sample = pick(cold.ordered(), "sample();");
-        let choices = cold.actions() && cold.choice_reader;
+        let choices = cold.choices();
         if recording {
             script.push_script(&cold.recorder(media, module));
         }

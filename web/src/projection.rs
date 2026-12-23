@@ -414,7 +414,8 @@ pub(crate) fn project_plan<'p>(
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
         page.cold.cut(plan, &facts);
     }
-    page.cold.hear(plan, &mut page.media, context.census);
+    page.cold
+        .hear(plan, &mut page.media, context.census, runner);
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
@@ -831,7 +832,7 @@ fn open(
     let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    page.media.hear(plan, &authored);
+    page.media.hear(plan, &authored, node.props);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()

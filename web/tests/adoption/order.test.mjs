@@ -149,6 +149,10 @@ const player = `component App:
       text heard testId="heard"
       box height=3000
 `;
+// It starts by itself, and a button plays it.
+const automatic = player.replace('loop=true', 'loop=true autoplay=true').replace(' playbackVisibilityThreshold=0.5', '')
+  .replace('  view:', '  action start:\n    paused = false\n  view:')
+  .replace('      text heard', '      button "Play" press=start testId="press"\n      text heard');
 const stopped = `component App:
   state paused = false
   state at = 0
@@ -461,6 +465,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ['split fields',share(closed),click,write,'true k k'],
     ['split submit',share(sent),click,type('k','Enter'),'press;error;send k;'],
     ['edit',edited,type('a'),type('b'),'a;'],
+    ['split edit',share(edited),type('a'),type('b'),'a;'],
     ['restored',edited,restore,type('b'),'a;'],
     ['locked',locked,null,check,'true true'],
     ['beside',beside,null,check,'true true'],
@@ -514,25 +519,38 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
-  for (const click of [false,true]) test([engine,mode,'a start by autoplay is no choice',click?'after a click beside it':'at once'].join('/'),async()=>{
-    const origin=site(publication('media','autoplay',mode,player.replace('muted=true','autoplay=true muted=true').replace(' playbackVisibilityThreshold=0.5','')),'script');
+  // The page's own `paused` undoes a start by `autoplay`, and no action hears of it.
+  for (const [app,act] of [['both','nothing'],['both','a click beside it'],['both','Play'],['both','Play first'],['starts','nothing'],['starts','Play']]) test([engine,mode,'a start by autoplay is no choice','hears '+app,act].join('/'),async()=>{
+    const origin=site(publication('media','automatic-'+app,mode,app==='both'?automatic:automatic.replace(' pause=stopped','')),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage(),loaded=Promise.withResolvers();
     try {
       await page.route('**/sound.wav',async route=>{await loaded.promise;await route.fulfill({contentType:'audio/wav',body:sound});});
       // The browser takes an evaluation for an act of a person.
-      await page.addInitScript(()=>document.addEventListener('playing',()=>console.log('plays'),true));
-      const plays=page.waitForEvent('console');
+      await page.addInitScript(()=>{for(const type of ['playing','pause'])document.addEventListener(type,()=>console.log(type),true);});
+      const said=type=>page.waitForEvent('console',message=>message.text()===type);
+      const plays=said('playing');
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
-      const {x,y,height}=click?await page.getByTestId('player').boundingBox():{};
-      if(click)await page.mouse.click(x+8,y+height+8);
+      const video=page.getByTestId('player'),heard=page.getByTestId('heard');
+      if(act==='a click beside it'){
+        const {x,y,height}=await video.boundingBox();
+        await page.mouse.click(x+8,y+height+200);
+      }
+      if(act==='Play first')await click(page);
       loaded.resolve();
       await plays;
+      if(act==='Play')await click(page);
+      const stops=said('pause');
       origin.release();
-      const heard=page.getByTestId('heard');
-      await heard.filter({hasText:'pause;'}).waitFor();
-      expect([await heard.textContent(),await page.getByTestId('player').evaluate(n=>n.paused)]).toEqual(['play;pause;',true]);
-    } finally {origin.close();await browser.close();}
+      await stops;
+      const pressed=act.startsWith('Play');
+      if(pressed){
+        await heard.filter({hasText:'play;'}).waitFor();
+        // Another command would report before the next time does.
+        await video.evaluate(n=>new Promise(done=>n.addEventListener('timeupdate',done,{once:true})));
+      }
+      expect([await heard.textContent(),await video.evaluate(n=>n.paused)]).toEqual(pressed?['play;',false]:['',true]);
+    } finally {loaded.resolve();origin.close();await browser.close();}
   },15000);
 
   test([engine,mode,'a player that someone stopped or moved stays there'].join('/'),async()=>{

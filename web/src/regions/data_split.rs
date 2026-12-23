@@ -348,12 +348,11 @@ pub(crate) fn split(
         None => None,
     };
     let moved = !views.is_empty();
-    let recorded = placed
-        .iter()
-        .filter(|(_, index, _)| modules.contains_key(plan.str(plan.routes[*index].name)))
-        .filter_map(|(file, ..)| census.early_media.get(file));
-    let early = crate::media::parts(recorded, false);
-    let [(_, media), ..] = early;
+    let media = placed.iter().any(|(file, index, _)| {
+        modules.contains_key(plan.str(plan.routes[*index].name))
+            && census.early_media.contains(file)
+    });
+    let early = crate::media::parts(media, false);
     let library = library
         .as_deref()
         .map(|text| select_parts(text, moved, &early))
@@ -414,16 +413,16 @@ pub(crate) fn split(
         let route = plan.str(plan.routes[index].name);
         let Some(template) = templates.get(route) else {
             // Its own script stands in for the boot the activation names.
-            let own = census.early_media.get(&file);
+            let own = census.early_media.contains(&file);
             let body = activation_body(html, range.clone(), &file)?;
             let inline = format!(
                 "{}const regionScript=document.currentScript;{}{}",
                 crate::expr::SCRIPT_START,
-                select_parts(body, false, &crate::media::parts(own.into_iter(), true))?,
+                select_parts(body, false, &crate::media::parts(own, true))?,
                 SCRIPT_END
             );
             html.splice(range, inline.bytes());
-            if own.is_some() {
+            if own {
                 // The rest of the document can quote the hooks that go with the boot.
                 let text = std::str::from_utf8(html).map_err(|error| error.to_string())?;
                 let (before, rest) = text
@@ -454,7 +453,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let media = census.early_media.contains_key(&file);
+        let media = census.early_media.contains(&file);
         let boot = boot(&runtime, &routes, mouse, media);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));

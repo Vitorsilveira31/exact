@@ -12,7 +12,7 @@ for(const type of /*control.types*/)r.addEventListener(type,e=>{
   const send=refused=>{
     /*control.sources{*/renew(sources.takeRecords());/*}else{*//*}control.sources*/
     /*control.chosen*/
-    if(!refused/*control.sources{*/&&n._load===load/*}else{*//*}control.sources*/){
+    if(!refused/*control.sources{*/&&n._load===load/*}else{*//*}control.sources*//*control.undone*/){
       /*control.values*/
       /*control.hold*/
       n.dispatchEvent(e);

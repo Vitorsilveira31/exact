@@ -417,22 +417,42 @@ fn published(app: &Path, work: PublicationWork) -> (serde_json::Value, BTreeMap<
 }
 
 /// The documents of a route share a module, whichever of them record media events, and the boot
-/// of those that do holds the events. A document that keeps its script inline has no boot.
+/// of those that do holds the events. Each logs the edits of its fields when one of them records.
+/// A document that keeps its script inline has no boot.
 #[test]
 fn media_events_are_held_for_the_documents_that_record_them() {
+    const ROUTE: &str = "page/one/index.html page/three/index.html page/two/index.html";
     const PAGES: &str = "page/one/index.html page/three/index.html";
-    let image = "image \"https://example.com/a.svg\" alt=\"\" load=hear";
-    let video = "video src=\"https://example.com/a.mp4\" paused=true play=hear";
+    let all = &format!("404.html index.html {ROUTE}");
     let pages = "top(nav).name == \"page\" && top(nav).params.slug != \"two\"";
-    let sends = "input value=name input=write submit=hear aria-label=\"Name\"";
-    let field = &format!(
+    let press = "button \"Hear\" press=hear";
+    let elsewhere = &format!("if top(nav).name != \"page\":\n        {press}");
+    let edits = "input value=name input=write aria-label=\"Name\"";
+    let sends = &format!("{edits} submit=hear");
+    let once = &format!(
         "if top(nav).name == \"page\" && top(nav).params.slug == \"one\":\n        {sends}"
     );
-    for (test, media, field, recording, split) in [
-        ("top(nav).name == \"home\"", image, sends, "index.html", 5),
-        ("heard > 0", image, "", "", 5),
-        (pages, video, "", PAGES, 5),
-        (pages, image, field, PAGES, 2),
+    for (test, press, field, recording, logging, split) in [
+        (
+            "top(nav).name == \"home\"",
+            press,
+            sends.as_str(),
+            "index.html",
+            all.as_str(),
+            5,
+        ),
+        ("heard > 0", press, "", "", all, 5),
+        (pages, press, "", PAGES, all, 5),
+        (
+            pages,
+            elsewhere,
+            once,
+            PAGES,
+            "404.html index.html page/one/index.html",
+            2,
+        ),
+        (pages, "", edits, PAGES, ROUTE, 5),
+        ("heard > 0", "", edits, "", "", 5),
     ] {
         let app = tempfile::tempdir().unwrap();
         let source = format!(
@@ -451,9 +471,9 @@ component App:
   view:
     column:
       if {test}:
-        {media}
-      button "Hear" press=hear
+        image "https://example.com/a.svg" alt="" load=hear
       text `${{heard}} ${{name}}`
+      {press}
       {field}
 "#
         );
@@ -474,17 +494,28 @@ component App:
                 .join(" ")
         };
         let runtime = &regions["continuation"].as_str().unwrap()[1..];
+        // The route's documents keep their scripts. The one with an image and no field has no log.
         let (holding, sender) = match (split, recording) {
-            (2, _) | (_, "") => ("", recording),
+            (2, _) => ("", "page/three/index.html"),
+            (_, "") => ("", ""),
             _ => (recording, runtime),
         };
-        assert_eq!(naming("log.push([n,send]);"), recording, "{test}");
-        assert_eq!(naming(crate::media::HELD), holding, "{test}");
-        let sending = if field.is_empty() { "" } else { holding };
-        assert_eq!(naming(crate::media::HELD_SUBMIT), sending, "{test}");
-        assert_eq!(naming("r._boot="), holding, "{test}");
-        assert_eq!(naming("early=r._media;"), sender, "{test}");
-        assert_eq!(naming("/*media."), "", "{test}");
+        let sending = if field.contains("submit") {
+            holding
+        } else {
+            ""
+        };
+        for (word, documents) in [
+            ("_log=[];", logging),
+            ("log.push([n,send]);", recording),
+            (crate::media::HELD, holding),
+            (crate::media::HELD_SUBMIT, sending),
+            ("r._boot=", holding),
+            ("early=r._media;", sender),
+            ("/*media.", ""),
+        ] {
+            assert_eq!(naming(word), documents, "{test} {press} {field}: {word}");
+        }
     }
 }
 

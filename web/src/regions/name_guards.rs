@@ -219,3 +219,41 @@ pub(crate) fn selection(plan: &Plan, runner: &DevStyleSnapshot) -> BTreeMap<u32,
     }
     selected
 }
+
+/// Whether `test` accepts a node that another document of the route in `runner` can show and that
+/// document may not. Only a route with a parameter has others.
+pub(crate) fn siblings_have(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    test: &dyn Fn(usize, &exact_plan::NodesRow) -> bool,
+) -> bool {
+    let name = route_name(runner);
+    let several = plan.routes.iter().any(|row| {
+        name.as_ref().is_ok_and(|name| plan.str(row.name) == name)
+            && plan.str(row.pattern).contains(':')
+    });
+    if !several {
+        return false;
+    }
+    let mut route = plan.selection();
+    route.facts.route_arms = Some(selection(plan, runner));
+    // The address tells the documents apart. A component's own arms do not say where it is used.
+    let router = plan.router.map(|id| u64::from(id.0));
+    let differs = |(arm, region): (ArmsId, RegionsId)| {
+        let subject = plan.region(region).subject;
+        let mut frames = plan.component_use_frames.iter();
+        plan.component_defs.iter().any(|def| def.arm == arm)
+            || frames.any(|frame| frame.slot_arm == Some(arm))
+            || route.route_arm(region.0).is_none()
+                && active::walk(plan, vec![subject]).iter().any(|op| {
+                    active::reads_resource(op.op)
+                        || op.op == Opcode::LoadSlot && Some(op.args[0]) == router
+                })
+    };
+    let found = plan.view_nodes().any(|(site, node)| {
+        test(site, &node)
+            && plan.arm_path(node.arm).any(differs)
+            && included(&route, node.parent, node.arm)
+    });
+    found
+}
