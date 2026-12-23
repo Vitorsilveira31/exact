@@ -233,7 +233,8 @@ pub(crate) fn of(
     // Only scripts stand beside the root, which stays for the life of the page. This one leaves,
     // so that the activation finds what it expects there.
     let script = optional(!follow.is_empty(), || {
-        format!("<script>{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});document.currentScript.remove();}}</script>")
+        let body = crate::sanitize::escape_inline_script(&format!("{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});document.currentScript.remove();}}"));
+        format!("<script>{body}</script>")
     });
     Ok(Ground { css, script })
 }
