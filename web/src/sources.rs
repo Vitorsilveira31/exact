@@ -131,11 +131,15 @@ fn decode_reply(
                 );
                 format!("(v=>{{if(![{words}].includes(v))throw Error('expected an enum member');return v}})({value})")
             }
-            Form::Scalar(t) => format!(
-                "{}({value},'{}')",
-                if strict { "$scalar" } else { "scalar" },
-                t
-            ),
+            Form::Scalar(t) => {
+                let scalar = if strict {
+                    "$scalar"
+                } else {
+                    plan.facts.scalar_decoder.set(true);
+                    "scalar"
+                };
+                format!("{scalar}({value},'{t}')")
+            }
             Form::Option => {
                 let elem = row.elem.ok_or("option element")?;
                 if plan.type_(elem).kind == TypeKind::Option {
@@ -153,7 +157,12 @@ fn decode_reply(
                         .unwrap_or_default();
                     format!("pageList($array({value}),v=>{item},charge{bound})")
                 } else {
-                    let array = if strict { "$array" } else { "array" };
+                    let array = if strict {
+                        "$array"
+                    } else {
+                        plan.facts.array_decoder.set(true);
+                        "array"
+                    };
                     let list =
                         crate::list_maximum::limit(plan, ty, &format!("{array}({value})"), path);
                     format!("{list}.map(v=>{item})")
@@ -1135,27 +1144,7 @@ pub(crate) fn resource(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<S
     )
 }
 pub(crate) fn value(v: &exact_plan::Value) -> Checked<String> {
-    use exact_plan::Value::*;
-    Ok(match v {
-        Number(n) if n.is_finite() => serde_json::to_string(n).map_err(|e| e.to_string())?,
-        Number(_) => return Err("resource placeholder needs finite numbers".into()),
-        Bool(b) => b.to_string(),
-        Unit => "undefined".into(),
-        Option(None) => "null".into(),
-        Option(Some(v)) => value(v)?,
-        List(items) | Record(items) => format!(
-            "[{}]",
-            items
-                .iter()
-                .map(value)
-                .collect::<Checked<Vec<_>>>()?
-                .join(",")
-        ),
-        v => quote(
-            v.as_str()
-                .ok_or("resource placeholder has no source value representation")?,
-        ),
-    })
+    super::script_value::<true>(v)
 }
 
 /// A standalone read with a state-dependent argument has one stable member.
