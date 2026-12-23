@@ -231,7 +231,8 @@ impl Selected {
             reject_if!(!per_app => message.into());
             self.config.orientationlock = true;
         }
-        let hatches = self.packages.has_hatches();
+        let hatches = self.packages.has_hatches() || selection::scroll_edge_bar(plan);
+        self.config.hatches = hatches;
         reject_if!(hatches && !per_app =>
             "UIKit element hatches require a per-app standalone UIKit archive".into());
         let screen = self.config.wakelock || self.config.orientationlock;
@@ -269,6 +270,7 @@ impl Selected {
         if self.module_host {
             self.packages.enable_installed_abi();
         }
+        self.config.positions = !has_canvas && !resident && keyed_translation(plan);
         let standalone = !resident && !origin && !has_canvas && !self.config.worlds;
         self.select_app_providers(plan, manifest, standalone)
             .map_err(Into::into)
@@ -528,7 +530,6 @@ impl Selected {
             host_requires_std,
             app_modules: self.packages.calls,
             app_module_views: self.packages.local_views(),
-            hatches: self.packages.has_hatches(),
             bundle_version: self.config.bundle_version || self.config.delivery_check,
             ..self.config.clone()
         }
@@ -734,7 +735,22 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if let Some(links) = links {
         flags.extend(["--cfg", SELECTS]);
         flags.extend(cfgs([
+            (
+                plan.positions
+                    && !plan.appkit_host
+                    && !plan.development
+                    && flags.contains(&"exact_native"),
+                "exact_positions",
+            ),
             (plan.delivery_check, "exact_delivery_check"),
+            // An update can bring Markdown to an app that has none.
+            (
+                !(plan.markdown_runs
+                    || plan.delivery_check
+                    || plan.development
+                    || plan.appkit_host),
+                "exact_no_markdown",
+            ),
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
@@ -759,7 +775,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         force(&mut args, "EXACT_CORE_LINKS", links);
     }
     flags.extend(host_cfgs(plan, links));
-    flags.extend_from_slice(macos_release_flags(target, plan.development));
+    flags.extend_from_slice(release_size_flags(target, plan.development));
     push_rustflags(&mut args, &flags);
     args
 }
@@ -882,6 +898,7 @@ pub struct CoreArchivePlan {
     /// Swift entry points that need the full session even in the minimal scene catalogue.
     pub host_requires_std: bool,
     pub paint_order: bool,
+    pub positions: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -924,6 +941,33 @@ pub struct CoreArchivePlan {
     pub mac_store_package: Option<mac_store::Package>,
     /// Names of app calls routed to the native store.
     pub mac_store_sources: Vec<String>,
+}
+
+fn keyed_translation(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::BindingKey;
+    use exact_plan::RegionKind;
+    plan.theme.is_empty()
+        && plan.nodes.iter().enumerate().any(|(i, node)| {
+            let Some(arm) = node.arm else { return false };
+            if node.parent.is_some()
+                || node.node_type != exact_schema::NodeType::View as u8
+                || !node.handlers.is_empty()
+                || !node.bindings.iter().any(|id| {
+                    let b = plan.binding(id);
+                    b.is_style(exact_schema::StyleId::Translate)
+                        && exact_core_plan::literal_value(plan, &b).is_none()
+                })
+            {
+                return false;
+            }
+            let parent = Some(exact_plan::NodesId(i as u32));
+            let arms = std::iter::successors(Some(arm), |&a| plan.region(plan.arm(a).region).arm);
+            arms.map(|a| plan.region(plan.arm(a).region).kind)
+                .find(|kind| *kind != RegionKind::When)
+                == Some(RegionKind::Each)
+                && !plan.nodes.iter().any(|n| n.parent == parent)
+                && !plan.regions.iter().any(|r| r.parent == parent)
+        })
 }
 
 impl CoreArchivePlan {

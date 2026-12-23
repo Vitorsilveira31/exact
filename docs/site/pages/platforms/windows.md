@@ -8,10 +8,10 @@ On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/)
 
 ```sh
 cargo install --locked --path contract/cli
-cargo install --locked --path host/windows --features reads,fields
+cargo install --locked --path host/windows --features directwrite,web-pictures,fields
 ```
 
-This installs `contract` and `exact-windows` beside `exact`. The `reads` feature loads data over HTTP and `fields` shows a text field. Leave out a feature your app does not use. `exact setup` does not check Windows.
+This installs `contract` and `exact-windows` beside `exact`. The `web-pictures` feature loads data and pictures over HTTP, `fields` shows a text field and `directwrite` draws text with Windows fonts. For data without pictures, use `reads` in place of `web-pictures`. Leave out a feature your app does not use. `exact setup` does not check Windows.
 
 ## Run the app
 
@@ -30,10 +30,11 @@ This section covers the plain runner, `exact-windows app.plan`. For images, file
 
 `exact-windows` checks the whole plan, including controls behind conditions and routes not yet opened, before it opens a window. It refuses a plan that uses something the preview lacks and shows the reason.
 
-- **Runs:** views, text, scroll views, lists, buttons, checkboxes, routes and navigation history. An action can call `focus(id)`, `scrollIntoView(id)` and `preventDefault()`. Scrolling to a list row by key requires a host built with the `list-seek` feature. Text uses a bitmap font.
+- **Runs:** views, text, scroll views, lists, buttons, checkboxes, routes and navigation history. An action can call `focus(id)`, `scrollIntoView(id)` and `preventDefault()`. Scrolling to a list row by key requires a host built with the `list-seek` feature. Without `directwrite`, text uses a bitmap font that lacks many symbols.
 - **Data over HTTP:** a `source` or `resource` can load with `GET` over HTTPS, or over HTTP from `127.0.0.1` or `[::1]`. Requests with a body or custom headers, and paths relative to your own server, are refused.
-- **One text field:** declare a single `input` or `textarea` with an `aria-label` and a `maxlength` of up to 4,096. It can sit in a tab or behind an `if`, outside lists and scroll views. Its text survives a tab change when the state it is bound to does. Its cursor position and undo history start again.
-- **Not yet:** a second text field, sliders, images, including pictures from the network, TypeScript functions, native modules, links with a `target`, resources such as `exactTime()` and `exactViewport()`, and every other host command, such as `copyText` and `openURL`.
+- **Pictures over HTTP:** an `image` can show a PNG, JPEG or static WebP of up to 8 MiB and 4 megapixels, from the same kinds of address. A picture that fails to load leaves its space empty.
+- **One text field:** declare a single `input` or `textarea` with an `aria-label`. It holds up to 4,096 characters, or fewer with `maxlength`. It can sit in a tab or behind an `if`, outside lists and scroll views. Its text survives a tab change when the state it is bound to does. Its cursor position and undo history start again.
+- **Not yet:** a second text field, sliders, pictures packaged with the app, TypeScript functions, native modules, links with a `target`, resources such as `exactTime()` and `exactViewport()`, and every other host command, such as `copyText` and `openURL`.
 - **Data:** the app keeps its state in memory. Closing the window discards it.
 
 ## Build an app with its own Windows host

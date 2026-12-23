@@ -5,8 +5,13 @@ use super::*;
 use crate::no_std_prelude::*;
 
 impl GridBaselines {
-    fn export(&self, rows: &AxisSizing, start: LayoutUnit) -> Baselines {
+    /// The shared baselines of the first and last rows, or an item's where none is shared
+    /// and in lanes.
+    fn export(&self, rows: &AxisSizing, start: LayoutUnit, lanes: bool) -> Baselines {
         let line = |row, last, fallback| {
+            if lanes {
+                return fallback;
+            }
             let first = self.shared[1][0].get(&row);
             let end = self.shared[1][1].get(&(row + 1));
             if first.is_none() && end.is_none() {
@@ -195,7 +200,6 @@ impl GridFrame {
                 lines.last = Some((last, end));
             }
         }
-        let block = offset[1];
         let flow = physical_offset(writing, self.logical_size(), size, offset);
         let mut relative = LayoutPoint::default();
         if style.position == Position::Relative {
@@ -207,13 +211,13 @@ impl GridFrame {
         };
         if self.lanes.is_some() {
             self.note_placed(index, f_size, f_overflow, offset, relative);
-            self.note_lines(ctx, item, f_baselines, block);
+            self.note_lines(ctx, index, f_baselines);
         }
         let placed = PlacedChild {
             offset,
             fragment: id,
         };
-        self.place_fragment(ctx, placed, f_size, f_overflow, has_oof, true);
+        self.place_fragment(ctx, placed, f_overflow, has_oof, true);
         self.laid_out_held_from = index + 1;
         Ok(())
     }
@@ -229,7 +233,6 @@ impl GridFrame {
         &mut self,
         ctx: &StepContext<'_>,
         placed: PlacedChild,
-        size: LayoutSize,
         overflow: LayoutRect,
         has_oof: bool,
         in_flow: bool,
@@ -243,11 +246,7 @@ impl GridFrame {
             let port = style.scrollport(physical_size(style.writing, self.logical_size()));
             let axes = Self::scroll_axes(style);
             let scroll = self.scroll_content.as_mut().unwrap();
-            if in_flow {
-                scroll.include_in_flow(overflow, offset, port, axes);
-            } else {
-                scroll.include_positioned(overflow, offset, size, port, axes);
-            }
+            scroll.include_reachable(overflow, offset, port, axes);
         } else {
             self.overflow = union(self.overflow, overflow, offset);
         }
@@ -273,7 +272,9 @@ impl GridFrame {
             && geometry.basis[1] == Some(self.axes[1].as_ref().unwrap().fit.inner)
         {
             HeightProof::Definite
-        } else if self.measured_block {
+        } else if self.measured_block
+            && self.axes[1].as_ref().unwrap().fit.inner < geometry.limits[1][1]
+        {
             HeightProof::Measured
         } else {
             HeightProof::Unproved
@@ -312,7 +313,10 @@ impl GridFrame {
         let lanes = self.lanes.as_ref();
         let baselines = lanes
             .and_then(|lanes| lanes.baselines())
-            .unwrap_or_else(|| self.baselines.export(rows, geometry.start[1]));
+            .unwrap_or_else(|| {
+                self.baselines
+                    .export(rows, geometry.start[1], lanes.is_some())
+            });
         let root = ctx.arena.insert(Fragment {
             node: ctx.node,
             key: ctx.key.expect("grid layout has a space key"),

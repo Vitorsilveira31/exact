@@ -98,6 +98,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   window with the local service grant below keeps that narrower
   carrier. [Check](../host/windows/tests/feed.rs) a load at startup,
   its wake and the refused requests.
+- **Pictures by URL.** With `web-pictures`, show PNG, JPEG and static
+  WebP images whose source is an address that a declared read could
+  use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
+  and bound the longer side to 1,024 pixels. Give pictures workers of
+  their own, since a full queue refuses a data read. Request a source
+  once while it stays mounted. Keep 32 MiB of decoded pictures for
+  sources that return, and wait ten seconds before retrying a failure.
+  A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
+  the wake, a return, a broken file and a refused address.
 - **Drag and drop.** Inspect the decoded plan with the same
   [transfer check](../engine/core-plan/src/native_tables.rs) as
   LLP 1231.000 D21. Refuse drag sources, drop targets, spring loading
@@ -1574,7 +1583,7 @@ A packaged display with its own field presenter can select
 `Sources::SINGLE_INPUT`. The loose runner selects it for a plan with an
 input. Admit one labeled input or textarea outside scroll areas and
 lists. Give it a constant initial string and a maximum of 1 to 4,096
-UTF-16 units.
+UTF-16 units. Without `maxlength` the maximum is 4,096.
 Use the [form rules](../host/windows/src/field/admit.rs) for properties
 and the assignment. Only its input action may write the slot.
 In a packaged display the assignment can precede literal writes to

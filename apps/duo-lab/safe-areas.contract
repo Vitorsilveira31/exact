@@ -528,7 +528,8 @@ component DetentSheet:
     serial = serial + 1
   derive lower = custom ? "300" : "medium"
   derive selected = request == "" ? lower : request
-  derive name = custom ? "sheet-detents-sheet" : "sheet-detents-medium"
+  derive variant = custom ? "sheet" : "medium"
+  derive name = `sheet-detents-${variant}`
   resource customChain = exactNativeChain("sheet-detents-sheet") as shape Hierarchy
   resource customBox = exactGeometry("sheet-detents-sheet") as shape DetentBox
   resource mediumChain = exactNativeChain("sheet-detents-medium") as shape Hierarchy
@@ -541,7 +542,7 @@ component DetentSheet:
   derive height = match box.frame { case some(f) => f.height, case none => 0 }
   view:
     column navigationKey=routeKey navigationPresentation="modal" navigationBar="none" navigationSelectedDetent=selected navigationDetentRequest=serial navigationGrabber=(hideGrabber ? "hidden" : "auto") navigationScroll=name class=Surface:
-      scroll id=`sheet-detents-${custom ? "sheet" : "medium"}` testId=`${name}-scroll` flex=1 min-height=0:
+      scroll id=`sheet-detents-${variant}` testId=`${name}-scroll` flex=1 min-height=0:
         column padding=16 gap=10:
           row gap=8 align-items="center":
             button (custom ? "300" : "Medium") press=choose(lower) buttonStyle="bordered" testId=(custom ? "sheet-detents-300" : "sheet-detents-medium")

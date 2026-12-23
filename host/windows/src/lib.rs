@@ -77,6 +77,8 @@ pub use preview::Preview;
 mod reads;
 pub use reads::Host;
 mod viewport;
+#[cfg(feature = "web-pictures")]
+mod web_pictures;
 #[path = "win32/wheel.rs"]
 mod wheel;
 use display::paint::Effects;
@@ -523,11 +525,8 @@ impl Program {
     fn checked<C: Sources>(plan: Plan, url: &str, _calls: &C) -> Result<Self, String> {
         #[cfg(feature = "paired-arrows")]
         wheel::check_arrows::<C>(&plan)?;
-        #[cfg(feature = "picture-preview")]
-        let pictures = !C::NAMES.is_empty() && _calls.preview().is_some();
-        #[cfg(not(feature = "picture-preview"))]
-        let pictures = false;
-        let offline = plan.fetches.is_empty();
+        let pictures = reads::pictures(&plan, _calls);
+        let offline = reads::offline(&plan, _calls);
         #[cfg(feature = "post-attention")]
         if C::POST_ATTENTION.is_some() && (offline || _calls.local_post().is_none()) {
             return Err("post attention requires a packaged POST".into());
@@ -658,6 +657,7 @@ impl Program {
                 }
                 Some(View | Text | List | Pressable | Control) => (),
                 Some(Image) if pictures => (),
+                Some(Image) => return Err(reads::no_pictures(&plan)),
                 Some(Head) => {
                     if caption
                         || node.arm.is_some()
@@ -945,7 +945,7 @@ impl<C: Sources> Display<C> {
             .unwrap_or_else(|| Box::new(display::font::Measurer));
         #[cfg(not(all(windows, feature = "directwrite")))]
         let platform = Box::new(display::font::Measurer);
-        let host = if C::NAMES.is_empty() && program.app.plan().fetches.is_empty() {
+        let host = if C::NAMES.is_empty() && reads::offline(program.app.plan(), &calls) {
             Host::boot_window_measured(
                 &program.app,
                 (id, &program.url),
@@ -959,7 +959,7 @@ impl<C: Sources> Display<C> {
             let wake = Arc::new(wake);
             let notify = Arc::downgrade(&wake);
             #[cfg(feature = "picture-preview")]
-            let pictures = calls.preview().cloned();
+            let pictures = reads::provider(program.app.plan(), &calls, notify.clone())?;
             #[cfg(feature = "loopback")]
             let local = calls.local_get().is_some();
             let http = reads::open(program.app.plan(), &calls)?;
@@ -973,8 +973,8 @@ impl<C: Sources> Display<C> {
                 platform,
             )?;
             #[cfg(feature = "picture-preview")]
-            if let Some(preview) = pictures {
-                host.smooth_pictures_with(Box::new(move |key| preview.take(key)));
+            if let Some(install) = pictures {
+                install(&mut host);
             }
             #[cfg(feature = "loopback")]
             if local {

@@ -1,7 +1,5 @@
 use super::*;
-use exact_core::{scene_delta::StringProperty, SlotId};
 use exact_core_plan::WINDOWS;
-use exact_plan::{EventKind, SlotsId, Value};
 use exact_scene::Snapshot;
 #[cfg(exact_native)]
 use exact_scene::{NativeDecision, Observed};
@@ -743,7 +741,6 @@ where
                 };
                 // Field Return goes through submit_field. A native view
                 // supplies its own Submit. Only images can signal an image error.
-                use exact_core_plan::vocab::NodeType;
                 let (node, image) = match self.view.sites.site(session.core(), id) {
                     Some((k, n)) => (Some(k), n.node_type == NodeType::Image as u8),
                     None => (None, false),

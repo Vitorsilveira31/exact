@@ -10,7 +10,7 @@ use exact_core::{
     style_ir::*,
     CoreFault, CoreSession, CoreVerdict, RefusalCause, SlotId,
 };
-use exact_core_layout::driver_all_without_inline;
+use exact_core_layout::{driver_all_without_inline, with_typography};
 use std::{cell::RefCell, rc::Rc};
 
 fn site(rules: &[(StylePropId, StyleValue)]) -> StyleSite {
@@ -176,6 +176,53 @@ fn a_button_box_follows_its_parents_display() {
     let (_, fresh_button) = build(&mut fresh, Display::Block);
     assert_eq!(rect(&fresh, fresh_button).width, 30 * 64);
     assert_eq!(rect(&kept, button), rect(&fresh, fresh_button));
+}
+
+/// A block-level button fits its contents between their narrowest and widest sizes (HTML
+/// §15.5.3), a column's too. The contents wrap at 50 to 100 px. The widths are the pinned
+/// browser's.
+#[test]
+fn a_button_laid_out_as_a_column_fits_the_width_it_is_offered() {
+    let column = [
+        FLEX,
+        (
+            StylePropId::FLEX_DIRECTION,
+            StyleValue::FlexDirection(FlexDirection::Column),
+        ),
+    ];
+    let limited = [
+        &column[..],
+        &[
+            (StylePropId::MAX_WIDTH, px(80)),
+            (StylePropId::MARGIN_RIGHT, px(10)),
+        ],
+    ]
+    .concat();
+    for (style, widths) in [
+        (&column[..], [50, 60, 80, 100]),
+        (&limited[..], [50, 50, 70, 80]),
+    ] {
+        for (offer, width) in [40, 60, 80, 130].into_iter().zip(widths) {
+            let mut s = session();
+            let button = s
+                .turn(|t| {
+                    let space = Constraints::new(offer * 64, 400 * 64);
+                    let parent =
+                        t.layout_node("", None, LayoutKind::Container, space, site(&[]))?;
+                    let kind = LayoutKind::ButtonBox;
+                    let button = t.layout_node("", Some(parent), kind, NONE, site(style))?;
+                    let wrap = site(&[FLEX, (StylePropId::WRAP, StyleValue::Keyword(1))]);
+                    let row = t.layout_node("", Some(button), LayoutKind::Container, NONE, wrap)?;
+                    for _ in 0..2 {
+                        let part = [(StylePropId::WIDTH, px(50)), (StylePropId::HEIGHT, px(10))];
+                        t.layout_node("", Some(row), LayoutKind::Container, NONE, site(&part))?;
+                    }
+                    Ok(button)
+                })
+                .unwrap();
+            assert_eq!(rect(&s, button).width, width * 64, "offered {offer} px");
+        }
+    }
 }
 
 #[test]
@@ -544,6 +591,71 @@ fn an_automatic_ratio_only_replaces_a_missing_natural_one() {
         let wide = [ratio, (StylePropId::WIDTH, px(60))];
         assert_eq!(image(&wide, loaded), in_px(0, 0, 60, 15));
         assert_eq!(image(&wide, None), in_px(0, 0, 60, 40));
+    }
+}
+
+/// Without a basis the percentage in a minimum counts as zero and its pixels still hold
+/// (CSS Sizing 3 §5.2.1). A width gets its basis once the container has its own, and a
+/// height once its grid row does: a quarter of 12 px is 3.
+#[test]
+fn a_minimum_keeps_its_pixels_without_a_percentage_basis() {
+    let least = StyleValue::Calc(CalcExpr {
+        length: 12 * 64,
+        basis_points: 2_500,
+    });
+    let absolute = (StylePropId::POSITION, StyleValue::Keyword(2));
+    for (display, height) in [(Display::Block, 12), (Display::Grid, 15)] {
+        let display = (StylePropId::DISPLAY, StyleValue::Display(display));
+        for kind in [LayoutKind::Container, LayoutKind::Image] {
+            let child = |parent: &[_], style: &[_]| only_child(parent, kind, style, None);
+            let tall = child(&[display], &[(StylePropId::MIN_HEIGHT, least)]);
+            assert_eq!(tall.height, height * 64);
+            let wide = [(StylePropId::MIN_WIDTH, least)];
+            assert_eq!(child(&[display, absolute], &wide).width, 15 * 64);
+        }
+    }
+}
+
+/// Lines that show outside their text's box extend the scroller around it (CSS
+/// Overflow 3 §2.2), on a first layout and after an edit that keeps the box's size.
+#[test]
+fn text_outside_its_box_extends_the_scroller() {
+    const SCROLL: (StylePropId, StyleValue) = (StylePropId::OVERFLOW_X, StyleValue::Keyword(3));
+    const NOWRAP: (StylePropId, StyleValue) = (StylePropId::WHITE_SPACE, StyleValue::Keyword(2));
+    let sized = [(StylePropId::WIDTH, px(20)), (StylePropId::HEIGHT, px(4))];
+    let automatic = [NOWRAP, NOWRAP];
+    for (display, size) in [Display::Block, Display::Flex, Display::Grid]
+        .into_iter()
+        .flat_map(|display| [(display, sized), (display, automatic)])
+    {
+        let mut s = CoreSession::new(1);
+        s.set_layout_factory(Some(|| {
+            with_typography(driver_all_without_inline()).unwrap()
+        }));
+        let (scroller, text) = s
+            .turn(|t| {
+                let space = Constraints::new(20 * 64, 400 * 64);
+                let scroller = site(&[
+                    (StylePropId::DISPLAY, StyleValue::Display(display)),
+                    (StylePropId::WIDTH, px(20)),
+                    SCROLL,
+                ]);
+                let scroller = t.layout_node("", None, LayoutKind::Container, space, scroller)?;
+                let text = site(&[size[0], size[1], NOWRAP]);
+                let text = t.layout_node("abcd", Some(scroller), LayoutKind::Text, NONE, text)?;
+                Ok((scroller, text))
+            })
+            .unwrap();
+        let extent = |s: &CoreSession| {
+            let scroll = s.layout_extended(scroller).unwrap().scroll().unwrap();
+            [scroll.overflow_width, scroll.overflow_height].map(|v| v / 64)
+        };
+        // A character is 8 px wide and a line 16 px high.
+        assert_eq!(extent(&s), [32, 16]);
+        for (label, width) in [("ab", 20), ("abcdef", 48), ("abc", 24)] {
+            s.turn(|t| t.set_text(text, label)).unwrap();
+            assert_eq!(extent(&s), [width, 16], "{label} in {display:?}");
+        }
     }
 }
 

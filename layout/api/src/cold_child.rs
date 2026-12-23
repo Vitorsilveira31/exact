@@ -25,6 +25,17 @@ pub fn border_box(size: LayoutSize) -> LayoutRect {
     }
 }
 
+/// Whether a child whose own overflow is `ov` stays inside its parent, `size` large, at `off`.
+#[inline]
+pub fn rect_fits_in_box(ov: LayoutRect, off: LayoutPoint, size: LayoutSize) -> bool {
+    i64::from(off.x.raw()) + i64::from(ov.x.raw()) >= 0
+        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) >= 0
+        && i64::from(off.x.raw()) + i64::from(ov.x.raw()) + i64::from(ov.width.raw())
+            <= i64::from(size.width.raw())
+        && i64::from(off.y.raw()) + i64::from(ov.y.raw()) + i64::from(ov.height.raw())
+            <= i64::from(size.height.raw())
+}
+
 fn has_tracks(s: &BoxStyle) -> [bool; 2] {
     let grid = matches!(s.display, Display::Grid | Display::GridLanes);
     let repeats = &s.grid_container.auto_repeat;
@@ -70,6 +81,24 @@ impl FragmentArena {
             return None;
         }
         Some(child)
+    }
+
+    /// Whether the children of `list` before `end` overflow no further down than `height`,
+    /// the height of a patched box that got shorter: what they overflowed was inside it.
+    pub fn holds_overflow(
+        &self,
+        tree: &dyn LayoutTree,
+        list: &ChildList,
+        end: usize,
+        height: LayoutUnit,
+    ) -> bool {
+        list.iter().take(end).all(|c| {
+            let below = self.with(c.fragment, |f| {
+                let r = f.overflow_for_parent(tree.style(f.node));
+                i64::from(r.y.raw()) + i64::from(r.height.raw())
+            });
+            i64::from(c.offset.y.raw()) + below <= i64::from(height.raw())
+        })
     }
 
     /// Inserts `fragment` under the runner's `key`, or under `space` when the parent asked

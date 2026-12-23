@@ -17,7 +17,7 @@ struct Read {
 
 enum Answer {
     Data(HttpAnswer),
-    #[cfg(all(target_os = "linux", feature = "reads"))]
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
     Png(Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>),
 }
 
@@ -30,6 +30,26 @@ impl Reads {
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
     pub fn open() -> Result<Self, String> {
         Self::workers(&agent(), 4, 16, response)
+    }
+
+    /// Fetch and decode a still. False means the URL is refused or the queue is full.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    pub fn picture(
+        &self,
+        url: String,
+        answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
+    ) -> bool {
+        exact_linux_api::read_url(&url)
+            && self
+                .0
+                .try_send(Read {
+                    url,
+                    accept: "image/png, image/jpeg, image/webp".into(),
+                    #[cfg(any(feature = "sends", feature = "loopback-post"))]
+                    body: None,
+                    answer: Answer::Png(answer),
+                })
+                .is_ok()
     }
 
     fn workers(
@@ -60,7 +80,10 @@ impl Reads {
                     match job.answer {
                         Answer::Data(data) if !data.closed() => data.give(read()),
                         Answer::Data(_) => (),
-                        #[cfg(all(target_os = "linux", feature = "reads"))]
+                        #[cfg(any(
+                            feature = "web-reads",
+                            all(target_os = "linux", feature = "reads")
+                        ))]
                         Answer::Png(done) => done(match read() {
                             Reply::Response { body, .. } => exact_linux_api::raster(&body).ok(),
                             _ => None,
@@ -81,17 +104,7 @@ impl Http for Reads {
         url: String,
         answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
     ) -> bool {
-        exact_linux_api::read_url(&url)
-            && self
-                .0
-                .try_send(Read {
-                    url,
-                    accept: "image/png, image/jpeg, image/webp".into(),
-                    #[cfg(any(feature = "sends", feature = "loopback-post"))]
-                    body: None,
-                    answer: Answer::Png(answer),
-                })
-                .is_ok()
+        self.picture(url, answer)
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {
@@ -144,7 +157,7 @@ impl Reads {
             };
             match job.answer {
                 Answer::Data(data) => data.give(refused("HTTP read queue unavailable")),
-                #[cfg(all(target_os = "linux", feature = "reads"))]
+                #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
                 Answer::Png(_) => (),
             }
         }

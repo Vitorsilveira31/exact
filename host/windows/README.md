@@ -683,6 +683,14 @@ stricter rules below.
 cargo run -p exact-windows --features reads,fields -- target/feed.plan
 ```
 
+Enable `web-pictures` to show images named by URL as well. It includes
+`reads` and follows the same address rule. Pictures use
+[their own workers](src/web_pictures.rs), so they cannot delay a
+source. A picture is requested once while it is on screen. The window
+keeps up to 32 MiB of decoded pictures for rows that scroll back. A
+failed picture is tried again after ten seconds at the earliest. A
+display whose `Sources` supplies `preview` keeps that provider.
+
 ### Declare a local request
 
 Enable `loopback` for a fixed GET. Declare a no-argument source and
@@ -1806,8 +1814,8 @@ disabled states. See [Files](../../apps/files/app.contract).
 Enable `fields` and set `const SINGLE_INPUT: bool = true;` in the
 packaged app's [Sources](files/main.rs) implementation. The loose
 runner selects this itself for a plan with an input. Put one
-input or textarea outside the list. Give it a label and a
-maximum length of 1 to 4,096 UTF-16 units. Bind its value to a local
+input or textarea outside the list. Give it a label. Its length is
+at most 4,096 UTF-16 units, or `maxlength` if that is less. Bind its value to a local
 string. The input action alone writes that string. Its first statement
 must assign the argument directly to the bound state, before any reset.
 
