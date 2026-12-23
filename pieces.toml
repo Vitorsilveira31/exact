@@ -1463,7 +1463,7 @@ grow = [
   [5, "5 lines tell a build whether an app can ever set navigationBar to none, so that other apps link no code for it. host/macos: 20 lines leave the Back item out of the toolbar while the page in front hides its bar, in windows, sheets and splits inside a tab."],
   [49, "UIKit keeps VoiceOver hints current on controls in the scene and on native tabs without changing names, values or badges."],
   [60, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
-  [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
+  [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
 ]
 
 [[piece]]
@@ -1535,6 +1535,7 @@ grow = [
   [29, "Validate and install stored root settings before an authored test first opens its app (LLP 1172.025.000 §1.1)."],
   [93, "Type-check authored source and module replies, apply a notification permission per test, and send explicit setup requests to the selected loopback listener (LLP 1172.025.000 §1.8)."],
   [48, "Rotate an authored hinge with its safe edges and preserve unequal panes on reload (LLP 1245.000 S1)."],
+  [255, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
 ]
 
 [[piece]]
@@ -2290,6 +2291,7 @@ grow = [
   [38, "Mount new rows in one order and keep the rows under a condition that still holds (LLP 1190)."],
   [54, "Direct item-0 key evaluation, pre-sized std duplicate numbering, and SizeIndex ReplaceSummary for keyed virtualized list filtering."],
   [22, "Resolve automatic safe-area padding for Apple and share it with the style inspector (LLP 1123 D11)."],
+  [91, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
 ]
 
 [[piece]]
@@ -4797,7 +4799,6 @@ grow = [
   [17, "18 lines draw the focus ring in the shape a button shows, read a glass button's radius, and ask AppKit for a new ring when a focused button changes shape."],
   [63, "69 lines pack an app's own template icons into its build and draw them, in their tint, wherever an image, button, toolbar item or menu bar item names a symbol."],
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
-  [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
 ]
 
 [[piece]]
