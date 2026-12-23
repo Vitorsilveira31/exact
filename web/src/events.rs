@@ -382,7 +382,7 @@ pub(crate) fn media(kinds: impl Iterator<Item = EventKind>) -> impl Iterator<Ite
 /// An embedding module writes the markup and attaches them in one task.
 pub(crate) fn media_recorder(types: &BTreeSet<&str>, embedded: bool) -> String {
     let types = Vec::from_iter(types);
-    let script = format!("<script>{{const s=document.currentScript,r=s.parentNode;r._media=[];for(const type of {types:?})r.addEventListener(type,e=>r._media?.push([e,e.target.src]),true);s.replaceWith('');}}</script>");
+    let script = format!("<script>{{const s=document.currentScript,r=s.parentNode;r._media=[];for(const type of {types:?})r.addEventListener(type,e=>r._media?.push([e,e.target,e.target.src]),true);s.replaceWith('');}}</script>");
     pick(!embedded && !types.is_empty(), script)
 }
 /// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
@@ -767,7 +767,7 @@ fn runtime_for(
         out.push_str(ROOT_CAPTURE);
     }
     // The attachments finish first. An action can change a source, and its old events then no longer count.
-    out.push_if(has(Attachment::Media), "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [e,src] of early??[])if(e.target.src===src)e.target.dispatchEvent(e);});");
+    out.push_if(has(Attachment::Media), "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [e,n,src] of early??[])if(n.src===src)n.dispatchEvent(e);});");
     out.push_str(if hooks.text_input {
         "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
     } else {
