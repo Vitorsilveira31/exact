@@ -1,78 +1,12 @@
 package exact.android
 
 import android.content.ActivityNotFoundException
-import android.content.Intent
 import android.view.HapticFeedbackConstants.*
-import android.view.Window
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-open class PageActivity {
-    open fun onResume() {}
-    open fun onPause() {}
-}
-
-class ExactActivity : HapticActivity() {
-    private val owner = ArrayDeque<Runnable>()
-
-    init {
-        bindHaptics { owner.addLast(it) }
-    }
-
-    fun runOwner() {
-        while (owner.isNotEmpty()) owner.removeFirst().run()
-    }
-
-    val window = Window()
-    val packageName = "org.exact.settings"
-    var isDestroyed = false
-    var isFinishing = false
-    var onLaunch: (Intent) -> Unit = {}
-    val launched = mutableListOf<Pair<String, String>>()
-    var posted: MutableList<Runnable>? = null
-    fun postOwnerResult(action: Runnable) {
-        posted?.add(action) ?: action.run()
-    }
-    fun startActivity(intent: Intent) {
-        onLaunch(intent)
-        launched.add(intent.action to intent.data.text)
-    }
-}
-
-interface AuthFenceWaker {
-    fun onAuthFenceWake()
-}
-
-object Native {
-    @JvmStatic external fun takeDelta(h: Long): ByteArray?
-    @JvmStatic external fun inFlightSeq(h: Long): Long
-    @JvmStatic external fun acknowledgeDelta(h: Long, seq: Long, rev: Long, gen: Int): Boolean
-    @JvmStatic external fun refuseDelta(h: Long, seq: Long, rev: Long, gen: Int): Boolean
-    @JvmStatic external fun press(h: Long, rev: Long, node: Int, gen: Int, now: Long): Boolean
-    @JvmStatic external fun destroy(h: Long)
-    @JvmStatic external fun appCreate(plan: ByteArray): Long
-    @JvmStatic external fun appDestroy(app: Long)
-    @JvmStatic external fun appAuthEpoch(app: Long): Long
-    @JvmStatic external fun createInApp(app: Long, session: Long, primary: Boolean, rooted: Boolean, url: String,
-        nav: ByteArray?, kept: ByteArray?, width: Float, height: Float, font: Float,
-        top: Float, right: Float, bottom: Float, left: Float, measurer: Any, waker: AuthFenceWaker): Long
-}
-
 object OpenUrlTest {
-    @Suppress("UNUSED_PARAMETER")
-    fun measure(text: String, size: Float, weight: Int, family: Int, italic: Boolean,
-        line: Float, spacing: Float, tabular: Boolean, max: Float, maxLines: Int, out: FloatArray) {
-        floatArrayOf(50f, 20f, 16f).copyInto(out)
-    }
-
-    // Inline-text products use this entry point even for the plain button label.
-    fun measureRuns(text: String, size: Float, weight: Int, family: Int, italic: Boolean,
-        line: Float, spacing: Float, tabular: Boolean, max: Float, maxLines: Int, out: FloatArray, runs: ByteArray?) {
-        check(runs == null)
-        measure(text, size, weight, family, italic, line, spacing, tabular, max, maxLines, out)
-    }
-
     private val feedback = listOf(
         "selection" to CLOCK_TICK,
         "impact" to KEYBOARD_TAP,
@@ -189,7 +123,7 @@ object OpenUrlTest {
             val plan = File(args[1], if (mode == "command") "command.plan" else "update.plan").readBytes()
             val app = urlApp(plan, null)
             check(app != 0L && urlApp(plan, app) == app && Native.appAuthEpoch(app) == 0L)
-            val h = Native.createInApp(app, 1, true, false, "/", null, null, 390f, 844f, 16f, 0f, 0f, 0f, 0f, this, waker)
+            val h = Native.createInApp(app, 1, true, false, "/", null, null, 390f, 844f, 16f, 0f, 0f, 0f, 0f, Measurer, waker)
             try {
                 check(h != 0L)
                 val activity = ExactActivity()

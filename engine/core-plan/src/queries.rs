@@ -85,8 +85,9 @@ pub fn dialog_commands_required(plan: &Plan) -> bool {
 
 /// Select the native feedback carrier only when a native host can run a `haptic(kind)` call.
 pub fn haptic_commands_required(plan: &Plan) -> bool {
-    native_action_entries(plan)
-        .any(|action| action_command(plan, action, |name, _| name == "haptic"))
+    plan.strings.iter().any(|name| name == "haptic")
+        && native_action_entries(plan)
+            .any(|action| action_command(plan, action, |name, _| name == "haptic"))
 }
 
 /// Whether `plan` declares a virtualized list seek (`scrollIntoView` with 7 arguments).
