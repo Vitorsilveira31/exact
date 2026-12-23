@@ -52,6 +52,7 @@ impl<T: LayoutTree> Asking<'_, T> {
                     epoch: self.tree.epoch(f.node),
                     run: f.joins.unwrap_or(f.run_serial),
                     joined: f.joins.is_some(),
+                    earlier: f.joins.is_some_and(|run| run <= self.state.txn.run_before),
                     measuring: f.run_serial == 0,
                 })
             })
@@ -261,6 +262,11 @@ impl<T: LayoutTree> Asking<'_, T> {
             }
             framed
         };
+        // Frames read the records of the layout before.
+        if work.record_observations {
+            self.state.deferred.collecting = None;
+            self.apply_waiting();
+        }
         work.stack.push(ActiveFrame {
             poolable,
             solver_id: q.solver,
