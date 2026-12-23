@@ -368,10 +368,13 @@ const second = {
   }
 };
 
-// The browser picks the Tab destination. Then every menu that lost the focus closes.
+// Tab enters an open menu from its button. The browser picks the destination of each Tab, and
+// then every menu that lost the focus closes.
 async function menus(p) {
   const open = () => p.evaluate("[...document.querySelectorAll(':popover-open')].map(n=>n.id)");
   for (const [buttons, from, modifiers, to, left] of [
+    [['menu-button'], 'menu-button', 0, 'cut', ['menu']],
+    [['single-button'], 'single-button', 0, 'only', ['single']],
     [['menu-button'], 'cut', 0, 'single-button', []],
     [['menu-button'], 'cut', 8, 'menu-button', []],
     [['menu-button','more-button'], 'paste', 0, 'single-button', []],
@@ -382,7 +385,7 @@ async function menus(p) {
     [['menu-button','note-button'], 'note-button', 0, 'write', ['menu','note']],
     [['menu-button','note-button'], 'write', 0, 'single-button', ['note']],
     [['pinned-button'], 'kept', 0, 'own-button', ['pinned']],
-    [['own-button'], 'held', 0, 'after', ['own']],
+    [['own-button'], 'held', 0, 'after', []],
   ]) {
     await p.evaluate("document.querySelectorAll(':popover-open').forEach(n=>n.hidePopover())");
     for (const id of buttons) await click(p, id);
@@ -396,6 +399,10 @@ async function menus(p) {
   await key(p, 'Tab', 'cut');
   await focus(p, 'after');
   assert.deepEqual(await open(), ['menu'], 'a canceled Tab closes nothing');
+  await focus(p, 'cut');
+  await p.evaluate(`window.addEventListener('keydown',e=>{${node('after')}.focus();e.preventDefault()},{once:true})`);
+  await key(p, 'Tab', 'after');
+  assert.deepEqual(await open(), ['menu'], 'an action that moves the focus closes nothing');
 }
 
 async function overflow(p, two) {

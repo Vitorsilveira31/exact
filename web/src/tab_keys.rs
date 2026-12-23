@@ -25,15 +25,9 @@ pub(crate) struct Script {
 }
 
 pub(crate) fn select(plan: &Plan) -> Selection {
-    let mut selected = select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default());
-    if selected.script.is_none() {
-        selected.authored.clear();
-    }
-    selected
+    select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default())
 }
 
-/// The selection for `arms`. It names the composites with authored keys even without a script of
-/// its own, because the script of another route can still be installed.
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
     if !crate::plan::has_prop(plan.bindings.iter(), PropId::AccessibilityRole) {
         return Selection::default();
@@ -120,15 +114,15 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut keys = None;
     let mut menu = false;
     for (id, groups) in lists {
-        if authored.contains(&id) {
-            continue;
-        }
-        // A menu without a button never holds the focus.
+        // A menu without a button never holds the focus. A shared component can hold one.
         menu |= groups.contains("menu")
-            && held.contains(&id)
+            && (held.contains(&id) || !plan.component_uses.is_empty())
             && props::binding(plan, id as usize, PropId::Popover).is_some()
             && !props::literal(plan, id as usize, PropId::Popover)
                 .is_some_and(|kind| ["manual", "hint"].contains(&&*kind.to_ascii_lowercase()));
+        if authored.contains(&id) {
+            continue;
+        }
         if roving.contains(&id) {
             keys = Some(Keys::Roving);
         } else if groups.contains("tablist") && keys != Some(Keys::Roving) {
@@ -140,6 +134,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     let script = (keys.is_some() || menu).then_some(Script { keys, menu });
+    if keys.is_none() {
+        authored.clear();
+    }
     Selection { script, authored }
 }
 
@@ -190,8 +187,8 @@ fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
     let mut out = String::new();
     if script.menu {
-        // The browser moves focus first. Then the lowest menu between the popover that lost
-        // focus and the one that gained it closes, with every popover opened from it.
+        // The browser moves focus once the key's dispatch is over, when the event has no phase.
+        // The lowest menu between the popover that lost focus and the one that gained it closes.
         out.push_str("(root=>{");
         out.extend(include_str!("menu-tab.js").lines().map(str::trim));
         out.push_str(&format!("}})({root});"));

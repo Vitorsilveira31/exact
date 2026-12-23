@@ -200,10 +200,7 @@ pub(crate) fn project(
                 } else {
                     all_tabs
                 };
-                census.authored_tab_keys.clear();
-                if shared.tx_split && all_tabs.script.is_some() || tabs.script.is_some() {
-                    census.authored_tab_keys.clone_from(&tabs.authored);
-                }
+                census.authored_tab_keys.clone_from(&tabs.authored);
                 // Sibling templates share the first installed listener.
                 let script = if shared.tx_split {
                     tabs.script.and(all_tabs.script)

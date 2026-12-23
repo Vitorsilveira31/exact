@@ -108,7 +108,7 @@ fn only_an_automatic_menu_popover_selects_the_menu_exit() {
         (r#"popover="auto""#, Some((None, true))),
         (r#"popover="manual""#, None),
         (r#"popover="hint""#, None),
-        (r#"popover="auto" keydown=key"#, None),
+        (r#"popover="auto" keydown=key"#, Some((None, true))),
         ("", None),
     ] {
         let compiled = contract::compile(&format!(
@@ -126,4 +126,23 @@ fn only_an_automatic_menu_popover_selects_the_menu_exit() {
         let script = select(&Plan::new(&compiled)).script;
         assert_eq!(script.map(|s| (s.keys, s.menu)), expected, "{menu}");
     }
+}
+
+#[test]
+fn a_menu_of_a_shared_component_selects_the_menu_exit() {
+    let source = r#"component App:
+  view:
+    column role="menu" id="menu" popover="auto":
+      Item(name="Cut")
+      Item(name="Copy")
+component Item:
+  props:
+    name: string
+  view:
+    button name
+"#;
+    let compiled = contract::compile(source).unwrap();
+    assert!(!compiled.component_uses.is_empty(), "the item is shared");
+    let script = select(&Plan::new(&compiled)).script;
+    assert!(script.is_some_and(|s| s.menu));
 }
