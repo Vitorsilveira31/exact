@@ -123,10 +123,11 @@ refuse lost matches by name, and the ordinary replay names new matches.
   relative sizes and margins. Preformatted blocks preserve whitespace and have
   1 em block margins. The default family on `pre` and `code` is monospace.
   The browser profile uses 16 px proportional and 13 px fixed defaults.
-  The converter does not measure monospace glyphs. Lists with markers
-  are outside admission. Replaced elements with verified dimensions or
-  ratios use measured leaves. A matching `::before` rule stays in the browser
-  reading and generates no layout child on a replaced element.
+  The converter does not measure monospace glyphs. For lists with markers,
+  see [resizing a column](flex-columns.md#resizing-a-column). Replaced
+  elements with verified dimensions or ratios use measured leaves. A matching
+  `::before` rule stays in the browser reading and adds no layout child
+  on a replaced element.
   [HTML §15.3.3–15.3.7](https://html.spec.whatwg.org/multipage/rendering.html#flow-content)
 
   HTML elements named with two or more lowercase ASCII words joined by
@@ -216,61 +217,10 @@ refuse lost matches by name, and the ordinary replay names new matches.
   `auto` would use a preferred size. With `stretch`, fit the margin box
   to the container's inner main size.
 - **Size containment.** A horizontal inline block directly under an
-  unstyled body can use `contain: size`. An empty `div`, `span` or
-  `button` may have a generated block. Keep the button's native font
-  and default border box. Its generated block can use root-relative
-  lengths. Lengths in `em` depend on the unmeasured native font and
-  can change overflow even when the button's size stays fixed.
-  Each axis of `contain-intrinsic-size` takes
-  `none` or a nonnegative pixel length. One value sets both axes.
-  Physical and logical longhands take part in the same cascade.
-  With a 37 px inner width, 5 px of padding and a 2 px border on each
-  side, the box measures 51 px even if its generated child is 83 px wide.
-  [CSS Containment 2 §3.1](https://drafts.csswg.org/css-contain-2/#containment-size)
-  · [CSS Sizing 4 §5.2](https://drafts.csswg.org/css-sizing-4/#intrinsic-size-override)
-
-  Empty `select` controls directly under an unstyled body keep their
-  native font and appearance. The converter uses a 16 by 17 px client
-  box for a menu with zero padding. The native arrow width can vary by
-  host. The scripted checks copy the reference menu's width in each
-  document, so both menus use the same native width. An empty
-  [list box](https://html.spec.whatwg.org/multipage/rendering.html#list-box)
-  has zero inner width and 16 px per row. A multiple select defaults
-  to four rows. Exclude a one-row multiple menu because its width
-  depends on a localized label.
-
-  With `contain: size`, each explicit inner size replaces the native
-  contribution on its own axis. A zero width removes the menu's 16 px
-  contribution but leaves the 17 px height. Use horizontal controls,
-  pixel padding and margins, and only border-box or client sizes.
-  Keep the controls and intervening spaces in both browser documents.
-
-  An inline flex container in the same position can have one text-only
-  item with `contain: strict`. Its label cannot contribute to the item's
-  size or align a sibling. Keep all labels in both browser documents.
-  Check only local border-box and client sizes. Unstyled sibling paragraphs
-  and spaces between boxes can move a line. Exclude scripted changes and
-  selectors that depend on later siblings. An existing harness log must
-  be an empty, unstyled `div` directly under the body.
-
-  A size-contained inline block with `auto`, `scroll` or `hidden`
-  overflow on both axes can also report its scrolling area. Require
-  pixel padding and a single generated block with positive pixel sizes,
-  no size limits, margins or padding, and normal content alignment.
-  A 37 by 65 px scrollport containing an 83 by 42 px block has an
-  83 by 65 px scrolling area. Adding 5 px of inline padding on each
-  side increases the client width to 47 px and the scroll width to 93 px.
-  [CSSOM View §6](https://drafts.csswg.org/cssom-view/#extension-to-the-element-interface)
-
-  An empty size-contained inline block can have columns. Require a
-  positive count, a column width of at least 1 px and a pixel or
-  `normal` gap. With a 16.5 px font, the pinned browser uses 17 px
-  for a normal gap and keeps an explicit 16.5 px gap.
-  The column solver measures three 32 px columns with
-  two 5 px gaps at 106 px for `max-content` and 0 px for `min-content`.
-  With `contain-intrinsic-width: 42px`, the entire column set contributes
-  42 px at both limits. An explicit zero sets both limits to zero.
-  [CSS Multi-column Layout 1 §3](https://drafts.csswg.org/css-multicol-1/#the-number-and-width-of-columns)
+  unstyled body can use `contain: size`. Its generated contents can still
+  overflow. With `content-visibility: hidden` the box skips those contents.
+  See [intrinsic sizing](containment.md) for blocks, controls, columns,
+  flex items and replaced elements.
 - **Empty controls.** A default text `input`, `textarea` or `button` can be
   measured alone in a fixed-size, top-aligned inline block directly inside
   an unstyled body. Both sizes and their limits must use pixels or `stretch`,
@@ -429,9 +379,9 @@ refuse lost matches by name, and the ordinary replay names new matches.
   have zero advance. Keep their line breaks even when no font is ready.
   [CSS Grid 2 §9](https://www.w3.org/TR/css-grid-2/#subgrids)
 - **Table sizing.** A horizontal in-flow `display:table` can be empty or
-  contain block-level boxes. Those boxes share one anonymous cell, so their
-  floats occupy the same formatting context. The table solver fits the
-  columns to the available width. A percentage limit uses the full containing
+  contain blocks in one anonymous cell. The cell inherits text alignment
+  and its floats share a formatting context. The table solver fits columns
+  to the available width. A percentage limit uses the full containing
   block even when a float narrows the space. The reader refuses inline
   margins after a float and generated content on in-flow tables.
   An absolutely positioned CSS table can have a block `::before` in its
@@ -984,9 +934,10 @@ refuse lost matches by name, and the ordinary replay names new matches.
   boxes and rules that depend on later siblings or style attributes. Both
   browser documents retain the text and must fit the viewport.
 
-  For width, follow the available space through blocks and single-line
-  flex columns. A column item with automatic width must stretch without
-  automatic inline margins. In a 240 px column, a stretched item with a
+  Follow width through blocks and single-line flex columns. Aligned blocks
+  need whole-pixel widths. Keep inherited `-webkit-` values of `text-align`
+  (LLP 1186.000 S7.2). Auto-width column items must stretch without auto
+  inline margins. In a 240 px column, a stretched item with a
   10% left margin and `max-width:60%` is 144 px wide. Check only border-box
   widths below the body and horizontal offsets from a relatively positioned
   block parent. An existing harness log must be an empty, unstyled `div`

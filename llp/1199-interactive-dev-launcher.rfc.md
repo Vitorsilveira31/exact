@@ -128,15 +128,16 @@ Add a dedicated interactive simulator module in `exact-apple-tool`, keeping `app
 
 - The Core and Calls residents share one clock policy. On interactive launch, a plan that reads `exactTime()` samples the device date, time zone and locale before the first frame. A socket-driven launch keeps the fixed epoch, UTC and default locale so the same drive gives the same result on every simulator (LLP 1172.005 E13).
 - **Shared opening sequence in `apple/swift/App.swift` and `apple/development/Listener.swift`:**
-  - Extract the routed navigation-bar safe-area probe (`Listener.swift:30-39`, using `exact_host_routes` and a probe `UINavigationController`) into a shared helper `sizeOpeningScene(_ host: SessionView) throws` called by both `HostListener.init` and interactive startup.
-  - Add `SessionView.openInteractive(_ location: String)` under `#if RESIDENT`:
-    1. Guard `if let session = self.session` (no force-unwrap).
-    2. Run `sizeOpeningScene(self)`.
-    3. Call `exact_session_open(session, ...)` first; on failure, call `refuse(sessionError())` and return.
-    4. Run `#if VIEWPORT` `prepareOpeningViewport()`; on error, call `refuse(error)` and return.
-    5. Set `hostStarted = true`.
-    6. Under `#if CLOCK`, if `!wake.live`, call `exact_session_live_clock(session, { hostNow() })` (checking its boolean return value and refusing on failure) and set `wake.live = true`. Because `exact_session_open` already succeeded, `lend_clock` is accepted rather than returning `Ended`.
-    7. Clear any prior failure label and call `take()` (presenting the first frame and arming live wakes).
+  - Interactive launch and the socket listener share `sizeOpeningScene`. A root that declares cover uses its mounted view directly. For other routed plans, a temporary navigation controller measures the space below the bar.
+  - On a covered launch, call `prepareOpeningViewport()` just before the engine opens the URL, including when the socket waits for its first command. For a computed fit or a later URL, sample after the engine resolves the route. Refuse a failed sample before publishing a frame. Check both launch paths with `resident_opening_child_reads_the_window_insets` (LLP 1245.000).
+  - `SessionView.openInteractive` follows these steps.
+    1. Require a live session.
+    2. Run `sizeOpeningScene`. For a covered launch, prepare the viewport now.
+    3. Open the location. On failure, show the session diagnostic and return.
+    4. Prepare the viewport if the launch still needs a measurement.
+    5. Set `hostStarted` once opening and sizing succeed.
+    6. Lend the live clock once after opening. Refuse a clock failure.
+    7. Pump the transport and call `take()` to present the first frame and arm live wakes.
   - In `ScreenController.viewDidLayoutSubviews()` under `#if RESIDENT`:
     - If `--host-socket <path>` is present, run `ResidentListener` unchanged.
     - Else if `--interactive` is in `CommandLine.arguments`, call `first.openInteractive(location)` (where `location` defaults to `"exact3:///"`).
@@ -168,6 +169,7 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
   - Accept `localhost`, `127.0.0.1` and `[::1]` as loopback aliases. With `--lan`, also accept private and link-local IPv4 literals in `Host`. Using literals avoids DNS rebinding. Any `Origin` must use HTTP and match the host. Both headers must name the bound port, which browsers may omit on port 80.
   - Development pages use `crypto.getRandomValues` for route and request IDs when plain HTTP lacks `crypto.randomUUID`. Account sessions keep their own ID provider. The fallback changes neither the browser APIs available to app code nor the release scripts. Check the Notes preview with `cargo test -p exact-web-routes-check --test routes routes_notes_hostless_emitted`.
   - Serve documents and assets from the active generation. A document can request its inspector table, activation or recovery script after a rebuild. If the active build lacks the script or failed, serve it from either of the two most recent successful builds when its bytes match the digest in its `/regions/` URL. Keep exact routes and redirects ahead of file lookup.
+  - Stream active files from the open handle so a large film or page needs only a bounded buffer. For a successful asset GET, serve one byte range with 206 and `Content-Range` so playback can seek before the download finishes. Return 416 with the file size for an unsatisfiable range. Ignore malformed, multiple and conditional ranges. HEAD reports the full length without a body. HTML always includes the reload script in its length.
   - Reads `routes.json` (`[{ pattern, document, status?, redirect? }]`, per `web/src/routes.rs:555-593`) from the active generation:
     1. Match an exact route or redirect first.
     2. Serve an existing asset before a parameter route so `/:id` cannot capture `routes.json` or a script. For file lookup, exclude the query and percent-decode the path once as UTF-8. Keep a literal `+` intact and reject parent segments.
@@ -184,7 +186,8 @@ Implemented in `cli/src/ops/dev/` using Rust standard library `std::net::TcpList
   - Starting macOS directly or pressing `m` enables TypeScript dependency tracking. On startup and each rebuild the TypeScript resolver records the files, package manifests and missing candidates it checks for `app.ts`. For each package, the Mac build uses the nearest `node_modules` installation containing that package in the app or an ancestor. Installing a local version shadows the shared package until the local copy is removed. Idle polls check metadata at those paths. They skip recursive walks of dependency directories.
   - Sample the root `strings/` directory and `.shells/surfaces.json` before startup. An empty locale directory requires a base table. The surface declaration affects admission even though the app walk skips hidden directories.
   - Web and native macOS builds each report the Contract files and package lookups they visit. Web publication also reports `app.ts`, its relative TypeScript imports, local assets, response snapshots, reached Wasm drawers and provider entries by their authored paths. A failed build adds its lookups to that target’s watch list so a repair can trigger a rebuild. A successful build replaces the list. An absent implicit package design stays on the watch list and contributes no bytes to the publication.
-  - Recheck inputs after each build. A newly discovered path outside the walk needs one follow-up build because it had no pre-build stamp. A change during a build also triggers an immediate follow-up. Retire paths once both targets stop using them.
+  - Recheck inputs after each build. A change during the build triggers an immediate follow-up. Retire paths once both targets stop using them.
+  - A new path outside the walk needs a follow-up unless the watcher can establish that it was stable before the build. On Unix, check the change time of the file and each directory and link along the path, including links in a link target. For a missing entry, check its parent. Allow two seconds for timestamp rounding. Compare the identities of directories shared with the app so that creating the build cache leaves the preview alone but replacing the workspace triggers a rebuild. On Windows, keep the follow-up for every new path.
 
 ### D5 — Governance, budgets, and non-goals
 

@@ -60,7 +60,7 @@ macro_rules! selection_flags {
         }
 
         /// Full-capability selection for the cached dynamic-core `ExactDevHost.app` template.
-        pub(crate) fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
+        pub fn dynamic_dev_selection(minimum_os: &str) -> SelectedPlan {
             SelectedPlan {
                 $($flag: $enabled,)*
                 archive_plan: CoreArchivePlan {
@@ -164,6 +164,7 @@ selection_flags! {
         mac_reader: false,
         mac_table: false,
         selection_events: true,
+        composition: false,
         mac_replacements: false,
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
@@ -265,6 +266,7 @@ selection_flags! {
             AccessibilityChecked, AccessibilityPressed, AccessibilitySelected,
         ]),
         vectors: true from selection::native(plan, "Svg"),
+        template_icons: true from exact_apple_stamp::vectors::has_templates(plan),
         vector_metrics: true derived(base.vectors && exact_core_plan::native_tables::bound_vector_metrics(plan)),
         transport: true from !plan.fetches.is_empty(),
         clock: true from selection::clock(plan),
@@ -301,6 +303,7 @@ selection_flags! {
         range_frame: true from exact_core_plan::uses_range_frame(plan),
         replace_text: true,
         context_menus: true [shown],
+        menu_titles: true from !crate::menu_titles::for_language(&config.lang).is_empty(),
         multi_window: true [standard_library] => "macosHasMultiWindow" from exact_core_link::plan_uses_open_window(plan)
             || !plan.route_windows.is_empty()
             || plan_uses_window_links(plan),
@@ -313,6 +316,7 @@ selection_flags! {
         page_zoom: true from uses_page_zoom(plan),
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan),
         navigation_scroll: true,
+        hidden_bars: true from selection::hidden_bars(plan),
         header_search: true derived(base.nav_chrome && base.field && selection::header_search(plan)),
         hrefs: true [shown] => "macosHasHrefs" from selection::hrefs(plan),
         drag_links: true from selection::drag_links(plan),
@@ -334,6 +338,7 @@ selection_flags! {
         pointer: true [input],
         wheel: true from handles(plan, &[Wheel]),
         history_swipe: true from handles(plan, &[Historyswipe]),
+        field_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
         mouse_press: true [input] => "macMouseValues" from plan.takes_mouse_record(),
         field_keys: true [input] derived(base.key_capture || handles(plan, &[Key, Focus, Blur, Focusin, Focusout])),
         editor_keys: true,

@@ -67,7 +67,6 @@ pub(super) fn place_simple_abs_children(
     parent_size: LayoutSize,
     [parent_padding, _]: [LayoutSides; 2],
     kids: &[NodeKey],
-    provisional: Option<EstimateRevision>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
@@ -121,23 +120,14 @@ pub(super) fn place_simple_abs_children(
             }
             let slot = prev.map(|pf| (pf, placed.len()));
             let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &abs.space);
-            let (id, child_run) = if let Some((id, _)) = reused {
-                (id, 0)
-            } else {
-                let child_prev = slot.and_then(|(pf, i)| ctx.arena.prev_child_at(pf, i, ch));
-                let id = solve_child_container(
-                    ch,
-                    cs.display,
-                    &abs.space,
-                    provisional,
-                    ctx,
-                    cold,
-                    child_prev.map(|(id, _)| id),
-                    budget,
-                    depth,
-                    false,
-                )?;
-                (id, cold.last_serial())
+            let (id, child_run) = match reused {
+                Ok((id, _)) => (id, 0),
+                Err(earlier) => {
+                    let id = solve_child_container(
+                        ch, cs.display, &abs.space, ctx, cold, earlier, budget, depth, false,
+                    )?;
+                    (id, cold.last_serial())
+                }
             };
             (id, child_run, ctx.arena.read_child(id, cs)?)
         };
@@ -162,7 +152,6 @@ pub(super) fn solve_abs_only_flex(
     s: &BoxStyle,
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
-    provisional: Option<EstimateRevision>,
     kids: &[NodeKey],
     abs_count: usize,
     ctx: &StepContext<'_>,
@@ -190,7 +179,6 @@ pub(super) fn solve_abs_only_flex(
         size,
         [c.metrics.padding, c.metrics.border],
         kids,
-        provisional,
         ctx,
         cold,
         budget,
@@ -223,7 +211,6 @@ pub(super) fn solve_abs_only_flex(
         padding: c.metrics.padding,
         border: s.border,
         children: placed.finish(),
-        provisional,
         ..Default::default()
     };
     let id = ctx

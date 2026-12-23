@@ -274,6 +274,10 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
                 StylePropId::SHRINK,
                 Some(StyleOperand::Value(StyleValue::Factor(0.0f32.to_bits()))),
             )?;
+            for axis in [StylePropId::OVERFLOW_X, StylePropId::OVERFLOW_Y] {
+                let hidden = StyleOperand::Value(StyleValue::Keyword(1));
+                turn.set_style_value(text_id, axis, Some(hidden))?;
+            }
             turn.set_text(text_id, "100")?;
             Ok(())
         })
@@ -480,6 +484,7 @@ fn native_button_caption_sizing_fits_label_when_policy_enabled_and_preserves_def
     let (long, short) = widths(true, 0, None);
     assert!(long > 160 * 64 && short < long, "{long} -> {short}");
     assert_eq!(widths(true, 63, None), (long, short));
+    assert_eq!(widths(true, 256, None), (long, short));
 
     // A 41.4 pt title draws at 41⅔ pt on a 3× screen. Both button edges
     // can round independently, so keep enough room even when centered.

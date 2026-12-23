@@ -248,12 +248,21 @@ impl ConstraintSpace {
         self.normalize_for(deps, SubtreeHints::UNPROVEN)
     }
 
+    /// Whether the box sets the width that percentages inside it refer to, and reads no
+    /// percentage of its container's to do so.
+    #[inline(always)]
+    fn own_box_reads_no_inline_basis(&self, hints: SubtreeHints) -> bool {
+        if self.fixed[0].is_some() {
+            hints.node_no_inline_basis_at_given_width()
+        } else {
+            hints.node_fixed_px_inline() && !self.ignore_own_size[0]
+        }
+    }
+
     #[inline]
     pub fn normalize_in_place(&mut self, deps: &SubtreeDeps, hints: SubtreeHints) {
         if !deps.reads_basis(0, self.orthogonal_flow)
-            || (hints.node_no_own_inline_basis()
-                && (self.fixed[0].is_some()
-                    || (hints.node_fixed_px_inline() && !self.ignore_own_size[0]))
+            || (self.own_box_reads_no_inline_basis(hints)
                 && self.fragmentainer.is_none()
                 && self.writing.mode == WritingMode::HorizontalTb)
         {
@@ -286,6 +295,23 @@ impl ConstraintSpace {
         if self.exclusions.is_none() && self.clearance_floor.is_none() && deps.clearance == 0 {
             self.bfc_offset = None;
         }
+    }
+
+    /// Whether `self`, a space some box was laid out in, is `asked` normalized for that box.
+    /// Normalizing keeps every fixed size and can only change `available[0]` to max-content,
+    /// so in a resize the width alone mostly answers.
+    #[inline(always)]
+    pub fn answers(&self, asked: &Self, info: &crate::style::NodeInfo<'_>) -> bool {
+        let same_width = self.fixed[0] == asked.fixed[0]
+            && (self.available[0] == asked.available[0]
+                || self.available[0] == Available::MaxContent);
+        debug_assert!(same_width || !self.is_normal_form_of(asked, info));
+        same_width && self.is_normal_form_of(asked, info)
+    }
+
+    #[inline(never)]
+    fn is_normal_form_of(&self, asked: &Self, info: &crate::style::NodeInfo<'_>) -> bool {
+        *self == asked.normalize_for(info.deps, info.hints)
     }
 
     #[inline]
@@ -431,10 +457,7 @@ impl ConstraintSpace {
         }
         let horiz = self.writing.mode == WritingMode::HorizontalTb;
         let p0 = if !deps.reads_basis(0, false)
-            || (hints.node_no_own_inline_basis()
-                && (self.fixed[0].is_some()
-                    || (hints.node_fixed_px_inline() && !self.ignore_own_size[0]))
-                && horiz)
+            || (self.own_box_reads_no_inline_basis(hints) && horiz)
         {
             None
         } else {
@@ -517,6 +540,11 @@ pub struct ExclusionRect {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ExclusionSpace {
     pub rects: Box<[ExclusionRect]>,
+    /// Block offset in the shared formatting context from which lines
+    /// and boxes reuse float bands. `None` means no query has needed a
+    /// band. `LayoutUnit::MIN` retains every float. This offset is part
+    /// of the intern key because identical rectangles can yield different gaps.
+    pub bands_from: Option<LayoutUnit>,
 }
 
 fn remove_interned(
@@ -640,7 +668,7 @@ impl Default for SpaceInterner {
         Self {
             next: 0,
             by_value: HashTable::new(),
-            values: Pages::with_first_page_capacity(64),
+            values: Pages::dense(),
             recent: [(0, EMPTY_SPACE_SLOT); RECENT_SPACES],
             last_id: EMPTY_SPACE_SLOT,
             last_compact: RARE_COMPACT,
@@ -786,10 +814,6 @@ impl SpaceInterner {
         make: impl FnOnce() -> SpaceEntry,
     ) -> SpaceId {
         let values = &mut self.values;
-        if self.by_value.len() == 1 && self.by_value.capacity() < 64 {
-            self.by_value
-                .reserve(64, |&id| values.get(&id).expect("unknown space").hash);
-        }
         let sid = match self.by_value.entry(
             hash,
             |&id| values.get(&id).is_some_and(|e| e.hash == hash && eq(e)),
@@ -808,6 +832,11 @@ impl SpaceInterner {
                 SpaceId(id)
             }
         };
+        // The 8th space makes room for a screen's, instead of at every doubling.
+        if self.by_value.len() == 7 && self.by_value.capacity() == 7 {
+            self.by_value
+                .reserve(64, |&id| values.get(&id).expect("unknown space").hash);
+        }
         self.recent[slot] = (hash, sid);
         sid
     }

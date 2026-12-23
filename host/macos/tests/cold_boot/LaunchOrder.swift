@@ -122,6 +122,10 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 @MainActor func exact_session_viewport_cover(_ raw: UnsafeMutableRawPointer) -> Bool { false }
 @MainActor func refreshNavigationInsets(_ view: SessionView) {}
 @MainActor func installMacDocumentCommands() {}
+@MainActor func addMacServices(to menu: NSMenu) {}
+@MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
+func macMenuTitle(_ name: String) -> String { name }
+func macAppMenuTitle(_ verb: String) -> String { verb }
 @MainActor func addMacPlainPaste(to menu: NSMenu) {
   let paste = menu.addItem(
     withTitle: "Paste and Match Style", action: #selector(NSTextView.pasteAsPlainText(_:)),

@@ -83,9 +83,11 @@ impl Intrinsic {
                 item.metrics.min[0] = fitted.min_content.max(edges);
                 item.minimum = Some(item.metrics.min[0] - edges);
             }
-            if !s.ratio_can_grow_to_content(0) {
-                contribution = fitted;
-            }
+            contribution = if s.ratio_can_grow_to_content(0) {
+                item.ratio_sizes(s, sizes)
+            } else {
+                fitted
+            };
         }
         if c.main == 0 {
             item.supply_content(s, sizes.min_content, sizes.max_content);
@@ -97,7 +99,10 @@ impl Intrinsic {
         let basis = basis.map(|v| (v, item.metrics.clamp(child_inline_axis, v).max(floor)));
         let fits_limits = !orthogonal && (c.main == 1 || reads_offer);
         // A percentage lets a replaced item shrink to its minimum (CSS Sizing 3 §5.2.2).
-        let shrinks = replaced && !orthogonal && s.max_size[0].reads_basis(ctx.tree.calc_table());
+        let calc = ctx.tree.calc_table();
+        let shrinks = replaced
+            && !orthogonal
+            && (s.size[0].reads_basis(calc) || s.max_size[0].reads_basis(calc));
         for (i, contribution) in [sizes.min_content, sizes.max_content]
             .into_iter()
             .enumerate()
@@ -117,6 +122,8 @@ impl Intrinsic {
                 border = item.metrics.min[0].max(item.metrics.edges[0]);
             } else if c.main == 0 {
                 border = border.max(floor);
+            }
+            if c.main == 0 {
                 if let Some((base, hypothetical)) = basis.filter(|_| sum) {
                     let stays = (border > base && s.flex_grow == 0.)
                         || (border < base && s.flex_shrink == 0.);
@@ -267,6 +274,11 @@ impl Intrinsic {
             max_content: max.max(min),
         };
         if !parent.uses_intrinsic_keyword(0) {
+            if !self.input.ignore_preferred_inline_size {
+                if let Some(fit) = self.c.inline_transfer(parent) {
+                    raw = fit.apply(raw);
+                }
+            }
             let sizes = raw.constrained(limits, None, None);
             return FrameStep::Finish(FrameAnswer::Intrinsic(sizes));
         }
@@ -342,31 +354,16 @@ pub(crate) fn cold_child_intrinsic(
     node: NodeKey,
     display: Display,
     input: IntrinsicInput,
-    provisional: Option<EstimateRevision>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<MinMaxSizes> {
-    if provisional.is_some() {
-        return None;
-    }
     let solver = display.child_solver();
     if !cold.has_builtin(solver) {
         return None;
     }
-    let child_ctx = StepContext {
-        prior: None,
-        tree: ctx.tree,
-        arena: ctx.arena,
-        node,
-        key: None,
-        child: None,
-        child_proof: None,
-        provisional,
-        shaping: &[],
-        inline_cache: None,
-    };
     let q = QuestionKind::Intrinsic(input);
-    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child_ctx, None, budget))?;
+    let child = ctx.cold_child(node);
+    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, budget))?;
     let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
         return None;
     };
@@ -485,7 +482,7 @@ pub(crate) fn simple_min_content_width(
                 ignore_preferred_inline_size: true,
                 ..Default::default()
             };
-            Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.min_content)
+            Some(cold_child_intrinsic(ctx, node, s.display, input, cold, budget)?.min_content)
         }
         _ => None,
     }
@@ -553,7 +550,7 @@ pub(crate) fn simple_max_content_width(
                 max_content_only: true,
                 ..Default::default()
             };
-            Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.max_content)
+            Some(cold_child_intrinsic(ctx, node, s.display, input, cold, budget)?.max_content)
         }
         _ => None,
     }
@@ -620,11 +617,20 @@ pub(crate) fn breaks_at_content_height(
 }
 
 /// Whether an item can be taller while its content width is found, which counts a percentage
-/// as nothing, than in its layout, where a percentage minimum widens it.
+/// as nothing, than in its layout, where a percentage minimum widens it or a box inside. A
+/// minimum inside counts only under an item whose own width is a percentage, as in Chromium.
 pub(crate) fn has_percentage_minimum(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
+    fn inside(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+        may_read_basis(tree, node, 0)
+            && tree.children(node).iter().any(|&ch| {
+                tree.style(ch).min_size[0].reads_basis(tree.calc_table()) || inside(tree, ch)
+            })
+    }
     let calc = tree.calc_table();
-    let mut minimums = items.iter().map(|&item| tree.style(item).min_size[0]);
-    minimums.any(|min| min.reads_basis(calc))
+    items.iter().any(|&item| {
+        let s = tree.style(item);
+        s.min_size[0].reads_basis(calc) || s.size[0].reads_basis(calc) && inside(tree, item)
+    })
 }
 
 /// Whether a box in the flow of `node` can be taller once `node` has a definite height: one
@@ -895,7 +901,7 @@ fn simple_flex_intrinsic(
                 max_content_only: child_max_only,
                 ..Default::default()
             };
-            cold_child_intrinsic(ctx, ch, cs.display, input, None, cold, budget)?
+            cold_child_intrinsic(ctx, ch, cs.display, input, cold, budget)?
         } else {
             return None;
         };
