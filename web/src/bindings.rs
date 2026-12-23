@@ -469,7 +469,9 @@ fn version_inputs(
                     continue;
                 }
                 Opcode::LoadSlot
-                    if kind == Version::Full && crate::leaf_updates::outside_rows(plan, id) =>
+                    if kind == Version::Full
+                        && crate::leaf_updates::enabled(plan)
+                        && crate::leaf_updates::slots(plan).contains(&id) =>
                 {
                     continue;
                 }
@@ -648,11 +650,52 @@ pub(crate) fn keep(
     }
 }
 
-fn leaf_inputs(deps: &mut Vec<String>, slots: &[usize]) {
-    for slot in slots {
+/// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
+/// components in the row take as arguments, because they read them when the row is drawn.
+fn argument_inputs(plan: &Plan, id: usize, deps: &mut Vec<String>) {
+    if !crate::leaf_updates::enabled(plan) {
+        return;
+    }
+    let id = NodesId(id as u32);
+    let mut arguments = vec![];
+    let entered = &mut BTreeSet::new();
+    shown_arguments(plan, Some(id), plan.node(id).arm, entered, &mut arguments);
+    for slot in crate::leaf_updates::indices(plan, &arguments) {
         let input = format!("s{slot}");
         if !deps.contains(&input) {
             deps.push(input);
+        }
+    }
+}
+
+/// The component arguments below a node or an arm. An arm that this view never shows has none.
+fn shown_arguments(
+    plan: &Plan,
+    parent: Option<NodesId>,
+    arm: Option<ArmsId>,
+    entered: &mut BTreeSet<u32>,
+    arguments: &mut Vec<Code>,
+) {
+    if !crate::regions::included(plan, parent, arm) {
+        return;
+    }
+    for (id, _) in plan.nodes_at(parent, arm) {
+        shown_arguments(plan, Some(NodesId(id as u32)), arm, entered, arguments);
+    }
+    for (_, region) in plan.regions_at(parent, arm) {
+        for arm in region.arms.iter() {
+            shown_arguments(plan, None, Some(arm), entered, arguments);
+        }
+    }
+    for (id, used) in plan.uses_at(parent, arm) {
+        arguments.extend(used.args.iter().map(|id| plan.arg(id).expr));
+        let frame = plan.use_frame(exact_plan::ComponentUsesId(id as u32));
+        if let Some(slot) = frame.and_then(|frame| frame.slot_arm) {
+            shown_arguments(plan, None, Some(slot), entered, arguments);
+        }
+        if entered.insert(used.def.0) {
+            let body = plan.component_def(used.def).arm;
+            shown_arguments(plan, None, Some(body), entered, arguments);
         }
     }
 }
@@ -677,7 +720,10 @@ pub(crate) fn row_plan(
         values: mut deps,
         router,
     } = visit_inputs(plan, NodesId(id as u32), scope, all)?;
-    leaf_inputs(&mut deps, &fast);
+    for slot in &fast {
+        deps.push(format!("s{slot}"));
+    }
+    argument_inputs(plan, id, &mut deps);
     if plan.router.is_some()
         && (navigation
             || crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::NavigationKey)
@@ -750,7 +796,9 @@ pub(crate) fn options(
     let (all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     let fast = crate::leaf_updates::indices(plan, &all);
     let mut deps = subtree_inputs(plan, all, scope, navigation)?;
-    leaf_inputs(&mut deps, &fast);
+    for slot in fast {
+        deps.push(format!("s{slot}"));
+    }
     let body = if scope.flat {
         children
     } else {
@@ -774,6 +822,7 @@ pub(crate) fn hidden(
     let node = plan.node(NodesId(id as u32));
     let (codes, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     let mut deps = inputs(plan, codes, scope)?;
+    argument_inputs(plan, id, &mut deps);
     if plan.router.is_some() && navigation {
         deps.push("nav".into());
     }

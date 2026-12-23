@@ -721,6 +721,13 @@ fn each_split_route_publishes_what_its_view_uses() {
     for words in [words.replace("\n  second", "\n    second"), words] {
         template(&words);
     }
+    // Without a resource, nothing asks which requests a send replaced.
+    template(&two_pages(
+        "",
+        "type Saved = { ok: bool }\nsource save(count: number) -> Saved:\n  url \"https://api.example/save\"\n  method \"POST\"\n  body json\n",
+        "  state count = 0\n  mutation liked as shape Saved\n  mutation seen as shape Saved parallel\n  action like:\n    send liked = save(count)\n    count = count + 1\n  action see:\n    send seen = save(count)\n",
+        "        button \"Like\" press=like\n        button \"See\" press=see\n        text `${count}`\n",
+    ));
     let mut selection = two_pages(
         "tab ",
         "",
@@ -730,6 +737,32 @@ fn each_split_route_publishes_what_its_view_uses() {
     // A variable range can use the selection patch only outside the route guard.
     selection.push_str("      column:\n        for i in range(count) key=i:\n          text (selected == i ? \"Selected\" : \"Other\")\n");
     assert!(template(&selection).contains("pickRange("));
+}
+
+/// A page redraws for a string only where one of its own components takes it.
+#[test]
+fn a_page_ignores_what_the_components_of_other_pages_read() {
+    let mut source = two_pages(
+        "tab ",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        button \"Next\" press=next\n        Badge(label=word)\n        Badge(label=\"fixed\")\n",
+    );
+    source.push_str("      column:\n        for i in range(5) key=i:\n          text word\ncomponent Badge(label: string):\n  view:\n    text label\n");
+    let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
+    let (dir, built) = crate::tests::build_app(app, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let root_reads_word = |file: &str| {
+        let page = std::fs::read_to_string(dir.path().join("out").join(file)).unwrap();
+        let root = page.split("kept('n0',k,[").nth(1).unwrap();
+        root.split(']')
+            .next()
+            .unwrap()
+            .split(',')
+            .any(|v| v == "s0")
+    };
+    assert!(!root_reads_word("index.html"));
+    assert!(root_reads_word("second/index.html"));
 }
 
 /// Only the second route shows the resource, and it starts the request on entry.

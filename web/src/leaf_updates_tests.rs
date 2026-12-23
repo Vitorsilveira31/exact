@@ -95,21 +95,37 @@ fn only_passive_resource_items_elide_scopes_in_release() {
 }
 
 #[test]
-fn a_row_depends_on_the_arguments_of_its_components() {
+fn only_the_row_of_a_component_depends_on_its_arguments() {
     // Two uses keep the component. The compiler inlines one.
-    let depends = |label: &str| {
+    let rows = |label: &str| {
         let compiled = fixture(&format!(
-            "component App:\n  state word = \"a\"\n  derive loud = `${{word}}!`\n  action next:\n    word = `${{word}}b`\n  view:\n    column:\n      button \"Next\" press=next\n      Badge(label={label})\n      Badge(label=\"fixed\")\n      for i in range(3) key=i:\n        text word\ncomponent Badge(label: string):\n  view:\n    text label\n"
+            "component App:\n  state word = \"a\"\n  derive loud = `${{word}}!`\n  action next:\n    word = `${{word}}b`\n  view:\n    column:\n      button \"Next\" press=next\n      column:\n        Badge(label={label})\n        Badge(label=\"fixed\")\n      column:\n        for i in range(3) key=i:\n          text word\ncomponent Badge(label: string):\n  view:\n    text label\n"
         ));
         let plan = Plan::new(&compiled);
         plan.facts.binding_graph.set(true);
         assert!(enabled(&plan), "{label}");
-        let (codes, _) = crate::bindings::codes(&plan, Some(NodesId(0)), None);
-        crate::bindings::subtree_inputs(&plan, codes, &Default::default(), false)
-            .unwrap()
-            .contains(&"s0".into())
+        let rows = plan.nodes_at(Some(NodesId(0)), None).map(|(id, _)| {
+            let scope = Default::default();
+            let row = crate::bindings::row_plan(&plan, id, &scope, false).unwrap();
+            let reads = row.deps.contains(&"s0".into());
+            // A pane that can be covered has a cache of its own.
+            let mut census = crate::census::Census::default();
+            let pane = crate::bindings::hidden(
+                &plan,
+                id,
+                &scope,
+                ",inert:covered",
+                false,
+                "rows".into(),
+                &mut census,
+            );
+            assert_eq!(pane.unwrap().contains("s0"), reads, "{label}");
+            reads
+        });
+        rows.collect::<Vec<_>>()
     };
-    assert!(!depends("\"fixed\""));
-    assert!(depends("word"));
-    assert!(depends("loud"));
+    // The button, the badges and the list.
+    assert_eq!(rows("\"fixed\""), [false, false, false]);
+    assert_eq!(rows("word"), [false, true, false]);
+    assert_eq!(rows("loud"), [false, true, false]);
 }
