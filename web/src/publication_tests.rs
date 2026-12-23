@@ -322,6 +322,13 @@ component App:
     let chosen = "background-color:var(--exact-ground,#f0b429ff)";
     check(&choice("#102a43"), chosen, true);
     check(&choice("#00000000"), chosen, true);
+    // The variable takes no word that would unset it.
+    let cleared = publish(&format!(
+        "column {}:\n      button \"Flip\" press=flip",
+        choice("unset")
+    ));
+    assert!(cleared.contains("if(c==='unset')c='';"));
+    check(&choice("unset"), chosen, true);
     // The body would show through these, or show where they end.
     check(&choice("#102a4380"), "", false);
     let fading = format!(
@@ -346,6 +353,7 @@ component App:
         r#"display="none""#,
         r#"overflow="auto" resize="horizontal""#,
         "margin=8",
+        r#"margin="1em" font-size=(on ? 16 : 0)"#,
         "border-radius=8",
         "opacity=0.5",
         r#"filter="opacity(0.5)""#,

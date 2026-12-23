@@ -10,7 +10,7 @@ use exact_kernel_style::{
     StyleId::{self, *},
     StyleProps,
 };
-use exact_plan::{bytecode::is_literal, BindingKind, BindingsRow, NodesId, NodesRow, Value};
+use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Value};
 
 #[derive(Default)]
 pub(crate) struct Ground {
@@ -121,7 +121,15 @@ fn always(
         }
         Ok(String::new())
     };
-    finite(plan, row.expr, &scope, &mut leaf).is_ok()
+    match fixed(plan, row) {
+        Some(value) => leaf(&value).is_ok(),
+        None => finite(plan, row.expr, &scope, &mut leaf).is_ok(),
+    }
+}
+
+/// The one value that a style has for the life of the page.
+fn fixed(plan: &Plan, row: &BindingsRow) -> Option<Value> {
+    bindings::fixed_value(plan, row.expr).or_else(|| bindings::constant_value(plan, row.expr))
 }
 
 pub(crate) fn of(
@@ -146,11 +154,7 @@ pub(crate) fn of(
     };
     let tuples = mode::control_tuples(plan, site);
     let modes = tuples.len() > 1;
-    let state = |b: &BindingsRow| {
-        live && !is_literal(plan, plan.code(b.expr))
-            && bindings::fixed_value(plan, b.expr).is_none()
-            && bindings::constant_value(plan, b.expr).is_none()
-    };
+    let state = |b: &BindingsRow| live && fixed(plan, b).is_none();
     // The root's own styles count by each value they can have, and so do its hover and focus looks.
     let fills = |b: &BindingsRow, look: bool| {
         let id = StyleId::from_bit(b.id.into()).expect("validated style");
@@ -160,11 +164,11 @@ pub(crate) fn of(
         // query has only its value for a mouse left.
         let media = census.pointer.style(site.0, id);
         let paints = matches!(id, BackgroundColor | ColorScheme) && (look || media);
-        let varies = look || modes || state(b);
+        // On a live page the styles count as written. A length in `em` is zero while the font is.
         !paints
             && !(media && covers(id, style).is_some())
             && (look || passes(Some(style)))
-            && (!varies || always(plan, b, &tuples, &mut passes))
+            && (!(look || modes || live) || always(plan, b, &tuples, &mut passes))
     };
     let own = crate::plan::bindings(plan, &node).filter(|b| b.kind == BindingKind::Style);
     let looks = plan.looks.iter().filter(|look| look.node == site);
@@ -204,7 +208,11 @@ pub(crate) fn of(
                 pinned,
                 "if(c.startsWith('var(--exact-mode-'))c=getComputedStyle(e).getPropertyValue(c.slice(4,-1));",
             );
-            follow = format!("let c=e.style.backgroundColor;{own}r.style.setProperty('--exact-ground',c||'transparent');");
+            // This word would unset the variable, and with it bring back the first color.
+            let word = |s: &str| s.trim().eq_ignore_ascii_case("unset");
+            let unset = plan.strings.iter().any(word);
+            let unset = pick(unset, "if(c==='unset')c='';");
+            follow = format!("let c=e.style.backgroundColor;{own}{unset}r.style.setProperty('--exact-ground',c||'transparent');");
             // An edit of the color changes the root alone, so its page doesn't state it.
             let color = styles::value(style, BackgroundColor, Printer::Color, plan)?;
             let color = optional(!edited, || format!(",{color}"));
