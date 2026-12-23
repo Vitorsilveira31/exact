@@ -218,7 +218,7 @@ impl Session {
             return false;
         }
         #[cfg(exact_android_open_url)]
-        if !self.open_urls.1.is_empty() {
+        if !self.launches.1.is_empty() {
             return false;
         }
         #[cfg(exact_native)]

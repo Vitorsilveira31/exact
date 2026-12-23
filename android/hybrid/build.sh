@@ -562,89 +562,34 @@ fi
 if [ "$has_haptics" = 1 ]; then
     rustflags="--cfg exact_android_haptics $rustflags"
 fi
+# Each option names its part of the version map and the JNI functions that it exports.
+jni_exports="Java_exact_android_Native_*;"
 for option in \
-    "$has_dialogs:dialogs" \
-    "$has_popovers:popovers" \
-    "$has_layout_motion:layout" \
-    "$has_ibc:ibc" \
-    "$has_colour_roles:colours" \
-    "$has_hrefs:hrefs" \
-    "$has_native_views:native-views" \
-    "$has_local_calls:calls" \
-    "$has_clipboard:clipboard" \
-    "$has_root_settings:settings" \
-    "$has_wakelock:wake" \
-    "$has_wall_clock:wall-clock" \
-    "$has_page:page" \
-    "$has_image_sizes:images" \
-    "$has_placement:placement" \
-    "$has_open_url:url" \
-    "$has_haptics:haptics"
+    "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
+    "$has_popovers:popovers:Java_exact_android_PopoverNative_dismissPopover;" \
+    "$has_layout_motion:layout:Java_exact_android_LayoutNative_*;" \
+    "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
+    "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
+    "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \
+    "$has_native_views:native-views:Java_exact_android_ExactNativeViewHost_nativeCapability; Java_exact_android_NativeMeasurement_report;" \
+    "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
+    "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
+    "$has_root_settings:settings:Java_exact_android_SettingsNative_createApp;" \
+    "$has_wakelock:wake:Java_exact_android_power_WakeNative_takeDelta;" \
+    "$has_wall_clock:wall-clock:Java_exact_android_WallClockNative_*;" \
+    "$has_page:page:Java_exact_android_PageNative_set;" \
+    "$has_image_sizes:images:Java_exact_android_images_ImageNative_report;" \
+    "$has_placement:placement:Java_exact_android_PlacementNative_*;" \
+    "$has_open_url:url:Java_exact_android_OpenUrlNative_take;" \
+    "$has_haptics:haptics:Java_exact_android_HapticNative_take;"
 do
     if [ "${option%%:*}" = 1 ]; then
-        jni_map_file="${jni_map_file%.map}-${option#*:}.map"
+        option=${option#*:}
+        jni_map_file="${jni_map_file%.map}-${option%%:*}.map"
+        jni_exports="$jni_exports ${option#*:}"
     fi
 done
-{
-    echo "{"
-    echo "  global:"
-    echo "    Java_exact_android_Native_*;"
-    if [ "$has_image_sizes" = "1" ]; then
-        echo "    Java_exact_android_images_ImageNative_report;"
-    fi
-    if [ "$has_placement" = "1" ]; then
-        echo "    Java_exact_android_PlacementNative_*;"
-    fi
-    if [ "$has_open_url" = 1 ]; then
-        echo "    Java_exact_android_OpenUrlNative_take;"
-    fi
-    if [ "$has_haptics" = 1 ]; then
-        echo "    Java_exact_android_HapticNative_take;"
-    fi
-    if [ "$has_root_settings" = 1 ]; then
-        echo "    Java_exact_android_SettingsNative_createApp;"
-    fi
-    if [ "$has_wakelock" = 1 ]; then
-        echo "    Java_exact_android_power_WakeNative_takeDelta;"
-    fi
-    if [ "$has_wall_clock" = "1" ]; then
-        echo "    Java_exact_android_WallClockNative_*;"
-    fi
-    if [ "$has_page" = "1" ]; then
-        echo "    Java_exact_android_PageNative_set;"
-    fi
-    if [ "$has_clipboard" = "1" ]; then
-        echo "    Java_exact_android_ClipboardNative_*;"
-    fi
-    if [ "$has_layout_motion" = "1" ]; then
-        echo "    Java_exact_android_LayoutNative_*;"
-    fi
-    if [ "$has_dialogs" = "1" ]; then
-        echo "    Java_exact_android_DialogNative_*;"
-    fi
-    if [ "$has_popovers" = 1 ]; then
-        echo "    Java_exact_android_PopoverNative_dismissPopover;"
-    fi
-    if [ "$has_ibc" = "1" ]; then
-        echo "    Java_exact_android_IbexNative_*;"
-    fi
-    if [ "$has_colour_roles" = "1" ]; then
-        echo "    Java_exact_android_DynamicPaletteNative_*;"
-    fi
-    if [ "$has_hrefs" = "1" ]; then
-        echo "    Java_exact_android_HrefNative_*;"
-    fi
-    if [ "$has_native_views" = "1" ]; then
-        echo "    Java_exact_android_ExactNativeViewHost_nativeCapability;"
-        echo "    Java_exact_android_NativeMeasurement_report;"
-    fi
-    if [ "$has_local_calls" = 1 ]; then
-        echo "    Java_exact_android_LocalCalls_*;"
-    fi
-    echo "  local:"
-    echo "    *;"
-    echo "};"
-} > "$stage/jni.map"
+printf '{\n  global: %s\n  local: *;\n};\n' "$jni_exports" > "$stage/jni.map"
 if ! cmp -s "$stage/jni.map" "$jni_map_file" 2>/dev/null; then
     jni_map_tmp=$(mktemp "$storage/.jni-map.XXXXXX")
     cp "$stage/jni.map" "$jni_map_tmp"

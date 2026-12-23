@@ -92,7 +92,13 @@ impl Session {
         for command in commands {
             match command {
                 #[cfg(exact_android_open_url)]
-                OpenUrl(url) => self.launches.1.push(url),
+                OpenUrl(url) => {
+                    // NUL marks a share. The Activity refuses an empty URL in its place.
+                    let marked = cfg!(exact_android_share) && url.starts_with('\0');
+                    self.launches
+                        .1
+                        .push(if marked { String::new() } else { url });
+                }
                 // NUL starts no URL, so it marks a share and ends the title.
                 #[cfg(exact_android_share)]
                 Share(request) => {

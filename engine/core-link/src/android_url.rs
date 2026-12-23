@@ -29,7 +29,8 @@ pub fn android_open_url(
         let reason = "openURL and share require the standalone Android hybrid host.";
         return Err(refuse(reason));
     }
-    let Some(schemes) = manifest.pointer("/open_url/schemes") else {
+    let schemes = manifest.pointer("/open_url/schemes").filter(|_| opens);
+    let Some(schemes) = schemes else {
         return Ok(Some(Vec::new()));
     };
     let grant = |value: &Value| {

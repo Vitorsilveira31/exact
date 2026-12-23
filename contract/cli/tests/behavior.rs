@@ -229,7 +229,12 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
             .check_target(path, Some(host), &mut Default::default())
             .unwrap();
     }
-    let words = source.replace("files=", "text=");
+    let words = r#"component App:
+  action send:
+    share(title="Notes", text="Hello", url="https://example.com/")
+  view:
+    button "Share" press=send
+"#;
     session.set_contract_overlay(path, words);
     session
         .check_target(path, Some("android"), &mut Default::default())

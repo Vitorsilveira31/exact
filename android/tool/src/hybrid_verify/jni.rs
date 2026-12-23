@@ -70,6 +70,8 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
             open_url_required(plan) || share_required(plan),
             &["take"],
         ),
+        // The sheet reads from OpenUrlNative too, so its own class tells the two readers apart.
+        ("ShareKt", share_required(plan), &[]),
         ("ShareStubKt", false, &[]),
     ];
     let exports: HashSet<_> = symbols
