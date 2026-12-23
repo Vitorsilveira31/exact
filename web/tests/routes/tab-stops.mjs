@@ -702,8 +702,16 @@ export function tabStopTests({test,tab,afterAll}) {
         await mountFragment(p,readFileSync(join(output,'local-fragment-recovery',mode,'index.html'),'utf8'),shadow);
         await p.evaluate("embeddedTabs.querySelector('[data-testid=first]').focus()");
         await key(p,'Enter');
-        assert.equal(await p.evaluate('embeddedTabs.getRootNode().activeElement?.dataset.testid'),'last');
+        const inside='embeddedTabs.getRootNode().activeElement?.dataset.testid';
+        assert.equal(await p.evaluate(inside),'last');
         await walk(p,'before','one','two','inner-0');
+        const menu="embeddedTabs.querySelector('[role=menu]')";
+        await p.evaluate(`document.activeElement.blur();${menu}.showPopover()`);
+        await settle(p);
+        assert.equal(await p.evaluate(inside),'open','a menu takes the focus from the page');
+        await p.evaluate(`${menu}.hidePopover();${node('before')}.focus();${menu}.showPopover()`);
+        await settle(p);
+        assert.equal(await active(p),'before','a menu leaves a control outside its fragment');
       }),300000);
     }
     for(const [name,run] of Object.entries(embeddedFocus)){

@@ -59,7 +59,7 @@ new MutationObserver(records=>{
 root.addEventListener('toggle',({target:p})=>{
     scan(p,update);
     const from=doc.activeElement;
-    if(p.role==='menu'&&p.popover==='auto'&&!p.contains(from)&&(from===doc.body||from?.popoverTargetElement===p))
+    if(p.role==='menu'&&p.popover==='auto'&&!p.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===p))
         state.get(p)?.all.find(eligible)?.focus();
 },true);
 scan(root,update);

@@ -115,10 +115,14 @@ const REMOVABLE: &str = r#"component App:
   action remove:
     visible = false
   view:
-    row role="tablist":
-      if visible:
-        button "First" role="tab" press=remove testId="first"
-      button "Last" role="tab" testId="last"
+    main:
+      row role="tablist":
+        if visible:
+          button "First" role="tab" press=remove testId="first"
+        button "Last" role="tab" testId="last"
+      column role="menu" popover="auto" aria-label="File":
+        button "Open" role="menuitem" testId="open"
+        button "Save" role="menuitem" testId="save"
 "#;
 
 const PLAIN: &str = r#"component App
