@@ -1176,8 +1176,13 @@ for (const own of [false, true]) for (const dev of [false, true]) test(`typing c
   let browser;
   try {
     writeFileSync(join(app, 'app.json'), '{"app":{"id":"dev.exact.rows","name":"Rows"}}');
-    if (own) writeFileSync(join(app, 'app.ts'), `export const listRows = (turn: number) =>
-  Array.from({length: 50}, (_, id) => ({id: String(id), name: 'Row ' + id}))
+    // The app's own answer has its records at their ids, and nothing at 0.
+    const length = own ? 51 : 50;
+    if (own) writeFileSync(join(app, 'app.ts'), `export const listRows = (turn: number) => {
+  const rows: {id: string, name: string}[] = [];
+  for (let id = 1; id <= 50; id++) rows[id] = {id: String(id), name: 'Row ' + id};
+  return rows;
+};
 `);
     writeFileSync(join(app, 'app.contract'), `type Row = { id: string, name: string }
 ${own ? '' : `source listRows(turn: number) -> Row[]:
@@ -1196,7 +1201,7 @@ component App:
     column:
       input value=query input=typed aria-label="Find"
       button "Again" press=again
-      text \`\${pending(rows) ? "asking" : "answer"} \${turn}: \${found.length} of \${rows.length}\` testId="status"
+      text \`\${pending(rows) ? "asking" : failed(rows) ? "failed" : "answer"} \${turn}: \${found.length} of \${rows.length}\` testId="status"
       for row in found key=row.id:
         text row.name
 `);
@@ -1223,7 +1228,7 @@ component App:
     });
     await page.goto('https://rows.example/');
     const status = page.getByTestId('status');
-    await status.filter({hasText: 'answer 0: 50 of 50'}).waitFor();
+    await status.filter({hasText: `answer 0: 50 of ${length}`}).waitFor();
     const typing = () => page.getByLabel('Find').evaluate(field => ['R', ''].map(text => {
       looks = 0;
       field.value = text;
@@ -1232,7 +1237,7 @@ component App:
     }));
     const first = await typing();
     await page.getByRole('button', {name: 'Again'}).click();
-    await status.filter({hasText: 'answer 1: 50 of 50'}).waitFor();
+    await status.filter({hasText: `answer 1: 50 of ${length}`}).waitFor();
     expect(await typing()).toEqual(first);
     expect(errors).toEqual([]);
   } finally {

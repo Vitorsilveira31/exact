@@ -1,5 +1,5 @@
 [turn_numbers]
 # Row-owned decimal caches link only with field parsing. Equal decoded records also link with
 # caches whose reads can be asked again.
-raw = 510
+raw = 527
 brotli = 267
