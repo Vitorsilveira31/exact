@@ -177,9 +177,14 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
                 None => matches!(value, Value::Number(n) if n >= 0.),
             })
     };
+    // Past its `max-height`, a row that doesn't clip paints over the rows after it.
+    let spills = kind != Some(Image)
+        && !allows(&row, MaxHeight, &["none"])
+        && !one_of(&row, OverflowY, &["hidden", "clip", "auto", "scroll"]);
     (plan.regions_at(None, Some(arm)).next().is_none()
         && (passive || matches!(tag.as_str(), "a" | "button"))
         && in_flow(&row)
+        && !spills
         && ![Height, MinHeight, MaxHeight].into_iter().any(relative)
         && ![MarginTop, MarginBottom].into_iter().any(overlaps)
         && allows(&row, Display, &["block", "flex", "grid"]))
