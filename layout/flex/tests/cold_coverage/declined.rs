@@ -459,3 +459,85 @@ fn a_resize_of_items_sized_by_their_content_stays_on_the_fast_path() {
         assert!(works[1..].iter().all(|&(_, steps)| steps == 0), "{works:?}");
     }
 }
+
+/// Growing items inside each other, whose flex base sizes are their content heights, are laid
+/// out once each while that content fits, and no more than twice where it does not.
+#[test]
+fn growing_boxes_inside_each_other_are_laid_out_at_the_height_left_to_them() {
+    let growing = |basis| BoxStyle {
+        flex_grow: 1.,
+        flex_basis: basis,
+        flex_shrink: 0.,
+        ..plain(FlexDirection::Column)
+    };
+    let cost = |basis, height| {
+        let build = || {
+            let root_style = BoxStyle {
+                size: [300., 400.].map(LengthValue::Px),
+                ..plain(FlexDirection::Column)
+            };
+            let (mut tree, root) = flat(root_style, &[]);
+            let mut at = root;
+            for _ in 0..12 {
+                at = tree.insert(Some(at), growing(basis));
+                tree.insert(Some(at), sized([20., 10.].map(LengthValue::Px)));
+            }
+            tree.insert(Some(at), sized([20., height].map(LengthValue::Px)));
+            (tree, root)
+        };
+        check(build);
+        let (tree, root) = build();
+        works(tree, root, &[310., 290.])
+    };
+    let zero = cost(LengthValue::Px(0.), 16.);
+    assert_eq!(cost(LengthValue::Auto, 16.), zero);
+    let tall = cost(LengthValue::Auto, 500.);
+    assert!(
+        tall.iter()
+            .zip(&zero)
+            .all(|(tall, zero)| tall.0 <= 2 * zero.0),
+        "{tall:?} against {zero:?}"
+    );
+}
+
+/// Whether a box reads its height takes a search of the boxes in it. A resize asks that of
+/// the same boxes as the one before, and keeps what it found.
+#[test]
+fn a_resize_keeps_which_boxes_read_their_height() {
+    let mut inner = sized([LengthValue::Px(20.), LengthValue::Percent(1.)]);
+    inner.position = Position::Absolute;
+    let root_style = BoxStyle {
+        size: [300., 400.].map(LengthValue::Px),
+        ..plain(FlexDirection::Column)
+    };
+    let (mut tree, root) = flat(root_style, &[]);
+    let holder = BoxStyle {
+        position: Position::Relative,
+        ..rigid(FlexDirection::Column)
+    };
+    let outer = tree.insert(Some(root), rigid(FlexDirection::Column));
+    let holder = tree.insert(Some(outer), holder);
+    tree.insert(Some(holder), sized([40., 16.].map(LengthValue::Px)));
+    tree.insert(Some(holder), inner);
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = flex_factory;
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    let mut known = vec![];
+    for width in [300., 310.] {
+        job.begin_txn();
+        let mut style = job.tree().style(root).clone();
+        style.size[0] = LengthValue::Px(width);
+        job.txn_set_style(root, style);
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let gen = job.tree().natural_gen().unwrap();
+        known.push([4, 5].map(|slot| job.arena().natural_flag(outer, gen, slot)));
+    }
+    assert_eq!(known, [[None, None], [None, Some(false)]]);
+}

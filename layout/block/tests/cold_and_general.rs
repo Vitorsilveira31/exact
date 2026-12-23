@@ -51,6 +51,9 @@ impl MeasureLeaf for Words {
     fn natural_block_is_final(&self) -> bool {
         true
     }
+    fn text_can_overflow(&self) -> bool {
+        true
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(units(200));
         let fit = (width.raw() / 64 / 40).max(1);
@@ -58,6 +61,7 @@ impl MeasureLeaf for Words {
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
         metrics.baseline = Some(units(16));
+        metrics.widest_line = width.max(units(40));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
@@ -69,6 +73,7 @@ struct Node(BoxStyle, bool, Vec<Node>);
 
 /// An image of 40 by 20.
 fn image(mut s: BoxStyle) -> Node {
+    s.aspect_ratio = Some(AspectRatio::new(2., 1.));
     s.leaf_sizing = LeafSizing::Replaced {
         ratio_from_host: true,
     };
@@ -1409,5 +1414,13 @@ fn a_negative_margin_takes_the_gap_after_a_grid_lanes_item() {
             [0., 8., 100., 1.],
             [0., 12., 100., 0.],
         ],
+    );
+}
+
+#[test]
+fn a_text_fills_a_flow_root() {
+    assert_boxes(
+        node(style(Display::FlowRoot), vec![text(BoxStyle::default())]),
+        &[[0., 0., 320., 16.], [0., 0., 320., 16.]],
     );
 }

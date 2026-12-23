@@ -742,24 +742,30 @@ where
         *self.window.fold()
     }
 
-    /// Project only the primary scroll views referenced by the published route bars.
+    /// Publish primary scrolls and multiline fields with matching inset reads.
+    /// A zero credit still needs a slot for a later same-revision update.
     #[cfg(exact_native)]
     pub fn navigation_scroll_clearances(&self) -> Vec<(u32, NavigationClearance)> {
         let snapshot = self.view.scene.snapshot();
-        // A named scroll also needs its local clearance with the default window fit.
-        snapshot
+        let measured = |node| self.navigation_clearance(snapshot.header.revision, node);
+        let primary = snapshot
             .rows::<exact_scene::Chrome>()
             .values()
+            .filter_map(|(row, _)| (row.scroll != 0).then_some(row.scroll));
+        let editors = snapshot
+            .rows::<exact_scene::FieldHints>()
+            .values()
             .filter_map(|(row, _)| {
-                let node = row.scroll;
-                if node == 0 {
+                let item = snapshot.item(row.node)?;
+                if item.node.flags & exact_scene::flag::FIELDMULTILINE == 0 {
                     return None;
                 }
-                Some((
-                    node,
-                    self.navigation_clearance(snapshot.header.revision, node)?,
-                ))
-            })
+                let value = measured(row.node)?;
+                (value.edges != 0).then_some((row.node, value))
+            });
+        primary
+            .filter_map(|node| Some((node, measured(node)?)))
+            .chain(editors)
             .collect()
     }
 
@@ -778,15 +784,20 @@ where
     /// The document root owns the window fit, even when a nested route declares its own.
     #[cfg(exact_native)]
     pub fn viewport_cover(&self) -> bool {
-        let snapshot = self.view.scene.snapshot();
-        if snapshot.header.revision == 0 {
+        let Some(session) = &self.session else {
             return exact_core_plan::native_tables::opening_viewport_cover(&self.plan);
-        }
-        snapshot
-            .roots()
+        };
+        // The host fits an opened route before taking its first scene.
+        self.view
+            .sites
+            .roots
             .first()
-            .and_then(|&root| snapshot.row::<exact_scene::ViewportFit>(root))
-            .is_some_and(|(row, _)| row.cover != 0)
+            .and_then(|&root| session.reader().get(root))
+            .and_then(|row| row.properties.carried())
+            .and_then(|set| {
+                carried::column_text(set.as_ref(), PropId::ViewportFit).map(|word| *word == "cover")
+            })
+            .unwrap_or(false)
     }
 
     /// Monotonic layout pass stamp for host diagnostics.
