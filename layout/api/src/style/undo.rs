@@ -28,7 +28,21 @@ pub(super) struct SharedStyleMeta {
 }
 
 impl BoxStyle {
+    /// Whether `other` differs only in the pixels of its size (`LayoutTree::natural_gen`).
+    fn same_but_for_pixels(&self, other: &Self) -> bool {
+        let pixels = |v: LengthValue| v.is_nonneg_finite_px();
+        (0..2)
+            .all(|i| self.size[i] == other.size[i] || pixels(self.size[i]) && pixels(other.size[i]))
+            && self.same_but_for_size(other, false)
+            && self.padding == other.padding
+            && self.same_inside(other)
+    }
+
     fn same_outer(&self, other: &Self, ignore_inset: bool) -> bool {
+        self.size == other.size && self.same_but_for_size(other, ignore_inset)
+    }
+
+    fn same_but_for_size(&self, other: &Self, ignore_inset: bool) -> bool {
         self.display == other.display
             && self.writing == other.writing
             && self.text_orientation == other.text_orientation
@@ -37,7 +51,6 @@ impl BoxStyle {
             && self.position == other.position
             && self.hypothetical_inline == other.hypothetical_inline
             && self.part == other.part
-            && self.size == other.size
             && self.min_size == other.min_size
             && self.max_size == other.max_size
             && self.margin == other.margin
@@ -72,7 +85,11 @@ impl BoxStyle {
     ) -> bool {
         self.same_outer(other, ignore_inset)
             && (ignore_padding || self.padding == other.padding)
-            && self.border == other.border
+            && self.same_inside(other)
+    }
+
+    fn same_inside(&self, other: &Self) -> bool {
+        self.border == other.border
             && self.flex_direction == other.flex_direction
             && self.flex_wrap == other.flex_wrap
             && self.justify_content == other.justify_content
@@ -619,6 +636,7 @@ impl SimpleTree {
                 }
             }
         }
+        let resized = old == new && self.style(k).same_but_for_pixels(&style);
         let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new_h =
             cached_meta.map_or_else(|| Self::style_hints(&style, &self.calc, &new), |m| m.1);
@@ -676,7 +694,9 @@ impl SimpleTree {
         if let Some(p) = self.parent(k).filter(|_| local && !stay_local) {
             self.touch_local(p);
         }
-        self.bump_natural_gen();
+        if !resized {
+            self.bump_natural_gen();
+        }
         if stay_local {
             StyleChangeKind::SelfOnly
         } else {
@@ -1069,6 +1089,9 @@ impl SimpleTree {
                 s.aspect_ratio.is_some()
                     || s.writing.mode != WritingMode::HorizontalTb
                     || s.block.is_some()
+                    || s.leaf_sizing.is_replaced()
+                        && s.size[0].is_auto_or_intrinsic()
+                        && deps.reads_basis(1, false)
                     || (matches!(s.display, Display::Flex | Display::InlineFlex)
                         && s.flex_direction.is_column()
                         && s.flex_wrap != FlexWrap::Nowrap),

@@ -963,6 +963,14 @@ component App:
             assert_eq!(paid.bottom, if reaches && clears { bottom } else { 0. });
             assert_eq!([paid.top, paid.right, paid.left], [0.; 3]);
             assert!(engine.scroll_terms(revision, field.node).is_none());
+            let projected = engine.navigation_scroll_clearances();
+            if reaches && clears {
+                assert_eq!(projected.len(), 1);
+                assert_eq!(projected[0].0, field.node);
+                assert_eq!(projected[0].1.credit.bottom, bottom);
+            } else {
+                assert!(projected.is_empty());
+            }
             let edge = slot.1 + height;
             assert_eq!(edge, if reaches { owner.height } else { safe_bottom });
             let text_bottom = edge - insets.bottom;
@@ -971,4 +979,30 @@ component App:
             assert_eq!(engine.update_owner(page, Some(owner)), Verdict::Idle);
         }
     }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn editor_projection_retains_a_zero_inset_without_a_padding_row() {
+    let plan = compile(
+        r#"
+component App:
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      textarea testId="note" aria-label="Note" appearance="none" padding=0 padding-bottom="var(--exact-safe-area-inset-bottom, 0px)"
+      input aria-label="Name" padding-bottom="var(--exact-safe-area-inset-bottom, 0px)"
+      text "Label" padding=20
+"#,
+    );
+    let mut engine = grouped::uikit(&plan, host(sample_at(466., 900.).viewport()));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let field = mounted(&mut engine, &scene, "note");
+    assert!(scene.row::<exact_scene::FieldInsets>(field.node).is_none());
+    let projected = engine.navigation_scroll_clearances();
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].0, field.node);
+    assert_eq!(projected[0].1.edges, 4);
+    assert_eq!(projected[0].1.credit.bottom, 0.);
 }

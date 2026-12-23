@@ -69,6 +69,7 @@ struct Node(BoxStyle, bool, Vec<Node>);
 
 /// An image of 40 by 20.
 fn image(mut s: BoxStyle) -> Node {
+    s.aspect_ratio = Some(AspectRatio::new(2., 1.));
     s.leaf_sizing = LeafSizing::Replaced {
         ratio_from_host: true,
     };
@@ -1409,5 +1410,13 @@ fn a_negative_margin_takes_the_gap_after_a_grid_lanes_item() {
             [0., 8., 100., 1.],
             [0., 12., 100., 0.],
         ],
+    );
+}
+
+#[test]
+fn a_text_fills_a_flow_root() {
+    assert_boxes(
+        node(style(Display::FlowRoot), vec![text(BoxStyle::default())]),
+        &[[0., 0., 320., 16.], [0., 0., 320., 16.]],
     );
 }

@@ -477,6 +477,19 @@ component A:
 6:5 [syntax-expected-statement] write `play()` to call the action or command `play`; a name alone is not a statement (`play = expr` assigns a state)
 ```
 
+### `syntax-refused-idiom`
+
+```contract
+component A:
+  state name: string? = none
+  view:
+    text (name?.toUpperCase() ?? "anonymous")
+```
+
+```text
+4:17 [syntax-refused-idiom] `?.` reads a field, and `toUpperCase(…)` is a call: write `match x { case some(v) => some(v.toUpperCase(…)), case none => none }`
+```
+
 ### `syntax-resource-for-with`
 
 ```contract
@@ -703,6 +716,19 @@ component A:
 
 ```text
 4:11 [type-match-subject] `match` needs an option, given `number`
+```
+
+### `type-not-a-record`
+
+```contract
+component A:
+  state name: string? = none
+  view:
+    text `${name?.length ?? 0}`
+```
+
+```text
+4:19 [type-not-a-record] `?.` reads a record's field, and `string` has none: write `match x { case some(v) => some(v.length), case none => none }`
 ```
 
 ### `type-prop`
@@ -1304,6 +1330,26 @@ component A:
 
 ```text
 4:17 [type-arrow-parameters] a `map` callback takes the item and its index, two different names at most: `(item, index) => …`
+```
+
+### `type-match-unreachable`
+
+```contract
+component A:
+  state note: string? = none
+  view:
+    column:
+      match note:
+        some(text):
+          text text
+        _:
+          text "Empty"
+        none:
+          text "None"
+```
+
+```text
+10:9 [type-match-unreachable] match arm is unreachable after wildcard `_`
 ```
 
 ### `type-callback-view`
@@ -2678,6 +2724,20 @@ component A:
 
 ```text
 1:1 [contract-use-unresolved] `use Row from "./row.contract"` needs this file's own path to resolve: compile it with `contract build <file>` (`compile_path`)
+```
+
+### `contract-match-arms`
+
+```contract
+component A:
+  state note: string? = none
+  derive label = match note { case some(text) => text }
+  view:
+    text label
+```
+
+```text
+3:18 [contract-match-arms] `match` on an option needs `case none`, or `case _` for the rest
 ```
 
 ### `contract-sequence-body`

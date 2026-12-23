@@ -294,3 +294,29 @@ fn a_reversed_row_widens_a_flexible_track() {
         ],
     );
 }
+
+/// An item's percentage height is a part of its row, which only a fixed row gives while
+/// the columns are sized. The height of the grid gives none.
+#[test]
+fn a_columns_item_reads_its_height_from_a_fixed_row() {
+    for (rows, [width, height]) in [
+        (vec![], [40., 20.]),
+        (vec![GridTrackSize::Length(px(10.))], [20., 10.]),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[1] = px(10.);
+        grid.justify_content = JustifyContent::Start;
+        grid.grid.rows = rows;
+        let mut full = style(Display::Block);
+        full.size[1] = LengthValue::Percent(1.);
+        let item = node(full.clone(), vec![image(full)]);
+        assert_boxes(
+            node(grid, vec![item]),
+            &[
+                [0., 0., 320., 10.],
+                [0., 0., width, height],
+                [0., 0., width, height],
+            ],
+        );
+    }
+}
