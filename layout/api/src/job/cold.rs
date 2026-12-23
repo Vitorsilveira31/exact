@@ -369,8 +369,8 @@ impl<'a> ColdContext<'a> {
             .caches
             .observation(&node)
             .filter(|o| o.accepted() == self.prev)
-            .map(|o| o.run_serial)
-            .filter(|&s| s != 0 && (joins.is_none_or(|run| run == s)))
+            .and_then(ObservedNode::last_run)
+            .filter(|&s| joins.is_none_or(|run| run == s))
     }
 
     /// Whether the child's observation from the container's last run records all that `obs`

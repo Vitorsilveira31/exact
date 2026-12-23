@@ -241,8 +241,8 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
         InlineControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         SettingsStubKt ScrollSnapStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
-        orientation/ScreenActivityStubKt power/WakeActivityStubKt HapticsStubKt OpenUrlStubKt ShareStubKt ExactGradientsStubKt
-        ExactPickerHostStubKt FieldCommandsStubKt ChildOrderStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+        orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt OpenUrlStubKt ExactGradientsStubKt
+        ExactPickerHostStubKt FieldCommandsStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
         ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))

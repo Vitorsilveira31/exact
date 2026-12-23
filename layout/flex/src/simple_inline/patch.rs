@@ -1038,18 +1038,66 @@ pub(super) fn solve_child_container(
     let held = cold.hold_general(child_space.fixed[0].is_none());
     let general = cold.answers_generally() && !cold.general_held;
     if depth > 0 || !general {
-        let solved = solve_cold_container(
-            child,
-            display,
-            child_space,
-            provisional,
-            ctx,
-            cold,
-            child_prev,
-            budget,
-            depth,
-            validated,
-        );
+        let solved = 'cold: {
+            if display == Display::Flex {
+                if cold.is_declined(child) {
+                    break 'cold None;
+                }
+                let saved = core::mem::replace(&mut cold.prev, child_prev);
+                let obs_mark = cold.obs_mark();
+                let res = solve_simple_flex(
+                    child,
+                    child_space,
+                    None,
+                    provisional,
+                    ctx,
+                    cold,
+                    budget,
+                    depth - 1,
+                    validated,
+                );
+                cold.prev = saved;
+                if res.is_none() {
+                    cold.truncate_obs(obs_mark);
+                }
+                let transient = cold.take_transient_decline();
+                if res.is_none()
+                    && !transient
+                    && depth > 1
+                    && child_space.available[0] != Available::MinContent
+                    && child_space.available[1] != Available::MinContent
+                {
+                    cold.mark_declined(child);
+                }
+                if transient {
+                    cold.mark_transient_decline();
+                }
+                res
+            } else {
+                let solver = match display {
+                    Display::Block => Solver::Block,
+                    Display::Grid | Display::GridLanes => Solver::Grid,
+                    _ => break 'cold None,
+                };
+                let child_ctx = StepContext {
+                    prior: None,
+                    tree: ctx.tree,
+                    arena: ctx.arena,
+                    node: child,
+                    key: None,
+                    child: None,
+                    child_proof: None,
+                    provisional,
+                    shaping: &[],
+                    inline_cache: None,
+                };
+                let qk = QuestionKind::Layout(*child_space);
+                match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget) {
+                    Some(Ok(FrameAnswer::Layout(id))) => Some(id),
+                    _ => None,
+                }
+            }
+        };
         cold.general_held = held;
         if solved.is_some() || !general {
             return solved;
@@ -1059,79 +1107,5 @@ pub(super) fn solve_child_container(
     match cold.answer_generally(child, display.child_solver(), kind, depth, budget)? {
         FrameAnswer::Layout(id) => Some(id),
         FrameAnswer::Intrinsic(_) => None,
-    }
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-fn solve_cold_container(
-    child: NodeKey,
-    display: Display,
-    child_space: &ConstraintSpace,
-    provisional: Option<EstimateRevision>,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-    child_prev: Option<FragmentId>,
-    budget: &mut Budget,
-    depth: u8,
-    validated: bool,
-) -> Option<FragmentId> {
-    if display == Display::Flex {
-        if cold.is_declined(child) {
-            return None;
-        }
-        let saved = core::mem::replace(&mut cold.prev, child_prev);
-        let obs_mark = cold.obs_mark();
-        let res = solve_simple_flex(
-            child,
-            child_space,
-            None,
-            provisional,
-            ctx,
-            cold,
-            budget,
-            depth - 1,
-            validated,
-        );
-        cold.prev = saved;
-        if res.is_none() {
-            cold.truncate_obs(obs_mark);
-        }
-        let transient = cold.take_transient_decline();
-        if res.is_none()
-            && !transient
-            && depth > 1
-            && child_space.available[0] != Available::MinContent
-            && child_space.available[1] != Available::MinContent
-        {
-            cold.mark_declined(child);
-        }
-        if transient {
-            cold.mark_transient_decline();
-        }
-        res
-    } else {
-        let solver = match display {
-            Display::Block => Solver::Block,
-            Display::Grid | Display::GridLanes => Solver::Grid,
-            _ => return None,
-        };
-        let child_ctx = StepContext {
-            prior: None,
-            tree: ctx.tree,
-            arena: ctx.arena,
-            node: child,
-            key: None,
-            child: None,
-            child_proof: None,
-            provisional,
-            shaping: &[],
-            inline_cache: None,
-        };
-        let qk = QuestionKind::Layout(*child_space);
-        match cold.try_answer(solver, &qk, &child_ctx, child_prev, budget)? {
-            Ok(FrameAnswer::Layout(id)) => Some(id),
-            _ => None,
-        }
     }
 }
