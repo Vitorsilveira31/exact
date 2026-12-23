@@ -87,6 +87,9 @@ pub struct IntrinsicInput {
     /// for `min_content` instead of measuring it, and a text leaf asks its host for
     /// no minimum.
     pub max_content_only: bool,
+    /// The caller fits a nested table to these sizes, and does not add them to its own:
+    /// the percentages of the table's columns count.
+    pub fits_nested_table: bool,
 }
 impl IntrinsicInput {
     /// Strip fields that `node` and its subtree cannot read when computing intrinsic sizes.
@@ -295,7 +298,7 @@ pub(crate) struct Storage {
     /// Saved incremental records for Grid Lanes containers; none unless used.
     pub(crate) lanes: Option<Box<dyn crate::lanes::LanesTable>>,
     /// Cached subtree natural-size predicates, keyed by tree `natural_gen`.
-    natural_flags: crate::pages::Pages<(u64, u8)>,
+    natural_flags: crate::pages::Pages<(u64, u16)>,
 }
 
 /// The column records of an arena.
@@ -378,6 +381,15 @@ impl ColumnRecord {
 impl Storage {
     fn retain(&mut self, id: FragmentId) {
         self.fragments.get_mut(&id).expect("unknown fragment").1 += 1
+    }
+    #[inline]
+    fn release(&mut self, id: FragmentId) {
+        let refs = &mut self.fragments.get_mut(&id).expect("unknown fragment").1;
+        if *refs > 1 {
+            *refs -= 1
+        } else {
+            self.pending.push_back(Release::Fragment(id))
+        }
     }
     fn release_space(&mut self, id: SpaceId) {
         let (exclusions, token) = self.spaces.release_edges(id);
@@ -730,13 +742,15 @@ impl FragmentArena {
     }
     #[inline]
     pub fn release(&self, id: FragmentId) {
+        self.store.borrow_mut().release(id)
+    }
+    pub(crate) fn retain_all(&self, ids: impl Iterator<Item = FragmentId>) {
         let mut s = self.store.borrow_mut();
-        let refs = &mut s.fragments.get_mut(&id).expect("unknown fragment").1;
-        if *refs > 1 {
-            *refs -= 1
-        } else {
-            s.pending.push_back(Release::Fragment(id))
-        }
+        ids.for_each(|id| s.retain(id));
+    }
+    pub(crate) fn release_all(&self, ids: impl Iterator<Item = FragmentId>) {
+        let mut s = self.store.borrow_mut();
+        ids.for_each(|id| s.release(id));
     }
     /// Release records containing owned allocations alongside the fragment edges: a
     /// step takes one from the iterator and drops it. An iterator that yields at most
@@ -1004,14 +1018,14 @@ impl FragmentArena {
         if entry_gen != gen {
             return None;
         }
-        let known = 1u8 << (slot * 2);
+        let known = 1u16 << (slot * 2);
         ((bits & known) != 0).then_some((bits & (known << 1)) != 0)
     }
     /// Stores a cached natural-size predicate bit for `node` at tree generation `gen`.
     #[inline]
     pub fn set_natural_flag(&self, node: NodeKey, gen: u64, slot: u8, value: bool) {
         let mut store = self.store.borrow_mut();
-        let known = 1u8 << (slot * 2);
+        let known = 1u16 << (slot * 2);
         let val = if value { known << 1 } else { 0 };
         let entry = store.natural_flags.get_or_insert_with(node, || (gen, 0));
         if entry.0 != gen {
@@ -1019,6 +1033,25 @@ impl FragmentArena {
         } else {
             entry.1 = (entry.1 & !(known << 1)) | known | val;
         }
+    }
+    /// What `find` answers of `node`, kept until the tree's generation changes. It must read
+    /// only what that generation covers (`LayoutTree::natural_gen`).
+    #[inline]
+    pub fn known(
+        &self,
+        tree: &dyn crate::LayoutTree,
+        node: NodeKey,
+        slot: u8,
+        find: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(gen) = tree.natural_gen() else {
+            return find();
+        };
+        self.natural_flag(node, gen, slot).unwrap_or_else(|| {
+            let found = find();
+            self.set_natural_flag(node, gen, slot, found);
+            found
+        })
     }
     #[inline]
     pub(crate) fn clear_natural(&self, node: &NodeKey) {

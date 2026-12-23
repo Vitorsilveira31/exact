@@ -4,6 +4,7 @@
     "id": "org.exact.fixture.duolab",
     "name": "Duo Lab"
   },
+  "packages": ["local/guide-list"],
   "data": [
     "keyboard-screen",
     "focus-on-show",

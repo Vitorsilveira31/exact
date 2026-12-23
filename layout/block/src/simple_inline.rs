@@ -63,7 +63,7 @@ fn simple_child_ok(
             if !info.children.is_empty() {
                 return depth < MAX_BLOCK_INLINE_DEPTH
                     && !info.has_leaf
-                    && plain_align(cs.grid_container.justify_items)
+                    && unaligned(cs.grid_container.justify_items)
                     && !content_alignment::Alignment::new(cs).is_active();
             }
             return !info.has_leaf
@@ -151,7 +151,7 @@ fn try_answer_cold_block_inner(
         || !zero_gutter_overflow(s)
         // A patched port can resume its own rows even when the parent kept an older placement.
         || (s.is_scroll_container() && cold.has_patched(node))
-        || !plain_align(s.grid_container.justify_items)
+        || !unaligned(s.grid_container.justify_items)
         || content_alignment::Alignment::new(s).is_active()
         || info.has_text
         || info.has_leaf
@@ -353,7 +353,7 @@ fn try_answer_cold_block_inner(
             child_space.stretch_fit[1] = metrics.flow_block_fit(inner_h, m.top, m.bottom);
         }
         let slot = prev.map(|pf| (pf, child_idx));
-        let reused = cold.reuse_child(ctx.arena, slot, (ch, &cinfo), &child_space);
+        let reused = cold.reuse_child(ctx, slot, (ch, &cinfo), &child_space);
         let (child_id, child_run, child) = if let Some((id, _)) = reused {
             (id, 0, ctx.arena.read_child(id, cs)?)
         } else {

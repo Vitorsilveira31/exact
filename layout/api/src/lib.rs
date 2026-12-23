@@ -4,7 +4,8 @@
 extern crate alloc;
 
 #[cfg(exact_core_no_std)]
-pub(crate) mod no_std_prelude {
+#[doc(hidden)]
+pub mod no_std_prelude {
     pub use alloc::{
         borrow::ToOwned,
         boxed::Box,
