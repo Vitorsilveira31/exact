@@ -1041,6 +1041,31 @@ fn an_edit_that_is_not_contained_costs_the_same_after_one_that_was() {
     }
 }
 
+/// A line that wraps inside a box of fixed width changes heights and no width. The turn before
+/// asked the boxes above for their widths again, and laid them out as they stood.
+#[test]
+fn a_text_that_wraps_shows_after_a_turn_that_asked_for_widths() {
+    let wide = |width| BoxStyle {
+        size: [width, LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let tree = || {
+        let port = node(wide(px(60.)), vec![text(padded(0.), 1)]);
+        let narrow = node(wide(px(30.)), vec![row(vec![port])]);
+        row(vec![row(vec![narrow])])
+    };
+    let auto = || Edit::Style(2, wide(LengthValue::Auto));
+    for above in [
+        Edit::Style(0, style(Display::Block)),
+        Edit::Style(0, wide(px(30.))),
+        Edit::Style(1, wide(px(30.))),
+    ] {
+        let edits = [auto(), above, Edit::Text(5, 3)];
+        assert_fresh_in(ConstraintSpace::default(), tree(), &edits);
+        assert_fresh(tree(), &edits);
+    }
+}
+
 /// The boundary held two levels below a block that is placed again as it stands.
 #[test]
 fn a_contained_edit_shows_in_a_box_that_is_placed_again() {

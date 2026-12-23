@@ -349,7 +349,7 @@ pub(super) fn fill_minimum(
     Some(min_w)
 }
 
-/// Measures the minimum each deferred leaf of a shrinking line left unread and,
+/// Measures the minimum width each deferred leaf of a shrinking row left unread and,
 /// where its minimum is automatic, its content-based minimum (CSS Flexbox 1 §4.5).
 pub(super) fn fill_deferred_minimums(
     line: &mut [SimpleItem],
@@ -814,21 +814,6 @@ pub(super) fn child_is_simple(
     cinfo: &NodeInfo<'_>,
     depth: u8,
     allowed: u8,
-) -> SubtreeCheck {
-    child_is_simple_inner(tree, arena, parent, a, ch, cinfo, depth, allowed, true)
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn child_is_simple_inner(
-    tree: &dyn LayoutTree,
-    arena: &FragmentArena,
-    parent: &BoxStyle,
-    a: usize,
-    ch: NodeKey,
-    cinfo: &NodeInfo<'_>,
-    depth: u8,
-    allowed: u8,
     recurse_flex: bool,
 ) -> SubtreeCheck {
     let cs = cinfo.style;
@@ -1032,7 +1017,7 @@ pub(super) fn can_simple_flex_subtree(
             continue;
         }
         has_in_flow = true;
-        match child_is_simple(tree, arena, s, a, ch, &cinfo, depth, allowed) {
+        match child_is_simple(tree, arena, s, a, ch, &cinfo, depth, allowed, true) {
             SubtreeCheck::Yes(h) => max_h = max_h.max(h),
             SubtreeCheck::No => {
                 deny();
@@ -1213,7 +1198,7 @@ pub(super) fn validate_flex_children(
             let recurse = !shallow && !clean_prev;
             // A container too deep for the cold path is answered by the general solver.
             let depth = depth.max(u8::from(shallow));
-            match child_is_simple_inner(tree, arena, s, a, ch, &cinfo, depth, allowed, recurse) {
+            match child_is_simple(tree, arena, s, a, ch, &cinfo, depth, allowed, recurse) {
                 SubtreeCheck::Yes(h) => height = height.map(|max| h.max(max)),
                 SubtreeCheck::No => {
                     deny();
