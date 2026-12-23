@@ -271,7 +271,7 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
 fn the_body_takes_the_opaque_background_of_the_root() {
     let publish = |root: &str| {
         crate::expr_tests::build(&format!(
-            "component App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")\n"
+            "keyframes appear:\n  from opacity=0\n  to opacity=1\n\nstyle Faint:\n  :hover:\n    opacity=0.5\n\ncomponent App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    {root}"
         ))
         .unwrap()
     };
@@ -308,10 +308,15 @@ fn the_body_takes_the_opaque_background_of_the_root() {
             "position=\"absolute\"",
             "border-radius=8",
             "opacity=0.5",
+            "filter=\"opacity(0.5)\"",
+            "animation=\"appear 1s\"",
+            "class=Faint",
         ]
         .map(|style| (format!("{style} background-color=\"#102a43\""), "", false)),
     ) {
-        let page = publish(&root);
+        let page = publish(&format!(
+            "column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")\n"
+        ));
         let sheet = page.split_once("</style>").unwrap().0;
         assert_eq!(
             sheet.matches("body{").count(),
@@ -321,4 +326,9 @@ fn the_body_takes_the_opaque_background_of_the_root() {
         assert!(sheet.contains(&format!("body{{{body}")), "{root}: {sheet}");
         assert_eq!(page.contains("new MutationObserver(f)"), follows, "{root}");
     }
+    // The browser gives a picture a size of its own.
+    let picture = publish(
+        "svg viewBox=\"0 0 4 4\" background-color=\"#102a43\":\n      path d=\"M0 0h4v4z\"\n",
+    );
+    assert_eq!(picture.matches("body{").count(), 1);
 }

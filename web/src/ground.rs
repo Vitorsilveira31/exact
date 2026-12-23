@@ -33,6 +33,7 @@ fn covers(id: StyleId, style: &StyleProps) -> bool {
         | TranslatePercent
         | Scale
         | Rotate
+        | Animation
         | AspectRatio
         | BorderRadiusTopLeft
         | BorderRadiusTopRight
@@ -40,6 +41,7 @@ fn covers(id: StyleId, style: &StyleProps) -> bool {
         | BorderRadiusBottomLeft
         | Opacity
         | Visibility
+        | Filter
         | ClipPath
         | MaskImage
         | BackgroundClip => false,
@@ -51,6 +53,42 @@ fn covers(id: StyleId, style: &StyleProps) -> bool {
 pub(crate) struct Ground {
     pub(crate) css: String,
     pub(crate) script: String,
+}
+
+/// Whether the browser makes the element as wide as the page. It sizes a picture, a control or a
+/// run of text by what is in it.
+fn wide(plan: &Plan, node: &NodesRow) -> bool {
+    let element = crate::projection::nodes::plan_element(plan, node);
+    element.is_ok_and(|(tag, _)| {
+        matches!(
+            tag.as_str(),
+            "div"
+                | "main"
+                | "section"
+                | "article"
+                | "aside"
+                | "nav"
+                | "header"
+                | "footer"
+                | "form"
+                | "ul"
+                | "ol"
+                | "li"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+        )
+    })
+}
+
+/// The styles that an element has only while it is hovered or focused.
+fn looks<'a>(plan: &'a Plan, site: NodesId) -> impl Iterator<Item = BindingsRow> + 'a {
+    let own = plan.looks.iter().filter(move |look| look.node == site);
+    own.flat_map(|look| look.bindings.iter())
+        .map(|id| plan.binding(id))
 }
 
 /// The root's color in each appearance, when none shows what is behind it: opaque or clear.
@@ -123,10 +161,16 @@ pub(crate) fn of(
         passes(style) && (!moves(b) || always(plan, b, &tuples, passes))
     };
     // The body would show through a translucent root, and where a smaller one ends.
-    let fills = crate::plan::bindings(plan, &node).all(|b| {
-        let id = StyleId::from_bit(b.id.into()).filter(|_| b.kind == BindingKind::Style);
-        id.is_none_or(|id| holds(&b, &|style| covers(id, style)))
-    });
+    let fills = wide(plan, &node)
+        && crate::plan::bindings(plan, &node).all(|b| {
+            let id = StyleId::from_bit(b.id.into()).filter(|_| b.kind == BindingKind::Style);
+            id.is_none_or(|id| holds(&b, &|style| covers(id, style)))
+        })
+        && looks(plan, site).all(|b| {
+            StyleId::from_bit(b.id.into()).is_some_and(|id| {
+                id != BackgroundColor && always(plan, &b, &tuples, &|style| covers(id, style))
+            })
+        });
     let (Some(background), Some(color)) = (declared(BackgroundColor), whole(style)) else {
         return Ok(Ground::default());
     };
