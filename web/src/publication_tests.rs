@@ -364,9 +364,19 @@ component App:
 
 #[test]
 fn a_media_query_can_change_the_root_background_or_coverage() {
-    for props in [
-        r##"background-color=(device.pointer == "coarse" ? "#102a43" : "#f0b429")"##,
-        r##"width=(device.pointer == "coarse" ? "50%" : "100%") background-color="#f0b429""##,
+    for (props, follows) in [
+        (
+            r##"background-color=(device.pointer == "coarse" ? "#102a43" : "#f0b429")"##,
+            false,
+        ),
+        (
+            r##"width=(device.pointer == "coarse" ? "50%" : "100%") background-color="#f0b429""##,
+            false,
+        ),
+        (
+            r##"padding=(device.pointer == "coarse" ? 20 : 8) background-color="#f0b429""##,
+            true,
+        ),
     ] {
         let page = crate::expr_tests::build(&format!(
             r#"type Device = {{ pointer: string }}
@@ -379,6 +389,6 @@ component App:
         ))
         .unwrap();
         assert!(page.contains("@media (pointer: coarse)"));
-        assert!(!page.contains("body{background-color:"), "{props}");
+        assert_eq!(page.contains("body{background-color:"), follows, "{props}");
     }
 }

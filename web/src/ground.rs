@@ -19,10 +19,10 @@ pub(crate) struct Ground {
 }
 
 /// A short page can fill the canvas. A panel with gutters or holes cannot, nor can one that moves
-/// or fades.
-fn covers(id: StyleId, style: &StyleProps) -> bool {
+/// or fades. `None` is for a style that changes none of this, whatever its value.
+fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
     let value = style.get(id);
-    match id {
+    Some(match id {
         Width | MaxWidth => value == RowValue::Dimension(Dimension::Percent(100.)),
         PositionType => matches!(value, RowValue::Enum("relative" | "static")),
         Display => matches!(value, RowValue::Enum("block" | "flex" | "grid")),
@@ -49,8 +49,8 @@ fn covers(id: StyleId, style: &StyleProps) -> bool {
         Opacity | ClipPath | MaskImage | Transform | Translate | TranslatePercent | Scale
         | Rotate | Filter | Animation | AspectRatio | PressScale | PressOpacity
         | PressOpacityTo | PressBackgroundColor => false,
-        _ => true,
-    }
+        _ => return None,
+    })
 }
 
 /// Whether the browser makes the element as wide as the page. It sizes a picture, a control or a
@@ -154,14 +154,17 @@ pub(crate) fn of(
     // The root's own styles count by each value they can have, and so do its hover and focus looks.
     let fills = |b: &BindingsRow, look: bool| {
         let id = StyleId::from_bit(b.id.into()).expect("validated style");
-        let covers = |style: Option<&StyleProps>| style.is_none_or(|style| covers(id, style));
+        let mut passes =
+            |style: Option<&StyleProps>| style.is_none_or(|style| covers(id, style) != Some(false));
+        // The page follows no look or media query that paints the root. The binding of a media
+        // query has only its value for a mouse left.
         let media = census.pointer.style(site.0, id);
-        // The page follows no look or media query that paints the root.
         let paints = matches!(id, BackgroundColor | ColorScheme) && (look || media);
-        let varies = look || media || modes || state(b);
+        let varies = look || modes || state(b);
         !paints
-            && (look || covers(Some(style)))
-            && (!varies || always(plan, b, &tuples, &mut { covers }))
+            && !(media && covers(id, style).is_some())
+            && (look || passes(Some(style)))
+            && (!varies || always(plan, b, &tuples, &mut passes))
     };
     let own = crate::plan::bindings(plan, &node).filter(|b| b.kind == BindingKind::Style);
     let looks = plan.looks.iter().filter(|look| look.node == site);
