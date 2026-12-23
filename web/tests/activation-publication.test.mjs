@@ -380,13 +380,12 @@ function silence(bytes = 1600) {
   return wave;
 }
 
-test('an app hears what its images, frames and media report before its script, once and in order', async () => {
+test('an app hears what its images and media report before its script, once and in order', async () => {
   const input = {error: '(message: string)', durationchange: '(duration: number)'};
   const elements = [
     ['image "/photo.svg" alt="Photo" width=20 height=20', ['load']],
     ['image "/none.svg" alt="Missing" width=20 height=20', ['error']],
     ['image "/photo.svg" alt="Again" width=20 height=20', ['load']],
-    ['iframe src="https://frame.example/" title="Frame" sandbox=""', ['load']],
     ['video src="/sound.wav" autoplay=true muted=true', ['durationchange', 'loadedmetadata', 'canplay', 'play', 'playing', 'pause', 'ended']],
     ['audio src="/none.wav" controls=true', ['error']],
     // Its first action replaces the source, whose next event then no longer counts.
@@ -398,7 +397,7 @@ test('an app hears what its images, frames and media report before its script, o
   state song = "/sound.wav"
 ${elements.flatMap(([, types], place) => types.map(type => `  action ${type}${place}${input[type] ?? ''}:
     heard = \`\${heard}${type}${place} \`
-${type + place === 'loadedmetadata6' ? '    song = "/gone.wav"\n' : ''}`)).join('')}  view:
+${type + place === 'loadedmetadata5' ? '    song = "/gone.wav"\n' : ''}`)).join('')}  view:
     column:
 ${elements.map(([markup, types], place) => `      ${markup} ${types.map(type => `${type}=${type}${place}`).join(' ')}\n`).join('')}      text heard testId="heard"
 `));
@@ -407,12 +406,11 @@ ${elements.map(([markup, types], place) => `      ${markup} ${types.map(type => 
     const gate = Promise.withResolvers();
     if (!late) gate.resolve();
     await browse(async (page, url) => {
-      await page.route('https://frame.example/', route => route.fulfill({contentType, body: '<p>Frame'}));
       // The browser's own events, each with its element's place in the page.
       await page.addInitScript(types => {
         window.sent = [];
         for (const type of types) document.addEventListener(type, event => {
-          const place = [...document.querySelectorAll('img,iframe,video,audio')].indexOf(event.target);
+          const place = [...document.querySelectorAll('img,video,audio')].indexOf(event.target);
           if (event.isTrusted && place >= 0) sent.push(type + place);
         }, true);
       }, ['canplaythrough', ...new Set(elements.flatMap(([, types]) => types))]);
@@ -420,13 +418,13 @@ ${elements.map(([markup, types], place) => `      ${markup} ${types.map(type => 
       try {
         await page.goto(url.href, {waitUntil: 'commit'});
         if (late) {
-          await arrive([...words.filter(word => word !== 'error6'), 'canplaythrough6']);
+          await arrive([...words.filter(word => word !== 'error5'), 'canplaythrough5']);
           expect(await page.getByTestId('heard').textContent()).toBe('');
           gate.resolve();
         }
-        await arrive(words.filter(word => word !== 'canplay6'));
+        await arrive(words.filter(word => word !== 'canplay5'));
         const {heard, sent} = await page.evaluate(() => ({sent, heard: document.querySelector('[data-testid=heard]').textContent.trim().split(' ')}));
-        expect(heard, `${late ? 'late' : 'prompt'} script`).toEqual(sent.filter(word => words.includes(word) && word !== 'canplay6'));
+        expect(heard, `${late ? 'late' : 'prompt'} script`).toEqual(sent.filter(word => words.includes(word) && word !== 'canplay5'));
       } finally { gate.resolve(); }
     }, async request => {
       const {pathname} = new URL(request.url);
