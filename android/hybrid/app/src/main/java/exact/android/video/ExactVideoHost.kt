@@ -620,6 +620,7 @@ internal class ExactVideoHost(
                 pause(binding)
             } else {
                 binding.userPausedOverride = false
+                binding.ended = false
                 if (binding.completed) {
                     binding.completed = false
                     mp.seekTo(0)

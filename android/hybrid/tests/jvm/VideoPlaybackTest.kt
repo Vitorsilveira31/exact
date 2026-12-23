@@ -214,6 +214,11 @@ internal object VideoPlaybackTest {
         clip.row(PLAYING or CONTROLS)
         clip.host.onResume()
         clip.told("seek 4000 start", "an authored Play while the app is in the background")
+        clip.player.complete()
+        clip.host.onPause()
+        controls.onTogglePlayPause()
+        clip.host.onResume()
+        clip.told("seek 0 start", "a tap on Play that arrives after the app pauses")
     }
 }
 

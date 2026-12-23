@@ -106,14 +106,28 @@ extension SceneVideoView {
     precondition(player.rate == 1, "the foreground did not resume playback")
     author(4, 1, 1, 7.9)
     waitFor("the video did not end again") { player.rate == 0 }
-    // Play arrives while the player is still on its way from the end.
+    // Play arrives while the player is still on its way from the end. A local seek takes a few
+    // milliseconds and can win once.
+    for _ in 0..<5 {
+      author(1 | 4, 1, 1, 8)
+      waitFor("no seek to the end") { isAtEnd() && resumeAt == nil }
+      author(1 | 4, 1, 1, 2)
+      author(4, 1, 1, 2)
+      waitFor("the video did not leave its end") { player.currentTime().seconds < 4 }
+      precondition(player.currentTime().seconds >= 2, "Play lost the seek before it")
+    }
+    // From the end, the app goes back a little. The system transport plays to the end again
+    // before the next update.
+    author(1 | 4, 1, 1, 8)
+    waitFor("no seek to the end before the controls") { isAtEnd() && resumeAt == nil }
     author(1 | 4, 1, 1, 7.9)
-    author(1 | 4, 1, 1, 2)
-    author(4, 1, 1, 2)
-    waitFor("the video did not leave its end") { player.currentTime().seconds < 4 }
-    precondition(player.currentTime().seconds >= 2, "Play lost the seek before it")
-    author(4, 1, 1, 7.9)
+    waitFor("the video did not go back a little") { !isAtEnd() && resumeAt == nil }
+    player.play()
     waitFor("the video did not end once more") { player.rate == 0 }
+    author(4, 1, 1, 7.9)
+    waitFor("Play did not start over after the controls") { player.currentTime().seconds < 1 }
+    author(4, 1, 1, 7.8)
+    waitFor("the video did not end for the last time") { player.rate == 0 }
     author(1 | 4, 1, 1, -1)
     author(4, 1, 1, -1)
     waitFor("Play did not start a finished video over") { player.currentTime().seconds < 1 }
@@ -122,13 +136,30 @@ extension SceneVideoView {
     for next: UInt32 in [2, 0] {
       for loop in [2, next] {
         configure(
-          source: url.lastPathComponent, flags: 1 | 4 | 16 | loop, fit: 0, label: "", position: 4)
+          source: url.lastPathComponent, flags: 1 | 4 | 16 | loop, fit: 0, label: "", volume: 0.2,
+          rate: 2, position: 4)
       }
+      precondition(
+        self.player?.volume == 0.2 && self.player?.defaultRate == 2, "a new player has old levels")
       waitFor("a looping video lost its first position") {
         self.player?.currentTime().seconds ?? 0 > 3.9
       }
       resetRecycledVideo()
     }
+    // `loop` changes before the player arrives at a new time.
+    func show(_ loop: UInt32, _ position: Float) {
+      configure(
+        source: url.lastPathComponent, flags: 1 | 4 | 16 | loop, fit: 0, label: "",
+        position: position)
+    }
+    show(0, 4)
+    waitFor("the clip did not load again") { self.player?.currentItem?.status == .readyToPlay }
+    show(0, 6)
+    show(2, 6)
+    waitFor("a change to loop lost the seek before it") {
+      self.player?.currentTime().seconds ?? 0 > 5.9
+    }
+    resetRecycledVideo()
   }
 
   fileprivate func checkRetirement(_ url: URL) -> AVQueuePlayer {

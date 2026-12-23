@@ -31,7 +31,8 @@ final class SceneVideoView: UIView {
   private var requested = CMTime.invalid
   /// A video that had ended was moved. As in HTML, it waits there for the next Play.
   private var waitsForPlay = false
-  /// The playhead for the next current item. A looper fills its queue later.
+  /// The playhead that the player has yet to reach. A looper fills its queue later, and a ready
+  /// player reports the old time until its seek finishes.
   private var resumeAt: CMTime?
   private var fit: UInt32 = 0
   private var hasCornerClip = false
@@ -152,18 +153,17 @@ final class SceneVideoView: UIView {
       }
       if seeks { seek(player, to: requested) }
       if pausedChanged {
+        waitsForPlay = false
         if paused {
           player.pause()
         } else {
-          // Play starts at a requested frame just before the end. During a seek from the end,
-          // the player still reports the end.
+          // A requested frame just before the end is where Play starts.
           if explicitResume && !loop && !seeks && isAtEnd(within: 0.05),
             let item = player.currentItem,
-            requested >= item.duration || (!waitsForPlay && item.currentTime() != requested)
+            requested >= item.duration || (resumeAt == nil && item.currentTime() != requested)
           {
             player.seek(to: .zero)
           }
-          waitsForPlay = false
           player.play()
         }
       }
@@ -252,10 +252,7 @@ final class SceneVideoView: UIView {
       updateVideoLayout()
       return
     }
-    if let resumeAt {
-      self.resumeAt = nil
-      item.seek(to: resumeAt, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
-    }
+    if let resumeAt, let player { seek(player, to: resumeAt) }
     presentationSizeObserver = item.observe(\.presentationSize, options: [.initial, .new]) {
       [weak self] observed, _ in
       DispatchQueue.main.async {
@@ -401,9 +398,22 @@ final class SceneVideoView: UIView {
   }
 
   private func seek(_ player: AVQueuePlayer, to time: CMTime) {
-    resumeAt = player.currentItem == nil ? time : nil
-    guard resumeAt == nil else { return }
-    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    resumeAt = time
+    guard let item = player.currentItem else { return }
+    guard item.status == .readyToPlay else {
+      // It reports the new time at once, and AVFoundation takes no completion handler yet.
+      resumeAt = nil
+      player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+      return
+    }
+    player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) {
+      [weak self, weak player] _ in
+      DispatchQueue.main.async {
+        // A newer seek ends this one early.
+        guard let self, self.player === player, self.resumeAt == time else { return }
+        self.resumeAt = nil
+      }
+    }
   }
 
   private func installPlayer(_ url: URL, seekTo: CMTime?) {
