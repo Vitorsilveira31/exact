@@ -553,6 +553,9 @@ The scene accepts the field through its own header cover. Keep that exception lo
 
 When one presented stack can go back, its visible header may name the
 Back control in the route’s `Chrome` row (LLP 1172.023.000 R10).
+Use the same name for the toolbar label and image description. Take it
+from the bound button’s nonblank `aria-label` or the directional system
+symbol (LLP 1172.007 E7). Update both on the existing item.
 Omit the Back item while the page in front has `navigationBar="none"`, in the
 window or a sheet, so an otherwise empty toolbar goes away. In a split inside
 a tab, every visible page has to hide its bar, because the scene does not say
