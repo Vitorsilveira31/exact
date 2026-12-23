@@ -215,7 +215,8 @@ extension SceneVideoView {
     }
     // The empty source leaves the view as the next check expects it.
     for name in [
-      "app:/tmp/missing.mp4", "app:/tmp/../tmp/\(kept.lastPathComponent)", "app:/tmp/", "",
+      "app:/tmp/\(UUID().uuidString).mp4", "app:/tmp/../tmp/\(kept.lastPathComponent)",
+      "app:/tmp/", "",
     ] {
       configure(source: name, flags: 5, fit: 0, label: "")
       precondition(player == nil, "\(name) opened a file")

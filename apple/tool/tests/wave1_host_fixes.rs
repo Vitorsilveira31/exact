@@ -1292,7 +1292,7 @@ fn outgoing_video_pauses_without_losing_its_frame() {
     let (view, _) = include_str!("../../video/VideoView.swift")
         .split_once("  func clipVideoCorners(")
         .unwrap();
-    let files = include_str!("../../image-pipeline/AppFiles.swift");
+    let files = include_str!("../../image-pipeline/ExactAppFiles.swift");
     let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
     let probe = include_str!("VideoRetirement.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
     check_simulator_probe(

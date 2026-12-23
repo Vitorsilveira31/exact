@@ -20,7 +20,7 @@ fn check_app_files(program: &str) -> std::process::Output {
 fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
     let mut program = exact_apple_tool::build::image_data_swift(false);
     program.push_str(concat!(
-        include_str!("../../../../apple/image-pipeline/AppFiles.swift"),
+        include_str!("../../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../../swift/ActualSize.swift"),
         include_str!("../../swift/IdentifiedView.swift"),
