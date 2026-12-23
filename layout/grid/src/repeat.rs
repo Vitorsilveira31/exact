@@ -56,10 +56,9 @@ impl RepeatPlan {
         let [min, max] = geometry.repeat_limits[axis];
         let ceiling = geometry.basis[axis].or((max != LayoutUnit::MAX).then_some(max));
         let limit = ceiling.or((min != LayoutUnit::ZERO).then_some(min));
-        let gap = resolve_length(style.gap[axis], limit, calc)
-            .map_err(LayoutRefusal::InvalidLength)?
-            .unwrap_or_default()
-            .max(LayoutUnit::ZERO);
+        // A limit is no basis for a percentage gap (CSS Align 3 §8.3).
+        let gap = used_gap(style.gap[axis], geometry.basis[axis], calc)
+            .map_err(LayoutRefusal::InvalidLength)?;
         let Some(limit) = limit else {
             self.expanded = repeat.tracks.len();
             return Ok(true);

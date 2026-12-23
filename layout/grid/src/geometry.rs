@@ -48,6 +48,17 @@ pub(crate) fn union(a: LayoutRect, b: LayoutRect, offset: LayoutPoint) -> Layout
     }
 }
 
+/// A percentage of an indefinite size counts as zero in a gap, also inside `calc()` (CSS
+/// Align 3 §8.3).
+pub(crate) fn used_gap(
+    gap: LengthValue,
+    basis: Option<LayoutUnit>,
+    calc: &CalcTable,
+) -> Result<LayoutUnit, UnitDiagnostic> {
+    let gap = resolve_length(gap, Some(basis.unwrap_or_default()), calc)?;
+    Ok(gap.unwrap_or_default().max(LayoutUnit::ZERO))
+}
+
 pub(crate) fn intrinsic_row_bounds(style: &BoxStyle, kind: &QuestionKind) -> [bool; 2] {
     let (QuestionKind::Layout(space) | QuestionKind::Measure(space)) = kind else {
         return [false; 2];
@@ -110,15 +121,18 @@ impl BoxGeometry {
         raw: MinMaxSizes,
         calc: &CalcTable,
     ) -> Result<MinMaxSizes, UnitDiagnostic> {
-        let mut limits = self.limits[0].map(|v| v + self.edges[0]);
         let mut sizes = raw;
-        let mut specified = None;
+        let space = input.constraint_space();
+        // The columns were measured without the grid's own bounds.
+        let mut limits = if input.ignore_inline_bounds {
+            self.limits[0].map(|v| v + self.edges[0])
+        } else {
+            space.border_limits(style, 0, self.box_edges[0], calc)?
+        };
+        let specified = space.border_size(style, 0, style.size[0], self.box_edges[0], calc)?;
         if style.display == Display::Table {
-            let space = input.constraint_space();
-            specified = space.border_size(style, 0, style.size[0], self.box_edges[0], calc)?;
             let mut floor = raw.min_content;
             if !input.ignore_inline_bounds {
-                limits = space.border_limits(style, 0, self.box_edges[0], calc)?;
                 if let Some(fit) = self.inline_transfer(style) {
                     // A definite height supplies a preferred width. Otherwise
                     // the block limits constrain the contribution of the columns.
@@ -176,9 +190,7 @@ impl BoxGeometry {
         let mut edges = box_edges;
         if style.display == Display::Table && !style.grid.columns.is_empty() {
             for a in 0..2 {
-                let gap = resolve_length(style.gap[a], None, calc)?
-                    .unwrap_or_default()
-                    .max(LayoutUnit::ZERO);
+                let gap = used_gap(style.gap[a], None, calc)?;
                 start[a] = start[a] + gap;
                 edges[a] = edges[a] + gap + gap;
             }
@@ -197,17 +209,28 @@ impl BoxGeometry {
             // repeats against definite limits (CSS Grid 2 §7.2.3.2).
             let constrain = !space.ignore_own_size[axis] && !space.ignore_own_bounds[axis];
             if constrain || style.grid_container.auto_repeat[axis].is_some() {
-                let min = resolve(style.min_size[axis])?.unwrap_or_default();
+                let min = space
+                    .border_minimum(style, axis, box_edges[axis], calc)?
+                    .map_or(LayoutUnit::ZERO, |v| {
+                        (v - edges[axis]).max(LayoutUnit::ZERO)
+                    });
                 let max = resolve(style.max_size[axis])?.unwrap_or(LayoutUnit::MAX);
                 repeat_limits[axis] = [min, max.max(min)];
                 if constrain {
                     limits[axis] = repeat_limits[axis];
                 }
             }
-            let [min, max] = limits[axis];
             let size = if let Some((size, fixed)) = space.fixed[axis] {
                 definite[axis] = fixed.0;
-                Some((size - edges[axis]).max(LayoutUnit::ZERO))
+                let size = (size - edges[axis]).max(LayoutUnit::ZERO);
+                // A height that a flex container assigns without a definite height of its own
+                // leaves the rows to size to their items first (CSS Flexbox 1 §9.8).
+                if axis == 1 && !fixed.0 {
+                    limits[1] = [size; 2];
+                    None
+                } else {
+                    Some(size)
+                }
             } else if !space.ignore_own_size[axis] {
                 let specified = resolve(style.size[axis])?;
                 definite[axis] = specified.is_some();
@@ -215,6 +238,7 @@ impl BoxGeometry {
             } else {
                 None
             };
+            let [min, max] = limits[axis];
             basis[axis] = size.map(|v| v.max(min).min(max));
         }
         let ratio = AspectRatio::preferred(style.aspect_ratio)?;
@@ -460,6 +484,10 @@ pub(crate) fn orthogonal_fit_reads_edges(style: &BoxStyle, calc: &CalcTable) -> 
             .any(|e| e.reads_basis(calc))
 }
 
+pub(super) fn has_inline_sizes(style: &BoxStyle) -> bool {
+    [style.size[0], style.min_size[0], style.max_size[0]] != [LengthValue::Auto; 3]
+}
+
 fn orthogonal_stretch(child: &BoxStyle, align: AlignSelf, margin: [Option<LayoutUnit>; 2]) -> bool {
     !margin.contains(&None)
         && (align == AlignSelf::Stretch
@@ -540,7 +568,7 @@ impl ItemGeometry {
             // to shrink-wrapping tables while the row is unresolved.
             let normal_inline = !orthogonal
                 && grid_axis == 0
-                && (measured && align[1] != AlignSelf::Stretch
+                && (measured && (measure || align[1] != AlignSelf::Stretch)
                     || measure && style.display == Display::Table)
                 && resolve_length(style.size[1], child_basis[1], calc)?.is_none();
             // A replaced leaf fits intrinsic limits to an explicit stretch
@@ -553,7 +581,12 @@ impl ItemGeometry {
                         || align[grid_axis] == AlignSelf::Normal
                             && (ratio.is_none() || normal_inline))
             };
-            if stretch
+            if grid_axis == 0 && style.part == Some(BoxPart::TableCell) {
+                space.fixed[child_axis] = Some((available_size, Definite(true)));
+                let sized = has_inline_sizes(style);
+                space.ignore_own_size[child_axis] = sized;
+                space.ignore_own_bounds[child_axis] = sized;
+            } else if stretch
                 && !margin[grid_axis].contains(&None)
                 && style.size[child_axis] == LengthValue::Auto
             {
@@ -986,6 +1019,51 @@ impl GridFrame {
             sizing_axis == Some(1),
             ctx.tree.calc_table(),
         )
+    }
+
+    /// Whether an item that sizes no track shares a baseline with one that does, which
+    /// moves with it (CSS Grid 2 §12.5).
+    pub(super) fn moves_baseline(
+        &mut self,
+        ctx: &StepContext<'_>,
+        item: Item,
+        axis: usize,
+    ) -> bool {
+        let parent = ctx.tree.style(ctx.node);
+        let shares = |item: Item| match item_alignment(parent, ctx.tree.style(item.node), axis).0 {
+            AlignSelf::Baseline => Some(false),
+            AlignSelf::LastBaseline => Some(true),
+            _ => None,
+        };
+        let Some(end) = shares(item) else {
+            return false;
+        };
+        let sizing = self.axes[axis].as_ref().unwrap();
+        if sizing.sized_baselines.is_none() {
+            let mut sized = vec![[false; 2]; sizing.tracks.len()];
+            for &other in &self.placement.as_ref().unwrap().items {
+                let Some(end) = shares(other) else {
+                    continue;
+                };
+                let tracks = self.sizing_range(other, axis);
+                if sizing.contribution_need(&tracks) == sizing::ContributionNeed::None {
+                    continue;
+                }
+                let span = self.range(other, axis).len();
+                for start in tracks.start..=tracks.end - span {
+                    sized[sizing::sharing_track(&(start..start + span), end)][usize::from(end)] =
+                        true;
+                }
+            }
+            self.axes[axis].as_mut().unwrap().sized_baselines = Some(sized);
+        }
+        let track = sizing::sharing_track(&self.range(item, axis), end);
+        self.axes[axis]
+            .as_ref()
+            .unwrap()
+            .sized_baselines
+            .as_ref()
+            .unwrap()[track][usize::from(end)]
     }
 
     pub(super) fn layout_geometry(

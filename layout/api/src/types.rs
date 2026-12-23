@@ -515,6 +515,9 @@ const _: () = assert!(core::mem::size_of::<SubtreeHints>() <= 12);
 impl SubtreeHints {
     pub const NODE_NO_OWN_INLINE_BASIS: u8 = 1 << 0;
     pub const NODE_FIXED_PX_INLINE: u8 = 1 << 1;
+    /// A flex container whose own box reads no percentage of a height. Its items' percentages
+    /// refer to its own height, so the height given for percentages does not reach them.
+    pub const NODE_NO_OWN_BLOCK_BASIS: u8 = 1 << 2;
 
     /// Conservative default-deny summary for trees or synthetic nodes that do not track hints.
     pub const UNPROVEN: Self = Self {
@@ -531,6 +534,11 @@ impl SubtreeHints {
     #[inline(always)]
     pub const fn node_fixed_px_inline(&self) -> bool {
         (self.node_flags & Self::NODE_FIXED_PX_INLINE) != 0
+    }
+
+    #[inline(always)]
+    pub const fn node_no_own_block_basis(&self) -> bool {
+        (self.node_flags & Self::NODE_NO_OWN_BLOCK_BASIS) != 0
     }
 
     #[inline(always)]

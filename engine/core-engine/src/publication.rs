@@ -1,8 +1,6 @@
 use super::*;
-use exact_core::scene_delta::{StringProperty, TextNode};
 use exact_core::scene_names::{HostRow, NodeNumbers};
-use exact_core::{style_ir::Display, SlotId};
-use exact_core_plan::vocab::{NodeType, PropId};
+use exact_core::style_ir::Display;
 use exact_core_plan::Site;
 use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
@@ -447,7 +445,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         if SELECT & exact_core_plan::PAINT_ORDER != 0 {
             if let Some(stacking) = stacking {
-                stacking.publish(&mut tables, core);
+                let compared = stacking.publish(&mut tables);
+                core.table_work().count(|c| c.entries_compared += compared);
             }
         }
         if tables.items.len() != reader.len() as usize {
@@ -537,7 +536,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             && kind == Kind::Button
             && site.node_type == NodeType::Control as u8
             && crate::carried::button_policy(&row.properties);
-        crate::stacking::Inputs::read(core, row, site, button)
+        crate::stacking::read(core, row, site, button)
     }
 
     fn keep_paint_order(&self, node: u32, held: &exact_scene::Sides, new: &mut exact_scene::Sides) {
@@ -563,7 +562,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut next = last.clone();
         let tables = &mut next.tables;
         core.table_work()
-            .count(|c| c.bytes_copied += extent(&last.tables).1);
+            .count(|c| c.bytes_copied += last.tables.extent().1);
         let reader = core.reader();
         #[cfg(exact_tier2_text)]
         self.add_text_ancestors(core, &mut updates);
@@ -780,6 +779,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         if cfg!(exact_text_root) {
             let text = row.text.try_string().map_err(fault)?;
+            #[cfg(exact_android_canvas)]
+            helpers::fixed_label(&host, sides, text);
+            #[cfg(not(exact_android_canvas))]
             insert(sides, Text::new(node), text);
             return finish(record(kind.flags()), host.children);
         }
@@ -1078,7 +1080,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             Some(href) if !href.is_empty() => {
                 crate::native::publish_drag_offer(node, &row.properties, sides, &self.plan, site)?;
                 let external = !href.starts_with('/') || href.starts_with("//");
-                if external && !crate::covered::valid_href_scheme(&href) {
+                if external && !exact_core_plan::valid_href_scheme(&href) {
                     return Err(format!(
                         "href `{href}` needs an absolute app path or URL; write a path starting / or include the URL scheme"
                     ));
@@ -1363,7 +1365,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some((level, size, weight)) = fields.heading {
             side(sides, exact_scene::Heading::new(node, level, size, weight));
         }
-        let is_markdown = kind == Kind::Text && carried::markdown_in(carried_ref);
+        let is_markdown =
+            !cfg!(exact_no_markdown) && kind == Kind::Text && carried::markdown_in(carried_ref);
         if let Some(mut text) = fields.text {
             let record = Text::new(node);
             #[cfg(exact_native)]
@@ -1374,7 +1377,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     text =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
                 }
-                #[cfg(not(exact_core_no_std))]
+                #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
                     let pieces = exact_markdown::pieces(&text);
                     #[cfg(exact_native)]
@@ -1484,7 +1487,7 @@ impl AsRef<Tables> for Projection {
 #[path = "publication_helpers.rs"]
 mod helpers;
 use helpers::fault;
-pub(super) use helpers::{extent, is_split_placeholder, navigates, Keyed, Staged};
+pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Staged};
 
 #[cfg(test)]
 #[path = "publication_tests.rs"]
