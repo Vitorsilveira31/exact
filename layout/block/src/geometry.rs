@@ -27,6 +27,20 @@ pub(crate) fn block_margins(
     }
     resolve_margins(style, basis, calc).map(physical_sides)
 }
+/// The distance from the container's start edge to a horizontal ltr box: its start
+/// margin, or its automatic margins' share of the room it leaves (CSS 2 §10.3.3).
+#[inline]
+pub(super) fn margin_start(s: &BoxStyle, m: LayoutSides, inner: U, width: U) -> U {
+    if s.margin[3] != LengthValue::Auto {
+        return m.left;
+    }
+    let spare = ((inner - m.right).max(Z) - width).max(Z);
+    if s.margin[1] == LengthValue::Auto {
+        U::from_raw(spare.raw() / 2)
+    } else {
+        spare
+    }
+}
 #[inline]
 pub(super) fn plain_align(a: GridAlignment) -> bool {
     matches!(
@@ -42,7 +56,6 @@ pub(super) fn plain_placement(s: &BoxStyle) -> bool {
         && s.float == FloatSide::None
         && s.clear == ClearSide::None
         && s.writing == Writing::default()
-        && !s.margin.contains(&LengthValue::Auto)
         && plain_align(s.grid_item.justify_self)
 }
 
@@ -155,6 +168,16 @@ pub struct Metrics {
     contained_block: Option<U>,
 }
 impl Metrics {
+    /// Whether a box of this height whose content is measured has the height its style or
+    /// its parent gave it.
+    #[inline]
+    pub(super) fn block_proof(&self, height: U) -> HeightProof {
+        if self.definite[1] && self.size[1] == Some(height) {
+            HeightProof::Definite
+        } else {
+            HeightProof::Measured
+        }
+    }
     /// The border-box block bounds resolved in this layout offer.
     pub(crate) fn block_bounds(&self) -> [U; 2] {
         [self.min[1], self.max[1]]
@@ -226,7 +249,7 @@ impl Metrics {
         } else if let [Some(w), None] = self.size {
             self.size[1] = Some(self.clamp(1, raw(w, 1)));
             self.definite[1] = self.definite[0];
-            self.grows[1] = s.automatic_content_minimum(1);
+            self.grows[1] = sp.ratio_block_grows_to_content(s);
         }
         Ok(())
     }
@@ -440,6 +463,10 @@ impl Metrics {
     pub fn can_collapse_end(&self) -> bool {
         self.edges[1] == self.start.y && self.size[1].is_none()
     }
+    /// Whether a box of this height ends where its content does, not at a limit.
+    pub fn ends_at(&self, height: U, cursor: LayoutSum) -> bool {
+        height == cursor.saturate_to_unit().max(self.edges[1])
+    }
     /// An intrinsic height limit measures content as for an automatic
     /// height. The actual height still governs which margins pass out.
     pub(crate) fn measures_end_margin(&self) -> bool {
@@ -604,27 +631,18 @@ pub(crate) fn try_answer_empty_block(
     let width = metrics.used(0, Z);
     let height = metrics.used(1, Z);
     let size = LayoutSize { width, height };
-    let proof = if metrics.size[1].is_some_and(|h| h == height) && metrics.definite[1] {
-        HeightProof::Definite
-    } else {
-        HeightProof::Measured
-    };
     let id = ctx.arena.insert(Fragment {
         node: ctx.node,
         key: ctx.key.unwrap(),
         size,
         padding: metrics.padding,
         border: s.border,
-        overflow: LayoutRect {
-            width,
-            height,
-            ..Default::default()
-        },
+        overflow: border_box(size),
         bfc_block_offset: Some(
             sp.bfc_offset
                 .map_or(sp.margin_strut.positive + sp.margin_strut.negative, |p| p.y),
         ),
-        proof,
+        proof: metrics.block_proof(height),
         provisional: ctx.provisional,
         ..Default::default()
     });

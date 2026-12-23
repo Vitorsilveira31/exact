@@ -310,7 +310,7 @@ release window and a virtualized list on the worker.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
    - A press on an eligible app command first finishes marked text in the active scene field. Let the input method release its candidate, then confirm the range only if it is still marked. Let AppKit publish the live input before posting the command. A synchronous edit may remove or disable the target, so validate the original generation again. Consume a shortcut whose target disappeared during the edit. Unhandled chords and editor operations stay with AppKit.
-   - Foreground windows start from AppKit's launch notification and use its event loop. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
+   - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
    - Keep a background window deferred and offscreen. Lay out its content at the requested size. Ordering it behind other windows can constrain it to the screen and wait for the desktop's text services. `cached_window_menus_follow_the_current_plan` checks the initial content size. `nested_buttons_survive_row_background_changes` checks a scripted resize, hit testing and a median below five seconds for five launches through report delivery and exit.
    - Declare temporary offscreen window fixtures background-only in their own bundle. Otherwise the first field editor can wait for the login session's text service even for a deferred window. Keep native responders, editors and key events in these exercises. Leave the shipped bundle, visible fixtures and reusable live fixtures unchanged. The packaged probe still runs the shipped executable.
    - A scripted probe waits for the engine to finish publishing, the window to apply the revision and the local app to answer before reading its next target or the final scene. Recheck on the main queue so those replies can run. Refuse the probe if local work stays pending for five seconds at one step. Keep the repeats in a single `bench-press` burst together on a direct engine. For a worker, post 32 repeats at a time and wait as above between groups, because its input queue holds 64. A burst of 32 or fewer has no wait inside it. Scripts still specify waits for timers and remote work. Both mailbox exercises switch inboxes, move the selection, reveal controls and change a slider in the packaged app without inserting waits.
@@ -321,7 +321,7 @@ release window and a virtualized list on the worker.
    - A scripted `contextmenu` step counts when the host accepts the request. A listener on the target or an ancestor can handle the event without opening a menu. Record a refused request in `script.missed` and continue. The packaged mailbox checks both cases and a menu on a parent row.
    - A scripted `focus` step counts when the host accepts the focus request, including for a field that already owns its editor. Record a refused request in `script.missed` and continue, so a later success cannot hide it. `seeded_probe_waits_only_for_the_named_mount` focuses an enabled field twice, then a disabled field and a text label.
    - A scripted `blur` counts only when the named control holds focus and AppKit accepts the change. Use the input window and deliver the same event as the app’s `blur()`. On refusal, record the step in `script.missed`, preserve the edit and continue. Use the same focus owner for `focused_test_id`. A native module owns its editor and a segmented control represents the selected item. A box, scroll view or game canvas owns focus only as first responder. `seeded_probe_waits_only_for_the_named_mount` checks an uncommitted draft, a module that can refuse to end editing and a tab row. `seeded_worker_probe_misses_text_a_person_cannot_type` checks refused, accepted and repeated blurs on the worker. The Plant Life probe checks focus on the canvas and on a button inside it.
-   - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert and display-only fields and a label, then a successful edit in a release app.
+   - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. Refuse a field with no `input` or `change` handler, since nothing would receive the text. UIKit writes scripted text into the editor and accepts it there. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert, display-only and unbound fields and a label, then a successful edit in a release app.
      Before posting a date or time to a worker, check the text against the displayed `FormControl` limits with Core’s parser. The script and socket can then report an unreadable value immediately. A missed step contributes no timing. Only worker apps with pickers link this check. If the bounds change before dispatch, Core drops a choice outside the new range. A handler failure still ends the worker session.
      Both packaged probes check unreadable dates and times. The worker probe also checks both bounds and a following edit. A read-only time input can still count because the scene omits its read-only flag.
    - A scripted `submit` step and the control socket’s `submit` command use the same mounted field and Return handler. Refuse while the editor holds marked text. Otherwise commit its draft, even when the field has no submit handler. Check that the original field generation still has an enabled single-line submit handler and that the scene accepts the target. The same editor policy as for `type` applies to disabled and inert fields, including toolbar search.
@@ -711,18 +711,27 @@ toolbar and lets a fitted form regain its height after a window grows.
 Ignore width-only changes. Stop observing on dismissal or a native
 height override.
 
-Only `fit-content` follows changes to the intrinsic page height. Use the
-placed root and the same settled pane callback that measures safe edges.
-Add vertical clearance for a contained page. A covering page consumes
-that space itself. Round once to the backing grid. Keep the native width
-and stop fitting if AppKit or the user has chosen another height. Leave
-the window alone while another page occupies the sheet.
+Only `fit-content` follows the bottom edge of the positioned page.
+Measure it in the sheet during the settled pane callback. The local
+origin includes the page’s top margin and any top clearance it uses.
+Before the first sheet sample, leave out the document origin. Add the
+bottom inset for a contained page unless the route takes that edge
+(LLP 1123 D4). A covering page uses the full pane.
+Round once to the backing grid. Keep the native width and stop fitting
+if AppKit or the user has chosen another height. Leave the window alone
+while another page occupies the sheet.
 
-In `mail::dialog::route_heights` exercise both engine placements. With a
-240 point form add 9 points above and 17 below. Grow the form to 288,
-remove only the bottom inset and clear the rest. Check the last button
-against the safe edge each time. Toggle window cover and check the
-form against the full pane. Limit the fitted form to a 210 point
+In `mail::dialog::route_heights` exercise both engine placements. Give a
+240-point form 9 points of clearance above and 17 below. Take only
+the bottom edge and return it. Require sheet heights of 266, 249 and
+266 points. Preserve the left and top insets throughout. Add a 22-point
+top margin without changing the form’s height. The sheet must grow from
+266 to 288 points. Switch to cover and require 262 points. Remove the
+margin and require 240 points. Check the last button against the safe
+edge or the full pane edge each time.
+
+Return to contained layout. Grow the form to 288 points, remove only
+the bottom inset and clear the rest. Limit the fitted form to a 210-point
 presenter and restore it to 288. Reduce the sheet width by 80 points
 and open a half-height sheet on the form. Require 144 points. Return
 and shrink the form. Keep the narrower width. Resize the sheet height

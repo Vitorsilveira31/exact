@@ -1015,6 +1015,11 @@ pub(crate) fn cache_runtime(
                 .ok_or("Expected cache rollback after region")?;
             runtime.replace_range(start..start + length, "");
         }
+        if !scopes {
+            runtime = runtime
+                .replace(",regionCache=new Map()", "")
+                .replace("regionCache.clear();", "");
+        }
     }
     if !plan.facts.cache_journal.get() {
         return Ok(runtime);

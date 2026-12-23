@@ -284,7 +284,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
                 live_routes: false,
-                dialog_sheet: selected.dialog_sheets && !selected.worker_engine,
+                dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,
                 styled: selected.styled_measure,
                 worker: selected.worker_engine,
@@ -678,7 +678,7 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
   let policy = node.flags & SceneFlag.fieldPolicy != 0
   let enabled = !disabled && !inert
   let editable = enabled && macFieldAllowsEditing(node.flags)
-  draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0 && node.flags & SceneFlag.fieldChange != 0
+  draft.changeOnly = policy && node.flags & SceneFlag.fieldInput == 0
   let ts: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   let font = fonts.textFont(host, snapshot, id, ts, ts.map(snapshotTextStyleExtra))
   let dark = view.superview != nil ? macViewIsDark(view) : host.isDarkAppearance

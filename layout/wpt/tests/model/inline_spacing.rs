@@ -159,7 +159,7 @@ impl Build<'_, '_, '_> {
         {
             return Err("font".into());
         }
-        self.unverified_rows.push(index);
+        self.lines.unverified_rows.push(index);
         Ok(())
     }
 
@@ -322,7 +322,7 @@ impl Build<'_, '_, '_> {
             })
     }
 
-    fn serif_line(&self, i: usize) -> bool {
+    pub(super) fn serif_line(&self, i: usize) -> bool {
         let text = &self.computed[i].text;
         self.styles[i].writing == Writing::default()
             && text.font.font.at_size(text.font.size) == DEFAULT_SERIF
@@ -566,7 +566,7 @@ impl Build<'_, '_, '_> {
                     return false;
                 }
                 if item(i) {
-                    super::flow::local_absolute(self.doc, self.styles, self.computed, i)
+                    super::flow::local_absolute(self.doc, self.computed, i)
                 } else {
                     !s.positioned
                 }

@@ -495,17 +495,17 @@ impl crate::job::JobState {
     }
 }
 impl ObservedNode {
-    // Descendants record the questions of the accepted layout. An answer at
-    // another width can change even when the accepted layout's answer holds.
+    // Descendants record the questions of the accepted layout and of measuring frames. An
+    // answer at another width can change even when the accepted layout's answer holds.
     fn covers_descendants(&self) -> bool {
-        !self.ineligible
-            && (self.questions.len() <= 1
-                || self.questions.iter().all(|answer| match answer {
-                    super::ObservedEntry::Box(CacheKind::Layout, _, _, fragment) => {
-                        Some(*fragment) == self.accepted()
-                    }
-                    _ => true,
-                }))
+        use CacheKind::{Layout, MeasuredByLayout};
+        let holds = |answer: &super::ObservedEntry| match answer {
+            super::ObservedEntry::Box(Layout | MeasuredByLayout, _, _, fragment) => {
+                Some(*fragment) == self.accepted()
+            }
+            _ => true,
+        };
+        !self.ineligible && self.questions.iter().all(holds)
     }
 }
 impl LayoutJob {
@@ -582,7 +582,7 @@ impl LayoutJob {
     // change of tree parent severs the moved box's link to its previous caller.
     pub(super) fn forget_parent_run(&mut self, node: NodeKey) {
         if self.state.caches.observation(&node).is_some() {
-            self.save_observed_for_txn(node);
+            self.state.save_observed_for_txn(node);
             let obs = self.state.caches.observation_mut(&node).unwrap();
             obs.set_parent(None);
             obs.parent_run = 0;

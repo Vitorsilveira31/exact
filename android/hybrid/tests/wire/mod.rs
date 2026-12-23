@@ -62,6 +62,7 @@ pub struct Node {
     pub pointer_none: bool,
     pub opacity: Option<f32>,
     pub children: Vec<u32>,
+    pub reading_children: Vec<u32>,
     pub text: String,
     pub label: String,
     pub test_id: String,
@@ -170,7 +171,33 @@ impl Mirror {
         let mut r = Reader { bytes, at: 0 };
         let revision = r.u64();
         let _generation = r.u32();
-        let whole = r.u8() != 0;
+        let frame_kind = r.u8();
+        if frame_kind == 2 {
+            assert_eq!(r.u32(), exact_android::POSN_MAGIC, "POSN frame magic");
+            let count = r.u32() as usize;
+            let mut masks = HashMap::with_capacity(count);
+            for _ in 0..count {
+                let id = r.u32();
+                let x = r.f32();
+                let y = r.f32();
+                let node = self.nodes.get_mut(&id).expect("POSN node exists");
+                node.frame[0] = x;
+                node.frame[1] = y;
+                masks.insert(id, MASK_GEOM);
+            }
+            assert_eq!(r.at, bytes.len(), "POSN frame read to end");
+            self.revision = revision;
+            return Applied {
+                revision,
+                whole: false,
+                encoded: count,
+                removed: 0,
+                masks,
+                #[cfg(all(exact_native, exact_video))]
+                video: None,
+            };
+        }
+        let whole = frame_kind != 0;
         if whole {
             self.nodes.clear();
             self.glyph_lines.clear();
@@ -270,7 +297,14 @@ impl Mirror {
                 node.content_height = h;
             }
             if mask & MASK_CHILDREN != 0 {
-                node.children = r.ids();
+                let count = r.u32();
+                let n = count & 0x7fff_ffff;
+                node.children = (0..n).map(|_| r.u32()).collect();
+                node.reading_children = if count == n {
+                    node.children.clone()
+                } else {
+                    (0..n).map(|_| r.u32()).collect()
+                };
             }
             if mask & MASK_TEXT_STR != 0 {
                 node.text = r.string();
@@ -587,12 +621,12 @@ impl Mirror {
             }
             if node.inert {
                 if has_modal && node.flags & COVERED == 0 {
-                    stack.extend(node.children.iter().rev().copied());
+                    stack.extend(node.reading_children.iter().rev().copied());
                 }
                 continue;
             }
             out.push(id);
-            stack.extend(node.children.iter().rev().copied());
+            stack.extend(node.reading_children.iter().rev().copied());
         }
         out
     }
@@ -630,7 +664,7 @@ impl Mirror {
             if !node.text.is_empty() {
                 out.push(node.text.clone());
             }
-            stack.extend(node.children.iter().rev().copied());
+            stack.extend(node.reading_children.iter().rev().copied());
         }
         out
     }

@@ -9,17 +9,9 @@ use std::{
 };
 
 /// Build and return the `exact_apple_world` staticlib archive for `target` (`aarch64-apple-darwin`
-/// on macOS), reusing `world_audit` and world manifest resolution identically to iOS (`P11`).
-pub fn build_target_world_archive(
-    app_dir: &Path,
-    target: &str,
-    out: &Path,
-) -> Result<Option<(PathBuf, BTreeMap<String, String>)>> {
-    build_target_world_archive_with_options(app_dir, target, out, false, false)
-}
-
-/// Like [`build_target_world_archive`], with optional macOS release DWARF line tables
-/// (`LLP 1258.002` D3) and dev-only `--cfg exact_world_snapshot` readback (`LLP 1258.000` D3).
+/// on macOS) with optional macOS release DWARF line tables (`LLP 1258.002` D3) and dev-only
+/// `--cfg exact_world_snapshot` readback (`LLP 1258.000` D3), reusing `world_audit` and world
+/// manifest resolution identically to iOS (`P11`).
 pub fn build_target_world_archive_with_options(
     app_dir: &Path,
     target: &str,
@@ -29,8 +21,8 @@ pub fn build_target_world_archive_with_options(
 ) -> Result<Option<(PathBuf, BTreeMap<String, String>)>> {
     let manifest_path = app_dir.join("app.json");
     return_if!(!manifest_path.is_file() => Ok(None));
-    let text = fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-    let val: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let text = fs::read_to_string(&manifest_path)?;
+    let val: serde_json::Value = serde_json::from_str(&text)?;
     let_or_return!(Some(obj) = val.get("worlds").and_then(|w| w.as_object()) => Ok(None));
     let mut worlds = BTreeMap::new();
     for (k, v) in obj {

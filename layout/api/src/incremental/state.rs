@@ -42,7 +42,9 @@ impl LayoutJob {
             pass_serial: _,
             last_root_run_serial: _,
             current,
-            spare_work: _, // Non-owning reusable scratch frame pool.
+            spare_work: _,      // Non-owning reusable scratch frame pool.
+            cold_dispatch: _,   // Non-owning stateless dispatch handles for built-in solvers.
+            builtin_solvers: _, // Cached registry capability probe flags.
             retired,
             reclaim_next,
             accepted,

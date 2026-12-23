@@ -68,6 +68,47 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
     ))
 }
 
+// Map and filter skip their callback bodies in these origin analyses.
+// The fragment proof also needs to know whether every target was reached.
+fn forward<T: Clone + Default>(
+    code: impl Iterator<Item = Option<exact_plan::bytecode::Instruction>>,
+    join: impl Fn(&mut T, T) -> Option<()>,
+    mut visit: impl FnMut(&mut T, &exact_plan::bytecode::Instruction) -> Option<()>,
+) -> Option<bool> {
+    use exact_plan::Opcode as O;
+    let mut stack = Some(T::default());
+    let mut joins = std::collections::BTreeMap::new();
+    for op in code {
+        let op = op?;
+        if let Some(incoming) = joins.remove(&op.pc) {
+            if let Some(stack) = &mut stack {
+                join(stack, incoming)?;
+            } else {
+                stack = Some(incoming);
+            }
+        }
+        let Some(current) = &mut stack else { continue };
+        visit(current, &op)?;
+        let branch = match op.op {
+            O::JumpIfFalse | O::JumpIfNone => current.clone(),
+            O::Jump | O::Map | O::Filter => stack.take()?,
+            O::Return => {
+                stack = None;
+                continue;
+            }
+            _ => continue,
+        };
+        let target = op.args[0] as usize;
+        (target > op.pc).then_some(())?;
+        if let Some(incoming) = joins.get_mut(&target) {
+            join(incoming, branch)?;
+        } else {
+            joins.insert(target, branch);
+        }
+    }
+    Some(joins.is_empty())
+}
+
 fn external_anchor(plan: &Plan, anchor: &str) -> Option<String> {
     external_test(&plan.facts.route_options.external_paths).map(|test| format!("(a=>a?.origin===location.origin&&a.dataset.exactLocal!=='1'&&{test}(a.getAttribute('href')||''))({anchor})"))
 }
@@ -118,12 +159,7 @@ fn has_href(plan: &Plan) -> bool {
 }
 
 pub(crate) fn input(plan: &Plan) -> bool {
-    plan.router.is_some()
-        && *plan
-            .facts
-            .view
-            .route_input
-            .get_or_init(|| has_navigate_handler(plan) || has_href(plan))
+    plan.router.is_some() && (has_navigate_handler(plan) || has_href(plan))
 }
 #[path = "route_locations.rs"]
 mod locations;
@@ -218,12 +254,6 @@ fn navigation_helpers(
     literal_regions: bool,
 ) -> Result<String, String> {
     let authored = has_navigate_handler(plan);
-    let mode = if scroll { "scroll:'manual'," } else { "" };
-    // A departing field can defer the turn beyond the intercept handler.
-    let reset = pick(
-        scroll && !plan.facts.blur_redirects(),
-        "routeScrollRestore(false);",
-    );
     let stack_hash = plan.facts.route_options.stack_hash;
     let hash = |include| if include { "+url.hash" } else { "" };
     let mut external = external_guard(plan, "a");
@@ -285,8 +315,11 @@ fn navigation_helpers(
             "event.preventDefault();queueMicrotask(()=>routeInput(destination,owner));return;}"
         ));
     }
-    js.push_str("  event.intercept({focusReset:'manual',");
-    js.push_str(mode);
+    // The commit places intercepted visits. Leave native fragment targeting
+    // to the browser when the session tracks neither fragments nor scrollers.
+    js.push_str("  event.intercept({focusReset:'manual',scroll:");
+    js.push_if(!scroll && !stack_hash, "url.hash?undefined:");
+    js.push_str("'manual',");
     if deferred {
         // A field edit can finish while the module loads. Only the link's
         // own turn can claim the arrival and release it before dialog focus.
@@ -315,15 +348,12 @@ fn navigation_helpers(
         js.push_str(ready);
         js.push_str(apply);
         js.push_str("}catch(error){regionFallback(event,error);}finally{traversing=false;}");
-        js.push_str(reset);
         js.push_str("}});\n");
     } else if plan.facts.tx_split {
         js.push_str(crate::tx_opt::TX_NAV_HANDLER);
-        js.push_str(reset);
         js.push_str("}}});\n");
     } else {
         js.push_str("handler(){traversing='link';try{routeInput(destination,owner);}finally{traversing=false;");
-        js.push_str(reset);
         js.push_str("}}});\n");
     }
     if deferred {
@@ -352,7 +382,8 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || crate::url_inputs::needed(plan)
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
-            || local_move(plan))
+            || local_move(plan)
+            || keyed_stack(plan))
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
@@ -869,22 +900,36 @@ pub(crate) fn call(
     })
 }
 
-pub(crate) fn joined(plan: &Plan) -> bool {
-    *plan.facts.joined.get_or_init(|| joined_fact(plan))
+// A direct load can include a parent visit even when no action moves the stack.
+fn keyed_stack(plan: &Plan) -> bool {
+    *plan.facts.keyed_stack.get_or_init(|| {
+        let parent = stack_parent(plan);
+        plan.router.is_some()
+            && !plan.handlers.is_empty()
+            && crate::resource::outlet_key(plan).is_some()
+            && reached(plan).stack
+            && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
+            && plan.nodes.iter().any(|node| entry_frame(plan, &node))
+    })
 }
-fn joined_fact(plan: &Plan) -> bool {
-    if plan.handlers.is_empty() {
-        return false;
-    }
-    let keeps_state = plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
-    retained(plan) && client(plan) && keeps_state
-        || split::selected(plan)
-        || crate::route_window::enabled(plan)
-        || plan.resources.len() == 2
-            && plan.mutations.len() == 1
-            && [TypeKind::List, TypeKind::Record]
-                .into_iter()
-                .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
+
+pub(crate) fn joined(plan: &Plan) -> bool {
+    *plan.facts.joined.get_or_init(|| {
+        if plan.handlers.is_empty() {
+            return false;
+        }
+        let keeps_state =
+            plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
+        retained(plan) && client(plan) && keeps_state
+            || keyed_stack(plan)
+            || split::selected(plan)
+            || crate::route_window::enabled(plan)
+            || plan.resources.len() == 2
+                && plan.mutations.len() == 1
+                && [TypeKind::List, TypeKind::Record]
+                    .into_iter()
+                    .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
+    })
 }
 
 // Indexed Router fields also work on a single stack. Reading them alone
@@ -900,7 +945,7 @@ pub(crate) fn expanded(plan: &Plan) -> bool {
 pub(crate) fn retained(plan: &Plan) -> bool {
     plan.slots.iter().any(|s| s.owner.is_some()) || multiple_roots(plan) || back_or_select(plan)
 }
-fn first_root(plan: &Plan) -> Option<usize> {
+pub(crate) fn first_root(plan: &Plan) -> Option<usize> {
     let root = plan.routes.iter().position(|r| r.tab).unwrap_or(0);
     plan.routes.get(root).filter(|r| !r.notfound).map(|_| root)
 }
@@ -937,7 +982,7 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
 ];
 
 // A top-level destination opens above the first tab, implicit when none is declared.
-fn stack_parent(plan: &Plan) -> impl Fn(&exact_plan::RoutesRow) -> Option<u32> {
+pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&exact_plan::RoutesRow) -> Option<u32> {
     let root = first_root(plan).map(|i| (plan.routes[i].name, i as u32));
     move |r| {
         let implicit = root.filter(|&(name, _)| !r.tab && !r.notfound && r.name != name);
@@ -1075,8 +1120,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "embed", plan.facts.embed_non_doc.get());
     let waits = options.data_module && (redirects || !plan.route_guards.is_empty());
     let source = split_hooks(&source, waits);
-    let reset_scroll = redirects && routed_input && !kinds.is_empty();
-    let source = select_template(&source, "link-scroll", reset_scroll);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
     let source = select_template(&source, "redirect-link", authored && !redirects);
     let source = select_template(&source, "commit-blur", redirects);
@@ -1136,11 +1179,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "modal", has_modal);
     let has_tab_contexts = plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2;
     let source = select_template(&source, "tab-contexts", has_tab_contexts);
-    let source = select_template(&source, "replace", ops.replace);
     let source = select_template(&source, "reset", ops.reset);
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);
     let source = select_template(&source, "tabs", expanded);
+    let source = select_template(&source, "replace", ops.replace);
     let other_tabs = multiple_roots(plan);
     let source = select_template(&source, "other-tabs", other_tabs);
     let fixed_root = fallback && !other_tabs && !parameterized;
@@ -1157,6 +1200,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let slots = crate::resource::slots(plan);
     let source = kept::session(plan, &source, plan.facts.development)?;
     let source = select_template(&source, "split-push", !plan.route_splits.is_empty());
+    let source = select_template(&source, "mint-id", redo || ops.replace);
     let source = select_template(&source, "redo", redo);
     let source = select_template(&source, "saved-router", redo && ops.saved);
     let source = select_template(&source, "stamp-skip", !slots.is_empty());
@@ -1176,12 +1220,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     const OVERLAY: &str = "||Array.from(r.querySelectorAll('dialog[open],:popover-open,[role=menu]:not([popover])')).some(routeVisible)";
     const EMBED_MODAL: &str = "||!!(typeof document==='object'&&document.querySelector?.('dialog:modal')&&!r.closest?.('dialog:modal'))";
     let arrival_overlay = [
-        overlay.then_some(OVERLAY).unwrap_or(""),
-        plan.facts
-            .embed_non_doc
-            .get()
-            .then_some(EMBED_MODAL)
-            .unwrap_or(""),
+        pick(overlay, OVERLAY),
+        pick(plan.facts.embed_non_doc.get(), EMBED_MODAL),
     ]
     .concat();
     // A navigationSplit push moves focus into the detail. Adaptive columns

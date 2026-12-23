@@ -291,7 +291,7 @@ pub(crate) fn parent_summary_eq(style: &BoxStyle, a: &Fragment, b: &Fragment) ->
         && a.provisional == b.provisional
 }
 
-impl<T: LayoutTree> LayoutJob<T> {
+impl<T: LayoutTree> crate::job::Asking<'_, T> {
     /// Record an answer observed by `caller` (or layout root when `None`) for `node`.
     #[inline(never)]
     pub(crate) fn record_observation(
@@ -442,7 +442,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 }
             }
         }
-        self.save_observed_for_txn(node);
+        self.state.save_observed_for_txn(node);
         let switched_serial = if node_run.is_none() {
             if let FrameAnswer::Layout(frag) = answer {
                 let prev = self

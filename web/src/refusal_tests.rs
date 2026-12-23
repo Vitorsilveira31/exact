@@ -56,8 +56,14 @@ fn refusal_fields_do_not_select_startup_or_symbol_helpers() {
         let site = crate::prepare(&build).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(html.contains("function startupBoundary("), "{field}");
-        assert!(!html.contains(MARKER), "{field}");
+        // The document starts its own request. A field adds no second script.
+        assert_eq!(html.matches(MARKER).count(), 1, "{field}");
         assert!(!html.contains("const $symbols="), "{field}");
+        let (_temp, mut build) = crate::regressions_tests::fixture(&declare(SMALL, field));
+        build.development = false;
+        let site = crate::prepare(&build).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(!html.contains(MARKER), "small page: {field}");
     }
 }
 
@@ -405,6 +411,56 @@ component App:
             let error = refused(&request, "notfound");
             assert_eq!(error.message, message, "{source}");
             assert_eq!(error.fixes[0].title, fix, "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_stack_root_without_a_navigate_handler_publishes_its_live_rows() {
+    let about = "  about \"/about\" render=build\n";
+    for (route, action, button) in [
+        ("", "", ""),
+        (about, "", ""),
+        (
+            about,
+            "  action open:\n    nav = go(nav, \"/about\")\n",
+            "          button \"About\" press=open\n",
+        ),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+{route}  notfound render=build
+component App:
+  state n = 0
+  action add:
+    n = n + 1
+{action}  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          button press=add testId="add":
+            text `Count ${{n}}`
+{button}"#
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("Count 0"), "{html}");
+        assert!(!html.contains("navigationKey") && !html.contains("navigationBack"));
+        if route.is_empty() {
+            assert!(
+                !html.contains("data-route-pane"),
+                "The only visit stays visible"
+            );
+        } else {
+            let detail = std::str::from_utf8(&site.files["about/index.html"]).unwrap();
+            assert_eq!(
+                detail.matches("data-route-pane inert").count(),
+                1,
+                "{source}"
+            );
         }
     }
 }

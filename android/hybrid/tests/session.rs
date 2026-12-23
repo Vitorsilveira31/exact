@@ -2,6 +2,9 @@ use exact_android::{launch_urls, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use exact_scene::flag;
 
+#[path = "../compile/child_order.rs"]
+mod child_order;
+
 mod wire;
 
 const LIST_APP: &str = r##"
@@ -434,6 +437,140 @@ fn find_text_node(session: &Session, needle: &str) -> Option<u32> {
         .iter()
         .copied()
         .find_map(|root| find_text_in(session.snapshot(), root, needle))
+}
+
+#[test]
+fn every_published_sibling_rank_selects_child_order() {
+    use exact_core_engine::{CoreEngine, HostInputs};
+    use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform};
+
+    struct Fixed;
+    impl StyledPlatform for Fixed {
+        fn measure(&self, _: &Measurement<'_>) -> Metrics {
+            Metrics::new(40., 16., 12.)
+        }
+    }
+
+    // Exercise publication directly so the test also runs without Android presenters.
+    let check = |child: &str, popover: &str| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      {child}{popover}\n      text \"Next\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let host = HostInputs {
+            column: exact_core_plan::StyleColumn::Web,
+            viewport: exact_engine_api::DEFAULT_VIEWPORT,
+            platform: Box::new(Fixed),
+        };
+        let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
+        engine.open("/").unwrap();
+        let revision = engine.take_revision().unwrap().unwrap();
+        let ranked = revision.stacking.iter().any(|row| row.rank != 0);
+        assert!(ranked || !popover.is_empty(), "missing rank for {child}");
+        assert!(
+            !ranked || child_order::needs_child_order(&plan),
+            "{child}{popover}"
+        );
+    };
+    for child in [
+        r#"view position="relative""#,
+        r#"view position="absolute""#,
+        r#"view position="sticky" top=0"#,
+        "view z-index=3",
+        "view opacity=0.9",
+        r#"view translate="2px 0px""#,
+        "view scale=1",
+        #[cfg(exact_android_canvas)]
+        r#"view rotate="0deg""#,
+        r#"view backgroundMaterial="glass""#,
+        "canvas",
+        r#"image "symbol:star""#,
+        #[cfg(exact_canvas_images)]
+        r##"image "assets/photo.png" -exact-tint-color="#ff0000""##,
+    ] {
+        check(child, "");
+        check(child, r#" popover="auto""#);
+    }
+    // Contract forbids popover on a native button.
+    check(r#"button "OK" buttonStyle="glass""#, "");
+    check(r#"button "OK" buttonStyle="filled" disabled=true"#, "");
+}
+
+#[test]
+fn a_positioned_child_paints_above_an_in_flow_sibling_without_z_index() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    column:
+      view position="absolute" testId="front" width=20 height=20
+      view testId="back" width=20 height=20
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.painted(), session.snapshot().paint_order());
+    assert_eq!(scene.painted().last().copied(), scene.by_test_id("front"));
+    assert_eq!(scene.reachable().last().copied(), scene.by_test_id("back"));
+}
+
+#[test]
+fn sibling_paint_order_changes_without_reordering_accessibility() {
+    let plan = compile_plan(
+        r#"component App:
+  state raised = true
+  action swap:
+    raised = !raised
+  view:
+    column:
+      row:
+        view testId="badge" width=20 height=20 z-index=(raised ? 2 : "auto")
+        view width=20 height=20
+      view position="relative" width=240 height=160:
+        button testId="red" aria-label="Red" press=swap position="absolute" top=0 left=0 width=160 height=100 z-index=(raised ? 2 : 1)
+        button testId="blue" aria-label="Blue" press=swap position="absolute" top=40 left=60 width=160 height=100 z-index=1
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    for (step, top) in ["red", "blue", "red"].into_iter().enumerate() {
+        let update = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(update.whole, step == 0);
+        let badge = scene.by_test_id("badge").unwrap();
+        assert_eq!(
+            session
+                .snapshot()
+                .row::<exact_scene::PaintOrder>(badge)
+                .is_some(),
+            top == "red",
+            "auto removes the flex item's rank"
+        );
+        assert_eq!(scene.reachable(), session.snapshot().all_reading_order());
+        let painted = scene.painted();
+        assert_eq!(painted, session.snapshot().paint_order());
+        let hit = *painted.last().unwrap();
+        assert_eq!(scene.nodes[&hit].test_id, top);
+        if step < 2 {
+            assert!(session.press(
+                update.revision,
+                hit,
+                scene.nodes[&hit].generation,
+                step as u64 + 1
+            ));
+        }
+    }
 }
 
 #[cfg(exact_native)]
@@ -1207,5 +1344,98 @@ fn pre_text_remeasures_when_android_wraps_at_a_narrower_width() {
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         let node = &mirror.nodes[&mirror.by_test_id("pre").unwrap()];
         assert_eq!(&node.frame[2..], &[width, height]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn product_selection_requires_complete_metadata_and_a_fixed_plan() {
+    let build = include_str!("../build.sh");
+    let section = |start, end| {
+        build
+            .split_once(start)
+            .unwrap()
+            .1
+            .split_once(end)
+            .unwrap()
+            .0
+    };
+    let metadata = section("> \"$stage/providers.meta\"\n", "api_level=");
+    let fonts = section("has_scene_admission=0\n", "if [ \"$has_clock\"");
+    let selection = section("links=\"\"\nstub_gestures=0\n", "sysroot=\"\"");
+    let probe = format!(
+        r#"set -eu
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+app_dir=$stage
+use_core=1
+has_ibc=0
+has_native_views=0
+has_local_calls=0
+has_color_scheme=0
+has_accent_color=0
+has_images=0
+has_fonts=0
+has_font_typography=0
+has_text_box=0
+has_text_decoration=0
+has_scene_admission=0
+material_sp=0
+has_tier2=0
+force_tier2=0
+has_markdown=0
+host_tool() {{ :; }}
+printf '%s\n' single_line_inputs=0 child_order=0 "$1" "$2" > "$stage/providers.meta"
+{metadata}
+if [ "$3" = font ]; then
+    mkdir -p "$stage/assets/fonts"
+    touch "$stage/assets/fonts/Book.ttf"
+fi
+{fonts}
+links=""
+stub_gestures=0
+{selection}
+echo "$stub_gestures $rustflags"
+"#
+    );
+    let select = |profile, root, gestures, assets| {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &probe, "build", root, gestures, assets])
+            .env("profile", profile)
+            .output()
+            .unwrap()
+    };
+    for (profile, assets, expected) in [
+        ("release", "", [true, true, true, false]),
+        ("host-dev", "", [false; 4]),
+        ("release", "font", [false, true, true, true]),
+    ] {
+        let out = select(profile, "text_root=1", "gestures=0", assets);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let flags = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(flags.starts_with("1 "), expected[2], "{flags}");
+        let names = [
+            "exact_text_root",
+            "exact_no_markdown",
+            "exact_no_gestures",
+            "exact_typography",
+        ];
+        assert_eq!(
+            names.map(|name| flags.split_whitespace().any(|arg| arg == name)),
+            expected,
+            "{profile} {assets}"
+        );
+    }
+    for (root, gestures, key) in [
+        ("text_root=1", "", "gestures"),
+        ("", "gestures=0", "text_root"),
+    ] {
+        let out = select("release", root, gestures, "");
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(key));
     }
 }

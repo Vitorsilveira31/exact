@@ -169,7 +169,7 @@ fn claim_host_build_with(
     let pid = std::process::id();
     let process = process_identity(pid)?.ok_or("cannot identify the host builder; check ps")?;
     let owner = BuilderIdentity { pid, process };
-    let record = serde_json::to_vec(&owner).map_err(|e| e.to_string())?;
+    let record = serde_json::to_vec(&owner)?;
     match fs::remove_dir_all(&pending) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -204,8 +204,10 @@ pub(super) fn prepare_for(
     let workspace_root = root();
     let kind = recipe.kind;
     let env: BTreeMap<_, _> = std::env::vars_os().collect();
-    let read =
-        catalogue::ReadFiles::with_cargo_home(&workspace_root, cargo_home(&workspace_root, &env));
+    let read = catalogue::ReadFiles::with_cargo_home(
+        &workspace_root,
+        catalogue::inputs::cargo_home(&workspace_root, &env),
+    );
     let wrapper_source = workspace_root.join(catalogue::REMAP_WRAPPER);
     read.watch(&wrapper_source).map_err(|e| e.to_string())?;
     let wrapper_bytes = catalogue::DeviceWrapper::read(&workspace_root)?;
@@ -218,7 +220,7 @@ pub(super) fn prepare_for(
     })?;
     let selection = recipe.selection(sdk, recipe.ordinary_swift_selection());
     let cache = cache()?;
-    fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&cache)?;
     let host = cache.join(&key);
     let building = if host.exists() {
         None
@@ -303,11 +305,7 @@ pub(super) fn prepare_for(
     let link_started = Instant::now();
     let mut swift = String::new();
     let product = app_product_at(
-        Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        },
+        Options::development(true),
         ("host", &root().join("apple/development/app.contract")),
         recipe.live_transport,
         false,
@@ -328,15 +326,14 @@ pub(super) fn prepare_for(
         Some(link_started.elapsed().as_millis() as u64),
     );
     for file in ["hello.plan", "hello.sites", "hello.selections"] {
-        fs::remove_file(product.bundle.join(file)).map_err(|e| e.to_string())?;
+        fs::remove_file(product.bundle.join(file))?;
     }
     resident::copy(&product.bundle, &pending.join("Hello.app"))?;
-    fs::copy(work.join("link.map"), pending.join("link.map")).map_err(|e| e.to_string())?;
+    fs::copy(work.join("link.map"), pending.join("link.map"))?;
     fs::write(
         pending.join(CHECKSUM),
-        digest(&fs::read(&product.executable).map_err(|e| e.to_string())?),
-    )
-    .map_err(|e| e.to_string())?;
+        digest(&fs::read(&product.executable)?),
+    )?;
     commit_inputs(inputs, &key, &read, || {
         Ok(recipe.key(|file| fs::read(file))?.key)
     })?;
@@ -369,7 +366,7 @@ fn commit_inputs(
 fn validate(host: &Path, key: &str) -> Result<()> {
     let expected = fs::read_to_string(host.join(CHECKSUM))
         .map_err(|e| format!("prebuilt host {key}: {e}; remove this cache entry and rebuild"))?;
-    let actual = digest(&fs::read(host.join("Hello.app/Hello")).map_err(|e| e.to_string())?);
+    let actual = digest(&fs::read(host.join("Hello.app/Hello"))?);
     reject_if!(expected != actual =>
         "prebuilt host {key} is corrupt; remove this cache entry and rebuild");
     Ok(())
