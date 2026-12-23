@@ -23,8 +23,8 @@ e.exactTabs=1;
         root.addEventListener('click',remember,{capture:true,once:true});
         n.click();
         root.removeEventListener('click',remember,true);
-        if(click?.defaultPrevented)click._exactArrow=arrow;
-        else if(click&&open())aim();
+        if(click&&open())aim();
+        else if(click?.defaultPrevented)click._exactArrow=arrow;
     }
     if(!open())return arrow();
     aim();
