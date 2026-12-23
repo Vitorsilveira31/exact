@@ -58,6 +58,10 @@ impl FlexDirection {
     pub fn is_column(self) -> bool {
         matches!(self, Self::Column | Self::ColumnReverse)
     }
+    #[inline]
+    pub fn is_reverse(self) -> bool {
+        matches!(self, Self::RowReverse | Self::ColumnReverse)
+    }
 }
 impl Display {
     /// Route a child after its parent has checked eligibility for the layout path.
@@ -422,7 +426,7 @@ pub struct FlexOutset {
     pub fixed: LayoutUnit,
 }
 
-/// Intrinsic inner sizes of a size-contained block in logical axes.
+/// Intrinsic inner sizes of a size-contained box in logical axes.
 /// An absent override sizes the axis as if empty, which can still
 /// leave room for the block's own columns (CSS Sizing 4 §5.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -881,7 +885,8 @@ pub trait LayoutTree {
     fn style_epoch(&self, node: NodeKey) -> Epoch {
         self.epoch(node)
     }
-    /// Generation bumped on any style, structure, text, or leaf-contract change.
+    /// Generation bumped on any style, structure, text, or leaf-contract change, but for one
+    /// of a size from some pixels to others: an answer cached for it must not read how many.
     /// Returns `None` when the tree does not track a subtree-validity generation.
     fn natural_gen(&self) -> Option<u64> {
         None

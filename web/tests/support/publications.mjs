@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import { duoGuest } from './duo-guest.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
@@ -979,6 +980,107 @@ component App:
         expect(await probes.count()).toBe(0);
       }, path => path.startsWith('/assets/session.') ? new Response(Bun.file(join(out,path))) : undefined);
     });
+    test(`Duo Lab keeps guest document edges separate from sheet padding (dev=${dev})`, () =>
+      duoGuest(build, visit, dev));
+
+    test(`Web Owners keeps the composer above the tab bar and the sheet independent (dev=${dev})`, async () => {
+      const edges = 'padding-top="var(--exact-safe-area-inset-top, 1px)" padding-right="var(--exact-safe-area-inset-right, 1px)" padding-bottom="var(--exact-safe-area-inset-bottom, 1px)" padding-left="var(--exact-safe-area-inset-left, 1px)"';
+      const source = `routes nav:
+  home "/"
+  sheet "/sheet"
+component App:
+  state note = ""
+  action write(value: string):
+    note = value
+  action follow(url: string):
+    nav = go(nav, url)
+  action show:
+    nav = push(nav, "/sheet")
+  view:
+    main navigationKey=top(nav).id.toString() navigate=follow viewport-fit="cover" height="100dvh" display="flex" flex-direction="column":
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "home":
+          column navigationKey=entry.id.toString() testId="route" role="tabpanel" id="messages" --exact-safe-area-inset-bottom="0px" flex=1 min-height=0 display="flex" flex-direction="column":
+            scroll flex=1 min-height=0:
+              box testId="edges" ${edges}
+              button "Show sheet" press=show
+            row testId="composer" padding=8 padding-bottom="calc(8px + var(--exact-keyboard-inset-bottom, 0px))":
+              input aria-label="Message" value=note input=write
+        if entry.name == "sheet":
+          column navigationKey=entry.id.toString() navigationPresentation="modal" navigationDetent="large":
+            column testId="sheet" ${edges}:
+              text "Sheet edges"
+      row role="tablist" testId="bar" padding-bottom="var(--exact-safe-area-inset-bottom, 1px)":
+        button "Messages" role="tab" aria-controls="messages" aria-selected=true
+`;
+      const config = {name:'Owners',app:{id:'dev.exact.owners',name:'Owners'},web_mounted_references:true,web_routes:{client_shell:true}};
+      const {result,out} = build(`owners-${dev}`,source,dev,{'app.json':JSON.stringify(config)});
+      expect(result.exitCode,result.stdout.toString()).toBe(0);
+      for (const engine of ['webkit','chromium']) {
+        const host = await suiteBrowser(engine);
+        try {
+          await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+            const [top,right,bottom,left] = engine === 'chromium' ? [47,13,34,19] : [0,0,0,0];
+            if (engine === 'chromium') {
+              const cdp = await page.context().newCDPSession(page);
+              await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{top,right,bottom,left}});
+            }
+            await page.setViewportSize({width:390,height:800});
+            await page.goto(url.href);
+            const padding = id => page.getByTestId(id).evaluate(node => {
+              const s = getComputedStyle(node);
+              return [s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft].map(parseFloat);
+            });
+            const field = page.getByLabel('Message');
+            await field.fill('Keep this draft');
+            const checkComposer = async extra => {
+              expect(await padding('edges')).toEqual([top,right,0,left]);
+              expect((await padding('bar'))[2]).toBe(bottom);
+              expect((await padding('composer'))[2]).toBe(8+extra);
+              const bar = await page.getByTestId('bar').boundingBox();
+              for (const id of ['composer','route']) {
+                const rect = await page.getByTestId(id).boundingBox();
+                expect(rect.y+rect.height).toBeCloseTo(bar.y,1);
+              }
+              expect(bar.y+bar.height).toBeCloseTo(page.viewportSize().height,1);
+              expect(await field.inputValue()).toBe('Keep this draft');
+            };
+            await checkComposer(0);
+            await page.setViewportSize({width:390,height:520});
+            await checkComposer(0);
+            // A desktop browser has no overlay keyboard. Change the CSS input only.
+            const route = page.getByTestId('route');
+            await route.evaluate(node => node.style.setProperty('--exact-keyboard-inset-bottom','216px'));
+            await checkComposer(216);
+            expect(await field.evaluate(node => node === document.activeElement)).toBe(true);
+            await route.evaluate(node => node.style.removeProperty('--exact-keyboard-inset-bottom'));
+            expect(await field.evaluate(node => node === document.activeElement)).toBe(true);
+            await checkComposer(0);
+            await page.getByRole('button',{name:'Show sheet'}).click();
+            const dialog = page.getByRole('dialog');
+            await dialog.waitFor();
+            for (const [width,height] of [[390,520],[951,800],[390,800]]) {
+              await page.setViewportSize({width,height});
+              const rect = await dialog.boundingBox();
+              expect(rect.y).toBeGreaterThanOrEqual(top);
+              if (width === 390) {
+                expect(rect.y+rect.height).toBeCloseTo(height,1);
+                expect(await padding('sheet')).toEqual([0,right,bottom,left]);
+              } else {
+                expect(rect.y+rect.height).toBeLessThan(height-bottom);
+                expect(await padding('sheet')).toEqual([0,0,0,0]);
+              }
+            }
+            await page.keyboard.press('Escape');
+            await page.getByTestId('sheet').waitFor({state:'detached'});
+            await checkComposer(0);
+          }, path => path.startsWith('/assets/') ? new Response(Bun.file(join(out,path))) : undefined, host);
+        } finally {
+          await host.close();
+        }
+      }
+    });
+
     test(`a bound split yields to modal sheets (dev=${dev})`, async () => {
       const source = `routes nav:
   home "/"

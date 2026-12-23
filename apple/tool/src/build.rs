@@ -641,7 +641,7 @@ fn build_at(
             || search
             || selection::navigation_chrome(&plan)
             || hooks.native_tab_bar
-            || (owner.enabled && owner.routed);
+            || (owner.enabled && owner.insets.routed);
         sources.swift(hooks.hrefs, "controls/LinkFeedbackControl");
         sources.swift(hooks.hrefs, "swift/Href");
         sources.swift(hooks.viewport, "swift/Viewport");
@@ -656,7 +656,10 @@ fn build_at(
         sources.swift(flags.nav_chrome, "swift/Chrome");
         sources.swift(hooks.tabs_acceptance, "tool/tests/navigation/Tabs");
         if hooks.navigation_acceptance {
-            sources.group("tool/tests/navigation", &["Checks", "LateScroll"]);
+            sources.group(
+                "tool/tests/navigation",
+                &["Checks", "LateScroll", "SheetPicker", "ModalRaceSupport"],
+            );
         }
         let account_images = origin.as_ref().is_some_and(|o| o.account_images);
         let account = origin.as_ref().is_some_and(|o| o.account.is_some());
@@ -777,7 +780,7 @@ fn build_at(
         let navigation = router || dynamic_core;
         sources.swift(owner.samples_bands(), "swift/SessionChain");
         sources.swift(
-            (owner.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
+            (owner.insets.reserved || owner.reloadable) && paths::sdk_version(&sdk)? >= (27, 1),
             "swift/ReservedRegions",
         );
         if owner.reports_owners() && navigation {

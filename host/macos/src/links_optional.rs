@@ -350,6 +350,15 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
     swift_sources!(swift; selected.workspace => [r#"@MainActor func workspaceKeyView(_ host: SessionView, _ id: UInt32) -> NSView? {
   (host.workspaceStorage as? MacWorkspace)?.keyView(id) ?? "#, editor, "\n}\n"]
         else &format!("@inline(__always) func workspaceKeyView(_ host: SessionView, _ id: UInt32) -> NSView? {{ {key_view} }}\n"));
+    swift_sources!(swift; selected.field || (selected.text_selection && selected.native_hints) => [r#"@MainActor func addMacServices(to menu: NSMenu) {
+  let services = NSMenu(title: "Services")
+  menu.insertItem(withTitle: services.title, action: nil, keyEquivalent: "", at: 0).submenu =
+    services
+  menu.insertItem(.separator(), at: 1)
+  // Registering takes several milliseconds. Launch does not wait for it.
+  DispatchQueue.main.async { NSApp.servicesMenu = services }
+}
+"#] else "@inline(__always) func addMacServices(to menu: NSMenu) {}\n");
     swift_sources!(swift; !selected.field => [r#"@inline(__always) func addMacPlainPaste(to menu: NSMenu) {}
 @inline(__always) func macWorkspaceComposing(_ host: SessionView) -> Bool { false }
 @inline(__always) func finishAppFieldComposition(_ host: SessionView) -> Bool { false }
@@ -1089,6 +1098,7 @@ return MacButtonFaceSpec(style: row.style, controlSize: row.control_size, imageP
     } else {
         swift.push_str(
             "@inline(__always) func isAppBackdropSubview(_ view: NSView) -> Bool { false }\n\
+             @inline(__always) func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }\n\
              @inline(__always) func macGlassContent(_ view: NSView) -> NSView? { nil }\n\
              @inline(__always) func macGlassOwner(_ view: NSView) -> UInt32? { nil }\n\
              struct MacMaterialCapture { mutating func prepare(_ view: NSView) {}\n func restore() {} }\n\

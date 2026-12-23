@@ -65,7 +65,7 @@ struct MacWritingSettings: Equatable {
       scroll.borderType = border
       scroll.drawsBackground = !bare
     }
-    scroll.textArea.applyContentBox(edges, bare: bare)
+    scroll.textArea.applyContentBox(edges, in: scroll)
   } else {
     return
   }
@@ -139,10 +139,10 @@ extension NSTextField {
   func alignMacEditor() {
     // AppKit retains the clip installed at selection time across padding
     // changes. Resize it in place so marked text and selection stay intact.
-    guard !isBezeled, let cell = cell as? MacInsetCell,
+    guard let cell = cell as? MacInsetCell,
       let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     else { return }
-    let rect = cell.contentRect(bounds)
+    let rect = cell.drawingRect(forBounds: bounds)
     if clip.frame != rect { clip.frame = rect }
   }
 }
@@ -173,6 +173,12 @@ extension MacInsetCell {
     if alignment != pendingAlignment { alignment = pendingAlignment }
   }
 
+  // Bordered cells ask for drawingRect when installing the shared editor.
+  // A bare cell uses the supplied frame directly, including for the first click.
+  func editorFrame(_ rect: NSRect) -> NSRect {
+    isBezeled || isBordered ? rect : contentRect(rect)
+  }
+
   func contentRect(_ rect: NSRect) -> NSRect {
     let box = NSRect(
       x: rect.minX + edges.left, y: rect.minY + edges.top,
@@ -185,56 +191,6 @@ extension MacInsetCell {
     let y = ((box.midY - height / 2) * scale).rounded() / scale
     return NSRect(
       x: box.minX, y: max(box.minY, y), width: box.width, height: min(height, box.height))
-  }
-}
-
-/// Snap the baseline to backing pixels to keep the text in place on focus.
-final class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
-  var edges = NSEdgeInsets()
-  var pendingAlignment: NSTextAlignment?
-  var placeholderCache: MacPlaceholderCache?
-
-  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-    if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
-    return super.isAccessibilitySelectorAllowed(selector)
-  }
-
-  override func setAccessibilityValue(_ value: Any?) {
-    setAccessibleText(value, using: super.setAccessibilityValue)
-  }
-
-  override func endEditing(_ textObj: NSText) {
-    super.endEditing(textObj)
-    finishAlignment()
-  }
-
-  // The first keystroke can precede controlTextDidBeginEditing.
-  override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
-    let editor = super.setUpFieldEditorAttributes(textObj)
-    if let field = controlView as? SceneTextField, let view = editor as? NSTextView {
-      MacWritingSettings(field.fieldHints).apply(to: view)
-    }
-    return editor
-  }
-
-  override func drawingRect(forBounds rect: NSRect) -> NSRect {
-    let box = contentRect(rect)
-    return isBezeled || isBordered ? super.drawingRect(forBounds: box) : box
-  }
-
-  override func edit(
-    withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?
-  ) {
-    super.edit(
-      withFrame: contentRect(rect), in: view, editor: editor, delegate: delegate, event: event)
-  }
-
-  override func select(
-    withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int
-  ) {
-    super.select(
-      withFrame: contentRect(rect), in: view, editor: editor, delegate: delegate, start: start,
-      length: length)
   }
 }
 
@@ -422,8 +378,10 @@ class SceneTextAreaView: NSTextView {
     return NSPoint(x: edges.left, y: edges.top)
   }
 
-  func applyContentBox(_ edges: NSEdgeInsets, bare: Bool) {
-    let custom = bare || !NSEdgeInsetsEqual(edges, NSEdgeInsets())
+  func applyContentBox(_ padding: NSEdgeInsets, in scroll: SceneTextAreaScroll) {
+    let custom = scroll.borderType == .noBorder || !NSEdgeInsetsEqual(padding, NSEdgeInsets())
+    var edges = padding
+    creditEditorPadding(self, scroll.contentView.contentInsets, &edges)
     if contentEdges.map({ custom && NSEdgeInsetsEqual($0, edges) }) ?? !custom { return }
     contentEdges = custom ? edges : nil
     // TextKit tracks the available size with two equal insets. Use the
@@ -674,6 +632,8 @@ extension NSTextView {
   }
 }
 
+private func creditEditorPadding(_: some NSTextView, _: NSEdgeInsets, _: inout NSEdgeInsets) {}
+
 final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
   var edgeLayers: MacBorderLayers?
   // Mounted scroll views always have a document. AppKit can still ask
@@ -771,6 +731,9 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     super.layout()
     edgeLayers?.layout(self)
     guard let textArea = documentView as? SceneTextAreaView else { return }
+    if !NSEdgeInsetsEqual(clip.contentInsets, prior), let snapshot = textArea.host?.snapshot {
+      textArea.applyContentBox(macFieldInsets(snapshot, textArea.nodeId), in: self)
+    }
     if clip.contentInsets.bottom > prior.bottom, visible.minY > -prior.top,
       abs(visible.maxY - prior.bottom - clip.documentRect.maxY)
         < clip.convertFromBacking(NSSize(width: 1, height: 1)).height
@@ -786,47 +749,6 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
       if textArea.frame.size != target { textArea.setFrameSize(target) }
     }
     textArea.syncPlaceholderVisibility()
-  }
-}
-
-// Keep AppKit's secure editor and its masking when a password field owns its box.
-private final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {
-  var edges = NSEdgeInsets()
-  var pendingAlignment: NSTextAlignment?
-  var placeholderCache: MacPlaceholderCache?
-
-  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-    if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
-    return super.isAccessibilitySelectorAllowed(selector)
-  }
-
-  override func setAccessibilityValue(_ value: Any?) {
-    setAccessibleText(value, using: super.setAccessibilityValue)
-  }
-
-  override func endEditing(_ textObj: NSText) {
-    super.endEditing(textObj)
-    finishAlignment()
-  }
-
-  override func drawingRect(forBounds rect: NSRect) -> NSRect {
-    let box = contentRect(rect)
-    return isBezeled || isBordered ? super.drawingRect(forBounds: box) : box
-  }
-
-  override func edit(
-    withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?
-  ) {
-    super.edit(
-      withFrame: contentRect(rect), in: view, editor: editor, delegate: delegate, event: event)
-  }
-
-  override func select(
-    withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int
-  ) {
-    super.select(
-      withFrame: contentRect(rect), in: view, editor: editor, delegate: delegate, start: start,
-      length: length)
   }
 }
 
