@@ -25,15 +25,15 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
         width=next;
       }else if(slot.parentElement===rail){
         const key=slot.firstElementChild?.dataset.k;
-        // An image can have no height until it loads. Its row keeps the estimate until then.
-        if(key!==undefined&&(height>0||slot.getClientRects().length/*window-image{*/&&[...slot.querySelectorAll('img')].every(image=>image.complete)/*}else{*//*}window-image*/))pending.set(key,height);
+        // An image can have no height until it loads. Its row keeps the estimate until then. A hidden image may never load.
+        if(key!==undefined&&(height>0||slot.getClientRects().length/*window-image{*/&&[...slot.querySelectorAll('img')].every(image=>image.complete||!image.getClientRects().length)/*}else{*//*}window-image*/))pending.set(key,height);
       }
     }
     return !invalid&&pending.size>0;
   };
   const measure=slot=>{observer.unobserve(slot);observer.observe(slot);};
   // An image that loads or fails can leave the height as it was, so nothing else reports its row.
-  /*window-image{*/for(const type of ['load','error'])rail.addEventListener(type,({target})=>{for(const slot of state.slots.values())if(slot.contains(target))measure(slot);},{capture:true,signal});/*}else{*//*}window-image*/
+  /*window-image{*/for(const type of ['load','error'])rail.addEventListener(type,event=>{for(const slot of state.slots.values())if(event.composedPath().includes(slot))measure(slot);},{capture:true,signal});/*}else{*//*}window-image*/
   const fonts=document.fonts;
   let ready;
   function settle(){
