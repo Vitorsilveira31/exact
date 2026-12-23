@@ -414,13 +414,7 @@ impl LanesRun {
         } else {
             union(border_box(size), self.overflow, LayoutPoint::default())
         };
-        let proof = if p.geom.definite_block {
-            HeightProof::Definite
-        } else if self.proved {
-            HeightProof::Measured
-        } else {
-            HeightProof::Unproved
-        };
+        let proof = p.geom.height_proof(inner[1], self.proved, true);
         let frag = Fragment {
             node: p.node,
             size,
@@ -685,9 +679,8 @@ fn try_patch_grid_lanes(
                     y: unit(i64::from(old_placed.offset.y.raw()) + dy),
                 };
                 // An item wider than its lane can stay inside the box in one lane only.
-                if dx > 0
-                    && new_off.x + ctx.arena.with(old_placed.fragment, |f| f.size.width) > width
-                {
+                let end = new_off.x + ctx.arena.with(old_placed.fragment, |f| f.size.width);
+                if new_off.x < ZERO || end > width {
                     return None;
                 }
                 run.list.replace(

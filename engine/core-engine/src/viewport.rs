@@ -162,14 +162,13 @@ where
         })
     }
 
-    fn published_scroll(&self, revision: u64, node: u32) -> Option<exact_core::SlotId> {
+    fn published_target(&self, revision: u64, node: u32, flags: u32) -> Option<exact_core::SlotId> {
         if self.view.status.dirty() || self.view.status.recovering() || revision == 0 {
             return None;
         }
         let snapshot = self.view.scene.snapshot();
         let item = snapshot.item(node)?;
-        if snapshot.header.revision != revision || item.node.flags & exact_scene::flag::SCROLLS == 0
-        {
+        if snapshot.header.revision != revision || item.node.flags & flags == 0 {
             return None;
         }
         let session = self.session.as_ref()?;
@@ -178,7 +177,7 @@ where
 
     /// A desktop display can follow a growing, non-virtual vertical scroll.
     pub fn scroll_follows_end(&self, revision: u64, node: u32) -> bool {
-        self.published_scroll(revision, node)
+        self.published_target(revision, node, exact_scene::flag::SCROLLS)
             .and_then(|slot| self.session.as_ref()?.node_site(slot))
             .is_some_and(|site| {
                 exact_core_plan::lists::plain_follow_end(&self.plan, &self.plan.node(site))
@@ -203,7 +202,8 @@ where
     }
 
     pub fn navigation_clearance(&self, revision: u64, node: u32) -> Option<NavigationClearance> {
-        let slot = self.published_scroll(revision, node)?;
+        use exact_scene::flag::{FIELDMULTILINE, SCROLLS};
+        let slot = self.published_target(revision, node, SCROLLS | FIELDMULTILINE)?;
         let core = self.session.as_ref()?.core();
         let style = core.computed_style(slot)?;
         let (used, limits) = core.layout_driver()?.scroll_padding(slot);
@@ -228,7 +228,7 @@ where
 
     /// Query only a scroll port in the published scene, including a revision being applied.
     pub fn scroll_terms(&self, revision: u64, node: u32) -> Option<ScrollTerms> {
-        let slot = self.published_scroll(revision, node)?;
+        let slot = self.published_target(revision, node, exact_scene::flag::SCROLLS)?;
         let session = self.session.as_ref()?;
         let env = self.window.layout_env();
         let document = exact_core_plan::OwnerBlock::from_points(
@@ -742,24 +742,30 @@ where
         *self.window.fold()
     }
 
-    /// Project only the primary scroll views referenced by the published route bars.
+    /// Publish primary scrolls and multiline fields with matching inset reads.
+    /// A zero credit still needs a slot for a later same-revision update.
     #[cfg(exact_native)]
     pub fn navigation_scroll_clearances(&self) -> Vec<(u32, NavigationClearance)> {
         let snapshot = self.view.scene.snapshot();
-        // A named scroll also needs its local clearance with the default window fit.
-        snapshot
+        let measured = |node| self.navigation_clearance(snapshot.header.revision, node);
+        let primary = snapshot
             .rows::<exact_scene::Chrome>()
             .values()
+            .filter_map(|(row, _)| (row.scroll != 0).then_some(row.scroll));
+        let editors = snapshot
+            .rows::<exact_scene::FieldHints>()
+            .values()
             .filter_map(|(row, _)| {
-                let node = row.scroll;
-                if node == 0 {
+                let item = snapshot.item(row.node)?;
+                if item.node.flags & exact_scene::flag::FIELDMULTILINE == 0 {
                     return None;
                 }
-                Some((
-                    node,
-                    self.navigation_clearance(snapshot.header.revision, node)?,
-                ))
-            })
+                let value = measured(row.node)?;
+                (value.edges != 0).then_some((row.node, value))
+            });
+        primary
+            .filter_map(|node| Some((node, measured(node)?)))
+            .chain(editors)
             .collect()
     }
 
