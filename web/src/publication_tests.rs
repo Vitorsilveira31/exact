@@ -269,32 +269,40 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
 
 #[test]
 fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
-    for (actions, press, turns) in [
-        ("action pick(n: number):\n    count = n", "pick(2)", false),
+    let scale = "action pick(n: number, by: number):\n    count = n * by";
+    for (action, button, turns) in [
         (
-            "action pick(n: number, by: number):\n    count = n * by",
-            "pick(2, 3)",
-            true,
+            "action pick(n: number):\n    count = n",
+            "button `${count}` press=pick(2)",
+            false,
         ),
+        (scale, "button `${count}` press=pick(2, 3)", true),
         (
             "action pick:\n    if count < 2:\n      count = count + 1",
-            "pick",
+            "button `${count}` press=pick",
             true,
+        ),
+        // The page leaves out this arm, and the action with it.
+        (
+            scale,
+            "if false:\n        button `${count}` press=pick(2, 3)",
+            false,
         ),
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
             r#"component App:
   state count = 0
-  {actions}
+  state width = 100
+  {action}
   view:
-    column:
-      button "Pick" press={press}
-      text `${{count}}`
+    column width=width:
+      text "Count"
+      {button}
 "#
         ));
         request.development = false;
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
-        assert_eq!(html.contains("function turn("), turns, "{press}");
+        assert_eq!(html.contains("function turn("), turns, "{button}");
     }
 }
