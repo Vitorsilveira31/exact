@@ -725,6 +725,25 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
+  test([engine,mode,'a press stops a player that is covered for a while'].join('/'),async()=>{
+    const origin=site(publication('media','chosen',mode,chosen),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const video=page.getByTestId('player'),cover=page.getByTestId('cover');
+      await video.evaluate(n=>n.play());
+      await cover.click();
+      await click(page);
+      await cover.click();
+      const stops=video.evaluate(n=>new Promise(done=>n.addEventListener('pause',done,{once:true})));
+      origin.release();
+      await stops;
+      expect(await page.getByTestId('heard').textContent()).toBe('stopped');
+    } finally {origin.close();await browser.close();}
+  },15000);
+
   test([engine,mode,'a command reaches each player, whatever someone did before'].join('/'),async()=>{
     const origin=site(publication('media','several',mode,several),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
