@@ -778,26 +778,40 @@ fn only_a_page_with_a_list_leaves_a_string_to_a_leaf() {
     source.push_str(
         "      button \"Next\" press=next\n      if page == \"home\":\n        text word\n",
     );
-    let pages = |source: &str| {
+    let publish = |source: &str| {
         let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
         let (dir, built) = crate::tests::build_app(app, source, false);
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        ["index.html", "second/index.html"]
-            .map(|file| std::fs::read_to_string(dir.path().join("out").join(file)).unwrap())
+        let out = dir.path().join("out");
+        let read = |path| std::fs::read_to_string(path).unwrap();
+        let regions = std::fs::read_dir(out.join("regions")).unwrap();
+        (
+            read(out.join("index.html")),
+            read(out.join("second/index.html")),
+            regions
+                .map(|file| read(file.unwrap().path()))
+                .collect::<String>(),
+        )
     };
-    let [first, second] = pages(&source);
+    let (first, second, _) = publish(&source);
     assert!(first.contains("function leaf("));
     assert!(!first.contains("leaf('n"));
     assert!(second.contains("leaf('n"));
 
-    // Both pages show a row for it, so neither leaves it to a leaf.
-    source.push_str(concat!(
-        "      text word\n",
-        "      if page == \"home\":\n        for i in range(2) key=i:\n          text word\n",
-    ));
-    for page in pages(&source) {
-        assert!(!page.contains("leaf('n"));
+    // Both pages show a row for it, so neither leaves it to a leaf, and the script stays out.
+    source.push_str("      text word\n");
+    let (first, second, regions) = publish(&source);
+    for script in [&first, &second, &regions] {
+        assert!(!script.contains("leafInputs"));
     }
+    assert!(regions.contains("coldPatch"));
+
+    // Each page has a list of its own, so the row is a leaf on both.
+    source.push_str(
+        "      if page == \"home\":\n        for i in range(2) key=i:\n          text word\n",
+    );
+    let (first, second, _) = publish(&source);
+    assert!(first.contains("leaf('n") && second.contains("leaf('n"));
 }
 
 /// Only the second route shows the resource, and it starts the request on entry.

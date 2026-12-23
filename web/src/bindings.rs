@@ -194,7 +194,7 @@ pub(crate) fn selection_by(plan: &Plan, controls: fn(&Plan) -> bool) -> (bool, b
     (derive, derive || retained_each(plan) || controls(plan))
 }
 
-fn retained_each(plan: &Plan) -> bool {
+pub(crate) fn retained_each(plan: &Plan) -> bool {
     plan.regions.iter().any(|r| {
         r.kind == exact_plan::RegionKind::Each && crate::regions::included(plan, r.parent, r.arm)
     })
@@ -212,8 +212,11 @@ fn instances(plan: &Plan) -> bool {
         .get_or_init(|| needs_instances(plan))
 }
 fn needs_instances(plan: &Plan) -> bool {
+    app_needs_instances(plan) || retained_each(plan)
+}
+/// Whether every view keeps binding scopes, whatever it shows.
+pub(crate) fn app_needs_instances(plan: &Plan) -> bool {
     plan.slots.iter().any(|s| s.owner.is_some())
-        || retained_each(plan)
         || plan.facts.tx_split && crate::list_window::enabled(plan)
         || crate::leaf_updates::flat_controls(plan) && !crate::leaf_updates::slots(plan).is_empty()
 }

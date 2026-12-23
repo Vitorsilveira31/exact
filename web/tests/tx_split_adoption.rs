@@ -425,6 +425,10 @@ fn build_tx_split_browser_fixtures() {
             base.join(name).join("regions").exists(),
             "{name} must be split"
         );
+        // No row of `shared` updates a leaf, so its pages can wait to load their script.
+        let home = std::fs::read_to_string(base.join(name).join("index.html")).unwrap();
+        assert_eq!(home.contains("leafInputs"), name != "shared", "{name}");
+        assert_eq!(home.contains("wake()"), name == "shared", "{name}");
     }
 
     if std::env::var_os("EXACT_TX_BROWSER_OUT").is_none() {

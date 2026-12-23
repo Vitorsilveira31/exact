@@ -150,20 +150,26 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
 }
 /// Whether the script updates leaves. The pages of a split share the answer.
 pub(crate) fn enabled(plan: &Plan) -> bool {
-    !crate::viewport_list::enabled(plan) && crate::bindings::scoped(plan) && !slots(plan).is_empty()
+    !crate::viewport_list::enabled(plan)
+        && crate::bindings::scoped(plan)
+        && !row_slots(plan).is_empty()
 }
 /// Whether the rows of this view leave a slot to its leaves. A view that gets leaf updates only
-/// because another page needs them still redraws its rows. So do all pages for a slot in a row
-/// that several of them show, because that row must be a leaf on all of them or on none.
+/// because another page needs them still redraws its rows.
 pub(crate) fn left_to_leaves(plan: &Plan, slot: u32) -> bool {
     enabled(plan)
         && plan.facts.own_instances.get().is_none_or(|own| *own)
         && row_slots(plan).contains(&slot)
 }
+/// The slots that some page leaves to its leaves. A row that several pages show must be a leaf on
+/// all of them or on none. If one of them would redraw it, the slots of such rows stay out.
 fn row_slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.leaf_row_slots.get_or_init(|| {
         let mut left = slots(plan).clone();
-        if plan.facts.tx_split {
+        let agree = |plan| {
+            crate::bindings::app_needs_instances(plan) || crate::regions::every_page_lists(plan)
+        };
+        if plan.facts.tx_split && !left.is_empty() && !agree(plan) {
             let shared = plan.nodes.iter();
             for node in shared.filter(|node| !crate::regions::one_page(plan, node.arm)) {
                 for binding in crate::plan::bindings(plan, &node) {
@@ -256,7 +262,7 @@ pub(crate) fn runtime(plan: &Plan, bindings: String) -> Result<String, String> {
     }
     let reached = crate::resource::slots(plan);
     let inputs = crate::resource::comma(
-        slots(plan)
+        row_slots(plan)
             .iter()
             .map(|id| reached.binary_search(id).unwrap()),
     );

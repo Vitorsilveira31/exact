@@ -734,7 +734,9 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         await fixtureReady(page, `${app} from ${start}`, `!!document.querySelector('[data-testid="opened"]')`);
         for (const word of ['ab', 'abb']) {
           await evaluate(`document.querySelector('[data-testid="next"]').click()`);
-          expect(await evaluate(words), `${app} from ${start}`).toEqual(app === 'columns' ? [word, word] : [word]);
+          // The first press can load the script of the page.
+          const shown = JSON.stringify(app === 'columns' ? [word, word] : [word]);
+          await fixtureReady(page, `${app} from ${start} with ${word}`, `JSON.stringify(${words}) === '${shown}'`);
         }
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});

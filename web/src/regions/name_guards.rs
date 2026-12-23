@@ -12,8 +12,9 @@ pub(crate) struct NameGuards {
     /// Those guards, by route name and site: only their own route's selection emits them.
     pub(super) quiet: BTreeMap<(String, Site), Vec<usize>>,
     pub(super) names: BTreeMap<u32, String>,
-    /// The guards that only one route name passes, also when they read it through a derive.
-    one_page: BTreeSet<u32>,
+    /// The guards that only one route name passes, with that name. They may read the current
+    /// one through a derive.
+    one_page: BTreeMap<u32, String>,
 }
 
 pub(super) type Site = (Option<u32>, Option<u32>);
@@ -65,8 +66,8 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
                 continue;
             }
             let id = id as u32;
-            if guarded_name(plan, &written_out(plan, region.subject)).is_some() {
-                guards.one_page.insert(id);
+            if let Some(name) = guarded_name(plan, &written_out(plan, region.subject)) {
+                guards.one_page.insert(id, name.into());
             }
             if let Some(name) = direct_name_guard(plan, region.subject) {
                 guards.indexed.insert(id);
@@ -105,7 +106,26 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
 pub(crate) fn one_page(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> bool {
     let guards = &name_guards(plan).one_page;
     plan.lexical_arms(arm).into_iter().any(|(arm, region)| {
-        guards.contains(&region.0) && plan.region(region).arms.iter().next() == Some(arm)
+        guards.contains_key(&region.0) && plan.region(region).arms.iter().next() == Some(arm)
+    })
+}
+
+/// Whether every route shows a list. A guard on the route that `one_page` does not know counts
+/// as showing neither of its arms.
+pub(crate) fn every_page_lists(plan: &Plan) -> bool {
+    *plan.facts.view.every_page_lists.get_or_init(|| {
+        let guards = name_guards(plan);
+        let mut names = plan.routes.iter().map(|route| plan.str(route.name));
+        names.all(|name| {
+            let arm = |id| match guards.one_page.get(id) {
+                Some(own) => usize::from(own != name),
+                None => usize::MAX,
+            };
+            let on_route = guards.indexed.iter().chain(&guards.other);
+            let mut view = plan.selection();
+            view.facts.route_arms = Some(on_route.map(|id| (*id, arm(id))).collect());
+            crate::bindings::retained_each(&view)
+        })
     })
 }
 
