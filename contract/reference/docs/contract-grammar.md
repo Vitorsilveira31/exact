@@ -177,7 +177,15 @@ On a status outside 200–299, Exact reads only the JSON object's own top-level
 members. A nonempty string in `reason` wins. Otherwise Exact tries the named
 field. A nonempty string supplies both `code` and `reason`. If neither qualifies,
 `code` is `"error"` and `reason` is `""`. Only successful replies use the
-`pointer` and result shape. Without a domain code, `failure(x).code` uses one of the six
+`pointer` and result shape.
+
+For a `graphql` source, a nonempty `errors` list in a 2xx reply is a failure
+even if the reply includes `data`. Exact reads the first error's
+`extensions.code`, then `extensions.errorCode`. The first nonempty string
+supplies both `code` and `reason`. If neither qualifies, `code` is `"error"`
+and `reason` is `""`.
+
+Without a domain code, `failure(x).code` uses one of the six
 [infrastructure codes](../../../data/seam/src/failure.rs) below.
 
 | Code | When |

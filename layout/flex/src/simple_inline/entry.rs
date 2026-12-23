@@ -114,7 +114,14 @@ pub(super) fn solve_simple_flex(
     if visible_kids == 0 {
         let obs_mark = cold.obs_mark();
         let res = solve_abs_only_flex(
-            node, s, space, key, kids, abs_count, ctx, cold, budget, depth,
+            (node, info),
+            space,
+            key,
+            abs_count,
+            ctx,
+            cold,
+            budget,
+            depth,
         );
         if res.is_none() {
             cold.truncate_obs(obs_mark);
