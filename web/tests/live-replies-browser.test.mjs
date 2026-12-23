@@ -1219,7 +1219,7 @@ component App:
       if (pathname === '/rows') return route.fulfill({json: Array.from({length: 50}, (_, id) => ({id: String(id), name: 'Row ' + id}))});
       const {found} = await serve(pathname);
       if (!found) return route.abort();
-      await route.fulfill({body: found.body, headers: {'Content-Type': found.policy ? 'text/html; charset=utf-8' : 'text/javascript'}});
+      await route.fulfill({body: found.body, headers: {'Content-Type': pathname === '/' ? 'text/html; charset=utf-8' : 'text/javascript'}});
     });
     await page.goto('https://rows.example/');
     const status = page.getByTestId('status');
