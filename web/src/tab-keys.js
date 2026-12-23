@@ -2,7 +2,7 @@
 /*fragment{*/const document=r.getRootNode();/*}else{*//*}fragment*/
 let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"].indexOf(e.key);
 /*roving{*/const tab=e.key==="Tab";/*}else{*//*}roving*/
-if(/*roving{*/!tab&&(i<0||e.shiftKey)/*}else{*/i<0||e.shiftKey/*}roving*/||e.defaultPrevented||e.exactTabs||e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.keyCode==229)return;
+if(/*roving{*/!tab&&(i<0||e.shiftKey)/*}else{*/i<0/*}roving*/||e.defaultPrevented||e.exactTabs||/*roving{*//*}else{*/e.shiftKey||/*}roving*/e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.keyCode==229)return;
 let n=e.target,p=/*roving{*/group(n)/*}else{*/n.closest?.("[role=tablist]")/*}roving*/;
 if(!p||/*roving{*/(tab?p.role!=='menu'||p.popover!=='auto':!takes(p,i))/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
 /*fragment{*/
