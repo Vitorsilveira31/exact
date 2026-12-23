@@ -1456,6 +1456,7 @@ grow = [
   [10, "Let a list inside a coasting pager follow the same touch through one gesture-delegate method (LLP 1172.002)."],
   [9, "Let focus() reach an editor inside a pointer-events=\"none\" wrapper, while hidden, inert and disabled ancestors still refuse."],
   [7, "Refresh the pop guard when leading bar items change, through a stub that links nothing in apps without Back guards."],
+  [68, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
 ]
 
 [[piece]]
@@ -4779,6 +4780,7 @@ grow = [
   [5, "Five lines let a click in an empty toolbar strip under a transparent title bar reach the content that draws there."],
   [10, "Gives a Mac app the standard Hide, Hide Others and Show All commands and returns their shortcuts when an app's own command for the same keys cannot act."],
   [17, "18 lines draw the focus ring in the shape a button shows, read a glass button's radius, and ask AppKit for a new ring when a focused button changes shape."],
+  [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
 ]
 
 [[piece]]
