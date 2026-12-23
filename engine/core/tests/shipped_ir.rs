@@ -937,6 +937,7 @@ fn signed_adjustment_round_trips_without_changing_legacy_padding() {
     for value in [
         V::SafePadding([0, 1, 1024, u16::MAX]),
         V::SafeAdjustment(4, [i16::MIN, 0, -1280, i16::MAX]),
+        V::ControllerAdjustment(4, [i16::MIN, 0, -1280, i16::MAX]),
     ] {
         let ir = StyleIr::compile(&[declaration(P::SAFE_AREA, value)]).unwrap();
         let encoded = ir.encode().unwrap();

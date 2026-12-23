@@ -304,6 +304,8 @@ pub struct Host<
     search: Search,
     /// The app's pictures, and the one it last gave for each image source.
     pictures: Option<Pictures>,
+    #[cfg(feature = "web-reads")]
+    stills: bool,
     pub(crate) sampling: crate::frame::Sampling,
     given: HashMap<String, Picture>,
     /// The system's keyboard, where the system has one.
@@ -330,7 +332,7 @@ pub struct Host<
 }
 
 #[cfg(feature = "loopback")]
-impl<C: Calls> Host<C> {
+impl<C: Calls, H: Http> Host<C, H> {
     pub fn loopback_with(&mut self, plan: &Arc<Plan>) -> Result<(), String> {
         self.loopback = Some(Box::new(crate::Loopback::open(plan)?));
         Ok(())
@@ -396,7 +398,7 @@ where
         size: (u32, u32),
         links: Links,
     ) -> Result<Self, String> {
-        let platform = Box::new(font::Measurer);
+        let platform = font::platform(&plan)?;
         Self::boot_measured(plan, url, calls, http, size, links, platform)
     }
 
@@ -410,22 +412,10 @@ where
         links: Links,
         platform: Box<dyn exact_scene::text::StyledPlatform>,
     ) -> Result<Self, String> {
-        let mut host = Self::open_measured(plan, url, calls, http, size, links, platform)?;
+        let mut host =
+            Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)?;
         host.settle()?;
         Ok(host)
-    }
-
-    /// A world supplies its first public record before taking the initial revision.
-    pub(crate) fn open_measured(
-        plan: Plan,
-        url: &str,
-        calls: C,
-        http: H,
-        size: (u32, u32),
-        links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
-    ) -> Result<Self, String> {
-        Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)
     }
 
     pub fn snapshot(&self) -> &Snapshot {
@@ -1100,6 +1090,8 @@ where
         self.given
             .retain(|source, _| held.binary_search(&source.as_str()).is_ok());
         self.stale |= self.given.len() != before;
+        #[cfg(feature = "web-reads")]
+        held.retain(|&source| !self.stills || !self.given.contains_key(source));
         for source in held {
             if let Some(picture) = pictures(source) {
                 self.given.insert(source.to_string(), picture);

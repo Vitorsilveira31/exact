@@ -972,6 +972,7 @@ fn additional_safe_area_takes_signed_literal_edges_without_mixing_padding() {
         "0",
         r#""0 0 -20px 0" -exact-safe-area-ignore="container bottom""#,
         r#""-512px 511.984375px 0 -0.5px""#,
+        r#""-20px" navigationKey="route""#,
     ] {
         assert!(lower(valid).is_ok(), "{valid}");
     }
@@ -986,7 +987,7 @@ fn additional_safe_area_takes_signed_literal_edges_without_mixing_padding() {
         r#""var(--exact-safe-area-inset-top)""#,
         r#""1px 0 0 0 0""#,
         r#""20px" -exact-safe-area-padding="2px""#,
-        r#""20px" navigationKey="route""#,
+        r#""20px" navigationKey="route" -exact-safe-area="none""#,
     ] {
         assert!(lower(invalid).is_err(), "{invalid}");
     }

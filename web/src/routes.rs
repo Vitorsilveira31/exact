@@ -68,6 +68,47 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
     ))
 }
 
+// Map and filter skip their callback bodies in these origin analyses.
+// The fragment proof also needs to know whether every target was reached.
+fn forward<T: Clone + Default>(
+    code: impl Iterator<Item = Option<exact_plan::bytecode::Instruction>>,
+    join: impl Fn(&mut T, T) -> Option<()>,
+    mut visit: impl FnMut(&mut T, &exact_plan::bytecode::Instruction) -> Option<()>,
+) -> Option<bool> {
+    use exact_plan::Opcode as O;
+    let mut stack = Some(T::default());
+    let mut joins = std::collections::BTreeMap::new();
+    for op in code {
+        let op = op?;
+        if let Some(incoming) = joins.remove(&op.pc) {
+            if let Some(stack) = &mut stack {
+                join(stack, incoming)?;
+            } else {
+                stack = Some(incoming);
+            }
+        }
+        let Some(current) = &mut stack else { continue };
+        visit(current, &op)?;
+        let branch = match op.op {
+            O::JumpIfFalse | O::JumpIfNone => current.clone(),
+            O::Jump | O::Map | O::Filter => stack.take()?,
+            O::Return => {
+                stack = None;
+                continue;
+            }
+            _ => continue,
+        };
+        let target = op.args[0] as usize;
+        (target > op.pc).then_some(())?;
+        if let Some(incoming) = joins.get_mut(&target) {
+            join(incoming, branch)?;
+        } else {
+            joins.insert(target, branch);
+        }
+    }
+    Some(joins.is_empty())
+}
+
 fn external_anchor(plan: &Plan, anchor: &str) -> Option<String> {
     external_test(&plan.facts.route_options.external_paths).map(|test| format!("(a=>a?.origin===location.origin&&a.dataset.exactLocal!=='1'&&{test}(a.getAttribute('href')||''))({anchor})"))
 }
@@ -310,7 +351,7 @@ fn navigation_helpers(
         js.push_str("}});\n");
     } else if plan.facts.tx_split {
         js.push_str(crate::tx_opt::TX_NAV_HANDLER);
-        js.push_str("}}});\n");
+        js.push_str("}}catch(error){if(!event.signal.aborted)location.reload();}}});\n");
     } else {
         js.push_str("handler(){traversing='link';try{routeInput(destination,owner);}finally{traversing=false;");
         js.push_str("}}});\n");
@@ -570,11 +611,8 @@ fn emit_url_prelude(_plan: &Plan, write: impl FnOnce() -> String) -> String {
 const ROUTE_ENCODER: &str = include_str!("route-url-encode.js");
 
 pub(crate) fn encoder(plan: &Plan, encodes: bool) -> &'static str {
-    if plan.facts.route_encode.get() && !encodes {
-        ROUTE_ENCODER.trim_end()
-    } else {
-        ""
-    }
+    let missing = plan.facts.route_encode.get() && !encodes;
+    pick(missing, ROUTE_ENCODER.trim_end())
 }
 /// Whether a document's URL can differ from the one the build settled: a pattern with a parameter,
 /// the not-found page, a declared query or a location read. Any other stateless document ships no script.
@@ -699,6 +737,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             selected.facts.transactional.get_or_init(|| true);
         }
         crate::mutation::script(&selected, page, census, census.development, Some(plan))?;
+        let materials = selected.facts.materials.take();
+        plan.facts.materials.borrow_mut().extend(materials);
         page.route_href |= selected.facts.route_href.get();
         let mut script = std::mem::take(&mut page.activation);
         if !census.refusals.is_empty() {
@@ -708,8 +748,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         let end = "})();</script>";
         if split::has_route_modal(&selected) {
             if let Some(body) = script.strip_suffix(end) {
-                page.boot.extend_tail(split::MODAL_ESCAPE_JS.len());
-                script = format!("{body}{}{end}", split::MODAL_ESCAPE_JS);
+                let escape = split::modal_escape_js(plan);
+                page.boot.extend_tail(escape.len());
+                script = format!("{body}{escape}{end}");
             }
         }
         if input(plan) && plan.facts.cold_region.is_none() {
@@ -1006,6 +1047,11 @@ pub(crate) fn defers_until_stamp(plan: &Plan, data_module: bool) -> bool {
         || crate::commands::selected(plan).queues_window(plan, data_module)
 }
 
+/// Whether the router keeps more than one stack, so that one can be left.
+pub(crate) fn tab_contexts(plan: &Plan) -> bool {
+    plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2
+}
+
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     use exact_kernel_style::PropId;
     use exact_plan::{Opcode, RoutesRow};
@@ -1136,8 +1182,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .iter()
         .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     let source = select_template(&source, "modal", has_modal);
-    let has_tab_contexts = plan.routes.iter().filter(|r| !r.notfound && r.tab).count() >= 2;
-    let source = select_template(&source, "tab-contexts", has_tab_contexts);
+    let source = select_template(&source, "tab-contexts", tab_contexts(plan));
     let source = select_template(&source, "reset", ops.reset);
     let source = select_template(&source, "select", ops.select);
     let expanded = expanded(plan);

@@ -3,12 +3,16 @@ use super::{four_sided, tags, Attr, Expr, StyleId};
 
 /// Compose the outgoing adjustment and the incoming waiver in one policy row.
 /// Both are literal choices, so no string parsing is needed during layout.
-pub(crate) fn additional(value: &Expr, waiver: Option<&Expr>) -> Result<Expr, super::LowerError> {
+pub(crate) fn additional(
+    value: &Expr,
+    waiver: Option<&Expr>,
+    controller: bool,
+) -> Result<Expr, super::LowerError> {
     if let Some(Expr::Ternary(condition, yes, no, span)) = waiver {
         return Ok(Expr::Ternary(
             condition.clone(),
-            Box::new(additional(value, Some(yes))?),
-            Box::new(additional(value, Some(no))?),
+            Box::new(additional(value, Some(yes), controller)?),
+            Box::new(additional(value, Some(no), controller)?),
             *span,
         ));
     }
@@ -20,8 +24,8 @@ pub(crate) fn additional(value: &Expr, waiver: Option<&Expr>) -> Result<Expr, su
         Expr::Ternary(condition, yes, no, span) => {
             return Ok(Expr::Ternary(
                 condition.clone(),
-                Box::new(additional(yes, waiver)?),
-                Box::new(additional(no, waiver)?),
+                Box::new(additional(yes, waiver, controller)?),
+                Box::new(additional(no, waiver, controller)?),
                 *span,
             ))
         }
@@ -37,8 +41,13 @@ pub(crate) fn additional(value: &Expr, waiver: Option<&Expr>) -> Result<Expr, su
             )
         }
     };
+    let target = if controller {
+        "controller"
+    } else {
+        "additional"
+    };
     Ok(Expr::Str(
-        format!("additional {words} / {ignore}"),
+        format!("{target} {words} / {ignore}"),
         value.span(),
     ))
 }

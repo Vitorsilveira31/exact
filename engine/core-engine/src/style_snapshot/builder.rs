@@ -471,7 +471,10 @@ impl<'a> Builder<'a> {
                                 self.safe_padding.insert(id, edges);
                                 continue;
                             }
-                            Some(Policy::Additional(waiver, edges)) => {
+                            Some(
+                                Policy::Additional(waiver, edges)
+                                | Policy::Controller(waiver, edges),
+                            ) => {
                                 self.additional.insert(id, edges);
                                 let patch = style_patch.get_or_insert_with(Default::default);
                                 patch.mask.set(style_id);

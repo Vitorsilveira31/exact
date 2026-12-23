@@ -91,17 +91,22 @@ pub enum Policy {
     Padding([u16; 4]),
     /// Signed change passed to descendants, independent of the box's own waiver.
     Additional(Ignore, [i16; 4]),
+    /// Native contribution. Only the host's resulting measurement reaches layout.
+    Controller(Ignore, [i16; 4]),
 }
 
 impl Policy {
     /// Decode a validated policy without changing legacy edge lists.
     pub fn from_plan(value: &str, auto: f32) -> Option<Self> {
-        if let Some(s) = value.strip_prefix("additional ") {
-            let (edges, waiver) = s.split_once(" / ")?;
-            return Some(Self::Additional(
-                Ignore::from_plan(waiver)?,
-                additional(edges)?,
-            ));
+        if let Some((declaration, waiver)) = value.split_once(" / ") {
+            let (target, edges) = declaration.split_once(' ')?;
+            let waiver = Ignore::from_plan(waiver)?;
+            let edges = additional(edges)?;
+            return match target {
+                "additional" => Some(Self::Additional(waiver, edges)),
+                "controller" => Some(Self::Controller(waiver, edges)),
+                _ => None,
+            };
         }
         match value.strip_prefix("padding ") {
             Some(lengths) => padding(lengths, auto).map(Self::Padding),

@@ -569,7 +569,9 @@ impl Lowerer<'_> {
                         .find(|b| b.name == "-exact-safe-area-ignore")
                         .map(|b| values::safe_area_ignore(&b.value))
                         .transpose()?;
-                    let wire = values::additional(&a.value, waiver.as_ref().map(|w| &w.0))?;
+                    let controller = siblings.iter().any(|b| b.name == "navigationKey");
+                    let wire =
+                        values::additional(&a.value, waiver.as_ref().map(|w| &w.0), controller)?;
                     self.typed_code(&wire, scope, locals)?.0
                 } else if a.name == "-exact-safe-area-padding" {
                     self.typed_code(&values::safe_area_padding(&a.value)?, scope, locals)?
@@ -734,15 +736,12 @@ pub(super) fn check_owner_clearance(expanded: &[Attr]) -> Result<(), LowerError>
         if expanded.iter().any(|b| {
             matches!(
                 b.name.as_str(),
-                "navigationKey"
-                    | "navigationBack"
-                    | "-exact-safe-area"
-                    | "-exact-safe-area-padding"
+                "navigationBack" | "-exact-safe-area" | "-exact-safe-area-padding"
             ) || (b.name == "role" && matches!(&b.value, Expr::Str(role, _) if role=="tabpanel"))
         }) {
             return err(
                 "lower-attr-value",
-                "Use additional safe area on a descendant without safe-area padding",
+                "Use additional safe area on a route or descendant without safe-area padding",
                 a.span,
             );
         }

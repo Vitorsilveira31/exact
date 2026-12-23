@@ -274,6 +274,10 @@ fn fixed_text_skips_measurement_and_invalidates_on_change() {
                 StylePropId::SHRINK,
                 Some(StyleOperand::Value(StyleValue::Factor(0.0f32.to_bits()))),
             )?;
+            for axis in [StylePropId::OVERFLOW_X, StylePropId::OVERFLOW_Y] {
+                let hidden = StyleOperand::Value(StyleValue::Keyword(1));
+                turn.set_style_value(text_id, axis, Some(hidden))?;
+            }
             turn.set_text(text_id, "100")?;
             Ok(())
         })
@@ -797,16 +801,26 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
 }
 
 #[test]
-fn a_second_width_or_intrinsic_answer_disqualifies_a_text_offer() {
+fn a_second_width_an_intrinsic_answer_or_a_line_past_the_box_disqualifies_a_text_offer() {
     let u = |n| LayoutUnit::from_raw(n * 64);
-    for second in [Some(u(90)), None] {
-        let leaf = CoreLeaf::new(
+    let leaf = || {
+        CoreLeaf::new(
             LayoutKind::Text,
             DriverText::from_owned("a b c".into()),
             font_size(LayoutKind::Text, &ComputedStyle::default()),
             Default::default(),
             Default::default(),
-        );
+        )
+    };
+    let wide = leaf();
+    wide.measure([Some(u(10)), None]).unwrap();
+    assert!(wide.text_offer(None).unwrap().is_some());
+    let (width, mut line) = wide.at_width.get().unwrap();
+    line.width = width + 2;
+    wide.at_width.set(Some((width, line)));
+    assert!(wide.text_offer(None).unwrap().is_none());
+    for second in [Some(u(90)), None] {
+        let leaf = leaf();
         assert!(leaf.text_offer(None).unwrap().is_none());
         let width = Some(u(100));
         let natural = leaf.measure([width, None]).unwrap();

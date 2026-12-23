@@ -14,6 +14,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_native)', 'cfg(exact
 bench = false
 
 [dependencies]
+exact-linux-api = { path = "api", optional = true }
 serde_json = { version = "1", optional = true }
 ureq = { version = "=3.5.2", default-features = false, optional = true }
 exact-js-ibex = { path = "../../js/ibex", optional = true }
@@ -32,6 +33,7 @@ exact-plan = { path = "../../plan" }
 exact-vector = { path = "../../vector", optional = true }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema" }
+exact-text = { path = "../../text/engine", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 unicode-segmentation = { version = "1.14", optional = true }
@@ -62,7 +64,6 @@ exact-partition-writer = { path = "../../engine/partition-writer", optional = tr
 exact-store-file-host = { path = "../../store/file-host", optional = true }
 exact-collection-door = { path = "../../engine/api/collections", optional = true }
 getrandom = { version = "0.4", optional = true }
-exact-linux-api = { path = "api", optional = true }
 exact-image-api = { path = "../../engine/api/images", optional = true }
 exact-store-api = { path = "../../store/api", optional = true }
 exact-store-sqlite = { path = "../../store/sqlite", optional = true }
@@ -87,6 +88,7 @@ exact-gpu-manifest = { path = "../../gpu/manifest", optional = true }
 exact-gpu-painter = { path = "../../gpu/painter", optional = true }
 
 [dev-dependencies]
+bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
 exact-module-door = { path = "../../modules/door" }
@@ -106,6 +108,8 @@ serde_json = "1"
 
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
+bitmap-wrap = ["dep:exact-text"]
+glass = ["smooth-pictures"]
 smooth-pictures = []
 smooth-view-pictures = ["smooth-pictures"]
 paired-arrows = []
@@ -168,6 +172,8 @@ wayland-desktop = ["desktop", "dep:accesskit", "dep:accesskit_unix", "dep:unicod
 desktop = ["dep:memmap2", "dep:exact-image-api", "dep:exact-vector", "gtk4", "gtk4/v4_14", "dep:pangocairo", "dep:exact-linux-api"]
 http-tls = ["dep:ureq", "ureq/rustls", "ureq/platform-verifier"]
 loopback = ["dep:ureq"]
+# The read carrier without a desktop presenter (LLP 1197 D1).
+web-reads = ["http-tls", "dep:exact-linux-api"]
 loopback-post = ["loopback"]
 post-attention = ["loopback-post"]
 loopback-stream = ["loopback-post", "dep:serde_json"]

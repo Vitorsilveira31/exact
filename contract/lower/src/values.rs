@@ -403,7 +403,7 @@ pub(crate) fn check_style_value(
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
     if a.name == "-exact-additional-safe-area" {
-        return additional(&a.value, None).map(|_| ());
+        return additional(&a.value, None, false).map(|_| ());
     }
     if a.name == "-exact-safe-area-padding" {
         return safe_area_padding(&a.value).map(|_| ());
