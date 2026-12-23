@@ -464,7 +464,21 @@ fn open_colour(s: &str) -> Option<StyleValue> {
 
 /// Read an open style or paint binding with all supported scalar forms.
 pub fn parse_scalar_open(p: &Plan, b: &BindingsRow, value: &Value) -> Option<Declaration> {
-    parse_scalar_open_with::<true>(p, b, value)
+    parse_scalar_open_with_numbers::<true>(p, b, value)
+}
+
+/// An open binding can receive a token name that has no generated guard.
+pub fn parse_scalar_open_with_numbers<const SRGB: bool>(
+    p: &Plan,
+    b: &BindingsRow,
+    value: &Value,
+) -> Option<Declaration> {
+    let number = value
+        .as_str()
+        .filter(|_| crate::theme::takes_number(b.id))
+        .and_then(|s| crate::theme::fixed_number(p, s))
+        .map(Value::Number);
+    parse_scalar_open_with::<SRGB>(p, b, number.as_ref().unwrap_or(value))
 }
 
 /// Generated products link the sRGB reader only for an open colour binding.
@@ -676,12 +690,18 @@ fn parse_scalar(
                         return Some(Clear);
                     }
                     let current = raw.eq_ignore_ascii_case("currentcolor");
+                    let rgb = || colour_pair(srgb(raw)?);
                     let vector = || match raw {
                         _ if current => Some(VectorColor::Current),
                         s if s.eq_ignore_ascii_case("none") => Some(VectorColor::None),
+                        // An open background must not change which SVG colours AppKit accepts.
+                        #[cfg(any(
+                            not(exact_core_product),
+                            all(exact_android_canvas, exact_vectors)
+                        ))]
+                        _ if parse_colour.is_some() => rgb().map(VectorColor::Pair),
                         _ => pair(raw).map(VectorColor::Pair),
                     };
-                    let rgb = || colour_pair(srgb(raw)?);
                     let auto = raw.eq_ignore_ascii_case("auto");
                     return paint(match field {
                         F::Background => PaintOp::background(rgb()?),
@@ -693,7 +713,7 @@ fn parse_scalar(
                         F::Tint if current => PaintOp::tint(Tint::Current),
                         F::Tint => PaintOp::tint(Tint::Pair(pair(raw)?)),
                         F::CaretColor if auto => PaintOp::caret_color(None),
-                        F::CaretColor => PaintOp::caret_color(Some(pair(raw)?)),
+                        F::CaretColor => PaintOp::caret_color(Some(rgb()?)),
                         F::Fill => PaintOp::fill(vector()?),
                         F::Stroke => PaintOp::stroke(vector()?),
                         _ => unreachable!(),
