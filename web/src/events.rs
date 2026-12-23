@@ -1,7 +1,6 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
 use crate::control_emission::{choose, optional, pick, RowHooks};
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
-use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     None,
@@ -378,13 +377,6 @@ pub(crate) fn media(kinds: impl Iterator<Item = EventKind>) -> impl Iterator<Ite
     rows.filter(|row| row.attachment == Attachment::Media)
         .map(|row| row.dom)
 }
-/// Keeps a document's media events of these types, in order, until its script attaches the actions.
-/// An embedding module writes the markup and attaches them in one task.
-pub(crate) fn media_recorder(types: &BTreeSet<&str>, embedded: bool) -> String {
-    let types = Vec::from_iter(types);
-    let script = format!("<script>{{const s=document.currentScript,r=s.parentNode;r._media=[];for(const type of {types:?})r.addEventListener(type,e=>r._media?.push([e,e.target,e.target.src]),true);s.replaceWith('');}}</script>");
-    pick(!embedded && !types.is_empty(), script)
-}
 /// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
 pub(crate) fn node_has_gesture(plan: &Plan, site: usize) -> bool {
     plan.node(exact_plan::NodesId(site as u32))
@@ -466,7 +458,7 @@ pub(crate) fn direct_form_runtime() -> String {
         &RowHooks::plain(),
     )
 }
-pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String {
+pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool, early: bool) -> String {
     runtime_for(
         &kinds(plan),
         multi,
@@ -478,6 +470,7 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String 
             root_capture: root_capture(plan),
             layout_pan: layout_pan(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
+            early_media: early,
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
@@ -766,8 +759,8 @@ fn runtime_for(
         ));
         out.push_str(ROOT_CAPTURE);
     }
-    // The attachments finish first. An action can change a source, and its old events then no longer count.
-    out.push_if(has(Attachment::Media), "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [e,n,src] of early??[])if(n.src===src)n.dispatchEvent(e);});");
+    // The attachments finish first.
+    out.push_if(hooks.early_media, "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [,send] of early??[])send();});");
     out.push_str(if hooks.text_input {
         "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
     } else {
@@ -824,8 +817,9 @@ pub(crate) fn wire(
     multi: bool,
     runtime: &str,
     anchor: &str,
+    early: bool,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true);
+    let helper = runtime_for_plan(plan, multi, true, early);
     if helper.is_empty() {
         return Ok(runtime.into());
     }

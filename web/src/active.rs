@@ -552,7 +552,8 @@ impl Active {
         let single = buttons
             .next()
             .map(|((id, _), _)| *id)
-            .filter(|_| cold.press && !cold.reader && !cold.submit && buttons.next().is_none());
+            .filter(|_| cold.press && !cold.reader && !cold.submit && !cold.media)
+            .filter(|_| buttons.next().is_none());
         if single.is_none() {
             js.push_str(&cold.activation());
         }
@@ -606,6 +607,7 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
+                cold.media_alone(),
             ));
         }
         let mut attribute_writer = "";

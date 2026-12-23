@@ -1380,6 +1380,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         plan.multiple_handlers(),
         &runtime,
         "node.onclick=row.press||null;",
+        page.cold.media_alone(),
     )?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     let runtime = runtime.as_str();

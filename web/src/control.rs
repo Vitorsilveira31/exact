@@ -89,6 +89,8 @@ pub(crate) struct ColdControls {
     pub text_inputs: bool,
     /// The plan has no multi-line field, so a sample need not select one.
     pub no_textarea: bool,
+    /// The document has an action for a media event, which can happen before the script runs.
+    pub media: bool,
 }
 
 impl ColdControls {
@@ -159,6 +161,11 @@ impl ColdControls {
         format!("if(r._log?.length)acts.set(node,{callback});")
     }
 
+    /// The page records its media events, and no log of early presses delivers them.
+    pub fn media_alone(self) -> bool {
+        self.media && !self.actions()
+    }
+
     pub fn activation(self) -> String {
         if !self.actions() {
             return String::new();
@@ -182,11 +189,13 @@ impl ColdControls {
             include_str!("control/drain.js").replace("/*control.clear*/", &clear)
                 .replace("/*control.staged*/", if self.single { "staged" } else { "[...staged].sort(([a],[b])=>(a===focus)-(b===focus))" })
                 .replace("/*control.declined*/", pick(self.routed, "if(refused)for(const n of readers.keys())n._declined=[n.value,n.model];"))
-                .replace("/*control.choice*/", pick(self.choice_reader, "if(e===0){jobs.set(entry,()=>{if(!refused)replayChoice(n,entry[2]);});continue;}"))
+                .replace("/*control.choice*/", &(pick(self.choice_reader, "if(e===0){jobs.set(entry,()=>{if(!refused)replayChoice(n,entry[2]);});continue;}").to_owned()
+                    + pick(self.media, "if(e.call){jobs.set(entry,()=>{if(!refused)e();});continue;}")))
         } else {
             let item = choose(self.choice_reader, "[n,e,p]", "[n,e]");
             let choice = pick(self.choice_reader, "if(e===0){replayChoice(n,p);continue;}");
-            format!("function drain(refused){{const log=r._log||[];{clear}if(!refused)for(const {item} of log){{{choice}if(e instanceof Event&&e.isTrusted){{const action=acts.get(n);action?.call(n,e);}}}}acts=null;}}")
+            let media = pick(self.media, "if(e.call){e();continue;}");
+            format!("function drain(refused){{const log=r._log||[];{clear}if(!refused)for(const {item} of log){{{choice}{media}if(e instanceof Event&&e.isTrusted){{const action=acts.get(n);action?.call(n,e);}}}}acts=null;}}")
         };
         // Only a routed document's recorder installs the sample.
         let handoff = pick(
@@ -206,6 +215,7 @@ pub(crate) fn drain_button(button: &str, action: &str) -> String {
 pub(crate) fn cold_doors(
     html: &mut String,
     cold: ColdControls,
+    media: &std::collections::BTreeSet<&str>,
     unread: &[u32],
     active: bool,
     retain_focus: bool,
@@ -214,10 +224,21 @@ pub(crate) fn cold_doors(
     if active && cold.persisted_text {
         html.insert_str(0, ordinary::RELOAD_EDITS);
     }
-    if active && (cold.actions() || cold.reader) {
-        admission::writer();
+    if active && (cold.actions() || cold.reader || cold.media) {
+        (cold.actions() || cold.reader).then(admission::writer);
         let mut script = String::from("<script>{const s=document.currentScript,r=s.parentNode;");
         script.push_if(cold.actions(), "const q=r._log=[];");
+        script.push_if(cold.media_alone(), "r._media=[];");
+        if cold.media {
+            let mut read = String::from("src");
+            read.push_if(media.contains("timeupdate"), ",currentTime");
+            read.push_if(media.contains("durationchange"), ",duration");
+            read.push_if(media.contains("error"), ",error");
+            let types = Vec::from_iter(media);
+            let log = choose(cold.media_alone(), "_media", "_log");
+            // An event keeps the values it carried. An action can change a source, and its old events then no longer count.
+            script.push_str(&format!("for(const type of {types:?})r.addEventListener(type,e=>{{const n=e.target,{{{read}}}=n;r.{log}?.push([n,()=>{{if(n.src===src){{Object.defineProperty(e,'target',{{value:{{{read}}}}});n.dispatchEvent(e);}}}}]);}},true);"));
+        }
         let sample = pick(cold.ordered(), "sample();");
         if cold.ordered() {
             let fields = format!(

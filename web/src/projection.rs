@@ -411,6 +411,8 @@ pub(crate) fn project_plan<'p>(
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
         page.cold.cut(plan, &facts);
     }
+    // An embedding module writes the markup and attaches the actions in one task.
+    page.cold.media = context.census.embed.is_none() && !page.media.is_empty();
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
@@ -461,13 +463,12 @@ pub(crate) fn project_plan<'p>(
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
+        &page.media,
         &page.cold_unread,
         !page.activation.is_empty() || page.inline_press,
         crate::control::retain_focus(plan),
     );
-    let recorder = events::media_recorder(&page.media, context.census.embed.is_some());
-    page.html.insert_str(0, &recorder);
-    // The recorders are only scripts.
+    // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
     if !page.shape_data.is_empty() {
         page.html.push_str(&page.shape_data);

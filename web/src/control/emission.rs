@@ -98,6 +98,8 @@ row_hooks! {
     root_capture: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    /// The document records its media events, and no log of early presses delivers them.
+    early_media: bool = false,
     layout_pan: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,

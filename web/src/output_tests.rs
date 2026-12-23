@@ -1281,6 +1281,29 @@ fn seeded_embed_keeps_quoted_document_apis() {
 }
 
 #[test]
+fn a_document_records_early_media_events_and_an_embed_does_not() {
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state heard = 0
+  action hear:
+    heard = heard + 1
+  view:
+    column:
+      image "https://example.com/a.svg" alt="" load=hear
+      text `${heard}`
+"#,
+    );
+    let recorder = r#"r._media=[];for(const type of ["load"])"#;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains(recorder) && html.contains("if(r._media)"));
+    let built = crate::build_embed(&request, &Default::default());
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+    assert!(!js.contains("r._media"));
+}
+
+#[test]
 fn seeded_css_slots_in_manifest_text_preserve_shared_styles() {
     let source = format!(
         "component App:\n  view:\n    column:\n{}",

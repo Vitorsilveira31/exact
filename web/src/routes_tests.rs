@@ -143,7 +143,12 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
         ("navigate_input", navigate_script),
         (
             "navigate_attachment",
-            crate::active::events::runtime_for_plan(&navigate, navigate.multiple_handlers(), false),
+            crate::active::events::runtime_for_plan(
+                &navigate,
+                navigate.multiple_handlers(),
+                false,
+                false,
+            ),
         ),
         ("routed_href", include_str!("route-href.js").into()),
         (

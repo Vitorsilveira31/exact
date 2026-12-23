@@ -11,6 +11,52 @@ function publication(name, doc, mode, source) {
 }
 afterAll(() => { for (const doc of docs.values()) doc.close(); });
 
+const pressed = `component App:
+  state heard = ""
+  action photo:
+    heard = \`\${heard}photo \`
+  action press:
+    heard = \`\${heard}press \`
+  action missing(message: string):
+    heard = \`\${heard}\${message}\`
+  view:
+    column:
+      image "data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E" alt="" load=photo
+      button "Press" press=press testId="press"
+      image "https://rows.example/late.svg" alt="" error=missing
+      text heard testId="heard"
+`;
+const played = `component App:
+  state heard = ""
+  state source = "https://rows.example/sound.wav"
+  action length(duration: number):
+    heard = \`\${heard}durationchange \${duration};\`
+  action time(currentTime: number):
+    heard = \`\${heard}timeupdate \${currentTime};\`
+  action failed(message: string):
+    heard = \`\${heard}error \${message};\`
+  action replace:
+    source = "https://rows.example/none.wav"
+  action stale:
+    heard = \`\${heard}stale;\`
+  view:
+    column:
+      video src="https://rows.example/sound.wav" autoplay=true muted=true durationchange=length timeupdate=time
+      video src="https://rows.example/none.wav" preload="auto" error=failed
+      audio src=source preload="auto" loadedmetadata=replace canplay=stale
+      text heard testId="heard"
+`;
+// Half a second of silence.
+const header = 'UklGRsQPAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAPAAA=';
+const sound = Buffer.concat([Buffer.from(header, 'base64'), Buffer.alloc(4000, 128)]);
+const report = () => {
+  window.reported = [];
+  for (const type of ['load','error','durationchange','timeupdate','canplay','ended']) document.addEventListener(type, ({isTrusted,target:n}) => {
+    if (isTrusted && n.matches('img,video,audio')) reported.push([n.localName, type, type === 'timeupdate' ? n.currentTime : n.duration]);
+  }, true);
+};
+const has = event => reported.some(([name,type]) => name + ' ' + type === event);
+
 const gestures = ['edit-submit-edit','restored-submit','restored-submit-clear','restored-clear','dialog-controls'];
 for (const engine of ['chromium','firefox']) for (const mode of ['release','development']) {
   for (const doc of ['request','split']) for (const act of gestures) {
@@ -229,4 +275,41 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       } finally {origin.close();await browser.close();}
     },15000);
   }
+
+  test([engine,mode,'press between image events'].join('/'),async()=>{
+    const origin=site(publication('image','press',mode,pressed),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage(),press=Promise.withResolvers();
+    try {
+      await page.addInitScript(report);
+      await page.route('https://rows.example/late.svg',route=>press.promise.then(()=>route.abort()));
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      await page.waitForFunction(has,'img load');
+      await page.getByTestId('press').click();
+      press.resolve();
+      await page.waitForFunction(has,'img error');
+      origin.release();
+      await page.waitForLoadState();
+      expect(await page.getByTestId('heard').textContent()).toBe('photo press error');
+    } finally {press.resolve();origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'media events keep their values'].join('/'),async()=>{
+    const origin=site(publication('media','values',mode,played),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.addInitScript(report);
+      await page.route('https://rows.example/*.wav',route=>route.request().url().endsWith('/sound.wav')?route.fulfill({contentType:'audio/wav',body:sound}):route.abort());
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      for(const event of ['video ended','video error','audio canplay'])await page.waitForFunction(has,event);
+      const sent=await page.evaluate(()=>reported.filter(([name,type])=>name==='video'&&!['canplay','ended'].includes(type)));
+      origin.release();
+      await page.waitForLoadState();
+      const heard=(await page.getByTestId('heard').textContent()).split(';').slice(0,-1).map(event=>event.split(' '));
+      expect(heard.map(([type])=>type)).toEqual(sent.map(([,type])=>type));
+      expect(sent.filter(([,type])=>type==='timeupdate').length).toBeGreaterThan(1);
+      for(const [i,[type,value]] of heard.entries())if(type!=='error')expect(Number(value),type).toBeCloseTo(sent[i][2],1);
+    } finally {origin.close();await browser.close();}
+  },15000);
 }
