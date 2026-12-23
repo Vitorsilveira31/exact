@@ -748,7 +748,7 @@ fn a_page_ignores_what_the_components_of_other_pages_read() {
         "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
         "        button \"Next\" press=next\n        Badge(label=word)\n        Badge(label=\"fixed\")\n",
     );
-    source.push_str("      column:\n        for i in range(5) key=i:\n          text word\ncomponent Badge(label: string):\n  view:\n    text label\n");
+    source.push_str("      if page == \"home\":\n        for i in range(5) key=i:\n          text word\ncomponent Badge(label: string):\n  view:\n    text label\n");
     let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
     let (dir, built) = crate::tests::build_app(app, &source, false);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
@@ -775,14 +775,29 @@ fn only_a_page_with_a_list_leaves_a_string_to_a_leaf() {
         "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
         "        for w in [\"x\", \"y\"] key=w:\n          text word\n",
     );
-    source.push_str("      button \"Next\" press=next\n      text word\n");
-    let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
-    let (dir, built) = crate::tests::build_app(app, &source, false);
-    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-    let page = |file: &str| std::fs::read_to_string(dir.path().join("out").join(file)).unwrap();
-    assert!(page("index.html").contains("function leaf("));
-    assert!(!page("index.html").contains("leaf('n"));
-    assert!(page("second/index.html").contains("leaf('n"));
+    source.push_str(
+        "      button \"Next\" press=next\n      if page == \"home\":\n        text word\n",
+    );
+    let pages = |source: &str| {
+        let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
+        let (dir, built) = crate::tests::build_app(app, source, false);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        ["index.html", "second/index.html"]
+            .map(|file| std::fs::read_to_string(dir.path().join("out").join(file)).unwrap())
+    };
+    let [first, second] = pages(&source);
+    assert!(first.contains("function leaf("));
+    assert!(!first.contains("leaf('n"));
+    assert!(second.contains("leaf('n"));
+
+    // Both pages show a row for it, so neither leaves it to a leaf.
+    source.push_str(concat!(
+        "      text word\n",
+        "      if page == \"home\":\n        for i in range(2) key=i:\n          text word\n",
+    ));
+    for page in pages(&source) {
+        assert!(!page.contains("leaf('n"));
+    }
 }
 
 /// Only the second route shows the resource, and it starts the request on entry.

@@ -723,15 +723,15 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // 4. A page follows a string that only another page's rows leave to their leaves.
-    for (const app of ['columns', 'grouped']) for (const start of ['/second', '/']) {
+    // 4. A page follows a string that another page's rows leave to their leaves.
+    for (const app of ['columns', 'grouped', 'shared']) for (const start of ['/second', '/']) {
       currentRoot = join(dir, app);
       const {targetId, evaluate} = await openPage(start);
       try {
         const page = {evaluate};
         const words = `[...document.querySelectorAll('[data-testid="word"]')].map((e) => e.textContent)`;
         if (start === '/') await evaluate(`document.querySelector('[data-testid="second"]').click()`);
-        await fixtureReady(page, `${app} from ${start}`, `${words}.length > 0`);
+        await fixtureReady(page, `${app} from ${start}`, `!!document.querySelector('[data-testid="opened"]')`);
         for (const word of ['ab', 'abb']) {
           await evaluate(`document.querySelector('[data-testid="next"]').click()`);
           expect(await evaluate(words), `${app} from ${start}`).toEqual(app === 'columns' ? [word, word] : [word]);

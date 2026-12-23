@@ -282,6 +282,8 @@ pub(crate) struct Facts {
     /// Whether a view of a split keeps binding scopes of its own accord.
     pub(crate) own_instances: OnceCell<bool>,
     pub(crate) leaf_slots: OnceCell<BTreeSet<u32>>,
+    /// The leaf slots that no row shown by several pages reads.
+    pub(crate) leaf_row_slots: OnceCell<BTreeSet<u32>>,
     pub(crate) binding_graph: Cell<bool>,
     pub(crate) passive_lists: OnceCell<bool>,
     pub(crate) hatch_bindings: OnceCell<Vec<usize>>,

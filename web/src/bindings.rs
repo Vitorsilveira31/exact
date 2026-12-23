@@ -473,9 +473,7 @@ fn version_inputs(
                     continue;
                 }
                 Opcode::LoadSlot
-                    if kind == Version::Full
-                        && crate::leaf_updates::rows(plan)
-                        && crate::leaf_updates::slots(plan).contains(&id) =>
+                    if kind == Version::Full && crate::leaf_updates::left_to_leaves(plan, id) =>
                 {
                     continue;
                 }
@@ -657,7 +655,7 @@ pub(crate) fn keep(
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
 /// components in the row take as arguments, because they read them when the row is drawn.
 fn argument_inputs(plan: &Plan, id: usize, deps: &mut Vec<String>) {
-    if !crate::leaf_updates::rows(plan) {
+    if !crate::leaf_updates::enabled(plan) {
         return;
     }
     let id = NodesId(id as u32);

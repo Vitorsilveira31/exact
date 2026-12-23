@@ -153,23 +153,41 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     !crate::viewport_list::enabled(plan) && crate::bindings::scoped(plan) && !slots(plan).is_empty()
 }
 /// Whether the rows of this view leave a slot to its leaves. A view that gets leaf updates only
-/// because another page needs them still redraws its rows.
-pub(crate) fn rows(plan: &Plan) -> bool {
-    enabled(plan) && plan.facts.own_instances.get().is_none_or(|own| *own)
+/// because another page needs them still redraws its rows. So do all pages for a slot in a row
+/// that several of them show, because that row must be a leaf on all of them or on none.
+pub(crate) fn left_to_leaves(plan: &Plan, slot: u32) -> bool {
+    enabled(plan)
+        && plan.facts.own_instances.get().is_none_or(|own| *own)
+        && row_slots(plan).contains(&slot)
+}
+fn row_slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
+    plan.facts.leaf_row_slots.get_or_init(|| {
+        let mut left = slots(plan).clone();
+        if plan.facts.tx_split {
+            let shared = plan.nodes.iter();
+            for node in shared.filter(|node| !crate::regions::one_page(plan, node.arm)) {
+                for binding in crate::plan::bindings(plan, &node) {
+                    let read = active::access(plan, binding.expr, Opcode::LoadSlot);
+                    left.retain(|slot| !read.contains(slot));
+                }
+            }
+        }
+        left
+    })
 }
 pub(crate) fn indices(plan: &Plan, codes: &[exact_plan::Code]) -> Vec<usize> {
-    if !rows(plan) {
+    if !enabled(plan) {
         return vec![];
     }
     let read = codes
         .iter()
         .flat_map(|code| active::access(plan, *code, Opcode::LoadSlot))
         .collect::<BTreeSet<_>>();
-    slots(plan)
-        .intersection(&read)
+    read.into_iter()
+        .filter(|id| left_to_leaves(plan, *id))
         .map(|id| {
             crate::resource::slots(plan)
-                .binary_search(id)
+                .binary_search(&id)
                 .expect("a read scalar is reached")
         })
         .collect()
