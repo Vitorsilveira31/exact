@@ -186,6 +186,10 @@ object OpenUrlTest {
                     "android.intent.action.VIEW" to "https://example.com",
                     "android.intent.action.CHOOSER" to "android.intent.action.SEND text/plain " +
                         "{TEXT=Hello 🚀 https://example.com, SUBJECT=Exact, TITLE=Exact}",
+                    "android.intent.action.CHOOSER" to "android.intent.action.SEND text/plain " +
+                        "{TEXT=https://example.com/page}",
+                    "android.intent.action.CHOOSER" to "android.intent.action.SEND text/plain " +
+                        "{TEXT=C\u0000D, SUBJECT=AB, TITLE=AB}",
                     "android.intent.action.VIEW" to "editor://item/🚀",
                 )
                 val delivered = when (mode) {
@@ -196,8 +200,12 @@ object OpenUrlTest {
                 }
                 check(activity.launched == delivered) { "$mode delivered ${activity.launched}" }
                 // A file, a URL without a scheme, an empty URL and a picture are refused in their place.
-                val refused = Log.lines.count { it.startsWith("Share refused.") }
-                check(refused == if (delivered.lastOrNull() == expected.last()) 4 else 0) { "$mode refused $refused" }
+                // So is a URL with the share's mark. In `errors`, Android refuses the other three shares.
+                val whole = delivered.lastOrNull() == expected.last()
+                val refusals = listOf("Share refused.", "URL refused.", "Android refused the share sheet.")
+                    .map { start -> Log.lines.count { it.startsWith(start) } }
+                val wanted = if (whole) listOf(4, 1, if (mode == "errors") 3 else 0) else listOf(0, 0, 0)
+                check(refusals == wanted) { "$mode refused $refusals" }
                 Log.lines.clear()
                 if (mode == "command") {
                     var time = 10L

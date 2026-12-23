@@ -524,6 +524,53 @@ fn a_sign_out_retires_launches_waiting_for_a_frame() {
     }
 }
 
+#[cfg(all(exact_android_share, exact_dialogs))]
+#[test]
+fn a_dialog_that_signs_out_as_it_closes_retires_the_launch_before_it() {
+    for (cancel, expected) in [("signOut", &[][..]), ("stay", &LAUNCHED[..])] {
+        let source = super::tests::ANDROID_MULTI_WINDOW_APP
+            .replace(
+                "component Home\n",
+                &format!(
+                    r#"component Home
+  state stays = 0
+  action stay
+    stays = stays + 1
+  action launch
+    {LAUNCH}
+  task launchLater mount
+    after(50, launch)
+"#
+                ),
+            )
+            .replace(
+                "      text \"Home\"\n",
+                &format!(
+                    r#"      button "Leave" commandfor="leave" command="show-modal"
+      dialog id="leave" closedby="any" cancel={cancel}
+        text "Leaving"
+"#
+                ),
+            );
+        let plan = contract::compile(&source).unwrap();
+        let mut session = open_with_kept(&Store::default(), &plan, None);
+        session.set_test_clock_ms(0.0);
+        press(&mut session, 1);
+        let _ = session.take_and_acknowledge_delta();
+        let (dialog, _) = session.dialogs.open[0];
+        session.set_test_clock_ms(50.0);
+        let due = session.next_deadline().unwrap();
+        assert_eq!(
+            session.wake_deadline(due.token, 50),
+            crate::WakeOutcome::Ran
+        );
+        assert!(session.request_close_dialog(dialog, None, false, 60));
+        let _ = session.take_and_acknowledge_delta();
+        assert_eq!(session.launches.0, u64::from(cancel == "signOut"));
+        assert_eq!(session.launches.1, expected, "{cancel}");
+    }
+}
+
 #[cfg(exact_android_share)]
 #[test]
 fn a_timer_after_a_sign_out_in_the_same_wake_opens_another_app() {

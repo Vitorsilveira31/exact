@@ -1003,6 +1003,8 @@ component Home
 {update}    openURL("https://example.com")
 {cues}
     share(title="Exact", text="Hello 🚀", url="https://example.com")
+    share(url="https://example.com/page")
+    share(title="A\u{{0}}B", text="C\u{{0}}D")
     openURL("\u{{0}}Notes\u{{0}}private")
     share(text="Notes", url="FILE:///private")
     share(text="Notes", url="private/notes")

@@ -68,7 +68,7 @@ internal fun ExactActivity.drainActions(handle: Long, app: Long, active: () -> B
                 share(text)
                 continue
             }
-            val scheme = openUrlScheme(text)
+            val scheme = if (OPENS_URLS) openUrlScheme(text) else null
             if (scheme == null) {
                 Log.w("Exact", "URL refused. Check open_url.schemes in app.json.")
                 continue
