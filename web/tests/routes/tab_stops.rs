@@ -289,8 +289,11 @@ fn menu_keys() -> String {
   tab other "/other" render=build
 component App
   state seen = ""
+  state large = false
   action remember(k: string)
     seen = k
+  action grow
+    large = true
   action follow(url: string)
     nav = go(nav, url)
   view
@@ -311,9 +314,9 @@ component App
       if top(nav).name == "other"
         column
           row role="radiogroup" aria-label="Size"
-            button role="radio" aria-checked=true testId="small"
+            button role="radio" aria-checked=(!large) testId="small"
               text "Small"
-            button role="radio" aria-checked=false testId="large"
+            button role="radio" aria-checked=large press=grow testId="large"
               text "Large"
 {filler}
 "#

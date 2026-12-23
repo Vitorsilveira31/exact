@@ -434,6 +434,7 @@ async function menuKeys(p) {
     await click(p, link);
     await fixtureReady(p, shown, `!!${node(shown)}`);
   };
+  await p.evaluate('self.firstDocument = true');
   if (await p.evaluate("location.pathname==='/'")) {
     await menu();
     await visit('other-link', 'small');
@@ -443,6 +444,7 @@ async function menuKeys(p) {
   await menu();
   await visit('other-link', 'small');
   await radios();
+  assert.equal(await p.evaluate('self.firstDocument'), true, 'every visit stays in one document');
 }
 
 async function overflow(p, two) {
