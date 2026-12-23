@@ -8,9 +8,12 @@
 use crate::font;
 use crate::frame::{faded, inner, pixel, Clip, Frame, Grid, Picture, Radii, Rect, SQUARE};
 use crate::navigation::Navigation;
-use exact_core_engine::{TerminalCompanion, TerminalNodeMeta};
+use exact_core_engine::TerminalCompanion;
 use exact_scene::scroll_rows::ScrollRows;
-use exact_scene::text::WhiteSpace::{self, Nowrap, Pre};
+use exact_scene::text::{
+    line_offer,
+    WhiteSpace::{self, Nowrap, Pre},
+};
 use exact_scene::{flag, state, Authored, ClipRect, Font, Heading, Kind, Paint, PaintOrder};
 use exact_scene::{Snapshot, Text, TextColour, TextStyle};
 use std::collections::HashMap;
@@ -83,18 +86,19 @@ struct RowRun {
 
 // Bitmap labels can wrap beyond their layout box. Use the same width,
 // whitespace rules and line breaker as the paint walk.
-fn label_bounds(view: &View<'_>, node: &exact_scene::Node, x: f32) -> Option<std::ops::Range<i32>> {
+fn label_bounds(view: &View<'_>, node: &exact_scene::Node) -> Option<std::ops::Range<i32>> {
     let id = node.node;
     let (_, text) = view.snapshot.row::<Text>(id)?;
-    let [t, r, _, l] = view.companion.insets.get(&id).copied().unwrap_or_default();
+    let insets = view.companion.insets.get(&id).copied().unwrap_or_default();
+    let t = insets[0];
     if t.fract() != 0. || t.abs() > (1 << 21) as f32 {
         return None;
     }
     let scale = text_scale(view.snapshot, id);
-    let width = Rect::snap(x + l, 0., node.width - l - r, 0.).w.max(0) as u32 / scale;
-    let space = white_space(view.companion.node(id));
+    let width = content_width(node.width, insets) / scale;
+    let (space, split) = font::ParagraphFacts::wrapping(view.companion.node(id));
     let mut lines = 0u32;
-    font::each_line(text, Some(width), space, |_, _| {
+    font::each_line(text, Some(width), space, split, &mut |_, _| {
         lines += 1;
         true
     });
@@ -162,7 +166,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     );
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
         let port = painted.scrollers[0].node;
-        let bounds = |n: &exact_scene::Node, x| label_bounds(view, n, x);
+        let bounds = |n: &exact_scene::Node, _| label_bounds(view, n);
         painted.rows = ScrollRows::read(view.snapshot, port, bounds).map(|rows| {
             Arc::new(RowRun {
                 revision: view.companion.revision,
@@ -252,6 +256,13 @@ fn paint_surface(view: &View<'_>, surface: Option<Surface>, native: &mut impl Na
     )
 }
 
+/// The whole pixels in which layout measured the lines of a label `width` pixels wide. Its
+/// snapped edges can be a pixel nearer or farther apart, depending on where the label starts.
+fn content_width(width: f32, [_, right, _, left]: [f32; 4]) -> u32 {
+    let units = (width - left - right) * 64.;
+    font::pixels(line_offer(units.round() as i32) as f32 / 64.)
+}
+
 /// The current label in paint order. Button titles follow their background
 /// and precede the focus indicator.
 #[derive(Clone, Copy)]
@@ -259,10 +270,13 @@ pub struct Label<'a> {
     pub id: u32,
     pub text: &'a str,
     pub rect: Rect,
+    /// Break lines at this width. Align and clip them to `rect`.
+    pub width: u32,
     pub clip: Clip,
     pub ink: u32,
     pub button: bool,
     pub white_space: WhiteSpace,
+    pub break_words: bool,
 }
 
 impl Label<'_> {
@@ -720,15 +734,19 @@ fn node<'scene, const HARDWARE: bool>(
         );
     } else if kind == Kind::Text && !delegated {
         if let Some((_, text)) = snapshot.row::<Text>(id) {
-            let content = |&[t, r, b, l]: &[f32; 4]| Rect::snap(x + l, y + t, w - l - r, h - t - b);
+            let insets = view.companion.insets.get(&id).copied().unwrap_or_default();
+            let [t, r, b, l] = insets;
+            let (white_space, break_words) = font::ParagraphFacts::wrapping(meta);
             let label = Label {
                 id,
                 text,
-                rect: view.companion.insets.get(&id).map_or(rect, content),
+                rect: Rect::snap(x + l, y + t, w - l - r, h - t - b),
+                width: content_width(w, insets),
                 clip: content_clip(radii).unwrap_or(from.clip),
                 ink: faded(label_ink(), alpha),
                 button: false,
-                white_space: white_space(meta),
+                white_space,
+                break_words,
             };
             if !native.label(view, &mut out.frame, label, batch) {
                 lines::<HARDWARE>(view.snapshot, &mut out.frame, label, batch);
@@ -1140,10 +1158,12 @@ fn face<const HARDWARE: bool>(
         id,
         text,
         rect,
+        width: rect.w as u32,
         clip: layout_clip.within(rect),
         ink,
         button: kind != Kind::Field,
         white_space,
+        break_words: false,
     };
     match kind {
         Kind::Progress => {
@@ -1306,16 +1326,6 @@ fn text_scale(snapshot: &Snapshot, id: u32) -> u32 {
     font::scale(size.unwrap_or(font::SIZE))
 }
 
-pub fn white_space(meta: Option<&TerminalNodeMeta>) -> WhiteSpace {
-    match meta.map(|m| (m.white_space, m.markup_markdown)) {
-        Some((1, _)) => WhiteSpace::Nowrap,
-        Some((2, _)) => WhiteSpace::Pre,
-        Some((3, _) | (0, true)) => WhiteSpace::PreWrap,
-        Some((4, _)) => WhiteSpace::PreLine,
-        _ => WhiteSpace::Normal,
-    }
-}
-
 /// A text node's lines, broken as layout measured them.
 fn lines<const HARDWARE: bool>(
     snapshot: &Snapshot,
@@ -1345,16 +1355,18 @@ fn wrapped_for_paint(label: Label<'_>, scale: u32, mut emit: impl FnMut(&str, u3
     let bottom = i64::from(clip.y) + i64::from(clip.h);
     let height = i64::from(font::LINE) * i64::from(scale);
     // Wrapped text can overflow its box. Each extra line costs at least one byte.
-    let bound = height.saturating_mul(label.text.len() as i64 + 1);
+    let text = label.text;
+    let bound = height.saturating_mul(text.len() as i64 + 1);
     if bound <= i64::from(clip.y) - top {
         return;
     }
-    let limit = label.rect.w.max(0) as u32 / scale;
-    font::each_line(label.text, Some(limit), label.white_space, |line, width| {
+    let limit = Some(label.width / scale);
+    let paint = &mut |line: &str, width| {
         emit(line, width, top as i32);
         top += height;
         top < bottom
-    });
+    };
+    font::each_line(text, limit, label.white_space, label.break_words, paint);
 }
 
 #[cfg(test)]
