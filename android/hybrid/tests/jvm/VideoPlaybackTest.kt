@@ -44,18 +44,21 @@ internal object VideoPlaybackTest {
         }
 
         /** Takes the video off screen and back, which gives it another player. */
-        fun leaveAndReturn() {
+        fun leaveAndReturn(offScreen: () -> Unit = {}) {
             scene.roots = intArrayOf()
             host.sync()
+            offScreen()
             scene.roots = intArrayOf(1)
             host.sync()
             player = attach()
         }
 
-        fun row(flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f) {
+        fun row(
+            flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f, whole: Boolean = false,
+        ) {
             val src = "https://example.org/clip.mp4".toByteArray()
             val tail = ByteBuffer.allocate(64 + src.size).order(ByteOrder.LITTLE_ENDIAN)
-            tail.putInt(0x45585644).put(0).putInt(0).putInt(1)
+            tail.putInt(0x45585644).put(if (whole) 1 else 0).putInt(0).putInt(1)
             tail.putInt(1).putInt(flags).put(0).putFloat(volume).putFloat(rate).putFloat(position)
             tail.putInt(src.size).put(src).flip()
             host.applyTail(tail)
@@ -147,6 +150,13 @@ internal object VideoPlaybackTest {
         clip.row(PLAYING, position = 5f)
         clip.player.prepare()
         clip.told("volume 1.0,1.0 start", "a finished video starts over")
+        clip.player.complete()
+        clip.leaveAndReturn {
+            clip.row(PAUSED, position = 5f)
+            clip.row(PLAYING, position = 5f, whole = true)
+        }
+        clip.player.prepare()
+        clip.told("volume 1.0,1.0 start", "Play in a whole snapshot while off screen")
     }
 
     private fun beforePreparation() {
@@ -157,6 +167,14 @@ internal object VideoPlaybackTest {
         clip.told("", "a player that is not ready")
         clip.player.prepare()
         clip.told("volume 0.5,0.5 seek 7000 closest start speed 4.0", "ready")
+        clip.row(PLAYING, volume = 0.5f, rate = 4f, position = 7f)
+        clip.told("seek 7000 closest", "the same time after the app cleared it")
+        val leaving = Clip()
+        leaving.row(PAUSED, position = 7f)
+        leaving.row(PLAYING)
+        leaving.leaveAndReturn()
+        leaving.player.prepare()
+        leaving.told("volume 1.0,1.0 seek 7000 closest start", "off screen before the player is ready")
     }
 
     private fun fromTheControls() {
@@ -172,6 +190,13 @@ internal object VideoPlaybackTest {
         check(controls.readPlaying() == false) { "the controls offer Pause after a pause" }
         controls.onTogglePlayPause()
         clip.told("start", "Play in the controls")
+        clip.player.complete()
+        controls.onSeekTo(4_000)
+        clip.row(PAUSED or CONTROLS)
+        clip.host.onPause()
+        clip.row(PLAYING or CONTROLS)
+        clip.host.onResume()
+        clip.told("seek 4000 start", "an authored Play while the app is in the background")
     }
 }
 
@@ -183,7 +208,7 @@ internal class ExactVideoControls(
     nodeId: Int,
     canvasView: ExactCanvasView,
     val onTogglePlayPause: () -> Unit,
-    onSeekTo: (Int) -> Unit,
+    val onSeekTo: (Int) -> Unit,
     onToggleMute: () -> Unit,
     val readPlaying: () -> Boolean?,
     readMuted: () -> Boolean,

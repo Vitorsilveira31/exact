@@ -67,14 +67,17 @@ extension SceneVideoView {
       waitFor("the main loop did not run") { Date() > later }
       precondition(player.currentTime().seconds > 1.3, "an unchanged time moved the playhead")
     }
-    // The clip has 8 seconds. Play starts at a frame just before the end.
-    author(1 | 4, 1, 1, 7.96)
-    waitFor("no seek to the last frame") { abs(player.currentTime().seconds - 7.96) < 0.01 }
-    // The app clears the time again as it starts playback.
-    author(4, 1, 1, -1)
-    waitFor("the video did not end") {
-      precondition(player.currentTime().seconds > 7, "Play went back to the start")
-      return player.rate == 0
+    // The clip has 8 seconds. Play starts at a frame just before the end. The app can clear the
+    // time before it starts playback or in the same update.
+    for cleared: UInt32 in [1, 0] {
+      author(1 | 4, 1, 1, 7.96)
+      waitFor("no seek to the last frame") { abs(player.currentTime().seconds - 7.96) < 0.01 }
+      author(cleared | 4, 1, 1, -1)
+      author(4, 1, 1, -1)
+      waitFor("the video did not end") {
+        precondition(player.currentTime().seconds > 7, "Play went back to the start")
+        return player.rate == 0
+      }
     }
     author(4, 1, 1, 2)
     waitFor("an ended video did not seek") { abs(player.currentTime().seconds - 2) < 0.01 }
@@ -90,6 +93,11 @@ extension SceneVideoView {
     NotificationCenter.default.post(
       name: UIApplication.willEnterForegroundNotification, object: nil)
     precondition(player.rate == 1, "the foreground did not resume playback")
+    author(4, 1, 1, 7.9)
+    waitFor("the video did not end again") { player.rate == 0 }
+    author(1 | 4, 1, 1, -1)
+    author(4, 1, 1, -1)
+    waitFor("Play did not start a finished video over") { player.currentTime().seconds < 1 }
     resetRecycledVideo()
     // The looper adds its first item after `configure` returns.
     for next: UInt32 in [2, 0] {

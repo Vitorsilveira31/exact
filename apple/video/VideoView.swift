@@ -27,6 +27,8 @@ final class SceneVideoView: UIView {
   private var volume: Float = 1
   private var rate: Float = 1
   private var position: Float = -1
+  /// The last time the app asked for, also after it cleared `currentTime`.
+  private var requested = CMTime.invalid
   /// A video that had ended was moved. As in HTML, it waits there for the next Play.
   private var waitsForPlay = false
   /// The playhead for the next current item. A looper fills its queue later.
@@ -111,12 +113,13 @@ final class SceneVideoView: UIView {
     let explicitResume = self.isPaused && !paused
     let volumeChanged = self.volume != volume
     let rateChanged = self.rate != rate
-    // The update that starts playback can clear the time.
-    let requested = CMTime(
-      seconds: Double(position >= 0 ? position : self.position), preferredTimescale: 600)
     let seeks = position >= 0 && self.position != position
 
     (self.volume, self.rate, self.position) = (volume, rate, position)
+    if sourceChanged || seeks {
+      requested =
+        position >= 0 ? CMTime(seconds: Double(position), preferredTimescale: 600) : .invalid
+    }
     self.isPaused = paused
     self.isLooping = loop
     self.isMuted = muted

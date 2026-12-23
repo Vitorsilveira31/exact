@@ -439,12 +439,12 @@ object VideoCanvasTest {
         requireTrue(donePlan.completed) { "completed flag preserved" }
 
         // A new `currentTime` replaces the saved position. The same one, or none, keeps it.
-        fun asks(second: Float) = ExactVideoHost.VideoSpec(0, 0, srcA, position = second)
+        fun asks(second: Float) = ExactVideoHost.VideoSpec(1 or (1 shl 4), 0, srcA, position = second)
         store.save(nodeId, gen, srcA, bundled = true, positionMs = 30_000, completed = true, authoredPosition = 4f)
-        store.moveTo(nodeId, asks(4f))
-        store.moveTo(nodeId, asks(-1f))
+        store.reconcileSpec(nodeId, asks(4f))
+        store.reconcileSpec(nodeId, asks(-1f))
         requireEquals(30_000, store.peek(nodeId, gen, srcA, bundled = true)!!.positionMs, "no new currentTime")
-        store.moveTo(nodeId, asks(12.5f))
+        store.reconcileSpec(nodeId, asks(12.5f))
         val moved = store.consume(nodeId, gen, srcA, bundled = true)!!
         requireEquals(12_500, moved.positionMs, "the new currentTime replaces the saved position")
         requireTrue(!moved.completed) { "a new currentTime leaves the end" }
