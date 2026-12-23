@@ -101,7 +101,7 @@ fn breadth(
     })
 }
 
-fn track_reads_basis(track: &GridTrackSize, calc: &CalcTable) -> bool {
+pub(crate) fn track_reads_basis(track: &GridTrackSize, calc: &CalcTable) -> bool {
     #[inline(never)]
     fn reads(track: &GridTrackSize, calc: &CalcTable) -> bool {
         match track {
@@ -233,6 +233,12 @@ impl Track {
         }
     }
 
+    /// Fix the used size of a table's column or row.
+    pub fn set_size(&mut self, size: LayoutUnit) {
+        self.base = size;
+        self.limit = Some(size);
+    }
+
     pub fn weight(&self) -> i128 {
         if let Breadth::Flex(w) = self.max {
             i128::from(w)
@@ -257,7 +263,6 @@ pub(crate) struct Contribution {
     pub explicit_minimum: LayoutUnit,
     pub min_content: LayoutUnit,
     pub max_content: LayoutUnit,
-    pub fixed_max: Option<LayoutUnit>,
 }
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -329,19 +334,9 @@ impl IntrinsicStage {
         }
     }
 
-    pub fn value(
-        self,
-        c: Contribution,
-        constrained: bool,
-        spanning: bool,
-        flexible: bool,
-    ) -> LayoutUnit {
+    pub fn value(self, c: Contribution, spanning: bool, flexible: bool) -> LayoutUnit {
         match self {
             Self::Minimum if spanning && flexible => c.explicit_minimum,
-            Self::Minimum if constrained && spanning => c
-                .min_content
-                .min(c.fixed_max.unwrap_or(LayoutUnit::MAX))
-                .max(c.minimum),
             Self::Minimum => c.minimum,
             Self::MinContent | Self::MinLimit => c.min_content,
             Self::MaxContent | Self::MaxLimit => c.max_content,

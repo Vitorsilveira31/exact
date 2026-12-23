@@ -70,6 +70,9 @@ pub(super) struct TypographicLeaf {
 }
 
 impl MeasureLeaf for TypographicLeaf {
+    fn text_can_overflow(&self) -> bool {
+        self.base.text_can_overflow()
+    }
     fn first_line(&self) -> i32 {
         self.base.first_line()
     }

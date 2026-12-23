@@ -3,8 +3,18 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "cold_and_general/keyword_heights.rs"]
+mod keyword_heights;
 #[path = "cold_and_general/lanes.rs"]
 mod lanes;
+#[path = "cold_and_general/positioned.rs"]
+mod positioned;
+#[path = "cold_and_general/ratios.rs"]
+mod ratios;
+#[path = "cold_and_general/scroll.rs"]
+mod scroll;
+#[path = "cold_and_general/tracks.rs"]
+mod tracks;
 
 fn px(n: f32) -> LengthValue {
     LengthValue::Px(n)
@@ -41,12 +51,17 @@ impl MeasureLeaf for Words {
     fn natural_block_is_final(&self) -> bool {
         true
     }
+    fn text_can_overflow(&self) -> bool {
+        true
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(units(200));
         let fit = (width.raw() / 64 / 40).max(1);
         let natural = units(16 * ((5 + fit - 1) / fit));
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
         metrics.contributions[1] = MinMaxSizes::fixed(natural);
+        metrics.baseline = Some(units(16));
+        metrics.widest_line = width.max(units(40));
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
@@ -55,6 +70,15 @@ impl MeasureLeaf for Words {
 }
 
 struct Node(BoxStyle, bool, Vec<Node>);
+
+/// An image of 40 by 20.
+fn image(mut s: BoxStyle) -> Node {
+    s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    s.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    Node(s, true, vec![])
+}
 
 fn text(mut s: BoxStyle) -> Node {
     s.display = Display::Block;
@@ -70,8 +94,15 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
     let key = tree.insert(parent, node.0.clone());
     if node.1 {
         let epoch = tree.epoch(key);
-        tree.set_measured_leaf(key, epoch, Some(Rc::new(Words)))
-            .unwrap();
+        let source: Rc<dyn MeasureLeaf> = if node.0.leaf_sizing.is_replaced() {
+            let mut image = LeafMetrics::fixed([40, 20].map(units));
+            image.has_natural_size = true;
+            image.ratio = Some(2.);
+            Rc::new(image)
+        } else {
+            Rc::new(Words)
+        };
+        tree.set_measured_leaf(key, epoch, Some(source)).unwrap();
     }
     for child in &node.2 {
         insert(tree, Some(key), child);
@@ -650,33 +681,6 @@ fn content_that_ends_above_its_start_leaves_no_more_free_space() {
             ],
         );
     }
-}
-
-/// Chromium aligns a grid's rows in the height it has before a keyword minimum or maximum
-/// applies: 50px in 30px, and 10px in 72px.
-#[test]
-fn a_grids_rows_are_aligned_before_a_keyword_height_limit() {
-    let mut grid = style(Display::Grid);
-    grid.align_content = AlignContent::Center;
-    grid.size[1] = px(30.);
-    grid.min_size[1] = LengthValue::Keyword(SizeKeyword::MaxContent);
-    let item = |height| {
-        let mut item = style(Display::Block);
-        item.size[1] = px(height);
-        node(item, vec![])
-    };
-    assert_boxes(
-        node(grid.clone(), vec![item(50.)]),
-        &[[0., 0., 320., 50.], [0., -10., 320., 50.]],
-    );
-    grid.align_content = AlignContent::End;
-    grid.size[1] = px(72.);
-    grid.min_size[1] = LengthValue::Auto;
-    grid.max_size[1] = LengthValue::Keyword(SizeKeyword::MinContent);
-    assert_boxes(
-        node(grid, vec![item(10.)]),
-        &[[0., 0., 320., 10.], [0., 62., 320., 10.]],
-    );
 }
 
 /// `justify-self` other than `normal` fits a block to its content (CSS Align 3 §6.2), a text
@@ -1411,4 +1415,55 @@ fn a_negative_margin_takes_the_gap_after_a_grid_lanes_item() {
             [0., 12., 100., 0.],
         ],
     );
+}
+
+#[test]
+fn a_text_fills_a_flow_root() {
+    assert_boxes(
+        node(style(Display::FlowRoot), vec![text(BoxStyle::default())]),
+        &[[0., 0., 320., 16.], [0., 0., 320., 16.]],
+    );
+}
+
+/// A flex line gives an item held at a limit that size and shares the rest among the others,
+/// a shrinking one by the items' sizes, and factors below one take only their part (CSS
+/// Flexbox 1 §9.7).
+#[test]
+fn a_flex_line_shares_what_its_items_limits_leave() {
+    let item = |base: f32, min: f32, max: f32, grow: f32| {
+        let mut item = style(Display::Block);
+        item.size = [px(base), px(10.)];
+        item.min_size[0] = px(min);
+        item.max_size[0] = px(max);
+        item.flex_grow = grow;
+        item
+    };
+    for (width, items, used) in [
+        (
+            100.,
+            vec![
+                item(10., 0., 20., 1.),
+                item(10., 0., 32., 1.),
+                item(10., 0., 100., 1.),
+            ],
+            vec![20., 32., 48.],
+        ),
+        (
+            60.,
+            vec![item(80., 50., 90., 1.), item(40., 0., 90., 1.)],
+            vec![50., 10.],
+        ),
+        (100., vec![item(0., 0., 100., 0.25)], vec![25.]),
+    ] {
+        let mut line = style(Display::Flex);
+        line.size[0] = px(width);
+        let mut boxes = vec![[0., 0., width, 10.]];
+        let mut at = 0.;
+        for size in used {
+            boxes.push([at, 0., size, 10.]);
+            at += size;
+        }
+        let items = items.into_iter().map(|item| node(item, vec![])).collect();
+        assert_boxes(node(line, items), &boxes);
+    }
 }

@@ -1423,3 +1423,78 @@ fn duo_extension_keeps_the_photo_inside_the_safe_guide() -> Result<()> {
     assert_eq!(states[4]["clockWakes"], 0);
     Ok(())
 }
+
+#[test]
+#[ignore = "checks a compact adaptive sheet and a fixed panel against their UIKit controllers"]
+fn duo_adaptive_popover_follows_the_granted_sheet() -> Result<()> {
+    let steps = [
+        json!({"check-edge-art":"yes","wait-for-clock":"settle"}),
+        json!({"press":"Open adaptive panel","wait-for-clock":"settle"}),
+        json!({"wait-for-clock":"settle","observe-wake-pair":"yes"}),
+        json!({"press":"Close adaptive panel","wait-for-clock":"settle"}),
+        json!({"press":"Open below","wait-for-clock":"settle"}),
+    ];
+    let states = duo_presentations("AdaptivePanel", "/safe-areas/popover", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    for state in &states[2..=3] {
+        let layout = &state["artLayout"];
+        assert_eq!(layout["compact"], true);
+        assert_eq!(layout["noArrow"], true, "{layout}");
+        assert_eq!(layout["mediumLarge"], true);
+        assert_eq!(layout["grabber"], true);
+        assert_eq!(layout["medium"], true, "{layout}");
+        let [_, y, _, height] = frame(&layout["owner"]);
+        let safe = frame(&layout["safe"]);
+        let window = frame(&layout["window"]);
+        let bottom = layout["windowBottom"].as_f64().unwrap();
+        assert!(
+            height > 350. && height < window[3] * 0.75 && y + height >= window[3] - bottom,
+            "{layout}"
+        );
+        let edges = frame(&layout["panelEdges"]);
+        assert!(bottom > 0. && close(edges[2], bottom), "{layout}");
+        let band = label(state, "popover-adaptive-band")["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            matches_edges(band.strip_prefix("Controller").unwrap(), edges),
+            "{band} vs {edges:?}"
+        );
+        assert!(
+            frame(&layout["popover-adaptive"])
+                .into_iter()
+                .zip(safe)
+                .all(|(x, y)| close(x, y)),
+            "{layout}"
+        );
+        for edge in ["top", "right", "bottom", "left"] {
+            let id = format!("popover-adaptive-root-{edge}-verdict");
+            assert_eq!(label(state, &id)["text"], "holds", "{id}");
+        }
+    }
+    assert_eq!(states[2]["clockRevision"], states[3]["clockRevision"]);
+    assert_eq!(states[3]["clockWakes"], 0);
+    assert!(states[4]["artLayout"]["popover-adaptive"].is_null());
+    let panel = &states[5]["artLayout"];
+    assert_eq!(panel["arrow"], 1);
+    assert_eq!(frame(&panel["safe"])[2..], [320., 288.]);
+    Ok(())
+}
+
+#[path = "document_layers.rs"]
+mod document_layers;
+
+#[path = "extended_edges.rs"]
+mod extended_edges;
+
+#[path = "capture_owner.rs"]
+mod capture_owner;
+
+#[path = "feedback.rs"]
+mod feedback;
+
+#[path = "reach.rs"]
+pub(super) mod reach;
+
+#[path = "pinned_bars.rs"]
+mod pinned_bars;
