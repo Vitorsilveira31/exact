@@ -23,6 +23,7 @@ fn tab_stop_publications() {
             include_str!("focus-recovery.contract").into(),
         ),
         ("local-late", LATE.into()),
+        ("local-menus", MENUS.into()),
         ("local-static", standalone(8)),
         ("local-static-large", standalone(64)),
         ("local-plain", PLAIN.into()),
@@ -119,6 +120,28 @@ const REMOVABLE: &str = r#"component App:
       if visible:
         button "First" role="tab" press=remove testId="first"
       button "Last" role="tab" testId="last"
+"#;
+
+const MENUS: &str = r#"component App:
+  view:
+    main:
+      button "Menu" popovertarget="menu" testId="menu-button"
+      column id="menu" popover="auto" role="menu" position="absolute":
+        button "Cut" testId="cut"
+        button "More" popovertarget="more" testId="more-button"
+        button "Find" popovertarget="find" testId="find-button"
+      column id="more" popover="auto" role="menu" position="absolute":
+        button "Paste" testId="paste"
+        button "Clear" testId="clear"
+      column id="find" popover="auto" position="absolute":
+        button "Next" testId="next"
+      button "Single" popovertarget="single" testId="single-button"
+      column id="single" popover="auto" role="menu" position="absolute":
+        button "Only" testId="only"
+      button "Pinned" popovertarget="pinned" testId="pinned-button"
+      column id="pinned" popover="manual" role="menu" position="absolute":
+        button "Kept" testId="kept"
+      button "After" testId="after"
 "#;
 
 const PLAIN: &str = r#"component App

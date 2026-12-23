@@ -1,6 +1,6 @@
 //! Build-time selection of the optional browser role keys (LLP 1172.011 E6).
 use crate::events::Template;
-use crate::{expr, plan::Plan, projection::props, routes::select_template};
+use crate::{expr, plan::Plan, projection::props};
 use exact_kernel_style::{NodeType, PropId, RoleAxis, ROLE_KEYS};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,10 +11,17 @@ pub(crate) struct Selection {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Script {
+pub(crate) enum Keys {
     Tabs,
     Guarded,
     Roving,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Script {
+    pub(crate) keys: Option<Keys>,
+    /// Close an automatic menu popover when Tab leaves it.
+    pub(crate) menu: bool,
 }
 
 pub(crate) fn select(plan: &Plan) -> Selection {
@@ -102,23 +109,26 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
         }
     }
-    let mut script = None;
+    let mut keys = None;
+    let mut menu = false;
     for (id, groups) in lists {
         if authored.contains(&id) {
             continue;
         }
+        menu |= groups.contains("menu")
+            && props::binding(plan, id as usize, PropId::Popover).is_some()
+            && props::direct(plan, id as usize, PropId::Popover) != Some("manual");
         if roving.contains(&id) {
-            script = Some(Script::Roving);
-            break;
-        }
-        if groups.contains("tablist") {
-            script = Some(if authored.is_empty() {
-                Script::Tabs
+            keys = Some(Keys::Roving);
+        } else if groups.contains("tablist") && keys != Some(Keys::Roving) {
+            keys = Some(if authored.is_empty() {
+                Keys::Tabs
             } else {
-                Script::Guarded
+                Keys::Guarded
             });
         }
     }
+    let script = (keys.is_some() || menu).then_some(Script { keys, menu });
     if script.is_none() {
         authored.clear();
     }
@@ -170,15 +180,30 @@ fn rules() -> String {
 
 fn install(script: Script, fragment: bool) -> String {
     let root = if fragment { "r" } else { "document" };
-    let roving = script == Script::Roving;
     let mut out = String::new();
+    if script.menu {
+        // The browser moves focus first. Then the lowest menu between the popover that lost
+        // focus and the one that gained it closes, with every popover opened from it.
+        out.push_str("(root=>{");
+        out.extend(include_str!("menu-tab.js").lines().map(str::trim));
+        out.push_str(&format!("}})({root});"));
+    }
+    let Some(selected) = script.keys else {
+        return out;
+    };
+    let roving = selected == Keys::Roving;
     if roving {
-        out = format!("(()=>{{const root={root},rules={};", rules());
+        out.push_str(&format!("(()=>{{const root={root},rules={};", rules()));
         out.extend(include_str!("tab-recovery.js").lines().map(str::trim));
     }
-    let keys = select_template(include_str!("tab-keys.js"), "fragment", fragment);
-    let keys = select_template(&keys, "guarded", script != Script::Tabs);
-    let keys = select_template(&keys, "roving", roving);
+    let mut keys = include_str!("tab-keys.js").to_owned();
+    for (part, selected) in [
+        ("fragment", fragment),
+        ("guarded", selected != Keys::Tabs),
+        ("roving", roving),
+    ] {
+        keys = crate::routes::select_template(&keys, part, selected);
+    }
     out.extend(keys.lines().map(str::trim));
     out.push_if(roving, "})();");
     out

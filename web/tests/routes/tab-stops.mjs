@@ -109,23 +109,6 @@ const recovery = {
     assert.equal(await active(p),'after');
     await stop(p,'tablist','one');
   },
-  async 'Tab leaves a menu popover in both directions'(p) {
-    const menu="document.querySelector('[role=menu]')";
-    await p.evaluate(`${menu}.popover='auto';${node('before')}.popoverTargetElement=${menu}`);
-    for(const [modifiers,destination] of [[0,'Bold'],[8,'before']]) {
-      await click(p,'before');
-      await focus(p,'open');
-      await key(p,'ArrowDown','save');
-      await p.evaluate("window.addEventListener('keydown',e=>e.preventDefault(),{once:true})");
-      await key(p,'Tab','save',modifiers);
-      await settle(p);
-      assert.equal(await p.evaluate(`${menu}.matches(':popover-open')`),true);
-      await key(p,'Tab',destination,modifiers);
-      await settle(p);
-      assert.equal(await active(p),destination);
-      assert.equal(await p.evaluate(`${menu}.matches(':popover-open')`),false);
-    }
-  },
   async 'radio arrows press and menu arrows only focus'(p) {
     await focus(p,'red');
     assert.equal(await canceled(p,'ArrowRight','blue'),true);
@@ -384,6 +367,33 @@ const second = {
     await walk(p, 'before','one','two','inner-0');
   }
 };
+
+// The browser picks the Tab destination. Then every menu that lost the focus closes.
+async function menus(p) {
+  const open = () => p.evaluate("[...document.querySelectorAll(':popover-open')].map(n=>n.id)");
+  for (const [buttons, from, modifiers, to, left] of [
+    [['menu-button'], 'cut', 0, 'single-button', []],
+    [['menu-button'], 'cut', 8, 'menu-button', []],
+    [['menu-button','more-button'], 'paste', 0, 'single-button', []],
+    [['menu-button','more-button'], 'paste', 8, 'cut', ['menu']],
+    [['menu-button','find-button'], 'find-button', 0, 'next', ['menu','find']],
+    [['menu-button','find-button'], 'next', 0, 'single-button', []],
+    [['single-button'], 'only', 0, 'pinned-button', []],
+    [['pinned-button'], 'kept', 0, 'after', ['pinned']],
+  ]) {
+    await p.evaluate("document.querySelectorAll(':popover-open').forEach(n=>n.hidePopover())");
+    for (const id of buttons) await click(p, id);
+    await focus(p, from);
+    await key(p, 'Tab', to, modifiers);
+    assert.deepEqual(await open(), left, `open popovers after Tab from ${from} (${modifiers})`);
+  }
+  await click(p, 'menu-button');
+  await focus(p, 'cut');
+  await p.evaluate("window.addEventListener('keydown',e=>e.preventDefault(),{once:true})");
+  await key(p, 'Tab', 'cut');
+  await focus(p, 'after');
+  assert.deepEqual(await open(), ['pinned','menu'], 'a canceled Tab closes nothing');
+}
 
 async function overflow(p, two) {
   await p.evaluate(`Object.assign(${node('tabs')}.style,{width:'120px',overflow:'auto',display:'block'});
@@ -720,6 +730,7 @@ export function tabStopTests({test,tab,afterAll}) {
         test(`tab lists arrow work/${kind}/${count}`,()=>serve(kind,mode,p=>arrowWork(p,count,kind,mode)),300000);
       }
     }
+    test(`tab lists menu popovers close behind Tab/${mode}`,()=>serve('local-menus',mode,menus),300000);
     test(`tab lists history and reload/${mode}`,()=>serve('routed-history',mode,history),300000);
     test(`tab lists authored key and live hiding/${mode}`,()=>serve('local-live',mode,async p=>{
       await focus(p,'key-tab');
