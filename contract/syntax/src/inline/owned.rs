@@ -32,11 +32,15 @@ pub(super) fn names(c: &Component, n: u32) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The most sites an expansion that inlines retained calls may have: three times those of
+/// the largest app in this repository with every call inlined. Each wrapper that mounts its
+/// `children` in four arms makes the expansion four times as large.
+const MAX_SITES: usize = 8_192;
+
 /// Expand `file` with the calls to `compiled` components retained, except those
 /// that share what their `children` own wrongly ([`Ctx::check_fill`]). Inlining those
 /// uncovers no others: a shared body holds only shared calls and children that own
-/// nothing, and a call it hands its `children` to is inlined with it. A call stays
-/// retained if inlining it is refused.
+/// nothing, and a call it hands its `children` to is inlined with it.
 pub(super) fn expand_prepared(
     file: &File,
     flags: (bool, Expansion),
@@ -44,32 +48,40 @@ pub(super) fn expand_prepared(
     sites: Option<&KeepSite<'_>>,
 ) -> (Expanded, Vec<SyntaxError>) {
     let expand = |unshared: &_| expand_once(file, flags, compiled, sites, unshared);
-    let (expanded, errors, calls) = expand(&BTreeSet::new());
-    let mut unshared = calls.misplaced;
-    if unshared.is_empty() {
-        return (expanded, errors);
+    let (mut shared, shared_errors, misplaced) = expand(&BTreeSet::new());
+    let misplaced = misplaced.unwrap_or_default();
+    if misplaced.is_empty() || file.vnext().is_some_and(|v| v.share_all_calls) {
+        return (shared, shared_errors);
     }
-    let allowed = errors.len();
-    loop {
-        let (expanded, errors, calls) = expand(&unshared);
-        // The checks of the whole expansion name no call, so they refuse all of them.
-        let whole = calls.refused.is_empty() && errors.len() > allowed;
-        if calls.refused.is_empty() && !whole {
-            return (expanded, errors);
-        }
-        unshared.retain(|call| !whole && !calls.refused.contains(call));
+    let (expanded, errors, within_limit) = expand(&misplaced);
+    if within_limit.is_none() {
+        shared.too_large = true;
+        return (shared, shared_errors);
     }
+    (expanded, errors)
 }
 
-/// What one expansion found out about its retained calls, by span.
-#[derive(Default)]
-pub(super) struct Calls {
-    /// Calls to inline ([`Ctx::check_fill`]).
-    misplaced: BTreeSet<crate::Span>,
-    /// Calls inlined for that reason, in order.
-    inlined: Vec<crate::Span>,
-    /// The inlined calls that a refusal came from.
-    refused: BTreeSet<crate::Span>,
+/// Run `compile` on `file`. If that is refused, share every retained call and return what
+/// `compile` says then. So a file is never refused because [`expand_prepared`] inlined
+/// some of its calls.
+pub fn or_shared<T, E>(
+    file: &File,
+    mut compile: impl FnMut(&File) -> Result<T, E>,
+) -> Result<T, E> {
+    let result = compile(file);
+    if result.is_ok() || parted_slots(file).is_empty() {
+        return result;
+    }
+    let mut shared = file.clone();
+    shared.names.vnext_mut().share_all_calls = true;
+    compile(&shared)
+}
+
+/// The slot components that pass [`parts_fill`].
+fn parted_slots(file: &File) -> BTreeSet<&str> {
+    use_node::slot_components(file, |view, parted| {
+        parts_fill(view, false, parted, &mut false)
+    })
 }
 
 /// Whether a component mounts its fill in a region or more than once, here or in a
@@ -96,13 +108,14 @@ fn parts_fill(
     })
 }
 
-/// How many states, resources, tasks and actions a [`Ctx`] had lifted.
-type Lifted = (usize, usize, usize, usize);
-
 impl Ctx<'_> {
     /// How many requests, mutations and tasks are lifted so far.
     pub(super) fn lifted_work(&self) -> usize {
         self.owned.len() + self.extra_mutations.len() + self.extra_tasks.len()
+    }
+
+    pub(super) fn too_many_sites(&self) -> bool {
+        !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
     /// Check the fill of the retained call of `name` at `span`, inlined since `before`.
@@ -112,39 +125,10 @@ impl Ctx<'_> {
         if self.lifted_work() == before {
             return;
         }
-        let parted = self.parted_slots.get_or_init(|| {
-            use_node::slot_components(self.file, |view, parted| {
-                parts_fill(view, false, parted, &mut false)
-            })
-        });
+        let parted = (self.parted_slots).get_or_init(|| parted_slots(self.file));
         if parted.contains(name) {
-            self.calls.misplaced.insert(span);
+            self.misplaced.insert(span);
         }
-    }
-
-    /// Whether a row lifted since `before` reads a view `let`. The root has no value for
-    /// one, so the type check refuses the row.
-    fn lifts_let_read(&self, (states, resources, tasks, actions): Lifted) -> bool {
-        if self.lets.is_empty() {
-            return false;
-        }
-        let mut called = BTreeSet::new();
-        for (action, _) in &self.extra_actions[actions..] {
-            derives::stmt_reads(&action.body, &mut called);
-        }
-        let mut reads: BTreeSet<_> = called.into_iter().map(str::to_owned).collect();
-        for resource in &self.extra_resources[resources..] {
-            reads.append(&mut resource.request_reads());
-        }
-        let tasks = self.extra_tasks[tasks..].iter();
-        let states = self.extra_states[states..].iter();
-        for expr in tasks
-            .flat_map(|t| t.gate.iter().chain(&t.key).chain([&t.timer.0]))
-            .chain(states.map(|(state, _, _)| &state.expr))
-        {
-            super::routes::collect_expr_idents(expr, &mut BTreeSet::new(), &mut reads);
-        }
-        !self.lets.is_disjoint(&reads)
     }
 
     // A framed child owns its state. An inlined child needs the arms around
@@ -186,39 +170,6 @@ impl Ctx<'_> {
         }
         false
     }
-}
-
-/// Inline a call in an expansion that has calls to unshare. If it is refused, blame the
-/// unshared calls that it is or holds: a child with state that they uncover makes the
-/// calls around them inline too. A refusal inside the call has its own calls to blame.
-#[inline(never)]
-pub(super) fn inline_beside_unshared(
-    call: &Node,
-    span: crate::Span,
-    subst: &mut Subst<'_, Expr>,
-    ctx: &mut Ctx<'_>,
-    out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
-    let (errors, refused) = (ctx.errors.len(), ctx.calls.refused.len());
-    let before = (
-        ctx.extra_states.len(),
-        ctx.extra_resources.len(),
-        ctx.extra_tasks.len(),
-        ctx.extra_actions.len(),
-    );
-    let held = ctx.calls.inlined.len();
-    if ctx.unshared.contains(&span) {
-        ctx.calls.inlined.push(span);
-    }
-    let inlined = use_node::inline_use(call, subst, ctx);
-    if ctx.calls.refused.len() == refused
-        && (inlined.is_err() || ctx.errors.len() > errors || ctx.lifts_let_read(before))
-    {
-        let held = &ctx.calls.inlined[held..];
-        ctx.calls.refused.extend(held);
-    }
-    out.extend(inlined?);
-    Ok(())
 }
 
 /// What shows the current site, read in the root's scope: `Some(None)`

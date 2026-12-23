@@ -34,6 +34,7 @@ mod use_node;
 mod vnext;
 
 pub use derives::resolved_derives;
+pub use owned::or_shared;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::is_popover;
@@ -137,6 +138,9 @@ pub struct Expanded {
     pub unexpanded: BTreeSet<String>,
     /// A literal argument rules out a nonempty arm that [`expand_pruned`] can omit.
     pub decided_arms: bool,
+    /// Whether it shares every retained call because inlining some makes it too large.
+    /// Lowering then shares them too.
+    pub too_large: bool,
 }
 
 /// A component-owned resource's row in the expanded root.
@@ -307,17 +311,22 @@ pub fn expand_pruned(file: &File, capture_callers: bool) -> (Expanded, Vec<Synta
 pub type KeepSite<'a> = dyn Fn(&str, crate::Span, bool) -> bool + 'a;
 
 /// Retain calls to `compiled` components that pass the site filter and inline
-/// the rest (LLP 1243.002 D4). For validation, `keep_decided` preserves the
-/// arms [`expand_pruned`] omits in the root and in shared component bodies.
+/// the rest (LLP 1243.002 D4). As in the `checked` expansion, keep the arms
+/// [`expand_pruned`] omits in the root and in shared component bodies, and
+/// share every retained call.
 pub fn expand_selective_sites(
     file: &File,
     compiled: &BTreeSet<String>,
     sites: Option<&KeepSite<'_>>,
-    (capture_callers, keep_decided): (bool, bool),
+    capture_callers: bool,
+    checked: &Expanded,
 ) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
     let (called, mut errors) = calls::expand_file(file);
     let mut called = called.into_owned();
-    let mode = if keep_decided {
+    if checked.too_large {
+        called.names.vnext_mut().share_all_calls = true;
+    }
+    let mode = if checked.decided_arms {
         Expansion::Full
     } else {
         Expansion::Pruned
@@ -429,14 +438,16 @@ fn expand_with_sites(
     (expanded, called_errors)
 }
 
-/// One expansion, which also inlines the retained calls at `unshared`.
+/// One expansion, which also inlines the retained calls at `unshared`. Returns the calls
+/// it retained that should be inlined ([`Ctx::check_fill`]), or `None` when it stopped at
+/// [`owned::MAX_SITES`].
 fn expand_once(
     file: &File,
     (capture_callers, mode): (bool, Expansion),
     compiled: Option<&BTreeSet<String>>,
     compiled_sites: Option<&KeepSite<'_>>,
     unshared: &BTreeSet<crate::Span>,
-) -> (Expanded, Vec<SyntaxError>, owned::Calls) {
+) -> (Expanded, Vec<SyntaxError>, Option<BTreeSet<crate::Span>>) {
     let Some(source) = file.components.first() else {
         return (
             Expanded::default(),
@@ -445,7 +456,7 @@ fn expand_once(
                 message: "a file needs a component".into(),
                 span: crate::Span::point(1, 1),
             }],
-            Default::default(),
+            Some(BTreeSet::new()),
         );
     };
     // Expansion replaces the view; retain only the root declarations here.
@@ -550,9 +561,9 @@ fn expand_once(
         compiled,
         compiled_sites,
         unshared,
-        calls: Default::default(),
+        misplaced: BTreeSet::new(),
         parted_slots: std::cell::OnceCell::new(),
-        lets: BTreeSet::new(),
+        sites: 0,
         popover_child: false,
         errors: Vec::new(),
         missing_injects: HashMap::new(),
@@ -582,6 +593,7 @@ fn expand_once(
     let source_view = screen.as_deref().unwrap_or(view_after_outlet);
     let renamed = rename_nodes(source_view, &BTreeMap::new(), 0, &discarded_slots);
     root.view = inline_nodes(&renamed, &mut subst, &mut ctx).unwrap_or_default();
+    let misplaced = (!ctx.too_many_sites()).then(|| std::mem::take(&mut ctx.misplaced));
     let mut owners = vec![Owner::Root; root.states.len()];
     let mut state_instances = vec![0; root.states.len()];
     for (b, owner, instance) in ctx.extra_states {
@@ -623,8 +635,9 @@ fn expand_once(
         early,
         unexpanded: BTreeSet::new(),
         decided_arms: ctx.decided_arms,
+        too_large: false,
     };
-    (expanded, errors, ctx.calls)
+    (expanded, errors, misplaced)
 }
 
 /// What inlining carries down the tree besides the substitution.
@@ -701,11 +714,11 @@ struct Ctx<'a> {
     compiled_sites: Option<&'a KeepSite<'a>>,
     /// Calls to inline although their component is in `compiled`.
     unshared: &'a BTreeSet<crate::Span>,
-    calls: owned::Calls,
-    /// The slot components that pass `owned::parts_fill`.
+    /// Retained calls to inline ([`Ctx::check_fill`]).
+    misplaced: BTreeSet<crate::Span>,
     parted_slots: std::cell::OnceCell<BTreeSet<&'a str>>,
-    /// The name of every view `let` so far.
-    lets: BTreeSet<String>,
+    /// How many sites the expansion has so far.
+    sites: usize,
     popover_child: bool,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
@@ -960,7 +973,11 @@ fn inline_nodes(
             );
             continue;
         }
+        if ctx.too_many_sites() {
+            break;
+        }
         ctx.site_depth += usize::from(is_site);
+        ctx.sites += usize::from(is_site);
         let res = match n {
             Node::Use {
                 name,
@@ -969,9 +986,6 @@ fn inline_nodes(
                 span,
             } if ctx.retained(name, *span, ctx.popover_child) && !ctx.lifts_state(children) => {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
-            }
-            Node::Use { span, .. } if !ctx.unshared.is_empty() => {
-                owned::inline_beside_unshared(n, *span, subst, ctx, &mut out)
             }
             Node::Use { .. } => {
                 out.extend(use_node::inline_use(n, subst, ctx)?);

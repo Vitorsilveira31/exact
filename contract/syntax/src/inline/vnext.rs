@@ -247,7 +247,6 @@ pub(super) fn inline_let(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let value = subst_expr(value, subst);
-    ctx.lets.insert(name.to_owned());
     let body = inline_nodes(body, subst, ctx)?;
     out.push(Node::Let {
         name: name.to_owned(),

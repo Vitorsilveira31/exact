@@ -856,6 +856,38 @@ pub(crate) fn compile_file_lowered<'a>(
 fn compile_file_lowered_with_holes<'a>(
     cx: &mut CompileCx<'_>,
     file: &File,
+    assets: (Option<&Path>, Option<&serde_json::Value>),
+    strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
+    target: (CaptureSites, contract_lower::Profile, bool, ComponentTier),
+    mut warned: Option<&mut Vec<CompileError>>,
+    mut finalize_account: Option<&'a mut FinalizeAccount<'a>>,
+    mut holes_out: Option<&mut TypedHoles>,
+    declared_views: BTreeMap<String, DeclaredView>,
+) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
+    let before = warned.as_ref().map_or(0, |w| w.len());
+    contract_syntax::inline::or_shared(file, |file| {
+        if let Some(warned) = &mut warned {
+            warned.truncate(before);
+        }
+        compile_file_as_shared(
+            cx,
+            file,
+            assets,
+            strings.clone(),
+            target,
+            warned.as_deref_mut(),
+            finalize_account.as_mut().map(|f| &mut **f as _),
+            holes_out.as_deref_mut(),
+            declared_views.clone(),
+        )
+    })
+}
+
+/// One compile, with the calls shared that `file` says.
+#[allow(clippy::too_many_arguments)]
+fn compile_file_as_shared<'a>(
+    cx: &mut CompileCx<'_>,
+    file: &File,
     (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
     (capture, profile, port, tier): (CaptureSites, contract_lower::Profile, bool, ComponentTier),

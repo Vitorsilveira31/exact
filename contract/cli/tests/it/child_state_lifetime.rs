@@ -757,35 +757,26 @@ component Fold(id: string):
     }
 }
 
-/// Eight uses let the checker leave `Fold` unexpanded. A call that cannot expand then
-/// stays shared, and the calls beside it still expand.
+/// Inlining a call for what its `children` own can break a rule that the shared call
+/// keeps. The page then compiles with every call shared.
 #[test]
-fn a_call_that_cannot_expand_stays_shared_beside_those_that_can() {
-    let page = |last: &str| {
-        let folds = "      Fold(start=false):\n        Ask()\n".repeat(8);
-        format!(
-            "type P = {{
-  n: number,
-}}
-component App:
-  resource late = wait() as shape P[]
-  view:
-    let shut = false
-    column:
-{folds}{last}component Fold(start: bool):
+fn a_page_that_is_refused_with_calls_inlined_compiles_with_them_shared() {
+    const REST: &str = "component Fold(start: bool):
   slot
   state open = start
+  action turn:
+    open = !open
   view:
     column:
+      button(\"turn\", press=turn, appearance=\"none\")
       if open:
         children
-component Card(start: bool):
+component Panel(show: bool):
   slot
-  state ready = start
   view:
     column:
-      text(ready ? \"ready\" : \"waiting\")
-      children
+      if show:
+        children
 component Twice():
   slot
   view:
@@ -796,36 +787,224 @@ component Ask:
   resource rows = wait() as shape P[]
   view:
     text(rows.length.toString())
+component Kept:
+  resource rows = notes() as shape P[] else empty() keep
+  view:
+    text(rows.length.toString())
+component Tick(beat: action()):
+  action tick:
+    beat()
+  task refresh mount:
+    every(1000, tick)
+  view:
+    text(\"tick\")
+component Late(beat: action()):
+  resource late = wait() as shape P[]
+  view:
+    column:
+      Fold(start=late.length > 0):
+        Tick(beat=beat)
 component Send:
   mutation sent as shape P
   action go:
     send sent = command(\"save\")
   view:
     button(\"Send\", press=go, appearance=\"none\")
+";
+    let ask = "Fold(start=false):\n        Ask()";
+    let plain = "text(\"last\")";
+    // Eight uses let the checker leave a component unexpanded.
+    for (call, uses, last, shared, asked) in [
+        // Each copy of a mutation has its own answer, so this page expands.
+        (ask, 8, "Twice():\n        Send()", 0, 1),
+        // An arm cannot unmount a mutation while its answer is out.
+        (ask, 8, "Fold(start=false):\n        Send()", 9, 9),
+        // A state at the root cannot start from a view `let`.
+        (ask, 8, "Fold(start=shut):\n        Ask()", 9, 10),
+        // A state that a request reads cannot start from another request's answer.
+        (ask, 8, "Fold(start=late.length > 0):\n        Ask()", 9, 10),
+        // A request that keeps its answer cannot read the state of the arm around it.
+        ("Fold(start=false):\n        Kept()", 2, plain, 2, 3),
+        // A task's gate cannot read the clock, or a state that starts from an answer.
+        (
+            "Panel(show=performanceNow() < 5000):\n        Tick(beat=beat)",
+            8,
+            plain,
+            8,
+            1,
+        ),
+        (
+            "Fold(start=false):\n        text(\"plain\")",
+            8,
+            "Late(beat=beat)",
+            9,
+            2,
+        ),
+    ] {
+        let calls = format!("      {call}\n").repeat(uses);
+        let src = format!(
+            "source notes() as shape P[]
+  url \"https://notes.example/notes\"
+type P = {{
+  n: number,
+}}
+component App:
+  state beats = 0
+  resource late = wait() as shape P[]
+  action beat:
+    beats = beats + 1
+  view:
+    let shut = false
+    column:
+{calls}      {last}
+{REST}"
+        );
+        let case = format!("{call}, then {last}");
+        let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert_eq!(plan.component_uses.len(), shared, "{case}");
+        assert_eq!(boot(&src).take_requests().len(), asked, "{case}");
+    }
+}
+
+/// `every(0, …)` is refused in an arm that a literal argument switches off, whether the
+/// call around it is inlined or shared.
+#[test]
+fn an_invalid_interval_is_refused_in_an_arm_that_is_off() {
+    // An arm cannot hold a mutation, so the second page is refused with its calls inlined.
+    let tick = "  state n = 0\n  action go:\n    n = n + 1\n";
+    let send = "  mutation sent as shape P\n  action go:\n    send sent = command(\"save\")\n";
+    for (uses, work) in [(1, tick), (2, tick), (8, tick), (8, send)] {
+        let on = "      Panel(show=true):\n        text(\"plain\")\n".repeat(uses - 1);
+        let src = format!(
+            "type P = {{
+  n: number,
+}}
+component App:
+  view:
+    column:
+{on}      Panel(show=false):
+        Again()
+component Panel(show: bool):
+  slot
+  view:
+    column:
+      if show:
+        children
+component Again:
+{work}  task again mount:
+    every(0, go)
+  view:
+    text(\"again\")
+"
+        );
+        let id = contract::compile(&src).unwrap_err().id;
+        assert_eq!(id, "lower-timer-interval", "{uses} uses, {work}");
+    }
+}
+
+/// The checker and lowering expand the same calls, so each timer in the plan has a
+/// checked task. They keep different components, so they reach the size limit apart.
+#[test]
+fn each_timer_has_a_checked_task() {
+    let page = |rows: &str, delay: &str, body: &str| {
+        format!(
+            "component App:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  view:
+    column:
+{rows}      Twice():
+        Feed(beat=beat)
+component Row(name: string = \"row\"):
+  view:
+    column:
+{body}component Counter(start: number = 0):
+  state n = start
+  action up:
+    n = n + 1
+  view:
+    button(n.toString(), press=up, appearance=\"none\")
+component Twice():
+  slot
+  view:
+    column:
+      children
+      children
+component Feed(beat: action()):
+  action tick:
+    beat()
+  task refresh when true:
+    after({delay}, tick)
+  view:
+    text(\"feed\")
 "
         )
     };
-    for (last, uses, asked) in [
-        // Each copy of a mutation has its own answer.
-        ("Twice():\n        Send()", 0, 1),
-        // An arm cannot unmount a mutation while its answer is out.
-        ("Fold(start=false):\n        Send()", 1, 1),
-        // A state at the root cannot start from a view `let`.
-        ("Fold(start=shut):\n        Ask()", 1, 2),
-        // Expanding `Fold` gives the fill of `Card` a state, so `Card` expands too.
+    let one = "      text(name)\n";
+    let many = "        text(name)\n";
+    // The row's `let` and the loop's binder have one name, as the checker writes them.
+    let named = "      row:
+        let n = 1
+        text(n.toString())
+      for n in [1, 2] key=n:
+        Counter(start=n)
+      Counter()
+";
+    // For its default, the checker inlines `Row`, and five calls pass the limit. Lowering
+    // shares them.
+    let large = "      Row()\n".repeat(5);
+    for (rows, body, timers) in [
+        (named, one.to_owned(), 2),
+        (large.as_str(), one.to_owned(), 2),
         (
-            "Card(start=false):\n        text(\"plain\")\n      Card(start=shut):\n        Fold(start=false):\n          Ask()",
-            3,
-            2,
+            large.as_str(),
+            format!("      row:\n{}", many.repeat(100)).repeat(17),
+            1,
         ),
-        // A state that a request reads cannot start from another request's answer. The
-        // check that refuses this reads the whole page, so no call expands.
-        ("Fold(start=late.length > 0):\n        Ask()", 9, 10),
     ] {
-        let src = page(&format!("      {last}\n"));
-        let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{last}: {e:?}"));
-        assert_eq!(plan.component_uses.len(), uses, "{last}");
-        assert_eq!(boot(&src).take_requests().len(), asked, "{last}");
+        let plan = contract::compile(&page(rows, "100 + 50", &body)).unwrap();
+        assert_eq!(plan.timers.len(), timers);
+        let id = contract::compile(&page(rows, "1 - 1", &body))
+            .unwrap_err()
+            .id;
+        assert_eq!(id, "lower-timer-interval");
+    }
+}
+
+/// Each wrapper shows its `children` in four arms, so inlining makes four times as many
+/// requests for each one. Past the size limit, the wrappers stay shared.
+#[test]
+fn a_page_too_large_to_expand_stays_shared() {
+    for (depth, shared, resources) in [(3, 0, 64), (6, 6, 1)] {
+        let mut calls = String::new();
+        let mut wrappers = String::new();
+        for i in 0..depth {
+            calls += &format!("{}Wrap{i}(k=k):\n", "  ".repeat(3 + i));
+            wrappers += &format!("component Wrap{i}(k: number):\n  slot\n  view:\n    column:\n");
+            for arm in 0..4 {
+                wrappers += &format!("      if k == {arm}:\n        children\n");
+            }
+        }
+        let ask = "  ".repeat(3 + depth);
+        let src = format!(
+            "type P = {{
+  n: number,
+}}
+component App:
+  state k = 0
+  view:
+    column:
+{calls}{ask}Ask()
+{wrappers}component Ask:
+  resource rows = wait() as shape P[]
+  view:
+    text(rows.length.toString())
+"
+        );
+        let plan = contract::compile(&src).unwrap();
+        assert_eq!(plan.component_uses.len(), shared, "{depth} wrappers");
+        assert_eq!(plan.resources.len(), resources, "{depth} wrappers");
     }
 }
 
