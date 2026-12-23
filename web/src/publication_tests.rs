@@ -269,15 +269,19 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
 
 #[test]
 fn a_document_records_early_media_events_and_an_embed_does_not() {
+    let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
     let video = r#"video src="https://example.com/a.mp4" paused=true"#;
-    for (element, types, playback) in [
+    let choice = r#"(heard > 0 ? "https://example.com/b.svg" : "https://example.com/a.svg")"#;
+    for (element, kind, playback, sources) in [
+        (image, "load", false, false),
         (
-            r#"image "https://example.com/a.svg" alt="" load=hear"#,
-            r#"["load"]"#,
+            &format!(r#"image {choice} alt="" load=hear"#),
+            "load",
             false,
+            true,
         ),
-        (&format!("{video} canplay=hear"), r#"["canplay"]"#, false),
-        (&format!("{video} play=hear"), r#"["play"]"#, true),
+        (&format!("{video} canplay=hear"), "canplay", false, false),
+        (&format!("{video} play=hear"), "play", true, false),
     ] {
         let (_dir, request) = crate::regressions_tests::fixture(&format!(
             r#"component App:
@@ -297,17 +301,17 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             "{element}"
         );
         assert!(
-            html.contains(&format!("for(const type of {types})")),
+            html.contains(&format!(r#"for(const type of ["{kind}"])"#)),
             "{element}"
         );
         assert_eq!(html.contains("_early"), playback, "{element}");
+        assert_eq!(html.contains("_load"), sources, "{element}");
         let built = crate::build_embed(&request, &Default::default());
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
-        assert!(
-            !js.contains("r._media") && !js.contains("_early"),
-            "{element}"
-        );
+        for recorder in ["r._media", "_early", "_load"] {
+            assert!(!js.contains(recorder), "{element}: {recorder}");
+        }
     }
     // The module of a native view sends the view's `load`.
     let (_dir, request) = crate::regressions_tests::fixture(

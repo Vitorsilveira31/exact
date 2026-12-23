@@ -413,11 +413,9 @@ pub(crate) fn project_plan<'p>(
         page.cold.cut(plan, &facts);
     }
     // An embedding module writes the markup and attaches the actions in one task.
-    page.cold.media = context.census.embed.is_none() && !page.media.is_empty();
-    page.cold.playback = page.cold.media
-        && ["play", "playing", "pause", "ended"]
-            .iter()
-            .any(|kind| page.media.contains(kind));
+    if context.census.embed.is_none() {
+        page.cold.hear(plan, &page.media);
+    }
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);
