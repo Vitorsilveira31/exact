@@ -271,58 +271,33 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
 fn the_body_takes_the_opaque_background_of_the_root() {
     let publish = |root: &str| {
         crate::expr_tests::build(&format!(
-            "keyframes appear:\n  from opacity=0\n  to opacity=1\n\nstyle Faint:\n  :hover:\n    opacity=0.5\n\nstyle Pressed:\n  :active:\n    background-color=\"#00000000\"\n\ncomponent App:\n  state on = false\n  action flip:\n    on = !on\n  view:\n    {root}"
+            r##"keyframes appear:
+  from opacity=0
+  to opacity=1
+
+style Faint:
+  :hover:
+    opacity=0.5
+
+style Pressed:
+  :active:
+    background-color="#00000000"
+
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    {root}
+"##
         ))
         .unwrap()
     };
     let choice = |other: &str| format!("background-color=(on ? \"{other}\" : \"#f0b429\")");
-    for (root, body, follows) in [
-        (
-            "background-color=\"#102a43\"".into(),
-            "background-color:#102a43ff",
-            false,
-        ),
-        (
-            "color-scheme=\"dark\" background-color=\"light-dark(#fff, #000)\"".into(),
-            "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
-            false,
-        ),
-        (
-            "width=\"100%\" margin=0 position=\"relative\" top=0 background-color=\"#102a43\""
-                .into(),
-            "background-color:#102a43ff",
-            false,
-        ),
-        (choice("#102a43"), "background-color:#f0b429ff", true),
-        (choice("#00000000"), "background-color:#f0b429ff", true),
-        // The body would show through these, or show where they end.
-        (choice("#102a4380"), "", false),
-        (
-            format!("transition=\"background-color 1s\" {}", choice("#00000000")),
-            "",
-            false,
-        ),
-        ("background-color=\"#102a4380\"".into(), "", false),
-        ("padding=8".into(), "", false),
-    ]
-    .into_iter()
-    .chain(
-        [
-            "width=\"50%\"",
-            "margin=8",
-            "position=\"relative\" left=8",
-            "position=\"absolute\"",
-            "border-radius=8",
-            "opacity=0.5",
-            "filter=\"opacity(0.5)\"",
-            "animation=\"appear 1s\"",
-            "class=Faint",
-            "class=Pressed",
-        ]
-        .map(|style| (format!("{style} background-color=\"#102a43\""), "", false)),
-    ) {
+    let fixed = r##"background-color="#102a43""##;
+    let check = |root: &str, body: &str, follows: bool| {
         let page = publish(&format!(
-            "column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")\n"
+            "column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")"
         ));
         let sheet = page.split_once("</style>").unwrap().0;
         assert_eq!(
@@ -331,11 +306,53 @@ fn the_body_takes_the_opaque_background_of_the_root() {
             "{root}"
         );
         assert!(sheet.contains(&format!("body{{{body}")), "{root}: {sheet}");
-        assert_eq!(page.contains("new MutationObserver(f)"), follows, "{root}");
+        assert_eq!(page.contains("new MutationObserver("), follows, "{root}");
+    };
+    check(fixed, "background-color:#102a43ff", false);
+    check(
+        &format!(r#"width="100%" margin=0 position="relative" top=0 {fixed}"#),
+        "background-color:#102a43ff",
+        false,
+    );
+    check(
+        r#"color-scheme="dark" background-color="light-dark(#fff, #000)""#,
+        "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
+        false,
+    );
+    let chosen = "background-color:var(--exact-ground,#f0b429ff)";
+    check(&choice("#102a43"), chosen, true);
+    check(&choice("#00000000"), chosen, true);
+    // The body would show through these, or show where they end.
+    check(&choice("#102a4380"), "", false);
+    let fading = format!(
+        r#"transition="background-color 1s" {}"#,
+        choice("#00000000")
+    );
+    check(&fading, "", false);
+    check(r##"background-color="#102a4380""##, "", false);
+    check(r#"background-color="transparent""#, "", false);
+    check(r#"background-color="light-dark(#fff, #0008)""#, "", false);
+    check("padding=8", "", false);
+    for panel in [
+        r#"position="absolute" inset=16"#,
+        r#"position="relative" inset-inline-start=8"#,
+        r#"background-clip="content-box" padding=8"#,
+        r#"width="50%""#,
+        r#"width=(on ? "50%" : "100%")"#,
+        r#"display="none""#,
+        "margin=8",
+        "border-radius=8",
+        "opacity=0.5",
+        r#"filter="opacity(0.5)""#,
+        r#"animation="appear 1s""#,
+        "class=Faint",
+        "class=Pressed",
+    ] {
+        check(&format!("{panel} {fixed}"), "", false);
     }
     // The browser gives a picture a size of its own.
     let picture = publish(
-        "svg viewBox=\"0 0 4 4\" background-color=\"#102a43\":\n      path d=\"M0 0h4v4z\"\n",
+        "svg viewBox=\"0 0 4 4\" background-color=\"#102a43\":\n      path d=\"M0 0h4v4z\"",
     );
     assert_eq!(picture.matches("body{").count(), 1);
 }

@@ -550,15 +550,11 @@ function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return
         String::new()
     };
     let restore_router = choose(expanded, "routeShape(start.router)", "start.router");
-    let url_encode = if plan
+    let parameters = plan
         .routes
         .iter()
-        .any(|r| plan.str(r.pattern).contains(':'))
-    {
-        include_str!("route-url-encode.js").trim()
-    } else {
-        ""
-    };
+        .any(|r| plan.str(r.pattern).contains(':'));
+    let url_encode = pick(parameters, include_str!("route-url-encode.js").trim());
     Ok(format!(
         "{scope_key}{url_encode}{tabs_helpers}\
 const navigation=globalThis.navigation||{{currentEntry:{{key:'0',index:0,getState:()=>history.state}},entries(){{return[this.currentEntry]}},updateCurrentEntry(o){{history.replaceState(o.state,'')}},addEventListener(t,f){{t=='currententrychange'&&addEventListener('popstate',()=>f({{navigationType:'traverse'}}))}},removeEventListener(){{}},traverseTo(){{}}}};\
