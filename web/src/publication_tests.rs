@@ -401,7 +401,7 @@ component Still(start: string, loaded: action()):
         let site = crate::prepare(&request).unwrap();
         let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
         assert!(
-            html.contains("r._media=[];") && html.contains("if(r._media)"),
+            html.contains("r._media=[];") && html.contains("if(r._media&&!r._media.due)"),
             "{element}"
         );
         assert!(

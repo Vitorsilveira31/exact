@@ -159,8 +159,9 @@ pub(crate) const HELD: &str = "r._boot?.([n,send])||";
 /// A submit that follows one also waits, and the browser then sends it again.
 pub(crate) const HELD_SUBMIT: &str = "r._boot?.([n,()=>n.form?.requestSubmit()])||";
 
-/// Sends the events of a page that logs no press, after the elements have their listeners.
-const SEND: &str = "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [,send] of early??[])send();});";
+/// Sends the events of a page that logs no press, after the elements have their listeners. The
+/// first listener schedules it for all of them.
+const SEND: &str = "if(r._media&&!r._media.due){r._media.due=1;queueMicrotask(()=>{const early=r._media;r._media=null;for(const [,send] of early)send();});}";
 
 /// Whether to keep each marked part of a script, whose documents can record media events. The
 /// runtime module of a data split sends what no log delivers; an `inline` script does it itself.
