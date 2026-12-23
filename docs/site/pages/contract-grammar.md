@@ -1430,7 +1430,7 @@ A host can accept a command and do nothing. For example, `haptic` plays only on 
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
-| `share(title=, text=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. | Web, iOS, macOS. The web refuses `files`. |
+| `share(title=, text=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. | Web, iOS, macOS, Android. The web and Android refuse `files`. |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs an `fs.write` grant. | macOS |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with [a module that picks files](../../@main/web/DATA.md) |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |
