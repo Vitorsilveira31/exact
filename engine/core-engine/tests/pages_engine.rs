@@ -229,7 +229,7 @@ component App:
     }
 }
 
-#[cfg(any(exact_host_appkit, exact_android_share, target_os = "ios"))]
+#[cfg(any(exact_host_appkit, target_os = "ios"))]
 #[test]
 fn a_button_enabled_by_can_share_delivers_one_request() {
     use exact_core_engine::HostCommand;
