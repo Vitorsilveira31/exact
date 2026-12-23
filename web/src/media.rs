@@ -70,12 +70,14 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
     Ok(format!(",media:{{{}}}", entries.join(",")))
 }
 
-/// Inline media controller runtime emitted only when `plan.facts.media.enabled()`.
-pub(crate) fn runtime(plan: &Plan) -> String {
+/// Inline media controller runtime emitted only when `plan.facts.media.enabled()`. `early` says
+/// that the document records the playback events that come before the script.
+pub(crate) fn runtime(plan: &Plan, early: bool) -> String {
     if !plan.facts.media.enabled() {
         return String::new();
     }
-    crate::events::compact_script(include_str!("media.js"))
+    let source = crate::routes::select_template(include_str!("media.js"), "media.early", early);
+    crate::events::compact_script(&source)
 }
 
 /// Wire `pagehide` teardown into the transactional runtime when media is active.

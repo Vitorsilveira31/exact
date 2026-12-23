@@ -266,3 +266,68 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
     assert!(quoted.contains("list-style-position:inside"));
     assert!(!quoted.contains("color-mix("));
 }
+
+#[test]
+fn a_document_records_early_media_events_and_an_embed_does_not() {
+    let video = r#"video src="https://example.com/a.mp4" paused=true"#;
+    for (element, types, playback) in [
+        (
+            r#"image "https://example.com/a.svg" alt="" load=hear"#,
+            r#"["load"]"#,
+            false,
+        ),
+        (&format!("{video} canplay=hear"), r#"["canplay"]"#, false),
+        (&format!("{video} play=hear"), r#"["play"]"#, true),
+    ] {
+        let (_dir, request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  state heard = 0
+  action hear:
+    heard = heard + 1
+  view:
+    column:
+      {element}
+      text `${{heard}}`
+"#
+        ));
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(
+            html.contains("r._media=[];") && html.contains("if(r._media)"),
+            "{element}"
+        );
+        assert!(
+            html.contains(&format!("for(const type of {types})")),
+            "{element}"
+        );
+        assert_eq!(html.contains("_early"), playback, "{element}");
+        let built = crate::build_embed(&request, &Default::default());
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+        assert!(
+            !js.contains("r._media") && !js.contains("_early"),
+            "{element}"
+        );
+    }
+    // The module of a native view sends the view's `load`.
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state heard = 0
+  action hear:
+    heard = heard + 1
+  view:
+    column:
+      map-view load=hear
+      text `${heard}`
+"#,
+    );
+    let manifest =
+        r#"{"name": "Map", "app": {"id": "test.map", "name": "Map"}, "modules": ["map-view"]}"#;
+    std::fs::write(request.app.join("app.json"), manifest).unwrap();
+    let module = "export const abi = 1, roster = {'map-view': {}}, create = (tag, el) => ({el});";
+    std::fs::create_dir_all(request.app.join("modules/web")).unwrap();
+    std::fs::write(request.app.join("modules/web/index.js"), module).unwrap();
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains("_modEvents") && !html.contains("r._media"));
+}

@@ -91,6 +91,9 @@ pub(crate) struct ColdControls {
     pub no_textarea: bool,
     /// The document has an action for a media event, which can happen before the script runs.
     pub media: bool,
+    /// Such an event tells that its element plays or stopped. `mediaSyncPlayback` then gives no
+    /// command for what the element already does.
+    pub playback: bool,
 }
 
 impl ColdControls {
@@ -242,17 +245,22 @@ pub(crate) fn cold_doors(
         let sample = pick(cold.ordered(), "sample();");
         let choices = cold.actions() && cold.choice_reader;
         if cold.media {
-            // An event keeps the values it carried. An action can change a source, and its old
-            // events then no longer count.
-            let mut read = String::from("src");
-            read.push_if(media.contains("timeupdate"), ",currentTime");
-            read.push_if(media.contains("durationchange"), ",duration");
-            read.push_if(media.contains("error"), ",error");
-            // An event of playback tells what its element already does, and `mediaSyncPlayback`
-            // gives no command for that. Before the first one, it did the opposite.
-            let playback = ["play", "playing", "pause", "ended"]
-                .iter()
-                .any(|kind| media.contains(kind));
+            // An event keeps the values it carried, and counts while its element keeps the load
+            // that sent it: an action can change a source, or change it away and back.
+            let read = [
+                ("timeupdate", "currentTime"),
+                ("durationchange", "duration"),
+                ("error", "error"),
+            ]
+            .into_iter()
+            .filter_map(|(kind, value)| media.contains(kind).then_some(value));
+            let values = crate::resource::comma(read);
+            let (read, values) = if values.is_empty() {
+                Default::default()
+            } else {
+                let target = format!("Object.defineProperty(e,'target',{{value:{{{values}}}}});");
+                (format!(",{{{values}}}=n"), target)
+            };
             // The boot of a data split keeps an event that follows a press it holds.
             let push = choose(
                 module,
@@ -264,9 +272,10 @@ pub(crate) fn cold_doors(
                     .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(media)))
                     .replace("/*control.log*/", choose(cold.media_alone(), "_media", "_log"))
                     .replace("/*control.read*/", &read)
-                    .replace("/*control.halted*/", pick(playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early??=!halted&&!n.autoplay;"))
-                    .replace("/*control.hold*/", pick(playback, "n._early=halted;"))
-                    .replace("/*control.free*/", pick(playback, "n._early=undefined;"))
+                    .replace("/*control.values*/", &values)
+                    .replace("/*control.halted*/", pick(cold.playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early??=!halted&&!n.autoplay;"))
+                    .replace("/*control.hold*/", pick(cold.playback, "n._early=halted;"))
+                    .replace("/*control.free*/", pick(cold.playback, "n._early=undefined;"))
                     .replace("/*control.sample*/", &(sample.to_owned() + pick(choices, "sampleChoices();")))
                     .replace("/*control.push*/", push),
             );

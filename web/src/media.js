@@ -71,8 +71,10 @@ function mediaSyncPlayback(el, st) {
   const paused = !!props.paused || st.visibilityBlocked;
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
+    /*media.early{*/
     // The element already did what an early event of this source tells.
     if (paused === el._early && (st.applied.src ?? props.src) === props.src) return;
+    /*}else{*//*}media.early*/
     if (paused) el.pause();
     else mediaPlay(el, st);
   }
@@ -87,6 +89,10 @@ function mediaSyncVisibility(el, st) {
   st.observer = null;
   st.threshold = threshold;
   st.visibilityBlocked = threshold !== null;
+  /*media.early{*/
+  // What already plays goes on until the first report.
+  if (el._early !== undefined) st.visibilityBlocked = false;
+  /*}else{*//*}media.early*/
   if (threshold === null || typeof IntersectionObserver !== 'function') return;
   st.observer = new IntersectionObserver(entries => {
     if (st.retired || st.threshold !== threshold || !el.isConnected) return;

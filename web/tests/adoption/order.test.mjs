@@ -69,8 +69,9 @@ const player = `component App:
     heard = \`\${heard}pause;\`
   view:
     column:
-      video src="/sound.wav" loop=true muted=true paused=paused play=played pause=stopped testId="player"
+      video src="/sound.wav" loop=true muted=true paused=paused play=played pause=stopped playbackVisibilityThreshold=0.5 testId="player"
       text heard testId="heard"
+      box height=3000
 `;
 const played = `component App:
   state heard = ""
@@ -83,13 +84,16 @@ const played = `component App:
     heard = \`\${heard}error \${message};\`
   action replace:
     source = "/none.wav"
+  action restore:
+    source = "/sound.wav"
   action stale:
     heard = \`\${heard}stale;\`
   view:
     column:
       video src="/sound.wav" autoplay=true muted=true durationchange=length timeupdate=time
       video src="/none.wav" preload="auto" error=failed
-      audio src=source preload="auto" loadedmetadata=replace canplay=stale
+      audio src=source preload="none" loadedmetadata=replace canplay=stale testId="replaced"
+      button "Restore" press=restore testId="restore"
       text heard testId="heard"
 `;
 // Half a second of silence.
@@ -97,7 +101,7 @@ const header = 'UklGRsQPAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAPAAA=';
 const sound = Buffer.concat([Buffer.from(header, 'base64'), Buffer.alloc(4000, 128)]);
 const report = () => {
   window.reported = [];
-  for (const type of ['load','error','durationchange','timeupdate','canplay','ended']) document.addEventListener(type, ({isTrusted,target:n}) => {
+  for (const type of ['load','error','durationchange','timeupdate','ended']) document.addEventListener(type, ({isTrusted,target:n}) => {
     if (isTrusted && n.matches('img,video,audio')) reported.push([n.localName, type, type === 'timeupdate' ? n.currentTime : n.duration]);
   }, true);
 };
@@ -351,22 +355,23 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
   },15000);
 
-  test([engine,mode,'an early play goes on'].join('/'),async()=>{
+  for (const away of [false,true]) test([engine,mode,'an early play',away?'stops off the screen':'goes on'].join('/'),async()=>{
     const origin=site(publication('media','player',mode,player),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
       await page.route('**/sound.wav',route=>route.fulfill({contentType:'audio/wav',body:sound}));
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
-      const video=page.getByTestId('player'),heard=page.getByTestId('heard').filter({hasText:/./});
+      const video=page.getByTestId('player'),heard=page.getByTestId('heard');
       // `play` is reported before the promise settles.
       await video.evaluate(n=>n.play());
+      if(away)await page.evaluate(()=>scrollTo(0,2000));
       origin.release();
-      await heard.waitFor();
+      await heard.filter({hasText:away?'pause;':'play;'}).waitFor();
       // A command of the first turn would report before the next time does.
-      await video.evaluate(n=>new Promise(done=>n.addEventListener('timeupdate',done,{once:true})));
-      expect(await heard.textContent()).toBe('play;');
-      expect(await video.evaluate(n=>n.paused)).toBe(false);
+      if(!away)await video.evaluate(n=>new Promise(done=>n.addEventListener('timeupdate',done,{once:true})));
+      expect(await heard.textContent()).toBe(away?'play;pause;':'play;');
+      expect(await video.evaluate(n=>n.paused)).toBe(away);
     } finally {origin.close();await browser.close();}
   },15000);
 
@@ -378,8 +383,13 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await page.route('**/*.wav',route=>route.request().url().endsWith('/sound.wav')?route.fulfill({contentType:'audio/wav',body:sound}):route.abort());
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
-      for(const event of ['video ended','video error','audio canplay'])await page.waitForFunction(has,event);
-      const sent=await page.evaluate(()=>reported.filter(([name,type])=>name==='video'&&!['canplay','ended'].includes(type)));
+      for(const event of ['video ended','video error'])await page.waitForFunction(has,event);
+      // The second event is of the load that the first one ends, although the press restores its source.
+      const audio=page.getByTestId('replaced');
+      await audio.dispatchEvent('loadedmetadata');
+      await page.getByTestId('restore').click();
+      await audio.dispatchEvent('canplay');
+      const sent=await page.evaluate(()=>reported.filter(([,type])=>type!=='ended'));
       origin.release();
       await page.waitForLoadState();
       const heard=(await page.getByTestId('heard').textContent()).split(';').slice(0,-1).map(event=>event.split(' '));
