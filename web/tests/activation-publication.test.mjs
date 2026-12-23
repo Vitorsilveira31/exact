@@ -405,22 +405,28 @@ ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    h
     if (!early) gate.resolve();
     const asked = [];
     await browse(async (page, url) => {
+      // The browser's own events, each with its element's place in the page.
+      await page.addInitScript(() => {
+        window.sent = [];
+        for (const type of ['load', 'error', 'playing', 'canplaythrough']) document.addEventListener(type, event => {
+          if (event.isTrusted) sent.push(`${type} ${[...document.querySelectorAll('img,video,audio')].indexOf(event.target)}`);
+        }, true);
+      });
+      const arrive = (...events) => page.waitForFunction(events => events.every(event => sent.includes(event)), events);
+      const ends = ['load 0', 'error 1', 'playing 2', 'canplaythrough 2', 'error 3'];
       try {
         await page.goto(url.href, {waitUntil: 'commit'});
         if (early) {
-          await page.waitForFunction(() => {
-            const [video, lost, song] = document.querySelectorAll('video,audio');
-            return document.images.length === 2 && [...document.images].every(image => image.complete) &&
-              video?.readyState > 2 && !video.paused && lost?.error && song?.readyState > 2;
-          });
+          await arrive(...ends, 'canplaythrough 4');
           expect(await page.getByTestId('heard').textContent()).toBe('');
           gate.resolve();
         }
-        await page.waitForFunction(all => all.every(word => document.querySelector('[data-testid="heard"]')?.textContent.includes(word)), Object.keys(words));
-        // A second report, or one about the song before the swap, would arrive with the browser's next events.
-        await page.waitForTimeout(200);
+        // The song that the swap asks for fails last. The page set its own reports as timers before that, so a timer set now runs after them.
+        await arrive(...ends, 'error 4');
+        await page.evaluate(() => new Promise(done => setTimeout(done)));
         const heard = (await page.getByTestId('heard').textContent()).trim().split(' ');
         expect(heard.sort(), `${early ? 'late' : 'prompt'} script`).toEqual(Object.keys(words).sort());
+        expect(await page.evaluate(() => [...document.images].every(image => image.complete)), 'no image loads again').toBe(true);
         expect(asked.sort()).toEqual(['/none.svg', '/photo.svg']);
       } finally { gate.resolve(); }
     }, async request => {
