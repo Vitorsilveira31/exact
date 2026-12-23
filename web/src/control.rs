@@ -91,13 +91,7 @@ pub(crate) struct ColdControls {
     pub no_textarea: bool,
     /// The document has an action for a media event, which can happen before the script runs.
     pub media: bool,
-    /// An element with `paused` tells in such an event that it plays or stopped.
-    /// `mediaSyncPlayback` then gives no command for what the element already does.
-    pub playback: bool,
-    /// An action that hears where an element is can also move it.
-    pub times: bool,
-    /// An element of such an event can take another source.
-    pub sources: bool,
+    pub early: crate::media::Needs,
 }
 
 impl ColdControls {

@@ -105,6 +105,7 @@ const player = `component App:
 const stopped = `component App:
   state paused = false
   state at = 0
+  state from = 0.1
   state heard = ""
   action played:
     paused = false
@@ -114,9 +115,12 @@ const stopped = `component App:
     heard = \`\${heard}pause;\`
   action moved(currentTime: number):
     at = currentTime
+  action sought(currentTime: number):
+    from = currentTime
   view:
     column:
       video src="/sound.wav" muted=true paused=paused currentTime=at play=played pause=stopped timeupdate=moved testId="player"
+      video src="/sound.wav" muted=true currentTime=from timeupdate=sought testId="sought"
       text heard testId="heard"
 `;
 // Lists what the script does to a player.
@@ -430,7 +434,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
-  test([engine,mode,'an early play that someone stopped stays there'].join('/'),async()=>{
+  test([engine,mode,'a player that someone stopped or moved stays there'].join('/'),async()=>{
     const origin=site(publication('media','stopped',mode,stopped),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
@@ -443,11 +447,17 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         while(!n.currentTime)await new Promise(done=>n.addEventListener('timeupdate',done,{once:true}));
         await new Promise(done=>{n.addEventListener('pause',done,{once:true});n.pause();});
       });
-      await video.evaluate(command);
+      const sought=page.getByTestId('sought');
+      await sought.evaluate(async n=>{
+        if(!n.readyState)await new Promise(done=>n.addEventListener('loadedmetadata',done,{once:true}));
+        await new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.3;});
+      });
+      for(const player of [video,sought])await player.evaluate(command);
       origin.release();
       await heard.filter({hasText:'pause;'}).waitFor();
       expect(await heard.textContent()).toBe('play;pause;');
       expect(await page.evaluate(()=>commands)).toEqual([]);
+      expect(await sought.evaluate(n=>n.currentTime)).toBe(.3);
     } finally {origin.close();await browser.close();}
   },15000);
 

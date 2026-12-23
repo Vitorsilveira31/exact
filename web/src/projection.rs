@@ -77,8 +77,8 @@ pub(crate) struct Page {
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
     pub elements: BTreeMap<String, Range>,
-    /// The media events that the document's own nodes hear.
-    media: std::collections::BTreeSet<&'static str>,
+    /// What the media events of the document's own nodes need.
+    media: crate::media::Early,
     pub region_links: Vec<String>,
     pub(crate) deferred_href: bool,
     /// The activation resolves an href through the routing table at run time.
@@ -414,7 +414,8 @@ pub(crate) fn project_plan<'p>(
     }
     // An embedding module writes the markup and attaches the actions in one task.
     if context.census.embed.is_none() {
-        page.cold.hear(plan, &page.media);
+        page.cold.media = !page.media.kinds.is_empty();
+        page.cold.early = page.media.needs;
     }
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
@@ -466,7 +467,7 @@ pub(crate) fn project_plan<'p>(
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
-        &page.media,
+        &page.media.kinds,
         &page.cold_unread,
         !page.activation.is_empty() || page.inline_press,
         page.activation_module,
@@ -830,7 +831,7 @@ fn open(
     let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    page.media.extend(events::media(plan, &authored));
+    page.media.hear(plan, &authored, node.props);
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()

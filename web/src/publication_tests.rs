@@ -300,16 +300,33 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             true,
             false,
         ),
+        (
+            &format!("{video} currentTime=from timeupdate=move"),
+            "timeupdate",
+            true,
+            false,
+        ),
+        // The document has only the image.
+        (
+            &format!(
+                "{image}\n      if heard > 0:\n        {video} currentTime=at timeupdate=move"
+            ),
+            "load",
+            false,
+            false,
+        ),
     ] {
         let (_dir, request) = crate::regressions_tests::fixture(&format!(
             r#"component App:
   state heard = 0
   state at = 0
+  state from = 10
   state same = "https://example.com/a.svg"
   action hear:
     heard = heard + 1
   action move(currentTime: number):
     at = currentTime
+    from = currentTime
   view:
     column:
       {element}
@@ -328,10 +345,15 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
         );
         assert_eq!(html.contains("_early"), playback, "{element}");
         assert_eq!(html.contains("_load"), sources, "{element}");
+        assert_eq!(
+            html.contains("_sought"),
+            element.contains("=from"),
+            "{element}"
+        );
         let built = crate::build_embed(&request, &Default::default());
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
-        for recorder in ["r._media", "_early", "_load"] {
+        for recorder in ["r._media", "_early", "_load", "_sought"] {
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }
     }
