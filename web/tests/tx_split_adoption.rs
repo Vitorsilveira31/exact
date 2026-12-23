@@ -509,6 +509,11 @@ component App:
         fragment: None,
     });
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    // No visit has a frame here, so no file reads one.
+    for file in std::fs::read_dir(base.join("panes/regions")).unwrap() {
+        let js = std::fs::read_to_string(file.unwrap().path()).unwrap();
+        assert!(!js.contains("row.attrs?.['data-route-frame']"));
+    }
 
     if std::env::var_os("EXACT_TX_BROWSER_OUT").is_none() {
         let _ = std::fs::remove_dir_all(&base);

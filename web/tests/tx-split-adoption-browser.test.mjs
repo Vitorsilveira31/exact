@@ -831,6 +831,40 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
+    // An interrupted link to the opening address is another visit, in the tab that it left.
+    {
+      const {targetId, evaluate} = await openPage('/a');
+      try {
+        await evaluate(`document.querySelector('a[href="/"]').click()`);
+        await fixtureReady({evaluate}, 'Home', "document.getElementById('home')");
+        const away = "navigation.currentEntry.getState()?.router?.tab === 'away'";
+        await evaluate("navigation.navigate('/away'); 0");
+        await fixtureReady({evaluate}, 'Away', away);
+        await evaluate(`for (const url of ['/a', '/away']) navigation.navigate(url).finished.catch(() => {});
+          navigation.transition.finished.then(() => { window.settled = true; }); 0`);
+        await fixtureReady({evaluate}, 'Away again', 'window.settled');
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'The second A', "document.getElementById('a')");
+        expect(await evaluate('navigation.currentEntry.getState().router.tab')).toBe('away');
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // The address that a page opened at can hold a parameter that no link may have.
+    {
+      const {targetId, evaluate} = await openPage('/a?_gl=abc');
+      try {
+        await evaluate(`window.sameDocument = true; document.querySelector('a[href="/b"]').click()`);
+        await fixtureReady({evaluate}, 'B', "document.getElementById('b')");
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'Return to A', "document.getElementById('a')");
+        expect(await evaluate('window.sameDocument && location.search')).toBe('?_gl=abc');
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
     // A link that replaces the entry leaves no place behind. It can be the first one, or follow
     // a return that came before the router. Another link can leave the new page before it shows.
     currentRoot = join(dir, 'boxes');

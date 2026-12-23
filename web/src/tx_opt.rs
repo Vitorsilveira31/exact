@@ -779,10 +779,11 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
 
     // The cold page saved no router in its own entry. The one it started with finds that visit,
     // also at an address that the codec would write in another way. An interrupted link leaves
-    // an entry without a router too, at an address of its own.
+    // an entry without a router too, sometimes at the same address. The page's own entry is the
+    // first one of this document.
     tail_part.patch(
-        "txAt,current().router)",
-        "txAt,current().router??(txRaw===launch.stack.at(-1)[2]?launch:void 0))",
+        "txFrom=current().router,",
+        "txFrom=current().router??(txRaw===launch.stack.at(-1)[2]&&navigation.entries().find(e=>e.sameDocument)===historyEntry()?launch:void 0),",
     )?;
 
     let boxes = route_scroll::scroll_kinds(plan);

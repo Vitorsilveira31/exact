@@ -10,13 +10,22 @@ use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::range_rows::{PRESS, WRITE_KEY};
 
-/// The start of the adoption step that writes the key of a repeated row. The use of a component
-/// compiled once is part of its keys, after a colon unless the keys are lists.
+/// The condition that finds a repeated row when a page adopts it. Its key is a list, or has a
+/// colon after the use of a component compiled once.
 pub(crate) fn repeated_key_guard(plan: &Plan) -> &'static str {
     choose(
         plan.component_uses.is_empty(),
         "if(row.key.includes('['))",
         "if(/[[:]/.test(row.key))",
+    )
+}
+
+/// Adoption writes the frame that owns a visit, in a plan that has one.
+pub(crate) fn frame_step(plan: &Plan) -> &'static str {
+    let mut nodes = plan.nodes.iter();
+    pick(
+        nodes.any(|node| crate::routes::entry_frame(plan, &node)),
+        "if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);",
     )
 }
 
@@ -26,7 +35,7 @@ pub(crate) fn repeated_key_guard(plan: &Plan) -> &'static str {
 pub(crate) fn wire_cold_patch(
     dom: String,
     has_head: bool,
-    key_guard: Option<&str>,
+    route_keys: Option<(&str, &str)>,
     artwork: bool,
     fixed_buttons: Option<bool>,
     mount: &str,
@@ -65,7 +74,7 @@ pub(crate) fn wire_cold_patch(
     // (skipping `new Map()` and `new Set()` whenever `!coldKids && !parent.firstElementChild`).
     // A single label needs no live children collection. Restrict this to
     // buttons because named form controls can mask firstElementChild.
-    let routed_buttons = fixed_buttons.is_some() && key_guard.is_some() && !has_head;
+    let routed_buttons = fixed_buttons.is_some() && route_keys.is_some() && !has_head;
     let (children, key) = if routed_buttons {
         // Keep a distinct callable per element without a closure environment.
         // Controls and retirement have their own checks at this site.
@@ -132,13 +141,8 @@ pub(crate) fn wire_cold_patch(
     let frame = choose(mount.is_empty(), "", "&&row.scrollFrame===undefined");
     // Cold markup carries the static key. Focus and scroll paths also need
     // the repetition keys and the frame that owns the visit.
-    let route_keys = key_guard.map(|guard| {
-        format!(
-            "{guard}{key}\
-         if(row.attrs?.['data-route-frame']!==undefined)node.setAttribute('data-route-frame',row.attrs['data-route-frame']);"
-        )
-    });
-    let route_keys = route_keys.unwrap_or_default();
+    let route_keys =
+        route_keys.map_or_else(String::new, |(guard, frame)| format!("{guard}{key}{frame}"));
     // The SVG owns its published paths. They have no child rows to adopt.
     let descend = pick(artwork, "&&!row.attrs?.['data-symbol']");
     let loop_head_to = format!(
