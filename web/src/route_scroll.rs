@@ -239,10 +239,8 @@ pub(crate) fn leave(plan: &Plan, event: &str) -> String {
 /// Who places the page that a first link opens. The browser goes to the part that the link names
 /// when the session has no scroll box to place.
 pub(crate) fn link_scroll(plan: &Plan, url: &str) -> String {
-    pick(
-        scroll_kinds(plan).is_empty(),
-        format!("{url}.hash?undefined:"),
-    ) + "'manual'"
+    let part = format!("{url}.hash?undefined:");
+    pick(scroll_kinds(plan).is_empty(), part) + "'manual'"
 }
 
 /// Adoption writes keys for roots, direct children of nodes with handlers and repeated boxes.

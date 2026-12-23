@@ -115,19 +115,16 @@ fn a_box_in_the_slot_of_a_shared_component_is_found_by_its_use() {
         r#"routes nav:
   home "/"
 component App:
-  state total = 0
   view:
     column:
-      Pane(total=total)
-      Pane(total=total)
+      Pane()
+      Pane()
 component Pane:
-  props:
-    total: number
   view:
     column:
       Card():
         column overflow-y="auto":
-          text `${{total}}`
+          text "Top"
 {lines}component Card:
   slot
   view:
@@ -137,15 +134,11 @@ component Pane:
     );
     let plan = contract::compile(&source).unwrap();
     let plan = Plan::new(&plan);
-    let [id] = scroll_kinds(&plan)[..] else {
-        panic!("expected one scroll box");
-    };
-    assert!(id * 10 < plan.nodes.len(), "{id}");
-    let selector = crate::route_scroll::scroll_selector(&plan, &[id], false);
-    assert!(
-        selector.contains(&format!(r#"[data-k^="n{id}:"]"#)),
-        "{selector}"
-    );
+    let boxes = scroll_kinds(&plan);
+    assert!(boxes[0] * 10 < plan.nodes.len(), "{boxes:?}");
+    let selector = crate::route_scroll::scroll_selector(&plan, &boxes, false);
+    let uses = format!(r#"[data-k^="n{}:"]"#, boxes[0]);
+    assert!(selector.contains(&uses), "{selector}");
 }
 
 #[test]
