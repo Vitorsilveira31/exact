@@ -549,10 +549,17 @@ if (nav.tabs[0][1].length !== originalHomeStackLen || nav.tabs[0][1][1][1] !== "
 
 #[test]
 fn p2_tx_lazy_and_tx_wake_skip_disabled_inert_clicks_and_restore_radio() {
-    // Build a large routed app that triggers tx_lazy and inspect + execute its wake() logic.
-    let mut source = String::from(
-        r#"routes nav:
-  home "/" render=build:
+    // Build large routed apps that trigger tx_lazy and inspect + execute their wake() logic.
+    // Documents of the same view share a longer script in a file. Only a page whose script is a
+    // file can hold a click.
+    let home = r#"top(nav).name == "home""#;
+    for (pages, shown, rows, held) in [(0, home, 320, 1), (4, "count >= 0", 640, 0)] {
+        let mut source = String::from("routes nav:\n");
+        for i in 0..pages {
+            source.push_str(&format!("  page{i} \"/page{i}\" render=build\n"));
+        }
+        source.push_str(&format!(
+            r#"  home "/" render=build:
     detail "/detail" render=request
 component App:
   state count = 0
@@ -565,32 +572,43 @@ component App:
   action follow(url: string):
     nav = go(nav, url)
   view:
-    main navigationKey=`${top(nav).id}` navigate=follow:
-      if top(nav).name == "home":
+    main navigationKey=`${{top(nav).id}}` navigate=follow:
+      if {shown}:
         button("Inc", press=inc)
         button("GoDetail", press=goDetail)
         if open:
-          text `${count}`
+          text `${{count}}`
         link href="/detail":
           text "Detail"
-"#,
-    );
-    for i in 0..320 {
-        source.push_str(&format!(
-            "        if open:\n          text `Padding row {i} count=${{count}} to exceed the 24 KiB tx_lazy inline threshold cleanly with plenty of bytes`\n"
+"#
         ));
+        for i in 0..rows {
+            source.push_str(&format!(
+                "        if open:\n          text `Padding row {i} count=${{count}} to exceed the 24 KiB tx_lazy inline threshold cleanly with plenty of bytes`\n"
+            ));
+        }
+        source.push_str("      else:\n        text \"Detail page\"\n");
+        let (_tmp, req) = fixture(&source);
+        let env = build(&req);
+        assert_eq!(env.exit_code, 0, "{:?}", env.findings);
+        let mut door = fs::read_to_string(req.out.join("index.html")).unwrap();
+        if pages > 0 {
+            let (_, src) = door.split_once("<script defer src=\"/").unwrap();
+            let (src, _) = src.split_once('"').unwrap();
+            door = fs::read_to_string(req.out.join(src)).unwrap();
+        }
+        skips_and_restores(&door, held);
     }
-    source.push_str("      else:\n        text \"Detail page\"\n");
-    let (_tmp, req) = fixture(&source);
-    let env = build(&req);
-    assert_eq!(env.exit_code, 0, "{:?}", env.findings);
-    let html = fs::read_to_string(req.out.join("index.html")).unwrap();
+}
+
+/// `held` is the kind of the presses that wait: 0 for a click, 1 for a submit.
+fn skips_and_restores(door: &str, held: u8) {
     assert!(
-        html.contains("n.type==='checkbox'||n.type==='radio'"),
+        door.contains("n.type==='checkbox'||n.type==='radio'"),
         "tx_lazy must restore both checkbox and radio inputs via .checked"
     );
     assert!(
-        html.contains("if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;"),
+        door.contains("if(!r.contains(t)||t.disabled||t.closest('[inert]'))continue;"),
         "tx_lazy must skip replaying clicks onto disabled or inert controls"
     );
 
@@ -606,37 +624,33 @@ component App:
     //    event the field received. A checkbox can have its handler on `input` or on `change`.
     // 3. A field whose value the session already holds is not reported again.
     // 4. The event that wakes the page reaches its field by itself and is not sent again.
-    let (_, wake) = html.split_once("aw=1;ac.abort();").unwrap();
+    let (_, wake) = door.split_once("aw=1;ac.abort();").unwrap();
     let (wake, _) = wake.split_once("return api;}").unwrap();
     let script = [
+        &format!("const held = {held};"),
         r#"
 const r = {
   contains(n) { return n.connected !== false; },
 };
 let inertActive = false;
 const events = [];
-const btnA = {
+const control = (act, closest = () => null) => ({
   connected: true,
   disabled: false,
-  closest: () => null,
-  click() {
-    events.push("A");
-    btnB.disabled = true;
-    inertActive = true;
-  },
-};
-const btnB = {
-  connected: true,
-  disabled: false,
-  closest: () => null,
-  click() { events.push("B-LEAKED"); },
-};
-const btnC = {
-  connected: true,
-  disabled: false,
-  closest: (sel) => (sel === "[inert]" && inertActive ? {} : null),
-  click() { events.push("C-LEAKED"); },
-};
+  closest,
+  click: act,
+  dispatchEvent(ev) { if (ev.type === "submit") act(); },
+});
+const btnA = control(() => {
+  events.push("A");
+  btnB.disabled = true;
+  inertActive = true;
+});
+const btnB = control(() => events.push("B-LEAKED"));
+const btnC = control(
+  () => events.push("C-LEAKED"),
+  (sel) => (sel === "[inert]" && inertActive ? {} : null),
+);
 const field = (type, value, checked, model) => ({
   type, value, checked, model,
   heard: [],
@@ -656,7 +670,7 @@ const dirty = new Map([
   [known, received("input")],
   [waking, new Map([["input", { type: "input", eventPhase: 1 }]])],
 ]);
-const q = [[0, btnA, {}], [0, btnB, {}], [0, btnC, {}]];
+const q = [btnA, btnB, btnC].map(control => [held, control, {}]);
 const ev = (n, t) => n.dispatchEvent({ type: t });
 const iu = "/";
 let api;
