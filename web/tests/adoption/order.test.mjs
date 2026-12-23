@@ -21,14 +21,44 @@ const pressed = `component App:
     heard = \`\${heard}\${message}\`
   view:
     column:
-      image "data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22/%3E" alt="" load=photo
+      image "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" load=photo
       button "Press" press=press testId="press"
-      image "https://rows.example/late.svg" alt="" error=missing
+      image "/late.svg" alt="" error=missing
       text heard testId="heard"
 `;
+// The same view in an app whose documents share modules.
+const shared = `source lines(id: string) -> string[]:
+  url "https://rows.example/lines/{id}"
+
+routes nav:
+  home "/"
+  page "/page/:id"
+
+` + pressed.replace('  action photo:', '  resource read = lines(top(nav).params.id) when top(nav).name == "page"\n  action photo:') + `      link "Page" href="/page/1"
+      for line in read key=line:
+        text line
+`;
+const edited = `component App:
+  state heard = ""
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action missing(message: string):
+    heard = \`\${heard}\${draft};\`
+  view:
+    column:
+      input value=draft input=edit aria-label="Draft" testId="draft"
+      image "/late.svg" alt="" error=missing
+      text heard testId="heard"
+`;
+const press = async page => {
+  await page.waitForFunction(has, 'img load');
+  await page.getByTestId('press').click();
+};
+const type = key => page => page.getByTestId('draft').press(key);
 const played = `component App:
   state heard = ""
-  state source = "https://rows.example/sound.wav"
+  state source = "/sound.wav"
   action length(duration: number):
     heard = \`\${heard}durationchange \${duration};\`
   action time(currentTime: number):
@@ -36,13 +66,13 @@ const played = `component App:
   action failed(message: string):
     heard = \`\${heard}error \${message};\`
   action replace:
-    source = "https://rows.example/none.wav"
+    source = "/none.wav"
   action stale:
     heard = \`\${heard}stale;\`
   view:
     column:
-      video src="https://rows.example/sound.wav" autoplay=true muted=true durationchange=length timeupdate=time
-      video src="https://rows.example/none.wav" preload="auto" error=failed
+      video src="/sound.wav" autoplay=true muted=true durationchange=length timeupdate=time
+      video src="/none.wav" preload="auto" error=failed
       audio src=source preload="auto" loadedmetadata=replace canplay=stale
       text heard testId="heard"
 `;
@@ -276,22 +306,32 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     },15000);
   }
 
-  test([engine,mode,'press between image events'].join('/'),async()=>{
-    const origin=site(publication('image','press',mode,pressed),'script');
-    const browser=await observedBrowser(engine),page=await browser.newPage(),press=Promise.withResolvers();
+  for (const [doc,source,before,after,expected] of [
+    ['press',pressed,press,null,'photo press error'],
+    ['split',shared,press,null,'photo press error'],
+    ['edit',edited,type('a'),type('b'),'a;'],
+  ]) test([engine,mode,doc,'image events keep their place'].join('/'),async()=>{
+    // Only a release shares modules between documents.
+    const split=doc==='split'&&mode==='release';
+    const origin=site(publication('image',doc,mode,source),split?null:'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    const image=Promise.withResolvers(),modules=Promise.withResolvers();
+    let requested=false;
     try {
       await page.addInitScript(report);
-      await page.route('https://rows.example/late.svg',route=>press.promise.then(()=>route.abort()));
+      await page.route('**/late.svg',route=>image.promise.then(()=>route.abort()));
+      await page.route('**/regions/*',route=>{requested=true;return modules.promise.then(()=>route.continue());});
       await page.goto(origin.url,{waitUntil:'commit'});
-      await origin.requested;
-      await page.waitForFunction(has,'img load');
-      await page.getByTestId('press').click();
-      press.resolve();
+      await before(page);
+      image.resolve();
       await page.waitForFunction(has,'img error');
-      origin.release();
-      await page.waitForLoadState();
-      expect(await page.getByTestId('heard').textContent()).toBe('photo press error');
-    } finally {press.resolve();origin.close();await browser.close();}
+      await after?.(page);
+      origin.release();modules.resolve();
+      const heard=page.getByTestId('heard').filter({hasText:/./});
+      await heard.waitFor();
+      expect(await heard.textContent()).toBe(expected);
+      expect(requested).toBe(split);
+    } finally {image.resolve();modules.resolve();origin.close();await browser.close();}
   },15000);
 
   test([engine,mode,'media events keep their values'].join('/'),async()=>{
@@ -299,7 +339,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
       await page.addInitScript(report);
-      await page.route('https://rows.example/*.wav',route=>route.request().url().endsWith('/sound.wav')?route.fulfill({contentType:'audio/wav',body:sound}):route.abort());
+      await page.route('**/*.wav',route=>route.request().url().endsWith('/sound.wav')?route.fulfill({contentType:'audio/wav',body:sound}):route.abort());
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       for(const event of ['video ended','video error','audio canplay'])await page.waitForFunction(has,event);

@@ -466,6 +466,7 @@ pub(crate) fn project_plan<'p>(
         &page.media,
         &page.cold_unread,
         !page.activation.is_empty() || page.inline_press,
+        page.activation_module,
         crate::control::retain_focus(plan),
     );
     // The cold doors write only scripts.
@@ -826,7 +827,7 @@ fn open(
     let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
-    page.media.extend(events::media(plan.events(&authored)));
+    page.media.extend(events::media(plan, &authored));
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()

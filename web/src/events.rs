@@ -371,11 +371,18 @@ pub(crate) fn extended_events(
 pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     plan.handlers.iter().map(|handler| handler.event).collect()
 }
-/// The names of the media events among `kinds`.
-pub(crate) fn media(kinds: impl Iterator<Item = EventKind>) -> impl Iterator<Item = &'static str> {
-    let rows = kinds.filter_map(|kind| admit_for(kind, true).ok());
-    rows.filter(|row| row.attachment == Attachment::Media)
+/// The names of the media events that the document sends to `node`. A native view's events come
+/// from its module.
+pub(crate) fn media(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
+    if node.node_type == exact_kernel_style::NodeType::NativeView as u8 {
+        return vec![];
+    }
+    node.handlers
+        .iter()
+        .filter_map(|id| admit_for(plan.handler(id).event, true).ok())
+        .filter(|row| row.attachment == Attachment::Media)
         .map(|row| row.dom)
+        .collect()
 }
 /// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
 pub(crate) fn node_has_gesture(plan: &Plan, site: usize) -> bool {

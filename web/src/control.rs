@@ -94,7 +94,12 @@ pub(crate) struct ColdControls {
 }
 
 impl ColdControls {
+    /// The document logs its presses and submits, or keeps its edits in order with its media events.
     pub fn actions(self) -> bool {
+        self.gestures() || self.media && (self.reader || self.choice_reader)
+    }
+
+    fn gestures(self) -> bool {
         self.press || self.submit
     }
 
@@ -130,7 +135,7 @@ impl ColdControls {
     }
 
     pub fn bind_action(self, plan: &Plan, shaped: bool) -> String {
-        if !self.actions() {
+        if !self.gestures() {
             return String::new();
         }
         admission::writer();
@@ -161,7 +166,7 @@ impl ColdControls {
         format!("if(r._log?.length)acts.set(node,{callback});")
     }
 
-    /// The page records its media events, and no log of early presses delivers them.
+    /// The page records its media events, and no log of early input delivers them.
     pub fn media_alone(self) -> bool {
         self.media && !self.actions()
     }
@@ -218,6 +223,7 @@ pub(crate) fn cold_doors(
     media: &std::collections::BTreeSet<&str>,
     unread: &[u32],
     active: bool,
+    module: bool,
     retain_focus: bool,
 ) {
     let focus = include_str!("control/retain-focus.js");
@@ -236,8 +242,10 @@ pub(crate) fn cold_doors(
             read.push_if(media.contains("error"), ",error");
             let types = Vec::from_iter(media);
             let log = choose(cold.media_alone(), "_media", "_log");
+            // The boot of a data split keeps an event that follows a press it holds.
+            let boot = pick(module, "r._boot?.(x)||");
             // An event keeps the values it carried. An action can change a source, and its old events then no longer count.
-            script.push_str(&format!("for(const type of {types:?})r.addEventListener(type,e=>{{const n=e.target,{{{read}}}=n;r.{log}?.push([n,()=>{{if(n.src===src){{Object.defineProperty(e,'target',{{value:{{{read}}}}});n.dispatchEvent(e);}}}}]);}},true);"));
+            script.push_str(&format!("for(const type of {types:?})r.addEventListener(type,e=>{{const n=e.target,{{{read}}}=n,x=[n,()=>{{if(n.src===src){{Object.defineProperty(e,'target',{{value:{{{read}}}}});n.dispatchEvent(e);}}}}];{boot}r.{log}?.push(x);}},true);"));
         }
         let sample = pick(cold.ordered(), "sample();");
         if cold.ordered() {

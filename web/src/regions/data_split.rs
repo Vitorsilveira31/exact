@@ -5,7 +5,8 @@
 //! A document keeps an import map and a small inline boot where its activation was. The boot
 //! fetches the shared runtime module and the modules of its document's routes at once, holds
 //! the presses that arrive before activation, and leaves typing to the fields, whose text the
-//! activation adopts (LLP 1177.022 I2). The runtime names each route's module first (`const
+//! activation adopts (LLP 1177.022 I2). A media event that follows a held press is held with
+//! it. The runtime names each route's module first (`const
 //! regionPaths=`, as a continuation does, so the host checks it the same way), runs the
 //! document's, and delivers the held presses in order, once, to the controls still present.
 //! A navigation fetches any missing views of its route, including shared views
@@ -13,6 +14,7 @@
 //! before it runs (I8). A failed fetch refuses the presses held for it, and the next press
 //! fetches again (I1).
 use super::{chunk, cold, data_arms::GROUP, Files};
+use crate::control_emission::pick;
 use crate::{census::Census, plan::Plan, resource};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -30,9 +32,11 @@ const SCRIPT_END: &str = "})();</script>";
 /// press gets back the values its fields held when it was pressed, a later one only the edits made
 /// since the press before it, and after the last a field edited since gets what it holds now, each
 /// change delivered as the input it was. Any other field keeps what the presses left in it.
+/// The media events from before the first held press come first.
 fn runtime(
     library: Option<&str>,
     mouse: bool,
+    media: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
 ) -> String {
@@ -75,11 +79,16 @@ fn runtime(
             "n.value=value;n.checked=checked;",
             "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
-            "{after}",
-            "let last;for(const[n,values{event}]of held){{put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "{after}{early}",
+            "let last;for(const[n,values{event}]of held){{put(values,last);last=values;{send}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
-        event = if mouse { ",e" } else { "" },
+        early = pick(
+            media,
+            "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
+        ),
+        event = pick(mouse || media, ",e"),
+        send = pick(media, "if(e?.call)e();else "),
         enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
         click = crate::active::events::replay_click(mouse),
         library = library.unwrap_or_default(),
@@ -130,8 +139,9 @@ pub(crate) fn tab_panel_active_expr(
 /// The inline boot, around the runtime's address and the document's routes, each with its
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
-/// it was pressed, and a failed fetch refuses the presses held until then.
-fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool) -> String {
+/// it was pressed, and a failed fetch refuses the presses held until then. It keeps the media
+/// events, which do not happen again.
+fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, media: bool) -> String {
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -141,13 +151,22 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool) -> String {
         concat!(
             "<script>{{const s=document.currentScript,r=s.parentElement,",
             "open=()=>Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))",
-            ".catch(e=>{{d.held?.splice(0);console.error(e)}}),",
+            ".catch(e=>{{{refuse};console.error(e)}}),",
             "d=e=>{{if(e.target.closest('a[href]'))return;",
             "e.preventDefault();e.stopImmediatePropagation();d.held.push([e.target,d.values(){event}]);open();}};",
             "d.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
             "n=>[n,n.value,n.checked]);",
-            "d.held=[];r.addEventListener('click',d,true);open();}}",
+            "{take}d.held=[];r.addEventListener('click',d,true);open();}}",
             "</script>"
+        ),
+        refuse = if media {
+            "d.held&&=d.held.filter(x=>x[2]?.call)"
+        } else {
+            "d.held?.splice(0)"
+        },
+        take = pick(
+            media,
+            "r._boot=x=>d.held?.[0]&&d.held.push([x[0],d.values(),x[1]]);"
         ),
         event = if mouse { ",e" } else { "" },
         runtime = resource::quote(runtime),
@@ -341,11 +360,15 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let mouse = plan.takes_mouse_record();
+    let media = plan
+        .view_nodes()
+        .any(|(_, node)| !crate::active::events::media(plan, &node).is_empty());
+    let cooperative = census.cooperative_boot;
     let runtime = chunk(
         &mut region_files,
         format!(
             "const regionPaths={manifest};{}",
-            runtime(library.as_deref(), mouse, &groups, census.cooperative_boot)
+            runtime(library.as_deref(), mouse, media, &groups, cooperative)
         ),
     );
     let integrity = cold::integrity(region_files.keys().map(String::as_str));
@@ -389,7 +412,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let boot = boot(&runtime, &routes, mouse);
+        let boot = boot(&runtime, &routes, mouse, media);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
         entries.insert(
