@@ -1,6 +1,7 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
 use crate::control_emission::{choose, optional, pick, RowHooks};
 use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
+use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     None,
@@ -39,6 +40,8 @@ pub(crate) enum Carried {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attachment {
     Listener,
+    /// A listener of what an image, a frame, a video or a sound reports. It can report before the page's script runs.
+    Media,
     Capture,
     Hover,
     Pointer,
@@ -78,7 +81,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Key => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Submit => Disposition::Lowered(Lowered { dom: "submit", inline: false, carried: Carried::None, attachment: Attachment::Form }),
-        E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Load => Disposition::Lowered(Lowered { dom: "load", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Message => Disposition::Lowered(Lowered { dom: "message", inline: false, carried: Carried::Message, attachment: Attachment::Listener }),
         E::Contextmenu => Disposition::Lowered(Lowered { dom: "contextmenu", inline: false, carried: Carried::Pointer, attachment: Attachment::Listener }),
         E::Dblclick => Disposition::Lowered(Lowered { dom: "dblclick", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
@@ -91,20 +94,20 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Reorderdrop => Disposition::Lowered(Lowered { dom: "reorderdrop", inline: false, carried: Carried::ReorderDrop, attachment: Attachment::Reorder }),
         E::Reachstart => Disposition::Lowered(Lowered { dom: "reachstart", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
         E::Reachend => Disposition::Lowered(Lowered { dom: "reachend", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
-        E::Loadedmetadata => Disposition::Lowered(Lowered { dom: "loadedmetadata", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Durationchange => Disposition::Lowered(Lowered { dom: "durationchange", inline: false, carried: Carried::MediaDuration, attachment: Attachment::Listener }),
-        E::Timeupdate => Disposition::Lowered(Lowered { dom: "timeupdate", inline: false, carried: Carried::MediaTime, attachment: Attachment::Listener }),
-        E::Play => Disposition::Lowered(Lowered { dom: "play", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Playing => Disposition::Lowered(Lowered { dom: "playing", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Pause => Disposition::Lowered(Lowered { dom: "pause", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Ended => Disposition::Lowered(Lowered { dom: "ended", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Waiting => Disposition::Lowered(Lowered { dom: "waiting", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Seeking => Disposition::Lowered(Lowered { dom: "seeking", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Seeked => Disposition::Lowered(Lowered { dom: "seeked", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::MediaError, attachment: Attachment::Listener }),
-        E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
+        E::Loadedmetadata => Disposition::Lowered(Lowered { dom: "loadedmetadata", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Durationchange => Disposition::Lowered(Lowered { dom: "durationchange", inline: false, carried: Carried::MediaDuration, attachment: Attachment::Media }),
+        E::Timeupdate => Disposition::Lowered(Lowered { dom: "timeupdate", inline: false, carried: Carried::MediaTime, attachment: Attachment::Media }),
+        E::Play => Disposition::Lowered(Lowered { dom: "play", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Playing => Disposition::Lowered(Lowered { dom: "playing", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Pause => Disposition::Lowered(Lowered { dom: "pause", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Ended => Disposition::Lowered(Lowered { dom: "ended", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Waiting => Disposition::Lowered(Lowered { dom: "waiting", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Seeking => Disposition::Lowered(Lowered { dom: "seeking", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Seeked => Disposition::Lowered(Lowered { dom: "seeked", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::MediaError, attachment: Attachment::Media }),
+        E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Pancancel => Disposition::Lowered(Lowered { dom: "pancancel", inline: false, carried: Carried::None, attachment: Attachment::LayoutPan }),
         E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::PanRelease, attachment: Attachment::LayoutPan }),
         E::Select => Disposition::Lowered(Lowered { dom: "select", inline: false, carried: Carried::Select, attachment: Attachment::Listener }),
@@ -369,17 +372,18 @@ pub(crate) fn extended_events(
 pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     plan.handlers.iter().map(|handler| handler.event).collect()
 }
-/// Whether an image, or a video or sound, has an action for an event that it can send before the script listens.
-pub(crate) fn early(plan: &Plan, node: exact_kernel_style::NodeType) -> bool {
-    use EventKind::{Canplay, Durationchange, Ended, Error, Load, Loadedmetadata, Play, Playing};
-    let early = |id| {
-        matches!(
-            plan.handler(id).event,
-            Canplay | Durationchange | Ended | Error | Load | Loadedmetadata | Play | Playing
-        )
-    };
-    let mut nodes = plan.nodes.iter().filter(|n| n.node_type == node as u8);
-    nodes.any(|n| n.handlers.iter().any(early))
+/// The names of the media events among `kinds`.
+pub(crate) fn media(kinds: impl Iterator<Item = EventKind>) -> impl Iterator<Item = &'static str> {
+    let rows = kinds.filter_map(|kind| admit_for(kind, true).ok());
+    rows.filter(|row| row.attachment == Attachment::Media)
+        .map(|row| row.dom)
+}
+/// Keeps a document's media events of these types, in order, until its script attaches the actions.
+/// An embedding module writes the markup and attaches them in one task.
+pub(crate) fn media_recorder(types: &BTreeSet<&str>, embedded: bool) -> String {
+    let types = Vec::from_iter(types);
+    let script = format!("<script>{{const s=document.currentScript,r=s.parentNode;r._media=[];for(const type of {types:?})r.addEventListener(type,e=>r._media?.push([e,e.target.src]),true);s.replaceWith('');}}</script>");
+    pick(!embedded && !types.is_empty(), script)
 }
 /// Whether `site` carries a compiler-lowered `gesture="..."` dataset binding.
 pub(crate) fn node_has_gesture(plan: &Plan, site: usize) -> bool {
@@ -474,7 +478,6 @@ pub(crate) fn runtime_for_plan(plan: &Plan, multi: bool, input: bool) -> String 
             root_capture: root_capture(plan),
             layout_pan: layout_pan(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
-            early_images: early(plan, exact_kernel_style::NodeType::Image),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
@@ -763,9 +766,8 @@ fn runtime_for(
         ));
         out.push_str(ROOT_CAPTURE);
     }
-    // An image in the page's HTML can finish before this script listens. It then sends its event once more.
-    // A loaded SVG can have no width, and only its decoding tells it from a failed image.
-    out.push_if(hooks.early_images, "{const type=row.event[0],src=n.currentSrc;let heard;if(n.complete&&src&&(type==='load'||type==='error')){n.addEventListener(type,()=>heard=1,{once:true});setTimeout(async()=>{const loaded=n.naturalWidth||await n.decode().then(()=>1,()=>0);heard||!n.complete||n.currentSrc!==src||(loaded?'load':'error')!==type||n.dispatchEvent(new Event(type));});}}");
+    // The attachments finish first. An action can change a source, and its old events then no longer count.
+    out.push_if(has(Attachment::Media), "if(r._media)queueMicrotask(()=>{const early=r._media;r._media=null;for(const [e,src] of early??[])if(e.target.src===src)e.target.dispatchEvent(e);});");
     out.push_str(if hooks.text_input {
         "n.addEventListener(row.event[0],run,row.event[1]==='Capture');}"
     } else {

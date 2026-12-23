@@ -1004,7 +1004,6 @@ pub(crate) fn script(
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
-    row_hooks.early_images = events::early(plan, exact_kernel_style::NodeType::Image);
     row_hooks.route_blur = route_blur;
     row_hooks.unbound_multi_input = !routed
         && multi

@@ -364,8 +364,8 @@ test('an admitted page replays an early press under a policy that forbids inline
   }), {'content-security-policy': "script-src-attr 'none'"}) : new Response(null, {status: 404}));
 });
 
-// Five silent seconds of one 8-bit channel at 8,000 samples a second.
-function silence(bytes = 40_000) {
+// A fifth of a second of silence: one 8-bit channel at 8,000 samples a second.
+function silence(bytes = 1600) {
   const wave = Buffer.alloc(44 + bytes, 128);
   wave.write('RIFF');
   wave.writeUInt32LE(36 + bytes, 4);
@@ -380,71 +380,59 @@ function silence(bytes = 40_000) {
   return wave;
 }
 
-test('an image or a sound that finishes before the script runs its action once', async () => {
-  const words = {photo: '', missing: '(message: string)', empty: '', length: '(duration: number)', known: '', ready: '', started: '', moving: '', lost: '(message: string)'};
+test('an app hears what its images, frames and media report before its script, once and in order', async () => {
+  const input = {error: '(message: string)', durationchange: '(duration: number)'};
+  const elements = [
+    ['image "/photo.svg" alt="Photo" width=20 height=20', ['load']],
+    ['image "/none.svg" alt="Missing" width=20 height=20', ['error']],
+    ['image "/photo.svg" alt="Again" width=20 height=20', ['load']],
+    ['iframe src="https://frame.example/" title="Frame" sandbox=""', ['load']],
+    ['video src="/sound.wav" autoplay=true muted=true', ['durationchange', 'loadedmetadata', 'canplay', 'play', 'playing', 'pause', 'ended']],
+    ['audio src="/none.wav" controls=true', ['error']],
+    // Its first action replaces the source, whose next event then no longer counts.
+    ['audio src=song controls=true preload="auto"', ['loadedmetadata', 'canplay', 'error']],
+  ];
+  const words = elements.flatMap(([, types], place) => types.map(type => type + place));
   const site = publicationFixture(build('media-', `component App:
   state heard = ""
   state song = "/sound.wav"
-  action swap:
-    song = "/gone.wav"
-  action stale:
-    heard = \`\${heard}stale \`
-${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    heard = \`\${heard}${word} \`\n`).join('')}  view:
+${elements.flatMap(([, types], place) => types.map(type => `  action ${type}${place}${input[type] ?? ''}:
+    heard = \`\${heard}${type}${place} \`
+${type + place === 'loadedmetadata6' ? '    song = "/gone.wav"\n' : ''}`)).join('')}  view:
     column:
-      image "/photo.svg" alt="Photo" width=20 height=20 load=photo
-      image "/none.svg" alt="Missing" width=20 height=20 error=missing
-      image "/empty.svg" alt="Empty" width=20 height=20 load=empty
-      video src="/sound.wav" autoplay=true muted=true durationchange=length loadedmetadata=known canplay=ready play=started playing=moving
-      audio src="/none.wav" controls=true error=lost
-      audio src=song controls=true preload="auto" loadedmetadata=swap canplay=stale
-      text heard testId="heard"
+${elements.map(([markup, types], place) => `      ${markup} ${types.map(type => `${type}=${type}${place}`).join(' ')}\n`).join('')}      text heard testId="heard"
 `));
   const boundary = site.html.lastIndexOf('<script>');
-  expect(boundary).toBeGreaterThan(0);
-  for (const early of [false, true]) {
+  for (const late of [false, true]) {
     const gate = Promise.withResolvers();
-    if (!early) gate.resolve();
-    const asked = [];
+    if (!late) gate.resolve();
     await browse(async (page, url) => {
+      await page.route('https://frame.example/', route => route.fulfill({contentType, body: '<p>Frame'}));
       // The browser's own events, each with its element's place in the page.
-      await page.addInitScript(() => {
+      await page.addInitScript(types => {
         window.sent = [];
-        window.old = new Event('canplay');
-        for (const type of ['load', 'error', 'playing', 'canplaythrough']) document.addEventListener(type, event => {
-          if (event.isTrusted) sent.push(`${type} ${[...document.querySelectorAll('img,video,audio')].indexOf(event.target)}`);
+        for (const type of types) document.addEventListener(type, event => {
+          const place = [...document.querySelectorAll('img,iframe,video,audio')].indexOf(event.target);
+          if (event.isTrusted && place >= 0) sent.push(type + place);
         }, true);
-      });
-      const arrive = (...events) => page.waitForFunction(events => events.every(event => sent.includes(event)), events);
-      const ends = ['load 0', 'error 1', 'load 2', 'playing 3', 'canplaythrough 3', 'error 4'];
+      }, ['canplaythrough', ...new Set(elements.flatMap(([, types]) => types))]);
+      const arrive = words => page.waitForFunction(words => words.every(word => sent.includes(word)), words);
       try {
         await page.goto(url.href, {waitUntil: 'commit'});
-        if (early) {
-          await arrive(...ends, 'canplaythrough 5');
+        if (late) {
+          await arrive([...words.filter(word => word !== 'error6'), 'canplaythrough6']);
           expect(await page.getByTestId('heard').textContent()).toBe('');
           gate.resolve();
         }
-        // The song that the swap asks for fails last. The page's own reports are timers from before that, and one can decode its image.
-        await arrive(...ends, 'error 5');
-        await page.evaluate(async () => {
-          await new Promise(done => setTimeout(done));
-          await Promise.allSettled([...document.images].map(image => image.decode()));
-        });
-        // The browser's own event can come after the page's repeat of it. It is the older one.
-        if (early) await page.evaluate(() => document.querySelector('video').dispatchEvent(old));
-        const heard = (await page.getByTestId('heard').textContent()).trim().split(' ');
-        expect(heard.sort(), `${early ? 'late' : 'prompt'} script`).toEqual(Object.keys(words).sort());
-        expect(await page.evaluate(() => [...document.images].every(image => image.complete)), 'no image loads again').toBe(true);
-        expect(asked.sort()).toEqual(['/empty.svg', '/none.svg', '/photo.svg']);
+        await arrive(words.filter(word => word !== 'canplay6'));
+        const {heard, sent} = await page.evaluate(() => ({sent, heard: document.querySelector('[data-testid=heard]').textContent.trim().split(' ')}));
+        expect(heard, `${late ? 'late' : 'prompt'} script`).toEqual(sent.filter(word => words.includes(word) && word !== 'canplay6'));
       } finally { gate.resolve(); }
     }, async request => {
-      const path = new URL(request.url).pathname;
-      if (path.endsWith('.svg')) asked.push(path);
-      if (path === '/photo.svg' || path === '/empty.svg') {
-        const size = path === '/photo.svg' ? 20 : 0;
-        return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"/>`, {headers: {'content-type': 'image/svg+xml'}});
-      }
-      if (path === '/sound.wav') return new Response(silence(), {headers: {'content-type': 'audio/wav'}});
-      return path !== '/' ? new Response(null, {status: 404}) : reply(new ReadableStream({
+      const {pathname} = new URL(request.url);
+      if (pathname === '/photo.svg') return new Response('<svg xmlns="http://www.w3.org/2000/svg"/>', {headers: {'content-type': 'image/svg+xml'}});
+      if (pathname === '/sound.wav') return new Response(silence(), {headers: {'content-type': 'audio/wav'}});
+      return pathname !== '/' ? new Response(null, {status: 404}) : reply(new ReadableStream({
         async start(controller) {
           const bytes = new TextEncoder();
           controller.enqueue(bytes.encode(site.html.slice(0, boundary)));
@@ -457,23 +445,21 @@ ${Object.entries(words).map(([word, input]) => `  action ${word}${input}:\n    h
   }
 }, 30000);
 
-test('a page carries only the repeats that its actions can hear', () => {
-  for (const [photo, film, input, parts] of [
-    [' load=hear', ' pause=hear', '', [true, false]],
-    ['', ' error=hear', '(message: string)', [false, true]],
-  ]) {
-    const {html} = publicationFixture(build('repeats-', `component App:
+test('a page records only the media events that its own elements have an action for', () => {
+  const page = (photo, film) => publicationFixture(build('recorder-', `component App:
   state heard = 0
-  action hear${input}:
+  action hear:
     heard = heard + 1
   view:
     column:
       image "/photo.svg" alt="Photo" width=20 height=20${photo}
       video src="/film.mp4" controls=true${film}
-      text \`\${heard}\`
-`));
-    expect(['.decode()', 'canplay'].map(part => html.includes(part))).toEqual(parts);
-  }
+      button press=hear
+        text \`\${heard}\`
+`)).html;
+  const recorded = html => html.match(/r\._media=\[\];for\(const type of (\[.*?\])\)/)?.[1];
+  expect(recorded(page(' load=hear', ' pause=hear'))).toBe('["load", "pause"]');
+  expect(page('', '')).not.toContain('_media');
 });
 
 test('small and large releases carry inline activation with no activation manifest', () => {

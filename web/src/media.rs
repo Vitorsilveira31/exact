@@ -75,9 +75,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     if !plan.facts.media.enabled() {
         return String::new();
     }
-    let early = crate::events::early(plan, NodeType::Video);
-    let source = crate::routes::select_template(include_str!("media.js"), "past", early);
-    crate::events::compact_script(&source)
+    crate::events::compact_script(include_str!("media.js"))
 }
 
 /// Wire `pagehide` teardown into the transactional runtime when media is active.

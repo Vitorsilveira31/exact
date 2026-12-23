@@ -1,4 +1,5 @@
 use crate::{
+    active::events,
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
     grouped, provenance,
@@ -75,6 +76,8 @@ pub(crate) struct Page {
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
     pub elements: BTreeMap<String, Range>,
+    /// The media events that the document's own nodes hear.
+    media: std::collections::BTreeSet<&'static str>,
     pub region_links: Vec<String>,
     pub(crate) deferred_href: bool,
     /// The activation resolves an href through the routing table at run time.
@@ -462,7 +465,9 @@ pub(crate) fn project_plan<'p>(
         !page.activation.is_empty() || page.inline_press,
         crate::control::retain_focus(plan),
     );
-    // The cold doors write only scripts.
+    let recorder = events::media_recorder(&page.media, context.census.embed.is_some());
+    page.html.insert_str(0, &recorder);
+    // The recorders are only scripts.
     page.has_inline_script |= page.html.len() > before;
     if !page.shape_data.is_empty() {
         page.html.push_str(&page.shape_data);
@@ -820,6 +825,7 @@ fn open(
     let enabled = interactive && node.props.bool(PropId::Disabled) != Some(true);
     let kind = crate::control::row_kind(plan, site.0 as usize, &authored);
     let handles = |event| plan.events(&authored).any(|kind| kind == event);
+    page.media.extend(events::media(plan.events(&authored)));
     let reader = handles(exact_plan::EventKind::Input) || handles(exact_plan::EventKind::Change);
     let text_reader = kind == 2 && matches!(tag, "input" | "textarea") && reader;
     if plan.router.is_some()
@@ -1250,7 +1256,7 @@ fn open(
     }
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
-    let form = crate::active::events::form(plan, &authored);
+    let form = events::form(plan, &authored);
     if let Some(role) = part.wrapper {
         let hidden =
             crate::control_emission::pick(grouped::excluded(node), r#" aria-hidden="true""#);
