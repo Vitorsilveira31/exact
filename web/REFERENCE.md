@@ -658,9 +658,11 @@ both infinities. A raw arithmetic value converted to text can print `Infinity`,
 A refused resource reply keeps its old rows, finishes pending and reports
 failure. A refused continuation is spent, and its delivery returns `CommitRefused`.
 
-A refused turn leaves the page as it was. In a development build it also prints
-`exact: refused turn, changes undone.` in the browser's console, with the error.
-For example, `path("item", id)` refuses its turn when `id` is empty.
+If a press appears to do nothing, check the browser console in a development
+build. When a turn rolls back, Exact prints `exact: refused turn, changes undone.`
+followed by the error. For example, `path("item", id)` reports `PathParameter`
+when `id` is empty. Exact skips this message if the length check already
+reports the error.
 
 ## Viewport
 

@@ -1,21 +1,22 @@
-//! Development instruments; no release publication links them.
-use crate::active::events::replace_once;
+//! Only development pages include turn diagnostics and work counters.
+use crate::events::{replace_once, Template};
 
-/// Count each turn, and print why one was refused: the page shows no change then.
-/// A refused length reports itself.
-pub(crate) fn instrument(runtime: &str) -> Result<String, String> {
-    let counted = "function turn(body){$work.turns++;";
-    let runtime = replace_once(runtime, "function turn(body){", counted)?;
-    let told = "if(!error?.handleLength)console.error('exact: refused turn, changes undone.',error);turn.error=error;";
-    replace_once(&runtime, "turn.error=error;", told)
+pub(crate) fn instrument(mut runtime: String) -> Result<String, String> {
+    runtime.after("function turn(body){", "$work.turns++;")?;
+    // The length guard reports its own error after rollback unless the app handles it.
+    let report =
+        "if(!error?.handleLength)console.error('exact: refused turn, changes undone.',error);";
+    runtime.before("turn.error=error;", report)?;
+    Ok(runtime)
 }
 #[test]
 fn seeded_turn_instruments_require_one_hook_each() {
-    let turn = "function turn(body){turn.error=error;";
-    for source in ["absent", "function turn(body){", &turn.repeat(2)] {
-        assert!(instrument(source).is_err());
+    let turn = "function turn(body){turn.error=error;}";
+    for hook in ["function turn(body){", "turn.error=error;"] {
+        assert!(instrument(turn.replace(hook, "")).is_err());
+        assert!(instrument(turn.replace(hook, &hook.repeat(2))).is_err());
     }
-    assert!(instrument(turn).is_ok());
+    instrument(turn.into()).unwrap();
 }
 
 pub(crate) fn number(source: &str) -> Result<String, String> {

@@ -715,7 +715,7 @@ pub(crate) fn script(
         runtime
     };
     let mut runtime = if development {
-        let runtime = crate::turn_work::instrument(&runtime)?;
+        let runtime = crate::turn_work::instrument(runtime)?;
         if strip_finite {
             host::replace_many(&runtime, &[("args.forEach(finite);", "")], false).unwrap_or(runtime)
         } else {
