@@ -133,10 +133,11 @@ pub(crate) fn contains_margin(node: exact_core_engine::SsrNode<'_>) -> bool {
         .into_iter()
         .any(|side| {
             node.style.mask.has(side)
-                && !matches!(
-                    node.style.get(side),
-                    RowValue::Dimension(Dimension::Points(0.))
-                )
+                && (node.style.relative.get(side).is_some_and(|(_, n)| n != 0.)
+                    || !matches!(
+                        node.style.get(side),
+                        RowValue::Dimension(Dimension::Points(0.))
+                    ))
         })
         || node.child_nodes().any(contains_margin)
 }
@@ -985,6 +986,10 @@ pub(crate) fn runtime(
                 format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
             } else { String::new() }),
             ("edge-height", if save_height { "state.height=" } else { "" }),
+            ("empty-edges", measured(concat!(
+                "while(first&&state.empty?.(first-1))first--;\n  ",
+                "while(end<rows.length&&state.empty?.(end))end++;\n  ",
+            ))),
             ("read-offset", &relative(port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop"))),
             ("read-clamped", &read_offset),
             // CSS Scroll Anchoring suppresses adjustments at a scroller's zero offset.

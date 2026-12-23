@@ -8,13 +8,15 @@ const roots = new Map([
   ['-link-root', ['link href="/detail" height=96 ' + id + ':' + text, '']],
   ['-image-root', ['image "/row.svg" alt=`Row ${position - prepended}` width=60 height=96 ' + id + '\n', '']],
   ['-late-image-root', ['image `/row.svg?row=${position - prepended}` alt="" width=60 ' + id + '\n', '']],
-  ['-failed-image-root', ['image `/row.svg?row=${position - prepended}&rows=${count}` alt="" width=60 ' + id + '\n', '']],
+  ['-failed-image-root', ['image `/row.svg?row=${position}&retry=${position < 78 ? picked : -1}` alt="" width=60 ' + id + '\n', '']],
   ['-clipped-image-root', ['row height=(position - prepended == 1 ? 0 : 96) overflow="hidden" ' + id + ':\n' +
     '                image `/row.svg?row=${position - prepended}` alt="" width=60 height=96\n', '']],
   ['-hidden-image-root', ['row height=(position - prepended == 1 ? "auto" : "96px") ' + id + ':\n' +
     '                image `/row.svg?row=${position - prepended}` alt="" loading="lazy" display=(position - prepended == 1 ? "none" : "block")\n', '']],
   ['-button-root', ['button press=pick(position) height=96 ' + id + ':' + text, '']],
   ['-margin-root-baked', ['row height=80 margin-top=8 margin-bottom=8 ' + id + ':' + text, ' border-width=1 border-style="solid"']],
+  // Each margin is 2vh in the browser and resolves to zero at build time.
+  ['-viewport-margin-root-baked', ['view height=76.8 font-size="2vh" margin-block="1em" ' + id + ':' + text, '']],
   ['-child-margin-root-baked', ['link href="/detail" aria-label="Open" ' + id + ':\n' +
     '                view height=80 margin-block=8\n', '']],
   ['-markdown-root', ['text "[Open](/detail)" markup="markdown" user-select="none" min-height=96 ' + id + '\n', '']],
@@ -34,6 +36,7 @@ export function rootSource(source, selection) {
   if (!roots.has(selection)) return source;
   const [row, list] = roots.get(selection);
   source = once(source, source.slice(source.indexOf('row height=96 gap=8')), row);
+  if (selection === '-failed-image-root') source = once(source, 'press=append testId="append"', 'press=pick(1) testId="retry"');
   if (selection === '-button-root' || selection === '-shared-root') {
     source = once(source, 'text `${edges}` testId="edges"', 'text `${edges}` testId="edges"\n            text `${picked}` testId="selected"');
   }
@@ -112,24 +115,30 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
     }, selection));
   }
   for (const mode of ['release', 'development']) {
-    test(mode + '-failed-image-root passes a run of failures and remeasures a mounted retry', () => withPage('element', mode, async page => {
-      await page.addStyleTag({ content: '[data-testid=list]{height:48px!important}' });
+    test(mode + '-failed-image-root keeps empty rows at both edges so new addresses load', () => withPage('element', mode, async page => {
+      const height = px => page.addStyleTag({ content: `[data-testid=list]{height:${px}px!important}` });
+      await height(48);
+      let failures = 0;
       await page.route('**/row.svg?row=*', route => {
-        const query = new URL(route.request().url()).searchParams;
-        const row = Number(query.get('row'));
-        // When row 79 recovers, the window reaches one row farther back.
-        if (row === 78 || (query.get('rows') === '84' && row < 80)) return route.abort();
-        return route.continue();
+        if (route.request().url().endsWith('&retry=1')) return route.continue();
+        failures++;
+        return route.abort();
       });
       await fill(page, 84);
-      await page.waitForFunction(() => document.querySelector('[data-testid=row-80]')?.offsetHeight === 96 &&
-        document.querySelector('[data-k=window-rail]').offsetHeight === 4 * 96);
-      expect(await mounted(page)).toEqual([79, 80, 81, 82]);
-      await page.getByTestId('append').evaluate(button => button.click());
-      await page.waitForFunction(() => document.querySelector('[data-testid=row-78]')?.complete &&
-        document.querySelector('[data-k=window-rail]').offsetHeight === 17 * 96);
-      expect(await mounted(page)).toEqual([78, 79, 80, 81]);
-      expect(await page.getByTestId('row-79').evaluate(img => img.offsetHeight)).toBe(96);
+      await page.waitForFunction(() => document.querySelector('[data-testid=row-83]')?.complete &&
+        document.querySelector('[data-k=window-rail]').offsetHeight === 0);
+      expect(failures).toBe(84);
+      expect(await mounted(page)).toHaveLength(84);
+      // The port and two buffer rows end just before the six images that still fail.
+      await height(76 * 96);
+      await page.getByTestId('retry').evaluate(button => button.click());
+      await page.waitForFunction(() => document.querySelector('[data-k=window-rail]').offsetHeight === 78 * 96);
+      await frames(page);
+      expect(await page.locator('[data-testid=list] img').evaluateAll(images =>
+        images.filter(img => img.naturalWidth && img.offsetHeight === 96).map(img => img.dataset.testid)
+      )).toEqual(Array.from({ length: 78 }, (_, i) => 'row-' + i));
+      expect(await mounted(page)).toHaveLength(84);
+      expect(failures).toBe(84);
     }, '-failed-image-root'));
   }
   for (const selection of ['-link-root', '-button-root', '-markdown-root', '-shared-root']) {

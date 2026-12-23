@@ -188,6 +188,8 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     /*control.save-travel*/
   };
   state.measured=key=>/*control.measured-keys*/.has(key);
+  // Empty rows touching either edge stay mounted so a new image can give them height.
+  state.empty=i=>heights.get(rows[i].key)===0;
   /*control.approached*/state.observer=observer;
   const options={passive:true,signal};
   /*window-element{*/
