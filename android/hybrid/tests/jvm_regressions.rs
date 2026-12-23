@@ -981,7 +981,7 @@ object PlainStubParityTest {
 #[test]
 #[ignore = "loads the selected hybrid JNI library into the desktop JVM"]
 fn open_url_and_haptics_across_jni() {
-    let jdk = tools::Jdk::resolve(&["java"]);
+    let jdk = tools::Jdk::resolve(&["java", "javap"]);
     let android_jar = tools::android_jar(36, false);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
     let lib = PathBuf::from(std::env::var_os("EXACT_ANDROID_JNI").expect("set EXACT_ANDROID_JNI"));
@@ -1014,10 +1014,14 @@ fn open_url_and_haptics_across_jni() {
     }
     for (suite, shares) in [("OpenUrlTest", true), ("OnlyUrls", false)] {
         let class = stage.0.join(suite).join("exact/android/OpenUrlKt.class");
-        let class = String::from_utf8_lossy(&fs::read(class).unwrap()).into_owned();
+        // Source maps name the inline stub even when no instruction calls it.
+        let class = run_checked(
+            jdk.command("javap").args(["-p", "-c"]).arg(class),
+            "javap OpenUrlKt",
+        );
         assert!(class.contains("startActivity"));
-        assert_eq!(class.contains("exact/android/ShareKt"), shares);
-        assert!(!class.contains("ShareStubKt"));
+        assert_eq!(class.contains("ShareKt.share:"), shares);
+        assert!(!class.contains("ShareStubKt."));
     }
     let cues = exact_plan::HAPTIC_KINDS
         .map(|kind| format!(r#"    haptic("{kind}")"#))

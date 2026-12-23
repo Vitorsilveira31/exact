@@ -53,10 +53,10 @@ pub(crate) fn url_named(url: &str) -> String {
 }
 
 pub(crate) fn url_scheme(url: &str) -> Option<&str> {
-    let (scheme, _) = url.trim_start_matches(|c: char| c <= ' ').split_once(':')?;
-    let named = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.');
-    let valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(named);
-    valid.then_some(scheme)
+    let url = url.trim_start_matches(|c: char| c <= ' ');
+    let end = url.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))?;
+    let named = url.starts_with(|c: char| c.is_ascii_alphabetic()) && url[end..].starts_with(':');
+    named.then_some(&url[..end])
 }
 
 #[cfg(test)]
