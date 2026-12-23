@@ -32,6 +32,7 @@ fn tab_stop_publications() {
         ("local-fixed-roles", FIXED_ROLES.into()),
         ("routed-tab-elsewhere", ELSEWHERE.into()),
         ("routed-tab-elsewhere-deferred", ELSEWHERE.into()),
+        ("routed-menu-keys", menu_keys()),
         ("local-authored", authored(false)),
         ("local-mixed-keys", authored(true)),
         ("local-fragment", standalone(8)),
@@ -273,6 +274,51 @@ component App
       else
         text "Home"
 "#;
+
+/// One route handles its menu's keys. The other needs the roving script. The text makes a release
+/// publish each route as its own template.
+fn menu_keys() -> String {
+    let filler: String = (0..35)
+        .map(|i| {
+            format!("          text \"Paragraph {i} describes one part of the page at length\"\n")
+        })
+        .collect();
+    format!(
+        r#"routes nav
+  tab home "/" render=build
+  tab other "/other" render=build
+component App
+  state seen = ""
+  action remember(k: string)
+    seen = k
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${{top(nav).id}}` navigate=follow
+      link href="/" testId="home-link"
+        text "Home"
+      link href="/other" testId="other-link"
+        text "Other"
+      if top(nav).name == "home"
+        column
+          button "Menu" popovertarget="menu" testId="menu-button"
+          column id="menu" popover="auto" role="menu" position="absolute" keydown=remember
+            button "Cut" testId="cut"
+            button "Copy" testId="copy"
+          button "After" testId="after"
+          text seen testId="seen"
+{filler}
+      if top(nav).name == "other"
+        column
+          row role="radiogroup" aria-label="Size"
+            button role="radio" aria-checked=true testId="small"
+              text "Small"
+            button role="radio" aria-checked=false testId="large"
+              text "Large"
+{filler}
+"#
+    )
+}
 
 fn authored(mixed: bool) -> String {
     let mut source = String::from(

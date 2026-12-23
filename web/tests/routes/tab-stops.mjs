@@ -409,6 +409,40 @@ async function menus(p) {
   await p.evaluate(`window.addEventListener('keydown',e=>{${node('after')}.focus();e.preventDefault()},{once:true})`);
   await key(p, 'Tab', 'after');
   assert.deepEqual(await open(), ['menu'], 'an action that moves the focus closes nothing');
+  await focus(p, 'cut');
+  await p.evaluate(`for(const type of ['keydown','keyup'])${node('cut')}.dispatchEvent(new KeyboardEvent(type,{key:'Tab',bubbles:true}));${node('after')}.focus()`);
+  assert.deepEqual(await open(), ['menu'], 'a Tab that moved nothing is forgotten');
+}
+
+// The routes share one script, whichever of them loaded first.
+async function menuKeys(p) {
+  const menu = async () => {
+    await focus(p, 'menu-button');
+    await key(p, 'Enter');
+    await focus(p, 'cut');
+    await key(p, 'ArrowDown', 'cut');
+    assert.equal(await p.evaluate(`${node('seen')}.textContent`), 'ArrowDown', 'the app handles the key');
+    await key(p, 'Tab', 'copy');
+    await key(p, 'Tab', 'after');
+    assert.equal(await p.evaluate("document.querySelector(':popover-open')"), null, 'Tab closes the menu');
+  };
+  const radios = async () => {
+    await focus(p, 'small');
+    await key(p, 'ArrowRight', 'large');
+  };
+  const visit = async (link, shown) => {
+    await click(p, link);
+    await fixtureReady(p, shown, `!!${node(shown)}`);
+  };
+  if (await p.evaluate("location.pathname==='/'")) {
+    await menu();
+    await visit('other-link', 'small');
+  }
+  await radios();
+  await visit('home-link', 'cut');
+  await menu();
+  await visit('other-link', 'small');
+  await radios();
 }
 
 async function overflow(p, two) {
@@ -764,6 +798,14 @@ export function tabStopTests({test,tab,afterAll}) {
       await arrow(p,'one','ArrowRight','two');
       await walk(p,'show','one','two');
     }),300000);
+    for (const path of ['/','/other']) {
+      test(`tab lists leave authored menu keys alone from ${path}/${mode}`,
+        ()=>serve('routed-menu-keys',mode,async(p,origin)=>{
+          await p.navigate(origin+path);
+          await settle(p);
+          await menuKeys(p);
+        },false),300000);
+    }
     for (const kind of ['local-dead','local-dead-live','local-fixed-roles','routed-tab-elsewhere-deferred']) {
       test(`tab lists repair excludes ${kind}/${mode}`,()=>serve(kind,mode,async p=>{
         assert.equal(await p.evaluate("document.querySelector('[role=tablist]')"),null);

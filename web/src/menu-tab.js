@@ -4,6 +4,7 @@ root.addEventListener('beforetoggle',({target,newState})=>{
     if(newState==='open')open.push(target);
 },true);
 root.addEventListener('keydown',e=>{tab=e.key==='Tab'&&!e.ctrlKey&&!e.metaKey&&e;},true);
+root.addEventListener('keyup',()=>{tab=null;},true);
 root.addEventListener('focusout',e=>{
     const pressed=tab&&tab.target===e.target&&!tab.eventPhase&&!tab.defaultPrevented,layer=node=>open.findLastIndex(p=>p.contains(node))+1;
     open=open.filter(p=>p.matches(':popover-open'));

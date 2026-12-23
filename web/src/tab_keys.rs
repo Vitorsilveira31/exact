@@ -24,8 +24,20 @@ pub(crate) struct Script {
     pub(crate) menu: bool,
 }
 
+impl Selection {
+    /// The groups with authored keys that the arrow keys of `script` must leave alone.
+    pub(crate) fn marks(&self, script: Option<Script>) -> BTreeSet<u32> {
+        script
+            .and_then(|script| script.keys)
+            .map(|_| self.authored.clone())
+            .unwrap_or_default()
+    }
+}
+
 pub(crate) fn select(plan: &Plan) -> Selection {
-    select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default())
+    let mut all = select_arms(plan, plan.facts.route_arms.clone().unwrap_or_default());
+    all.authored = all.marks(all.script);
+    all
 }
 
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
@@ -44,7 +56,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let role = props::binding(plan, id, PropId::AccessibilityRole);
         let button = node.node_type == NodeType::Control as u8
             || node.node_type == NodeType::Pressable as u8;
-        if (role.is_none() && !button) || !crate::regions::included(&guarded, node.parent, node.arm)
+        let focusable = button
+            || node.node_type == NodeType::Text as u8 && props::has_prop(plan, id, PropId::Href);
+        if (role.is_none() && !focusable)
+            || !crate::regions::included(&guarded, node.parent, node.arm)
         {
             continue;
         }
@@ -72,15 +87,15 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 authored.insert(id as u32);
             }
             lists.insert(id as u32, roles);
-        } else if button {
-            members.push((id, roles, handles_keys));
+        } else if focusable {
+            members.push((id, roles, handles_keys, button));
         }
     }
     let mut roving = BTreeSet::new();
     let mut held = BTreeSet::new();
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
-    for (id, roles, handles_keys) in members {
+    for (id, roles, handles_keys, button) in members {
         let has = |prop| props::binding(plan, id, prop).is_some();
         let indexed = has(PropId::TabIndex);
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
@@ -96,6 +111,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             let radio = groups.contains("radiogroup") && roles.contains("radio");
             let menu = groups.contains("menu");
             held.insert(parent.0);
+            if !button {
+                continue;
+            }
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
@@ -114,7 +132,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut keys = None;
     let mut menu = false;
     for (id, groups) in lists {
-        // A menu without a button never holds the focus. A shared component can hold one.
+        // A menu without a button or link never holds the focus. A shared component can hold one.
         menu |= groups.contains("menu")
             && (held.contains(&id) || !plan.component_uses.is_empty())
             && props::binding(plan, id as usize, PropId::Popover).is_some()
@@ -134,9 +152,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         }
     }
     let script = (keys.is_some() || menu).then_some(Script { keys, menu });
-    if keys.is_none() {
-        authored.clear();
-    }
     Selection { script, authored }
 }
 
