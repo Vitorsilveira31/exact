@@ -1,7 +1,7 @@
 //! Evaluate a binding only after proving that every input is fixed at build time.
 use crate::{bindings::fixed_slot, plan::Plan};
 use exact_core_eval::{lower, run, ResourcePart, Scope, Step, Trap};
-use exact_plan::{Code, Opcode, SlotsId, Stdlib, Value};
+use exact_plan::{bytecode::Instruction, ArgsId, ArmsId, Code, Opcode, SlotsId, Stdlib, Value};
 use std::collections::HashSet;
 
 pub(crate) fn evaluate(plan: &Plan, code: Code) -> Option<Value> {
@@ -98,11 +98,7 @@ impl Constants<'_> {
                         self.derives[id] = Option::Some(self.value(plan.derives[id].body)?);
                     }
                 }
-                Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat
-                | Sub | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump
-                | JumpIfFalse | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal
-                | Return | Map | Filter => {}
-                Call if Stdlib::from_wire(id as u8).is_some_and(pure) => {}
+                _ if keeps(&instruction) => {}
                 _ => return Option::None,
             }
         }
@@ -115,6 +111,63 @@ impl Constants<'_> {
             ..Default::default()
         };
         run(&steps, plan, &mut scope).ok()
+    }
+}
+
+/// Whether `code` keeps its value while the page lives. It may read the rows around `arm` and
+/// what a component's callers pass, when those are fixed too.
+pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
+    use Opcode::{LoadBound, LoadDerive, LoadIndex, LoadItem, LoadSlot};
+    let (mut seen, mut pending) = (HashSet::new(), vec![(code, arm)]);
+    while let Some((code, arm)) = pending.pop() {
+        if !seen.insert((code, arm)) {
+            continue;
+        }
+        for instruction in exact_plan::bytecode::instructions(plan.code(code)) {
+            let Ok(instruction) = instruction else {
+                return false;
+            };
+            let id = instruction.args[0] as usize;
+            match instruction.op {
+                LoadSlot if fixed_slot(plan, id as u32) => {
+                    pending.push((plan.slots[id].init, None));
+                }
+                LoadDerive => match plan.component_prop(id as u32) {
+                    Some((def, prop)) => {
+                        let uses = plan.component_uses.iter().filter(|site| site.def == def);
+                        pending.extend(uses.map(|site| {
+                            let arg = plan.arg(ArgsId(site.args.start + prop));
+                            (arg.expr, plan.caller_arm(site))
+                        }));
+                    }
+                    None => pending.push((plan.derives[id].body, plan.derives[id].owner)),
+                },
+                LoadItem | LoadIndex | LoadBound => {
+                    let Some(&(_, region)) = plan.lexical_arms(arm).get(id) else {
+                        return false;
+                    };
+                    let region = plan.region(region);
+                    pending.push((region.subject, region.arm));
+                }
+                _ if keeps(&instruction) => {}
+                _ => return false,
+            }
+        }
+    }
+    true
+}
+
+/// Whether an instruction gives the same value for the same operands.
+fn keeps(instruction: &Instruction) -> bool {
+    use Opcode::*;
+    match instruction.op {
+        Number | Bool | Str | None | Some | Unit | Field | Record | List | Add | Concat | Sub
+        | Mul | Div | Rem | Neg | Eq | Ne | Lt | Le | Gt | Ge | Not | Jump | JumpIfFalse
+        | JumpIfNone | Unwrap | Pop | BindLocal | DropLocal | LoadLocal | Return | Map | Filter => {
+            true
+        }
+        Call => Stdlib::from_wire(instruction.args[0] as u8).is_some_and(pure),
+        _ => false,
     }
 }
 

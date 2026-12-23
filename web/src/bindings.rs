@@ -6,7 +6,7 @@ use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-constants.rs"]
 mod constants;
-pub(crate) use constants::{evaluate, ConstantScope};
+pub(crate) use constants::{evaluate, settled, ConstantScope};
 #[path = "binding-members.rs"]
 mod members;
 #[path = "binding-stops.rs"]
@@ -66,11 +66,6 @@ pub(crate) fn fixed_style(plan: &Plan, binding: &exact_plan::BindingsRow) -> boo
         && exact_kernel_style::StyleId::from_bit(binding.id.into())
             .is_some_and(|id| matches!(disposition(id), Disposition::Print(_)))
         && fixed_value(plan, binding.expr).is_some()
-}
-
-/// Whether every input of `code` is fixed at build time. A row's item is not.
-pub(crate) fn fixed(plan: &Plan, code: Code) -> bool {
-    constants::evaluate(plan, code).is_some()
 }
 
 pub(crate) fn fixed_value(plan: &Plan, code: Code) -> Option<exact_plan::Value> {

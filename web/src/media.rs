@@ -110,7 +110,8 @@ impl Early {
             return;
         }
         let changes = |prop| {
-            first_prop(plan, node, prop).is_some_and(|row| !crate::bindings::fixed(plan, row.expr))
+            first_prop(plan, node, prop)
+                .is_some_and(|row| !crate::bindings::settled(plan, row.expr, node.arm))
         };
         let needs = &mut self.needs;
         needs.sources |= changes(PropId::Src) || changes(PropId::ImageSource);

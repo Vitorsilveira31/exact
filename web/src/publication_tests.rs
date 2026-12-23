@@ -272,6 +272,18 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
     let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
     let video = r#"video src="https://example.com/a.mp4""#;
     let choice = r#"(heard > 0 ? "https://example.com/b.svg" : "https://example.com/a.svg")"#;
+    let row = |list: &str| {
+        let card = |url| format!("Photo(card=Card(image={url}), loaded=hear)");
+        format!(
+            r#"if heard > 0:
+        text "Loaded"
+      for url in {list} key=url:
+        {}
+      {}"#,
+            card("url"),
+            card(r#""https://example.com/b.svg""#)
+        )
+    };
     // With the types it records, whether an element gets commands and whether its source changes.
     for (element, types, commands, sources) in [
         (image, r#""load""#, false, false),
@@ -301,6 +313,14 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             true,
             false,
         ),
+        // A row keeps its source when its list does, also behind a component's prop.
+        (
+            &row(r#"["https://example.com/a.svg"]"#),
+            r#""load""#,
+            false,
+            false,
+        ),
+        (&row(&format!("[{choice}]")), r#""load""#, false, true),
         // The document has only the image.
         (
             &format!(
@@ -312,7 +332,8 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
         ),
     ] {
         let (_dir, request) = crate::regressions_tests::fixture(&format!(
-            r#"component App:
+            r#"type Card = {{ image: string }}
+component App:
   state heard = 0
   state at = 0
   state same = "https://example.com/a.svg"
@@ -324,6 +345,10 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
     column:
       {element}
       text `${{heard}} ${{at}} ${{same}}`
+component Photo(card: Card, loaded: action()):
+  view:
+    column:
+      image card.image alt="" load=loaded
 "#
         ));
         let site = crate::prepare(&request).unwrap();
