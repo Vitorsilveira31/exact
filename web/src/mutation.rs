@@ -602,6 +602,7 @@ pub(crate) fn script(
         && !census.split_regions
         && !shapes.selected()
         && page.drag_style.is_empty();
+    page.boot.early_actions = page.cold.actions();
     let fast_adopt = cold_rows && viewport_lists;
     let adoption = if cold_patch {
         String::new()
