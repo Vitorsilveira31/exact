@@ -13,6 +13,11 @@ const active = p => p.evaluate('document.activeElement.dataset.testid');
 const focus = (p, id) => p.evaluate(`${node(id)}.focus()`);
 const settle = p => p.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
 const click = (p, id) => p.evaluate(`${node(id)}.focus({preventScroll:true});${node(id)}.click()`);
+const press = async (p, id) => {
+  const point = await p.evaluate(`(({x,y,width,height})=>({x:x+width/2,y:y+height/2}))(${node(id)}.getBoundingClientRect())`);
+  for (const type of ['mousePressed', 'mouseReleased'])
+    await p.call('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
+};
 const index = (p, id) => p.evaluate(`${node(id)}.getAttribute('tabindex')`);
 const selectionWithin = (p,id) => p.evaluate(`Array.from(${node(id)}.closest('[role=tablist]').querySelectorAll('[role=tab]'),
   tab=>[tab.dataset.testid,tab.getAttribute('aria-selected')])`);
@@ -167,6 +172,14 @@ const recovery = {
     await key(p,'ArrowDown');
     await settle(p);
     assert.equal(await active(p),'save','autofocus keeps its item');
+    await p.evaluate(`${node('save')}.autofocus=false;${node('before')}.popoverTargetElement=null;${node('before')}.commandForElement=${menu}`);
+    for(const command of ['toggle-popover','show-popover']) {
+      await p.evaluate(`${menu}.hidePopover();${node('before')}.command='${command}'`);
+      await focus(p,'before');
+      await key(p,'ArrowUp');
+      await settle(p);
+      assert.equal(await active(p),'save',command);
+    }
   },
   async 'a menu takes focus when its first item can have it'(p) {
     const menu="document.querySelector('[role=menu]')";
@@ -193,9 +206,19 @@ const recovery = {
     assert.equal(await active(p),'after','the focus went on before the items came');
     await opens('ArrowUp',`${node('before')}.addEventListener('click',e=>e.preventDefault(),{once:true})`);
     assert.equal(await p.evaluate(`${menu}.matches(':popover-open')`),false);
-    await click(p,'before');
+    await press(p,'before');
     await settle(p);
     assert.equal(await active(p),'open','a click does not keep the end that Up asked for');
+    const adds=(id,where)=>`${menu}.ontoggle=()=>{
+      ${menu}.ontoggle=null;
+      const item=document.createElement('button');
+      item.textContent=item.dataset.testid='${id}';
+      ${menu}.${where}(item);
+    }`;
+    for(const [name,id,where] of [['ArrowDown','first','prepend'],['ArrowUp','last','append']]) {
+      await opens(name,adds(id,where));
+      assert.equal(await active(p),id,`${name}, an item that the toggle action adds at that end`);
+    }
   },
   async 'a group is entered at its checked or selected member'(p) {
     await focus(p,'blue');

@@ -4,7 +4,7 @@ let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"].indexOf(e.key);
 /*roving{*/const tab=e.key==="Tab";last=0;/*}else{*//*}roving*/
 if(/*roving{*/!tab&&(i<0||e.shiftKey)/*}else{*/i<0/*}roving*/||e.defaultPrevented||e.exactTabs||/*roving{*//*}else{*/e.shiftKey||/*}roving*/e.altKey||e.metaKey||e.ctrlKey||e.isComposing||e.keyCode==229)return;
 let n=e.target,p=/*roving{*/group(n)/*}else{*/n.closest?.("[role=tablist]")/*}roving*/;
-/*roving{*/const menu=n.popoverTargetElement,opens=!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key]')&&n.popoverTargetAction!=='hide'&&!menu.matches(':popover-open');
+/*roving{*/const menu=named(n),opens=!(i%2)&&!(p&&takes(p,i))&&automatic(menu)&&!n.closest('[data-exact-key]')&&n.popoverTargetAction!=='hide'&&!menu.matches(':popover-open');
 if(opens)p=menu;/*}else{*//*}roving*/
 if(!p||/*roving{*/(tab?!automatic(p):!takes(p,i))/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*}roving*/||n!=document.activeElement||n.isContentEditable)return;
 /*fragment{*/

@@ -97,7 +97,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys) in members {
         let has = |prop| props::binding(plan, id, prop).is_some();
-        let keeps = |holder| has(PropId::Popovertarget) && released.contains(&holder);
+        let names = has(PropId::Popovertarget) || has(PropId::Commandfor);
+        let keeps = |holder| names && released.contains(&holder);
         openers.extend(keeps(id as u32).then_some(id as u32));
         let indexed = has(PropId::TabIndex);
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);

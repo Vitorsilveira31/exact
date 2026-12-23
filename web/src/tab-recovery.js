@@ -3,6 +3,7 @@ const groups=Object.keys(rules).map(r=>'[role='+r+']').join(',');
 const group=n=>n.closest?.(groups);
 const mount=root.nodeType===1?root:null;
 const automatic=p=>p?.role==='menu'&&p.popover==='auto';
+const named=n=>n?.commandForElement?/^(show|toggle)-popover$/.test(n.command)&&n.commandForElement:n?.popoverTargetElement;
 function takes(p,i){
     const {axis,orient}=rules[p.role];
     return axis&&(axis==='both'||!(i%2)===(axis==='vertical'||orient&&p.ariaOrientation==='vertical'));
@@ -41,7 +42,7 @@ function update(p){
 function enter(){
     const item=state.get(opened)?.all.filter(eligible).at(opened===last?-1:0),from=doc.activeElement;
     if(!item)return;
-    if(!opened.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===opened))item.focus();
+    if(!opened.contains(from)&&(document.activeElement===document.body||named(from)===opened))item.focus();
     opened=last=0;
 }
 root.addEventListener('focusin',e=>update(group(focused=e.target)));
@@ -67,12 +68,11 @@ new MutationObserver(records=>{
 root.addEventListener('click',e=>{if(e.isTrusted)last=0},true);
 root.addEventListener('toggle',({target:p,newState})=>{
     scan(p,update);
-    if(newState==='open'&&automatic(p)){
+    if(p===opened)opened=0;
+    if(newState==='open'&&automatic(p))p.addEventListener('toggle',()=>{
         opened=p;
-        p.addEventListener('toggle',enter,{once:true});
-    }else{
-        if(p===opened)opened=0;
-        if(p===last)last=0;
-    }
+        enter();
+    },{once:true});
+    else if(p===last)last=0;
 },true);
 scan(root,update);
