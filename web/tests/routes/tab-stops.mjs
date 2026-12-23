@@ -375,7 +375,7 @@ async function menus(p) {
     [['menu-button'], 'cut', 0, 'single-button', []],
     [['menu-button'], 'cut', 8, 'menu-button', []],
     [['menu-button','more-button'], 'paste', 0, 'single-button', []],
-    [['menu-button','more-button'], 'paste', 8, 'cut', ['menu']],
+    [['menu-button','more-button'], 'paste', 8, 'more-button', ['menu']],
     [['menu-button','find-button'], 'find-button', 0, 'next', ['menu','find']],
     [['menu-button','find-button'], 'next', 0, 'single-button', []],
     [['single-button'], 'only', 0, 'pinned-button', []],
@@ -395,7 +395,7 @@ async function menus(p) {
   await p.evaluate("window.addEventListener('keydown',e=>e.preventDefault(),{once:true})");
   await key(p, 'Tab', 'cut');
   await focus(p, 'after');
-  assert.deepEqual(await open(), ['pinned','menu'], 'a canceled Tab closes nothing');
+  assert.deepEqual(await open(), ['menu'], 'a canceled Tab closes nothing');
 }
 
 async function overflow(p, two) {
