@@ -327,11 +327,14 @@ const played = `component App:
 // Half a second of silence.
 const header = 'UklGRsQPAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAPAAA=';
 const sound = Buffer.concat([Buffer.from(header, 'base64'), Buffer.alloc(4000, 128)]);
-// A player moves only in a file whose server also sends a part of it.
+// WebKit probes the first two bytes before requesting the rest of the recording.
 const play = route => {
-  const from = Number(/\d+/.exec(route.request().headers().range) ?? 0), last = sound.length - 1;
-  const headers = {'accept-ranges':'bytes','content-range':`bytes ${from}-${last}/${last + 1}`};
-  return route.fulfill({status:206, contentType:'audio/wav', headers, body:sound.subarray(from)});
+  const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range);
+  if (!range) return route.fulfill({contentType:'audio/wav', body:sound});
+  const from = Number(range[1]), end = sound.length - 1;
+  const last = range[2] ? Math.min(Number(range[2]), end) : end;
+  const headers = {'accept-ranges':'bytes','content-range':`bytes ${from}-${last}/${sound.length}`};
+  return route.fulfill({status:206, contentType:'audio/wav', headers, body:sound.subarray(from,last+1)});
 };
 const report = () => {
   window.reported = [];
@@ -614,7 +617,9 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       image.resolve();
       await page.waitForFunction(has,'img error');
       await after?.(page,async()=>{
-        const said=page.waitForEvent('console',message=>/dynamically imported module/.test(message.text()));
+        // Firefox prints a handle for the error. Wait for the boot to report the failed import.
+        const said=page.waitForEvent('console',message=>message.type()==='error'&&
+          message.args()[0]?.evaluate(error=>error instanceof TypeError&&error.message.includes('/regions/')));
         modules.reject();
         await said;
         modules=Promise.withResolvers();
