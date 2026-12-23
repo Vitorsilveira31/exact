@@ -600,10 +600,9 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Projects again the documents of each route that do not have the same script. First they all
-/// keep a log, without which they cannot share one: the media events of some need it, and the
-/// others hear none or have no control in it. Where they still differ, each keeps its own script,
-/// which runs before any frame is filled and so needs no early event of one.
+/// When early media events prevent a route from sharing one script, try logging edits on
+/// every page of the route. If the scripts still differ, inline scripts run before managed
+/// frames load, so pages with frames can omit the recorder for them.
 pub(crate) fn project_again(
     shared: &Shared<'_>,
     plan: &plan::Plan<'_>,
@@ -613,6 +612,9 @@ pub(crate) fn project_again(
     files: &mut BTreeMap<String, Vec<u8>>,
     activations: &mut BTreeMap<String, Range<usize>>,
 ) -> Result<(), Box<Diagnostic>> {
+    if !census.cold_documents.values().any(|cold| cold.media) {
+        return Ok(());
+    }
     let mut routes = BTreeMap::<_, (Vec<_>, Vec<_>)>::new();
     for (url, file) in shared.routes {
         let Some(cold) = census.cold_documents.get(file) else {

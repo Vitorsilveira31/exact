@@ -542,7 +542,7 @@ component App:
             ("log.push([n,send]);", recording),
             (crate::media::HELD, holding),
             (crate::media::HELD_SUBMIT, holds("submit")),
-            (",r._log.length]", holds("input")),
+            ("{end:r._log.length}", holds("input")),
             ("r._boot=", holding),
             ("early=r._media;", sender),
             ("/*media.", ""),

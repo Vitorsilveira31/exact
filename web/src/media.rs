@@ -156,9 +156,9 @@ impl Early {
 }
 
 /// The boot of a data split keeps an event that follows a press it holds.
-pub(crate) const HELD: &str = "r._boot?.([n,send])||";
+pub(crate) const HELD: &str = "r._boot?.(send)||";
 /// A submit that follows one also waits, and the browser then sends it again.
-pub(crate) const HELD_SUBMIT: &str = "r._boot?.([n,()=>n.form?.requestSubmit()])||";
+pub(crate) const HELD_SUBMIT: &str = "r._boot?.(()=>n.form?.requestSubmit())||";
 
 /// Sends the events of a page that logs no press, after the elements have their listeners. The
 /// first listener schedules it for all of them.

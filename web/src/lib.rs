@@ -1055,7 +1055,6 @@ fn prepare_inner(
         long_list_hints,
         tx_docs,
         colds,
-        ..
     } = out;
     census.css_sheet.finalize_files(
         &document_files,

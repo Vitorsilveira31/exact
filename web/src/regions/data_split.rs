@@ -66,16 +66,15 @@ fn runtime(
         checkbox,
         "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];",
     );
-    // The activation delivers the log and reads the fields. An edit from after the first held
-    // entry would get there before a media event that it follows, and can end the load of that
-    // event. The fields go back to that entry, and what the log has from then on is left to the
-    // next `put`.
+    // A later edit can replace the source of an earlier image. Let activation see only the
+    // edits up to the first held entry. Its field snapshot carries the matching log position
+    // even when a failed fetch has dropped the first press.
     let rewind = optional(media, || {
         let unclicked = optional(checkbox, || {
             format!("for(const[n,values]of held){unclicked}")
         });
         format!(
-            "{unclicked}if(held[0]){{put(held[0][1]);if(held[0][3]>=0)r._log.length=held[0][3];}}"
+            "{unclicked}const first=held[0]?.[1];if(first){{put(first);if(first.end>=0)r._log.length=first.end;}}"
         )
     });
     // A media event's action can disable or remove a field that the person changed after it.
@@ -183,8 +182,8 @@ pub(crate) fn tab_panel_active_expr(
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
 /// it was pressed, and a failed fetch refuses the presses held until then. It keeps the media
-/// events, which do not happen again. In a document that logs edits, each held entry has where
-/// the log ended.
+/// events, which do not happen again. A callback carries its own target. Hold it on the root
+/// so replay never looks for a replacement when its original element is gone.
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
@@ -205,8 +204,8 @@ fn boot(
             ".catch(e=>{{{refuse};console.error(e)}}),",
             "d=e=>{{if(e.target.closest('a[href]'))return;",
             "e.preventDefault();e.stopImmediatePropagation();d.held.push([e.target,d.values(){event}]);open();}};",
-            "d.values=()=>Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
-            "n=>[n,n.value,n.checked]);",
+            "d.values=()=>{snapshot}Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
+            "n=>[n,n.value,n.checked]){end};",
             "{take}d.held=[];r.addEventListener('click',d,true);open();}}",
             "</script>"
         ),
@@ -215,15 +214,10 @@ fn boot(
         } else {
             "d.held?.splice(0)"
         },
-        take = optional(media, || {
-            let end = pick(logged, ",r._log.length");
-            format!("r._boot=x=>d.held?.[0]&&d.held.push([x[0],d.values(),x[1]{end}]);")
-        }),
-        event = match (logged, mouse) {
-            (true, _) => ",e,r._log.length",
-            (_, true) => ",e",
-            _ => "",
-        },
+        snapshot = pick(logged, "Object.assign("),
+        end = pick(logged, ",{end:r._log.length})"),
+        take = pick(media, "r._boot=send=>d.held?.[0]&&d.held.push([r,d.values(),send]);"),
+        event = pick(mouse, ",e"),
         runtime = resource::quote(runtime),
         names = serde_json::to_string(&names).unwrap(),
         imports = imports,
