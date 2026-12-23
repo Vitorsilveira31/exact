@@ -60,6 +60,8 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
     let by_query = "resource rows = load(query) as shape Row[]";
     let pages = "resource pages = load(cursor ?? \"all\")\n    pages cursor: string\n    next page => page.length == 0 ? none : some(page.length.toString())\n    limit 3\n    as shape Row[]\n  derive rows = pages.flat()";
     let beside = format!("{pages}\n  resource first = load(\"first\") as shape Row[]\n  derive one = first.filter(row => row.name.includes(query))");
+    let written = format!("{declared}source word() -> string:\n  url \"https://rows.example/word\"\nsource write(name: string) -> Row:\n  url \"https://rows.example/rows/{{name}}\"\n  method \"POST\"\n");
+    let after = format!("resource first = word() as shape string\n  {list}\n  mutation saved as shape Row refreshes rows");
     let refresh = "refresh rows";
     let none = "query = \"\"";
     for (source, module, resource, action, kept) in [
@@ -74,6 +76,13 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
             &beside,
             "refresh first",
             "row.chunks?0:row.value,row.decode(parsed)",
+        ),
+        (
+            &written,
+            "",
+            &after,
+            "send saved = write(query)",
+            "row.value,row.decode(parsed)",
         ),
         ("", own, list, refresh, "cur.value,cur.decode(val)"),
         ("", own, list, none, ""),

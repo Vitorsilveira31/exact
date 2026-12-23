@@ -11,9 +11,7 @@ pub(crate) fn retained(plan: &Plan) -> bool {
         for action in plan.actions.iter() {
             refreshed.extend(crate::active::access(plan, action.body, Opcode::Refresh));
         }
-        for mutation in plan.mutations.iter() {
-            refreshed.extend(mutation.refreshes.iter().map(|id| id.0));
-        }
+        refreshed.extend(plan.mutation_refreshes.iter().map(|row| row.resource.0));
         (0..).zip(plan.resources.iter()).any(|(id, resource)| {
             let kind = plan.type_(resource.ty).kind;
             matches!(kind, TypeKind::List | TypeKind::Record)
