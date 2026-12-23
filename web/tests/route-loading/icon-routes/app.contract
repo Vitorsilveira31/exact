@@ -1,6 +1,6 @@
-// A button whose icon changes at the first press, a drawing and an icon that are buttons, a
-// card with an icon and a checkbox, a plain button, and a button that another hides and shows
-// again. Each press adds its control's letter.
+// A button whose icon changes at the first press, a drawing that is a button and holds one, an
+// icon that is a button, a card with an icon and a checkbox, a plain button, and a button that
+// another hides and shows again. Each press adds its control's letter.
 routes nav:
   home "/" render=build
   item "/items/:id" render=build pages=["one", "two"]
@@ -17,8 +17,10 @@ component Icons:
     column:
       button aria-label="Add" press=add("a") testId="add":
         image (presses == "" ? "symbol:icon.plus" : "symbol:icon.minus") alt="" width="24px" height="24px"
-      svg role="button" aria-label="Star" press=add("s") testId="star" width="24px" height="24px" viewBox="0 0 24 24":
-        path d="M2 2h20v20H2z" fill="black"
+      svg role="button" aria-label="Star" press=add("s") testId="star" width="48px" height="24px" viewBox="0 0 48 24":
+        path d="M2 2h32v20H2z" fill="black"
+        foreignObject x=36 width=12 height=24:
+          button aria-label="Note" press=add("n") testId="note" width="12px" height="24px"
       image (presses == "" ? "symbol:icon.plus" : "symbol:icon.minus") role="button" alt="Own" press=add("o") testId="own" width="24px" height="24px"
       column role="button" aria-label="Card" press=add("c") testId="card":
         image (presses == "" ? "symbol:icon.plus" : "symbol:icon.minus") alt="" width="24px" height="24px"

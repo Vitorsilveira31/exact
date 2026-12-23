@@ -668,14 +668,14 @@ for (const engine of Object.keys(engines)) {
       const held = new Promise(resolve => { release = resolve; });
       await page.route('**/regions/**', async route => { await held; await route.fallback(); });
       await page.goto(origin, {waitUntil: 'domcontentloaded'});
-      for (const id of ['add', 'add', 'star', 'own', 'inner']) await page.getByTestId(id).click();
+      for (const id of ['add', 'add', 'star', 'note', 'own', 'inner']) await page.getByTestId(id).click();
       await page.getByTestId('card').locator('svg').click();
       for (const id of ['plain', 'swap', 'swap', 'extra']) await page.getByTestId(id).click();
       const presses = page.getByTestId('presses');
       assert.equal(await presses.textContent(), '', 'the presses wait for the modules');
       release();
       await page.waitForFunction(() => document.querySelector('[data-testid=presses]').textContent.includes('p'));
-      assert.equal(await presses.textContent(), 'aasoicpww', 'a button that a press removed drops the later press on it');
+      assert.equal(await presses.textContent(), 'aasnoicpww', 'a button that a press removed drops the later press on it');
       assert.deepEqual(errors, []);
       await page.close();
     });

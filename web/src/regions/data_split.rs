@@ -153,7 +153,8 @@ pub(crate) fn tab_panel_active_expr(
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
 /// it was pressed, and a failed fetch refuses the presses held until then. A press on an icon
-/// is held with the icon's parent, as the activation can draw the icon again.
+/// is held with the icon's parent, as the activation can draw the icon again. An SVG element
+/// has no `click()`, which tells the icon's own shapes from HTML inside it.
 fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, icons: bool) -> String {
     let imports: String = routes
         .iter()
@@ -172,7 +173,10 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, icons: bool) -> Str
             "d.held=[];r.addEventListener('click',d,true);open();}}",
             "</script>"
         ),
-        icon = pick(icons, "const n=e.target.closest('svg[data-k]')??e.target;"),
+        icon = pick(
+            icons,
+            "const t=e.target,n=!t.click&&t.closest('svg[data-k]')||t;"
+        ),
         pressed = if icons { "n" } else { "e.target" },
         event = match (icons, mouse) {
             (true, _) => ",e,n.parentNode",

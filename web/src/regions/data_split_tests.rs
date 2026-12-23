@@ -1238,7 +1238,7 @@ component App:
         );
         let (cold, _) = cold_home(app.path().to_str().unwrap(), Default::default());
         let hold =
-            "const n=e.target.closest('svg[data-k]')??e.target;d.held.push([n,d.values(),e,n.parentNode]);";
+            "const t=e.target,n=!t.click&&t.closest('svg[data-k]')||t;d.held.push([n,d.values(),e,n.parentNode]);";
         assert_eq!(cold.contains(hold), held, "{control}: {child}");
         assert!(cold.contains(&format!("{click};")), "{control}: {child}");
     }
