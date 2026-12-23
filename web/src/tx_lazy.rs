@@ -366,7 +366,9 @@ fn build_wrap_payload(
     }
     let is_startup = boot.startup.is_some();
     let mut boot_body = boot.body(raw_body, external)?;
+    let mut first_link = "wake().nav?.(e);";
     let ret_tail = if boot.nav.is_some() {
+        first_link = "const b=wake();e.intercept({focusReset:'manual',scroll:u.hash?undefined:'manual',handler:()=>b.rl(e,u,a)});";
         "return {rl:regionRunLink,ec:regionEntryChange};"
     } else if boot.links != 0 {
         let mut links = boot_body.split_off(boot_body.len() - boot.links);
@@ -405,6 +407,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
             "const r=document.body,iu=location.pathname+location.search;",
             &boot_body,
             &settle_hook,
+            first_link,
             plan,
         );
         let ext_src = format!("(()=>{{{ext_body}}})();");
@@ -424,6 +427,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
         "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
         &boot_body,
         resume,
+        first_link,
         plan,
     );
     Some(BuiltWrap::Inline(door_body))
@@ -514,6 +518,7 @@ fn build_lazy_door_body(
     root_init: &str,
     boot_body: &str,
     settle_hook: &str,
+    first_link: &str,
     plan: &Plan,
 ) -> String {
     let click = crate::active::events::replay_click(plan.takes_mouse_record());
@@ -561,8 +566,7 @@ on(r,'submit',e=>{{if(!e.target)return;e.preventDefault();e.stopPropagation();q.
 sig.capture=0;if(nv){{\
 on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
-const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}\
-const b=wake();if(b.nav)return b.nav(e);if(b.rl)e.intercept({{focusReset:'manual',scroll:u.hash?undefined:'manual',handler:()=>b.rl(e,u,a)}});}});\
+const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}{first_link}}});\
 on(nv,'currententrychange',e=>{{if(!aw&&e.navigationType==='traverse')wake().ec?.(e);}});\
 }}else on(self,'popstate',()=>{{if(!aw)wake().ec?.({{navigationType:'traverse'}});}});\
 {settle_hook}"
@@ -600,10 +604,15 @@ mod tests {
         assert!(ext.is_empty());
         assert!(wrapped.contains("function _boot(_s,initUrl){"));
         assert!(wrapped.contains("on(r,'pointerdown'"));
-        // The browser goes to the part that a first link names. The commit places the others.
-        assert!(wrapped.contains("scroll:u.hash?undefined:'manual'"));
         assert!(wrapped.contains("sig.capture=0;if(nv){on(nv,"));
         assert!(!wrapped.contains("const r=document.currentScript.parentElement;"));
+        // Only a page whose router arrives with the first link intercepts it here. The browser
+        // goes to the part that this link names. The commit places the others.
+        let part = "scroll:u.hash?undefined:'manual'";
+        assert!(!wrapped.contains(part));
+        let nav = "coldPatch=true;let nav=routeAddress();if(start.router)nav=start.router;";
+        let deferred = big_html.replacen("coldPatch=true;", nav, 1);
+        assert!(wrap_document(&plan, &deferred).0.contains(part));
 
         // Startup route-request documents extract to SRI-verified external `<script defer>`.
         let mut startup_html = String::from(
