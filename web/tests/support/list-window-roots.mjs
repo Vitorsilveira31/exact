@@ -8,6 +8,7 @@ const roots = new Map([
   ['-link-root', ['link href="/detail" height=96 ' + id + ':' + text, '']],
   ['-image-root', ['image "/row.svg" alt=`Row ${position - prepended}` width=60 height=96 ' + id + '\n', '']],
   ['-late-image-root', ['image `/row.svg?row=${position - prepended}` alt="" width=60 ' + id + '\n', '']],
+  ['-retried-image-root', ['image `/row.svg?row=${position - prepended}&rows=${count}` alt="" width=60 ' + id + '\n', '']],
   ['-clipped-image-root', ['row height=(position - prepended == 1 ? 0 : 96) overflow="hidden" ' + id + ':\n' +
     '                image `/row.svg?row=${position - prepended}` alt="" width=60 height=96\n', '']],
   ['-hidden-image-root', ['row height=(position - prepended == 1 ? "auto" : "96px") ' + id + ':\n' +
@@ -70,5 +71,24 @@ export function registerRoots(test, withPage, { fill, frames, mounted, scroll })
       await frames(page);
       expect(await mounted(page), 'rows after the images').toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     }, selection));
+  }
+  for (const mode of ['release', 'development']) {
+    test(mode + '-retried-image-root shows its first rows when their images load after all failed', () => withPage('element', mode, async page => {
+      const failed = new Set(), all = Promise.withResolvers();
+      await page.route('**/row.svg?row=*', route => {
+        const { searchParams } = new URL(route.request().url()), row = searchParams.get('row');
+        if (searchParams.get('rows') !== '84' && row !== '83') return route.continue();
+        if (failed.add(row).size === 84) all.resolve();
+        return route.abort();
+      });
+      await fill(page, 84);
+      await all.promise;
+      await frames(page);
+      // New addresses for the same rows. Row 83 fails again.
+      await page.evaluate(() => document.querySelector('[data-testid=append]').click());
+      await page.waitForFunction(() => document.querySelector('[data-testid=row-0]')?.offsetHeight === 96, null, { timeout: 5000 });
+      await frames(page);
+      expect(await mounted(page)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    }, '-retried-image-root'));
   }
 }

@@ -936,6 +936,11 @@ pub(crate) fn runtime(
                 format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
             } else { String::new() }),
             ("edge-height", if save_height { "state.height=" } else { "" }),
+            ("top-row", if mixed_extent {
+                "(state.top?.(start,height)??start)"
+            } else {
+                choose(selection.estimated, "state.top(start,height)", "start")
+            }),
             ("read-offset", &relative(port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop"))),
             ("read-clamped", &read_offset),
             // CSS Scroll Anchoring suppresses adjustments at a scroller's zero offset.

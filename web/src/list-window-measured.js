@@ -172,6 +172,11 @@ function measuredWindowExtent(state,observer,/*control.width-parameter*/signal,s
     /*control.save-travel*/
   };
   state.measured=key=>/*control.measured-keys*/.has(key);
+  // Rows without a height at the top edge are on screen too. One can be there for each pixel.
+  state.top=(i,height)=>{
+    while(i&&height--&&heights.get(rows[i-1].key)===0)i--;
+    return i;
+  };
   /*control.approached*/state.observer=observer;
   const options={passive:true,signal};
   /*window-element{*/

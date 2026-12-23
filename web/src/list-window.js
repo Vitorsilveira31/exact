@@ -127,7 +127,7 @@ function windowBand(node,state/*control.fragment-argument*//*control.placement-a
   state.scrollTime=undefined;
   const maxExtra=pitch<100?Math.ceil((height*1.25)/pitch):Math.min(4,Math.ceil(height/pitch));
   const extra=fast?Math.min(maxExtra,Math.max(2,Math.ceil(absDelta*1.5/pitch))):1;
-  const first=Math.min(rows.length,Math.max(0,start-1-(state.lead<0?extra:0)));
+  const first=Math.min(rows.length,Math.max(0,/*control.top-row*/-1-(state.lead<0?extra:0)));
   const end=Math.min(rows.length,Math.max(first,last+(offsetAt(last)<bottom)+1+(state.lead>0?extra:0)));
   state.offset=offset;
   state.start=start;
