@@ -61,7 +61,7 @@ root.addEventListener('toggle',({target:p,newState})=>{
     scan(p,update);
     const from=doc.activeElement;
     if(newState==='open'&&automatic(p)&&!p.contains(from)&&(document.activeElement===document.body||from?.popoverTargetElement===p))
-        state.get(p)?.all.filter(eligible).at(last?-1:0)?.focus();
-    last=false;
+        state.get(p)?.all.filter(eligible).at(p===last?-1:0)?.focus();
+    if(p===last)last=0;
 },true);
 scan(root,update);

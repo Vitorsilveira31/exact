@@ -129,13 +129,16 @@ const recovery = {
   async 'a menu takes focus from its button or the page when it opens'(p) {
     const menu="document.querySelector('[role=menu]')";
     await p.evaluate(`${menu}.popover='auto';${node('before')}.popoverTargetElement=${menu}`);
-    for(const [name,item,held] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save'],['ArrowUp','save',true],['Enter','open']]) {
-      // While a page loads its code, it holds a press and sends it again later.
-      if(held)await p.evaluate(`addEventListener('click',e=>{
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        queueMicrotask(()=>e.target.click());
-      },{capture:true,once:true})`);
+    // While a page loads its code, it holds a press and sends it again later.
+    const held=`addEventListener('click',e=>{
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      queueMicrotask(()=>e.target.click());
+    },{capture:true,once:true})`;
+    // The menu closes a popover that is open, whose own report comes first.
+    const beside=`document.body.append(Object.assign(document.createElement('div'),{popover:'auto'}));document.body.lastChild.showPopover()`;
+    for(const [name,item,first] of [['Enter','open'],['ArrowDown','open'],['ArrowUp','save'],['ArrowUp','save',held],['ArrowUp','save',beside],['Enter','open']]) {
+      if(first)await p.evaluate(first);
       await focus(p,'before');
       await key(p,name);
       await settle(p);

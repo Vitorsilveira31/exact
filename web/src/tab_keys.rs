@@ -28,6 +28,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut lists = BTreeMap::new();
     let mut members = Vec::new();
     let mut authored = BTreeSet::new();
+    // A `keydown` action of a toolbar or a menu button can take a key first. A `keyup` action
+    // hears a key only where the button keeps the focus.
+    let (mut released, mut openers) = (BTreeSet::new(), BTreeSet::new());
     for &(id, arm) in expr::constant_guards(plan) {
         arms.entry(id).or_insert(arm);
     }
@@ -53,10 +56,16 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
                 Ok(String::new())
             });
         }
-        let handles_keys = node.handlers.iter().any(|h| {
-            crate::active::events::admit(plan.handler(h).event)
-                .is_ok_and(|row| matches!(row.dom, "keydown" | "keyup" | "keypress"))
-        });
+        let handles = |names: &[&str]| {
+            node.handlers.iter().any(|h| {
+                crate::active::events::admit(plan.handler(h).event)
+                    .is_ok_and(|row| names.contains(&row.dom))
+            })
+        };
+        let handles_keys = handles(&["keydown", "keyup", "keypress"]);
+        if (button || roles.contains("toolbar")) && handles(&["keyup"]) {
+            released.insert(id as u32);
+        }
         if roles
             .iter()
             .any(|r| r == "toolbar" || ROLE_KEYS.iter().any(|k| k.role == r))
@@ -74,6 +83,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys) in members {
         let has = |prop| props::binding(plan, id, prop).is_some();
+        let keeps = |holder| has(PropId::Popovertarget) && released.contains(&holder);
+        openers.extend(keeps(id as u32).then_some(id as u32));
         let indexed = has(PropId::TabIndex);
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         let mut node = plan.node(exact_plan::NodesId(id as u32));
@@ -90,6 +101,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             if handles_keys && (tab || radio || menu) {
                 authored.insert(parent.0);
             }
+            openers.extend(keeps(parent.0).then_some(id as u32));
             let opens = |menu| {
                 props::binding(plan, menu, PropId::Popover).is_some()
                     && props::direct(plan, menu, PropId::Popover) != Some("manual")
@@ -123,8 +135,10 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             });
         }
     }
-    if script.is_none() {
-        authored.clear();
+    match script {
+        None => authored.clear(),
+        Some(Script::Roving) => authored.append(&mut openers),
+        Some(_) => {}
     }
     Selection { script, authored }
 }
