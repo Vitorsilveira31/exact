@@ -1170,9 +1170,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
             String::new(),
         )
     };
+    let keeps_records = plan.facts.keeps_records.get()
+        && plan
+            .resources
+            .iter()
+            .any(|row| resource(plan, row) && crate::number_rows::has_records(plan, row));
     let [answer, late_answer] = [("row", "out"), ("cur", "val")].map(|(row, value)| {
         let answer = format!("{row}.decode({value})");
-        if crate::number_rows::retained(plan) {
+        if keeps_records {
             format!("$retain({row}.value,{answer})")
         } else {
             answer

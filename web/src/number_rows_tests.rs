@@ -62,6 +62,11 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
     let beside = format!("{pages}\n  resource first = load(\"first\") as shape Row[]\n  derive one = first.filter(row => row.name.includes(query))");
     let written = format!("{declared}source word() -> string:\n  url \"https://rows.example/word\"\nsource write(name: string) -> Row:\n  url \"https://rows.example/rows/{{name}}\"\n  method \"POST\"\n");
     let after = format!("resource first = word() as shape string\n  {list}\n  mutation saved as shape Row refreshes rows");
+    let kept = "resource rows = load(\"all\") as shape Row[] keep";
+    let single = format!(
+        "{declared}source one(kind: string) -> Row:\n  url \"https://rows.example/row/{{kind}}\"\n"
+    );
+    let beside_one = format!("{list}\n  resource first = one(\"all\") as shape Row");
     let missing = declared.replace("Row[]:", "Row[]?:");
     let optional = "resource reply = load(\"all\") as shape Row[]?\n  derive rows = reply ?? []";
     // None of these repeats a record: the input cannot change, each item has a text for its
@@ -82,6 +87,14 @@ fn an_answer_that_can_come_again_keeps_the_records_it_repeats() {
             "",
             optional,
             "refresh reply",
+            "row.value,row.decode(parsed)",
+        ),
+        (declared, "", kept, none, "row.value,row.decode(parsed)"),
+        (
+            &single,
+            "",
+            &beside_one,
+            "refresh first",
             "row.value,row.decode(parsed)",
         ),
         (declared, "", fixed, none, ""),
@@ -141,4 +154,33 @@ component App:
             "{kept}: {source}, {resource}, {action}"
         );
     }
+}
+
+#[test]
+fn an_app_answer_calls_only_a_function_that_the_page_has() {
+    // The timer is the last part of the page that is emitted, and the only one that parses.
+    let (_dir, request) = crate::regressions_tests::fixture(
+        r#"type Quote = { price: string }
+
+component App:
+  state total = 0.0
+  resource quote = load("a") as shape Quote
+  task clock mount:
+    every(200, tick)
+  action tick:
+    total = parseNumber(quote.price) ?? 0.0
+  view:
+    column:
+      text `total ${total}`
+"#,
+    );
+    let module = r#"export const load = (kind: string) => ({price: "12.50"})"#;
+    std::fs::write(request.app.join("app.ts"), module).unwrap();
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains("row.value="));
+    assert_eq!(
+        html.contains("=$retain("),
+        html.contains("function $retain(")
+    );
 }

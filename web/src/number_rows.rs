@@ -4,7 +4,7 @@ use exact_plan::{bytecode::is_literal, Opcode, ResourcesId, ResourcesRow, TypeKi
 
 /// Whether an answer keeps the records of the last one that did not change. A cache compares its
 /// inputs by content, and equal records compare at once only when they are the same objects.
-pub(crate) fn retained(plan: &Plan) -> bool {
+fn retained(plan: &Plan) -> bool {
     let facts = &plan.facts;
     let again = || {
         let mut refreshed = std::collections::BTreeSet::new();
@@ -30,7 +30,7 @@ pub(crate) fn retained(plan: &Plan) -> bool {
 }
 
 /// Whether one answer is a list or a record. A resource with `each` gets an answer per item.
-fn has_records(plan: &Plan, resource: &ResourcesRow) -> bool {
+pub(crate) fn has_records(plan: &Plan, resource: &ResourcesRow) -> bool {
     crate::resource::sources::family_member(plan, resource).is_ok_and(|member| {
         let answer = plan.type_(member.ty);
         let kind = match (answer.kind, answer.elem) {
@@ -42,7 +42,10 @@ fn has_records(plan: &Plan, resource: &ResourcesRow) -> bool {
 }
 
 pub(crate) fn wire(plan: &Plan, source: String, transaction: bool) -> Result<String, String> {
-    if !retained(plan) {
+    // The emitter of an app's own reads runs later, when more helpers are known.
+    let retained = retained(plan);
+    plan.facts.keeps_records.set(retained);
+    if !retained {
         return Ok(source);
     }
     let (from, to) = if transaction {
