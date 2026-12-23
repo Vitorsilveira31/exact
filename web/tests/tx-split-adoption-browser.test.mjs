@@ -722,6 +722,24 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
     }
+
+    // 4. A page follows a string that only another page's rows leave to their leaves.
+    for (const app of ['columns', 'grouped']) for (const start of ['/second', '/']) {
+      currentRoot = join(dir, app);
+      const {targetId, evaluate} = await openPage(start);
+      try {
+        const page = {evaluate};
+        const words = `[...document.querySelectorAll('[data-testid="word"]')].map((e) => e.textContent)`;
+        if (start === '/') await evaluate(`document.querySelector('[data-testid="second"]').click()`);
+        await fixtureReady(page, `${app} from ${start}`, `${words}.length > 0`);
+        for (const word of ['ab', 'abb']) {
+          await evaluate(`document.querySelector('[data-testid="next"]').click()`);
+          expect(await evaluate(words), `${app} from ${start}`).toEqual(app === 'columns' ? [word, word] : [word]);
+        }
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
   } finally {
     await browser?.close();
     server?.stop(true);

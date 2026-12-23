@@ -157,6 +157,7 @@ pub(crate) fn select_graph(app: &Plan) {
 pub(crate) fn share_graph(app: &Plan, view: &Plan) {
     view.facts.derive_cache.set(app.facts.derive_cache.get());
     view.facts.binding_graph.set(app.facts.binding_graph.get());
+    let _ = view.facts.own_instances.set(needs_instances(view));
     let _ = view.facts.binding_instances.set(instances(app));
 }
 
@@ -205,13 +206,16 @@ pub(crate) fn scoped(plan: &Plan) -> bool {
         && instances(plan)
 }
 fn instances(plan: &Plan) -> bool {
-    *plan.facts.binding_instances.get_or_init(|| {
-        plan.slots.iter().any(|s| s.owner.is_some())
-            || retained_each(plan)
-            || plan.facts.tx_split && crate::list_window::enabled(plan)
-            || crate::leaf_updates::flat_controls(plan)
-                && !crate::leaf_updates::slots(plan).is_empty()
-    })
+    *plan
+        .facts
+        .binding_instances
+        .get_or_init(|| needs_instances(plan))
+}
+fn needs_instances(plan: &Plan) -> bool {
+    plan.slots.iter().any(|s| s.owner.is_some())
+        || retained_each(plan)
+        || plan.facts.tx_split && crate::list_window::enabled(plan)
+        || crate::leaf_updates::flat_controls(plan) && !crate::leaf_updates::slots(plan).is_empty()
 }
 pub(crate) const EQUALITY: &str = include_str!("cache-equal.js");
 pub(crate) const RUNTIME: &str = include_str!("bindings.js");
@@ -470,7 +474,7 @@ fn version_inputs(
                 }
                 Opcode::LoadSlot
                     if kind == Version::Full
-                        && crate::leaf_updates::enabled(plan)
+                        && crate::leaf_updates::rows(plan)
                         && crate::leaf_updates::slots(plan).contains(&id) =>
                 {
                     continue;
@@ -653,7 +657,7 @@ pub(crate) fn keep(
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
 /// components in the row take as arguments, because they read them when the row is drawn.
 fn argument_inputs(plan: &Plan, id: usize, deps: &mut Vec<String>) {
-    if !crate::leaf_updates::enabled(plan) {
+    if !crate::leaf_updates::rows(plan) {
         return;
     }
     let id = NodesId(id as u32);
@@ -676,7 +680,8 @@ fn shown_arguments(
     entered: &mut BTreeSet<u32>,
     arguments: &mut Vec<Code>,
 ) {
-    if !crate::regions::included(plan, parent, arm) {
+    let dead = |arm| dead_length_arms(plan).contains(&arm);
+    if !crate::regions::included(plan, parent, arm) || arm.is_some_and(dead) {
         return;
     }
     for (id, _) in plan.nodes_at(parent, arm) {

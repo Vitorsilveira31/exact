@@ -765,6 +765,26 @@ fn a_page_ignores_what_the_components_of_other_pages_read() {
     assert!(root_reads_word("second/index.html"));
 }
 
+/// Both pages show the string. Only the second repeats it in a list, so only its rows leave the
+/// string to a leaf. The first page redraws for it.
+#[test]
+fn only_a_page_with_a_list_leaves_a_string_to_a_leaf() {
+    let mut source = two_pages(
+        "tab ",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        for w in [\"x\", \"y\"] key=w:\n          text word\n",
+    );
+    source.push_str("      button \"Next\" press=next\n      text word\n");
+    let app = r#"{"app":{"id":"test.store","name":"Store"}}"#;
+    let (dir, built) = crate::tests::build_app(app, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let page = |file: &str| std::fs::read_to_string(dir.path().join("out").join(file)).unwrap();
+    assert!(page("index.html").contains("function leaf("));
+    assert!(!page("index.html").contains("leaf('n"));
+    assert!(page("second/index.html").contains("leaf('n"));
+}
+
 /// Only the second route shows the resource, and it starts the request on entry.
 /// Neither route can show the Idle arm.
 #[test]

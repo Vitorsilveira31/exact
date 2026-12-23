@@ -148,11 +148,17 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
         eligible
     })
 }
+/// Whether the script updates leaves. The pages of a split share the answer.
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !crate::viewport_list::enabled(plan) && crate::bindings::scoped(plan) && !slots(plan).is_empty()
 }
+/// Whether the rows of this view leave a slot to its leaves. A view that gets leaf updates only
+/// because another page needs them still redraws its rows.
+pub(crate) fn rows(plan: &Plan) -> bool {
+    enabled(plan) && plan.facts.own_instances.get().is_none_or(|own| *own)
+}
 pub(crate) fn indices(plan: &Plan, codes: &[exact_plan::Code]) -> Vec<usize> {
-    if !enabled(plan) {
+    if !rows(plan) {
         return vec![];
     }
     let read = codes

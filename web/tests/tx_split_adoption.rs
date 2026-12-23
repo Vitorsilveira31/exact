@@ -314,6 +314,98 @@ fn build_tx_split_browser_fixtures() {
     });
     assert_eq!(r3.exit_code, 0, "imgs build failed: {:?}", r3.findings);
 
+    // 4. Home has the keyed list that needs leaf updates. Second shows the same string without one:
+    // in alike columns beside a component, and below a list whose role changes.
+    let second = [
+        (
+            "columns",
+            concat!(
+                "        row:\n",
+                "          column:\n",
+                "            Badge(label=word)\n",
+                "            button word press=next testId=\"next\"\n",
+                "          column:\n",
+                "            Badge(label=word)\n",
+                "            button word press=next testId=\"next\"\n",
+            ),
+        ),
+        (
+            "grouped",
+            concat!(
+                "        button \"Next\" press=next testId=\"next\"\n",
+                "        button \"Turn\" press=turn testId=\"turn\"\n",
+                "        list listStyle=\"plain\" role=(on ? \"list\" : \"group\"):\n",
+                "          section:\n",
+                "            text word testId=\"word\"\n",
+                "            text \"Other\"\n",
+            ),
+        ),
+    ];
+    for (name, view) in second {
+        let app = base.join(format!("_src_{name}"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(
+            app.join("app.json"),
+            format!(r#"{{"name":"Words","app":{{"id":"test.{name}tx","name":"Words"}}}}"#),
+        )
+        .unwrap();
+        let pad: String = (0..45)
+            .map(|i| {
+                format!("        text \"Paragraph {i}, long enough for a file of its own.\"\n")
+            })
+            .collect();
+        std::fs::write(
+            app.join("app.contract"),
+            format!(
+                concat!(
+                    "routes nav:\n",
+                    "  tab home \"/\"\n",
+                    "  tab second \"/second\"\n\n",
+                    "component App:\n",
+                    "  state word = \"a\"\n",
+                    "  state on = false\n",
+                    "  action next:\n",
+                    "    word = `${{word}}b`\n",
+                    "  action turn:\n",
+                    "    on = !on\n",
+                    "  action follow(url: string):\n",
+                    "    nav = go(nav, url)\n",
+                    "  view:\n",
+                    "    column navigationKey=`${{top(nav).id}}` navigate=follow:\n",
+                    "      link \"Second\" href=\"/second\" testId=\"second\"\n",
+                    "      if top(nav).name == \"home\":\n",
+                    "        for w in [\"x\", \"y\"] key=w:\n",
+                    "          text word\n",
+                    "{pad}",
+                    "      if top(nav).name == \"second\":\n",
+                    "{view}",
+                    "{pad}",
+                    "component Badge(label: string):\n",
+                    "  view:\n",
+                    "    text label testId=\"word\"\n",
+                ),
+                pad = pad,
+                view = view,
+            ),
+        )
+        .unwrap();
+        let built = build(&Build {
+            app,
+            out: base.join(name),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(
+            built.exit_code, 0,
+            "{name} build failed: {:?}",
+            built.findings
+        );
+        assert!(
+            base.join(name).join("regions").exists(),
+            "{name} must be split"
+        );
+    }
+
     if std::env::var_os("EXACT_TX_BROWSER_OUT").is_none() {
         let _ = std::fs::remove_dir_all(&base);
     }
