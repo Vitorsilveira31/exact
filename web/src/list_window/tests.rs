@@ -30,20 +30,33 @@ fn has_holder(source: &str, selected: bool) -> bool {
 }
 
 #[test]
-fn seeded_button_geometry_preserves_only_proven_windows() {
-    for (button, admitted) in [
-        (r#"appearance="none" display="block" height=36"#, true),
+fn the_row_and_its_list_choose_a_fixed_a_measured_or_no_window() {
+    let (fixed, measured, none) = (Some(false), Some(true), None);
+    for (list, row, window) in [
+        ("", "row height=36", fixed),
+        ("border-width=1", "row height=36", fixed),
+        ("", "row height=36 padding=4", measured),
+        ("", "row height=36 margin-bottom=4", measured),
+        ("", "row height=36 max-height=64", measured),
+        ("", "row min-height=36", measured),
+        ("", r#"image "/a.png" alt="A" width=36 height=36"#, fixed),
+        ("", r#"link href="https://a.example" height=36"#, measured),
+        ("", "button press=select(i) height=36", measured),
+        ("", r#"input type="checkbox" aria-label="A""#, none),
         (
-            r#"appearance="none" display="block" height=36 padding=4"#,
-            false,
+            "",
+            r#"button press=select(i) appearance="none" height=36"#,
+            fixed,
         ),
         (
-            r#"appearance="none" display="block" height=36 max-height=64"#,
-            false,
+            "",
+            r#"button press=select(i) appearance="none" height=36 padding=4"#,
+            measured,
         ),
-        (r#"appearance="none" display="block""#, false),
-        (r#"appearance="auto" height=36"#, false),
-        (r#"appearance="none" height=36"#, false),
+        ("", r#"button press=select(i) appearance="none""#, measured),
+        ("", r#"row height=36 max-height="50%""#, none),
+        ("", r#"row height=36 position="relative" top=4"#, none),
+        (r#"scroll-snap-type="y mandatory""#, "row height=36", none),
     ] {
         let source = format!(
             r#"component App
@@ -51,19 +64,23 @@ fn seeded_button_geometry_preserves_only_proven_windows() {
   action select(i: number)
     current = i
   view
-    list virtualized=true height=360 estimated-item-height=36
+    list virtualized=true height=360 estimated-item-height=36 {list}
       for i in range(200) key=i
-        button {button} press=select(i)
+        {row}
           text i.toString()
 "#
         );
+        let source = match row.split(' ').next() {
+            Some("image" | "input") => source.replace("          text i.toString()\n", ""),
+            _ => source,
+        };
         let compiled = contract::compile(&source).unwrap();
         let plan = Plan::new(&compiled);
-        let window = windows(&plan).values().next();
-        assert_eq!(window.is_some(), admitted, "{button}");
-        if let Some(window) = window {
-            assert!(window.pins && !window.measured);
+        let admitted = windows(&plan).values().next();
+        assert_eq!(admitted.map(|w| w.measured), window, "{list} {row}");
+        if let Some(window) = admitted {
             assert_eq!(window.pitch, 36.);
+            assert!(window.pins || !row.starts_with("button"));
         }
     }
 }

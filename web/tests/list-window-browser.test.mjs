@@ -16,6 +16,7 @@ import { registerCaptureCases } from './support/list-window-capture.mjs';
 import { journeys, journeySource, registerCaptureJourneys } from './support/list-window-capture-journeys.mjs';
 import { routeReadings, routeReadingSource, registerRouteReadings } from './support/list-window-route-readings.mjs';
 import { registerMountedControls } from './support/list-window-controls.mjs';
+import { registerRoots, rootSelections, rootSource } from './support/list-window-roots.mjs';
 import { brotliCompressSync, constants } from 'node:zlib';
 const root = resolve(import.meta.dir, '../..');
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
@@ -29,6 +30,7 @@ const replyUrl = 'https://window.example/page';
 let work, browser, server;
 const inputs = new Map(), documents = new Map();
 const assets = new Map([['/window-fixture-font.ttf', Bun.file(join(root, 'web/tests/fixtures/InterVariable.ttf'))]]);
+assets.set('/row.svg', new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="60" height="96"/>'], { type: 'image/svg+xml' }));
 
 function published(key) {
   if (documents.has(key) || !inputs.has(key)) return documents.get(key);
@@ -49,7 +51,7 @@ function published(key) {
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'list-window-'));
   const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
-  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys()]) for (const port of ['document', 'element']) {
+  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys(), ...rootSelections]) for (const port of ['document', 'element']) {
     if (captureOnly && !journeys.has(selection) && !routeReadings.has(selection) && selection !== '-kept-write-sequence') continue;
     if (routeReadings.has(selection) && routeReadings.get(selection) !== port) continue;
     const tabs = selection === '-tabs' || selection === '-kept-tab';
@@ -130,7 +132,7 @@ beforeAll(async () => {
       authored = once(authored,'                link href="/detail"',
         '                input value=note input=typeNote aria-label="Row note" testId=`note-${position - prepended}`\n                link href="/detail"');
     }
-    if (selection === '-unsupported') authored = once(authored,'row height=96 gap=8','row height=96 max-height=120 gap=8');
+    if (selection === '-unsupported') authored = once(authored,'row height=96 gap=8','row height=96 max-height="50%" gap=8');
     if (selection.endsWith('-baked')) authored = once(authored, 'state count = 0',
       'state count = ' + (selection.startsWith('-fragment-') ? 840 : 84));
     if (tabs) {
@@ -154,7 +156,7 @@ beforeAll(async () => {
       ].join('\n'));
     }
     authored = keptHeightSource(measuredSource(authored, selection, port), selection);
-    authored = journeySource(captureSource(authored, selection), selection, port);
+    authored = rootSource(journeySource(captureSource(authored, selection), selection, port), selection);
     if (selection === '-visibility-events') {
       const shared = readFileSync(join(root, 'web/tests/fixtures/window-visibility.contract'), 'utf8');
       authored = port === 'element' ? shared : once(shared, 'height=480 overflow-y="auto"', 'max-height="none"');
@@ -339,6 +341,7 @@ for (const mode of ['release','development']) {
     expect(await page.locator('[data-testid=row-0]').evaluate(row => row.style.contentVisibility)).toBe('auto');
   },'-unsupported'));
 }
+registerRoots(test, withPage, { fill, frames, mounted, scroll });
 function seed(port, mode, name, pivot, substitute, source = '') {
   const key = port + '-' + mode;
   changeDocument(key, '-' + name, html => once(html, pivot, substitute), key + source);

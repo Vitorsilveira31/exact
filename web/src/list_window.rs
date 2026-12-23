@@ -121,6 +121,7 @@ fn fixed_pixels(value: Value) -> Option<f64> {
 }
 
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
+    use NodeType::{Image, Text, View};
     use StyleId::*;
     let prop = |n: &NodesRow, p: PropId| scalar_literal(plan, first_prop(plan, n, p)?.expr);
     let style = |n: &NodesRow, s: StyleId| scalar_literal(plan, first_style(plan, n, s)?.expr);
@@ -142,36 +143,31 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         && allows(node, Display, &["block"])
         && plan.nodes_at(Some(id), node.arm).next().is_none()
         && in_flow(node)
-        && !any_style(
-            node,
-            &[RowGap, BorderWidthTop, BorderWidthBottom, ScrollSnapType],
-        ))
+        && !any_style(node, &[RowGap, ScrollSnapType]))
     .then_some(())?;
     let mut regions = plan.regions_at(Some(id), node.arm);
     let (_, region) = regions.next()?;
     (region.kind == RegionKind::Each && region.key.len != 0 && regions.next().is_none())
         .then_some(())?;
     let (arm, root, row) = single_row(plan, &region)?;
-    // The platform button bezel can impose its own minimum height.
-    let button = row.node_type == NodeType::Pressable as u8
-        && one_of(&row, Appearance, &["none"])
-        && one_of(&row, Display, &["block"]);
-    let passive = matches!(
-        NodeType::from_wire(row.node_type),
-        Some(NodeType::View | NodeType::Text)
-    );
+    let (tag, _) = crate::projection::nodes::plan_element(plan, &row).ok()?;
+    let kind = NodeType::from_wire(row.node_type);
+    let passive = matches!(kind, Some(View | Text | Image));
+    // A slot's height comes from its row, so a limit in percent would lose the list's height.
+    let relative = |s| has_style(&row, s) && style(&row, s).and_then(fixed_pixels).is_none();
     (plan.regions_at(None, Some(arm)).next().is_none()
-        && (button || passive)
+        && (passive || matches!(tag.as_str(), "a" | "button"))
         && in_flow(&row)
-        && !any_style(&row, &[MarginTop, MarginBottom, MinHeight, MaxHeight])
+        && ![MinHeight, MaxHeight].into_iter().any(relative)
         && allows(&row, Display, &["block", "flex", "grid"]))
     .then_some(())?;
-
+    // The platform button bezel can impose its own minimum height.
+    let plain = passive || one_of(&row, Appearance, &["none"]);
     let edges = [PaddingTop, PaddingBottom, BorderWidthTop, BorderWidthBottom];
+    let other = [MarginTop, MarginBottom, MinHeight, MaxHeight];
     let fixed = style(&row, Height)
         .and_then(fixed_pixels)
-        .filter(|_| !any_style(&row, &edges));
-    (!button || fixed.is_some()).then_some(())?;
+        .filter(|_| plain && !any_style(&row, &edges) && !any_style(&row, &other));
     allows(node, OverflowY, &["auto", "scroll"]).then_some(())?;
     let port = style(node, Height).and_then(fixed_pixels);
     let capped = !allows(node, MaxHeight, &["none"]);
@@ -338,6 +334,12 @@ fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
+}
+
+/// A row is a block in its slot, also when its element is inline in a page.
+pub(crate) fn block_row(plan: &Plan, site: usize) -> bool {
+    first_style(plan, &plan.node(NodesId(site as u32)), StyleId::Display).is_none()
+        && windows(plan).values().any(|w| w.row_root == site)
 }
 
 pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
