@@ -530,18 +530,23 @@ fn a_dialog_that_signs_out_as_it_closes_retires_the_launch_before_it() {
     for (cancel, expected) in [("signOut", &[][..]), ("stay", &LAUNCHED[..])] {
         let source = super::tests::ANDROID_MULTI_WINDOW_APP
             .replace(
-                "component Home\n",
+                "  provide\n",
                 &format!(
-                    r#"component Home
-  state stays = 0
-  action stay
-    stays = stays + 1
-  action launch
+                    r#"  action launch
     {LAUNCH}
   task launchLater mount
     after(50, launch)
+  provide
 "#
                 ),
+            )
+            .replace(
+                "component Home\n",
+                r#"component Home
+  state stays = 0
+  action stay
+    stays = stays + 1
+"#,
             )
             .replace(
                 "      text \"Home\"\n",
