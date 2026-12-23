@@ -19,7 +19,7 @@ mod ordinary;
 mod text;
 
 use crate::control_emission::{choose, optional, owned, parts, pick, RowHooks};
-use crate::plan::{first_prop, scalar_literal, Plan};
+use crate::plan::Plan;
 use crate::projection::{
     nodes::{bound_value, managed_text, needs_control, reads_control, textarea},
     props,
@@ -91,29 +91,16 @@ pub(crate) struct ColdControls {
     pub no_textarea: bool,
     /// The document has an action for a media event, which can happen before the script runs.
     pub media: bool,
-    /// Such an event tells that its element plays or stopped. `mediaSyncPlayback` then gives no
-    /// command for what the element already does.
+    /// An element with `paused` tells in such an event that it plays or stopped.
+    /// `mediaSyncPlayback` then gives no command for what the element already does.
     pub playback: bool,
+    /// An action that hears where an element is can also move it.
+    pub times: bool,
     /// An element of such an event can take another source.
     pub sources: bool,
 }
 
 impl ColdControls {
-    /// Reads what the document's media events, named in `kinds`, need before the script runs.
-    pub fn hear(&mut self, plan: &Plan, kinds: &std::collections::BTreeSet<&str>) {
-        self.media = !kinds.is_empty();
-        self.playback = ["play", "playing", "pause", "ended"]
-            .iter()
-            .any(|kind| kinds.contains(kind));
-        self.sources = plan.view_nodes().any(|(_, node)| {
-            !crate::active::events::media(plan, &node).is_empty()
-                && [PropId::Src, PropId::ImageSource].into_iter().any(|prop| {
-                    first_prop(plan, &node, prop)
-                        .is_some_and(|source| scalar_literal(plan, source.expr).is_none())
-                })
-        });
-    }
-
     /// The document logs its presses and submits, or keeps its edits in order with its media events.
     pub fn actions(self) -> bool {
         self.gestures() || self.media && (self.reader || self.choice_reader)
@@ -270,41 +257,7 @@ pub(crate) fn cold_doors(
         let sample = pick(cold.ordered(), "sample();");
         let choices = cold.actions() && cold.choice_reader;
         if cold.media {
-            // An event keeps the values it carried. Where an action can change a source, or
-            // change it away and back, it counts while its element keeps the load that sent it.
-            let read = [
-                ("timeupdate", "currentTime"),
-                ("durationchange", "duration"),
-                ("error", "error"),
-            ]
-            .into_iter()
-            .filter_map(|(kind, value)| media.contains(kind).then_some(value));
-            let values = crate::resource::comma(read);
-            let (read, values) = if values.is_empty() {
-                Default::default()
-            } else {
-                let target = format!("Object.defineProperty(e,'target',{{value:{{{values}}}}});");
-                (format!(",{{{values}}}=n"), target)
-            };
-            // The boot of a data split keeps an event that follows a press it holds.
-            let push = choose(
-                module,
-                "r._boot?.([n,send])||log.push([n,send]);",
-                "log.push([n,send]);",
-            );
-            let source = include_str!("control/early-media.js");
-            script.push_script(
-                &crate::routes::select_template(source, "control.sources", cold.sources)
-                    .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(media)))
-                    .replace("/*control.log*/", choose(cold.media_alone(), "_media", "_log"))
-                    .replace("/*control.read*/", &read)
-                    .replace("/*control.values*/", &values)
-                    .replace("/*control.halted*/", pick(cold.playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early??=!halted&&!n.autoplay;"))
-                    .replace("/*control.hold*/", pick(cold.playback, "n._early=halted;"))
-                    .replace("/*control.free*/", pick(cold.playback, "n._early=undefined;"))
-                    .replace("/*control.sample*/", &(sample.to_owned() + pick(choices, "sampleChoices();")))
-                    .replace("/*control.push*/", push),
-            );
+            script.push_script(&cold.recorder(media, module));
         }
         if cold.ordered() {
             let fields = format!(

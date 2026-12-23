@@ -270,28 +270,50 @@ fn markdown_publication_selects_marker_styles_once_per_document() {
 #[test]
 fn a_document_records_early_media_events_and_an_embed_does_not() {
     let image = r#"image "https://example.com/a.svg" alt="" load=hear"#;
-    let video = r#"video src="https://example.com/a.mp4" paused=true"#;
+    let video = r#"video src="https://example.com/a.mp4""#;
     let choice = r#"(heard > 0 ? "https://example.com/b.svg" : "https://example.com/a.svg")"#;
     for (element, kind, playback, sources) in [
         (image, "load", false, false),
+        (r#"image same alt="" load=hear"#, "load", false, false),
         (
             &format!(r#"image {choice} alt="" load=hear"#),
             "load",
             false,
             true,
         ),
-        (&format!("{video} canplay=hear"), "canplay", false, false),
-        (&format!("{video} play=hear"), "play", true, false),
+        (
+            &format!("{video} paused=true canplay=hear"),
+            "canplay",
+            false,
+            false,
+        ),
+        (&format!("{video} play=hear"), "play", false, false),
+        (
+            &format!("{video} paused=true play=hear"),
+            "play",
+            true,
+            false,
+        ),
+        (
+            &format!("{video} currentTime=at timeupdate=move"),
+            "timeupdate",
+            true,
+            false,
+        ),
     ] {
         let (_dir, request) = crate::regressions_tests::fixture(&format!(
             r#"component App:
   state heard = 0
+  state at = 0
+  state same = "https://example.com/a.svg"
   action hear:
     heard = heard + 1
+  action move(currentTime: number):
+    at = currentTime
   view:
     column:
       {element}
-      text `${{heard}}`
+      text `${{heard}} ${{at}} ${{same}}`
 "#
         ));
         let site = crate::prepare(&request).unwrap();

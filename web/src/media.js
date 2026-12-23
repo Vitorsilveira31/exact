@@ -2,6 +2,8 @@
 // Emitted only by publications whose plan contains a Video/Audio node; 0 B otherwise.
 const mediaStates = new Map();
 const mediaErrorCodes = [null, 'aborted', 'network', 'decode', 'src-not-supported'];
+// What an element does before its first command. A person can have changed it since.
+const mediaInitial = { volume: 1, playbackRate: 1, currentTime: 0 };
 let mediaHidden = false, mediaVisibilityHooked = false;
 
 function mediaErrorCode(el) {
@@ -24,7 +26,7 @@ function mediaSet(el, name, value) {
 function mediaState(el) {
   let st = mediaStates.get(el);
   if (!st) {
-    st = { props: {}, applied: {}, threshold: null, visibilityBlocked: false };
+    st = { props: {}, applied: mediaInitial, threshold: null, visibilityBlocked: false };
     st.onMeta = () => {
       if (st.retired || st.seek === undefined) return;
       const target = st.seek;
@@ -72,8 +74,8 @@ function mediaSyncPlayback(el, st) {
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
     /*media.early{*/
-    // The element already did what an early event of this source tells.
-    if (paused === el._early && (st.applied.src ?? props.src) === props.src) return;
+    // An early event of this source tells what the element already does. A person's choice stays.
+    if ((el._early === null || paused === el._early) && (st.applied.src ?? props.src) === props.src) return;
     /*}else{*//*}media.early*/
     if (paused) el.pause();
     else mediaPlay(el, st);
@@ -108,19 +110,21 @@ function mediaSync(el, props = {}) {
   if (st.retired) return;
   const prev = st.applied;
   st.props = props;
-  const srcChanged = props.src !== prev.src;
+  const srcChanged = 'src' in prev && props.src !== prev.src;
+  const changed = name => name in props && (prev === mediaInitial ? props[name] ?? prev[name] : props[name]) !== prev[name];
   if ('muted' in props) mediaSet(el, 'muted', !!props.muted);
   if ('disablepictureinpicture' in props || 'allowsPictureInPicturePlayback' in props) {
     el.disablePictureInPicture = !!props.disablepictureinpicture || props.allowsPictureInPicturePlayback === false;
   }
   for (const [name, least, most] of [['volume', 0, 1], ['playbackRate', 0.25, 4]]) {
-    if (!(name in props) || props[name] === prev[name]) continue;
+    if (!changed(name)) continue;
     const v = Number(props[name] ?? 1);
     if (v >= least && v <= most) mediaSet(el, name, v);
     else mediaEmitError(el, 'invalid-value');
   }
   if ('preservesPitch' in props && 'preservesPitch' in el) mediaSet(el, 'preservesPitch', props.preservesPitch !== false);
-  if ('currentTime' in props && (props.currentTime !== prev.currentTime || (srcChanged && props.currentTime != null))) {
+  // An early event tells where its element was, not where it should go.
+  if ((changed('currentTime') || srcChanged && props.currentTime != null)/*media.times{*/ && props.currentTime !== el._early/*}else{*//*}media.times*/) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
     if (!Number.isFinite(v) || v < 0) mediaEmitError(el, 'invalid-value');
     else if (!el.readyState) st.seek = v;

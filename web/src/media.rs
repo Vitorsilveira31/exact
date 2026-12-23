@@ -1,13 +1,16 @@
 //! Pay-for-use HTML `<video>` / `<audio>` playback and gallery/route transition support.
 //! Emits zero bytes on plans with no `NodeType::Video` nodes (`P9`, `P12`).
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::{
+    control::ColdControls,
     expr::{lower, Scope},
-    plan::Plan,
+    plan::{first_prop, Plan},
     projection::props,
 };
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{BindingKind, NodesRow};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Default)]
 pub(crate) struct Media {
@@ -70,13 +73,94 @@ pub(crate) fn row_field(plan: &Plan, node: &NodesRow, scope: &Scope) -> Result<S
     Ok(format!(",media:{{{}}}", entries.join(",")))
 }
 
-/// Inline media controller runtime emitted only when `plan.facts.media.enabled()`. `early` says
-/// that the document records the playback events that come before the script.
-pub(crate) fn runtime(plan: &Plan, early: bool) -> String {
+impl ColdControls {
+    /// Reads what the document's media events, named in `kinds`, need before the script runs.
+    pub(crate) fn hear(&mut self, plan: &Plan, kinds: &BTreeSet<&str>) {
+        self.media = !kinds.is_empty();
+        for (_, node) in plan.view_nodes() {
+            let heard = crate::active::events::media(plan, &node);
+            if heard.is_empty() {
+                continue;
+            }
+            let changes = |prop| {
+                first_prop(plan, &node, prop)
+                    .is_some_and(|row| !crate::bindings::fixed(plan, row.expr))
+            };
+            self.sources |= changes(PropId::Src) || changes(PropId::ImageSource);
+            self.times |= heard.contains(&"timeupdate") && changes(PropId::CurrentTime);
+            self.playback |= first_prop(plan, &node, PropId::Paused).is_some()
+                && ["play", "playing", "pause", "ended"]
+                    .iter()
+                    .any(|kind| heard.contains(kind));
+        }
+    }
+
+    /// The listeners that keep the document's media events, named in `kinds`, for the script.
+    /// `module` says that the actions come in modules.
+    pub(crate) fn recorder(self, kinds: &BTreeSet<&str>, module: bool) -> String {
+        // An event keeps the values it carried. Where an action can change a source, or
+        // change it away and back, it counts while its element keeps the load that sent it.
+        let read = [
+            ("timeupdate", "currentTime"),
+            ("durationchange", "duration"),
+            ("error", "error"),
+        ]
+        .into_iter()
+        .filter_map(|(kind, value)| kinds.contains(kind).then_some(value));
+        let values = crate::resource::comma(read);
+        let (read, values) = if values.is_empty() {
+            Default::default()
+        } else {
+            let target = format!("Object.defineProperty(e,'target',{{value:{{{values}}}}});");
+            (format!(",{{{values}}}=n"), target)
+        };
+        // Before the script, `_early` is null for an element that a person played or stopped, and
+        // false for one that only its `autoplay` started. While an event is sent, it is what that
+        // event tells.
+        let halted = pick(self.playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early=halted||!n.autoplay||n._early===null?null:false;");
+        let hold = match (self.playback, self.times) {
+            (true, true) => "n._early=halted??currentTime;",
+            (true, false) => "n._early=halted;",
+            (false, times) => pick(times, "n._early=currentTime;"),
+        };
+        let choices = self.actions() && self.choice_reader;
+        let sample =
+            pick(self.ordered(), "sample();").to_owned() + pick(choices, "sampleChoices();");
+        // The boot of a data split keeps an event that follows a press it holds.
+        let push = choose(
+            module,
+            "r._boot?.([n,send])||log.push([n,send]);",
+            "log.push([n,send]);",
+        );
+        let source = include_str!("control/early-media.js");
+        crate::routes::select_template(source, "control.sources", self.sources)
+            .replace("/*control.types*/", &format!("{:?}", Vec::from_iter(kinds)))
+            .replace(
+                "/*control.log*/",
+                choose(self.media_alone(), "_media", "_log"),
+            )
+            .replace("/*control.read*/", &read)
+            .replace("/*control.values*/", &values)
+            .replace("/*control.halted*/", halted)
+            .replace("/*control.hold*/", hold)
+            .replace(
+                "/*control.free*/",
+                pick(!hold.is_empty(), "n._early=undefined;"),
+            )
+            .replace("/*control.sample*/", &sample)
+            .replace("/*control.push*/", push)
+    }
+}
+
+/// Inline media controller runtime emitted only when `plan.facts.media.enabled()`, with what the
+/// document's early events need.
+pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     if !plan.facts.media.enabled() {
         return String::new();
     }
-    let source = crate::routes::select_template(include_str!("media.js"), "media.early", early);
+    let source = include_str!("media.js");
+    let source = crate::routes::select_template(source, "media.early", cold.playback);
+    let source = crate::routes::select_template(&source, "media.times", cold.times);
     crate::events::compact_script(&source)
 }
 
