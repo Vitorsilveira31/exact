@@ -169,10 +169,21 @@ const player = `component App:
       text heard testId="heard"
       box height=3000
 `;
-// It starts by itself, and a button plays it.
+// It starts by itself, and a button plays or stops it.
 const automatic = player.replace('loop=true', 'loop=true autoplay=true').replace(' playbackVisibilityThreshold=0.5', '')
-  .replace('  view:', '  action start:\n    paused = false\n  view:')
-  .replace('      text heard', '      button "Play" press=start testId="press"\n      text heard');
+  .replace('  view:', '  action press:\n    paused = !paused\n  view:')
+  .replace('      text heard', '      button "Play" press=press testId="press"\n      text heard');
+const automatics = {
+  both: automatic,
+  starts: automatic.replace(' pause=stopped', ''),
+  covered: automatic.replace('      video', '      column inert=true:\n        video'),
+  // It hears of each start and of no stop.
+  touched: automatic.replace(' autoplay=true', '').replace(' pause=stopped', ' playing=played'),
+  // Another button takes another source and back.
+  sources: automatic.replace('  state heard', '  state other = false\n  state heard').replace('"/sound.wav"', '(other ? "/sound.wav?2" : "/sound.wav")')
+    .replace('  action press:', '  action next:\n    other = !other\n  action press:')
+    .replace('      text heard', '      button "Next" press=next testId="next"\n      text heard'),
+};
 const stopped = `component App:
   state paused = false
   state at = 0
@@ -610,12 +621,24 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
-  // The page's own `paused` undoes a start by `autoplay`, and no action hears of it.
-  for (const [app,act] of [['both','nothing'],['both','a click beside it'],['both','Play'],['both','Play first'],['starts','nothing'],['starts','Play']]) test([engine,mode,'a start by autoplay is no choice','hears '+app,act].join('/'),async()=>{
-    const origin=site(publication('media','automatic-'+app,mode,app==='both'?automatic:automatic.replace(' pause=stopped','')),'script');
+  // The page's own `paused` undoes a start by `autoplay`, and no action hears of it. A press
+  // also stops a start that waits for its sound.
+  for (const [app,act,says,stops] of [
+    ['both','nothing','',true],
+    ['covered','nothing','',true],
+    ['both','a click beside it','',true],
+    ['both','Play','play;',false],
+    ['both','Play first','play;',false],
+    ['both','Play twice','',true],
+    ['sources','Play','play;',false],
+    ['starts','nothing','',true],
+    ['starts','Play','play;',false],
+    ['touched','Play first','play;',true],
+  ]) test([engine,mode,'the page stops an early start','hears '+app,act].join('/'),async()=>{
+    const origin=site(publication('media','automatic-'+app,mode,automatics[app]),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage(),loaded=Promise.withResolvers();
     try {
-      await page.route('**/sound.wav',async route=>{await loaded.promise;await route.fulfill({contentType:'audio/wav',body:sound});});
+      await page.route('**/sound.wav*',async route=>{await loaded.promise;await route.fulfill({contentType:'audio/wav',body:sound});});
       // The browser takes an evaluation for an act of a person.
       await page.addInitScript(()=>{for(const type of ['playing','pause'])document.addEventListener(type,()=>console.log(type),true);});
       const said=type=>page.waitForEvent('console',message=>message.text()===type);
@@ -627,20 +650,26 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         const {x,y,height}=await video.boundingBox();
         await page.mouse.click(x+8,y+height+200);
       }
+      if(app==='touched')await video.evaluate(n=>{n.play();});
       if(act==='Play first')await click(page);
       loaded.resolve();
       await plays;
-      if(act==='Play')await click(page);
-      const stops=said('pause');
+      if(app==='sources')for(let turns=0;turns<2;turns++)await page.getByTestId('next').click();
+      for(let presses=act==='Play twice'?2:act==='Play'?1:0;presses;presses--)await click(page);
+      // Another source drops the report of the stop.
+      const paused=app==='sources'||said('pause');
       origin.release();
-      await stops;
-      const pressed=act.startsWith('Play');
-      if(pressed){
+      await paused;
+      if(!stops){
         await heard.filter({hasText:'play;'}).waitFor();
         // Another command would report before the next time does.
         await video.evaluate(n=>new Promise(done=>n.addEventListener('timeupdate',done,{once:true})));
       }
-      expect([await heard.textContent(),await video.evaluate(n=>n.paused)]).toEqual(pressed?['play;',false]:['',true]);
+      expect([await heard.textContent(),await video.evaluate(n=>n.paused)]).toEqual([says,stops]);
+      if(!stops&&app!=='starts'){
+        await video.evaluate(n=>n.pause());
+        await heard.filter({hasText:'play;pause;'}).waitFor();
+      }
     } finally {loaded.resolve();origin.close();await browser.close();}
   },15000);
 

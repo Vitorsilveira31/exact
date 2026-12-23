@@ -232,30 +232,34 @@ impl ColdControls {
         // wait in the log are counted. A first `play` can come from `autoplay`, unless a person
         // just used the player: a browser that blocks it leaves the start to them. The player's
         // own buttons send the page no event, so the pointer or the focus on it tells that.
+        // Before the script, `_early` tells whether the element stopped. While an event is sent,
+        // it is what that event tells.
         let mut types = kinds.clone();
         let (mut choice, mut chosen) = Default::default();
         if early.commands() {
             let plays = choose(
                 early.autoplay,
-                "type==='pause'||type==='play'&&(!n.autoplay||n._early!==undefined||navigator.userActivation?.isActive&&n.matches(':hover,:focus-within'))?'plays':",
-                "type==='pause'||type==='play'?'plays':",
+                "halted||type==='play'&&(!n.autoplay||n._early!==undefined||navigator.userActivation?.isActive&&n.matches(':hover,:focus-within'))?'plays':",
+                "halted||type==='play'?'plays':",
             );
             types.extend(["pause", "play"].into_iter().filter(|_| early.playback));
             types.extend(early.times.then_some("seeking"));
             choice = format!(
-                "const choice={}{}0;if(choice)load[choice]=(load[choice]|0)+1;",
+                "{}const choice={}{}0;if(choice)load[choice]=(load[choice]|0)+1;{}",
+                pick(
+                    early.playback,
+                    "const halted={play:false,playing:false,pause:true,ended:true}[type];"
+                ),
                 pick(early.times, "type==='seeking'?'moves':"),
                 pick(early.playback, plays),
+                pick(early.playback, "if(halted!==undefined)n._early=halted;"),
             );
             chosen = "if(choice)load[choice]--;";
         }
-        // Before the script, `_early` tells whether the element stopped. While an event is sent,
-        // it is what that event tells.
-        choice.push_str(pick(early.playback, "const halted={play:false,playing:false,pause:true,ended:true}[type];if(halted!==undefined)n._early=halted;"));
-        // A command of the page ends what `autoplay` started.
+        // A stop of the page takes back each start before it, up to the next choice of a person.
         let undone = pick(
-            early.autoplay,
-            "&&(halted!==false||!load.given||load.plays)",
+            early.playback,
+            "&&(halted!==false||load.stop!==(load.plays|0))",
         );
         let load = choose(
             early.commands(),

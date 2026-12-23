@@ -55,6 +55,21 @@ function mediaPlay(el, st) {
 function mediaSyncPlayback(el, st) {
   if (st.retired) return;
   const props = st.props;
+  /*media.auto{*/
+  // The page's own `paused` undoes a start by `autoplay`. No action hears of it, nor of the stop.
+  if (props.paused && st.applied === mediaInitial && !el._load?.plays) {
+    if (!el.paused) {
+      const undone = new AbortController();
+      for (const type of ['play', 'playing', 'pause', 'emptied']) el.addEventListener(type, e => {
+        e.stopImmediatePropagation();
+        if (type === 'pause' || type === 'emptied') undone.abort();
+      }, { capture: true, signal: undone.signal });
+    }
+    el._early = undefined;
+    if (el._load) el._load.stop = 0;
+    el.pause();
+  }
+  /*}else{*//*}media.auto*/
   if (mediaInactive(el)) {
     if (!el.paused) {
       /*media.early{*/
@@ -83,21 +98,22 @@ function mediaSyncPlayback(el, st) {
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
     /*media.early{*/
+    const load = el._load;
+    // A start from before a stop of the page reaches no action. `stop` counts the later choices.
+    if (paused && load) load.stop = load.plays | 0;
     // An early event of this source tells what the element already does. A choice that a person
     // made after this command stays.
-    if (el._load?.plays || paused === el._early) return;
-    /*}else{*//*}media.early*/
-    /*media.auto{*/
-    // A start by `autoplay` counts until the first command. No action hears of it later, nor of
-    // the stop that undoes it.
-    el._early = undefined;
-    if (el._load) el._load.given = true;
-    if (paused && st.applied === mediaInitial && !el.paused) el.addEventListener('pause', e => {
-      if (st.props.src === props.src) e.stopImmediatePropagation();
-    }, { once: true, capture: true });
-    /*}else{*//*}media.auto*/
+    if (load?.plays || paused === el._early) return;
+    // A later press in the log can ask for the opposite. What the last one leaves counts.
+    queueMicrotask(() => {
+      if (st.retired || st.paused !== paused) return;
+      if (paused) el.pause();
+      else mediaPlay(el, st);
+    });
+    /*}else{*/
     if (paused) el.pause();
     else mediaPlay(el, st);
+    /*}media.early*/
   }
 }
 
