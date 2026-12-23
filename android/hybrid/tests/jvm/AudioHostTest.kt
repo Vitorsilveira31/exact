@@ -19,7 +19,13 @@ object AudioHostTest {
     private const val COVERED = 1 shl 6
     private const val SONG = "https://example.com/song.mp3?token=secret"
 
-    private class Row(val flags: Int, val volume: Float = 1f, val rate: Float = 1f, val src: String = SONG)
+    private class Row(
+        val flags: Int,
+        val volume: Float = 1f,
+        val rate: Float = 1f,
+        val src: String = SONG,
+        val node: Int = 7,
+    )
 
     private val files = Files.createTempDirectory("exact-audio").toFile()
     private val context = object : Context() {
@@ -108,6 +114,24 @@ object AudioHostTest {
         send()
         expect(again, "web $SONG", "volume 1.0", "loop false", "start", "release")
 
+        // Each node keeps a player of its own.
+        val gust = Row(0, src = "https://example.com/gust.ogg", node = 8)
+        send(Row(0), gust)
+        val (gone, kept) = MediaPlayer.made.takeLast(2)
+        for (player in listOf(gone, kept)) {
+            player.prepared()
+            player.calls.clear()
+        }
+        send(Row(0, volume = 0.5f), gust)
+        expect(gone, "volume 0.5", "loop false")
+        expect(kept, "volume 1.0", "loop false")
+        send(gust)
+        expect(gone, "release")
+        expect(kept, "volume 1.0", "loop false")
+        check(kept.playing) { "a sound must go on when another one leaves" }
+        send()
+        expect(kept, "release")
+
         val saved = File(files, "data/song.mp3")
         saved.parentFile.mkdirs()
         saved.writeText("a saved song")
@@ -131,7 +155,7 @@ object AudioHostTest {
         val buf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
         buf.putInt(0x45584155).putInt(rows.sumOf { 24 + it.src.length })
         for (row in rows) {
-            buf.putInt(7).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(row.rate)
+            buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(row.rate)
             buf.putInt(row.src.length).put(row.src.toByteArray())
         }
         buf.flip()

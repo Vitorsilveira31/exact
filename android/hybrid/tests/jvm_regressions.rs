@@ -616,6 +616,12 @@ object PlainStubParityTest {
                 "javap action and motion bridges",
             );
             assert!(bases.contains("AudioActivity extends exact.android.HapticActivity"));
+            for (callback, on_screen) in [("onStart", "iconst_1"), ("onStop", "iconst_0")] {
+                let (_, body) = bases.split_once(&format!(" {callback}();\n")).unwrap();
+                let body = body.split("\n\n").next().unwrap();
+                assert!(body.contains("ExactAudioHost.setOnScreen:"), "{callback}");
+                assert!(body.contains(on_screen), "{callback}");
+            }
             assert!(bases.contains("HapticActivity extends exact.android.MotionActivity"));
             assert!(bases.contains("MotionActivity extends exact.android.PageActivity"));
             assert!(bases.contains("HapticNative.take:"));
