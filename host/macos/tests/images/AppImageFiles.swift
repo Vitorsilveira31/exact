@@ -93,6 +93,7 @@ extension MacImageLoader {
     try large.truncate(atOffset: 16 * 1024 * 1024 + 1)
     try large.close()
     refused(name, NSCocoaErrorDomain, CocoaError.fileReadCorruptFile.rawValue)
+    precondition(loader.appFiles.url(name) != nil, "a player has the size limit of an image")
     try Data().write(to: path)
     refused(name, NSCocoaErrorDomain, CocoaError.fileReadCorruptFile.rawValue)
     try Data("invalid".utf8).write(to: path)

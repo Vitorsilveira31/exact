@@ -446,7 +446,8 @@ web, iOS, Android and macOS. If the app declares an origin collection,
 `exact check macos` requires you to omit `controls` or set it to the
 literal `false`. On iOS, macOS and Android, remote videos use `http` or
 `https` URLs, and bundled video files must be `.mp4` or `.m4v`. A video
-can also play a file from the app's own storage, such as
+can also play a file that native code in the app put in its
+`app:/data/`, `app:/cache/` or `app:/tmp/` folder, such as
 `app:/data/movie.mp4`. On iOS, `audio` can too.
 
 ```contract

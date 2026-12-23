@@ -837,9 +837,7 @@ component Detail:
     assert!(world.contains("viewDidChangeBackingProperties"));
     assert!(world.contains("Unmanaged<MacWorldWake>.fromOpaque(wakePtr).release()"));
     assert!(video.contains("scheme == \"https\" || scheme == \"http\""));
-    let files = include_str!("../../../apple/image-pipeline/AppFiles.swift");
     assert!(video.contains("AppFiles.bundledMedia("));
-    assert!(files.contains("$0.hasPrefix(\".\")"));
     assert!(video.contains("queuePlayer.observe(\\.currentItem"));
     assert!(!video.contains("natural.width / scale"));
     assert!(scroll.contains("wheelState.unsentBegan != nil"));

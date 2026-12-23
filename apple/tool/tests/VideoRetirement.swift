@@ -213,9 +213,12 @@ extension SceneVideoView {
     waitFor("saved video did not play") {
       queue.currentItem?.status == .readyToPlay && queue.rate > 0 && playerLayer.isReadyForDisplay
     }
-    for name in ["missing.mp4", "../tmp/\(kept.lastPathComponent)", ""] {
-      configure(source: "app:/tmp/\(name)", flags: 5, fit: 0, label: "")
-      precondition(player == nil, "\(source) opened a file")
+    // The empty source leaves the view as the next check expects it.
+    for name in [
+      "app:/tmp/missing.mp4", "app:/tmp/../tmp/\(kept.lastPathComponent)", "app:/tmp/", "",
+    ] {
+      configure(source: name, flags: 5, fit: 0, label: "")
+      precondition(player == nil, "\(name) opened a file")
     }
   }
 }

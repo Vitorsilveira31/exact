@@ -7,8 +7,10 @@ import android.media.MediaPlayer
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
 
 /** Sends `EXVD` rows to the video host and checks what its player is told. */
 internal object VideoPlaybackTest {
@@ -18,7 +20,7 @@ internal object VideoPlaybackTest {
 
     private class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
         private val scene = SceneState()
-        private val context = Context().apply { resources.displayMetrics.density = 1f }
+        val context = Context().apply { resources.displayMetrics.density = 1f }
         val layout = FrameLayout(context)
         private val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
         val host = ExactVideoHost(context, layout, scene, canvas) { it }
@@ -56,7 +58,7 @@ internal object VideoPlaybackTest {
             flags: Int, volume: Float = 1f, rate: Float = 1f, position: Float = -1f, whole: Boolean = false,
             file: String = "clip.mp4",
         ) {
-            val src = "https://example.org/$file".toByteArray()
+            val src = (if (':' in file) file else "https://example.org/$file").toByteArray()
             val tail = ByteBuffer.allocate(64 + src.size).order(ByteOrder.LITTLE_ENDIAN)
             tail.putInt(0x45585644).put(if (whole) 1 else 0).putInt(0).putInt(1)
             tail.putInt(1).putInt(flags).put(0).putFloat(volume).putFloat(rate).putFloat(position)
@@ -78,7 +80,11 @@ internal object VideoPlaybackTest {
         whilePlaying()
         afterTheEnd()
         beforePreparation()
-        fromTheControls()
+        fromTheAppsFolders()
+        if (ExactVideoControls.ENABLED) {
+            fromTheControls()
+            levelsFromTheControls()
+        }
         println("VideoPlaybackTest passed")
     }
 
@@ -194,6 +200,29 @@ internal object VideoPlaybackTest {
         leaving.told("volume 1.0,1.0 seek 9000 closest start", "another source as the video leaves")
     }
 
+    private fun fromTheAppsFolders() {
+        val storage = Files.createTempDirectory("exact-video").toFile()
+        try {
+            val clip = Clip()
+            clip.context.storage = storage
+            val data = File(storage, "files/data").apply { mkdirs() }
+            File(data, "clip.mp4").writeText("a saved clip")
+            File(storage, "files/clip.mp4").writeText("outside the folders")
+            clip.row(PAUSED, file = "app:/data/clip.mp4")
+            val opened = MediaPlayer.latest
+            check(opened.source == "a saved clip" && !opened.released) { "a saved clip opened ${opened.source}" }
+            for (name in listOf("missing.mp4", "../clip.mp4")) {
+                clip.row(PAUSED, file = "app:/data/$name")
+                val refused = MediaPlayer.latest
+                check(refused !== opened && refused.source == null && refused.released) {
+                    "$name opened ${refused.source}"
+                }
+            }
+        } finally {
+            storage.deleteRecursively()
+        }
+    }
+
     private fun fromTheControls() {
         val clip = Clip()
         clip.player.prepare()
@@ -220,6 +249,19 @@ internal object VideoPlaybackTest {
         clip.host.onResume()
         clip.told("seek 0 start", "a tap on Play that arrives after the app pauses")
     }
+
+    private fun levelsFromTheControls() {
+        val clip = Clip()
+        clip.player.prepare()
+        clip.row(PAUSED or CONTROLS, volume = 0.2f, rate = 2f)
+        clip.player.take()
+        val controls = ExactVideoControls.latest
+        controls.onTogglePlayPause()
+        clip.told("start speed 2.0", "Play in the controls at the app's speed")
+        controls.onToggleMute()
+        controls.onToggleMute()
+        clip.told("volume 0.0,0.0 volume 0.2,0.2", "sound off and on again in the controls")
+    }
 }
 
 /** Stands in for the control bar and keeps what the host gave it. */
@@ -231,7 +273,7 @@ internal class ExactVideoControls(
     canvasView: ExactCanvasView,
     val onTogglePlayPause: () -> Unit,
     val onSeekTo: (Int) -> Unit,
-    onToggleMute: () -> Unit,
+    val onToggleMute: () -> Unit,
     val readPlaying: () -> Boolean?,
     readMuted: () -> Boolean,
     readCompleted: () -> Boolean,

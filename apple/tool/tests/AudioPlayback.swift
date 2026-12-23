@@ -11,7 +11,7 @@ extension SceneAudioView {
     try AVAudioFile(forWriting: file, settings: output.settings).write(from: buffer)
     precondition(Self.url(bundled, bundle: bundle) == file.resolvingSymlinksInPath())
     precondition(Self.url("app:/../quiet.wav", bundle: bundle) == nil)
-    // A file the app keeps comes before a bundled one with the same name.
+    // A bundled file with the same name never stands in for a file that the app keeps.
     let folder = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let kept = folder.appendingPathComponent("\(UUID().uuidString).wav")
@@ -24,6 +24,10 @@ extension SceneAudioView {
       at: file, to: duplicate.appendingPathComponent(kept.lastPathComponent))
     let source = "app:/tmp/\(kept.lastPathComponent)"
     precondition(Self.url(source, bundle: bundle) == kept.resolvingSymlinksInPath())
+    try FileManager.default.copyItem(at: file, to: duplicate.appendingPathComponent("gone.wav"))
+    precondition(
+      Self.url("app:/tmp/gone.wav", bundle: bundle) == nil,
+      "a bundled file played for a missing one")
     precondition(Self.url("app:/tmp/../\(kept.lastPathComponent)", bundle: bundle) == nil)
     precondition(Self.url("https://example.org/song.mp3")?.scheme == "https")
     resume()

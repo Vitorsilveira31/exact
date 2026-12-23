@@ -4,6 +4,8 @@ import android.content.Context;
 import android.net.Uri;
 import android.view.Surface;
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,6 +23,9 @@ public class MediaPlayer {
     public final List<String> calls = new ArrayList<>();
     public boolean playing;
     public int position;
+    /** The address, or the text read from the file. */
+    public String source;
+    public boolean released;
     private boolean looping;
     private PlaybackParams params = new PlaybackParams();
     private OnPreparedListener prepared;
@@ -42,14 +47,17 @@ public class MediaPlayer {
 
     public void setAudioAttributes(AudioAttributes attributes) {}
     public void setDataSource(FileDescriptor file, long offset, long length) {}
-    public void setDataSource(Context context, Uri uri) {}
+    public void setDataSource(FileDescriptor file) throws IOException {
+        source = new String(new FileInputStream(file).readAllBytes());
+    }
+    public void setDataSource(Context context, Uri uri) { source = uri.toString(); }
     public void setSurface(Surface surface) {}
     public void setOnPreparedListener(OnPreparedListener l) { prepared = l; }
     public void setOnCompletionListener(OnCompletionListener l) { completion = l; }
     public void setOnErrorListener(OnErrorListener l) {}
     public void setOnVideoSizeChangedListener(OnVideoSizeChangedListener l) {}
     public void prepareAsync() {}
-    public void release() {}
+    public void release() { released = true; }
     public int getVideoWidth() { return 0; }
     public int getVideoHeight() { return 0; }
     public int getDuration() { return 60_000; }
