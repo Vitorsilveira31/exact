@@ -401,14 +401,7 @@ pub(crate) fn project_plan<'p>(
     }
     if crate::control::admission::outside(plan) {
         page.cold_control = Some(false);
-        page.cold = crate::control::ColdControls {
-            routed: page.cold.routed,
-            discrete: page.cold.discrete,
-            mounted_reader: page.cold.mounted_reader,
-            mounted: page.cold.mounted,
-            persisted_text: page.cold.persisted_text,
-            ..Default::default()
-        };
+        page.cold.leave();
     } else {
         let fragment = context.census.fragment.is_some();
         let facts = crate::control::Hooks::for_plan(plan, plan, false, fragment);
