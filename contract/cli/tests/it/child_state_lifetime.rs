@@ -643,6 +643,278 @@ component Feed(id: string, beat: action()):
     assert_eq!(r.timer_due_ms(), None);
 }
 
+/// `Fold` places its `children` in different ways. What they own must run as it does
+/// in the inline expansion, whether one use, three or eight, which the checker can
+/// leave unexpanded. The two folds that own nothing stay shared, and so does every
+/// fold whose body shows them once, under no arm.
+#[test]
+fn what_a_fill_owns_runs_as_it_does_inline_wherever_the_body_shows_it() {
+    const REST: &str = "component Card():
+  slot
+  view:
+    column:
+      children
+component Panel(show: bool):
+  slot
+  view:
+    column:
+      if show:
+        children
+component Ask:
+  resource rows = wait() as shape P[]
+  view:
+    text(rows.length.toString())
+component Tick(beat: action()):
+  action tick:
+    beat()
+  task refresh mount:
+    every(1000, tick)
+  view:
+    text(\"tick\")
+enum Mode =
+  Shut
+  Open
+";
+    // The view under the button, how often each fold runs its child's work at first,
+    // and the shared uses left when three folds hold the child. A body that matches on
+    // an enum is never shared.
+    let views = [
+        ("if open:\n        children", 0, 2),
+        ("if !open:\n        text(\"shut\")\n      else:\n        children", 0, 2),
+        ("match mode:\n        Open:\n          children\n        Shut:\n          text(\"shut\")", 0, 0),
+        ("if open:\n        Card():\n          children", 0, 3),
+        ("Card():\n        if open:\n          children", 0, 3),
+        ("Panel(show=open):\n        children", 0, 3),
+        ("children\n      if open:\n        children", 1, 2),
+        ("children\n      children", 2, 2),
+        ("children", 1, 5),
+        ("Card():\n        children", 1, 6),
+    ];
+    let run = |plan| {
+        let kernel = Kernel::with_monospace();
+        let mut r = Runner::boot(plan, Items, kernel, Default::default(), "/").unwrap();
+        let mut seen = Vec::new();
+        for turn in 0..4 {
+            if turn > 0 {
+                press(&mut r, "f0").unwrap();
+            }
+            let asked = r.take_requests().len();
+            r.advance_timed(f64::from(turn + 1) * 1_000.0);
+            seen.push((asked, text(&r, "beats")));
+        }
+        seen
+    };
+    for (view, first, shared) in views {
+        for (child, asks) in [("Ask()", true), ("Tick(beat=beat)", false)] {
+            for uses in [1, 3, 8] {
+                let folds: String = (0..uses)
+                    .map(|i| format!("      Fold(id=\"f{i}\"):\n        {child}\n"))
+                    .collect();
+                let src = format!(
+                    "type P = {{
+  n: number,
+}}
+component App:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  view:
+    let count = beats.toString()
+    column:
+      text(count, testId=\"beats\")
+{folds}      Fold(id=\"p0\"):
+        text(\"plain\")
+      Fold(id=\"p1\"):
+        text(\"plain\")
+component Fold(id: string):
+  slot
+  state open = false
+  state mode: Mode = Mode.Shut
+  action turn:
+    open = !open
+    mode = mode == Mode.Shut ? Mode.Open : Mode.Shut
+  view:
+    column:
+      button(id, press=turn, testId=id, appearance=\"none\")
+      {view}
+{REST}"
+                );
+                let case = format!("{child} in {view}, used {uses} times");
+                let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                if uses == 3 {
+                    assert_eq!(plan.component_uses.len(), shared, "{case}");
+                }
+                let seen = run(plan);
+                assert_eq!(seen, run(contract::compile_inline(&src).unwrap()), "{case}");
+                let (asked, beats) = if asks {
+                    (first * uses, 0)
+                } else {
+                    (0, first * uses)
+                };
+                assert_eq!(seen[0], (asked, beats.to_string()), "{case}");
+            }
+        }
+    }
+}
+
+/// Eight uses let the checker leave `Fold` unexpanded. A call that cannot expand then
+/// stays shared, and the calls beside it still expand.
+#[test]
+fn a_call_that_cannot_expand_stays_shared_beside_those_that_can() {
+    let page = |last: &str| {
+        let folds = "      Fold(start=false):\n        Ask()\n".repeat(8);
+        format!(
+            "type P = {{
+  n: number,
+}}
+component App:
+  resource late = wait() as shape P[]
+  view:
+    let shut = false
+    column:
+{folds}{last}component Fold(start: bool):
+  slot
+  state open = start
+  view:
+    column:
+      if open:
+        children
+component Card(start: bool):
+  slot
+  state ready = start
+  view:
+    column:
+      text(ready ? \"ready\" : \"waiting\")
+      children
+component Twice():
+  slot
+  view:
+    column:
+      children
+      children
+component Ask:
+  resource rows = wait() as shape P[]
+  view:
+    text(rows.length.toString())
+component Send:
+  mutation sent as shape P
+  action go:
+    send sent = command(\"save\")
+  view:
+    button(\"Send\", press=go, appearance=\"none\")
+"
+        )
+    };
+    for (last, uses, asked) in [
+        // Each copy of a mutation has its own answer.
+        ("Twice():\n        Send()", 0, 1),
+        // An arm cannot unmount a mutation while its answer is out.
+        ("Fold(start=false):\n        Send()", 1, 1),
+        // A state at the root cannot start from a view `let`.
+        ("Fold(start=shut):\n        Ask()", 1, 2),
+        // Expanding `Fold` gives the fill of `Card` a state, so `Card` expands too.
+        (
+            "Card(start=false):\n        text(\"plain\")\n      Card(start=shut):\n        Fold(start=false):\n          Ask()",
+            3,
+            2,
+        ),
+        // A state that a request reads cannot start from another request's answer. The
+        // check that refuses this reads the whole page, so no call expands.
+        ("Fold(start=late.length > 0):\n        Ask()", 9, 10),
+    ] {
+        let src = page(&format!("      {last}\n"));
+        let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{last}: {e:?}"));
+        assert_eq!(plan.component_uses.len(), uses, "{last}");
+        assert_eq!(boot(&src).take_requests().len(), asked, "{last}");
+    }
+}
+
+/// `Twice` shows its `children` two times. The `Fold` it holds expands for its own
+/// child, so `Twice` expands too and each copy keeps its own state. In `Wrap`, that
+/// expansion reaches a second component with state.
+#[test]
+fn a_component_that_shows_an_expanded_child_twice_keeps_two_states() {
+    let src = r#"type P = {
+  n: number,
+}
+component App:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  view:
+    column:
+      Twice():
+        Fold(id="a"):
+          Feed(beat=beat)
+      Twice():
+        Wrap(id="b"):
+          Feed(beat=beat)
+      text(beats.toString(), testId="beats")
+component Twice():
+  slot
+  view:
+    column:
+      children
+      children
+component Wrap(id: string):
+  slot
+  view:
+    column:
+      Fold(id=id):
+        Count():
+          children
+component Count():
+  slot
+  state n = 0
+  action more:
+    n = n + 1
+  view:
+    column:
+      button("more", press=more, testId="more", appearance="none")
+      text(n.toString(), testId="count")
+      children
+component Fold(id: string):
+  slot
+  state open = false
+  action turn:
+    open = !open
+  view:
+    column:
+      button(id, press=turn, testId=id, appearance="none")
+      if open:
+        children
+component Feed(beat: action()):
+  resource rows = wait() as shape P[]
+  action tick:
+    beat()
+  task refresh when true:
+    after(100 + 50, tick)
+  view:
+    text(rows.length.toString(), testId="feed")
+"#;
+    for id in ["a", "b"] {
+        let mut r = boot(src);
+        assert!(r.take_requests().is_empty(), "every fold is closed");
+        press(&mut r, id).unwrap();
+        assert_eq!(texts(&r, "feed").len(), 1, "one copy of `{id}` opens");
+        assert_eq!(r.take_requests().len(), 1);
+        r.advance_timed(1_000.0);
+        assert_eq!(text(&r, "beats"), "1");
+    }
+    let mut r = boot(src);
+    for copy in 0..2 {
+        let key = r.kernel().find_by_test_id("b")[copy];
+        let view = r.kernel().node_by_key(key).unwrap().id;
+        r.dispatch(view, Event::Press).unwrap();
+    }
+    press(&mut r, "more").unwrap();
+    assert_eq!(
+        texts(&r, "count"),
+        ["1", "0"],
+        "each copy counts for itself"
+    );
+}
+
 #[test]
 fn a_childs_task_needs_the_outer_arm_the_match_and_its_own_gate() {
     let src = r#"enum Mode =

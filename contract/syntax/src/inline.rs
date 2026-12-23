@@ -339,7 +339,7 @@ pub fn expand_selective_sites(
             ascribe_use_args(&mut c.view, file, &declarations);
         }
     }
-    let (mut expanded, mut errors) = expand_prepared(&called, flags, Some(compiled), sites);
+    let (mut expanded, mut errors) = owned::expand_prepared(&called, flags, Some(compiled), sites);
     expanded.body_instances = body_instances;
     ascribe_use_args(&mut expanded.root.view, file, &declarations);
     calls::hygiene(&mut expanded.root.actions, &records);
@@ -424,17 +424,19 @@ fn expand_with_sites(
     // Same-component calls first, each in its own component's scope (LLP
     // 1089 D7): lifting then substitutes caller and callee alike.
     let (called, mut called_errors) = calls::expand_file(file);
-    let (expanded, mut errors) = expand_prepared(&called, flags, compiled, None);
+    let (expanded, mut errors) = owned::expand_prepared(&called, flags, compiled, None);
     called_errors.append(&mut errors);
     (expanded, called_errors)
 }
 
-fn expand_prepared(
+/// One expansion, which also inlines the retained calls at `unshared`.
+fn expand_once(
     file: &File,
     (capture_callers, mode): (bool, Expansion),
     compiled: Option<&BTreeSet<String>>,
     compiled_sites: Option<&KeepSite<'_>>,
-) -> (Expanded, Vec<SyntaxError>) {
+    unshared: &BTreeSet<crate::Span>,
+) -> (Expanded, Vec<SyntaxError>, owned::Calls) {
     let Some(source) = file.components.first() else {
         return (
             Expanded::default(),
@@ -443,6 +445,7 @@ fn expand_prepared(
                 message: "a file needs a component".into(),
                 span: crate::Span::point(1, 1),
             }],
+            Default::default(),
         );
     };
     // Expansion replaces the view; retain only the root declarations here.
@@ -546,6 +549,10 @@ fn expand_prepared(
         decided_arms: false,
         compiled,
         compiled_sites,
+        unshared,
+        calls: Default::default(),
+        parted_slots: std::cell::OnceCell::new(),
+        lets: BTreeSet::new(),
         popover_child: false,
         errors: Vec::new(),
         missing_injects: HashMap::new(),
@@ -617,7 +624,7 @@ fn expand_prepared(
         unexpanded: BTreeSet::new(),
         decided_arms: ctx.decided_arms,
     };
-    (expanded, errors)
+    (expanded, errors, ctx.calls)
 }
 
 /// What inlining carries down the tree besides the substitution.
@@ -692,6 +699,13 @@ struct Ctx<'a> {
     /// Components kept as `Node::Use` for compiled-once lowering.
     compiled: Option<&'a BTreeSet<String>>,
     compiled_sites: Option<&'a KeepSite<'a>>,
+    /// Calls to inline although their component is in `compiled`.
+    unshared: &'a BTreeSet<crate::Span>,
+    calls: owned::Calls,
+    /// The slot components that pass `owned::parts_fill`.
+    parted_slots: std::cell::OnceCell<BTreeSet<String>>,
+    /// The name of every view `let` so far.
+    lets: BTreeSet<String>,
     popover_child: bool,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
@@ -733,49 +747,10 @@ struct Fill {
 impl Ctx<'_> {
     fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
         self.compiled.is_some_and(|set| set.contains(name))
+            && !self.unshared.contains(&span)
             && self
                 .compiled_sites
                 .is_none_or(|keep| keep(name, span, popover))
-    }
-
-    // A framed child owns its state. An inlined child needs the arms around `children`
-    // on the stack when we lift its state, request or task (LLP 1017 P4c, 1191 S4b).
-    fn lifts_owned(&self, children: &[Node]) -> bool {
-        if children.is_empty() {
-            return false;
-        }
-        let mut pending = vec![(children, self.popover_child)];
-        let mut seen = BTreeSet::new();
-        while let Some((nodes, popover)) = pending.pop() {
-            for node in nodes {
-                let child_popover = match node {
-                    Node::Element { attrs, .. } => is_popover(attrs),
-                    _ => popover,
-                };
-                for list in node.child_lists().filter(|list| !list.is_empty()) {
-                    pending.push((list, child_popover));
-                }
-                match node {
-                    Node::Use { name, span, .. } if !self.retained(name, *span, popover) => {
-                        let Some(&index) = self.component_index.get(name.as_str()) else {
-                            continue;
-                        };
-                        if seen.insert((index, popover)) {
-                            let c = &self.file.components[index];
-                            if owned::owns(c) {
-                                return true;
-                            }
-                            pending.push((&c.view, popover));
-                        }
-                    }
-                    Node::Children { .. } | Node::Slot { .. } if self.fill.is_some() => {
-                        return true
-                    }
-                    _ => {}
-                }
-            }
-        }
-        false
     }
 
     /// A fresh region tag.
@@ -992,8 +967,11 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if ctx.retained(name, *span, ctx.popover_child) && !ctx.lifts_owned(children) => {
+            } if ctx.retained(name, *span, ctx.popover_child) && !ctx.lifts_state(children) => {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
+            }
+            Node::Use { span, .. } if !ctx.unshared.is_empty() => {
+                owned::inline_beside_unshared(n, *span, subst, ctx, &mut out)
             }
             Node::Use { .. } => {
                 out.extend(use_node::inline_use(n, subst, ctx)?);

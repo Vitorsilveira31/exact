@@ -3,8 +3,8 @@
 //! within small debug-thread stack budgets (`stack_depth`).
 
 use super::{
-    expand_prepared, inline_nodes, map_attr_value, map_positional, rename_nodes, renamed_locals,
-    subst_expr, Ctx, Instance, Subst,
+    inline_nodes, map_attr_value, map_positional, rename_nodes, renamed_locals, subst_expr, Ctx,
+    Instance, Subst,
 };
 use crate::ast::vnext::{EnumMatchArm, MatchPattern, OutcomeSubject, ViewMatchArm};
 use crate::{Attr, Expr, File, Node, Span, SyntaxError};
@@ -35,7 +35,8 @@ pub(super) fn inline_non_compiled_body_uses(
         }
         let body = c.clone();
         let root = std::mem::replace(&mut called.components[0], body);
-        let (sub_ex, mut sub_err) = expand_prepared(called, flags, Some(compiled), sites);
+        let (sub_ex, mut sub_err) =
+            super::owned::expand_prepared(called, flags, Some(compiled), sites);
         called.components[0] = root;
         let c = &mut called.components[idx];
         if sub_err.is_empty()
@@ -220,7 +221,10 @@ pub(super) fn inline_compiled_use(
     let children = if children.is_empty() {
         Vec::new()
     } else {
-        inline_nodes(children, subst, ctx)?
+        let before = ctx.lifted_work();
+        let fill = inline_nodes(children, subst, ctx)?;
+        ctx.check_fill(name, span, before);
+        fill
     };
     out.push(Node::Use {
         name: name.to_owned(),
@@ -243,6 +247,7 @@ pub(super) fn inline_let(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let value = subst_expr(value, subst);
+    ctx.lets.insert(name.to_owned());
     let body = inline_nodes(body, subst, ctx)?;
     out.push(Node::Let {
         name: name.to_owned(),

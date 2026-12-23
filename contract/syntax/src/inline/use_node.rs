@@ -1170,27 +1170,8 @@ fn share_view_props(
     Ok(())
 }
 
-// The least fixed point matters for cycles: a slot reached again through a
-// recursive component only renders a fill if another path reaches `children`.
-// Each component is scanned once per newly proven renderer, so empty fills
-// cannot cause an unbounded recursive search during the depth preflight.
 pub(super) fn discarded_slots(file: &crate::File) -> BTreeSet<String> {
-    let mut rendered = BTreeSet::new();
-    loop {
-        let mut changed = false;
-        for component in &file.components {
-            if component.slot
-                && !rendered.contains(&component.name)
-                && renders_fill(&component.view, &rendered)
-            {
-                rendered.insert(component.name.clone());
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    let rendered = slot_components(file, renders_fill);
     file.components
         .iter()
         // A slotless component renders no fill either: its children are an
@@ -1198,6 +1179,30 @@ pub(super) fn discarded_slots(file: &crate::File) -> BTreeSet<String> {
         .filter(|component| !component.slot || !rendered.contains(&component.name))
         .map(|component| component.name.clone())
         .collect()
+}
+
+/// The slot components whose views pass `includes`, which reads the set found so far.
+///
+/// The least fixed point matters for cycles: a slot reached again through a
+/// recursive component only passes if another path does. Each component is
+/// scanned once per newly found one, so empty fills cannot cause an unbounded
+/// recursive search during the depth preflight.
+pub(super) fn slot_components(
+    file: &crate::File,
+    includes: impl Fn(&[Node], &BTreeSet<String>) -> bool,
+) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    loop {
+        let before = found.len();
+        for component in file.components.iter().filter(|c| c.slot) {
+            if !found.contains(&component.name) && includes(&component.view, &found) {
+                found.insert(component.name.clone());
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
 }
 
 fn renders_fill(nodes: &[Node], rendered: &BTreeSet<String>) -> bool {
