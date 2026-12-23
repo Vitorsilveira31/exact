@@ -593,6 +593,7 @@ fn undefined_names(script: &str) -> Vec<String> {
         setTimeout structuredClone undefined window";
     let allocator = oxc_allocator::Allocator::default();
     let parsed = oxc_parser::Parser::new(&allocator, script, oxc_span::SourceType::mjs()).parse();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let built = oxc_semantic::SemanticBuilder::new().build(&parsed.program);
     let names = built.semantic.scoping().root_unresolved_references();
     let names = names.iter().map(|(name, _)| name.as_str().to_owned());
@@ -710,6 +711,16 @@ fn each_split_route_publishes_what_its_view_uses() {
         "        button \"Next\" press=next\n        for i in range(5) key=i:\n          text `row ${i} of ${count}`\n",
     );
     template(&list.replace("\n  second", "\n    second"));
+    // Rows that show a writable string update through `leaf`, which only their page's view uses.
+    let words = two_pages(
+        "",
+        "",
+        "  state word = \"a\"\n  action next:\n    word = word + \"b\"\n",
+        "        button \"Next\" press=next\n        for i in range(5) key=i:\n          text word\n",
+    );
+    for words in [words.replace("\n  second", "\n    second"), words] {
+        template(&words);
+    }
     let mut selection = two_pages(
         "tab ",
         "",

@@ -93,3 +93,23 @@ fn only_passive_resource_items_elide_scopes_in_release() {
         assert_eq!(crate::bindings::scoped(&plan), scoped, "{to}");
     }
 }
+
+#[test]
+fn a_row_depends_on_the_arguments_of_its_components() {
+    // Two uses keep the component. The compiler inlines one.
+    let depends = |label: &str| {
+        let compiled = fixture(&format!(
+            "component App:\n  state word = \"a\"\n  derive loud = `${{word}}!`\n  action next:\n    word = `${{word}}b`\n  view:\n    column:\n      button \"Next\" press=next\n      Badge(label={label})\n      Badge(label=\"fixed\")\n      for i in range(3) key=i:\n        text word\ncomponent Badge(label: string):\n  view:\n    text label\n"
+        ));
+        let plan = Plan::new(&compiled);
+        plan.facts.binding_graph.set(true);
+        assert!(enabled(&plan), "{label}");
+        let (codes, _) = crate::bindings::codes(&plan, Some(NodesId(0)), None);
+        crate::bindings::subtree_inputs(&plan, codes, &Default::default(), false)
+            .unwrap()
+            .contains(&"s0".into())
+    };
+    assert!(!depends("\"fixed\""));
+    assert!(depends("word"));
+    assert!(depends("loud"));
+}

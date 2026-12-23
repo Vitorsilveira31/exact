@@ -151,6 +151,14 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
 pub(crate) fn enabled(plan: &Plan) -> bool {
     !crate::viewport_list::enabled(plan) && crate::bindings::scoped(plan) && !slots(plan).is_empty()
 }
+/// Whether a row can leave the slot out of its inputs. A leaf updates without its row, but a
+/// component reads its arguments only when its row is drawn.
+pub(crate) fn outside_rows(plan: &Plan, id: u32) -> bool {
+    enabled(plan)
+        && slots(plan).contains(&id)
+        && !active::component_args(plan)
+            .any(|argument| active::access(plan, argument, Opcode::LoadSlot).contains(&id))
+}
 pub(crate) fn indices(plan: &Plan, codes: &[exact_plan::Code]) -> Vec<usize> {
     if !enabled(plan) {
         return vec![];

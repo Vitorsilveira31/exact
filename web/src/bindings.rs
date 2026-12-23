@@ -144,12 +144,20 @@ pub(crate) fn selection(plan: &Plan) -> (bool, bool) {
     selection_by(plan, graph_controls)
 }
 
-/// The derive cache and the binding graph of a whole app. Recorded, so `scoped` answers for it.
-pub(crate) fn graph(plan: &Plan) -> (bool, bool) {
-    let (derives, mut graph) = selection(plan);
-    graph |= crate::resource::sources::platforms(plan) || crate::mode::retained(plan);
-    plan.facts.binding_graph.set(graph);
-    (derives, graph)
+/// Record on the app whether it caches derives and whether it needs a binding graph.
+pub(crate) fn select_graph(app: &Plan) {
+    let (derives, mut graph) = selection(app);
+    graph |= crate::resource::sources::platforms(app) || crate::mode::retained(app);
+    app.facts.derive_cache.set(derives);
+    app.facts.binding_graph.set(graph);
+}
+
+/// Give a selected view its app's decisions. The pages and templates of a split run in one
+/// session, so they must agree.
+pub(crate) fn share_graph(app: &Plan, view: &Plan) {
+    view.facts.derive_cache.set(app.facts.derive_cache.get());
+    view.facts.binding_graph.set(app.facts.binding_graph.get());
+    let _ = view.facts.binding_instances.set(instances(app));
 }
 
 /// The controls that select the graph: one only the row patcher writes, or any control that
@@ -194,13 +202,16 @@ pub(crate) fn scoped(plan: &Plan) -> bool {
     plan.facts.cold_region.is_none()
         && !crate::binding_elide::passive_lists(plan)
         && plan.facts.binding_graph.get()
-        && *plan.facts.binding_instances.get_or_init(|| {
-            plan.slots.iter().any(|s| s.owner.is_some())
-                || retained_each(plan)
-                || plan.facts.tx_split && crate::list_window::enabled(plan)
-                || crate::leaf_updates::flat_controls(plan)
-                    && !crate::leaf_updates::slots(plan).is_empty()
-        })
+        && instances(plan)
+}
+fn instances(plan: &Plan) -> bool {
+    *plan.facts.binding_instances.get_or_init(|| {
+        plan.slots.iter().any(|s| s.owner.is_some())
+            || retained_each(plan)
+            || plan.facts.tx_split && crate::list_window::enabled(plan)
+            || crate::leaf_updates::flat_controls(plan)
+                && !crate::leaf_updates::slots(plan).is_empty()
+    })
 }
 pub(crate) const EQUALITY: &str = include_str!("cache-equal.js");
 pub(crate) const RUNTIME: &str = include_str!("bindings.js");
@@ -458,9 +469,7 @@ fn version_inputs(
                     continue;
                 }
                 Opcode::LoadSlot
-                    if kind == Version::Full
-                        && crate::leaf_updates::enabled(plan)
-                        && crate::leaf_updates::slots(plan).contains(&id) =>
+                    if kind == Version::Full && crate::leaf_updates::outside_rows(plan, id) =>
                 {
                     continue;
                 }
@@ -639,6 +648,15 @@ pub(crate) fn keep(
     }
 }
 
+fn leaf_inputs(deps: &mut Vec<String>, slots: &[usize]) {
+    for slot in slots {
+        let input = format!("s{slot}");
+        if !deps.contains(&input) {
+            deps.push(input);
+        }
+    }
+}
+
 pub(crate) fn row_plan(
     plan: &Plan,
     id: usize,
@@ -659,9 +677,7 @@ pub(crate) fn row_plan(
         values: mut deps,
         router,
     } = visit_inputs(plan, NodesId(id as u32), scope, all)?;
-    for slot in &fast {
-        deps.push(format!("s{slot}"));
-    }
+    leaf_inputs(&mut deps, &fast);
     if plan.router.is_some()
         && (navigation
             || crate::plan::first_prop(plan, &node, exact_kernel_style::PropId::NavigationKey)
@@ -734,9 +750,7 @@ pub(crate) fn options(
     let (all, navigation) = codes(plan, Some(NodesId(id as u32)), node.arm);
     let fast = crate::leaf_updates::indices(plan, &all);
     let mut deps = subtree_inputs(plan, all, scope, navigation)?;
-    for slot in fast {
-        deps.push(format!("s{slot}"));
-    }
+    leaf_inputs(&mut deps, &fast);
     let body = if scope.flat {
         children
     } else {
