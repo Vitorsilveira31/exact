@@ -39,7 +39,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let texts = |code, arm, each: &mut dyn FnMut(&str)| {
         let mut scope = crate::expr::Scope::at_arm(&guarded, arm);
         scope.finite_items = true;
-        scope.budget = Some(Default::default());
         let found = expr::finite(&guarded, code, &scope, &mut |value| {
             value.as_str().into_iter().for_each(&mut *each);
             Ok(String::new())
