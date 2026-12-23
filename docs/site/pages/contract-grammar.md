@@ -876,8 +876,6 @@ component App:
       button("Grow", press=grow)
 ```
 
-The web refuses this example because `describe` joins two cases with `|`. See [Restrictions on the web](#restrictions-on-the-web).
-
 Use the form in braces anywhere an expression goes. An indented `match` expression works as the result of a `fn` block or one of its `if` branches.
 
 ### Options
@@ -977,10 +975,7 @@ If a child cannot own a request or task, declare it in the root and pass the val
 
 ### Restrictions on the web
 
-The web compiler turns an app into a page with the smallest script that its actions need, and refuses what a script cannot do yet (`web.static-required`):
-
-- A `match` over a value that can change cannot join cases with `|`. Write one case for each string.
-- Some attributes cannot read state. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
+The web compiler turns an app into a page with the smallest script that its actions need, and refuses what a script cannot do yet (`web.static-required`). For example, some attributes cannot read state. See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web).
 
 `exact check web` points to the expression or action the compiler cannot translate.
 
