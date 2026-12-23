@@ -19,17 +19,35 @@ pub(crate) struct Intrinsic {
     has_column_child: bool,
 }
 
+/// Whether an item's margin can be negative. It can take a wrapping row's max-content sum
+/// below the min-content width of its widest item, which bounds it, so the row's max-content
+/// width then reads both.
+pub(crate) fn has_negative_margin(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
+    items.iter().any(|&item| {
+        !tree.style(item).margin.iter().all(|m| match m {
+            LengthValue::Auto => true,
+            LengthValue::Px(v) => *v >= 0.,
+            _ => false,
+        })
+    })
+}
+
 impl Intrinsic {
     pub fn new(
         node: NodeKey,
-        input: IntrinsicInput,
+        mut input: IntrinsicInput,
         ctx: &StepContext<'_>,
         children: BoxChildren,
     ) -> Result<Self, UnitDiagnostic> {
         let space = input.content_space();
+        let style = ctx.tree.style(node);
+        let c = Container::new(style, &space, ctx.tree.calc_table())?;
+        input.max_content_only &= c.main == 1
+            || style.flex_wrap == FlexWrap::Nowrap
+            || !has_negative_margin(ctx.tree, ctx.tree.children(node));
         Ok(Self {
             input,
-            c: Container::new(ctx.tree.style(node), &space, ctx.tree.calc_table())?,
+            c,
             children,
             pending: None,
             sums: [LayoutSum::ZERO; 2],
@@ -75,8 +93,8 @@ impl Intrinsic {
                 None => item.metrics.size[child_inline_axis].unwrap_or(contribution),
             };
             let sum = c.main == 0 && (i == 1 || parent.flex_wrap == FlexWrap::Nowrap);
-            if let Some(base) = basis {
-                if s.flex_grow == 0. && sum {
+            if let Some(base) = basis.filter(|_| sum) {
+                if s.flex_grow == 0. {
                     value = value.min(base);
                 }
                 if s.flex_shrink == 0. {
@@ -207,7 +225,7 @@ impl Intrinsic {
             && self.count > 1
             && parent.flex_wrap != FlexWrap::Nowrap
             && (self.c.inner[1].is_some()
-                || self.c.metrics.max[1].is_some()
+                || self.c.break_height.is_some()
                 || (self.has_baseline_item && !self.has_column_child))
         {
             if !self.measuring_columns {
@@ -299,6 +317,8 @@ fn empty_grid_ok(s: &BoxStyle) -> bool {
         && s.gap[0].is_zero_px()
 }
 
+/// The intrinsic widths of a child in a cold run. Nothing is recorded: the container that
+/// sizes an item by them records that it reads more of the item than its layout.
 pub(crate) fn cold_child_intrinsic(
     ctx: &StepContext<'_>,
     node: NodeKey,
@@ -308,7 +328,7 @@ pub(crate) fn cold_child_intrinsic(
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
 ) -> Option<MinMaxSizes> {
-    if cold.recording_obs() || provisional.is_some() {
+    if provisional.is_some() {
         return None;
     }
     let solver = display.child_solver();
@@ -328,8 +348,8 @@ pub(crate) fn cold_child_intrinsic(
         inline_cache: None,
     };
     let q = QuestionKind::Intrinsic(input);
-    let Ok(FrameAnswer::Intrinsic(sz)) = cold.try_answer(solver, &q, &child_ctx, None, budget)?
-    else {
+    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child_ctx, None, budget))?;
+    let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
         return None;
     };
     Some(sz)
@@ -369,6 +389,14 @@ pub(crate) fn try_answer_simple_intrinsic(
     Some(sizes)
 }
 
+/// Whether a side's padding depends on the containing block's width, which the width probes
+/// below do not have.
+fn padding_reads_width(s: &BoxStyle) -> bool {
+    [s.padding[1], s.padding[3]]
+        .iter()
+        .any(|p| !matches!(p, LengthValue::Px(_)))
+}
+
 /// Pure read-only `min-content` border-box width probe for a simple flex/grid/block/leaf
 /// subtree (zero fragment allocations, zero arena writes). A box with children answers
 /// for its content, whatever its own width (CSS Flexbox 1 §4.5).
@@ -380,6 +408,9 @@ pub(crate) fn simple_min_content_width(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<U> {
+    if padding_reads_width(ctx.tree.style(node)) {
+        return None;
+    }
     let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
@@ -451,6 +482,9 @@ pub(crate) fn simple_max_content_width(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<U> {
+    if padding_reads_width(ctx.tree.style(node)) {
+        return None;
+    }
     if let Some(&(_, cached)) = cold.intrinsic_memos.get(&node) {
         return Some(cached.max_content);
     }
@@ -506,6 +540,81 @@ pub(crate) fn simple_max_content_width(
     }
 }
 
+#[inline]
+pub(crate) fn wraps_as_column(s: &BoxStyle) -> bool {
+    s.flex_wrap != FlexWrap::Nowrap && s.flex_direction == FlexDirection::Column
+}
+
+/// Whether a wrapping column that `counts` is in the flow of `node`, itself included. A box
+/// with more than 64 candidates counts as one that holds it.
+fn finds_wrapping_column(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    left: &mut u8,
+    counts: fn(&dyn LayoutTree, &[NodeKey]) -> bool,
+) -> bool {
+    let info = tree.node_info(node);
+    // The hint includes every wrapping column.
+    if info.hints.intrinsic_depends_on_block == 0 || info.style.display == Display::None {
+        return false;
+    }
+    if *left == 0 || wraps_as_column(info.style) && counts(tree, info.children) {
+        return true;
+    }
+    *left -= 1;
+    let mut kids = info.children.iter();
+    kids.any(|&ch| in_flow(tree.style(ch)) && finds_wrapping_column(tree, ch, left, counts))
+}
+
+pub(crate) fn holds_wrapping_column(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    finds_wrapping_column(tree, node, &mut 64, |_, _| true)
+}
+
+/// Whether a wrapping column in the flow of `node` can break at its own content height once
+/// that is definite: a negative margin takes room back from the items before it.
+#[inline(never)]
+pub(crate) fn breaks_at_content_height(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    finds_wrapping_column(tree, node, &mut 64, has_negative_margin)
+}
+
+/// Whether a box in the flow of `node` can be taller once `node` has a definite height: one
+/// that takes a height, a minimum or a row gap from a percentage. A maximum only lowers
+/// it, and a box of fixed height keeps it whatever is inside.
+pub(crate) fn grows_by_percentage(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    fn walk(tree: &dyn LayoutTree, node: NodeKey, left: &mut u8) -> bool {
+        if !may_read_basis(tree, node, 1) {
+            return false;
+        }
+        let s = tree.style(node);
+        if *left == 0 || s.gap[1].reads_basis(tree.calc_table()) || s.display == Display::Grid {
+            return true;
+        }
+        *left -= 1;
+        tree.children(node).iter().any(|&ch| {
+            let cs = tree.style(ch);
+            if cs.display == Display::None || !in_flow(cs) {
+                return false;
+            }
+            let calc = tree.calc_table();
+            let own = [cs.size[1], cs.min_size[1], cs.flex_basis];
+            let fixed = cs.size[1].is_nonneg_finite_px()
+                && (cs.flex_basis == LengthValue::Auto || !cs.automatic_content_minimum(1));
+            own.iter().any(|v| v.reads_basis(calc) || v.is_stretch())
+                || !fixed && walk(tree, ch, left)
+        })
+    }
+    walk(tree, node, &mut 128)
+}
+
+/// Whether a wrapping column holds a single line: its height is automatic and unbounded.
+/// A flex basis is its height in a column.
+fn wraps_to_one_column(s: &BoxStyle) -> bool {
+    s.flex_direction == FlexDirection::Column
+        && s.size[1] == LengthValue::Auto
+        && s.max_size[1] == LengthValue::Auto
+        && s.flex_basis == LengthValue::Auto
+}
+
 #[allow(clippy::too_many_arguments)]
 fn simple_flex_intrinsic(
     node: NodeKey,
@@ -543,7 +652,7 @@ fn simple_flex_intrinsic(
     );
     if s.display != Display::Flex
         || s.writing != Writing::default()
-        || (s.flex_wrap != FlexWrap::Nowrap && !is_row)
+        || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
         || s.aspect_ratio.is_some()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
@@ -592,17 +701,13 @@ fn simple_flex_intrinsic(
         ZERO
     };
     let sum_min = is_row && s.flex_wrap == FlexWrap::Nowrap;
-    // A negative margin can take a wrapping row's max-content sum below the min-content
-    // width of its widest item, which bounds it.
-    let max_content_only = max_content_only
-        && (!is_row
-            || sum_min
-            || kids.iter().all(|&ch| {
-                let mut margins = tree.style(ch).margin.iter();
-                margins.all(|m| {
-                    matches!(m, LengthValue::Auto) || matches!(m, LengthValue::Px(v) if *v >= 0.)
-                })
-            }));
+    let max_content_only =
+        max_content_only && (!is_row || sum_min || !has_negative_margin(tree, kids));
+    // Such a height can break a wrapping column's lines and so set that column's width. The
+    // caller answers for a height that the boxes around this one give it.
+    let bounds_height = s.size[1] != LengthValue::Auto
+        || s.max_size[1] != LengthValue::Auto
+        || s.flex_basis != LengthValue::Auto;
     let mut sums = [0i64; 2];
     let mut count = 0usize;
 
@@ -625,13 +730,13 @@ fn simple_flex_intrinsic(
             || cs.gutter_extent(0) != ZERO
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
-            || (probe_only
-                && is_row
-                && cs.flex_basis != LengthValue::Auto
-                && !(cs.flex_basis.is_percentage()
-                    || (cs.flex_grow > 0.
-                        && cs.flex_shrink > 0.
-                        && !matches!(cs.flex_basis, LengthValue::Keyword(_)))))
+            || (bounds_height && holds_wrapping_column(tree, ch))
+            || (!is_row
+                && s.flex_wrap != FlexWrap::Nowrap
+                && matches!(
+                    cs.alignment_in(s),
+                    AlignItems::Baseline | AlignItems::LastBaseline
+                ))
         {
             return None;
         }
@@ -760,8 +865,8 @@ fn simple_flex_intrinsic(
         {
             let mut value = csize.unwrap_or(contrib);
             let sum = is_row && (i == 1 || sum_min);
-            if let Some(base) = cbasis {
-                if cs.flex_grow == 0. && sum {
+            if let Some(base) = cbasis.filter(|_| sum) {
+                if cs.flex_grow == 0. {
                     value = value.min(base);
                 }
                 if cs.flex_shrink == 0. {

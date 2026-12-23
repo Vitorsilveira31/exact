@@ -122,6 +122,9 @@ pub(crate) fn child_placed_ok(
         || f.exclusions_out.is_some()
         || m.top < Z
         || m.bottom < Z
+        // A descendant's negative margin moves the box, or ends the content inside it.
+        || f.bfc_block_offset.is_some_and(|lead| lead < Z)
+        || f.end_margin_strut.negative != Z
     {
         return false;
     }

@@ -146,7 +146,8 @@ pub(super) fn try_answer_cold_block_intrinsic(
                 if !matches!(
                     cs.display,
                     Display::Block | Display::Flex | Display::Grid | Display::GridLanes
-                ) || cs.aspect_ratio.is_some()
+                ) || sized_by_tracks(cs)[0]
+                    || cs.aspect_ratio.is_some()
                     || cs.size_containment().is_some()
                     || tree.text_style(ch).properties.is_some()
                 {

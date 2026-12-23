@@ -401,6 +401,22 @@ impl LayoutJob {
         self.tree.calc.insert(expr)
     }
 
+    /// Add pixels to a length. `auto` counts as none, and a sizing keyword stays as it is.
+    pub fn add_px(&mut self, value: LengthValue, added: f32) -> LengthValue {
+        match value {
+            _ if added == 0. => value,
+            LengthValue::Auto => LengthValue::Px(added),
+            LengthValue::Px(px) => LengthValue::Px(px.max(0.) + added),
+            _ => match value.sum(&self.tree.calc) {
+                Some(mut sum) => {
+                    sum.px += f64::from(added);
+                    LengthValue::Calc(self.intern_calc(sum))
+                }
+                None => value,
+            },
+        }
+    }
+
     /// Intern a general CSS calculation or comparison tree (`min()`, `max()`, `clamp()`).
     pub fn intern_calc_value(&mut self, value: crate::CalcValue) -> CalcId {
         finished!(self, "intern_calc", "turn", "batch of writes", "layout");
