@@ -225,8 +225,6 @@ const chosen = `component App:
   action press:
     paused = true
     at = 0.4
-  action back:
-    at = 0.3
   action cover:
     covered = !covered
   view:
@@ -234,10 +232,8 @@ const chosen = `component App:
       column inert=covered:
         video src="/sound.wav" loop=true muted=true paused=paused currentTime=at play=played pause=stopped timeupdate=moved testId="player"
       button "Stop" press=press testId="press"
-      button "Back" press=back testId="back"
       button "Cover" press=cover testId="cover"
       text (paused ? "stopped" : "plays") testId="heard"
-      text \`\${at}\` testId="position"
 `;
 // A press gives three players another source, and the next one starts two and moves the third.
 const several = `component App:
@@ -283,6 +279,20 @@ const stored = `component App:
       video src=source loop=true muted=true paused=false play=played testId="player"
       button "Next" press=next testId="next"
       text heard testId="heard"
+`;
+// A press before the script moves the player, someone plays it to its end, and a press moves it there.
+const jumps = `component App:
+  state at = 0
+  action moved(currentTime: number):
+    at = currentTime
+  action go(place: number):
+    at = place
+  view:
+    column:
+      video src="/sound.wav" muted=true currentTime=at timeupdate=moved testId="player"
+      button "Middle" press=go(0.25) testId="middle"
+      button "End" press=go(0.5) testId="end"
+      text \`\${at}\` testId="place"
 `;
 // Lists what the script does to a player.
 const command = n => {
@@ -776,6 +786,27 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
+  test([engine,mode,'a press moves a player back to a place that it had left'].join('/'),async()=>{
+    const origin=site(publication('media','jumps',mode,jumps),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const video=page.getByTestId('player');
+      await page.getByTestId('middle').click();
+      await video.evaluate(async n=>{
+        const ended=new Promise(done=>n.addEventListener('ended',done,{once:true}));
+        await n.play();
+        await ended;
+      });
+      await page.getByTestId('end').click();
+      origin.release();
+      await page.getByTestId('place').filter({hasText:'0.5'}).waitFor();
+      expect(await video.evaluate(n=>n.currentTime)).toBe(.5);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
   test([engine,mode,'a player keeps what someone chose after a press'].join('/'),async()=>{
     const origin=site(publication('media','chosen',mode,chosen),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
@@ -796,34 +827,6 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       origin.release();
       await page.getByTestId('heard').filter({hasText:'plays'}).waitFor();
       expect([await page.evaluate(()=>commands),await video.evaluate(n=>n.paused)]).toEqual([[],false]);
-    } finally {origin.close();await browser.close();}
-  },15000);
-
-  test([engine,mode,'a later press can seek to the time of a delayed update'].join('/'),async()=>{
-    const origin=site(publication('media','chosen',mode,chosen),'script');
-    const browser=await observedBrowser(engine),page=await browser.newPage();
-    try {
-      await page.route('**/sound.wav',play);
-      await page.goto(origin.url,{waitUntil:'commit'});
-      await origin.requested;
-      const video=page.getByTestId('player');
-      // Deliver the seek's timeupdate after the press that jumps to 0.4.
-      await video.evaluate(async n=>{
-        if(!n.readyState)await new Promise(done=>n.addEventListener('loadedmetadata',done,{once:true}));
-        document.addEventListener('timeupdate',e=>{e.stopPropagation();n.update=e;},{capture:true,once:true});
-        await new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.3;});
-      });
-      await click(page);
-      await video.evaluate(n=>n.dispatchEvent(n.update));
-      await page.getByTestId('back').click();
-      origin.release();
-      await page.waitForLoadState();
-      const position=await video.evaluate(async n=>{
-        if(n.seeking)await new Promise(done=>n.addEventListener('seeked',done,{once:true}));
-        return n.currentTime;
-      });
-      expect(position).toBeCloseTo(.3,3);
-      expect(Number(await page.getByTestId('position').textContent())).toBeCloseTo(.3,3);
     } finally {origin.close();await browser.close();}
   },15000);
 

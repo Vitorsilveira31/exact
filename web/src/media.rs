@@ -259,11 +259,17 @@ impl ColdControls {
             chosen = "if(choice)load[choice]--;";
         }
         // A stop of the page takes back each start before it, up to the next choice of a person.
-        let stopped = pick(
+        // Where the page has just moved an element, that element still seeks, and the updates
+        // from before tell a place that it has left.
+        let undone = pick(
             early.playback,
             "&&(halted!==false||load.stop!==(load.plays|0))",
-        );
-        let sought = pick(early.times, "&&(type!=='timeupdate'||!load.sought)");
+        )
+        .to_owned()
+            + pick(
+                early.times,
+                "&&(type!=='timeupdate'||load.moves||!n.seeking)",
+            );
         let load = match (early.commands(), early.sources) {
             (true, true) => ",load=n._load??={src:n.getAttribute('src')}",
             (true, false) => ",load=n._load??={}",
@@ -285,7 +291,7 @@ impl ColdControls {
             .replace("/*control.load*/", load)
             .replace("/*control.choice*/", &choice)
             .replace("/*control.chosen*/", chosen)
-            .replace("/*control.undone*/", &format!("{stopped}{sought}"))
+            .replace("/*control.undone*/", &undone)
             .replace("/*control.hold*/", hold)
             .replace(
                 "/*control.free*/",
