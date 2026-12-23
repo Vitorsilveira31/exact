@@ -531,9 +531,9 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         // With a password, the router keeps private rows out of history by rules of its own.
         assert_eq!(router.contains("entryPaths="), boxes);
         // Another link can come before the page wakes, so the sleeping page notes the entry too.
-        assert_eq!(page.contains("r._left??="), boxes);
+        assert_eq!(page.contains("r._left??from"), boxes);
         let all = page + &chunks;
-        assert_eq!(all.matches("r._left??=").count() > 1, boxes);
+        assert_eq!(all.matches("r._left??from").count() > 1, boxes);
         // The browser goes to the part that a link names. The commit places the others.
         assert!(!all.contains("focusReset:'manual',scroll:'manual'"));
         assert!(all.contains("scroll:u.hash?undefined:'manual'"));

@@ -229,10 +229,10 @@ pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow)
 }
 
 /// The first link remembers the entry it leaves. The router that comes with it reads the places
-/// of the scroll boxes, and records them there. A link to the page itself replaces the entry,
-/// and the new page has places of its own, also when another link leaves it before the router.
+/// of the scroll boxes, and records them there. A link that replaces that entry, at once or after
+/// a return to it, puts a page there that has places of its own.
 pub(crate) fn leave(plan: &Plan, event: &str) -> String {
-    let note = format!("r._left??={event}.navigationType==='push'&&navigation.transition?.from;");
+    let note = format!("const from=navigation.transition?.from,left=r._left??from;r._left=({event}.navigationType==='push'||left?.key!==from?.key)&&left;");
     pick(!scroll_kinds(plan).is_empty(), note)
 }
 

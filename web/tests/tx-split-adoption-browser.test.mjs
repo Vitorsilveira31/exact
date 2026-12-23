@@ -452,10 +452,12 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     const shopRoutes = JSON.parse(readFileSync(join(shopDir, 'routes.json'), 'utf8'));
 
     let currentRoot = shopDir;
+    let gate;
     server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch(req) {
+      async fetch(req) {
+        await gate;
         const pathname = decodeURI(new URL(req.url).pathname);
         let fp = join(currentRoot, pathname === '/' ? 'index.html' : pathname.slice(1));
         if (existsSync(fp) && statSync(fp).isDirectory()) fp = join(fp, 'index.html');
@@ -751,17 +753,24 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // A first link that replaces the entry leaves no place behind, even when another link
-    // leaves the new page before it shows.
+    // A link that replaces the entry leaves no place behind. It can be the first one, or follow
+    // a return that came before the router. Another link can leave the new page before it shows.
     currentRoot = join(dir, 'boxes');
-    for (const shown of [true, false]) {
+    for (const [returned, shown] of [[false, true], [false, false], [true, true], [true, false]]) {
       const {targetId, evaluate} = await openPage('/');
       try {
         const node = `document.querySelector('[data-testid="home"]')`;
         const link = "document.querySelector('a').click()";
-        await evaluate(`window.sameDocument = true; ${node}.scrollTop = 600;
-          navigation.navigate('/', {history: 'replace'}).finished.then(() => { window.replaced = true; }, () => {});
+        let arrive;
+        gate = new Promise(resolve => { arrive = resolve; });
+        await evaluate(`window.sameDocument = true; ${node}.scrollTop = 600`);
+        if (returned) {
+          await evaluate(`${link}; history.back()`);
+          await fixtureReady({evaluate}, 'Return to Home', 'navigation.entries().length === 2 && navigation.currentEntry.index === 0');
+        }
+        await evaluate(`navigation.navigate('/', {history: 'replace'}).finished.then(() => { window.replaced = true; }, () => {});
           if (!${shown}) ${link}; 0`);
+        arrive();
         if (shown) {
           await fixtureReady({evaluate}, 'Home in its own place', 'window.replaced');
           await evaluate(`${node}.scrollTop = 300; ${link}`);

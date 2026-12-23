@@ -779,14 +779,14 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         // the page is still there. Read its scroll boxes now, and record them on the return.
         // Compare keys: a return that writes the address again makes the entry a new object.
         let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
-        let saved = format!("saved=restore&&(from===historyEntry().key&&(from={save}(left)),1)&&");
+        let saved = format!("saved=restore&&(left&&r._left.key===historyEntry().key&&({save}(left),r._left=false),1)&&");
         tail_part.patch("saved=restore&&", &saved)?;
         // Back can recreate a visit with a new ID. Its frame identifies which key to update.
         let frames = tail_part.contains("routeOwner(n)");
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
         let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
-        tail_part += &format!("let from=r._left?.key;const left=from&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
+        tail_part += &format!("const left=r._left&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
     }
 
     let href_code = crate::routes::href_helper(plan)?.replacen(
