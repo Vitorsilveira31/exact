@@ -96,6 +96,14 @@ const _: () = assert!(
         && exact_scene::flag::IMAGELAZY == NODE_WIRE_FLAGS_MASK + 1
 );
 
+/// Marks a tab list that platform tabs can replace. On other nodes, only a read-only field sets it.
+pub const FLAG_TAB_BAR: u32 = exact_scene::flag::FIELDREADONLY;
+const _: () = assert!(FLAG_TAB_BAR == 1 << 9);
+
+/// The page already leaves room for the marked list. Only an editable field sets it elsewhere.
+pub const FLAG_TAB_SLOT: u32 = exact_scene::flag::FIELDEDITABLE;
+const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
+
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
 pub const FLAG_FIELD_BARE: u32 = 1 << 17;
@@ -246,6 +254,8 @@ pub struct BootInputs<'a> {
     pub material: Option<exact_core::style_ir::BodyFont>,
     pub kept: Option<&'a [u8]>,
     pub ibc: Option<Vec<u8>>,
+    #[cfg(any(test, exact_reduced_motion))]
+    pub reduced_motion: bool,
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub wall_clock: Option<WallClockSample>,
 }
@@ -362,6 +372,8 @@ impl Session {
         let wall_clock = wall_clock::launch_facts(&mut engine, inputs.wall_clock);
         #[cfg(exact_material_type)]
         engine.stage_window_font(inputs.material);
+        #[cfg(any(test, exact_reduced_motion))]
+        engine.resize_preferences(inputs.reduced_motion.into());
         #[cfg(feature = "ibex-carrier")]
         let carrier = core_engine::open_ibc_carrier(&engine, ibc)?;
         #[cfg(not(feature = "ibex-carrier"))]

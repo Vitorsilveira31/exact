@@ -10,7 +10,9 @@ Author app logic on the `Contract -> .ts -> Rust` ladder:
 - **Durable local rows** on hosts with an origin collection port use Contract `collection` and `write`. For static publication, see [Offline data on the web](#offline-data-on-the-web).
 - **TypeScript (`app.ts`)** exports one named function per Contract source. Declare [clock and UUID grants](../docs/site/pages/typescript.md#what-a-function-can-use) in the entry module to use those operations in a function. Share helpers with named relative imports such as `import { label } from "./effects/label"`, which the web resolves to `effects/label.ts` or else `effects/label/index.ts`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. A relative file reached only through type imports, such as `import type { Name } from "./types"` or `import("./types").Name`, joins the signature check and is not published. Use declared Contract sources for HTTP mutations and authenticated requests. A keyed resource can call the same export for each item. For example, `resource answers = read(id) for id in ids as shape string` calls `read(id)` and returns answers in the order of `ids`.
 
-With the TypeScript tools installed, `exact check web` and static publication check the selected `app.ts` files against the same generated source declarations as `contract build`. A call such as `greet(name)` cannot use an export requiring both `name` and `suffix`. Supply the second argument or make it optional in the export. Editor checks use the supplied Contract buffers. If the tools are unavailable, `web.ts-check-skipped` reports the missing signature check. The publisher still checks imports, exports and purity.
+With the TypeScript tools installed, `exact check web` and static publication check the selected `app.ts` files against the same generated source declarations as `contract build`. A call such as `greet(name)` cannot use an export requiring both `name` and `suffix`. Supply the second argument or make it optional in the export. Editor checks use the supplied Contract buffers.
+
+When the installed toolchain pins the TypeScript tools, Exact fetches them on first use and stops if it cannot verify them. With a source build or a release without that pin, [install the tools locally](../docs/site/pages/start.md#typescript-tools). If the local tools are unavailable, `web.ts-check-skipped` reports the missing signature check. The publisher still checks imports, exports and purity.
 
 ### Calling an API after web sign-in
 
@@ -29,7 +31,7 @@ All routes in a live, whole document share the session. A routed account page ke
 
 Until the session check commits, Exact holds declared HTTP and app source reads and refuses sends. A login change clears their answers and discards late replies. A confirmed signed-out visitor can still run public sources.
 
-On an account page, install the TypeScript tools even for default-mode `app.ts` sources. Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
+An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools). Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
 
 The web publisher refuses app-owned views, game surfaces and package providers alongside account operations. Their instances can outlive a login. This includes local package imports in `app.ts`, standard package operations and the clipboard adapter for `copyText`. Use built-in elements and declared HTTP or app sources on these pages.
 
@@ -84,6 +86,8 @@ Use one filename directly under `fs.directories.data` or `fs.directories.cache`.
 `writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts an `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Keep queues bounded because appending copies the current file. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
 
 To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles` and `saveFile` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
+
+To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
 
 For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
 

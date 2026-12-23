@@ -257,6 +257,10 @@ pub(crate) struct TxnState {
     pub(crate) isolated: crate::pages::Pages<u64>,
     scratch_heap: BinaryHeap<(usize, NodeKey)>,
     scratch_queued: NodeMarks,
+    /// A box known to be isolated, if it is the next one read. Its walk to the root is the
+    /// rest of the walk made for the box below it. That box's run wrote no record above
+    /// itself, and the epoch the edit gave this box is read only in the step from below.
+    walked: Option<NodeKey>,
     /// Transient partial multi-question prefix matches during one revalidation pass.
     pub(crate) pending_obs: crate::no_std_collections::HashMap<NodeKey, (Epoch, u64, u8)>,
     /// The last run before the turn.
@@ -395,15 +399,8 @@ impl LayoutJob {
     }
     pub fn intern_calc(&mut self, expr: CalcExpression) -> CalcId {
         finished!(self, "intern_calc", "turn", "batch of writes", "layout");
-        for (i, existing) in self.tree.calc.expressions.iter().enumerate() {
-            if existing.px.to_bits() == expr.px.to_bits()
-                && existing.fraction.to_bits() == expr.fraction.to_bits()
-                && existing.percent == expr.percent
-            {
-                return CalcId(i as u32);
-            }
-        }
-        self.tree.calc.insert(expr)
+        let calc = &mut self.tree.calc;
+        calc.find(&[expr]).unwrap_or_else(|| calc.insert(expr))
     }
 
     /// Adds `added` to a length, whose own pixels count as no less than `least`. `auto` counts
@@ -415,30 +412,26 @@ impl LayoutJob {
         least: LayoutUnit,
     ) -> LengthValue {
         let calc = &self.tree.calc;
-        let sum = match value {
+        let own = match value {
             _ if added == LayoutUnit::ZERO => return value,
-            LengthValue::Auto => added,
-            LengthValue::Px(_) => match resolve_length(value, None, calc) {
-                Ok(Some(own)) => own.max(least) + added,
-                _ => return value,
-            },
-            _ => match value.sum(calc) {
-                Some(mut sum) => {
-                    sum.px += added.to_f64();
-                    return LengthValue::Calc(self.intern_calc(sum));
-                }
-                None => return value,
-            },
+            LengthValue::Px(_) => resolve_length(value, None, calc).ok().flatten(),
+            LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => {
+                let sum = self.tree.calc.add_to_comparison(id, added.to_f64());
+                return LengthValue::Calc(sum);
+            }
+            _ => None,
         };
-        let px = sum.to_f64();
-        if f64::from(px as f32) == px {
-            return LengthValue::Px(px as f32);
-        }
+        let mut sum = match value.sum(calc) {
+            Some(sum) => sum,
+            None if value == LengthValue::Auto => CalcExpression::default(),
+            None => return value,
+        };
+        sum.px = own.map_or(sum.px, |own| own.max(least).to_f64()) + added.to_f64();
         // Single precision holds no 1/64 px from 262,144 px on.
-        LengthValue::Calc(self.intern_calc(CalcExpression {
-            px,
-            ..Default::default()
-        }))
+        match LengthValue::Px(sum.px as f32) {
+            px if px.sum(calc) == Some(sum) => px,
+            _ => LengthValue::Calc(self.intern_calc(sum)),
+        }
     }
 
     /// Intern a general CSS calculation or comparison tree (`min()`, `max()`, `clamp()`).
@@ -1084,15 +1077,31 @@ impl LayoutJob {
     /// Run a single isolated question on `node` (preserving `space.layout_root`) without
     /// updating `self.state.accepted` or running `ReceiptDiffJob`. `joins` is the
     /// serial its run shares with those of the parent's other questions.
-    async fn run_isolated(
-        &mut self,
+    fn run_isolated<'a>(
+        &'a mut self,
         node: NodeKey,
         solver: Solver,
         kind: QuestionKind,
         joins: Option<u64>,
-        slices: &LayoutCheckpoints,
-        counts: &mut RevalidationResult,
-    ) -> Result<FrameAnswer, LayoutRefusal> {
+        slices: &'a LayoutCheckpoints,
+        counts: &'a mut RevalidationResult,
+    ) -> impl core::future::Future<Output = Result<FrameAnswer, LayoutRefusal>> + 'a {
+        // The question is asked here: the future would hold its space as long as it runs.
+        let asked = self.ask_isolated(Question { solver, node, kind }, joins);
+        async move {
+            asked?;
+            let step = |budget: &mut Budget| {
+                let before = budget.spent;
+                let answer = self.step_until_answer(budget, counts);
+                counts.spent = counts.spent.saturating_add(budget.spent - before);
+                answer.transpose()
+            };
+            slices.advance(step).await
+        }
+    }
+
+    fn ask_isolated(&mut self, root_q: Question, joins: Option<u64>) -> Result<(), LayoutRefusal> {
+        let node = root_q.node;
         self.state.last_root_run_serial = 0;
         let mut work = self.state.work();
         work.joins = joins;
@@ -1106,7 +1115,7 @@ impl LayoutJob {
         if !work.record_observations && !deferred {
             self.state.deferred.roots.push(node);
         }
-        let env = match &kind {
+        let env = match &root_q.kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.env,
             QuestionKind::Intrinsic(input) => input.env,
         };
@@ -1119,7 +1128,6 @@ impl LayoutJob {
         if resizes {
             work.intrinsic_memos.remove(&node);
         }
-        let root_q = Question { solver, node, kind };
         if self.state.bookmarks.get(&node).is_some()
             && !self.tree.style(node).display.is_grid_lanes()
         {
@@ -1128,14 +1136,7 @@ impl LayoutJob {
             work.pending_ask = Some(root_q);
         }
         self.state.current = Some(work);
-        slices
-            .advance(|budget| {
-                let before = budget.spent;
-                let answer = self.step_until_answer(budget, counts);
-                counts.spent = counts.spent.saturating_add(budget.spent - before);
-                answer.transpose()
-            })
-            .await
+        Ok(())
     }
 
     /// Step an isolated `Work` until its root stack finishes and yields `FrameAnswer`.

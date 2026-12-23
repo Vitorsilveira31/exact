@@ -397,8 +397,11 @@ component Edit(id: number):
 ```
 
 - `:id` in a path is a parameter, and the route's component takes it as a prop of the same name. It is a `string` unless you type it as `uint`, `int`, `bool` or an enum: `/item/:id: uint`.
+- A `number` or `Id<Book, number>` prop requires a `uint` or `int` parameter. A `bool` prop requires a `bool` parameter. A `string` or `Id<Book>` prop takes the decoded text of any parameter, including an enum. Use `formatId(id)` to display either kind of ID. A route always passes a value, so the prop cannot be optional. A mismatch gives `route-param-type`.
 - An indented route opens on top of the one above it. Repeat the parent's parameters with their types, as `edit` does.
-- `search "/search" ?q: string = "" Search` declares a query parameter, which is also a prop. Separate two with `&`.
+- `search "/search" ?q: string = "" Search` declares a query parameter that supplies the `q` prop. Separate two with `&`. Give path and query parameters distinct names.
+- The default must match the query parameter's type, even on a route without a component. For a non-string parameter, `""` can mean missing only when a `string` or `Id<Book>` prop reads that query.
+- If no parameter has the same name, the outlet supplies `url` and `visitId` as text and `entry` as an `Entry`.
 - `when signedIn else redirect login`, indented under a route, is its guard. A route has at most one. Query, field and guard lines come before the indented routes (`syntax-route-clause-order`).
 - The status of a redirect is 301, 302, 307 or 308, and 302 unless you set it.
 
@@ -895,6 +898,10 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
+A file input passes a list of `Picked` records to its `change` action. To add a file your app already holds to the same list, supply all seven fields. For example, `Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=42000, width=some(640), height=some(480), duration=none)` describes a photo.
+
+Give the size in bytes, dimensions in pixels and duration in seconds. Use `none` for unknown dimensions or duration. Building or updating a `Picked` record does not read the file or grant access to it.
+
 List methods leave the original list unchanged. Use `xs.concat([x])`, `xs.append(x)` or `xs.prepend(x)` instead of a spread. `xs.prepend(x, 20)` also keeps only the first 20 items.
 
 ### Types
@@ -1340,7 +1347,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 | `Geometry` | `x`, `y`, `width`, `height`, `provisional`, `unavailable` (bool) |
 | `MarkdownSelection` | `formats` (string), `mixed` (bool), `link`, `unavailable`, `atom` (string) |
 | `AtomEvent` | `kind`, `source`, `href` (string), `start`, `end`, `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool) |
-| `Picked` | `path`, `name`, `type` (string), `size`, `width`, `height`, `duration` (`number?`) |
+| [`Picked`](#records-and-lists) | `path`, `name`, `type` (string), `size` (number), `width`, `height`, `duration` (`number?`) |
 | `ScrollEvent` | `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth`, `clientHeight`, `firstVisibleKey` (`string?`), `firstVisibleOffset` |
 | `ScrollDragEvent` | `velocityX`, `velocityY`, `targetLeft`, `targetTop` (`number?`) |
 | `DOMRectReadOnly` | `x`, `y`, `width`, `height`, `top`, `right`, `bottom`, `left` |

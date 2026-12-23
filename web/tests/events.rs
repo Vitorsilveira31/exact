@@ -41,7 +41,8 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 92);
+    assert_eq!(kinds.len(), 93);
+    assert!(admit(E::Compositionend).unwrap_err().contains("submit"));
     assert!(admit(E::Dragstart).is_err());
     assert!(admit(E::Dragend).is_err());
     assert!(admit(E::Dragover).is_err());
@@ -859,8 +860,8 @@ fn seeded_events_same_trace_refuses_wrong_value_and_extra_frame_work() {
         ),
         (
             "beforeinput cancels typing",
-            "n.onbeforeinput=()=>{n._ending=false;};",
-            "n.onbeforeinput=()=>n._ending=false;",
+            "n.oninput=e=>{",
+            "n.onbeforeinput=()=>false;n.oninput=e=>{",
         ),
     ];
     let mut pages = vec![html.to_string()];

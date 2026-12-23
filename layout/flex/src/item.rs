@@ -33,14 +33,6 @@ pub(crate) fn intrinsic_input(
     }
 }
 
-/// Before `Item::new` merges preferred sizes with flex-specific keywords,
-/// both representations can require intrinsic measurement.
-pub(crate) fn has_item_keywords(s: &BoxStyle) -> bool {
-    s.flex_item_keywords != FlexItemKeywords::default()
-        || s.uses_intrinsic_keyword(0)
-        || s.size[1].is_intrinsic_keyword()
-}
-
 pub(crate) struct Item {
     pub node: NodeKey,
     pub mode: WritingMode,
@@ -257,6 +249,12 @@ impl Item {
         Ok(item)
     }
 
+    /// Whether a row's item has a height of its own, or one that stretching gives it before the
+    /// row is laid out.
+    pub fn has_definite_height(&self) -> bool {
+        self.metrics.size[1].is_some() || self.cross_size_suggestion.is_some()
+    }
+
     fn preferred_ratio_width(&self, s: &BoxStyle) -> Option<U> {
         let m = &self.metrics;
         m.ratio(s, 0, m.clamp(1, m.size[1]?))
@@ -323,7 +321,14 @@ impl Item {
         } else if self.minimum.is_none() {
             let replaced = s.leaf_sizing.is_replaced();
             let cross = 1 - a;
-            let mut suggestion = min;
+            // A percentage width or maximum makes a replaced item's least contribution zero,
+            // not its automatic minimum.
+            let cyclic = !s.size[0].is_non_basis() || !s.max_size[0].is_non_basis();
+            let mut suggestion = if replaced && a == 0 && cyclic {
+                max
+            } else {
+                min
+            };
             if let Some(lower) = self.metrics.ratio(s, a, self.metrics.min[cross]) {
                 suggestion = suggestion.max(lower);
             }
@@ -475,7 +480,7 @@ impl Item {
         } else if minimum_only {
             return None;
         }
-        self.ask_inline_fit(s, c, ctx, env, intrinsic_main, probe)
+        self.ask_inline_fit(s, c, ctx, env, [intrinsic_main, probe, minimum_only])
     }
     /// The widths a column's item fits for its content minimum, if the width it has was fitted
     /// with its own height, which that minimum does not read (CSS Flexbox 1 §4.5).
@@ -511,8 +516,7 @@ impl Item {
         c: &Container,
         ctx: &StepContext<'_>,
         env: EnvRevision,
-        intrinsic_main: bool,
-        probe: bool,
+        [intrinsic_main, probe, minimum_only]: [bool; 3],
     ) -> Option<(U, Question, bool)> {
         let mut space = self.base_space(s, c, env);
         let measure_minimum = self.metrics.has_ratio() && self.uses_inline_content_minimum(s);
@@ -520,7 +524,7 @@ impl Item {
             intrinsic_main || probe || self.needs_inline_fit || measure_minimum;
         // The preferred height can cap the automatic minimum, but cannot
         // size the content used to measure that minimum or the basis.
-        space.ignore_own_size[1] = c.main == 1 && self.needs_base_measurement(s);
+        space.ignore_own_size[1] = c.main == 1 && (minimum_only || self.needs_base_measurement(s));
         space.ignore_own_bounds[0] = measure_minimum || self.needs_inline_fit;
         // A fit-content bound uses the cross space between the item's
         // margins even when the item has a fixed inline size.
@@ -1395,7 +1399,7 @@ fn natural_width_flex(
             || cs.float != FloatSide::None
             || cs.writing.mode != WritingMode::HorizontalTb
             || cs.aspect_ratio.is_some()
-            || has_item_keywords(cs)
+            || cs.has_item_keywords()
             || !non_scrolling_overflow(cs)
             || cs.block.is_some()
             || (is_row && cs.flex_basis != LengthValue::Auto)

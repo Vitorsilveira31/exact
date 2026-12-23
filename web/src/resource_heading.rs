@@ -57,6 +57,12 @@ pub(crate) fn heading_tag(
 pub(crate) fn navigation_shell(plan: &Plan, id: NodesId) -> bool {
     fn visits(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> Option<bool> {
         let mut found = false;
+        if !plan.route_splits.is_empty() {
+            for (_, site) in plan.uses_at(parent, arm) {
+                crate::routes::split::visit_depth(plan, site)?;
+                found = true;
+            }
+        }
         let (child_nodes, child_regions) = plan.children(parent, arm);
         for &ni in child_nodes {
             let node = plan.node(NodesId(ni as u32));
@@ -96,9 +102,8 @@ pub(crate) fn outlet_key(plan: &Plan) -> Option<Code> {
 pub(crate) fn pane_inputs(plan: &Plan, site: usize) -> Option<Code> {
     (!plan.resources.is_empty() && crate::routes::split::pane(plan, site)).then_some(())?;
     outlet_key(plan).filter(|&code| {
-        active::walk(plan, vec![code]).iter().any(|i| {
-            i.op.operands()
-                .contains(&exact_plan::Operand::Idx("resources"))
-        })
+        active::walk(plan, vec![code])
+            .iter()
+            .any(|i| crate::active::uses_resource(i.op))
     })
 }

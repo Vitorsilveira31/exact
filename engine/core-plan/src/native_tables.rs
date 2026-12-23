@@ -204,22 +204,25 @@ pub fn key_listeners(plan: &Plan) -> KeyListeners {
     keys
 }
 
-/// An SVG rectangle can resize without changing any layout box.
-pub fn rectangle_dimension(plan: &Plan, binding: &BindingsRow) -> bool {
-    cfg!(any(not(exact_core_product), exact_vectors))
-        && matches!(
-            exact_schema::StyleId::from_bit(binding.id.into()),
-            Some(exact_schema::StyleId::Width | exact_schema::StyleId::Height)
-        )
-        && plan.nodes.iter().any(|node| {
-            node.node_type == NodeType::SvgRect as u8
-                && node.bindings.iter().any(|id| {
-                    let row = plan.binding(id);
-                    row.kind == BindingKind::Style
-                        && row.id == binding.id
-                        && row.expr == binding.expr
-                })
-        })
+/// Whether the host needs a changed width or height that leaves every layout box as it was.
+/// An SVG rectangle is drawn at both. A dataset can hold a gesture that targets a height.
+pub(crate) fn tracks_dimension(p: &Plan, b: &BindingsRow, at: crate::Mounted<'_>) -> bool {
+    use exact_schema::StyleId::{Height, Width};
+    let rectangle = cfg!(any(not(exact_core_product), exact_vectors))
+        && at.node.node_type == NodeType::SvgRect as u8;
+    (b.is_style(Width) && rectangle)
+        || (b.is_style(Height) && (rectangle || *at.datasets.get_or_init(|| has_datasets(p))))
+}
+
+fn has_datasets(p: &Plan) -> bool {
+    #[cfg(test)]
+    DATASET_SCANS.with(|n| n.set(n.get() + 1));
+    p.bindings.iter().any(|b| b.is_prop(PropId::Dataset))
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static DATASET_SCANS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 pub fn bound_vector_metrics(plan: &Plan) -> bool {
@@ -558,6 +561,8 @@ native_readers! {
         "desktop-audio" => [desktop_audio, desktop_video, media_time, media_seek, media_volume, media_rate],
         "text-export" => [text_export],
         "range-text" => [range_text],
+        "scroll-spacing" => [scroll_spacing],
+        "web-links" => [web_links],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -617,6 +622,8 @@ impl NativeTables {
             "command.setRangeText" => self.range_text,
             #[cfg(feature = "text-export")]
             "command.saveFile.text" => self.text_export,
+            #[cfg(feature = "web-links")]
+            "command.openURL" => self.web_links,
             _ => false,
         }
     }
@@ -685,6 +692,20 @@ impl NativeTables {
     #[cfg(feature = "range-text")]
     pub const fn with_range_text(mut self) -> Self {
         self.range_text = true;
+        self
+    }
+
+    /// A portable scroller that reads each area's margins and its own padding.
+    #[cfg(feature = "scroll-spacing")]
+    pub const fn with_scroll_spacing(mut self) -> Self {
+        self.scroll_spacing = true;
+        self
+    }
+
+    /// A portable presenter that hands web addresses to the person's browser.
+    #[cfg(feature = "web-links")]
+    pub const fn with_web_links(mut self) -> Self {
+        self.web_links = true;
         self
     }
 
@@ -1122,10 +1143,13 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
     use exact_schema::StyleId::{AspectRatio, Height, Width};
     plan.nodes.iter().any(|node| {
         let specified = |key| {
+            if key == Height {
+                return crate::style_selection::definite_image_height(plan, node);
+            }
             let bindings = node_bindings(plan, &node).filter(|b| b.is_style(key));
             bindings.last().is_some_and(|b| {
-                // A numeric ratio can be zero. Only widths and heights are fixed by type.
-                key != AspectRatio && !crate::may_return_unit(plan, &b, "")
+                // A numeric ratio can be zero.
+                key == Width && !crate::may_return_unit(plan, &b, "")
                     || crate::lists::every_value(plan, &b, |v| {
                         let parsed = crate::parse_scalar_open(plan, &b, v);
                         matches!(parsed, Some(Set(v)) if specifies_image_size(v))

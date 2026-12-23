@@ -92,6 +92,13 @@ pub(crate) struct BoxGeometry {
 }
 
 impl BoxGeometry {
+    /// Whether a flex column of automatic height gives the grid an `inner` height below the
+    /// `rows`. They are then sized in that height, but keep their sizes at the grid's own
+    /// maximum height, as in the pinned browser.
+    pub(super) fn shrinks_rows(&self, inner: LayoutUnit, rows: i64) -> bool {
+        self.limits[1] == [inner; 2] && inner < self.repeat_limits[1][1] && unit(rows) > inner
+    }
+
     /// Whether nothing keeps the block size below the content's.
     pub(super) fn block_holds_content(&self) -> bool {
         self.basis[1].is_none() && self.limits[1][1] == LayoutUnit::MAX
@@ -146,12 +153,9 @@ impl BoxGeometry {
             }
             limits[0] = limits[0].max(floor);
         } else if !input.ignore_preferred_inline_size
-            && if style.uses_intrinsic_keyword(0) || style.flex_item_keywords.preferred(0).is_some()
-            {
-                !input.ignore_inline_bounds
-            } else {
-                self.basis[1].is_some()
-            }
+            && (!input.ignore_inline_bounds
+                || !style.uses_intrinsic_keyword(0)
+                    && style.flex_item_keywords.preferred(0).is_none())
         {
             if let Some(fit) = self.inline_transfer(style) {
                 sizes = fit.apply(raw);
@@ -618,7 +622,10 @@ impl ItemGeometry {
                         }
                     }
                 }
-                space.fixed[child_axis] = Some((size.min(max).max(min), Definite(true)));
+                let definite = child_axis == 0
+                    || style.part != Some(BoxPart::TableCell)
+                    || style.has_cell_height(calc);
+                space.fixed[child_axis] = Some((size.min(max).max(min), Definite(definite)));
             }
             space.available[child_axis] = Available::Definite(available_size);
         }
@@ -902,11 +909,6 @@ pub(crate) fn axis_offset(
     origin + before_raw + adjust
 }
 
-#[inline]
-pub(crate) fn all_zero_edges(edges: &[LengthValue; 4]) -> bool {
-    edges[0].is_zero_px() && edges[1].is_zero_px() && edges[2].is_zero_px() && edges[3].is_zero_px()
-}
-
 pub(super) fn ratio_column_inline(
     style: &BoxStyle,
     space: &ConstraintSpace,
@@ -1117,6 +1119,9 @@ impl GridFrame {
         index: usize,
     ) -> Result<ItemGeometry, UnitDiagnostic> {
         let mut geometry = self.item_geometry(ctx, item, None)?;
+        if let Some((height, definite)) = &mut geometry.space.fixed[1] {
+            definite.0 |= self.table_grows_cell(item.node, *height);
+        }
         let input = self.next_column(index).map(|c| c.input);
         if !geometry.space.orthogonal_flow || geometry.baseline_preference(1).is_some() {
             return Ok(geometry);

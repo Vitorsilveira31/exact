@@ -64,7 +64,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
     - `seeded = "cargo test -p exact-macos seeded_"`,
     - Initial Slice 1a `ceiling = 3500` (tracked `.rs` + `.swift` non-test source lines under `host/macos/`, grown explicitly via `grow` pairs per slice `W2`).
   - **Gate vs. hardware units (`loop/tables/units/`):**
-    - `macos-host.toml` blocks on named tests for selection, scene and wire formats, Swift source contracts, packaging and Fieldbook. Share the compiled plan and bytecode within the test binary. Each test owns its app state and store. The revision check formats changed Swift lines on macOS.
+    - `macos-host.toml` blocks on named tests for selection, scene and wire formats, Swift source contracts, packaging and Fieldbook. Its tests start no `swiftc`, `tsc` or `esbuild`; a test that needs one is skipped there and runs in `macos-host-full`. Share the compiled plan and bytecode within the test binary. Put a small suite of link selections in `tests/links`, since every further test binary links the whole contract compiler. Each test owns its app state and store. The revision check formats changed Swift lines on macOS.
     - `macos-host-full.toml` runs the full default suite hourly on macOS. It formats all host and benchmark sources and runs the native probes with their own Swift bindings. A new window probe enters this suite by default. Keep its selection and refusal cases in the gate (LLP 1172.025 B1).
     - Hourly/manual hardware qualification unit `loop/tables/units/macos-host-appkit.toml` (`gate = false`, `platform = "macos"`) compiling, signing, launching, and verifying real `.app` bundles outside the process (`P16`).
   - **`Governs:` rule (`llp/AGENTS.md:15`):** `host/macos/` will be appended to `**Governs:**` in the same commit that adds tracked files under `host/macos/` (and this RFC gets its row in `llp/0000-exact3.explainer.md` immediately).
@@ -263,7 +263,7 @@ at the first unposted listener on the next main queue turn. Revisit a moving cli
 the batch finishes. If the worker cannot accept a reading, retry after 8 ms or as soon
 as the next revision is acknowledged. Before capturing a window with mounted listeners,
 wait for both the main queue deliveries and the worker replies.
-`cargo test -p exact-macos --test geometry_observers` checks selection and native delivery.
+`cargo test -p exact-macos --test links geometry_observers::` checks selection and native delivery.
 `cargo test -p exact-macos --test appkit_hardware geometry:: -- --ignored` checks a
 release window and a virtualized list on the worker.
 
@@ -640,6 +640,16 @@ clearance through padding, sample its position and attached edges
 before placing the pane, just as for a document resize. Leave live
 scrolling and automatic inset adjustment to AppKit.
 
+For an idle primary scroll view with automatic insets and an unchanged
+document, a growing pane can briefly lose its bottom clearance. If the
+clip moves back to that temporary limit, keep the old distance from
+rest through the next AppKit layout. Restore it within the resulting
+range only if the clip is still at the sampled distance. Discard the
+sample on reuse or an explicit vertical request. A horizontal request
+leaves it intact. Check both axes against a native scroll view in
+`appkit_navigation_scroll_keeps_native_range_and_indicator_clearance`
+and the nested sheet in LLP 1263.000 D6.
+
 Repeat the nested fit change with only 31 points of top clearance and
 nine at the bottom. The document stays the same size. A reader at
 1000 stays there throughout. A reader at the end follows it from
@@ -728,7 +738,7 @@ Only `fit-content` follows the bottom edge of the positioned page.
 Measure it in the sheet during the settled pane callback. The local
 origin includes the page’s top margin and any top clearance it uses.
 Before the first sheet sample, leave out the document origin. Add the
-bottom inset for a contained page unless the route takes that edge
+nonnegative part of the bottom inset unless the route takes that edge
 (LLP 1123 D4). A covering page uses the full pane.
 Round once to the backing grid. Keep the native width and stop fitting
 if AppKit or the user has chosen another height. Leave the window alone
@@ -743,8 +753,9 @@ top margin without changing the form’s height. The sheet must grow from
 margin and require 240 points. Check the last button against the safe
 edge or the full pane edge each time.
 
-Return to contained layout. Grow the form to 288 points, remove only
-the bottom inset and clear the rest. Limit the fitted form to a 210-point
+Return to contained layout. Grow the form to 288 points. Change the
+bottom inset from 17 to −13 and then to zero. At both −13 and zero, require
+a 297-point sheet with the button at the bottom edge. Clear the insets. Limit the fitted form to a 210-point
 presenter and restore it to 288. Reduce the sheet width by 80 points
 and open a half-height sheet on the form. Require 144 points. Return
 and shrink the form. Keep the narrower width. Resize the sheet height
@@ -846,8 +857,11 @@ the pane detaches.
 
 For `fit-content`, add the sheet content view’s top and bottom safe
 insets to the measured content height before applying the presenter’s
-limit. Without a declared detent, use the opening height plus those
-insets, with a 120 point minimum. Resolving an opening percentage
+limit. Count only positive clearance on each edge. A negative top inset
+cannot cancel space below the article. When filling a detent, intersect
+the safe rectangle with the pane bounds before using its height.
+Without a declared detent, use the opening height plus the same
+clearance, with a 120 point minimum. Resolving an opening percentage
 against the sheet again would compound the percentage on every resize.
 Point heights and shares already specify the outer height.
 
@@ -855,9 +869,11 @@ A change at the bottom can leave every scene box unchanged. Recheck
 the window size when AppKit lays out the pane, then place the root in
 the resulting safe rectangle. In `mail::dialog::dialog_insets` a 180
 point article ends with a button. Adding 24 points below it makes a
-204 point sheet. Grow the article to 268 points, move 17 points of the
-clearance to the top, shrink the article and remove the insets. The
-button’s lower edge must stay on the safe edge throughout.
+204 point sheet. Grow the article to 268 points. With −13 points above
+and 7 below, require a 275-point sheet and a 268-point article starting
+at the pane’s top. Change the top inset to 17 points, shrink the article
+and remove the insets. The button’s lower edge must stay on the safe
+edge throughout.
 
 Keep a medium child open while the same article stays at 180 points.
 With 0, 24 and 12 points below the article, the child must measure
@@ -2445,7 +2461,7 @@ aligning the edges of mounted views (LLP 1190 C4, LLP 1250.001 D1).
 
 Read a heading's size and authored weight from its heading row. When a
 text style row is present, `own_weight` marks an explicit weight even
-though the row's weight is zero. Without an explicit weight, use the
+if the row's weight is zero. Without an explicit weight, use the
 text style's default if present and the heading's default otherwise.
 Select the weight override for a literal heading or a computed role.
 Hello and a label with only the status role omit it.

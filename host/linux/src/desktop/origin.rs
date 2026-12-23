@@ -58,7 +58,7 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
     let catalogue = vector::decode(&app)?;
     let mut options = Options::collection(commands, plan.plan(), dev);
     #[cfg(feature = "wayland-desktop")]
-    if !commands && provider == api::Provider::Origin {
+    if !commands && provider == api::Provider::Origin && direct::forced() {
         options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
@@ -444,8 +444,7 @@ impl Display {
                     *media = engine.engine().image_and_vector_rows()?;
                 }
                 let core = engine.engine();
-                let selected = core.selected_tab_orders();
-                let nav = Navigation::read(&self.scene, &companion, selected, Default::default());
+                let nav = Navigation::read(&self.scene, &companion, Default::default());
                 let previous = std::mem::replace(&mut self.nav, nav);
                 if let Some(visit) = core.back_top_visit() {
                     // The app can read top(nav) without mounting a scene entry for that visit.

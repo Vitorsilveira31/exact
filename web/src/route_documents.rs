@@ -207,13 +207,15 @@ pub(crate) fn project(
                 } else {
                     all_tabs
                 };
-                census.authored_tab_keys.clone_from(&tabs.authored);
-                // Sibling templates share the first installed listener.
-                let script = if shared.tx_split {
-                    tabs.script.and(all_tabs.script)
+                // Sibling templates share the first installed listener. A template can install it
+                // after this document has loaded.
+                let shared_script = if shared.tx_split && activates {
+                    all_tabs.script
                 } else {
                     tabs.script
                 };
+                let script = tabs.script.and(shared_script);
+                census.authored_tab_keys = tabs.marks(shared_script);
                 if let Some(script) = script {
                     out.tabs_by_document.insert(file.clone(), script);
                 }
@@ -400,6 +402,7 @@ pub(crate) fn project(
                     &viewport,
                     viewport_meta,
                     &page.request_head.html,
+                    &page.ground.script,
                     &page.shape_data,
                     page.edit_activation.as_deref().unwrap_or(&page.activation),
                 ],
@@ -447,7 +450,8 @@ pub(crate) fn project(
         } else {
             &page.split_style
         };
-        let mut root_css = format!("{root_css}{layout_css}{route_css}{}", shared.fonts);
+        let ground = &page.ground.css;
+        let mut root_css = format!("{root_css}{ground}{layout_css}{route_css}{}", shared.fonts);
         if let Some(scheme) = scheme {
             output::append_scheme(&mut root_css, scheme);
         }
