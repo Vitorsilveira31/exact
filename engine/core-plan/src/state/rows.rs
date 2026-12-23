@@ -142,6 +142,7 @@ pub(crate) struct Program<'a> {
     pub positions: bool,
     /// The publisher of a row's field.
     pub publish: &'a crate::Repeated<'a>,
+    pub literals: Option<exact_core::keyed::tree::StyleOf<Value>>,
     pub hook: Option<&'a dyn WindowHook>,
     pub enclosing: &'a [Enclosing],
 }
@@ -399,7 +400,7 @@ fn reading_with<T>(
 }
 
 impl<'a> Program<'a> {
-    pub(super) fn new(
+    pub(super) fn new<const SELECT: u32>(
         state: &'a State,
         links: crate::KeptLinks,
         program: &'a dyn Any,
@@ -411,6 +412,7 @@ impl<'a> Program<'a> {
             program,
             positions,
             publish,
+            literals: crate::baked::row_literals::<SELECT>(),
             bodies: &state.bodies,
             theme: state.theme,
             member_questions: None,
@@ -439,7 +441,7 @@ impl<'a> Program<'a> {
         if let Some(h) = &mut hook {
             h.replaced(replaced);
         }
-        exact_core::keyed::tree::place_with(
+        exact_core::keyed::tree::place_prepared(
             turn,
             parent,
             edits,
@@ -450,6 +452,7 @@ impl<'a> Program<'a> {
             self.publish,
             hook.as_mut()
                 .map(|h| move |key: &str, id| h.placed(key, id)),
+            self.literals,
         )
     }
 
@@ -786,11 +789,7 @@ impl Rows {
                             return Ok(Some(patch));
                         }
                     }
-                    if whole
-                        && previous.len() == 0
-                        && program.theme.is_none()
-                        && program.enclosing.is_empty()
-                    {
+                    if whole && previous.len() == 0 && program.enclosing.is_empty() {
                         if let Some(labels) =
                             self.labels(program, forest, p, turn, parent, scope, previous)?
                         {

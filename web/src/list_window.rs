@@ -802,10 +802,7 @@ pub(crate) fn runtime(
                 format!("{height_guard}for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);")
             } else { String::new() }),
             ("retry-before", keep("const i=state.indexed;")),
-            ("retry-after", &if kept {
-                let identity = crate::route_scroll::RETRY_IDENTITY;
-                format!("i!==state.indexed&&{identity}&&routeScrollRestore(true);")
-            } else { String::new() }),
+            ("retry-after", keep("i!==state.indexed&&retryScroll();")),
             ("leading", &if kept {
                 let document = kept_port("", ",scrollY+offset-actual", ",port===node?undefined:scrollY+offset-actual");
                 let scrolled = kept_port("", "&&scrollY>0", "&&(port===node||scrollY>0)");

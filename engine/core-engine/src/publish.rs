@@ -191,7 +191,7 @@ where
                 !sites.snap
                     || visits * (core.pending_edit_count() as usize) < last.tables.items.len()
             });
-        let (change, structural, stacking) =
+        let (mut change, structural, stacking) =
             self.view
                 .pending_projection::<EDITS>(core, &self.view.numbers, based);
         let direct = based
@@ -206,12 +206,13 @@ where
         let direct_update =
             direct && !sites.navigation && self.view.last.as_ref().is_some_and(|l| l.nav.is_none());
         if direct_update && !structural {
-            if let (Some(change), Some(last)) = (change.as_ref(), &mut self.view.last) {
+            if let (Some(change), Some(last)) = (change.as_mut(), &mut self.view.last) {
+                let original = change.updated.len();
                 if let Some(mut staged) = sites.update_in_place(
                     core,
                     &self.view.numbers,
                     last,
-                    change.updated.clone(),
+                    &mut change.updated,
                     EDITS,
                     self.view.scene.snapshot(),
                 )? {
@@ -236,6 +237,8 @@ where
                     sites.update_stacking_inputs(last, &[], stacking_updates);
                     return self.finish_native_delta(next);
                 }
+                // The fallback computes its own dependent rows.
+                change.updated.truncate(original);
             }
         }
         // Number a staged copy on fallback walks: a refused publication leaves host numbers intact.
@@ -524,13 +527,16 @@ where
             return Ok(next);
         }
         let updates = change.filter(|_| !structural).map(|c| c.updated);
-        if let (Some(updates), Some(last)) = (updates, &self.view.last) {
+        if let (Some(mut updates), Some(last)) = (updates, &self.view.last) {
             #[cfg(test)]
             let before = self.view.numbers.clone();
-            let staged =
-                self.view
-                    .sites
-                    .update_in_place(core, &self.view.numbers, last, updates, EDITS)?;
+            let staged = self.view.sites.update_in_place(
+                core,
+                &self.view.numbers,
+                last,
+                &mut updates,
+                EDITS,
+            )?;
             if let Some(mut staged) = staged {
                 #[cfg(test)]
                 match self.tests.seed {

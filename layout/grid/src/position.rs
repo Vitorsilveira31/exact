@@ -16,7 +16,11 @@ struct Axis {
     static_size: U,
     align: AlignSelf,
     safe: bool,
+    /// The alignment as the style gives it.
+    authored: GridAlignment,
     start_is_child_end: bool,
+    /// Whether a scroll container's content is scrolled to past its start edge.
+    scrolls: Option<bool>,
 }
 
 impl Axis {
@@ -37,12 +41,23 @@ impl Axis {
                     }
                     [None, None] | [Some(_), None] => ZERO,
                     [None, Some(_)] => free,
-                    [Some(_), Some(_)] => match self.align {
-                        _ if self.safe && free < ZERO => ZERO,
-                        AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => free,
-                        AlignSelf::Center => U::from_raw(free.raw() / 2),
-                        _ => ZERO,
-                    },
+                    [Some(_), Some(_)] => {
+                        let shift = match self.align {
+                            _ if self.safe && free < ZERO => return self.origin + lo + before,
+                            AlignSelf::End | AlignSelf::FlexEnd | AlignSelf::LastBaseline => free,
+                            AlignSelf::Center => U::from_raw(free.raw() / 2),
+                            _ => ZERO,
+                        };
+                        let outside = [lo, self.bounds - lo - self.available()];
+                        abspos_overflow_shift(
+                            self.authored,
+                            shift,
+                            free,
+                            outside,
+                            false,
+                            self.scrolls,
+                        )
+                    }
                 };
                 self.origin + lo + before + shift
             }
@@ -125,6 +140,7 @@ impl Positioned {
                 height: physical.height,
             },
             writing,
+            scrolls: cb.map_or_else(|| container.scrolls_to_low_edge(), |cb| cb.scrolls),
         };
         // An explicit grid line replaces the padding edge on that side.
         let mut clearance = [ZERO; 4];
@@ -163,6 +179,9 @@ impl Positioned {
                 establishes && inherited.is_none() && style.position == Position::Absolute;
             let physical = axis ^ usize::from(writing.mode.is_vertical());
             Axis {
+                scrolls: containing
+                    .scrolls
+                    .map(|low| low[physical] != writing.reversed_physical_axes()[physical]),
                 start_is_child_end: writing.reversed_physical_axes()[physical]
                     != style.writing.reversed_physical_axes()[physical],
                 bounds: bounds[axis],
@@ -181,6 +200,7 @@ impl Positioned {
                 },
                 align,
                 safe,
+                authored: abspos_self_alignment(style, axis),
             }
         });
         let space = ConstraintSpace {

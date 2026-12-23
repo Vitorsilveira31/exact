@@ -497,7 +497,7 @@ pub(super) fn try_patch_prev_grid(
                 .recover_row_h(kids[next_i], &n_sp, n_cw)
                 .unwrap_or(n_sz.height);
             let ninfo = tree.node_info(kids[next_i]);
-            let (exp_off, _) = env.expected_offset(
+            let exp_off = env.expected_offset(
                 ninfo.style,
                 ninfo.children.is_empty() && ninfo.has_leaf,
                 [(n_ax, n_cw), (0, n_rh)],

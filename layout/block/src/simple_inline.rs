@@ -501,10 +501,7 @@ fn try_answer_cold_block_inner(
     let collapsing = !separate && !has_content && metrics.empty();
     let end_strut = if collapsing {
         join(leading, pending)
-    } else if !separate
-        && metrics.can_collapse_end()
-        && (metrics.min[1] == metrics.edges[1] || cursor.saturate_to_unit() >= metrics.min[1])
-    {
+    } else if !separate && metrics.can_collapse_end() && metrics.ends_at(height, cursor) {
         pending
     } else {
         MarginStrut::default()
@@ -659,7 +656,7 @@ fn solve_simple_child(
 }
 
 /// Sizes and publishes a leaf or an empty box, and returns its run.
-#[inline]
+#[inline(never)]
 fn solve_childless(
     (ch, cinfo): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,

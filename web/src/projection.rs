@@ -2,6 +2,7 @@ use crate::{
     active::events,
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
+    events::Template,
     grouped, provenance,
 };
 use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
@@ -950,9 +951,10 @@ fn open(
     if let Some(name) = census.pointer.marker(site.0) {
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
-    if plan.facts.authored_tab_keys.contains(&site.0) {
-        attrs.push_str(" data-exact-key=\"\"");
-    }
+    attrs.push_if(
+        plan.facts.authored_tab_keys.contains(&site.0),
+        " data-exact-key=\"\"",
+    );
     let mask = node.style.mask.union(node.style.written);
     if let Some(m) = census
         .layout_defaults
@@ -972,9 +974,10 @@ fn open(
         page.cold.persisted_text = true;
         attrs.push_str(" data-exact-persist");
     }
-    if crate::control::readonly(plan, site.0 as usize, &authored) {
-        attrs.push_str(" readonly");
-    }
+    attrs.push_if(
+        crate::control::readonly(plan, site.0 as usize, &authored),
+        " readonly",
+    );
     let stepped_range = props::stepped_range(plan, site.0 as usize);
     if stepped_range {
         attrs.push_str(&format!(
@@ -1074,9 +1077,7 @@ fn open(
                         if (list.is_none() && decl_list.is_none())
                             || split::cold_modal(plan, &node, runner)
                         {
-                            if !*split && list.is_none() {
-                                attrs.push_str(" data-route-pane");
-                            }
+                            attrs.push_if(!*split && list.is_none(), " data-route-pane");
                             if node.props.bool(PropId::Inert) != Some(true) {
                                 interactive = false;
                                 attrs.push_str(" inert");
@@ -1149,9 +1150,10 @@ fn open(
                         attrs.push_str(&format!(" href=\"{}\"", escape(&href)));
                     }
                     // Formatting a local link can make it look like a sibling.
-                    if !sibling && crate::routes::external(plan, &href) {
-                        attrs.push_str(" data-exact-local=\"1\"");
-                    }
+                    attrs.push_if(
+                        !sibling && crate::routes::external(plan, &href),
+                        " data-exact-local=\"1\"",
+                    );
                     if collect_links && !sibling {
                         region_link = Some(href);
                     }
@@ -1165,9 +1167,10 @@ fn open(
                     } else {
                         attrs.push_str(&attribute()?);
                     }
-                    if needs_noopener && node.props.str(PropId::Rel).is_none() {
-                        attrs.push_str(" rel=\"noopener\"");
-                    }
+                    attrs.push_if(
+                        needs_noopener && node.props.str(PropId::Rel).is_none(),
+                        " rel=\"noopener\"",
+                    );
                 }
                 PropId::Rel if tag == "a" && namespace == nodes::HTML => {
                     let needs_noopener = node.props.str(PropId::Target).is_some_and(|t| {
@@ -1250,12 +1253,11 @@ fn open(
     {
         attrs.push_str(&format!(" data-{}=\"{}\"", props::ACTIVE_SITE_WORD, site.0));
     }
-    if page.selected_options.remove(&node.id) {
-        attrs.push_str(" selected");
-    }
-    if window.is_some() && node.props.str(PropId::AccessibilityRole).is_none() {
-        attrs.push_str(" role=\"list\"");
-    }
+    attrs.push_if(page.selected_options.remove(&node.id), " selected");
+    attrs.push_if(
+        window.is_some() && node.props.str(PropId::AccessibilityRole).is_none(),
+        " role=\"list\"",
+    );
     let in_dialog = tag == "dialog";
     let hero_visible = interactive && !in_dialog;
     let form = events::form(plan, &authored);
@@ -1327,17 +1329,9 @@ fn open(
         page.html.push_str(&art.content);
     }
     let void = nodes::is_void(tag);
-    let mut close = if void {
-        String::new()
-    } else {
-        format!("</{tag}>")
-    };
-    if form {
-        close.push_str("</form>");
-    }
-    if part.wrapper.is_some() {
-        close.push_str("</div>");
-    }
+    let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
+    close.push_if(form, "</form>");
+    close.push_if(part.wrapper.is_some(), "</div>");
     if void || cold_mount && window.is_none() {
         page.html.push_str(&close);
         return Ok(None);

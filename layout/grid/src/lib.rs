@@ -110,6 +110,7 @@ enum Pending {
     Contribution(usize, ContributionProbe),
     FitInline(usize, ItemGeometry, bool),
     Layout(usize, ItemGeometry),
+    Stretch(usize),
     Positioned(Positioned),
 }
 
@@ -184,7 +185,7 @@ pub struct GridFrame {
     overflow: LayoutRect,
     scroll_content: Option<ScrollContent>,
     measured_block: bool,
-    lanes: Option<Box<lanes::LanesFrame>>,
+    lanes: Option<Box<lanes::Lanes>>,
 }
 
 /// The maps a frame keeps an entry of for each item or occupied cell go to the arena
@@ -252,10 +253,6 @@ impl GridFrame {
         if let Some(p) = &self.placement {
             self.children = ChildList::with_hint(p.items.len() + p.out_of_flow.len());
         }
-        self.overflow = border_box(physical_size(
-            self.geometry.as_ref().unwrap().writing,
-            self.logical_size(),
-        ));
         self.inline_cursor = 0;
         self.phase = Phase::Layout;
     }
@@ -276,6 +273,10 @@ impl GridFrame {
             BoxGeometry::new(style, &self.kind, ctx.tree.calc_table())
                 .map_err(LayoutRefusal::InvalidLength)?,
         );
+        if style.display.is_grid_lanes() {
+            let axis = lanes::grid_axis_for(style);
+            self.lanes = Some(Box::new(lanes::Lanes::new(axis)));
+        }
         if style.grid_container.auto_repeat.iter().any(Option::is_some) {
             self.phase = Phase::PrepareRepeat(0);
             Ok(())
@@ -309,20 +310,23 @@ impl GridFrame {
             core::array::from_fn(|axis| self.repeats[axis].count(explicit[axis])),
             self.children_of,
         )?;
+        if let Some(stack) = self.stack_axis() {
+            placement = placement.for_lanes(1 - stack);
+        }
         // Reconstruct the rows used to fit the grid only when an orthogonal
         // item can resolve its sizing edges differently in the final column.
         if let QuestionKind::Layout(space) | QuestionKind::Measure(space) = &self.kind {
             let fitted = style.size[0] == LengthValue::Auto
                 && (space.auto_inline == AutoInline::FitContent
                     || style.display == Display::InlineGrid);
-            if fitted || style.uses_intrinsic_keyword(0) {
+            if self.lanes.is_none() && (fitted || style.uses_intrinsic_keyword(0)) {
                 placement.intrinsic_grid_mode = Some(style.writing.mode);
             }
         }
         placement.coverage = core::array::from_fn(|axis| {
             style.grid_container.auto_repeat[axis]
                 .as_ref()
-                .filter(|r| r.fit)
+                .filter(|r| r.fit && self.stack_axis() != Some(axis))
                 .map(|_| BTreeMap::new())
         });
         self.placement = Some(placement);
@@ -337,6 +341,9 @@ impl GridFrame {
         axis: usize,
         retry: Option<LayoutUnit>,
     ) -> Result<(), UnitDiagnostic> {
+        if self.stack_axis() == Some(axis) {
+            return self.start_stack(ctx);
+        }
         let placement = self.placement.as_ref().unwrap();
         let geometry = self.geometry.as_ref().unwrap();
         let intrinsic_columns = placement.measure_intrinsic_rows && axis == 0;
@@ -361,6 +368,7 @@ impl GridFrame {
             !intrinsic_columns && basis.is_none() && self.minimum_pass(axis),
             geometry.align[axis],
         );
+        sizing.rows = axis == 1;
         sizing.fit.ratio_minimum = geometry.ratio_minimum[axis];
         // Cyclic percentages resolve against the size from the first
         // pass. The resolved tracks cannot change that size a second time.
@@ -401,7 +409,11 @@ impl GridFrame {
             || !self.placement.as_ref().unwrap().has_table_cells
     }
 
-    fn child_question(ctx: &StepContext<'_>, node: NodeKey, kind: QuestionKind) -> FrameStep {
+    pub(crate) fn child_question(
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        kind: QuestionKind,
+    ) -> FrameStep {
         let solver = ctx.tree.style(node).display.child_solver();
         FrameStep::Ask(Question { solver, node, kind })
     }
@@ -422,14 +434,8 @@ impl GridFrame {
             geometry.resolve_inline_fit(style, parent, None, ctx.tree.calc_table())?;
         }
         if geometry.fit_inline {
-            let space = &geometry.space;
-            let has_kw = style.uses_intrinsic_keyword(0);
-            let kind = QuestionKind::Intrinsic(IntrinsicInput {
-                ignore_preferred_inline_size: has_kw,
-                ignore_inline_bounds: has_kw || space.orthogonal_flow,
-                definite_block: space.fixed[1].filter(|v| v.1 .0).map(|v| v.0),
-                ..inline_content(space, ctx.tree.epoch(node))
-            });
+            let input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            let kind = QuestionKind::Intrinsic(input);
             self.pending = Some(Pending::FitInline(index, geometry, measure));
             return Ok(Self::child_question(ctx, node, kind));
         }
@@ -506,7 +512,10 @@ impl GridFrame {
         } else {
             None
         };
-        let need = self.axes[axis].as_ref().unwrap().contribution_need(&range);
+        let need = self.axes[axis]
+            .as_ref()
+            .unwrap()
+            .contribution_need(&self.sizing_range(item, axis));
         if need == sizing::ContributionNeed::None {
             return Ok(None);
         }
@@ -550,7 +559,7 @@ impl GridFrame {
                 }
                 _ => contribution.initial,
             };
-            self.axes[axis].as_mut().unwrap().contribution(range, part);
+            self.contribute(axis, item, range, part);
             return Ok(None);
         }
         if self.axes[1].is_none()
@@ -795,36 +804,33 @@ impl GridFrame {
             let specified = preferred.filter(|_| !style.has_intrinsic_bounds(child_axis));
             content.constrained(limits, None, specified.map(outer_size))
         };
-        let span = self.range(item, axis);
         let mut baseline = None;
-        if span.len() == 1 {
-            let align = item_alignment(ctx.tree.style(ctx.node), style, axis).0;
-            let last = align == AlignSelf::LastBaseline;
-            let lines = measured_baseline.unwrap_or_default();
-            if (last || align == AlignSelf::Baseline)
-                && self.allows_baseline_sharing(axis, style.display)
-                && !logical_edges(parent.writing, style.margin)[axis].contains(&LengthValue::Auto)
-                && !cyclic_baseline(style, child_axis, lines, last, calc)
-            {
-                let group = |size| {
-                    lines.in_axis(
-                        parent.writing,
-                        parent.text_orientation,
-                        axis,
-                        style.writing.mode,
-                        size,
-                        last,
-                    )
-                };
-                let (min, end) = group(min_content);
-                let (max, _) = group(max_content);
-                let distances = if end {
-                    [min_content - min, max_content - max]
-                } else {
-                    [min, max]
-                };
-                baseline = Some((end, distances.map(|b| b + margin[usize::from(end)])));
-            }
+        let align = item_alignment(ctx.tree.style(ctx.node), style, axis).0;
+        let last = align == AlignSelf::LastBaseline;
+        let lines = measured_baseline.unwrap_or_default();
+        if (last || align == AlignSelf::Baseline)
+            && self.allows_baseline_sharing(axis, style.display)
+            && !logical_edges(parent.writing, style.margin)[axis].contains(&LengthValue::Auto)
+            && !(self.lanes.is_none() && cyclic_baseline(style, child_axis, lines, last, calc))
+        {
+            let group = |size| {
+                lines.in_axis(
+                    parent.writing,
+                    parent.text_orientation,
+                    axis,
+                    style.writing.mode,
+                    size,
+                    last,
+                )
+            };
+            let (min, end) = group(min_content);
+            let (max, _) = group(max_content);
+            let distances = if end {
+                [min_content - min, max_content - max]
+            } else {
+                [min, max]
+            };
+            baseline = Some((end, distances.map(|b| b + margin[usize::from(end)])));
         }
         let specified_size =
             preferred.is_some() || prefers_intrinsic_endpoint(style.size[child_axis]);
@@ -902,10 +908,7 @@ impl GridFrame {
                 },
             ));
         }
-        self.axes[axis]
-            .as_mut()
-            .unwrap()
-            .contribution(span, contribution);
+        self.contribute(axis, item, self.range(item, axis), contribution);
         Ok(None)
     }
 
@@ -973,18 +976,24 @@ impl GridFrame {
             };
             return Ok(None);
         }
+        if self.stack_axis() == Some(axis) {
+            self.fit_stack();
+        }
+        // Lanes have no row that an item's column could depend on.
+        let review = self.column_review.is_some() && !self.reviewed_columns && self.lanes.is_none();
         let sizing = self.axes[axis].as_ref().unwrap();
         // Review columns against the intrinsic rows before resolving
         // percentages that depend on the grid's own block size.
-        if axis == 1 && self.column_review.is_some() && !self.reviewed_columns {
+        if axis == 1 && review {
             self.index = 0;
             self.phase = Phase::ReviewInline;
         } else if !(intrinsic && axis == 0) && sizing.needs_definite_pass() {
             self.start_axis(ctx, axis, Some(sizing.fit.inner))?;
         } else if axis == 0 {
-            if intrinsic && (self.column_review.is_none() || self.reviewed_columns) {
+            if intrinsic && !review {
                 return self.intrinsic_answer(ctx);
             }
+            let stack = self.stack_axis();
             let geometry = self.geometry.as_mut().unwrap();
             if let QuestionKind::Measure(space) | QuestionKind::Layout(space) = &self.kind {
                 let repeats = &style.grid_container.auto_repeat;
@@ -1010,6 +1019,12 @@ impl GridFrame {
                     return Ok(None);
                 }
             }
+            if stack == Some(0) {
+                // The lanes' width is known, and with it what the items fit into.
+                geometry.basis[0] = Some(sizing.fit.inner);
+                self.start_axis(ctx, 0, None)?;
+                return Ok(None);
+            }
             let resolved = self.axes[1]
                 .as_ref()
                 .filter(|_| self.reviewed_columns)
@@ -1023,6 +1038,12 @@ impl GridFrame {
                 self.start_axis(ctx, 1, resolved)?;
             }
         } else {
+            if self.lanes.is_some()
+                && self.placement.as_ref().unwrap().items.is_empty()
+                && self.geometry.as_ref().unwrap().basis[1].is_none()
+            {
+                self.axes[1].as_mut().unwrap().fit_no_items();
+            }
             self.start_layout();
         }
         Ok(None)
@@ -1037,6 +1058,9 @@ impl GridFrame {
         id: FragmentId,
         already_retained: bool,
     ) {
+        if self.lanes.is_some() {
+            self.stack_item(ctx, index, &mut geometry, id);
+        }
         let parent = self.geometry.as_ref().unwrap();
         let item = self.item(index);
         let (size, lines) = ctx
@@ -1048,16 +1072,18 @@ impl GridFrame {
             };
             let track = self.range(item, axis);
             let style = ctx.tree.style(item.node);
-            let cyclic = cyclic_baseline(
-                style,
-                axis ^ usize::from(geometry.space.orthogonal_flow),
-                lines,
-                geometry.align[axis] == AlignSelf::LastBaseline,
-                ctx.tree.calc_table(),
-            ) && self.axes[axis]
-                .as_ref()
-                .unwrap()
-                .intrinsic_or_flexible(&track);
+            let cyclic = self.lanes.is_none()
+                && cyclic_baseline(
+                    style,
+                    axis ^ usize::from(geometry.space.orthogonal_flow),
+                    lines,
+                    geometry.align[axis] == AlignSelf::LastBaseline,
+                    ctx.tree.calc_table(),
+                )
+                && self.axes[axis]
+                    .as_ref()
+                    .unwrap()
+                    .intrinsic_or_flexible(&track);
             if cyclic || !self.allows_baseline_sharing(axis, style.display) {
                 geometry.align[axis] = if use_end {
                     AlignSelf::End
@@ -1120,56 +1146,6 @@ impl GridFrame {
         core::array::from_fn(|axis| self.axes[axis].as_ref().unwrap().fit.inner + edges[axis])
     }
 
-    // `place_child`, `position_next`, `ask_positioned`, and `publish` live in `oof.rs`.
-
-    /// A grid scroll container's reversed physical axes; content alignment
-    /// opens no start side (the pinned browser's `scroll-content-alignment`
-    /// controls).
-    fn scroll_axes(style: &BoxStyle) -> [bool; 2] {
-        style.writing.reversed_physical_axes()
-    }
-
-    fn place_fragment(
-        &mut self,
-        ctx: &StepContext<'_>,
-        placed: PlacedChild,
-        size: LayoutSize,
-        overflow: LayoutRect,
-        has_oof: bool,
-        in_flow: bool,
-    ) {
-        let offset = placed.offset;
-        // One accumulator a contribution: a scroll container publishes its
-        // scroll bounds; any other grid its overflow rectangle, which a
-        // child's contribution already unites with its border box.
-        if self.scroll_content.is_some() {
-            let style = ctx.tree.style(ctx.node);
-            let port = style.scrollport(physical_size(style.writing, self.logical_size()));
-            let axes = Self::scroll_axes(style);
-            let scroll = self.scroll_content.as_mut().unwrap();
-            if in_flow {
-                scroll.include_in_flow(overflow, offset, port, axes);
-            } else {
-                scroll.include_positioned(overflow, offset, size, port, axes);
-            }
-        } else {
-            self.overflow = union(self.overflow, overflow, offset);
-        }
-        // In-flow fragments are held from layout through placement.
-        if in_flow {
-            self.children.push_retained(ctx.arena, placed);
-        } else {
-            self.children.push(ctx.arena, placed);
-        }
-        if has_oof {
-            self.phase = Phase::Forward(0, in_flow);
-        }
-    }
-
-    fn finish_layout(&mut self) -> FrameStep {
-        FrameStep::Finish(FrameAnswer::Layout(self.refs.root.take().unwrap()))
-    }
-
     fn advance(
         &mut self,
         ctx: &mut StepContext<'_>,
@@ -1209,6 +1185,14 @@ impl GridFrame {
                             panic!("grid child layout returned intrinsic sizes")
                         };
                         self.record_layout(ctx, index, geometry, id, false);
+                    }
+                    Pending::Stretch(index) => {
+                        let FrameAnswer::Layout(id) = answer else {
+                            unreachable!("a layout question returns a layout")
+                        };
+                        ctx.arena.retain(id);
+                        let before = core::mem::replace(&mut self.laid_out[index].id, id);
+                        ctx.arena.release(before);
                     }
                     Pending::Positioned(mut position) => {
                         let style = ctx.tree.style(position.node);
@@ -1340,7 +1324,11 @@ impl GridFrame {
                 Phase::Layout => {
                     if let Some(&item) = self.placement.as_ref().unwrap().items.get(self.index) {
                         let index = self.index;
-                        let geometry = self.layout_geometry(ctx, item, index)?;
+                        let geometry = if self.lanes.is_some() {
+                            self.lanes_geometry(ctx, index)?
+                        } else {
+                            self.layout_geometry(ctx, item, index)?
+                        };
                         self.index += 1;
                         if let Some(saved) = self.row_measured.get_mut(index).and_then(Option::take)
                         {
@@ -1352,6 +1340,13 @@ impl GridFrame {
                         }
                         return Ok(self.ask_in_flow(ctx, index, geometry, false, false)?);
                     }
+                    if self.lanes.is_some() {
+                        if let Some(question) = self.align_stack(ctx)? {
+                            return Ok(question);
+                        }
+                    }
+                    let writing = self.geometry.as_ref().unwrap().writing;
+                    self.overflow = border_box(physical_size(writing, self.logical_size()));
                     self.index = 0;
                     self.phase = Phase::Position;
                 }
@@ -1443,21 +1438,12 @@ impl SolverFrame for GridFrame {
     }
 
     fn finished_children(&self, kept: CompletedChildren<'_>) {
-        if self.lanes.as_ref().is_some_and(|lf| lf.can_bookmark()) {
+        if self.lanes.as_ref().is_some_and(|lanes| lanes.recorded) {
             kept.keep();
         }
     }
 
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
-        if self.lanes.is_some()
-            || (matches!(self.phase, Phase::Initialize)
-                && ctx.tree.style(ctx.node).display.is_grid_lanes())
-        {
-            let lf = self.lanes.get_or_insert_with(|| {
-                Box::new(lanes::LanesFrame::new(self.kind.clone(), self.children_of))
-            });
-            return lf.step(ctx, budget);
-        }
         #[cfg(debug_assertions)]
         let before = self.scroll_content.map_or(0, ScrollContent::visits);
         let step = self.advance(ctx, budget).unwrap_or_else(FrameStep::Refuse);

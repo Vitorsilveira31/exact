@@ -288,27 +288,6 @@ where
         }
     }
 
-    /// Update locale, time zone, and launch seed for `t` and `exactTime`.
-    pub fn set_place(
-        &mut self,
-        locale: &str,
-        format_locale: &str,
-        time_zone: &str,
-        seed: f64,
-    ) -> Verdict {
-        let whole_seed = exact_core_plan::vocab::f64_fract_is_zero(seed);
-        if !(seed.is_finite() && seed >= 0.0 && whole_seed) {
-            return Verdict::AppRefused;
-        }
-        self.update_host_facts(|facts| {
-            facts.locale = locale.into();
-            facts.format_locale = format_locale.into();
-            facts.resolved_locale = locale.into();
-            facts.time_zone = time_zone.into();
-            facts.seed = seed;
-        })
-    }
-
     fn try_update_host_facts(
         &mut self,
         update: impl FnOnce(&mut HostFacts) -> Result<(), &'static str>,

@@ -589,3 +589,18 @@ fn manifest_write_precedes_resource_compilation() {
         .starts_with("compile Android resources:"));
     assert_eq!(fs::read(manifest).unwrap(), b"manifest");
 }
+
+#[test]
+fn only_a_read_of_the_offset_selects_its_wake() {
+    for (whole, text, expected) in [
+        ("", "`${t.epochAtZero}`", false),
+        ("", "(current(t) ? t.timeZone : \"\")", false),
+        ("", "`${t.epochAtZero} ${t.utcOffset}`", true),
+        ("  derive whole = t\n", "`${whole.utcOffset}`", true),
+    ] {
+        let source =
+            format!("component App\n  resource t = exactTime()\n{whole}  view\n    text {text}");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(reads_utc_offset(&plan), expected, "{source}");
+    }
+}

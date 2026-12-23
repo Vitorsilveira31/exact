@@ -1,6 +1,26 @@
 //! Navigation keys, back guards, scene extent and native rows that depend on several nodes.
 use super::*;
 
+#[cfg(exact_native)]
+pub(super) fn route_insets(
+    node: u32,
+    sides: &mut exact_scene::Sides,
+    edges: [f32; 4],
+    ignores_bottom: bool,
+) {
+    let (policy, _) = sides
+        .controller_margins
+        .entry(node.into())
+        .or_insert_with(|| (exact_scene::ControllerMargins::new(node, 0), String::new()));
+    policy.ignores_bottom = u32::from(ignores_bottom);
+    [
+        policy.additional_top,
+        policy.additional_right,
+        policy.additional_bottom,
+        policy.additional_left,
+    ] = edges;
+}
+
 // An unpainted box normally has no UIView. Give a local region reader a
 // default margin row, replaced below by any authored margin inputs.
 #[cfg(exact_native)]
@@ -294,6 +314,25 @@ impl Staged {
 impl<const SELECT: u32> Sites<SELECT> {
     pub(crate) fn scene_wide(&self) -> bool {
         self.snap || self.reorder
+    }
+
+    /// A change outside the edited nodes requires a comparison of the whole table.
+    pub(super) fn same_dependent_rows(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &NodeNumbers,
+        last: &Projection,
+        fresh: &mut exact_scene::Sides,
+    ) -> bool {
+        self.publish_scene_wide(core, numbers, Some(&last.tables.items), fresh);
+        let old = &last.tables.sides;
+        core.table_work().count(|c| {
+            c.entries_compared +=
+                (old.snapports.len() + old.snapareas.len() + old.reorders.len()) as u64
+        });
+        fresh.snapports == old.snapports
+            && fresh.snapareas == old.snapareas
+            && fresh.reorders == old.reorders
     }
 
     /// A snap area depends on every ancestor up to its nearest scroller.

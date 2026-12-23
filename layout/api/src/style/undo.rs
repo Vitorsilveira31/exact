@@ -245,7 +245,8 @@ impl SimpleTree {
     }
 
     /// Update ancestor `SubtreeDeps` and `SubtreeHints` and invoke `on_crossed` for any ancestor
-    /// whose zero/non-zero summary bitmask changed (the only condition that alters normalization).
+    /// whose zero/non-zero summary bitmask changed (the only condition that alters
+    /// normalization), and for the parent of the topmost one.
     #[inline(never)]
     fn adjust_crossed_with(
         &mut self,
@@ -268,15 +269,19 @@ impl SimpleTree {
                 | (u16::from(h.intrinsic_depends_on_block != 0) << 8)
                 | (u16::from(d.viewport != 0) << 9)
         };
+        let mut child_changed = false;
         while let Some(k) = next {
             let n = self.node_mut(k);
             let before = mask(&n.deps, &n.hints);
             n.deps.replace(old, new);
             n.hints.replace(old_h, new_h);
-            if mask(&n.deps, &n.hints) != before {
+            let changed = mask(&n.deps, &n.hints) != before;
+            next = n.parent;
+            // The parent of a changed box read its summary to choose the box's constraints.
+            if changed || child_changed {
                 on_crossed(k);
             }
-            next = n.parent;
+            child_changed = changed;
         }
     }
 

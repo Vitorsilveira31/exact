@@ -6,6 +6,7 @@
 
 use super::*;
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use exact_core::scene_delta::{columns::Value as Column, StringProperty, TextNode};
 pub use exact_core_plan::terminal_surface::Sample as TerminalSurfaceSample;
 use exact_core_plan::vocab::PropId;
@@ -207,7 +208,8 @@ pub struct DesktopCommand<K> {
 }
 
 impl TerminalNodeMeta {
-    fn plain() -> Self {
+    /// An opaque box omitted from a sparse display.
+    pub fn plain() -> Self {
         Self {
             opacity: 1.0,
             ..Default::default()
@@ -239,7 +241,8 @@ pub enum AudioEvent {
 pub struct TerminalCompanion {
     pub revision: u64,
     pub open_modals: Vec<String>,
-    pub nodes: BTreeMap<u32, TerminalNodeMeta>,
+    /// Repeated sites can share equal facts while keeping distinct input targets.
+    pub nodes: BTreeMap<u32, Arc<TerminalNodeMeta>>,
     #[cfg(feature = "desktop-audio")]
     pub audio: BTreeMap<u32, AudioTrack>,
     /// Effective level per media node, only for elements with volume or muted.
@@ -274,6 +277,10 @@ fn contrast_ink(accent: u32, dark: bool) -> u32 {
 }
 
 impl TerminalCompanion {
+    pub fn node(&self, id: u32) -> Option<&TerminalNodeMeta> {
+        self.nodes.get(&id).map(Arc::as_ref)
+    }
+
     /// Resolve neutral scene roles identically for a host and its drawing requests.
     #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
     pub fn neutral_role(
@@ -621,7 +628,7 @@ where
             let Some(node_num) = self.view.numbers.held(row.id) else {
                 continue;
             };
-            let prev = match previous.nodes.get(&node_num) {
+            let prev = match previous.node(node_num) {
                 Some(meta) => meta,
                 None if SPARSE => &plain,
                 None => continue,
@@ -1117,6 +1124,7 @@ where
         let reader = session.style_reader();
         let raw_reader = session.reader();
         let mut sheets = Vec::new();
+        let mut last = BTreeMap::<u32, Arc<TerminalNodeMeta>>::new();
         let plain = TerminalNodeMeta::plain();
         let mut append = |item: &exact_scene::Item, row: &TextNode| {
             let node_num = item.node.node;
@@ -1127,7 +1135,8 @@ where
             meta.test_id = string(row, StringProperty::TestId);
             let sites = &self.view.sites;
             let mut site_info = sites.authored(slot_id);
-            if site_info.is_none() {
+            let repeated = site_info.is_none();
+            if repeated {
                 let (decl, name) = session.display_site(slot_id);
                 site_info = decl.and_then(|d| sites.repeated_site(d));
                 meta.test_id = meta.test_id.or_else(|| name.map(str::to_owned));
@@ -1238,7 +1247,21 @@ where
                 return None;
             }
             let handle = meta.height_drag.then_some(slot_id);
-            companion.nodes.insert(node_num, meta);
+            // The declaration only selects a candidate. Per-row data and
+            // inherited style must agree before the two nodes can share it.
+            let shared = if let Some((_, site)) = site_info.filter(|_| repeated) {
+                match last.get(&site.declaration) {
+                    Some(previous) if **previous == meta => previous.clone(),
+                    _ => {
+                        let value = Arc::new(meta);
+                        last.insert(site.declaration, value.clone());
+                        value
+                    }
+                }
+            } else {
+                Arc::new(meta)
+            };
+            companion.nodes.insert(node_num, shared);
             handle
         };
         for item in self.view.last.iter().flat_map(|p| p.tables.items.iter()) {
@@ -1254,7 +1277,7 @@ where
         }
         for owner in sheets {
             if let Some(meta) = companion.nodes.get_mut(&owner) {
-                meta.height_owner = true;
+                Arc::make_mut(meta).height_owner = true;
             }
         }
         companion

@@ -107,6 +107,7 @@ serde_json = "1"
 # Only Linux desktop builds link GTK (LLP 1231.000).
 [features]
 smooth-pictures = []
+smooth-view-pictures = ["smooth-pictures"]
 paired-arrows = []
 follow-end = []
 list-seek = ["exact-core-engine/display-list-seek"]

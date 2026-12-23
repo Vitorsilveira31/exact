@@ -248,6 +248,9 @@ pub enum MediaFiles {
 
 /// The packaged application supplies both the provider and its allowed sources.
 pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
+    /// Let F11 toggle the window frame and Escape restore it.
+    #[cfg(feature = "full-screen")]
+    const FULL_SCREEN: bool = false;
     /// Expose visible command buttons outside scrolling content.
     #[cfg(feature = "button-access")]
     const COMMAND_BUTTONS: bool = false;
@@ -261,7 +264,7 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     /// through the same data. No step may replace the navigation scope.
     #[cfg(feature = "paired-arrows")]
     const ROOT_ARROWS: bool = false;
-    /// With ROOT_ARROWS, let focused buttons bind the root key action for individual dispatch.
+    /// Let buttons bind the ROOT_ARROWS or ROOT_HORIZONTAL action for individual dispatch.
     #[cfg(feature = "paired-arrows")]
     const BUTTON_KEYS: bool = false;
     /// A permanent root handles plain Left and Right synchronously.
@@ -1344,10 +1347,7 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 }
                 Effects::Indexed(&a.effects)
             } else {
-                let rows = host
-                    .presentation_offsets()
-                    .map(|(_, rows)| rows)
-                    .unwrap_or_default();
+                let (_, rows) = host.presentation_offsets().unwrap_or_default();
                 Effects::rows(rows, &mut a.effects)
             };
             Some(effects)
@@ -1384,11 +1384,13 @@ fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sources>(
                 host.stage_layers::<HARDWARE>(pixels, &mut commands, |id| effects.get(id)),
                 TextLayer::default(),
             ),
-            (None, _) if batch.is_some() => (
-                host.stage_static_layers::<HARDWARE>(pixels, &mut commands),
+            (None, _) => (
+                host.stage_static_layers::<HARDWARE>(
+                    pixels,
+                    batch.is_some().then_some(&mut commands),
+                ),
                 TextLayer::default(),
             ),
-            (None, _) => (host.stage_in(pixels, |_, _, _| false), TextLayer::default()),
         };
         #[cfg(feature = "fields")]
         let mounted = |node| {

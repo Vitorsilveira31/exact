@@ -39,6 +39,24 @@ impl BoxStyle {
         self.overflow[0].is_scrollable() || self.overflow[1].is_scrollable()
     }
 
+    /// Whether a scroll container's content is scrolled to past its left and past its top
+    /// edge, instead of its right and bottom ones. `None` if the box does not scroll.
+    pub fn scrolls_to_low_edge(&self) -> Option<[bool; 2]> {
+        if !self.is_scroll_container() {
+            return None;
+        }
+        let mut low = self.writing.reversed_physical_axes();
+        if self.display == Display::Flex {
+            use FlexDirection::{Column, ColumnReverse, RowReverse};
+            let vertical = self.writing.mode != WritingMode::HorizontalTb;
+            let main =
+                usize::from(matches!(self.flex_direction, Column | ColumnReverse) != vertical);
+            low[main] ^= matches!(self.flex_direction, RowReverse | ColumnReverse);
+            low[1 - main] ^= self.flex_wrap == FlexWrap::WrapReverse;
+        }
+        Some(low)
+    }
+
     /// The physical inset to the padding edge. A gutter belongs outside padding.
     pub fn padding_edge_inset(&self) -> LayoutSides {
         let b = self.border;

@@ -151,6 +151,15 @@ impl FindFr {
     }
 }
 
+/// The track whose baseline group an item shares: its first, or its last for last baselines.
+fn sharing_track(span: &Range<usize>, end: bool) -> usize {
+    if end {
+        span.end - 1
+    } else {
+        span.start
+    }
+}
+
 #[inline]
 fn merge_single(dst: &mut Contribution, src: Contribution) {
     dst.minimum = dst.minimum.max(src.minimum);
@@ -207,7 +216,7 @@ pub(crate) struct AxisSizing {
     single_flex_slot: Vec<u32>,
     single_flex_item_slot: Vec<u32>,
     has_spanning_flex: bool,
-    baselines: Vec<(usize, Contribution)>,
+    baselines: Vec<(Range<usize>, Contribution)>,
     baseline_groups: Vec<[LayoutUnit; 2]>,
     group_key: GroupKey,
     group_serial: usize,
@@ -220,6 +229,7 @@ pub(crate) struct AxisSizing {
     pub fit_range: Option<Range<i64>>,
     covered: i64,
     pub cyclic_percentages: bool,
+    pub rows: bool,
     pub used_by_columns: bool,
     pub fit: TrackFit,
 }
@@ -284,6 +294,62 @@ impl AxisSizing {
         }
     }
 
+    /// The axis grid lanes stack items in, which has no tracks. One area as wide as the
+    /// content box stands in for them until `fit_stack`.
+    pub fn stack(basis: Option<LayoutUnit>, limits: [LayoutUnit; 2], align: ContentAlign) -> Self {
+        let inner = basis.unwrap_or_default();
+        let mut area = Track::simple(Breadth::Auto, Breadth::Auto);
+        area.base = inner;
+        let content = TrackPrefix {
+            intrinsic: 1,
+            full_content: 1,
+            unfixed_max: 1,
+            ..Default::default()
+        };
+        Self {
+            count: 1,
+            index: 1,
+            tracks: vec![area],
+            counts: vec![TrackPrefix::default(), content],
+            fit: TrackFit {
+                phase: FitPhase::Align,
+                index: 1,
+                inner,
+                ..TrackFit::new(LayoutUnit::ZERO, basis, limits, align)
+            },
+            ..Default::default()
+        }
+    }
+
+    /// Fits the container to the extent of the stacked items and aligns it as one track.
+    /// Chromium aligns nothing in a container whose block size is automatic, and centers
+    /// the stack for `space-around` and `space-evenly` even if it overflows.
+    pub fn fit_stack(&mut self, content: LayoutUnit) {
+        let TrackFit {
+            basis, min, max, ..
+        } = self.fit;
+        let align = match self.fit.align {
+            _ if basis.is_none() => ContentAlign::Start,
+            ContentAlign::Around | ContentAlign::Evenly => ContentAlign::Center,
+            align => align,
+        };
+        self.fit = TrackFit {
+            ratio_minimum: self.fit.ratio_minimum,
+            intrinsic_bounds: self.fit.intrinsic_bounds,
+            ..TrackFit::new(LayoutUnit::ZERO, basis, [min, max], align)
+        };
+        let fixed = Breadth::Fixed(content);
+        self.tracks[0] = Track::simple(fixed, fixed);
+        self.tracks[0].base = content;
+        while !self.fit.step(&mut self.tracks) {}
+    }
+
+    /// The rows of grid lanes without items give it no height, as in Chromium.
+    #[cold]
+    pub fn fit_no_items(&mut self) {
+        self.fit.inner = self.fit.min;
+    }
+
     // A definite grid can size a flexible track without measuring its
     // items. The track still excludes cyclic baselines (CSS Grid 2 §11.5).
     pub fn intrinsic_or_flexible(&self, span: &Range<usize>) -> bool {
@@ -328,9 +394,9 @@ impl AxisSizing {
                 self.baseline_groups
                     .resize(self.count, [LayoutUnit::MIN; 2]);
             }
-            let shared = &mut self.baseline_groups[span.start][usize::from(end)];
+            let shared = &mut self.baseline_groups[sharing_track(&span, end)][usize::from(end)];
             *shared = (*shared).max(distance);
-            self.baselines.push((span.start, contribution));
+            self.baselines.push((span, contribution));
             return;
         }
         let start = self.counts[span.start];
@@ -371,7 +437,7 @@ impl AxisSizing {
             }
         }
         if single && !flexible {
-            if self.fit.basis.is_none() && !self.fit.min_content {
+            if self.constrained() && !self.fit.min_content {
                 // Under a min-content constraint an auto track takes just
                 // the minimum. Otherwise cap each item before merging them.
                 let cap = match self.tracks[span.start].max {
@@ -424,14 +490,29 @@ impl AxisSizing {
         }
     }
 
+    /// Whether the grid is sized under a min-content or max-content constraint, which only
+    /// an inline size is (CSS Grid 2 §12.5).
+    fn constrained(&self) -> bool {
+        self.fit.basis.is_none() && !self.rows
+    }
+
+    pub fn gap(&self) -> LayoutUnit {
+        self.fit.gap
+    }
+
     pub fn reviewed_basis(&self) -> Option<LayoutUnit> {
         (self.depends_on_resolved_size() || self.fit.basis.is_none() && self.used_by_columns)
             .then_some(self.fit.inner)
     }
 
+    /// Whether the tracks change once the container's size is known. A flex factor below
+    /// one takes only its share of that size (CSS Grid 2 §12.7.1).
     pub fn needs_definite_pass(&self) -> bool {
+        let shrinks = |track: &Track| (1..ONE_FR).contains(&track.weight());
         self.reviewed_basis().is_some()
-            && (self.cyclic_percentages || unit(self.fit.total()) != self.fit.inner)
+            && (self.cyclic_percentages
+                || unit(self.fit.total()) != self.fit.inner
+                || self.tracks.iter().any(shrinks))
     }
 
     pub fn area(&self, range: Range<usize>) -> (i64, LayoutUnit) {
@@ -440,11 +521,13 @@ impl AxisSizing {
         (start, unit(last.start - start + i64::from(last.base.raw())))
     }
 
-    /// The aligned start of the first track and end of the last, in raw units.
-    pub fn track_span(&self) -> Option<[i64; 2]> {
-        let first = self.tracks.first()?;
-        let last = self.tracks.last()?;
-        Some([first.start, last.start + i64::from(last.base.raw())])
+    /// The aligned start of the first track and end of the last, in raw units. An empty
+    /// axis has one line (CSS Grid 2 §7.1).
+    pub fn track_span(&self) -> [i64; 2] {
+        let (Some(first), Some(last)) = (self.tracks.first(), self.tracks.last()) else {
+            return [self.fit.alignment().0; 2];
+        };
+        [first.start, last.start + i64::from(last.base.raw())]
     }
 
     pub fn positioned_edge(&self, line: i64, start: bool) -> Option<LayoutUnit> {
@@ -556,11 +639,11 @@ impl AxisSizing {
                 self.phase = Phase::BaselineContributions;
             }
             Phase::BaselineContributions => {
-                if let Some((track, mut item)) = self.baselines.pop() {
+                if let Some((span, mut item)) = self.baselines.pop() {
                     // CSS Grid 2 §12.5 applies the baseline adjustment before
                     // capping a content-based automatic minimum.
                     let (end, [min_distance, max_distance]) = item.baseline.take().unwrap();
-                    let shared = self.baseline_groups[track][usize::from(end)];
+                    let shared = self.baseline_groups[sharing_track(&span, end)][usize::from(end)];
                     let shim = shared - min_distance;
                     if item.specified_size || item.cap_automatic_minimum {
                         item.minimum = item.minimum + shim;
@@ -569,7 +652,7 @@ impl AxisSizing {
                     }
                     item.min_content = item.min_content + shim;
                     item.max_content = item.max_content + (shared - max_distance);
-                    self.contribution(track..track + 1, item);
+                    self.contribution(span, item);
                 } else {
                     self.phase = Phase::BeginGroup;
                 }
@@ -619,8 +702,8 @@ impl AxisSizing {
                     let spanning = range.len() > 1;
                     let target = self.intrinsic_stage.value(
                         *c,
-                        self.fit.basis.is_none(),
-                        self.fit.basis.is_none() && !self.fit.min_content,
+                        self.constrained(),
+                        self.constrained() && !self.fit.min_content,
                         spanning,
                         flexible,
                     );
@@ -701,7 +784,7 @@ impl AxisSizing {
             IntrinsicStage::MaxAuto => {
                 !flexible
                     && span_len > 1
-                    && self.fit.basis.is_none()
+                    && self.constrained()
                     && !self.fit.min_content
                     && (f & (FLAG_MIN_AUTO | FLAG_MIN_MAX_CONTENT)) != 0
             }

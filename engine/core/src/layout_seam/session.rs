@@ -168,6 +168,11 @@ impl LayoutRow {
         borders: Option<BorderReader>,
         body: BodyFont,
     ) -> Option<Extended> {
+        let (waivers, _, route) = if cfg!(exact_native) {
+            style.safe_area_policy()
+        } else {
+            Default::default()
+        };
         let e = Extended {
             paint_body: if self.reads_body {
                 body.points().to_bits()
@@ -181,6 +186,8 @@ impl LayoutRow {
                     let mut bounds = ScrollBounds::default();
                     if let Some([LayoutInterior::FieldInsets(edges)]) = interior {
                         bounds.padding = *edges;
+                    } else {
+                        bounds.padding = route.map(i32::from);
                     }
                     #[cfg(all(exact_native, exact_android_canvas))]
                     if matches!(self.kind, LayoutKind::Field | LayoutKind::TextArea) {
@@ -194,7 +201,7 @@ impl LayoutRow {
             #[cfg(exact_typography)]
             decoration: style.effective_decoration(),
             snap: style.snap(),
-            edge_flags: self.edge_flags(style),
+            edge_flags: self.edge_flags(style) | u8::from(waivers & 4 != 0) * IGNORES_BOTTOM,
         };
         (e.bits() != 0 || e.has_extra()).then_some(e)
     }

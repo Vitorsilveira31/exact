@@ -10,6 +10,8 @@
     "pane-layout",
     "title-display",
     "bar-minimization",
+    "vertical-bar",
+    "vertical-bar-compression",
     "safe-area-adjustment",
     "content-scroll"
   ],

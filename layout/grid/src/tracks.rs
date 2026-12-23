@@ -400,7 +400,6 @@ impl IntrinsicStage {
 #[derive(Clone, Copy)]
 enum Targets {
     Affected,
-    Other,
     Preferred,
     Beyond,
 }
@@ -408,8 +407,7 @@ enum Targets {
 impl Targets {
     fn next(self) -> Option<Self> {
         match self {
-            Self::Affected => Some(Self::Other),
-            Self::Other => Some(Self::Preferred),
+            Self::Affected => Some(Self::Preferred),
             Self::Preferred => Some(Self::Beyond),
             Self::Beyond => None,
         }
@@ -507,14 +505,6 @@ impl<T: Copy, const N: usize> SmallBuf<T, N> {
             }
             Self::Inline { len, .. } => *len = 0,
             Self::Heap(vec) => vec.clear(),
-        }
-    }
-
-    pub fn into_vec(self) -> Vec<T> {
-        match self {
-            Self::One(v) => vec![v],
-            Self::Inline { data, len } => data[..len].to_vec(),
-            Self::Heap(data) => data,
         }
     }
 }
@@ -749,7 +739,6 @@ impl Spread {
         let entry = &mut entries[self.cursor];
         let cap = match self.targets {
             Targets::Affected if entry.affected => entry.cap,
-            Targets::Other if !entry.affected && !self.flexible => entry.cap,
             Targets::Preferred if entry.affected && entry.preferred => entry.beyond,
             Targets::Beyond if entry.affected => entry.beyond,
             _ => LayoutUnit::ZERO,

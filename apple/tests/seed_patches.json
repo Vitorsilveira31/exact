@@ -1639,8 +1639,8 @@
       "file": "ImageLoader.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "    }\n    guard image.bytes <= decodedLimit else { return }\n    while decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {\n      if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {\n",
-      "replace": "    }\n    guard image.bytes <= decodedLimit || unboundedSeed else { return }\n    while !unboundedSeed, decodedBytes + image.bytes > decodedLimit, !decodedOrder.isEmpty {\n      if let old = decoded.removeValue(forKey: decodedOrder.removeFirst()) {\n"
+      "find": "    guard image.bytes <= decodedLimit else { return }\n    trimDecodedCache(to: decodedLimit - image.bytes)\n",
+      "replace": "    if !unboundedSeed {\n      guard image.bytes <= decodedLimit else { return }\n      trimDecodedCache(to: decodedLimit - image.bytes)\n    }\n"
     },
     {
       "file": "ImageLoader.swift",

@@ -76,6 +76,29 @@ pub fn preflight() -> Result<()> {
     sdk::Sdk::resolve(&workspace()?, true).map(drop)
 }
 
+/// An `exactTime()` record carries `utcOffset` by default, so look for a read of that field or of the whole record.
+pub fn reads_utc_offset(plan: &exact_plan::Plan) -> bool {
+    use exact_plan::Opcode;
+    let mut found = false;
+    plan.each_code(&mut |code| {
+        let mut ops = exact_plan::bytecode::instructions_of(plan.code_at(code))
+            .flatten()
+            .peekable();
+        while let Some(op) = ops.next().filter(|_| !found) {
+            if op.op != Opcode::LoadResource {
+                continue;
+            }
+            let row = &plan.resources[op.args[0] as usize];
+            let offset = plan.field_index(row.ty, "utcOffset");
+            let field = ops.peek().filter(|next| next.op == Opcode::Field);
+            found = plan.str(row.source) == exact_origin_state::time::SOURCE
+                && offset.is_some()
+                && field.is_none_or(|field| Some(field.args[0] as usize) == offset);
+        }
+    });
+    found
+}
+
 pub fn uses_single_line_inputs(plan: &exact_plan::Plan) -> bool {
     use exact_core_plan::{node_bindings, vocab::NodeType, vocab::PropId, BindingKey};
     plan.nodes.iter().any(|node| {
