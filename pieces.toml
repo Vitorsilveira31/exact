@@ -1464,6 +1464,7 @@ grow = [
   [49, "UIKit keeps VoiceOver hints current on controls in the scene and on native tabs without changing names, values or badges."],
   [60, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [32, "Keep the native tab bar in its place while a docked keyboard covers it, and end the pages of every tab at the keyboard (LLP 1172.007)."],
+  [69, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
 ]
 
 [[piece]]
@@ -2292,6 +2293,9 @@ grow = [
   [54, "Direct item-0 key evaluation, pre-sized std duplicate numbering, and SizeIndex ReplaceSummary for keyed virtualized list filtering."],
   [22, "Resolve automatic safe-area padding for Apple and share it with the style inspector (LLP 1123 D11)."],
   [91, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
+  [88, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
+  [45, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
+  [11, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
 ]
 
 [[piece]]
@@ -3595,6 +3599,8 @@ grow = [
   [37, "Release URL commands after a successful frame acknowledgement or a command-only turn (LLP 1247.000 D2)."],
   [92, "Send the active gradient ramp to Android when the gradient or its colour scheme changes (LLP 1066)."],
   [109, "Project Table::ButtonFace wire tag 7, glass/corner fallbacks, RTL alignment/placement, and stacked/padded button captions on Android (LLP 1069.011.001)."],
+  [59, "Android inputs and textareas draw their cursor in the app's caret-color, follow the colour scheme and return to the system cursor for auto."],
+  [6, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
 ]
 
 [[piece]]
@@ -3809,6 +3815,7 @@ grow = [
   [19, "Build the Notes executable with its matching editor and search plans while retaining separate plans for the form runner (LLP 1197 D6)."],
   [17, "Restore the original note names with their directory handle after a group search without reopening the folder (LLP 1197 D6)."],
   [82, "Search saved text on the directory worker and keep only the confirmed group of matching snapshots and the next position (LLP 1197 D6)."],
+  [17, "A form label reserves only the lines it paints and stays inside its padding, so a long word leaves no gap below a one-line label."],
 ]
 
 [[piece]]
@@ -4799,6 +4806,7 @@ grow = [
   [17, "18 lines draw the focus ring in the shape a button shows, read a glass button's radius, and ask AppKit for a new ring when a focused button changes shape."],
   [63, "69 lines pack an app's own template icons into its build and draw them, in their tint, wherever an image, button, toolbar item or menu bar item names a symbol."],
   [34, "Play scale keyframes on AppKit about the centre of the placed view, and start an exit from the scale on screen (LLP 1252 D3)."],
+  [26, "An app on iPhone, iPad or the Mac can set and change a video's speed, volume and time while it plays, and Play starts from the time it asked for."],
 ]
 
 [[piece]]

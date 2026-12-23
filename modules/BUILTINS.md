@@ -453,6 +453,10 @@ component App:
     video src="https://example.com/movie.mp4" controls=true
 ```
 
+`volume` goes from 0 to 1. `playbackRate` is the speed, and iOS, macOS
+and Android keep it between 0.25 and 4. `currentTime` is a position in
+seconds. The video jumps there each time the value changes.
+
 The `audio` element plays sound on the web and in standalone iOS apps.
 On iOS, playback pauses when the app enters the background. The only
 playback attributes are `src`, `paused`, `autoplay`, `loop`, `muted`,

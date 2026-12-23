@@ -10,6 +10,7 @@ public class Context {
     private String pkg = "dev.exact.test";
 
     public Resources getResources() { return resources; }
+    public android.content.res.AssetManager getAssets() { throw new UnsupportedOperationException(); }
     public String getPackageName() { return pkg; }
     public void setPackageNameForTest(String name) { pkg = name; }
     public AccessibilityManager getAccessibilityManagerForTest() { return accessibilityManager; }
