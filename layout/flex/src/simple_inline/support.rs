@@ -13,6 +13,11 @@ pub(super) const MAX_INLINE_ITEMS: usize = 16;
 pub(super) const MAX_VEC_INLINE_ITEMS: usize = 16_384;
 pub(super) const MAX_NESTED_CHECK_ITEMS: usize = 256;
 pub(super) const SIMPLE_FLEX_SLOT: u8 = 3;
+/// Whether the box's own children pass, though not all below them do: enough where each
+/// child is checked in its turn, which an earlier layout of the box brings about.
+const SIMPLE_CHILDREN_SLOT: u8 = 8;
+/// Whether the box reads its height once that is given, and the same where it keeps it.
+pub(super) const READS_HEIGHT: [u8; 2] = [4, 5];
 const MAX_CACHED_FLEX_HEIGHT: u8 = 28;
 pub(super) const ALLOW_BLOCK: u8 = 1 << 0;
 pub(super) const ALLOW_GRID: u8 = 1 << 1;
@@ -219,6 +224,12 @@ impl SimpleItem {
             .max(self.min[axis])
     }
 
+    #[inline(always)]
+    pub(super) fn content_minimum(&self, axis: usize, border: U) -> U {
+        let (size, max) = (self.size[axis].get(), self.max[axis].get());
+        content_minimum(border, size, max, self.edges[axis])
+    }
+
     /// Whether a content-sized container was measured held at its minimum: its flex base
     /// size, which a line that grows it reads, is then unknown.
     #[inline]
@@ -333,6 +344,14 @@ pub(super) fn leaf_widths(
     measure_leaf_cached(tree, it.node, src, env, [None, known_b], memos)
 }
 
+/// The content-based minimum of an item whose min-content border box is `border`, without
+/// its edges (CSS Flexbox 1 §4.5).
+#[inline(always)]
+pub(super) fn content_minimum(border: U, size: Option<U>, max: Option<U>, edges: U) -> U {
+    let border = border.min(size.unwrap_or(U::MAX));
+    (border.min(max.unwrap_or(U::MAX)) - edges).max(ZERO)
+}
+
 /// Measures the min-content width `leaf_widths` deferred.
 pub(super) fn fill_minimum(
     it: &mut SimpleItem,
@@ -347,7 +366,7 @@ pub(super) fn fill_minimum(
     Some(min_w)
 }
 
-/// Measures the minimum each deferred leaf of a shrinking line left unread and,
+/// Measures the minimum width each deferred leaf of a shrinking row left unread and,
 /// where its minimum is automatic, its content-based minimum (CSS Flexbox 1 §4.5).
 pub(super) fn fill_deferred_minimums(
     line: &mut [SimpleItem],
@@ -358,10 +377,7 @@ pub(super) fn fill_deferred_minimums(
     for it in line.iter_mut().filter(|it| it.min_deferred()) {
         let min_w = fill_minimum(it, tree, env, memos)?;
         if tree.style(it.node).automatic_content_minimum(0) {
-            let sugg = (min_w + it.edges[0])
-                .min(it.size[0].unwrap_or(U::MAX))
-                .min(it.max[0].unwrap_or(U::MAX));
-            it.min_content_main = (sugg - it.edges[0]).max(ZERO);
+            it.min_content_main = it.content_minimum(0, min_w + it.edges[0]);
         }
     }
     Some(())
@@ -677,19 +693,15 @@ fn read_stands(
         let grid = s.display.child_solver() == Solver::Grid;
         // An edit does not tell a general answer it finds again from the cold solvers' own,
         // which hold no column that breaks and no grid that reads its height.
-        // Lanes align their content in a minimum height only once that height is given.
-        let aligns = s.display == Display::GridLanes
-            && s.min_size[1] != LengthValue::Auto
-            && (m.a == 0 || m.c_definite[1]);
-        return !aligns
-            && (cold.answers_generally()
-                || !crate::intrinsic::breaks_at_content_height(ctx.tree, node)
-                    && !(grid && own_reads_block_basis(s, false, ctx.tree.calc_table())));
+        return cold.answers_generally()
+            || !crate::intrinsic::breaks_at_content_height(ctx.tree, ctx.arena, node)
+                && !(grid && own_reads_block_basis(s, false, ctx.tree.calc_table()));
     }
     if axis == 0 {
         // An edit takes answers from earlier runs, which need no proof without a column that
         // its given width can break or fit.
-        !cold.answers_generally() && !crate::intrinsic::holds_wrapping_column(ctx.tree, node)
+        !cold.answers_generally()
+            && !crate::intrinsic::holds_wrapping_column(ctx.tree, ctx.arena, node)
             || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
         (m.a == 1 && !m.c_definite[1] && crate::intrinsic::wraps_as_column(s))
@@ -720,16 +732,18 @@ pub(super) fn zero_gutter_overflow(s: &BoxStyle) -> bool {
         && !(s.is_scroll_container() && s.align_items == AlignItems::Baseline)
 }
 
+/// The physical axes a scroll container scrolls from their end.
+#[inline]
+pub(super) fn scroll_axes(s: &BoxStyle) -> [bool; 2] {
+    let (reversed, column) = (s.flex_direction.is_reverse(), s.flex_direction.is_column());
+    [reversed && !column, reversed && column]
+}
+
 #[inline]
 pub(super) fn root_container_is_simple(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle) -> bool {
     s.display == Display::Flex
         && s.writing == Writing::default()
         && matches!(s.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
-        && match s.flex_direction {
-            FlexDirection::Row | FlexDirection::Column => true,
-            FlexDirection::RowReverse => !s.is_scroll_container(),
-            FlexDirection::ColumnReverse => false,
-        }
         && zero_gutter_overflow(s)
         && s.block.is_none()
         && !s.uses_intrinsic_keyword(0)
@@ -747,9 +761,9 @@ pub(super) fn height_sets_width(
     item: NodeKey,
 ) -> bool {
     (m.c_definite[1] || m.c_max[1].is_some())
-        && crate::intrinsic::holds_wrapping_column(ctx.tree, item)
+        && crate::intrinsic::holds_wrapping_column(ctx.tree, ctx.arena, item)
         && (!keeps_content_height(m, ctx, cold)
-            || crate::intrinsic::breaks_at_content_height(ctx.tree, item))
+            || crate::intrinsic::breaks_at_content_height(ctx.tree, ctx.arena, item))
 }
 
 /// Whether the container's height is at least its content height, which its earlier layout at
@@ -806,21 +820,6 @@ fn nested_child_unsolvable(
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn child_is_simple(
-    tree: &dyn LayoutTree,
-    arena: &FragmentArena,
-    parent: &BoxStyle,
-    a: usize,
-    ch: NodeKey,
-    cinfo: &NodeInfo<'_>,
-    depth: u8,
-    allowed: u8,
-) -> SubtreeCheck {
-    child_is_simple_inner(tree, arena, parent, a, ch, cinfo, depth, allowed, true)
-}
-
-#[inline]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn child_is_simple_inner(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
     parent: &BoxStyle,
@@ -887,11 +886,10 @@ pub(super) fn child_is_simple_inner(
             || (cs.flex_basis == LengthValue::Auto
                 && cs.size[a] == LengthValue::Auto
                 && cs.flex_grow == 0.
-                && !(cs.min_size[a] == LengthValue::Auto
-                    || cs.min_size[a].is_zero_px()
-                    || matches!(cs.min_size[a], LengthValue::Px(_)))
-                && !(a == 0
-                    && cs.display == Display::Block
+                && a == 0
+                && !(cs.min_size[0] == LengthValue::Auto
+                    || matches!(cs.min_size[0], LengthValue::Px(_)))
+                && !(cs.display == Display::Block
                     && block_has_only_abs_children(tree, cinfo.children)))
         {
             return SubtreeCheck::No;
@@ -902,7 +900,8 @@ pub(super) fn child_is_simple_inner(
         match cs.display {
             Display::Flex => {
                 if !recurse_flex {
-                    SubtreeCheck::Yes(1)
+                    // Not looked into, so no box above has the first of the two marks.
+                    SubtreeCheck::Yes(u8::MAX)
                 } else {
                     match can_simple_flex_subtree(tree, arena, ch, depth - 1, allowed) {
                         SubtreeCheck::Yes(h) => SubtreeCheck::Yes(h.saturating_add(1)),
@@ -1006,9 +1005,8 @@ pub(super) fn can_simple_flex_subtree(
         deny();
         return SubtreeCheck::No;
     }
-    let a = usize::from(s.flex_direction == FlexDirection::Column);
-    let mut has_in_flow = false;
-    let mut has_abs = false;
+    let a = usize::from(s.flex_direction.is_column());
+    let mut has_items = false;
     let mut max_h = 0u8;
     for &ch in kids {
         let cinfo = tree.node_info(ch);
@@ -1016,24 +1014,14 @@ pub(super) fn can_simple_flex_subtree(
         if cs.display == Display::None {
             continue;
         }
-        if cs.position == Position::Absolute {
-            if s.position == Position::Static {
-                deny();
-                return SubtreeCheck::No;
-            }
-            match abs_child_is_simple(tree, ch, &cinfo, depth, allowed) {
-                SubtreeCheck::Yes(h) => max_h = max_h.max(h),
-                SubtreeCheck::No => {
-                    deny();
-                    return SubtreeCheck::No;
-                }
-                SubtreeCheck::TooDeep => return SubtreeCheck::TooDeep,
-            }
-            has_abs = true;
-            continue;
-        }
-        has_in_flow = true;
-        match child_is_simple(tree, arena, s, a, ch, &cinfo, depth, allowed) {
+        let check = if cs.position != Position::Absolute {
+            child_is_simple(tree, arena, s, a, ch, &cinfo, depth, allowed, true)
+        } else if s.position == Position::Static {
+            SubtreeCheck::No
+        } else {
+            abs_child_is_simple(tree, ch, &cinfo, depth, allowed)
+        };
+        match check {
             SubtreeCheck::Yes(h) => max_h = max_h.max(h),
             SubtreeCheck::No => {
                 deny();
@@ -1041,18 +1029,18 @@ pub(super) fn can_simple_flex_subtree(
             }
             SubtreeCheck::TooDeep => return SubtreeCheck::TooDeep,
         }
+        has_items = true;
     }
-    if has_in_flow || (has_abs && s.position != Position::Static) {
-        if max_h <= MAX_CACHED_FLEX_HEIGHT {
-            if let Some(g) = gen {
-                arena.set_natural_flag(node, g, SIMPLE_FLEX_SLOT, true);
-            }
-        }
-        SubtreeCheck::Yes(max_h)
-    } else {
+    if !has_items {
         deny();
-        SubtreeCheck::No
+        return SubtreeCheck::No;
     }
+    if max_h <= MAX_CACHED_FLEX_HEIGHT {
+        if let Some(g) = gen {
+            arena.set_natural_flag(node, g, SIMPLE_FLEX_SLOT, true);
+        }
+    }
+    SubtreeCheck::Yes(max_h)
 }
 
 #[inline(never)]
@@ -1119,7 +1107,7 @@ pub(super) fn validate_flex_children(
     prev: Option<FragmentId>,
     depth: u8,
     allowed: u8,
-    validated: bool,
+    mut validated: bool,
     shallow: bool,
 ) -> Option<(Option<NodeKey>, usize, usize, bool, bool)> {
     let nat_gen = tree.natural_gen();
@@ -1131,10 +1119,27 @@ pub(super) fn validate_flex_children(
         }
     };
     if let Some(g) = nat_gen.filter(|_| cache_root) {
-        if arena.natural_flag(node, g, SIMPLE_FLEX_SLOT) == Some(false) {
+        let mark = |slot| arena.natural_flag(node, g, slot);
+        let whole = mark(SIMPLE_FLEX_SLOT);
+        if whole == Some(false) {
             return None;
         }
+        let marked = whole.is_some() || prev.is_some() && mark(SIMPLE_CHILDREN_SLOT).is_some();
+        validated = marked && depth > MAX_CACHED_FLEX_HEIGHT;
+        // Looks again, with no mark and no earlier layout to rely on.
+        debug_assert!(
+            !validated || {
+                let (marks, shallow) = (FragmentArena::default(), whole.is_none());
+                validate_flex_children(
+                    tree, &marks, node, s, a, kids, None, depth, allowed, false, shallow,
+                )
+                .is_some()
+            },
+            "a wrong mark"
+        );
     }
+    // The levels below.
+    let mut height = (cache_root && !validated).then_some(0);
     let mut sole_flex = None;
     let mut flex_count = 0u8;
     let mut visible_kids = 0usize;
@@ -1155,7 +1160,7 @@ pub(super) fn validate_flex_children(
             if !validated {
                 let depth = depth.max(u8::from(shallow));
                 match abs_child_is_simple(tree, ch, &cinfo, depth, allowed) {
-                    SubtreeCheck::Yes(_) => {}
+                    SubtreeCheck::Yes(h) => height = height.map(|max| h.max(max)),
                     SubtreeCheck::No => {
                         deny();
                         return None;
@@ -1183,8 +1188,8 @@ pub(super) fn validate_flex_children(
             let recurse = !shallow && !clean_prev;
             // A container too deep for the cold path is answered by the general solver.
             let depth = depth.max(u8::from(shallow));
-            match child_is_simple_inner(tree, arena, s, a, ch, &cinfo, depth, allowed, recurse) {
-                SubtreeCheck::Yes(_) => {}
+            match child_is_simple(tree, arena, s, a, ch, &cinfo, depth, allowed, recurse) {
+                SubtreeCheck::Yes(h) => height = height.map(|max| h.max(max)),
                 SubtreeCheck::No => {
                     deny();
                     return None;
@@ -1196,6 +1201,14 @@ pub(super) fn validate_flex_children(
             flex_count = flex_count.saturating_add(1);
             sole_flex = (flex_count == 1).then_some(ch);
         }
+    }
+    if let (Some(g), Some(h)) = (nat_gen, height) {
+        let slot = if h <= MAX_CACHED_FLEX_HEIGHT {
+            SIMPLE_FLEX_SLOT
+        } else {
+            SIMPLE_CHILDREN_SLOT
+        };
+        arena.set_natural_flag(node, g, slot, true);
     }
     Some((
         sole_flex,
@@ -1278,20 +1291,35 @@ pub(super) fn child_layout_space(
     child_space
 }
 
+/// How many levels below a box to look for a reader of its size. Below them one is assumed.
+const READER_LEVELS: u8 = 16;
+
 /// Whether making `node`'s cross axis `axis` definite can be observed by its own gap or by any
 /// unshielded descendant percentage/calc length on `axis`. With `same_height`, `node` was laid
 /// out at its automatic height, no maximum held it below its content, and it keeps that height.
+/// Resizes ask the same of a height one after another, so they keep the answer. Elsewhere
+/// keeping it costs more than most searches.
 pub(super) fn reads_incoming_percent(
-    tree: &dyn LayoutTree,
+    ctx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
     node: NodeKey,
     axis: usize,
     same_height: bool,
-    depth: u8,
 ) -> bool {
+    let tree = ctx.tree;
     let info = tree.node_info(node);
-    info_may_read_basis(&info, axis)
-        && (info.style.gap[axis].reads_basis(tree.calc_table())
-            || reads_percent_inside(tree, &info, axis, same_height, depth))
+    if !info_may_read_basis(&info, axis) {
+        return false;
+    }
+    let search = || {
+        info.style.gap[axis].reads_basis(tree.calc_table())
+            || reads_percent_inside(tree, &info, axis, same_height, READER_LEVELS)
+    };
+    if axis == 0 || !cold.resizes() {
+        return search();
+    }
+    let slot = READS_HEIGHT[usize::from(same_height)];
+    ctx.arena.known(tree, node, slot, search)
 }
 
 fn reads_percent_inside(
@@ -1385,12 +1413,17 @@ fn reads_percent_inside(
 
 /// Whether an item laid out at its content's main size, which it keeps, lays out differently
 /// once that size is definite.
-pub(super) fn reads_main(it: &SimpleItem, a: usize, tree: &dyn LayoutTree) -> bool {
+pub(super) fn reads_main(
+    it: &SimpleItem,
+    a: usize,
+    ctx: &StepContext<'_>,
+    cold: &ColdContext<'_>,
+) -> bool {
     it.reads_definite_main()
-        && (a == 0 || reads_incoming_percent(tree, it.node, 1, !it.max[1].is_some(), 8))
+        && (a == 0 || reads_incoming_percent(ctx, cold, it.node, 1, !it.max[1].is_some()))
 }
 
-fn grows(tree: &dyn LayoutTree, item: NodeKey) -> bool {
+pub(super) fn grows(tree: &dyn LayoutTree, item: NodeKey) -> bool {
     let s = tree.style(item);
     s.flex_grow > 0. && s.display != Display::None && crate::fast_path::in_flow(s)
 }
@@ -1414,10 +1447,7 @@ pub(super) fn fill_container_minimums(
         }
         let min_w =
             crate::intrinsic::simple_min_content_width(it.node, env, ctx, cold, budget, depth)?;
-        let sugg = min_w
-            .min(it.size[0].unwrap_or(U::MAX))
-            .min(it.max[0].unwrap_or(U::MAX));
-        it.min_content_main = (sugg - it.edges[0]).max(ZERO);
+        it.min_content_main = it.content_minimum(0, min_w);
         it.set_needs_auto_min(false);
         it.set_obs_content_main(true);
     }

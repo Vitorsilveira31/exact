@@ -8,6 +8,7 @@ use crate::mode;
 use crate::projection::props;
 use crate::tx_opt::is_unconditional_static_keep as keep_static;
 use crate::{active, census::Census, plan::Plan, projection::Page, routes::plain_link};
+use exact_core_engine::style_snapshot::SsrOccurrence;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, Code, NodesId, Value};
 type Checked<T> = Result<T, String>;
@@ -54,8 +55,7 @@ fn push_js_value<const PLACEHOLDER: bool>(v: &Value, out: &mut String) -> Checke
         Value::Number(n) if PLACEHOLDER => {
             out.push_str(&serde_json::to_string(n).map_err(|e| e.to_string())?)
         }
-        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => out.push_str("-0"),
-        Value::Number(n) => out.push_str(&exact_core_eval::format_number(*n)),
+        Value::Number(n) => out.push_str(&exact_plan::bytecode::js_number(*n)),
         exact_plan::str_value!()
             if PLACEHOLDER || v.text().contains(['<', '>', '\u{2028}', '\u{2029}']) =>
         {
@@ -162,7 +162,11 @@ fn transactional_fact(plan: &Plan) -> bool {
         || plan.facts.local_style_turn()
         || crate::window_mode::enabled(plan)
         || extended_events(plan)
-        || (crate::projection::nodes::controlled(plan) && !crate::control::admission::outside(plan))
+        // A live page without turns gets the resource script, which has no writer for a control.
+        // A list with `virtualized` makes a page live on its own.
+        || (crate::projection::nodes::controlled(plan)
+            && (!crate::control::admission::outside(plan)
+                || crate::active::events::reach::enabled(plan)))
         || sources::platforms(plan)
         || crate::admission::auth::declared(plan)
         || sources::keyed(plan)
@@ -192,6 +196,35 @@ pub(crate) fn row_key(key: &exact_plan::Value) -> String {
         exact_plan::Value::Bool(b) => b.to_string(),
         _ => serde_json::to_string(&key.as_str()).unwrap(),
     }
+}
+
+/// The standalone resource patcher finds published elements by key on its first render.
+pub(crate) fn adopts_by_key(plan: &Plan, development: bool) -> bool {
+    !(development || crate::routes::enabled(plan) || transactional(plan))
+}
+
+/// The patcher looks up keys among siblings. A loop can start a new key only
+/// when its rows have a different parent from the enclosing loop's rows.
+pub(crate) fn row_suffix<'a>(
+    plan: &Plan,
+    steps: impl Iterator<Item = SsrOccurrence<'a>>,
+) -> String {
+    use std::fmt::Write;
+    let mut suffix = String::new();
+    for step in steps {
+        match step {
+            SsrOccurrence::Component(id) => write!(suffix, ":u{}", id.0),
+            SsrOccurrence::Row(region, key, ordinal) => {
+                if !crate::viewport_list::nested_each(plan, region.0 as usize) {
+                    suffix.clear();
+                    write!(suffix, "r{}", region.0).unwrap();
+                }
+                write!(suffix, ":{}:{ordinal}", row_key(key))
+            }
+        }
+        .unwrap();
+    }
+    suffix
 }
 
 pub(crate) fn key_expr(plan: &Plan, code: Code, scope: &Scope) -> Checked<String> {
@@ -1294,7 +1327,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     if crate::routes::enabled(plan) || census.development && plan.router.is_some() {
         return crate::routes::script(plan, page, census);
     }
-    if census.development || transactional(plan) {
+    if !adopts_by_key(plan, census.development) {
         return crate::mutation::script(plan, page, census, census.development, None);
     }
     if plan.router.is_some() || !plan.mutations.is_empty() {
@@ -1385,7 +1418,13 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     js.push_str(&view_body);
     js.push_str(if turned { ";" } else { ")} " });
     js.push_str(&view_fns);
-    let template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
+    let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
+    if active::focus_placement(plan) {
+        use crate::control_emission::{FOCUSED_CURSOR, FOCUSED_PLACEMENT, ROW_PLACEMENT};
+        template.patch("let cursor=parent.firstElementChild;", FOCUSED_CURSOR)?;
+        template.after("let node=old.get(row.key);", "const fresh=!node;")?;
+        template.patch(ROW_PLACEMENT, FOCUSED_PLACEMENT)?;
+    }
     let template = request_mount(&template, plan)?;
     let runtime = crate::bindings::data_resource_patch(plan, &template)?;
     let template = crate::head::simple_patch(plan, &runtime, census)?;

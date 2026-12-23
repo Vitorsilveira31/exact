@@ -352,10 +352,7 @@ impl Layout {
                         };
                         let width = if let Some(inline) = self.c.inner[0] {
                             let width = inline + metrics.edges[0];
-                            if parent.aspect_ratio.is_some()
-                                && metrics.size[0].is_none()
-                                && parent.ratio_can_grow_to_content(0)
-                            {
+                            if self.c.ratio_axis == Some(0) && parent.ratio_can_grow_to_content(0) {
                                 width.max(sizes.min_content)
                             } else {
                                 width
@@ -579,47 +576,22 @@ impl Layout {
             }
             *steps += 1;
             let resume = self.resume.as_mut().unwrap();
-            if !self.independent {
+            let placed = match self.independent {
+                true => resume.place(ctx, &self.c, &self.placed),
+                false => None,
+            };
+            if placed == Some(false) {
+                continue;
+            }
+            let finished = placed.and_then(|_| self.resume.take()?.finish(ctx, &self.c));
+            let Some((joined, height, baselines)) = finished else {
                 #[cfg(debug_assertions)]
                 {
                     budget.layout_work.scroll_rectangles +=
                         self.scroll_visits().saturating_sub(*before_scroll);
                     *before_scroll = 0;
                 }
-                return match self.restart(ctx, parent) {
-                    Ok(()) => None,
-                    Err(e) => Some(e.into()),
-                };
-            }
-            match resume.place(ctx, &self.c, &self.placed) {
-                None => {
-                    #[cfg(debug_assertions)]
-                    {
-                        budget.layout_work.scroll_rectangles +=
-                            self.scroll_visits().saturating_sub(*before_scroll);
-                        *before_scroll = 0;
-                    }
-                    return match self.restart(ctx, parent) {
-                        Ok(()) => None,
-                        Err(e) => Some(e.into()),
-                    };
-                }
-                Some(false) => continue,
-                Some(true) => (),
-            }
-            let Some((joined, height, baselines)) =
-                self.resume.take().unwrap().finish(ctx, &self.c)
-            else {
-                #[cfg(debug_assertions)]
-                {
-                    budget.layout_work.scroll_rectangles +=
-                        self.scroll_visits().saturating_sub(*before_scroll);
-                    *before_scroll = 0;
-                }
-                return match self.restart(ctx, parent) {
-                    Ok(()) => None,
-                    Err(e) => Some(e.into()),
-                };
+                return self.restart(ctx, parent).err().map(FrameStep::from);
             };
             self.main = height;
             self.cross = self.c.inner[0].unwrap();

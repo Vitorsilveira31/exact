@@ -424,7 +424,9 @@ pub(crate) struct Hooks {
 pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Result<(), String> {
     if let Some(hooks) = &page.control_hooks {
         let activation = hooks.activation()?;
-        let continuing = if page.rebind_controls {
+        let continuing = if page.rebind_controls
+            || hooks.continuation && hooks.ordinary && hooks.activates_early()
+        {
             Some(hooks.activation_body(false)?)
         } else {
             None
@@ -910,7 +912,12 @@ impl Hooks {
             settle
         };
         let debt = if share_settle { String::new() } else { debt };
-        let hold_helper = if input_writes && hold {
+        // The source document owns the focused field's release listeners.
+        // Its continuation only collects the models for COLD_MODELS.
+        let models_only = self.ordinary && !adopting;
+        let hold_helper = if models_only {
+            String::new()
+        } else if input_writes && hold {
             format!(
                 "function controlRelease(n){{if(n._hold{}){{n._hold=false;controlRepair(n);}}}}",
                 pick(self.removable, "&&!n._retired&&r.contains(n)")
@@ -957,7 +964,9 @@ impl Hooks {
                 String::new()
             }),
         ])).transpose()?.unwrap_or_default();
-        let early_activate = if hold && self.ordinary {
+        let early_activate = if models_only {
+            "let controlEarly=[];".to_owned()
+        } else if hold && self.ordinary {
             self.ordinary_adoption()
         } else if hold && adopting {
             self.ordered_adoption()?
@@ -1197,7 +1206,7 @@ impl Hooks {
     }
 
     #[rustfmt::skip]
-    pub(crate) fn rows(&self, retire: &str, conditional: bool) -> RowHooks {
+    pub(crate) fn rows(&self, retire: &str) -> RowHooks {
         if !self.ordinary {
             admission::writer();
         }
@@ -1217,9 +1226,6 @@ impl Hooks {
         }
         hooks.press = if hooks.control_dispatch == Some(true) { "controlRun(node,e,e=>node._press(e))" } else { "node._press(e)" };
         hooks.click = "if(!row.control||row.event?.[0]==='click')";
-        // Leave the focused subtree in place. Later rows can move around it.
-        hooks.stable_focus = self.text_rows && conditional;
-
         if self.input_text() {
             hooks.attrs.push_str(textarea);
             self.text_rows(&mut hooks);

@@ -3,7 +3,7 @@
 //! A resize keeps what it would record until the next edit of a box below the root
 //! (LLP 1186.006).
 use super::*;
-use crate::job::{Asking, ColdObs, JobState};
+use crate::job::{Asking, ColdObs, JobState, Shared};
 use crate::no_std_collections::{HashMap, HashSet};
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -35,15 +35,6 @@ impl Deferred {
     #[inline]
     pub(crate) fn over_waiting(&self) -> bool {
         self.collecting.is_some() && !self.waiting.is_empty()
-    }
-
-    /// The layout of `node` in the last resize that waits to be recorded.
-    pub(crate) fn placed(&self, node: NodeKey) -> Option<FragmentId> {
-        let records = |resize: &Resize| {
-            let rec = resize.records.iter().rev().find(|rec| rec.child == node)?;
-            Some(rec.fragment)
-        };
-        self.waiting.iter().rev().find_map(records)
     }
 
     /// Drops the resizes of a turn that rolls back.
@@ -133,7 +124,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             .retain_all(records.iter().map(|rec| rec.fragment));
         // The next pass finds a box's answers in its parent's last layout, or in the cache
         // where this pass laid the parent out twice.
-        let mut runs: HashMap<NodeKey, u64> = HashMap::new();
+        let mut runs: HashMap<NodeKey, u64> = HashMap::with_capacity(records.len());
         let mut twice = HashSet::new();
         let mut last = 0;
         for rec in &records {
@@ -176,7 +167,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let active = self.state.txn.active;
         for resize in waiting {
             self.state.txn.active = active && resize.of_turn;
-            self.apply_records(&resize.records, &[]);
+            self.apply_records(&resize.records, Shared(0, &[]));
             let arena = &self.state.arena;
             arena.release_all(resize.records.iter().map(|rec| rec.fragment));
         }
@@ -194,6 +185,7 @@ impl LayoutJob {
         if self.state.deferred.roots.is_empty() || !between {
             return;
         }
+        self.state.placed.get_mut().clear();
         for node in core::mem::take(&mut self.state.deferred.roots) {
             let Some(&(space_id, solver, _)) = self.state.accepted_roots.get(&node) else {
                 continue;
