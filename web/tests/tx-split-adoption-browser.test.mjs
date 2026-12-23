@@ -769,7 +769,9 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         await fixtureReady({evaluate}, 'Home to the form', `location.pathname === '/secret' && !${node}`);
         await evaluate('history.back()');
         await fixtureReady({evaluate}, 'Back to Home', `location.pathname === '/' && !!${node}`);
-        expect(await evaluate(`${node}.scrollTop`)).toBe(shown ? 300 : 0);
+        // The router places the boxes in the frame after it shows the page.
+        const top = await evaluate(`new Promise(requestAnimationFrame).then(() => ${node}.scrollTop)`);
+        expect(top).toBe(shown ? 300 : 0);
         expect(await evaluate('!!window.sameDocument')).toBe(true);
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
