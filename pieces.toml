@@ -1551,6 +1551,7 @@ grow = [
   [93, "Type-check authored source and module replies, apply a notification permission per test, and send explicit setup requests to the selected loopback listener (LLP 1172.025.000 §1.8)."],
   [48, "Rotate an authored hinge with its safe edges and preserve unequal panes on reload (LLP 1245.000 S1)."],
   [255, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
+  [212, "Design checks can compare text lines with nearby elements in one presented browser frame without drawing the text again."],
 ]
 
 [[piece]]
@@ -2323,6 +2324,7 @@ grow = [
   [7, "IOS accepts a grouped list that fills a flex row again: its default bottom padding cannot change its width."],
   [34, "Android previews use the natural image ratio when a percentage height has no definite basis."],
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
+  [87, "A scrolling grid reuses unchanged thumbnail paths between replies while HTTP-only lists omit the array writer."],
 ]
 
 [[piece]]
@@ -4423,6 +4425,7 @@ grow = [
   [186, "Name every painted colour once, for light, dark and contrast themes (LLP 1271.005 D4)."],
   [103, "Contain focus in a dialog and answer Escape (LLP 1271.005 D2)."],
   [93, "Read the date, zone, locale and platform for an app (LLP 1271.004 D2)."],
+  [206, "A server can compile a Contract once and export stills or video frames with matching pixels and accessibility trees without opening a display."],
 ]
 
 [[piece]]
