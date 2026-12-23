@@ -886,10 +886,22 @@ fn p2_dynamic_asset_sources_ignores_unrelated_ui_text_literals() {
 
 #[test]
 fn p2_auth_js_expires_stale_leave_fence_and_caps_commit_refused_retries() {
+    // Publish the cookie session so the test runs the same transport as the page.
+    let (_tmp, req) = fixture(
+        r#"type Account = { state: string }
+component App:
+  resource account = exactAccount() as shape Account
+  view:
+    text account.state
+"#,
+    );
+    write(&req.app, "app.json", include_str!("auth-cookie/app.json"));
+    let result = build(&req);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let page = fs::read_to_string(req.out.join("index.html")).unwrap();
+    let auth = &page[page.find("const accountApp=").unwrap()..page.find("function turn(").unwrap()];
     let script = r#"
-import { readFileSync } from "node:fs";
-
-const authJs = readFileSync("./web/src/auth.js", "utf8");
+const authJs = AUTH_JS;
 function makeAuth({ turnResult = "Accepted", seed = [] } = {}) {
   const timers = [];
   let nextTimer = 1;
@@ -907,15 +919,7 @@ function makeAuth({ turnResult = "Accepted", seed = [] } = {}) {
   const resources = [{ value: { state: "signed-out", subject: "", error: "" }, gate: () => true, decode: v => v }];
   const mutations = [{ value: null, active: [], waiting: [], due: Infinity, next: Infinity, stalled: null }];
   class MockBC { constructor() {} postMessage() {} close() {} }
-  const src = authJs
-    .replace("/*account.app*/''", "'dev.exact.test'")
-    .replace("/*account.issuer*/''", "'https://issuer.test'")
-    .replace("/*account.session*/''", "'/auth/session'")
-    .replace("/*account.rows*/[]", "[0]")
-    .replace("/*account.scoped*/[]", "[]")
-    .replace("/*account.sign-in*/-1", "0")
-    .replace("/*account.sign-out*/-1", "1")
-    .replace(seed[0] ?? "/*no seed*/", seed[1]);
+  const src = authJs.replace(seed[0] ?? "/*no seed*/", seed[1]);
   if (seed.length && authJs.split(seed[0]).length !== 2) throw new Error("the seed's anchor");
   let curResult = turnResult;
   let turnCalls = 0;
@@ -1024,7 +1028,7 @@ for (const seed of [
   if (await yielded(seed) === "1,0,true,error") throw new Error("seed not refused: " + seed[0]);
 }
 "#;
-    run_bun(script);
+    run_bun(&script.replace("AUTH_JS", &serde_json::to_string(auth).unwrap()));
 }
 
 /// A press that sends an account POST fences before its turn ends. When the turn is refused
@@ -1204,12 +1208,9 @@ component NotFound
     let win_start = html
         .find("const routeWinPolicies=")
         .expect("routeWinPolicies");
-    let win_rest = &html[win_start..];
-    let win_end = win_rest
-        .find("try{routeWinBc?.postMessage({type:'focus',key:name});}catch{}}")
-        .expect("end of routeOpenWindow")
-        + "try{routeWinBc?.postMessage({type:'focus',key:name});}catch{}}".len();
-    let win_code = &win_rest[..win_end];
+    let (win_code, _) = html[win_start..]
+        .split_once("function patch(")
+        .expect("patch");
 
     let script = format!(
         r#"
@@ -1231,7 +1232,7 @@ const window = {{
   }},
   focus() {{}},
 }};
-const routeAuthGen = "0";
+const routeAuthGen = "0", browserCommands = null;
 const routeURL = (raw) => ({{ row: {{ name: "item" }}, url: raw, fragment: "" }});
 function urlDecode(s) {{ return decodeURIComponent(s); }}
 function urlEncode(s) {{ return encodeURIComponent(s); }}
