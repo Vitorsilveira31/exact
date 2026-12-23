@@ -98,8 +98,7 @@ fn canvas_selection(
         let output = tool_command(worker)
             .current_dir(app)
             .arg("--drawers")
-            .output()
-            .map_err(|error| error.to_string())?;
+            .output()?;
         reject_if!(!output.status.success() =>
             String::from_utf8_lossy(&output.stderr).into_owned().into());
         serde_json::from_slice(&output.stdout).map_err(|error| {

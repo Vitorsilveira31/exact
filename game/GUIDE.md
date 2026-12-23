@@ -85,7 +85,7 @@ use exact_game_audio::{self as audio, Audio, Samples, SoundId, Source, Voice};
 use exact_game_clips::{self as clips, Clip, Key, Kind, Library, Mode, Playing};
 use exact_game_collide::{self as collide, Collider, Shape as ColliderShape};
 use exact_game_core::math::{Pose, Vec2, Vec3};
-use exact_game_physics_kinematic::{self as kinematic, touching, Character};
+use exact_game_physics_kinematic::{self as kinematic, Character, touching};
 use exact_game_spatial::{self as spatial, Extent, Filter, Grid, Layers, Within};
 
 const ACTOR_LAYER: u32 = 1;
@@ -619,7 +619,7 @@ Construct `Limits` with speed, turn rate, and tick rate, then optionally choose 
 
 ```rust
 use exact_game_steer::{
-    arrive, blend_priority, school_each, wander, Limits as SteerLimits, Plane, SchoolRule, Steer,
+    Limits as SteerLimits, Plane, SchoolRule, Steer, arrive, blend_priority, school_each, wander,
 };
 
 fn steer_actor(world: &mut World, entity: Entity) {
@@ -747,11 +747,11 @@ What goes wrong: a recorder refuses speculative observation as “observe requir
 
 ## 12. Saves, checkpoints, and replays
 
-A save is canonical durable bytes and may be loaded by a compatible build. A checkpoint shares pages with one live history and is for cheap rollback; it is not a save. `restore` stays in the same history, while `checkpoint.open()` starts a new one. A replay capsule starts from a save or arguments and records confirmed input plus periodic hashes; `Replay` validates identity, schema, input shapes, chance mix, and tick rate before playback. The [replay reference](replay/REPLAY.md) describes the capsule format and each refusal.
+A compatible build can load a save's canonical bytes. A checkpoint shares pages with a live history for cheap rollback. `restore` stays in that history and `checkpoint.open()` starts a new one. Hold confirmation before speculative work. A [replay capsule](replay/REPLAY.md) records confirmed input and periodic hashes from a save or arguments. Before playback, `Replay` validates identity, schema, input shapes, chance mix and tick rate.
 
-`Registration::continues(current, old, steps)` lists a direct route from a saved identity to this build. Each old identity is listed once, and every list targets the same current identity. Lists never chain: if release A changes a `u32` from seconds to ticks in B, and B changes ticks to milliseconds in C, C's list for A must include both conversions. C's separate list for B contains only the second. Registering A to B beside B to C is refused, as are duplicate sources and an identity continuing itself.
+Append new fields and enum variants. Mark a new field `#[data(default)]` so older saves load with its default value. Tags count up in declaration order unless you set one with `#[data(tag = n)]`. Inserting a field or variant can shift later tags. An old save can then fail to load or, if the types match, silently put a value in the wrong field or variant. For incompatible field types, native builds and development pages name the field and tag. Published pages show the type id from `names.json`.
 
-Construct an opaque step with `data::migrate::<Old, New>(f)`, `data::renamed(old_id, new_id)`, or `data::dropped(id)`. A typed step is a pure `fn(Old) -> Option<New>` over one record; `None` removes the row. Steps over several components belong to a later interface. `Sim::load_reported` returns record and top-level field-tag counts: values supplied by a step are changed, while fields schema evolution fills are defaulted. Nested reporting is not yet available. Keep bytes written by each release and pass them to `exact-game-save-check::check` with their report, continuation drive and hash; it compares ordinary and reported loads before driving and checks the resaved identity. Hold confirmation before speculative work.
+A field that changes type needs a migration. Give each old identity one direct route with `Registration::continues(current, old, steps)` or connect releases with `continues_chain(current, edges)`. A `data::migrate::<Old, New>(f)` step reads the saved type and returns `Some(new)` or `None` to remove the row. Use `data::renamed(old_id, new_id)` or `data::dropped(id)` for whole types. `Sim::load_reported` counts changed, defaulted and removed fields, including nested records. Keep a save from each release and use `exact-game-save-check::check` to verify both load paths, the report, the continued hash and the resaved identity.
 
 ```rust
 pub fn exercise_state_boundaries() {
@@ -936,7 +936,7 @@ pub fn window() -> Options<GuideGame> {
 }
 ```
 
-`Start::store(directory)` keeps the world, key bindings and volume levels in one file. `Start::store_default(application)` uses the platform's application data directory. The window saves on close. To save on Ctrl-C, SIGTERM or terminal close on Unix, give the start in `window()` a store, enable `exact-game-native`'s `save-on-signals` feature and use `fn main() -> std::process::ExitCode { exact_game_native::run_saving_on_signals(window(), exact_game_native::run) }`. This entry watches SIGINT, SIGTERM and SIGHUP for the life of the process. It leaves SIGHUP ignored under `nohup` or whenever the game inherits that setting. The first watched signal closes the live world in a window or offscreen. The process ends by that signal after the save, or exits with status 1 if the save fails or takes more than 10 seconds. During the save, SIGINT or SIGTERM forces an exit. A second SIGHUP lets the save finish because closing a terminal can send two. During a held run or without a store, any watched signal ends the process immediately. By default, if the next launch cannot restore the save, the host prints the reason, discards the world and settings, and starts a new game. Call `start.stop_on_refused_save()` to leave the file in place and exit with a failure status and the reason on standard error. This protects a newer build's save when a player returns to an older build. It also preserves damaged saves. A held run checks the store before `--load FILE`. To let a player reset a refused save, offer a launch without this option. Registered continuations (section 12) still load normally.
+`Start::store(directory)` keeps the world, key bindings and volume levels in one file. `Start::store_default(application)` uses the platform's application data directory. The window saves on close. To save on Ctrl-C, SIGTERM or terminal close on Unix, give the start in `window()` a store, enable `exact-game-native`'s `save-on-signals` feature and use `fn main() -> std::process::ExitCode { exact_game_native::run_saving_on_signals(window(), exact_game_native::run) }`. This entry watches SIGINT, SIGTERM and SIGHUP for the life of the process. It leaves SIGHUP ignored under `nohup` or whenever the game inherits that setting. The first watched signal closes the live world in a window or offscreen. The process ends by that signal after the save, or exits with status 1 if the save fails or takes more than 10 seconds. During the save, SIGINT or SIGTERM forces an exit. A second SIGHUP lets the save finish because closing a terminal can send two. During a held run or without a store, any watched signal ends the process immediately. By default, if the next launch cannot restore the save, the host prints the reason, discards the world and settings, and starts a new game. Call `start.stop_on_refused_save()` to leave the file in place and exit with a failure status and the reason on standard error. This protects a newer build's save when a player returns to an older build. It also preserves damaged saves. A held run checks the store before `--load FILE`. To let a player reset a refused save, offer a launch without this option. Registered continuations ([Saves, checkpoints, and replays](#12-saves-checkpoints-and-replays)) still load normally.
 
 To time the same route, run `--seconds 20 --input FILE` in a window or add `--offscreen`. Use a start without a persistent store and a script of device events only. The script replaces physical input. Each event reaches its tick even when one frame spans several ticks. Allow time to run past the last event. To check the final simulation hash, repeat with `--held --input FILE --ticks N --hash`, using the reported tick for `N` and the printed `--size` and `--scale`. Keep the window size fixed because pointer positions are in pixels. For display pacing, use a Metal window on a Mac with the game's shader bundle supplied through `Start::shaders`. Read `between confirmed frames, ms` for intervals on the display clock. A frame that never appeared lengthens the interval around it, because the previous picture stayed on the screen. The report leaves out an interval if a turn in it had nothing to draw, or if the game was suspended or its window hidden during it, even between turns. If no interval remains, the report prints `display pacing unavailable` and the reason.
 
@@ -994,7 +994,7 @@ Tile queries cross cells along the motion, cache each chunk, and refuse after 65
 A tile layer has sparse 8 by 8 chunks in signed cell coordinates, with y increasing upward. Text lists its top row first. Tile ids are one-based atlas cells; zero is invisible. Flags are `SOLID`, `ONE_WAY`, `FLIP_X` and `FLIP_Y`. `set`, `get`, `fill` and `rectangle` read or write saved cells. Empty cells are implicit. The vector and text examples below run in the guide's check.
 
 ```rust
-use exact_game_tiles::{Cell, Layer, Obstacles, TileLayer, ONE_WAY, SOLID};
+use exact_game_tiles::{Cell, Layer, ONE_WAY, Obstacles, SOLID, TileLayer};
 pub fn paged_values() -> PagedVec<u32> {
     let mut values: PagedVec<u32> = (0..262_144).collect();
     let checkpoint = values.clone();

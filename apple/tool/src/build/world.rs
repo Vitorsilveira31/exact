@@ -11,18 +11,6 @@ pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world.h")
 }
 
-pub(super) fn swift_source(root: &Path) -> PathBuf {
-    root.join("apple/world/swift/WorldView.swift")
-}
-
-pub(super) fn audio_swift_source(root: &Path) -> PathBuf {
-    root.join("apple/world/swift/WorldAudio.swift")
-}
-
-pub(super) fn session_bridge_header() -> &'static str {
-    "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
-}
-
 fn contact_range(app_dir: &Path, index: usize) -> Option<Range> {
     use serde_json::value::RawValue;
     let file = if app_dir.join(".shells/app.json").is_file()
@@ -97,18 +85,17 @@ pub(super) fn attach(
     bridge: &mut String,
     sources: &mut Vec<PathBuf>,
 ) {
-    if !worlds.is_empty() {
-        *bridge += header();
-        if !captured {
-            *bridge += session_bridge_header();
-        }
-        if two_contacts {
-            *bridge += contact_header();
-            sources.push(root.join("apple/world/swift/TwoContactWorldView.swift"));
-        }
-        sources.push(swift_source(root));
-        sources.push(audio_swift_source(root));
-        sources.push(root.join("apple/world/swift/WorldGamepads.swift"));
+    return_if!(worlds.is_empty());
+    *bridge += header();
+    if !captured {
+        *bridge += "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n";
+    }
+    if two_contacts {
+        *bridge += contact_header();
+        sources.push(root.join("apple/world/swift/TwoContactWorldView.swift"));
+    }
+    for name in ["WorldView", "WorldAudio", "WorldGamepads"] {
+        sources.push(root.join(format!("apple/world/swift/{name}.swift")));
     }
 }
 
@@ -122,7 +109,8 @@ pub(super) fn link_if_selected(
 ) -> Result<()> {
     return_if!(worlds.is_empty() => Ok(()));
     let rust_target = catalogue::target(simulator);
-    let world_archive = build_archive(root, app_dir, worlds, rust_target, out)?;
+    let world_archive =
+        build_archive_with_options(root, app_dir, worlds, rust_target, out, false, false)?;
     args.push(world_archive.display().to_string());
     args.extend(swift_args(
         "-framework",
@@ -527,8 +515,8 @@ fn table_crate_with_dirs(
     let dir = out.join("world-table");
     fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let written = toml::to_string(&manifest).map_err(|e| e.to_string())?;
-    fs::write(dir.join("Cargo.toml"), written).map_err(|e| e.to_string())?;
-    fs::write(dir.join("lib.rs"), table_source(worlds)?).map_err(|e| e.to_string())?;
+    fs::write(dir.join("Cargo.toml"), written)?;
+    fs::write(dir.join("lib.rs"), table_source(worlds)?)?;
     // Start resolution from the app's own lockfile when present so its world
     // packages resolve offline; fall back to the game workspace's lockfile (LLP 1221.000 D1.2, D3.3).
     let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
@@ -536,7 +524,7 @@ fn table_crate_with_dirs(
         .find(|p| p.is_file());
     if let Some(lock) = lock {
         if !dir.join("Cargo.lock").exists() {
-            fs::copy(&lock, dir.join("Cargo.lock")).map_err(|e| e.to_string())?;
+            fs::copy(&lock, dir.join("Cargo.lock"))?;
         }
     }
     Ok((dir.join("Cargo.toml"), world_dirs))
@@ -672,19 +660,6 @@ fn isolate_symbols(
     Ok(isolated)
 }
 
-/// Builds the app's world archive (prelinked to an `_exact_world_*`-isolated
-/// relocatable Mach-O object on Darwin per LLP 1221.000 D3.3, LLP 1225.002) for
-/// the requested Apple target triple into an isolated target directory under `out_dir`.
-pub(super) fn build_archive(
-    root: &Path,
-    app_dir: &Path,
-    worlds: &BTreeMap<String, String>,
-    target: &str,
-    out_dir: &Path,
-) -> Result<PathBuf> {
-    build_archive_with_options(root, app_dir, worlds, target, out_dir, false, false)
-}
-
 // macOS releases keep line tables for dsymutil. Run LTO before ld -r
 // force-loads the archive so unused crate code never reaches the prelink.
 fn world_release_cargo_configs(target: &str, debug_info: bool) -> &'static [&'static str] {
@@ -716,8 +691,7 @@ pub(super) fn build_archive_with_options(
         fs::write(
             crate_dir.join("lib.rs"),
             table_source_with_shaders(worlds, &baked, &baked_assets)?,
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
     }
     let manifest_path = app_dir.join("app.json");
     let two_contacts = if target.contains("apple-ios") && manifest_path.is_file() {

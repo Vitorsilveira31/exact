@@ -94,7 +94,7 @@ fn open(store: &Store) -> Session {
 fn open_with_kept(store: &Store, plan: &exact_plan::Plan, kept: Option<&[u8]>) -> Session {
     let mut app = super::AndroidApp::from_bytes(&plan.encode()).unwrap();
     app.settings = Some(preferences(store));
-    Session::new_in_app_with_kept(
+    let session = Session::new_in_app_with_kept(
         &app,
         1,
         true,
@@ -111,7 +111,12 @@ fn open_with_kept(store: &Store, plan: &exact_plan::Plan, kept: Option<&[u8]>) -
         crate::FixedMeasure,
         || {},
     )
-    .unwrap()
+    .unwrap();
+    assert!(std::ptr::eq(
+        app.app.plan().as_ref(),
+        session.engine().plan()
+    ));
+    session
 }
 
 fn press(session: &mut Session, time: u64) -> (u32, u32) {
@@ -133,7 +138,7 @@ fn press(session: &mut Session, time: u64) -> (u32, u32) {
     (id, generation)
 }
 
-#[cfg(all(exact_android_open_url, exact_list_reveals))]
+#[cfg(all(exact_android_share, exact_list_reveals))]
 #[test]
 fn a_row_reveal_keeps_launches_for_acknowledgement_and_command_only_turns() {
     let plan = contract::compile(
@@ -156,13 +161,7 @@ fn a_row_reveal_keeps_launches_for_acknowledgement_and_command_only_turns() {
     .unwrap();
     let mut session = open_with_kept(&Store::default(), &plan, None);
     let (button, generation) = press(&mut session, 1);
-    let launches = [
-        "openURL",
-        "app-settings:",
-        "share",
-        "Chapters",
-        "Five https://example.com",
-    ];
+    let launches = ["app-settings:", "\0Chapters\0Five https://example.com"];
     session.take_delta().unwrap();
     assert!(session.launches.1.is_empty());
     assert!(session.acknowledge_in_flight());
@@ -196,8 +195,8 @@ fn action_commands_need_their_bridges_at_boot() {
         ),
         (
             r#"share(text="Hi")"#,
-            cfg!(exact_android_open_url),
-            "exact_android_open_url",
+            cfg!(exact_android_share),
+            "exact_android_share",
         ),
     ] {
         let source = format!(
@@ -220,13 +219,13 @@ fn action_commands_need_their_bridges_at_boot() {
 }
 
 /// Two commands that open another app, and what the Activity takes for them.
-#[cfg(exact_android_open_url)]
+#[cfg(exact_android_share)]
 const LAUNCH: &str = r#"openURL("https://example.com")
     share(text="Hi")"#;
-#[cfg(exact_android_open_url)]
-const LAUNCHED: [&str; 5] = ["openURL", "https://example.com", "share", "", "Hi"];
+#[cfg(exact_android_share)]
+const LAUNCHED: [&str; 2] = ["https://example.com", "\0\0Hi"];
 
-#[cfg(exact_android_open_url)]
+#[cfg(exact_android_share)]
 #[test]
 fn the_action_that_signs_out_cannot_open_another_app_in_the_next_epoch() {
     let reset = r#"nav = reset(nav, "/login")"#;
@@ -277,7 +276,7 @@ fn the_action_that_signs_out_cannot_open_another_app_in_the_next_epoch() {
     }
 }
 
-#[cfg(exact_android_open_url)]
+#[cfg(exact_android_share)]
 #[test]
 fn a_sign_out_retires_launches_waiting_for_a_frame() {
     let source = super::tests::ANDROID_MULTI_WINDOW_APP
@@ -367,7 +366,7 @@ fn a_sign_out_retires_launches_waiting_for_a_frame() {
     }
 }
 
-#[cfg(exact_android_open_url)]
+#[cfg(exact_android_share)]
 #[test]
 fn a_timer_after_a_sign_out_in_the_same_wake_opens_another_app() {
     let source = super::tests::ANDROID_MULTI_WINDOW_APP.replace(
@@ -672,4 +671,29 @@ fn a_self_moving_inset_warns_on_the_refused_turn() {
     let warning = crate::turn_warning(&session.engine, index).unwrap();
     assert!(warning.starts_with("show refused."));
     assert!(warning.contains("inset") && warning.contains("padding"));
+}
+
+#[test]
+fn the_product_must_link_every_reachable_markup_mode() {
+    for markup in [
+        r#""none""#,
+        r#""markdown""#,
+        r#"(plain ? "none" : "markdown")"#,
+    ] {
+        let src = format!(
+            "component App:\n  state plain = true\n  view:\n    text \"A **word**\" markup={markup}\n"
+        );
+        let bytes = contract::compile(&src).unwrap().encode();
+        use crate::core_engine::decode_with_markdown;
+        assert!(decode_with_markdown(&bytes, true).is_ok(), "{markup}");
+        let reduced = decode_with_markdown(&bytes, false);
+        if markup == r#""none""# {
+            assert!(reduced.is_ok());
+        } else {
+            assert_eq!(
+                reduced.err().as_deref(),
+                Some("Rebuild the Android host with Markdown for this plan.")
+            );
+        }
+    }
 }

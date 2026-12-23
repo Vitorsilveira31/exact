@@ -615,13 +615,11 @@ impl Packages {
                 // A default argument in one file can capture another file's
                 // location. Keep the whole provider on real paths in that case.
                 for source in &self.legacy {
-                    let text = fs::read_to_string(source).map_err(|e| e.to_string())?;
+                    let text = fs::read_to_string(source)?;
                     return_if!(text.contains("#file") || text.contains("#sourceLocation") =>
                         Ok(None));
                 }
-                return SimulatorJobs::share(cache, id, root, out)
-                    .map(Some)
-                    .map_err(|e| e.to_string().into());
+                return Ok(Some(SimulatorJobs::share(cache, id, root, out)?));
             }
         }
         Ok(None)
@@ -646,8 +644,7 @@ impl Packages {
         sources: &mut Vec<PathBuf>,
     ) -> Result<Vec<String>, String> {
         return_if!(!self.can_reuse_host() => self.attach(ctx, sources));
-        let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))
-            .map_err(|e| e.to_string())?;
+        let help = crate::run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
         self.attach_swift(ctx, sources, Some(&help))
     }
 
@@ -814,12 +811,30 @@ impl Packages {
         return_if!(!self.selected() => Ok(Vec::new()));
         let sdk = root().join("modules/apple-runtime");
         let mut args = Vec::new();
-        let (mode, mut flags) = match development {
-            Some(help) => (
-                Composition::Development,
-                development_flags(ctx.sdk_name, ctx.cache, help),
+        // Embedded release SDK modules link statically into one executable; app-owned
+        // provider archives keep reflection metadata so Mirror sees their stored fields.
+        let (mode, mut flags, sdk_product, sdk_flags) = match development {
+            Some(help) => {
+                let flags = development_flags(ctx.sdk_name, ctx.cache, help);
+                (
+                    Composition::Development,
+                    flags.clone(),
+                    Product::PublicAPI,
+                    flags,
+                )
+            }
+            None => (
+                Composition::Embedded,
+                strings(&["-Osize", "-Xfrontend", "-mergeable-traps"]),
+                Product::Archive,
+                strings(&[
+                    "-Osize",
+                    "-Xfrontend",
+                    "-disable-reflection-metadata",
+                    "-Xfrontend",
+                    "-mergeable-traps",
+                ]),
             ),
-            None => (Composition::Embedded, strings(&["-Osize"])),
         };
         if self.providers.is_empty() {
             sources.push(sdk.join("ExactAppModules.swift"));
@@ -829,8 +844,8 @@ impl Packages {
                     "ExactModules",
                     &[sdk.join("ExactModules.swift")],
                     &[],
-                    Product::PublicAPI,
-                    &flags,
+                    sdk_product,
+                    &sdk_flags,
                 )?;
             }
             let mut runtime = vec![
@@ -848,7 +863,7 @@ impl Packages {
             if self.installed_abi || !self.callbacks.is_empty() {
                 runtime.push(sdk.join("ExactAuthentication.swift"));
             }
-            ctx.compile("ExactAppModules", &runtime, &[], Product::PublicAPI, &flags)?;
+            ctx.compile("ExactAppModules", &runtime, &[], sdk_product, &sdk_flags)?;
             args.extend(strings(&["-L", &ctx.out.display().to_string()]));
             if separate {
                 args.push("-lExactRegistration".into());

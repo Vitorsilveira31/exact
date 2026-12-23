@@ -27,7 +27,7 @@ class ExactActivity : HapticActivity() {
 
     val window = Window()
     val packageName = "org.exact.settings"
-    val isDestroyed = false
+    var isDestroyed = false
     var isFinishing = false
     var onLaunch: (Intent) -> Unit = {}
     val launched = mutableListOf<Pair<String, String>>()
@@ -88,18 +88,24 @@ object OpenUrlTest {
     )
     private val batch = listOf(LONG_PRESS) + feedback.map { it.second } + LONG_PRESS
 
+    private val dropped = listOf("pause", "finish", "destroy", "session-changed")
+
     private fun checkHaptics(activity: ExactActivity, h: Long, app: Long, mode: String) {
         val view = activity.window.decorView
         val queued = mutableListOf<Runnable>()
         activity.posted = queued
-        repeat(2) { activity.drainActions(h, app) { true } }
+        var active = true
+        repeat(2) { activity.drainActions(h, app) { active } }
         activity.posted = null
         check(queued.size == (if (mode == "command") 2 else 1) && view.played.isEmpty())
         if (mode == "pause") activity.onPause()
         activity.isFinishing = mode == "finish"
+        activity.isDestroyed = mode == "destroy"
+        active = mode != "session-changed"
         queued.forEach(Runnable::run)
         activity.isFinishing = false
-        val expected = if (mode == "pause" || mode == "finish") emptyList() else batch
+        activity.isDestroyed = false
+        val expected = if (mode in dropped) emptyList() else batch
         check(view.played == expected) { "$mode played ${view.played}" }
     }
 
@@ -180,7 +186,7 @@ object OpenUrlTest {
         }
         val signedOut = setOf("sign-out", "sign-out-queued")
         val ids = args.drop(3).map { it.toInt() }
-        for (mode in listOf("command", "ack", "refuse", "pause", "finish", "errors") + signedOut) {
+        for (mode in listOf("command", "ack", "refuse", "errors") + dropped + signedOut) {
             val plan = File(args[1], if (mode == "command") "command.plan" else "update.plan").readBytes()
             val app = urlApp(plan, null)
             check(app != 0L && urlApp(plan, app) == app && Native.appAuthEpoch(app) == 0L)

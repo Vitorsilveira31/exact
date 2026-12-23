@@ -7,6 +7,9 @@ use crate::no_std_prelude::*;
 pub enum CacheKind {
     Layout,
     Measure,
+    /// A measure answered by a cached layout. No measuring frame recorded what it asked, so
+    /// the boxes inside answer for it only while that layout is the accepted one.
+    MeasuredByLayout,
 }
 
 type Key = (SpaceId, Epoch);
@@ -97,7 +100,8 @@ impl CompactIntrinsicKey {
             | (u16::from(key.definite_block.is_some()) << 7)
             | (u16::from(key.orthogonal_flow) << 8)
             | (u16::from(key.ignore_preferred_block_size) << 9)
-            | (u16::from(key.max_content_only) << 10);
+            | (u16::from(key.max_content_only) << 10)
+            | (u16::from(key.fits_nested_table) << 11);
         Self::Inline {
             epoch: key.epoch,
             env: key.env,
@@ -150,6 +154,7 @@ impl CompactIntrinsicKey {
                 ignore_preferred_block_size: flags & (1 << 9) != 0,
                 ignore_inline_bounds: flags & (1 << 4) != 0,
                 max_content_only: flags & (1 << 10) != 0,
+                fits_nested_table: flags & (1 << 11) != 0,
             },
         }
     }
@@ -335,7 +340,7 @@ impl NodeCache {
                 self.layouts[0] = Some(entry);
                 old
             }
-            CacheKind::Measure => {
+            CacheKind::Measure | CacheKind::MeasuredByLayout => {
                 if over
                     .measure0
                     .is_some_and(|e| e.matches_packed(packed, key, &self.arena))
@@ -455,6 +460,11 @@ impl NodeCache {
     }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
     #[inline]
+    /// The fragment of this epoch the node was last laid out with.
+    pub(crate) fn latest_layout(&self, epoch: Epoch) -> Option<FragmentId> {
+        let last = self.layouts[0].as_ref()?;
+        (last.epoch == epoch).then_some(last.fragment)
+    }
     pub fn lookup(
         &self,
         solver: crate::Solver,
@@ -471,7 +481,7 @@ impl NodeCache {
         let id = match kind {
             CacheKind::Layout => find(&self.layouts)
                 .or_else(|| find(&self.overflow.as_deref()?.full.as_deref()?.layouts))?,
-            CacheKind::Measure => {
+            CacheKind::Measure | CacheKind::MeasuredByLayout => {
                 let over = self.overflow.as_deref()?;
                 find(core::slice::from_ref(&over.measure0))
                     .or_else(|| find(&over.full.as_deref()?.measures))?

@@ -22,7 +22,7 @@ const RESOURCE: &str = "resource:";
 pub fn of_bundle(map: &Path, bundle: &Path, executable: &Path) -> Result<Ledger> {
     // The linker writes literal-string bytes into the map without UTF-8 escaping.
     let bytes = fs::read(map).map_err(|e| format!("read {}: {e}", map.display()))?;
-    let size = fs::metadata(executable).map_err(|e| e.to_string())?.len();
+    let size = fs::metadata(executable)?.len();
     let app_module = bundle_scene_module(bundle);
     let mut ledger = of_link_map_for_module(&bytes, size, app_module.as_deref())?;
     resources(bundle, bundle, executable, &mut ledger)?;
@@ -44,13 +44,13 @@ fn resources(
     executable: &Path,
     ledger: &mut Ledger,
 ) -> Result<()> {
-    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-        let path = entry.map_err(|e| e.to_string())?.path();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
         if path.is_dir() {
             resources(&path, bundle, executable, ledger)?;
         } else if path != executable {
             let name = path.strip_prefix(bundle).map_err(|e| e.to_string())?;
-            let bytes = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+            let bytes = fs::metadata(&path)?.len();
             ledger.insert(format!("{RESOURCE}{}", name.display()), bytes);
         }
     }
@@ -537,16 +537,6 @@ fn legacy_rust(name: &str) -> bool {
     name.starts_with("__ZN") && digits == 16 && (rest == "E" || rest.starts_with("E."))
 }
 
-#[inline]
-fn has_bytes(hay: &[u8], needle: &[u8], anchor: usize) -> bool {
-    return_if!(hay.len() < needle.len() => false);
-    let end = hay.len() - needle.len() + 1;
-    hay[anchor..end + anchor]
-        .iter()
-        .enumerate()
-        .any(|(i, &b)| b == needle[anchor] && hay[i..].starts_with(needle))
-}
-
 /// The forbidden-object gate of LLP 1190 C8 over a release link's map, written before
 /// stripping. It charges a forbidden crate with:
 ///
@@ -569,7 +559,8 @@ fn has_bytes(hay: &[u8], needle: &[u8], anchor: usize) -> bool {
 /// cannot read refuses the link. Dead-stripped symbols are not in the link and are not
 /// read.
 pub fn forbidden(map: &[u8]) -> Forbidden {
-    const ANCHORS: [usize; SENTINELS.len()] = [10, 24, 8, 10, 4];
+    let sentinels: [_; SENTINELS.len()] =
+        std::array::from_fn(|i| memchr::memmem::Finder::new(SENTINELS[i].1));
     let mut out = Forbidden::default();
     let mut held: BTreeMap<(&str, &str), [u64; 3]> = BTreeMap::new();
     let mut reached = [0usize; SENTINELS.len()];
@@ -592,8 +583,8 @@ pub fn forbidden(map: &[u8]) -> Forbidden {
         };
         let name_b = split_byte(rest, b']').map_or(rest, |(_, n)| n).trim_ascii();
         if name_b.len() >= 11 {
-            for (i, (&(_, frag), &anchor)) in SENTINELS.iter().zip(&ANCHORS).enumerate() {
-                reached[i] += usize::from(has_bytes(name_b, frag.as_bytes(), anchor));
+            for (count, finder) in reached.iter_mut().zip(&sentinels) {
+                *count += usize::from(finder.find(name_b).is_some());
             }
         }
         let (is_v0, is_legacy) = (name_b.starts_with(b"__R"), name_b.starts_with(b"__ZN"));

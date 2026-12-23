@@ -19,17 +19,35 @@ pub(crate) struct Intrinsic {
     has_column_child: bool,
 }
 
+/// Whether an item's margin can be negative. It can take a wrapping row's max-content sum
+/// below the min-content width of its widest item, which bounds it, so the row's max-content
+/// width then reads both.
+pub(crate) fn has_negative_margin(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
+    items.iter().any(|&item| {
+        !tree.style(item).margin.iter().all(|m| match m {
+            LengthValue::Auto => true,
+            LengthValue::Px(v) => *v >= 0.,
+            _ => false,
+        })
+    })
+}
+
 impl Intrinsic {
     pub fn new(
         node: NodeKey,
-        input: IntrinsicInput,
+        mut input: IntrinsicInput,
         ctx: &StepContext<'_>,
         children: BoxChildren,
     ) -> Result<Self, UnitDiagnostic> {
         let space = input.content_space();
+        let style = ctx.tree.style(node);
+        let c = Container::new(style, &space, ctx.tree.calc_table())?;
+        input.max_content_only &= c.main == 1
+            || style.flex_wrap == FlexWrap::Nowrap
+            || !has_negative_margin(ctx.tree, ctx.tree.children(node));
         Ok(Self {
             input,
-            c: Container::new(ctx.tree.style(node), &space, ctx.tree.calc_table())?,
+            c,
             children,
             pending: None,
             sums: [LayoutSum::ZERO; 2],
@@ -39,21 +57,32 @@ impl Intrinsic {
             has_column_child: false,
         })
     }
-    fn accumulate(&mut self, mut item: Item, s: &BoxStyle, parent: &BoxStyle, sizes: MinMaxSizes) {
+    fn accumulate(&mut self, ctx: &StepContext<'_>, mut item: Item, sizes: MinMaxSizes) {
         let c = &self.c;
+        let [parent, s] = [ctx.node, item.node].map(|node| ctx.tree.style(node));
         let replaced = s.leaf_sizing.is_replaced();
         let orthogonal = item.axis != c.main;
         let child_inline_axis = usize::from(orthogonal);
-        // A ratio transfer supplies a content basis for distribution. Only a
-        // resolved basis length can clamp the preferred contribution (§9.9.3).
+        // A ratio transfer supplies a content basis for distribution. Only a resolved basis
+        // length, or the width that an automatic basis takes, can clamp the preferred
+        // contribution (§9.9.3).
+        let sized = s.flex_basis == LengthValue::Auto && item.metrics.size[item.axis].is_some();
         let basis = item
             .base
-            .filter(|_| c.main == 0 && item.basis_from_length)
+            .filter(|_| c.main == 0 && (item.basis_from_length || sized))
             .filter(|_| !replaced || !s.has_intrinsic_bounds(1 - child_inline_axis))
             .map(|v| v + item.metrics.edges[item.axis]);
+        let reads_offer =
+            [s.min_size[0], s.max_size[0]].contains(&LengthValue::Keyword(SizeKeyword::FitContent));
         let mut contribution = sizes;
         if c.main == 0 && !orthogonal {
             let fitted = item.resolve_inline_keywords(s, sizes.max_content, sizes);
+            if s.min_size[0] == LengthValue::Keyword(SizeKeyword::FitContent) {
+                // As in Chromium, only the narrowest fit holds the flex base size.
+                let edges = item.metrics.edges[0];
+                item.metrics.min[0] = fitted.min_content.max(edges);
+                item.minimum = Some(item.metrics.min[0] - edges);
+            }
             if !s.ratio_can_grow_to_content(0) {
                 contribution = fitted;
             }
@@ -64,31 +93,37 @@ impl Intrinsic {
         let sizes = item.column_sizes(s, c, contribution);
         let pref_kw = item.keywords.preferred(child_inline_axis);
         let gap = if self.count == 0 { ZERO } else { c.gap[0] };
+        let floor = item.minimum.unwrap_or(ZERO) + item.metrics.edges[item.axis];
+        let basis = basis.map(|v| (v, item.metrics.clamp(child_inline_axis, v).max(floor)));
+        let fits_limits = !orthogonal && (c.main == 1 || reads_offer);
+        // A percentage lets a replaced item shrink to its minimum (CSS Sizing 3 §5.2.2).
+        let shrinks = replaced && !orthogonal && s.max_size[0].reads_basis(ctx.tree.calc_table());
         for (i, contribution) in [sizes.min_content, sizes.max_content]
             .into_iter()
             .enumerate()
         {
-            let mut value = match pref_kw {
+            let value = match pref_kw {
                 Some(IntrinsicSizeKeyword::MinContent) => sizes.min_content,
                 Some(IntrinsicSizeKeyword::MaxContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::FitContent) => contribution,
                 None => item.metrics.size[child_inline_axis].unwrap_or(contribution),
             };
             let sum = c.main == 0 && (i == 1 || parent.flex_wrap == FlexWrap::Nowrap);
-            if let Some(base) = basis {
-                if s.flex_grow == 0. && sum {
-                    value = value.min(base);
-                }
-                if s.flex_shrink == 0. {
-                    value = value.max(base);
-                }
-            }
-            if c.main == 1 && !orthogonal {
+            if fits_limits {
                 item.fit_width_limits(s, contribution, sizes);
             }
             let mut border = item.metrics.clamp(child_inline_axis, value);
-            if c.main == 0 {
-                border = border.max(item.minimum.unwrap_or(ZERO) + item.metrics.edges[item.axis]);
+            if shrinks && i == 0 {
+                border = item.metrics.min[0].max(item.metrics.edges[0]);
+            } else if c.main == 0 {
+                border = border.max(floor);
+                if let Some((base, hypothetical)) = basis.filter(|_| sum) {
+                    let stays = (border > base && s.flex_grow == 0.)
+                        || (border < base && s.flex_shrink == 0.);
+                    if stays {
+                        border = hypothetical;
+                    }
+                }
             } else if s.display == Display::Table {
                 border = border.max(sizes.min_content);
             }
@@ -130,7 +165,7 @@ impl Intrinsic {
                     MinMaxSizes::fixed(inline_sz)
                 }
             };
-            self.accumulate(item, s, parent, sizes);
+            self.accumulate(ctx, item, sizes);
             return FrameStep::Continue;
         }
         if let Some(key) = self.children.step(ctx.tree) {
@@ -157,11 +192,12 @@ impl Intrinsic {
                         && ctx.tree.hints(node).intrinsic_depends_on_block == 0
                         && (self.c.main == 1 || (item.base.is_some() && item.minimum.is_some()));
                     if can_skip {
-                        self.accumulate(item, s, parent, MinMaxSizes::default());
+                        self.accumulate(ctx, item, MinMaxSizes::default());
                         return FrameStep::Continue;
                     }
-                    let mut question = if !orthogonal && self.c.main == 0 && item.minimum.is_none()
-                    {
+                    // A keyword refers to the content, not to the item's own width.
+                    let reads_content = item.minimum.is_none() || item.has_keywords(s, 0);
+                    let mut question = if !orthogonal && self.c.main == 0 && reads_content {
                         item.content_question(s, &self.c, ctx, self.input.env, None)
                     } else {
                         let mut space = item.base_space(s, &self.c, self.input.env);
@@ -207,7 +243,7 @@ impl Intrinsic {
             && self.count > 1
             && parent.flex_wrap != FlexWrap::Nowrap
             && (self.c.inner[1].is_some()
-                || self.c.metrics.max[1].is_some()
+                || self.c.break_height.is_some()
                 || (self.has_baseline_item && !self.has_column_child))
         {
             if !self.measuring_columns {
@@ -291,6 +327,52 @@ fn resolve_x(
     Some(resolved.map(|n| box_sizing.border_size(n.max(ZERO), edges).max(edges)))
 }
 
+#[inline]
+fn empty_grid_ok(s: &BoxStyle) -> bool {
+    s.grid.columns.is_empty()
+        && s.grid_container.auto_repeat[0].is_none()
+        && !s.grid_container.projected_subgrid
+        && s.gap[0].is_zero_px()
+}
+
+/// The intrinsic widths of a child in a cold run. Nothing is recorded: the container that
+/// sizes an item by them records that it reads more of the item than its layout.
+pub(crate) fn cold_child_intrinsic(
+    ctx: &StepContext<'_>,
+    node: NodeKey,
+    display: Display,
+    input: IntrinsicInput,
+    provisional: Option<EstimateRevision>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<MinMaxSizes> {
+    if provisional.is_some() {
+        return None;
+    }
+    let solver = display.child_solver();
+    if !cold.has_builtin(solver) {
+        return None;
+    }
+    let child_ctx = StepContext {
+        prior: None,
+        tree: ctx.tree,
+        arena: ctx.arena,
+        node,
+        key: None,
+        child: None,
+        child_proof: None,
+        provisional,
+        shaping: &[],
+        inline_cache: None,
+    };
+    let q = QuestionKind::Intrinsic(input);
+    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child_ctx, None, budget))?;
+    let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
+        return None;
+    };
+    Some(sz)
+}
+
 /// Synchronous stack-local fast path for `QuestionKind::Intrinsic` on unrecorded flex
 /// subtrees, avoiding `FlexFrame` + `Box<Intrinsic>` heap allocations and `ask` round-trips.
 #[inline(never)]
@@ -308,36 +390,124 @@ pub(crate) fn try_answer_simple_intrinsic(
     {
         return None;
     }
-    let mut state = (budget.remaining, false);
+    let mut cost = 0u32;
     let sizes = simple_flex_intrinsic(
-        ctx.tree,
         node,
         input.env,
         input.percent_basis[0],
         input.ignore_inline_bounds,
         input.max_content_only,
-        cold.has_builtin_leaf(),
-        cold.leaf_memos,
-        Some(&mut state),
+        ctx,
+        cold,
+        budget,
+        Some(&mut cost),
         48,
-    );
-    if state.1 {
-        cold.mark_transient_decline();
-    }
-    let sizes = sizes?;
-    budget.charge(budget.remaining - state.0);
+    )?;
+    budget.charge(cost);
     Some(sizes)
 }
 
-/// Pure read-only `max-content` border-box width probe for a simple flex/leaf/empty subtree
-/// (zero fragment allocations, zero arena writes).
-pub(crate) fn simple_max_content_width(
-    tree: &dyn LayoutTree,
+/// Whether a side's padding depends on the containing block's width, which the width probes
+/// below do not have.
+fn padding_reads_width(s: &BoxStyle) -> bool {
+    [s.padding[1], s.padding[3]]
+        .iter()
+        .any(|p| !matches!(p, LengthValue::Px(_)))
+}
+
+/// Pure read-only `min-content` border-box width probe for a simple flex/grid/block/leaf
+/// subtree (zero fragment allocations, zero arena writes). A box with children answers
+/// for its content, whatever its own width (CSS Flexbox 1 §4.5).
+pub(crate) fn simple_min_content_width(
     node: NodeKey,
     env: EnvRevision,
-    leaf_memos: &mut Pages<LeafMemo>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
     depth: u8,
 ) -> Option<U> {
+    if padding_reads_width(ctx.tree.style(node)) {
+        return None;
+    }
+    let tree = ctx.tree;
+    let info = tree.node_info(node);
+    let s = info.style;
+    if s.writing != Writing::default()
+        || s.aspect_ratio.is_some()
+        || s.block.is_some()
+        || s.uses_intrinsic_keyword(0)
+        || s.has_intrinsic_bounds(0)
+        || s.leaf_sizing.is_replaced()
+    {
+        return None;
+    }
+    if info.children.is_empty() {
+        if s.display == Display::Grid && (info.has_leaf || !empty_grid_ok(s)) {
+            return None;
+        }
+        let calc = tree.calc_table();
+        let pad = if all_zero(&s.padding) {
+            [ZERO; 4]
+        } else {
+            resolve_nonneg_edges(&s.padding, None, calc).ok()?
+        };
+        let edges = pad[3] + pad[1] + s.border.left + s.border.right;
+        let min_x =
+            resolve_x(s.min_size[0], Some(ZERO), s.box_sizing, edges, calc)?.unwrap_or(edges);
+        let max_x = resolve_x(s.max_size[0], None, s.box_sizing, edges, calc)?;
+        let clamp = |v: U| v.min(max_x.unwrap_or(U::MAX)).max(min_x);
+        if let Some(fixed) = resolve_x(s.size[0], None, s.box_sizing, edges, calc)? {
+            return Some(clamp(fixed));
+        }
+        if info.has_leaf {
+            let src = tree.leaf_source(node).flatten()?;
+            let (min_w, _, _, _) =
+                measure_leaf_cached(tree, node, src.as_ref(), env, [None, None], cold.leaf_memos)?;
+            return Some(clamp(min_w + edges));
+        }
+        return Some(clamp(edges));
+    }
+    if depth == 0 {
+        return None;
+    }
+    match s.display {
+        Display::Flex => Some(
+            simple_flex_intrinsic(
+                node, env, None, false, false, ctx, cold, budget, None, depth,
+            )?
+            .min_content,
+        ),
+        Display::Grid | Display::Block if !info.has_leaf => {
+            let input = IntrinsicInput {
+                writing: Writing::default(),
+                epoch: info.epoch,
+                env,
+                ignore_preferred_inline_size: true,
+                ..Default::default()
+            };
+            Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.min_content)
+        }
+        _ => None,
+    }
+}
+
+/// Pure read-only `max-content` border-box width probe for a simple flex/grid/block/leaf
+/// subtree (zero fragment allocations, zero arena writes).
+pub(crate) fn simple_max_content_width(
+    node: NodeKey,
+    env: EnvRevision,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+    depth: u8,
+) -> Option<U> {
+    if padding_reads_width(ctx.tree.style(node)) {
+        return None;
+    }
+    if let Some(&(_, cached)) = cold.intrinsic_memos.get(&node) {
+        return Some(cached.max_content);
+    }
+    let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
     let calc = tree.calc_table();
@@ -347,55 +517,189 @@ pub(crate) fn simple_max_content_width(
         resolve_nonneg_edges(&s.padding, None, calc).ok()?
     };
     let edges = pad[3] + pad[1] + s.border.left + s.border.right;
-    let min_x = resolve_x(s.min_size[0], None, s.box_sizing, edges, calc)?.unwrap_or(edges);
+    let min_x = resolve_x(s.min_size[0], Some(ZERO), s.box_sizing, edges, calc)?.unwrap_or(edges);
     let max_x = resolve_x(s.max_size[0], None, s.box_sizing, edges, calc)?;
     let clamp = |v: U| v.min(max_x.unwrap_or(U::MAX)).max(min_x);
     if let Some(fixed) = resolve_x(s.size[0], None, s.box_sizing, edges, calc)? {
         return Some(clamp(fixed));
     }
     if info.children.is_empty() {
+        if s.display == Display::Grid && (info.has_leaf || !empty_grid_ok(s)) {
+            return None;
+        }
         if info.has_leaf {
             let src = tree.leaf_source(node).flatten()?;
-            let (_, max_w, _, _) = measure_leaf_natural(tree, node, src.as_ref(), env, leaf_memos)
-                .ok()
-                .flatten()?;
+            let (_, max_w, _, _) =
+                measure_leaf_natural(tree, node, src.as_ref(), env, cold.leaf_memos)
+                    .ok()
+                    .flatten()?;
             return Some(clamp(max_w + edges));
         }
         return Some(clamp(edges));
     }
-    if depth == 0 || s.display != Display::Flex {
+    if depth == 0 {
         return None;
     }
-    Some(
-        simple_flex_intrinsic(
-            tree, node, env, None, false, true, true, leaf_memos, None, depth,
-        )?
-        .max_content,
-    )
+    match s.display {
+        Display::Flex => Some(
+            simple_flex_intrinsic(node, env, None, false, true, ctx, cold, budget, None, depth)?
+                .max_content,
+        ),
+        Display::Grid | Display::Block if !info.has_leaf => {
+            let input = IntrinsicInput {
+                writing: Writing::default(),
+                epoch: info.epoch,
+                env,
+                max_content_only: true,
+                ..Default::default()
+            };
+            Some(cold_child_intrinsic(ctx, node, s.display, input, None, cold, budget)?.max_content)
+        }
+        _ => None,
+    }
+}
+
+#[inline]
+pub(crate) fn wraps_as_column(s: &BoxStyle) -> bool {
+    s.flex_wrap != FlexWrap::Nowrap && s.flex_direction.is_column()
+}
+
+/// Whether a wrapping column that `counts` is in the flow of `node`, itself included. A box
+/// with more than 64 candidates counts as one that holds it.
+fn finds_wrapping_column(
+    tree: &dyn LayoutTree,
+    node: NodeKey,
+    left: &mut u8,
+    counts: fn(&dyn LayoutTree, &[NodeKey]) -> bool,
+) -> bool {
+    let info = tree.node_info(node);
+    // The hint includes every wrapping column.
+    if info.hints.intrinsic_depends_on_block == 0 || info.style.display == Display::None {
+        return false;
+    }
+    if *left == 0 || wraps_as_column(info.style) && counts(tree, info.children) {
+        return true;
+    }
+    *left -= 1;
+    let mut kids = info.children.iter();
+    kids.any(|&ch| in_flow(tree.style(ch)) && finds_wrapping_column(tree, ch, left, counts))
+}
+
+/// Kept for the tree under `slot` of [`FragmentArena::natural_flag`].
+#[inline]
+fn wrapping_column(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+    slot: u8,
+    counts: fn(&dyn LayoutTree, &[NodeKey]) -> bool,
+) -> bool {
+    let find = || finds_wrapping_column(tree, node, &mut 64, counts);
+    tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, slot, find)
+}
+
+pub(crate) fn holds_wrapping_column(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    wrapping_column(tree, arena, node, 6, |_, _| true)
+}
+
+/// Whether a wrapping column in the flow of `node` can break at its own content height once
+/// that is definite.
+#[inline(never)]
+pub(crate) fn breaks_at_content_height(
+    tree: &dyn LayoutTree,
+    arena: &FragmentArena,
+    node: NodeKey,
+) -> bool {
+    wrapping_column(tree, arena, node, 7, |tree, items| {
+        has_negative_margin(tree, items) || has_percentage_minimum(tree, items)
+    })
+}
+
+/// Whether an item can be taller while its content width is found, which counts a percentage
+/// as nothing, than in its layout, where a percentage minimum widens it.
+pub(crate) fn has_percentage_minimum(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
+    let calc = tree.calc_table();
+    let mut minimums = items.iter().map(|&item| tree.style(item).min_size[0]);
+    minimums.any(|min| min.reads_basis(calc))
+}
+
+/// Whether a box in the flow of `node` can be taller once `node` has a definite height: one
+/// that takes a height, a minimum or a row gap from a percentage. A maximum only lowers
+/// it, and a box of fixed height keeps it whatever is inside.
+pub(crate) fn grows_by_percentage(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    fn walk(tree: &dyn LayoutTree, node: NodeKey, left: &mut u8) -> bool {
+        if !may_read_basis(tree, node, 1) {
+            return false;
+        }
+        let s = tree.style(node);
+        if *left == 0 || s.gap[1].reads_basis(tree.calc_table()) || s.display == Display::Grid {
+            return true;
+        }
+        *left -= 1;
+        tree.children(node).iter().any(|&ch| {
+            let cs = tree.style(ch);
+            if cs.display == Display::None || !in_flow(cs) {
+                return false;
+            }
+            let calc = tree.calc_table();
+            let own = [cs.size[1], cs.min_size[1], cs.flex_basis];
+            let fixed = cs.size[1].is_nonneg_finite_px()
+                && (cs.flex_basis == LengthValue::Auto || !cs.automatic_content_minimum(1));
+            own.iter().any(|v| v.reads_basis(calc) || v.is_stretch())
+                || !fixed && walk(tree, ch, left)
+        })
+    }
+    walk(tree, node, &mut 128)
+}
+
+/// Whether a wrapping column holds a single line: its height is automatic and unbounded.
+/// A flex basis is its height in a column.
+fn wraps_to_one_column(s: &BoxStyle) -> bool {
+    s.flex_direction.is_column()
+        && s.size[1] == LengthValue::Auto
+        && s.max_size[1] == LengthValue::Auto
+        && s.flex_basis == LengthValue::Auto
 }
 
 #[allow(clippy::too_many_arguments)]
 fn simple_flex_intrinsic(
-    tree: &dyn LayoutTree,
     node: NodeKey,
     env: EnvRevision,
     percent_basis_x: Option<U>,
     ignore_inline_bounds: bool,
     max_content_only: bool,
-    allow_leaf: bool,
-    leaf_memos: &mut Pages<LeafMemo>,
-    mut budget: Option<&mut (u32, bool)>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+    mut cost: Option<&mut u32>,
     depth: u8,
 ) -> Option<MinMaxSizes> {
+    let memoizable = percent_basis_x.is_none() && !ignore_inline_bounds;
+    if memoizable {
+        if let Some(&(cached_max_only, sizes)) = cold.intrinsic_memos.get(&node) {
+            if !cached_max_only || max_content_only {
+                if let Some(c) = cost.as_deref_mut() {
+                    if budget.remaining.saturating_sub(*c) < 2 {
+                        cold.mark_transient_decline();
+                        return None;
+                    }
+                    *c = c.saturating_add(1);
+                }
+                return Some(sizes);
+            }
+        }
+    }
+    let tree = ctx.tree;
     let info = tree.node_info(node);
     let s = info.style;
-    let is_row = matches!(
-        s.flex_direction,
-        FlexDirection::Row | FlexDirection::RowReverse
-    );
+    let is_row = !s.flex_direction.is_column();
     if s.display != Display::Flex
         || s.writing != Writing::default()
-        || (s.flex_wrap != FlexWrap::Nowrap && !is_row)
+        || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
         || s.aspect_ratio.is_some()
         || s.block.is_some()
         || s.uses_intrinsic_keyword(0)
@@ -409,13 +713,15 @@ fn simple_flex_intrinsic(
         return None;
     }
     let kids = info.children;
-    let probe_only = budget.is_none();
-    if let Some((rem, transient)) = budget.as_deref_mut() {
-        if *rem < (kids.len() as u32).saturating_mul(3).saturating_add(4) {
-            *transient = true;
+    let probe_only = cost.is_none();
+    if let Some(c) = cost.as_deref() {
+        let needed = (kids.len() as u32).saturating_mul(3).saturating_add(4);
+        if budget.remaining.saturating_sub(*c) < needed {
+            cold.mark_transient_decline();
             return None;
         }
     }
+    let allow_leaf = probe_only || cold.has_builtin_leaf();
     let calc = tree.calc_table();
     let pad = if all_zero(&s.padding) {
         [ZERO; 4]
@@ -426,7 +732,14 @@ fn simple_flex_intrinsic(
     let min_x = if ignore_inline_bounds || s.min_size[0].is_zero_px() {
         edges
     } else {
-        resolve_x(s.min_size[0], percent_basis_x, s.box_sizing, edges, calc)?.unwrap_or(edges)
+        resolve_x(
+            s.min_size[0],
+            percent_basis_x.or(Some(ZERO)),
+            s.box_sizing,
+            edges,
+            calc,
+        )?
+        .unwrap_or(edges)
     };
     let max_x = if ignore_inline_bounds {
         None
@@ -434,14 +747,18 @@ fn simple_flex_intrinsic(
         resolve_x(s.max_size[0], percent_basis_x, s.box_sizing, edges, calc)?
     };
     let gap = if is_row && !s.gap[0].is_zero_px() {
-        resolve_length(s.gap[0], None, calc)
-            .ok()?
-            .unwrap_or(ZERO)
-            .max(ZERO)
+        used_gap(s.gap[0], None, calc).ok()?
     } else {
         ZERO
     };
     let sum_min = is_row && s.flex_wrap == FlexWrap::Nowrap;
+    let max_content_only =
+        max_content_only && (!is_row || sum_min || !has_negative_margin(tree, kids));
+    // Such a height can break a wrapping column's lines and so set that column's width. The
+    // caller answers for a height that the boxes around this one give it.
+    let bounds_height = s.size[1] != LengthValue::Auto
+        || s.max_size[1] != LengthValue::Auto
+        || s.flex_basis != LengthValue::Auto;
     let mut sums = [0i64; 2];
     let mut count = 0usize;
 
@@ -451,8 +768,10 @@ fn simple_flex_intrinsic(
         if cs.display == Display::None || !in_flow(cs) {
             continue;
         }
-        if !matches!(cs.display, Display::Flex | Display::Block | Display::Inline)
-            || cs.writing != Writing::default()
+        if !matches!(
+            cs.display,
+            Display::Flex | Display::Block | Display::Inline | Display::Grid
+        ) || cs.writing != Writing::default()
             || cs.aspect_ratio.is_some()
             || cs.block.is_some()
             || cs.uses_intrinsic_keyword(0)
@@ -462,7 +781,13 @@ fn simple_flex_intrinsic(
             || cs.gutter_extent(0) != ZERO
             || cinfo.has_text
             || cinfo.deps.nan_lengths != 0
-            || (probe_only && is_row && cs.flex_basis != LengthValue::Auto)
+            || (bounds_height && holds_wrapping_column(tree, ctx.arena, ch))
+            || (!is_row
+                && s.flex_wrap != FlexWrap::Nowrap
+                && matches!(
+                    cs.alignment_in(s),
+                    AlignItems::Baseline | AlignItems::LastBaseline
+                ))
         {
             return None;
         }
@@ -475,13 +800,13 @@ fn simple_flex_intrinsic(
         let cm_x = if all_zero(&cs.margin) {
             0
         } else {
-            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
+            let cm = resolve_lengths(cs.margin, [Some(ZERO); 4], calc).ok()?;
             i64::from(cm[3].unwrap_or(ZERO).raw()) + i64::from(cm[1].unwrap_or(ZERO).raw())
         };
         let cmin = if cs.min_size[0].is_zero_px() {
             cedges
         } else {
-            resolve_x(cs.min_size[0], None, cs.box_sizing, cedges, calc)?.unwrap_or(cedges)
+            resolve_x(cs.min_size[0], Some(ZERO), cs.box_sizing, cedges, calc)?.unwrap_or(cedges)
         };
         let cmax = resolve_x(cs.max_size[0], None, cs.box_sizing, cedges, calc)?;
         let csize = resolve_x(cs.size[0], None, cs.box_sizing, cedges, calc)?;
@@ -501,7 +826,8 @@ fn simple_flex_intrinsic(
             MinMaxSizes::default()
         } else if cinfo.children.is_empty() {
             if cinfo.has_leaf {
-                if !allow_leaf
+                if cs.display == Display::Grid
+                    || !allow_leaf
                     || tree.text_style(ch).properties.is_some()
                     || !crate::item::reusable_leaf(tree, ch, cs)
                 {
@@ -513,36 +839,63 @@ fn simple_flex_intrinsic(
                     MinMaxSizes::fixed(kw)
                 } else if max_content_only && (!is_row || cbasis.is_none()) {
                     let (_, mw, _, _) =
-                        measure_leaf_natural(tree, ch, src.as_ref(), env, leaf_memos).ok()??;
+                        measure_leaf_natural(tree, ch, src.as_ref(), env, cold.leaf_memos)
+                            .ok()??;
                     MinMaxSizes {
                         min_content: cmin,
                         max_content: clamp_c(mw + cedges),
                     }
                 } else {
-                    let (mn, mw, _, _) =
-                        measure_leaf_cached(tree, ch, src.as_ref(), env, [None, None], leaf_memos)?;
+                    let (mn, mw, _, _) = measure_leaf_cached(
+                        tree,
+                        ch,
+                        src.as_ref(),
+                        env,
+                        [None, None],
+                        cold.leaf_memos,
+                    )?;
                     MinMaxSizes {
                         min_content: clamp_c(mn + cedges),
                         max_content: clamp_c(mw + cedges),
                     }
                 }
             } else {
+                if cs.display == Display::Grid && !empty_grid_ok(cs) {
+                    return None;
+                }
                 MinMaxSizes::fixed(clamp_c(cedges))
             }
         } else if cs.display == Display::Flex && depth > 0 {
             let child_max_only = max_content_only && (!is_row || cbasis.is_none());
             simple_flex_intrinsic(
-                tree,
                 ch,
                 env,
                 None,
                 false,
                 child_max_only,
-                allow_leaf,
-                leaf_memos,
-                budget.as_deref_mut(),
+                ctx,
+                cold,
+                budget,
+                cost.as_deref_mut(),
                 depth - 1,
             )?
+        } else if matches!(cs.display, Display::Grid | Display::Block)
+            && !cinfo.has_leaf
+            && depth > 0
+        {
+            let child_max_only = max_content_only && (!is_row || cbasis.is_none());
+            let input = IntrinsicInput {
+                writing: Writing::default(),
+                epoch: cinfo.epoch,
+                env,
+                ignore_preferred_inline_size: auto_min && csize.is_some(),
+                ignore_inline_bounds: auto_min
+                    && cbasis.is_none()
+                    && (cs.min_size[0] != LengthValue::Auto || cs.max_size[0] != LengthValue::Auto),
+                max_content_only: child_max_only,
+                ..Default::default()
+            };
+            cold_child_intrinsic(ctx, ch, cs.display, input, None, cold, budget)?
         } else {
             return None;
         };
@@ -563,8 +916,8 @@ fn simple_flex_intrinsic(
         {
             let mut value = csize.unwrap_or(contrib);
             let sum = is_row && (i == 1 || sum_min);
-            if let Some(base) = cbasis {
-                if cs.flex_grow == 0. && sum {
+            if let Some(base) = cbasis.filter(|_| sum) {
+                if cs.flex_grow == 0. {
                     value = value.min(base);
                 }
                 if cs.flex_shrink == 0. {
@@ -585,14 +938,22 @@ fn simple_flex_intrinsic(
         count += 1;
     }
 
-    if let Some((rem, _)) = budget {
-        *rem = rem.saturating_sub((count as u32).saturating_mul(2).saturating_add(2));
+    #[cfg(debug_assertions)]
+    {
+        budget.layout_work.content_width_items += count as u32;
+    }
+    if let Some(c) = cost {
+        *c = c.saturating_add((count as u32).saturating_mul(2).saturating_add(2));
     }
     let min = LayoutSum::from_raw(sums[0]).saturate_to_unit().max(ZERO) + edges;
     let max = (LayoutSum::from_raw(sums[1]).saturate_to_unit().max(ZERO) + edges).max(min);
     let clamp = |v: U| v.min(max_x.unwrap_or(U::MAX)).max(min_x);
-    Some(MinMaxSizes {
+    let out = MinMaxSizes {
         min_content: clamp(min),
         max_content: clamp(max),
-    })
+    };
+    if memoizable {
+        cold.intrinsic_memos.insert(node, (max_content_only, out));
+    }
+    Some(out)
 }

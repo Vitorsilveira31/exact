@@ -303,12 +303,12 @@ impl Phone {
 /// was still running at `until` and was ended here.
 fn ended(child: &mut Child, until: Instant) -> Result<Option<bool>> {
     loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+        if let Some(status) = child.try_wait()? {
             return Ok(Some(status.success()));
         }
         if Instant::now() >= until {
             let _ = child.kill();
-            child.wait().map_err(|e| e.to_string())?;
+            child.wait()?;
             return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -495,7 +495,7 @@ fn unfit(why: &str) -> Failure {
 /// application bundle: the next build of that bundle would count what it holds.
 fn destination(directory: &Path) -> Result<PathBuf> {
     let refuse = |why: &str| Err(unfit(why));
-    let mut existing = std::path::absolute(directory).map_err(|e| e.to_string())?;
+    let mut existing = std::path::absolute(directory)?;
     let mut new = Vec::new();
     let mut to = loop {
         if let Ok(resolved) = existing.canonicalize() {

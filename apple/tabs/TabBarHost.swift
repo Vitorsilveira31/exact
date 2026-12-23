@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@MainActor private func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
+
 private final class TabBarHostAssocKey {
   static let token = TabBarHostAssocKey()
 }
@@ -271,7 +273,10 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       if session.splitColumnCount(outletNode) > 1 {
         session.layoutSplitColumns(outletNode)
       } else if let nav = adoptedNav, let container = activeContainerController(in: tbc) {
-        syncMore(container, detail: nav.viewControllers.count > 1)
+        // UIKit removes the outgoing page before a Back swipe has committed.
+        if nav.transitionCoordinator?.initiallyInteractive != true {
+          syncMore(container, detail: nav.viewControllers.count > 1)
+        }
         if nav.view.frame != container.view.bounds {
           nav.view.frame = container.view.bounds
         }
@@ -707,7 +712,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       for sec in adoptedSecondaryNavs { Self.detachController(sec) }
       detachInactiveSlotNavs(except: adoptedNav)
       slotControllers = items.map { _ in
-        let vc = UIViewController()
+        let vc = makeTabSlot(session)
         vc.view.backgroundColor = .clear
         return vc
       }

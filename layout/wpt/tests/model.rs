@@ -404,12 +404,7 @@ fn compute(
             emit("white-space", "pre");
         }
         let replaced = if replaced::is_replaced_tag(name) && display != Display::None {
-            Some(replaced::resolve_replaced(
-                name,
-                &element.attrs,
-                doc_path,
-                files,
-            )?)
+            Some(replaced::resolve_replaced(doc, index, doc_path, files)?)
         } else {
             None
         };
@@ -918,7 +913,9 @@ pub fn convert_with_overrides(
         if let Some(ref raw) = styles[index].abspos_align_self {
             let align = values::parse_grid_alignment(raw)?;
             style.style.grid_item.align_self = align;
-            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) = align {
+            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) | GridAlignment::Unsafe(a) =
+                align
+            {
                 style.style.align_self = a;
             }
         }

@@ -4,6 +4,7 @@
 //! Zero process-wide mutable state (`P12`, `LLP 1172.017` E11): each host/app owns its
 //! own `Arc<ExactApp>` instance; two `ExactApp` handles in the same process share nothing.
 
+use exact_core_plan::host_facts::NATIVE_SHARE;
 use exact_core_plan::{IntoPlan, PlanInput, PlanRef};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -593,13 +594,17 @@ where
     ) {
         fn kept<Id, Target>(command: &crate::HostCommand<Id, Target>) -> bool {
             use crate::HostCommand::{OpenUrl, Share};
-            !matches!(command, OpenUrl(_) | Share(_))
+            !matches!(command, OpenUrl(_)) && !(NATIVE_SHARE && matches!(command, Share(_)))
         }
         if const { !exact_core_plan::ANDROID_URL_BRIDGE } {
             return;
         }
         if let Some(session) = session {
-            session.drain_command_overloads(|c, n| c == "openURL" && n == 1 || c == "share");
+            session.drain_command_overloads(|name, n| match name {
+                "openURL" => n == 1,
+                "share" => NATIVE_SHARE,
+                _ => false,
+            });
         }
         window.pending_host_commands.retain(kept);
         window.resolved_host_commands.retain(kept);

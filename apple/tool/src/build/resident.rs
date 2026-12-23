@@ -16,7 +16,7 @@ impl Resident {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-');
         reject_if!(session.is_empty() || session.len() > 40 || !valid =>
             "session id needs 1..40 ASCII letters, digits or hyphens".into());
-        fs::metadata(app.join("app.contract")).map_err(|e| e.to_string())?;
+        fs::metadata(app.join("app.contract"))?;
         Ok(())
     }
     pub fn preflight(session: &str, app: &Path) -> Result<Option<PathBuf>> {
@@ -98,7 +98,7 @@ impl Resident {
         let output = Output::claim(out)?;
         let source = out.join("source/app.contract");
         if source.parent().unwrap().exists() {
-            fs::remove_dir_all(source.parent().unwrap()).map_err(|e| e.to_string())?;
+            fs::remove_dir_all(source.parent().unwrap())?;
         }
         copy(app, source.parent().unwrap())?;
         prebuilt::stamp_with(session, || Ok(output), &source, app, stage, None)
@@ -109,7 +109,7 @@ pub(super) fn copy(from: &Path, to: &Path) -> Result<()> {
 }
 
 pub(super) fn copy_dir(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
-    let canonical_from = fs::canonicalize(from).map_err(|e| e.to_string())?;
+    let canonical_from = fs::canonicalize(from)?;
     let resolved_to = resolve_path(to)?;
     if let Ok(rel) = resolved_to.strip_prefix(&canonical_from) {
         let under_exact = skip_exact
@@ -127,9 +127,7 @@ fn resolve_path(path: &Path) -> Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir()
-            .map_err(|e| e.to_string())?
-            .join(path)
+        std::env::current_dir()?.join(path)
     };
     let mut resolved = PathBuf::new();
     for component in absolute.components() {
@@ -139,14 +137,14 @@ fn resolve_path(path: &Path) -> Result<PathBuf> {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
                 if resolved.exists() {
-                    resolved = fs::canonicalize(&resolved).map_err(|e| e.to_string())?;
+                    resolved = fs::canonicalize(&resolved)?;
                 }
                 resolved.pop();
             }
             std::path::Component::Normal(part) => {
                 resolved.push(part);
                 if resolved.exists() {
-                    resolved = fs::canonicalize(&resolved).map_err(|e| e.to_string())?;
+                    resolved = fs::canonicalize(&resolved)?;
                 }
             }
         }
@@ -155,10 +153,10 @@ fn resolve_path(path: &Path) -> Result<PathBuf> {
 }
 
 fn copy_entries(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
-    fs::create_dir_all(to).map_err(|e| e.to_string())?;
-    for entry in fs::read_dir(from).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let file_type = entry.file_type().map_err(|e| e.to_string())?;
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
         if file_type.is_symlink() {
             continue;
         }
@@ -171,7 +169,7 @@ fn copy_entries(from: &Path, to: &Path, skip_exact: bool) -> Result<()> {
         if file_type.is_dir() {
             copy_entries(&path, &target, skip_exact)?;
         } else if file_type.is_file() {
-            fs::copy(&path, &target).map_err(|e| e.to_string())?;
+            fs::copy(&path, &target)?;
         }
     }
     Ok(())
@@ -245,8 +243,8 @@ pub(super) fn check_swift(
 
 // Swift outside a declared package still requires a native extension.
 fn reject_loose_swift(app: &Path, directory: &Path, unused: bool) -> Result<()> {
-    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
-        let path = entry.map_err(|e| e.to_string())?.path();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
