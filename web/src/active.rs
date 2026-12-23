@@ -225,7 +225,14 @@ pub(crate) fn form(plan: &Plan) -> bool {
 /// Whether the small script refuses an action of the page, such as one that takes several values
 /// or those of an event, writes in a branch or changes a list.
 pub(crate) fn refuses_action(plan: &Plan) -> bool {
+    use TypeKind::{Bool, Number, String};
     let mut probe = Active::default();
+    // A scalar that does not start from a constant is refused for itself, not for its actions.
+    for (id, slot) in plan.slots.iter().enumerate() {
+        if matches!(plan.type_(slot.ty).kind, Number | String | Bool) {
+            probe.slots.insert(id as u32, Expr::Unit);
+        }
+    }
     crate::regions::emitted_handlers(plan).any(|id| probe.handler(plan, id).is_err())
 }
 
