@@ -73,6 +73,21 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
+  test([engine,mode,'press before many rows'].join('/'),async()=>{
+    // The first patch of a page this large adopts its published nodes.
+    const source=contract({field:'none',next:'press',transition:'keep'},'request')+'      text "Row"\n'.repeat(60);
+    const origin=site(publication('rows','press',mode,source),'script');
+    const browser=await observedBrowser(engine), page=await browser.newPage();
+    try {
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      await page.getByTestId('press').click();
+      origin.release();
+      await page.waitForLoadState();
+      expect(await page.getByTestId('counts').textContent()).toBe('1/0');
+    } finally {origin.close();await browser.close();}
+  },15000);
+
   for(const kind of ['check','choice'])test([engine,mode,'choice between presses',kind].join('/'),async()=>{
     const source=contract({field:'enabled',next:kind,transition:'keep'},'request').replace('    editing = true',
       '    editing = true\n    submitted = submitted + '+(kind==='check'?'`${checked}`':'choice'));

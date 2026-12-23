@@ -323,35 +323,13 @@ test('activation succeeds without assets under a policy that forbids inline even
     : new Response(null, {status: 404}));
 });
 
-const fields = readFileSync(join(root, 'web/tests/adoption/request.contract'), 'utf8').replaceAll(' render=request', '');
-const rows = `routes nav:
-  home "/"
-  notfound render=build
-
-component App:
-  state presses = 0
-  action revise:
-    presses = presses + 1
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    main navigationKey=\`\${top(nav).id}\` navigate=follow:
-      button press=revise testId="revise":
-        text "Revise"
-      text \`\${presses}\` testId="presses"
-      for index in range(60) key=index:
-        text \`Row \${index}\`
-`;
-
 // An admitted page (LLP 1172.011.000 section 9) replays a press made before its script
-// arrives, and its opening recorder sets no inline event attribute. The first patch of the
-// page with many rows also adopts them.
-for (const [name, source, patches] of [['fields', fields, false], ['many rows', rows, true]])
-test(`an admitted page with ${name} replays an early press under a policy that forbids inline event attributes`, async () => {
+// arrives, and its opening recorder sets no inline event attribute.
+test('an admitted page replays an early press under a policy that forbids inline event attributes', async () => {
+  const source = readFileSync(join(root, 'web/tests/adoption/request.contract'), 'utf8').replaceAll(' render=request', '');
   const built = build('early-', source);
   expect(built.message).not.toContain('early-control-interference');
   const early = publicationFixture(built);
-  expect(early.html.includes('coldPatch=true')).toBe(patches);
   const gate = Promise.withResolvers();
   const boundary = early.html.lastIndexOf('<script>');
   expect(boundary).toBeGreaterThan(0);
