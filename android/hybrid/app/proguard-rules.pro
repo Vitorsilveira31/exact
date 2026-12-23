@@ -34,6 +34,9 @@
 -keep class exact.android.WallClockNative {
     public static native <methods>;
 }
+-keep class exact.android.MotionNative {
+    public static native <methods>;
+}
 -keep class exact.android.PageNative {
     public static native <methods>;
 }

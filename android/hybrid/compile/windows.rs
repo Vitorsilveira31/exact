@@ -147,7 +147,12 @@ impl Features {
                 sources.push(src.join("images/ImageSizes.kt"));
             }
             sources.push(src.join("symbols/ExactSymbolRenderer.kt"));
-            for name in ["AppFiles.kt", "ImageDiskCache.kt", "ImageStore.kt"] {
+            for name in [
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageDiskCache.kt",
+                "ImageStore.kt",
+            ] {
                 sources.push(src.join("images").join(name));
             }
             let hybrid = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hybrid");
@@ -409,6 +414,8 @@ fn compile_for(
         // The directory selects a candidate. Compatibility still requires the full plan check.
         if installed && link::plan_uses_images(&plan) {
             root.join("card")
+        } else if installed && crate::uses_single_line_inputs(&plan) {
+            root.join("editor")
         } else if installed && !plan.handlers.is_empty() {
             root.join("counter")
         } else {

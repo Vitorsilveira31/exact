@@ -11,9 +11,21 @@ tests need the signed-in desktop and run one at a time. Record
 
 ## Build an app from source
 
-Run `exact build windows --plan --json` to check packaging offline.
-A successful check can report `state: blocked`. The toolchain has no
-Windows packager. For a plain preview with the Contract compiler and
+From `apps/hello` in the checkout that built the CLI, use Windows x64
+MSVC with the Windows SDK and Cargo dependencies cached locally.
+
+```powershell
+exact build windows --plan --json
+exact build windows
+.\.exact\build\windows\Hello.exe
+```
+
+Copy just `Hello.exe` to run it elsewhere. It contains the compiled plan.
+Use `--out DIR` to choose another output directory. The executable is
+unsigned and for local development only. A blocked plan lists prerequisites
+and builds nothing. Installed toolchains and release builds remain blocked.
+
+For a plain preview of another app with the Contract compiler and
 the Windows runner, run these commands in your app directory.
 
 ```powershell
@@ -2339,7 +2351,11 @@ The focus outline switches the frame to the software painter.
 Move the window to a display with a different scale.
 Text and buttons should redraw at the new resolution. A change of scale
 alone should preserve the line breaks at the same logical window size.
-The display-only build defaults to the bitmap font. Use the [combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
+The display-only build defaults to the bitmap font. To use
+`overflow-wrap="break-word"` or `overflow-wrap="anywhere"` with that font,
+build `exact-windows` with `--features bitmap-wrap`. The DirectWrite preview
+supports both values with `--features directwrite` alone. Use the
+[combined preview](#open-a-form-and-a-routed-app-with-one-executable) to edit text.
 
 ## Compare Windows presentation on the tally
 

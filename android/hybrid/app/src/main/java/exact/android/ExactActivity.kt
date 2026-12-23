@@ -52,6 +52,7 @@ class ExactActivity : HapticActivity() {
     }
 
     private val owner = OwnerGate("ExactOwner")
+    private val restOwner = Runnable { owner.rest() }
     private val deadlineWake = DeadlineWake(owner, { sessionHandle }, { nowMs() }) { drainOwner() }
     private val fieldResults = FieldResults { activityDestroyed }
     private var ownerSettleWaiters: ArrayList<OwnerSettleWaiter>? = null
@@ -148,6 +149,7 @@ class ExactActivity : HapticActivity() {
         }
         if (EXACT_LOCAL_CALLS) localCalls?.restoreRequests(savedInstanceState)
         if (EXACT_WALL_CLOCK) wallClock?.register()
+        if (EXACT_REDUCED_MOTION) bindMotion(owner, { sessionHandle }, ::nowMs) { drainOwner() }
         bootStartMs = SystemClock.uptimeMillis()
 
         // Only a UI launch can start these workers. Neither needs window geometry.
@@ -705,6 +707,13 @@ class ExactActivity : HapticActivity() {
         writer.println("ExactSession: scrollWakes=$scrollWakeCount revision=${scene.revision}")
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        owner.wake()
+        presentations.removeCallbacks(restOwner)
+        presentations.postDelayed(restOwner, AWAKE_MS)
+    }
+
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         return worldHost.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
     }
@@ -1207,6 +1216,8 @@ class ExactActivity : HapticActivity() {
                                     drainOwner(settledFlightSeq = flightSeq)
                                 }
                             }
+                            // Recovered input can finish once the owner acknowledges this snapshot.
+                            if (LAYOUT_PANS && whole) scene.finishInterruptedPan()
                             if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.flushPendingNativeViewEvents()
                         },
                     )
@@ -1313,6 +1324,7 @@ class ExactActivity : HapticActivity() {
 
     override fun onDestroy() {
         splashExit.finish()
+        presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()
