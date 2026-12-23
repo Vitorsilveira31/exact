@@ -52,6 +52,7 @@ mod list_window;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
+mod ground;
 mod grouped;
 pub(crate) mod head;
 mod height_drag;
@@ -595,7 +596,7 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.local_imports {
-                    type_warning = app_data::types::check(authored, map, &modules)?;
+                    type_warning = app_data::types::check(app, authored, map, &modules)?;
                 }
                 inputs.extend(modules);
                 app_module = module;
