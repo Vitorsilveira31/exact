@@ -245,7 +245,8 @@ impl SimpleTree {
     }
 
     /// Update ancestor `SubtreeDeps` and `SubtreeHints` and invoke `on_crossed` for any ancestor
-    /// whose zero/non-zero summary bitmask changed (the only condition that alters normalization).
+    /// whose zero/non-zero summary bitmask changed (the only condition that alters
+    /// normalization), and for the parent of the topmost one.
     #[inline(never)]
     fn adjust_crossed_with(
         &mut self,
@@ -268,15 +269,19 @@ impl SimpleTree {
                 | (u16::from(h.intrinsic_depends_on_block != 0) << 8)
                 | (u16::from(d.viewport != 0) << 9)
         };
+        let mut child_changed = false;
         while let Some(k) = next {
             let n = self.node_mut(k);
             let before = mask(&n.deps, &n.hints);
             n.deps.replace(old, new);
             n.hints.replace(old_h, new_h);
-            if mask(&n.deps, &n.hints) != before {
+            let changed = mask(&n.deps, &n.hints) != before;
+            next = n.parent;
+            // The parent of a changed box read its summary to choose the box's constraints.
+            if changed || child_changed {
                 on_crossed(k);
             }
-            next = n.parent;
+            child_changed = changed;
         }
     }
 
@@ -966,36 +971,7 @@ impl SimpleTree {
     }
 
     pub(crate) fn style_hints(s: &BoxStyle, calc: &CalcTable, deps: &SubtreeDeps) -> SubtreeHints {
-        let natural_ok = matches!(s.display, Display::Block | Display::Flex)
-            && !s.uses_intrinsic_keyword(0)
-            && !s.uses_intrinsic_keyword(1)
-            && (s.display != Display::Flex
-                || s.flex_wrap == FlexWrap::Nowrap
-                || matches!(
-                    s.flex_direction,
-                    FlexDirection::Row | FlexDirection::RowReverse
-                ))
-            // Sticky displacement is projected from the accepted flow geometry.
-            && matches!(s.position, Position::Static | Position::Relative | Position::Sticky)
-            && s.float == FloatSide::None
-            && s.writing.mode == WritingMode::HorizontalTb
-            && matches!(
-                s.leaf_sizing,
-                crate::LeafSizing::Intrinsic | crate::LeafSizing::BlockText
-            )
-            && s.aspect_ratio.is_none()
-            && (s.size[1] == LengthValue::Auto || s.size[1].is_nonneg_finite_px())
-            && (s.min_size[1] == LengthValue::Auto || s.min_size[1].is_zero_px())
-            && s.max_size[1] == LengthValue::Auto
-            && s.flex_basis == LengthValue::Auto
-            && s.flex_item_keywords == FlexItemKeywords::default()
-            && s.overflow
-                .iter()
-                .all(|o| matches!(o, Overflow::Visible | Overflow::Clip))
-            && s.block.is_none()
-            && deps.percentage[1] == 0
-            && deps.calc[1] == 0
-            && !s.gap[1].reads_basis(calc);
+        let natural_ok = crate::natural::style_natural_ok(s, calc, deps);
         SubtreeHints {
             unproven_natural_height: u32::from(!natural_ok),
             intrinsic_depends_on_block: u32::from(

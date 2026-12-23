@@ -442,11 +442,11 @@ impl Model {
                 continue;
             }
             fill(ctx, row, data.fill(i))?;
-            let item = &data.rows[i];
+            let item = data.rows.at(i);
             let place = &mut slots[i % count];
             place.take_if(|s| s.run != run || s.serial != s.layout.context().serial());
             let slot = place.get_or_insert_with(&mut next);
-            let title = &item.caption;
+            let title = item.caption;
             let changed = slot.layout.text().as_str() != title;
             if changed {
                 slot.layout.set_text(title);

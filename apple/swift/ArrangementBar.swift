@@ -1,12 +1,15 @@
 import UIKit
 
 struct ArrangementSettings: Decodable {
-  let layout: String?
+  var layout: String?
   var resolvedLayout: String { layout ?? "automatic" }
-  let title: String?
-  let minimization: String?
-  let adjustment: String?
-  let scroll: String?
+  var title: String?
+  var minimization: String?
+  var adjustment: String?
+  var scroll: String?
+
+  var vertical: String?
+  var compression: String?
 
   enum CodingKeys: String, CodingKey {
     case layout = "pane-layout"
@@ -14,6 +17,30 @@ struct ArrangementSettings: Decodable {
     case minimization = "bar-minimization"
     case adjustment = "safe-area-adjustment"
     case scroll = "content-scroll"
+    case vertical = "vertical-bar"
+    case compression = "vertical-bar-compression"
+  }
+
+  static func decode(_ payload: String, prefix: String) -> Self? {
+    guard payload.hasPrefix(prefix) else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: Data(payload.dropFirst(prefix.count).utf8))
+  }
+
+  @available(iOS 27.0, *)
+  @MainActor func apply(to item: UINavigationItem) {
+    var bar = item.navigationBarMinimization
+    switch minimization {
+    case "never": bar.minimizationBehavior = .never
+    case "on-scroll-down": bar.minimizationBehavior = .onScrollDown
+    case "on-scroll-up": bar.minimizationBehavior = .onScrollUp
+    default: bar.minimizationBehavior = .automatic
+    }
+    switch adjustment {
+    case "enabled": bar.safeAreaAdjustment = .enabled
+    case "disabled": bar.safeAreaAdjustment = .disabled
+    default: bar.safeAreaAdjustment = .automatic
+    }
+    if bar != item.navigationBarMinimization { item.navigationBarMinimization = bar }
   }
 }
 
@@ -45,8 +72,7 @@ final class ArrangementBar {
       }
     }
     if next.minimization != settings?.minimization || next.adjustment != settings?.adjustment {
-      NavigationBarSettings(minimization: next.minimization, adjustment: next.adjustment)
-        .apply(to: item)
+      next.apply(to: item)
     }
     let scroll: UIScrollView?
     switch next.scroll {
@@ -68,32 +94,5 @@ final class ArrangementBar {
     selected = nil
     self.original = nil
     settings = nil
-  }
-}
-
-struct NavigationBarSettings: Decodable {
-  let minimization: String?
-  let adjustment: String?
-
-  enum CodingKeys: String, CodingKey {
-    case minimization = "bar-minimization"
-    case adjustment = "safe-area-adjustment"
-  }
-
-  @available(iOS 27.0, *)
-  @MainActor func apply(to item: UINavigationItem) {
-    var bar = item.navigationBarMinimization
-    switch minimization {
-    case "never": bar.minimizationBehavior = .never
-    case "on-scroll-down": bar.minimizationBehavior = .onScrollDown
-    case "on-scroll-up": bar.minimizationBehavior = .onScrollUp
-    default: bar.minimizationBehavior = .automatic
-    }
-    switch adjustment {
-    case "enabled": bar.safeAreaAdjustment = .enabled
-    case "disabled": bar.safeAreaAdjustment = .disabled
-    default: bar.safeAreaAdjustment = .automatic
-    }
-    if bar != item.navigationBarMinimization { item.navigationBarMinimization = bar }
   }
 }

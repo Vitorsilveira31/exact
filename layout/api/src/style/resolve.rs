@@ -357,7 +357,7 @@ impl crate::ConstraintSpace {
     }
 
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
-    #[inline]
+    #[inline(never)]
     pub fn border_size(
         &self,
         style: &BoxStyle,
@@ -507,7 +507,7 @@ fn resolve_nonneg_one(
 }
 
 /// Resolve four non-negative edge lengths (such as padding) against a shared basis.
-#[inline]
+#[inline(never)]
 pub fn resolve_nonneg_edges(
     values: &[LengthValue; 4],
     basis: Option<LayoutUnit>,
@@ -600,7 +600,7 @@ pub fn resolve_margins(
 }
 
 /// Resolve four signed edge lengths (such as margin, with `auto` mapped to zero) against a shared basis.
-#[inline]
+#[inline(never)]
 pub fn resolve_signed_edges(
     values: &[LengthValue; 4],
     basis: Option<LayoutUnit>,

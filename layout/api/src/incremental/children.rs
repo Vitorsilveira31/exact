@@ -582,7 +582,7 @@ impl LayoutJob {
     // change of tree parent severs the moved box's link to its previous caller.
     pub(super) fn forget_parent_run(&mut self, node: NodeKey) {
         if self.state.caches.observation(&node).is_some() {
-            self.save_observed_for_txn(node);
+            self.state.save_observed_for_txn(node);
             let obs = self.state.caches.observation_mut(&node).unwrap();
             obs.set_parent(None);
             obs.parent_run = 0;

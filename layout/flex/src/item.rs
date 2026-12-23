@@ -427,7 +427,7 @@ impl Item {
         let probe = !intrinsic_main
             && self.metrics.has_ratio()
             && (self.metrics.size[1].is_some() || fit && (fixed || self.stretch));
-        if !intrinsic_main && !fit && (fixed || self.stretch && !probe) {
+        if !intrinsic_main && !fit && (fixed || self.stretch && self.single_line && !probe) {
             return None;
         }
         // A definite main preference still needs a content measurement
@@ -1170,7 +1170,8 @@ pub(crate) fn natural_fragment_matches(
             target == frag.size.height && frag.proof != HeightProof::Unproved
         };
         fits && frag.out_of_flow.is_empty()
-            && (frag.scroll.is_none() || non_scrolling_overflow(style))
+            && (frag.scroll.is_none()
+                || (style.gutter_extent(0) == ZERO && style.gutter_extent(1) == ZERO))
     })
 }
 
@@ -1281,6 +1282,16 @@ fn natural_width_flex(
         if cs.display == Display::None {
             continue;
         }
+        if cs.position == Position::Absolute {
+            if s.position == Position::Static
+                || cs.writing.mode != WritingMode::HorizontalTb
+                || tree.has_measured_leaf(c)
+                || !(tree.children(c).is_empty() && tree.text(c).is_empty())
+            {
+                return false;
+            }
+            continue;
+        }
         if cs.display == Display::Contents
             || !matches!(cs.position, Position::Static | Position::Relative)
             || cs.float != FloatSide::None
@@ -1300,8 +1311,7 @@ fn natural_width_flex(
         } else if tree.children(c).is_empty() && tree.text(c).is_empty() {
             block_ok && matches!(cs.display, Display::Block | Display::Flex)
         } else {
-            !is_block
-                && cs.display == Display::Flex
+            cs.display == Display::Flex
                 && cs.flex_wrap == FlexWrap::Nowrap
                 && !cs.gap[0].reads_basis(calc)
                 && tree.text(c).is_empty()

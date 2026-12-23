@@ -390,6 +390,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 crate::shapes::inputs(plan, &declared, inputs(plan, d.body, &declared)?)
             };
             let body = if !thunk && crate::resource::guarded(plan, None) {
+                plan.facts.expr_finite.set(true);
                 format!(
                     "finite({raw_body},{})",
                     crate::resource::quote(plan.str(d.name))

@@ -195,17 +195,10 @@ impl GridFrame {
             offset.y = offset.y + delta.y;
         }
         if let Some(scroll) = &mut self.scroll_content {
-            let axes = logical_edges(writing, [0, 1, 2, 3]);
-            let mut margin = [LayoutUnit::ZERO; 4];
-            for axis in 0..2 {
-                for side in 0..2 {
-                    margin[axes[axis][side]] = geometry.margin[axis][side].unwrap_or_default();
-                }
-            }
             scroll.include_flow(
                 flow,
                 f_size,
-                physical_sides(margin),
+                geometry.physical_margin(writing),
                 self.geometry.as_ref().unwrap().padding,
                 writing.reversed_physical_axes(),
             );
@@ -234,7 +227,7 @@ impl GridFrame {
         let style = ctx.tree.style(ctx.node);
         let size = physical_size(geometry.writing, self.logical_size());
         let reverse = Self::scroll_axes(style);
-        let spans = [0, 1].map(|axis| self.axes[axis].as_ref().and_then(AxisSizing::track_span));
+        let spans = [0, 1].map(|axis| self.axes[axis].as_ref().map(AxisSizing::track_span));
         let container = self.logical_size();
         if let (Some(scroll), [Some(inline), Some(block)]) = (&mut self.scroll_content, spans) {
             let span = [inline, block];

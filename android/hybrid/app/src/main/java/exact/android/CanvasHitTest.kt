@@ -64,6 +64,13 @@ internal data class CanvasHitResult(
     fun live(scene: SceneState, id: Int) =
         candidates.any { it.id == id && scene.nodes[id]?.generation == it.generation }
 
+    fun canScrollAny(scene: SceneState): Boolean = candidates.any { c ->
+        val n = scene.nodes[c.id]
+        n != null && n.generation == c.generation && n.isScrollable && !n.inert &&
+            ((c.axes and ExactCanvasView.SCROLL_AXIS_X != 0 && n.canScrollX) ||
+                (c.axes and ExactCanvasView.SCROLL_AXIS_Y != 0 && n.canScrollY))
+    }
+
     fun choose(scene: SceneState, dx: Float, dy: Float): ExactCanvasView.ScrollAxisLock {
         val axis = if (dx > dy) ExactCanvasView.SCROLL_AXIS_X else ExactCanvasView.SCROLL_AXIS_Y
         val valid = candidates.filter { c ->
@@ -203,8 +210,8 @@ private fun hitTestNode(
     val childY = ny + scrollY
     val childSx = if (node.isScrollable) sx - node.scrollX else sx
     val childSy = sy - scrollY
-    // Children outside a clipping container's rect are not drawn, so they are not hit.
-    val clipped = node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
+    val clipped = ROUNDED_CLIPS && scene.outsideRoundedClip(node, nx, ny, effH) ||
+        node.kind == KIND_SVG || !node.isScrollable && node.clipEnabled &&
         (nx < node.clipX || ny < node.clipY || nx > node.clipX + node.clipW || ny > node.clipY + node.clipH)
     for (i in node.children.size - 1 downTo 0) {
         if (clipped || INLINE_CONTROLS && node.kind == KIND_TEXT) break

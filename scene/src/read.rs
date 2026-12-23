@@ -367,7 +367,13 @@ impl Snapshot {
                 if let Some((chrome, _)) =
                     input_read(facts, || self.row::<crate::Chrome>(item.route))
                 {
-                    let bar_visible = chrome.bar != 2 && chrome.header == item.header;
+                    let bar_visible = if item.flags & (1 << 6) != 0 {
+                        item.flags & (1 << 7) == 0
+                            && input_read(facts, || self.parent(item.header)) == Some(item.route)
+                            && input_read(facts, || self.role(item.header)) == Some(Role::Toolbar)
+                    } else {
+                        chrome.bar != 2 && chrome.header == item.header
+                    };
                     let enabled = item.flags & (1 << 1) == 0;
                     let readout = item.flags & (1 << 5) != 0;
                     if !bar_visible || (!enabled && !allow_disabled) || readout {
@@ -594,8 +600,8 @@ impl Snapshot {
         self.row::<PaintOrder>(node).map_or(0, |(r, _)| r.rank)
     }
 
-    // Keep the structural order when it already matches paint order.
-    fn rank_children<'a>(
+    /// Stable sibling ranks and IDs, or `None` when the caller can use the child list directly.
+    pub fn rank_children<'a>(
         &self,
         children: &[u32],
         inline: &'a mut [(i64, u32); 16],

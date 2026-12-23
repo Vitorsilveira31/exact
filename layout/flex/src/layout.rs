@@ -304,7 +304,10 @@ impl Layout {
                 && (!empty || check_text)
                 && (ratio_inline_floor
                     || (c.inner[0].is_none()
-                        && (c.main == 0 || intrinsic_ratio || orthogonal_fit))));
+                        && (c.main == 0
+                            || intrinsic_ratio
+                            || orthogonal_fit
+                            || c.fits_widest_item(s, &space)))));
         let phase = if check_text {
             Phase::CheckText { inline_size }
         } else {
@@ -383,20 +386,6 @@ impl Layout {
             Phase::Collect
         }
     }
-    fn restart(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> Result<(), UnitDiagnostic> {
-        let scratch = self.take_scratch();
-        *self = Self::new_with_scratch(
-            ctx.node,
-            parent,
-            self.space.clone(),
-            ctx,
-            self.mode,
-            None,
-            self.children.restarted(ctx.node),
-            scratch,
-        )?;
-        Ok(())
-    }
     fn add_to_line(&mut self, parent: &BoxStyle, s: &BoxStyle) {
         let item = self.items.last().unwrap();
         let c = &self.c;
@@ -437,27 +426,40 @@ impl Layout {
         parent: &BoxStyle,
         style: &BoxStyle,
         fitted_inline: Option<U>,
+        walk_budget: u16,
     ) -> Option<Question> {
         let item = self.items.last().unwrap();
         if item.needs_base_measurement(style) {
+            let fitted_cross = item.cross.is_some() && !item.stretch;
+            let cross_final = (self.c.definite[0] && item.stretch)
+                || fitted_cross
+                || (!self.c.definite[0] && parent.flex_wrap == FlexWrap::Nowrap);
             let single_pass_column = self.c.main == 1
                 && (self.c.definite[0]
+                    || fitted_cross
                     || (self.c.inner[0].is_none()
                         && self.space.available[0] == Available::MaxContent))
-                && parent.flex_wrap == FlexWrap::Nowrap
+                && (parent.flex_wrap == FlexWrap::Nowrap || fitted_cross)
                 && self.space.fragmentainer.is_none();
             let natural_col = single_pass_column
                 && item.axis == 1
                 && !item.stretch_bound
-                && (self.c.definite[0] && item.stretch || !self.c.definite[0])
-                && item.cross.is_none()
+                && cross_final
+                && (fitted_cross || item.cross.is_none())
                 && !item.basis_definite
                 && fitted_inline.is_none()
                 && (style.flex_grow == 0. || self.c.inner[1].is_none())
                 && (self.c.definite[0]
                     || !item.stretch
                     || natural_width_item(ctx.tree, ctx.arena, item.node, style))
-                && natural_height_item(ctx.tree, ctx.arena, item.node, style);
+                && natural_height_column_item(
+                    ctx.tree,
+                    ctx.arena,
+                    item.node,
+                    style,
+                    !fitted_cross && ctx.prior.is_none(),
+                    walk_budget,
+                );
             let single_pass_row = self.c.main == 0
                 && matches!(parent.flex_wrap, FlexWrap::Nowrap | FlexWrap::Wrap)
                 && self.space.fragmentainer.is_none()
@@ -503,6 +505,7 @@ impl Layout {
                         unreachable!("a block-axis flex basis needs a block measurement")
                     };
                     space.ignore_own_size[1] = false;
+                    space.ignore_own_bounds[1] &= fitted_cross || ctx.prior.is_some();
                     q.kind = QuestionKind::Layout(space);
                 }
                 q
@@ -1120,7 +1123,17 @@ impl Layout {
                         }
                         self.phase = Phase::BaseFitAnswer(offer, fitted_minimum, max_first);
                         finish_return!(FrameStep::Ask(question));
-                    } else if let Some(q) = self.measure_base(ctx, parent, s, None) {
+                    } else if let Some(q) = self.measure_base(
+                        ctx,
+                        parent,
+                        s,
+                        None,
+                        if ctx.prior.is_none() && budget.remaining >= 4096 {
+                            4096
+                        } else {
+                            64
+                        },
+                    ) {
                         finish_return!(FrameStep::Ask(q));
                     }
                 } else {
@@ -1443,7 +1456,8 @@ impl Layout {
         } else {
             None
         };
-        let stretch = known.filter(|_| item.stretch).map(|v| (v, c.definite[b]));
+        let definite = c.stretches_definitely(b);
+        let stretch = known.filter(|_| item.stretch).map(|v| (v, definite));
         item.quirks_bound = self.mode == FlexMode::Quirks
             && b == 1
             && item.axis == 0

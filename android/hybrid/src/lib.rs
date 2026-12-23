@@ -57,6 +57,7 @@ pub mod video;
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub mod wall_clock;
 pub mod window;
+mod wire;
 
 pub use delta::wire_role;
 pub(crate) use measure::CachedMeasure;
@@ -70,7 +71,7 @@ pub use flight::FlightState;
 pub(crate) use http::QueueTransport;
 pub use http::{
     decode_http_headers, encode_http_headers, encode_http_requests, failure_kind_from_wire,
-    launch_requests, launch_urls, preload_stands_in, PendingHttp,
+    launch_urls, preload_stands_in, PendingHttp,
 };
 #[cfg(any(exact_wall_clock, not(exact_core_product)))]
 pub use wall_clock::WallClockSample;

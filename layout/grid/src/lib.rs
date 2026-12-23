@@ -401,7 +401,11 @@ impl GridFrame {
             || !self.placement.as_ref().unwrap().has_table_cells
     }
 
-    fn child_question(ctx: &StepContext<'_>, node: NodeKey, kind: QuestionKind) -> FrameStep {
+    pub(crate) fn child_question(
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        kind: QuestionKind,
+    ) -> FrameStep {
         let solver = ctx.tree.style(node).display.child_solver();
         FrameStep::Ask(Question { solver, node, kind })
     }
@@ -422,14 +426,8 @@ impl GridFrame {
             geometry.resolve_inline_fit(style, parent, None, ctx.tree.calc_table())?;
         }
         if geometry.fit_inline {
-            let space = &geometry.space;
-            let has_kw = style.uses_intrinsic_keyword(0);
-            let kind = QuestionKind::Intrinsic(IntrinsicInput {
-                ignore_preferred_inline_size: has_kw,
-                ignore_inline_bounds: has_kw || space.orthogonal_flow,
-                definite_block: space.fixed[1].filter(|v| v.1 .0).map(|v| v.0),
-                ..inline_content(space, ctx.tree.epoch(node))
-            });
+            let input = fit_content_input(&geometry.space, style, ctx.tree.epoch(node));
+            let kind = QuestionKind::Intrinsic(input);
             self.pending = Some(Pending::FitInline(index, geometry, measure));
             return Ok(Self::child_question(ctx, node, kind));
         }
@@ -1110,8 +1108,9 @@ impl GridFrame {
             return false;
         };
         let writing = self.geometry.as_ref().unwrap().writing;
-        ctx.arena
-            .with(saved.id, |f| logical_size(writing, f.size)[1] == target_h)
+        ctx.arena.with(saved.id, |f| {
+            logical_size(writing, f.size)[1] == target_h && f.out_of_flow.is_empty()
+        })
     }
 
     fn logical_size(&self) -> [LayoutUnit; 2] {

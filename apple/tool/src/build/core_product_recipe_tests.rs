@@ -339,3 +339,55 @@ fn only_macos_release_archives_merge_functions_and_tails() {
         }
     }
 }
+
+#[test]
+fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
+    let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
+    for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
+        let mut selected = Selected::of(&BuildAction::LinkOwn(own));
+        let (header, registry) = register(&mut selected, &plan, true, false, false, ("", ""));
+        assert!(registry.contains("exact_images_snapshot_source"));
+        assert!(
+            selected.config.images,
+            "missing image entries for {}",
+            own.suffix(false)
+        );
+        assert!(
+            !registry.contains("func exact_images_sizes("),
+            "CORE_IMAGE_SHIMS must not stub exact_images_sizes as a no-op closure"
+        );
+
+        let captured = Some(captured_inputs::CapturedInputs {
+            clock: true,
+            shown: true,
+        });
+        for (inputs, worker, prefix) in [
+            (None, false, "exact_session"),
+            (captured, false, "exact_clock_shown"),
+            (captured, true, "exact_worker"),
+        ] {
+            let (mut h, mut r) = (header.clone(), registry.clone());
+            selected.emit_image_sizes(inputs, worker, &mut h, &mut r);
+            assert!(h.contains(&format!("bool {prefix}_image_sizes(")));
+            assert!(r.contains(&format!("let exact_images_sizes = {prefix}_image_sizes\n")));
+        }
+
+        if own == Own::DynamicCore {
+            let catalogue = swift_hooks::scene_catalogue(false, false, true, true, true);
+            let args = dynamic_recipe(
+                "out",
+                "aarch64-apple-ios",
+                &catalogue,
+                "inputs",
+                selected.config.images,
+                &[],
+            );
+            assert!(args.iter().any(|arg| arg.contains("exact_canvas_images")));
+            assert!(!args.iter().any(|arg| arg.contains("exact_vectors")));
+        }
+        let (mut no_img_h, mut no_img_r) = (String::new(), String::new());
+        register(&mut selected, &plan, false, false, false, ("", ""));
+        selected.emit_image_sizes(captured, false, &mut no_img_h, &mut no_img_r);
+        assert!(no_img_h.is_empty() && no_img_r.is_empty());
+    }
+}

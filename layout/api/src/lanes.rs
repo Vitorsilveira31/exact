@@ -128,6 +128,8 @@ pub struct LanesRecord {
     pub equal_tracks: bool,
     pub grid_gap: LayoutUnit,
     pub stack_gap: LayoutUnit,
+    /// The content size the items' percentages resolve against in the stacking axis.
+    pub stack_basis: Option<LayoutUnit>,
     pub tolerance: i64,
     pub tolerance_infinite: bool,
     pub content_start: LayoutPoint,

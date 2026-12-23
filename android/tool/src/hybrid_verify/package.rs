@@ -57,7 +57,8 @@ pub(crate) fn package(
         let apk = io(fs::read(dir.join("aligned.apk")), "read aligned APK")?;
         let archive = hybrid_directory(Cursor::new(&apk))?;
         let entries = archive.entries(&apk, None, INVALID_ZIP);
-        crate::windows_host::check_host_api(entries, expected.min_sdk, from_host_jars)?;
+        let exports = sdk.dynamic_exports(&dir.join("payload").join(HYBRID_LIB), "read exports")?;
+        crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;
     }
     let key = dir.join("development.p12");
     development_key(sdk, &key, "365")?;
@@ -126,7 +127,9 @@ fn assemble(
     run(
         aapt()
             .current_dir(dir)
-            .args(["package", "-u", "-0", "dex", "-0", "so", "-0", "plan"])
+            .args([
+                "package", "-u", "-0", "dex", "-0", "so", "-0", "plan", "-0", "exls",
+            ])
             // Staging already filtered the assets. AAPT defaults also drop _* and CVS directories.
             .args(["--ignore-assets", "!.git"])
             .args(["-F", "unsigned.apk", "payload"])
@@ -235,11 +238,11 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
     "ImageEventsStubKt images/ImageResultsStubKt images/ImageSizesStubKt images/ImageSizesStub
-        InlineControlsStubKt VirtualHitTestStubKt
+        InlineControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
         SettingsStubKt ScrollSnapStubKt PopoverStubKt TextBoxStubKt TextDecorationStubKt TextDecorationKt
         orientation/ScreenActivityStubKt power/WakeActivityStubKt OpenUrlStubKt ExactGradientsStubKt
-        ExactPickerHostStubKt FieldCommandsStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
-        ExactLocalCallsStubKt ExactWallClockStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
+        ExactPickerHostStubKt FieldCommandsStubKt ChildOrderStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
+        ExactLocalCallsStubKt ExactWallClockStubKt OffsetWakeStubKt ExactPageStubKt ExactNativeViewHostStubKt GrowingFieldStubKt InputEditTextStubKt"
         .split_whitespace()
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
@@ -297,7 +300,7 @@ fn check_plan(bytes: &[u8], plan: &Plan, installed: bool) -> Result<()> {
         let item = item?;
         match item.name {
             HYBRID_PLAN if stored.is_none() && item.method == 0 => stored = Some(item.data),
-            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION => {}
+            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION | HYBRID_LAUNCH_EXLS => {}
             name if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) => {}
             name => return Err(format!("Cannot relink Android host entry {name}")),
         }

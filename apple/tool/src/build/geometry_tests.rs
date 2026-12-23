@@ -59,6 +59,33 @@ component App
 }
 
 #[test]
+fn geometry_insets_combine_independent_targets_in_either_order() {
+    let source = r#"
+type Insets = { top: number }
+type Region = { active: bool }
+type Corners = { safeAreaCorners: Insets? }
+type Edges = { safeArea: Insets? }
+type Card = { observations: Corners? }
+type Page = { observations: Edges?, regions: Region[]? }
+component App
+  resource card = exactGeometry("card") as shape FIRST
+  resource page = exactGeometry("page") as shape SECOND
+  view
+    column id="page"
+      text "Contents" id="card"
+"#;
+    for (first, second) in [("Card", "Page"), ("Page", "Card")] {
+        let plan =
+            contract::compile(&source.replace("FIRST", first).replace("SECOND", second)).unwrap();
+        let fixed = owner_policy(&plan);
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert!(fixed.enabled && fixed.regions && fixed.reserved);
+        assert!(loaded.controller && loaded.regions && loaded.reserved);
+        assert!(!fixed.view_geometry && !fixed.inset_padding && !loaded.padding);
+    }
+}
+
+#[test]
 fn geometry_resource_selects_native_chain_only_for_an_explicit_reader() {
     let plan = contract::compile(
         r#"
@@ -350,6 +377,7 @@ fn a_reloaded_plan_can_start_reading_native_view_guides() {
 fn view_observations_select_only_requested_native_measurements() {
     for (field, selected) in [
         ("safeArea", false),
+        ("safeAreaCorners", false),
         ("systemMinimumLayoutMargins", false),
         ("layoutMargins", true),
         ("layoutMarginsCorners", true),
@@ -371,6 +399,11 @@ component App
             .replace("FIELD", field),
         )
         .unwrap();
+        let regions = field == "safeAreaCorners" || selected && field != "readableContentGuide";
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert!(loaded.controller, "{field}");
+        assert_eq!(loaded.regions, regions, "{field}");
+        assert_eq!(owner_policy(&plan).regions, regions, "{field}");
         let hooks = crate::build::swift_hooks::SwiftHooks {
             owner: owner_policy(&plan),
             viewport: true,

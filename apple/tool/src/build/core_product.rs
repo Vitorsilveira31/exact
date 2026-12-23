@@ -52,6 +52,13 @@ pub(super) struct Selected {
 }
 
 impl Options {
+    pub(super) fn development(simulator: bool) -> Self {
+        Self {
+            development: true,
+            ..Self::release(simulator)
+        }
+    }
+
     pub(super) fn release(simulator: bool) -> Self {
         Self {
             simulator,
@@ -88,7 +95,7 @@ fn product_for(
 }
 
 fn hello(options: Options, own: Own, observed: bool) -> Result<Product> {
-    let source = root().join("apps/hello/app.contract");
+    let source = products::app_source("hello");
     product_for(options, "hello", &source, own, observed)
 }
 
@@ -108,14 +115,13 @@ pub fn build_core_seed(options: Options) -> Result<Product> {
 /// Build the Tier-2 inline text vertical slice (`apps/tier2-text/app.contract`, `LLP 1186.003` D4):
 /// `exact-text` + session-local `CoreTextShaper` + `CTFontDrawGlyphs` rendering.
 pub fn build_tier2(options: Options) -> Result<Product> {
-    let source = root().join("apps/tier2-text/app.contract");
+    let source = products::app_source("tier2-text");
     product_for(options, "tier2-text", &source, Own::Tier2, false)
 }
 
 /// Build any app whose plan the incremental core admits whole, on the core.
 pub fn build_app_core(options: Options, app: &str) -> Result<Product> {
-    let source = root().join(format!("apps/{app}/app.contract"));
-    build_app_core_from(options, app, &source)
+    build_app_core_from(options, app, &products::app_source(app))
 }
 
 /// Build any app source whose plan the incremental core admits whole, on the core.
@@ -136,7 +142,7 @@ pub fn build_simulator_app(app: &str, source: &Path) -> Result<Product> {
 /// The paired build of any app on the current engine using the core product's own recipe.
 #[doc(hidden)]
 pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
-    let source = root().join(format!("apps/{app}/app.contract"));
+    let source = products::app_source(app);
     product_for(options, app, &source, Own::Seed, false)
 }
 
@@ -144,15 +150,7 @@ pub fn build_app_core_seed(options: Options, app: &str) -> Result<Product> {
 /// `PLATFORM_IOS = 2`) on `engine/core` with `StyleColumn::Web`, live clock, and
 /// unconditional `URLSession` transport, compiled without `-D RESIDENT` (LLP 1242 D2.2).
 pub fn build_dev_device() -> Result<Product> {
-    hello(
-        Options {
-            simulator: false,
-            development: true,
-            reference: false,
-        },
-        Own::DynamicCore,
-        false,
-    )
+    hello(Options::development(false), Own::DynamicCore, false)
 }
 
 /// The pair linked again for a device with the host's launch mark compiled in, the core
@@ -428,8 +426,8 @@ impl Selected {
         if !self.text_root && !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)) {
             return Ok(());
         }
+        self.config.images = images;
         if matches!(self.own, Some(Own::Core | Own::Tier2)) {
-            self.config.images = images;
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
             self.config.key_routes = crate::selection::window_keys(plan);
@@ -500,13 +498,12 @@ impl Selected {
     /// archive's real `image_sizes` entry instead of a no-op stub (`LLP 1224.000` D2).
     pub(super) fn emit_image_sizes(
         &self,
-        images: bool,
         selected_inputs: Option<captured_inputs::CapturedInputs>,
         worker_engine: bool,
         header: &mut String,
         registry: &mut String,
     ) {
-        return_if!(!images || !matches!(self.own, Some(Own::Core | Own::Tier2 | Own::DynamicCore)));
+        return_if!(!self.config.images);
         let prefix = CapturedInputs::session_prefix(selected_inputs, worker_engine);
         let symbol = format!("{prefix}image_sizes");
         *header += &format!(
@@ -548,9 +545,13 @@ impl Selected {
         host_requires_std: bool,
     ) -> Result<PathBuf> {
         match self.own {
-            Some(Own::DynamicCore) => {
-                dynamic_archive(out, options, (catalogue, piece), self.module_host)
-            }
+            Some(Own::DynamicCore) => dynamic_archive(
+                out,
+                options,
+                (catalogue, piece),
+                self.config.images,
+                self.module_host,
+            ),
             Some(_) => {
                 let plan = self.ios_plan(
                     options.development,
@@ -560,8 +561,7 @@ impl Selected {
                 let archive = build_target_core_archive(out, &plan, self.links.as_deref())?;
                 #[cfg(unix)]
                 if self.bodies.is_some() {
-                    let deps = fs::read_to_string(archive.with_extension("d"))
-                        .map_err(|e| e.to_string())?;
+                    let deps = fs::read_to_string(archive.with_extension("d"))?;
                     let source = out.join("core-links.rs");
                     reject_if!(!catalogue::dependencies(&deps)?.any(|p| p == source)
                         || fs::read_to_string(source).ok() != self.links =>
@@ -772,6 +772,7 @@ fn dynamic_recipe(
     target: &str,
     catalogue: &str,
     piece: &str,
+    images: bool,
     extra_cfgs: &[&str],
 ) -> Vec<String> {
     let mut args = core_archive_args(directory, target, piece);
@@ -796,7 +797,7 @@ fn dynamic_recipe(
         (ios, "exact_grouped_rows"),
         (true, "exact_select_control"),
     ]));
-    catalogue_flags(&mut flags, catalogue, catalogue.ends_with("-images"));
+    catalogue_flags(&mut flags, catalogue, images);
     if flags.contains(&"exact_native") {
         flags.extend(["--cfg", "exact_apple_markdown"]);
     }
@@ -809,12 +810,13 @@ fn dynamic_archive(
     out: &Path,
     options: Options,
     (catalogue, piece): (&str, &str),
+    images: bool,
     module_host: bool,
 ) -> Result<PathBuf> {
     let (_, library) = admit(options.development, catalogue, piece)?;
     let dir = out.join(DYNAMIC_DIRECTORY);
     let target = catalogue::target(options.simulator);
-    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, &[]);
+    let mut args = dynamic_recipe(archive_path(&dir)?, target, catalogue, piece, images, &[]);
     if module_host {
         args.extend(strings(&[
             "--features",
@@ -842,7 +844,7 @@ fn core_links(out: &Path, source: &str) -> Result<String> {
     let path = out.join("core-links.rs");
     // Cargo tracks this include! by timestamp. Keep an unchanged archive fresh.
     if fs::read(&path).as_deref().ok() != Some(source.as_bytes()) {
-        fs::write(&path, source).map_err(|e| e.to_string())?;
+        fs::write(&path, source)?;
     }
     Ok(archive_path(&path)?.to_owned())
 }
@@ -1033,7 +1035,7 @@ pub fn build_target_dynamic_core_archive(
     let piece = "inputs";
     let catalogue = "rust-vectors-admission-images";
     let (_, library) = admit(true, catalogue, piece)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out)?;
     let directory = out.join(DYNAMIC_DIRECTORY);
     let mut cfgs = vec!["exact_no_scene_colours"];
     if target.ends_with("-darwin") {
@@ -1043,7 +1045,14 @@ pub fn build_target_dynamic_core_archive(
             "exact_geometry_observers",
         ]);
     }
-    let mut args = dynamic_recipe(archive_path(&directory)?, target, catalogue, piece, &cfgs);
+    let mut args = dynamic_recipe(
+        archive_path(&directory)?,
+        target,
+        catalogue,
+        piece,
+        true,
+        &cfgs,
+    );
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(deploy) = deployment_target {
         cargo.env("MACOSX_DEPLOYMENT_TARGET", deploy);
@@ -1059,7 +1068,7 @@ pub fn build_target_core_archive(
     links_source: Option<&str>,
 ) -> Result<PathBuf> {
     let (_, library) = admit(plan.development, &plan.catalogue, &plan.piece)?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    fs::create_dir_all(out)?;
     let (cargo, args) = archive_command(out, plan, links_source)?;
     run_archive(cargo, &args, library)
 }

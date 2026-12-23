@@ -38,6 +38,25 @@ mod typing;
 
 pub use pointer::TOUCH_SLOP;
 
+/// Committed form state and the increments used by the keyboard.
+#[cfg(feature = "slider")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliderValue {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub small_change: f64,
+    pub large_change: f64,
+}
+
+#[cfg(feature = "slider")]
+impl SliderValue {
+    /// Core snaps accepted values to the step.
+    pub fn accepts(self, value: f64) -> bool {
+        value.is_finite() && (self.min..=self.max).contains(&value)
+    }
+}
+
 /// The app's own functions, which answer the sources its plan asks as calls.
 pub trait Calls {
     /// A durable worker needs the final queued inputs and their replies before close.
@@ -1025,7 +1044,7 @@ where
         let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
         if !self.enabled(field)
             || self.inert(field)
-            || self.companion.nodes.get(&field).is_some_and(read_only)
+            || self.companion.node(field).is_some_and(read_only)
         {
             return;
         }
@@ -1345,16 +1364,29 @@ where
         self.scroll.get(&scroller).copied().unwrap_or(0.0)
     }
 
-    fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) {
+    /// Returns whether a scroll report will run on the next turn.
+    fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) -> bool {
         #[cfg(feature = "list-seek")]
         self.aimed
             .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == scroller));
         let next = wanted.clamp(0.0, most);
-        if next == self.offset(scroller) {
-            return;
+        let before = self.offset(scroller);
+        if next == before {
+            return false;
         }
         self.scroll.insert(scroller, next);
-        self.stale = true;
+        // Static rows and their input targets share one rounded translation.
+        let same = !self.stale && !self.awaiting_display && before.round() == next.round();
+        match &mut self.presented {
+            Some(p) if same && p.has_only_readonly_rows() => p.scrollers[0].offset = next,
+            _ => self.stale = true,
+        }
+        if !self.posted
+            && self.unshown.is_none()
+            && self.engine.move_quiet_window(scroller, f64::from(next))
+        {
+            return false;
+        }
         self.posted = true;
         self.engine.post(Event::Scroll {
             node: scroller,
@@ -1363,7 +1395,7 @@ where
                 offset: f64::from(next),
                 maximum: f64::from(most),
             }),
-        });
+        }) == Verdict::Queued
     }
 
     fn scroll_step(&self, node: u32, by: impl FnOnce(f32) -> f32) -> Option<(f32, f32)> {

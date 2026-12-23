@@ -1,8 +1,8 @@
 //! Observation recording and chunk-shared incremental patching for `simple_inline` flex.
 use super::solve_simple_flex;
 use super::support::{
-    all_zero_edges, needs_general_sizing, prebuilt_info, resolve_border_axis, ContainerMetrics,
-    PrebuiltGuard, SimpleItem,
+    all_zero_edges, height_sets_width, needs_general_sizing, prebuilt_info, resolve_border_axis,
+    ContainerMetrics, PrebuiltGuard, SimpleItem,
 };
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -10,8 +10,63 @@ use crate::geometry::*;
 use crate::no_std_prelude::*;
 use exact_layout::*;
 
+/// The item's layout in `child_space` from its container's previous layout or the cache.
+#[inline(never)]
+fn earlier_layout(
+    it: &mut SimpleItem,
+    idx: usize,
+    child_space: &ConstraintSpace,
+    prev: Option<FragmentId>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+) -> Option<FragmentId> {
+    let ch = it.node;
+    let cached = cold.has_cache(ch);
+    if prev.is_none() && !cached {
+        return None;
+    }
+    let cinfo = ctx.tree.node_info(ch);
+    if !cold.has_patched(ch) {
+        if let Some(reused) = prev.and_then(|pf| {
+            ctx.arena.reuse_child_if_matches(
+                pf,
+                idx,
+                ch,
+                cinfo.epoch,
+                child_space,
+                cinfo.deps,
+                cinfo.hints,
+            )
+        }) {
+            it.set_obs_reused_prev(true);
+            let taken = cold.prev_holds_taken;
+            cold.answers_taken += u32::from(taken);
+            it.set_holds_taken_answer(cold.answers_generally() && taken);
+            it.obs_serial = 0;
+            return Some(reused);
+        }
+    }
+    if !cached {
+        return None;
+    }
+    let found = cold.lookup_cached(
+        ctx.arena,
+        ch,
+        it.child_display.child_solver(),
+        child_space,
+        cinfo.deps,
+        cinfo.hints,
+        cinfo.epoch,
+    )?;
+    it.obs_serial = 0;
+    cold.answers_taken += 1;
+    it.set_holds_taken_answer(cold.answers_generally());
+    Some(found)
+}
+
 /// Resolve a nested container flex item: try `prev` verbatim reuse, then `TX` cache lookup,
 /// then synchronous cold-inline solve. Updates `it.obs_serial` and `it.obs_reused_prev`.
+/// `again` is the item's fragment from earlier in this run.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_flex_child_container(
@@ -20,50 +75,36 @@ pub(super) fn resolve_flex_child_container(
     child_space: &ConstraintSpace,
     provisional: Option<EstimateRevision>,
     prev: Option<FragmentId>,
+    again: Option<FragmentId>,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
 ) -> Option<FragmentId> {
-    let tree = ctx.tree;
     let ch = it.node;
     it.set_obs_reused_prev(false);
     if prev.is_some() || cold.has_caches() {
-        let cinfo = tree.node_info(ch);
-        if !cold.has_patched(ch) {
-            if let Some(reused) = prev.and_then(|pf| {
-                ctx.arena.reuse_child_if_matches(
-                    pf,
-                    idx,
-                    ch,
-                    cinfo.epoch,
-                    child_space,
-                    cinfo.deps,
-                    cinfo.hints,
-                )
-            }) {
-                it.set_obs_reused_prev(true);
-                it.obs_serial = 0;
-                return Some(reused);
-            }
-        }
-        let csolver = it.child_display.child_solver();
-        if let Some(cached) = cold.lookup_cached(
-            ctx.arena,
-            ch,
-            csolver,
-            child_space,
-            cinfo.deps,
-            cinfo.hints,
-            cinfo.epoch,
-        ) {
-            it.obs_serial = 0;
-            return Some(cached);
+        let earlier = earlier_layout(it, idx, child_space, prev, ctx, cold);
+        if earlier.is_some() {
+            return earlier;
         }
     }
-    let child_prev = prev
-        .and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
-        .map(|(id, _)| id);
+    // Laid out again in a run that records nothing, the item reuses what its layout
+    // earlier in the run can.
+    let again = again.filter(|_| !cold.recording_obs());
+    if let Some(id) = again.filter(|_| cold.answers_generally()) {
+        core::hint::cold_path();
+        // Boxes above that are laid out again ask this again: without the answer, each
+        // level would double the work.
+        cold.keep_layout(ch, it.child_display.child_solver(), id);
+    }
+    let outer = cold.prev_holds_taken;
+    cold.prev_holds_taken = again.map_or(outer, |_| it.holds_taken_answer());
+    let child_prev = again.or_else(|| {
+        prev.and_then(|pf| ctx.arena.prev_child_at(pf, idx, ch))
+            .map(|(id, _)| id)
+    });
+    let taken = cold.answers_taken;
     let id = solve_child_container(
         ch,
         it.child_display,
@@ -74,8 +115,11 @@ pub(super) fn resolve_flex_child_container(
         child_prev,
         budget,
         depth,
-        prev.is_none(),
-    )?;
+        prev.is_none() && !cold.answers_generally(),
+    );
+    cold.prev_holds_taken = outer;
+    let id = id?;
+    it.set_holds_taken_answer(cold.answers_generally() && cold.answers_taken != taken);
     it.obs_serial = if cold.recording_obs() {
         cold.last_serial()
     } else {
@@ -126,7 +170,8 @@ pub(super) fn flex_item_bookmark_ok(
             <= i64::from(left.raw()) + i64::from(inner_w.raw())
 }
 
-#[inline]
+/// Only for a run that records.
+#[inline(never)]
 pub(super) fn flex_prev_keep_serial(
     node: NodeKey,
     space: &ConstraintSpace,
@@ -136,9 +181,6 @@ pub(super) fn flex_prev_keep_serial(
     ctx: &StepContext<'_>,
     cold: &ColdContext<'_>,
 ) -> Option<u64> {
-    if !cold.recording_obs() {
-        return None;
-    }
     let pf = cold.prev?;
     let norm = space.normalize_for(info.deps, info.hints);
     let ok = ctx.arena.with(pf, |f| {
@@ -151,7 +193,8 @@ pub(super) fn flex_prev_keep_serial(
     ok.then(|| cold.prev_serial(node)).flatten()
 }
 
-#[inline]
+/// Out of line: a first layout records nothing.
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record_flex_child_obs(
     node: NodeKey,
@@ -167,9 +210,6 @@ pub(super) fn record_flex_child_obs(
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
 ) {
-    if !cold.recording_obs() {
-        return;
-    }
     if prev_keep_serial.is_some() && it.obs_reused_prev() {
         return;
     }
@@ -211,9 +251,12 @@ pub(super) fn record_flex_child_obs(
         max_content: it.clamp(0, it.nat_w + it.edges[0]),
     });
     main_ok |= intrinsic_main;
+    // A container's fitted width comes from intrinsic widths this record cannot recheck.
+    let fitted_container =
+        a == 1 && it.is_container() && !(it.stretch() && single_line) && !it.size[0].is_some();
     let cross_ok = final_space.fixed[b].is_none()
-        || it.cross_known.is_some()
-        || (single_line && c_inner[b].is_some());
+        || (!fitted_container
+            && (it.cross_known.is_some() || (single_line && c_inner[b].is_some())));
     cold.record_obs(ColdObs {
         parent: node,
         parent_solver: Solver::Flex,
@@ -234,7 +277,7 @@ pub(super) fn record_flex_child_obs(
 /// the item has children or a measured leaf, returning `None` when `FlexJob` is needed.
 /// A container's minimum is not measured: it is zero, with an upper bound when the
 /// bound exceeds the base size, which the line then checks its targets against.
-#[inline]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn auto_min_for_opt_base(
     a: usize,
@@ -245,9 +288,11 @@ pub(super) fn auto_min_for_opt_base(
     max: [Option<U>; 2],
     cross_known: Option<U>,
     leaf_src: Option<&dyn MeasureLeaf>,
-    tree: &dyn LayoutTree,
+    m: &ContainerMetrics,
     env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
     depth: u8,
 ) -> Option<(U, Option<U>)> {
     if a == 1 {
@@ -255,110 +300,22 @@ pub(super) fn auto_min_for_opt_base(
     }
     if let Some(src) = leaf_src {
         let known_b = cross_known.map(|v| (v - edges[1]).max(ZERO));
-        let (min_w, _, _, _) = measure_leaf_cached(tree, ch, src, env, [None, known_b], memos)?;
+        let (min_w, _, _, _) =
+            measure_leaf_cached(ctx.tree, ch, src, env, [None, known_b], cold.leaf_memos)?;
         let sugg = (min_w + edges[0])
             .min(size[0].unwrap_or(U::MAX))
             .min(max[0].unwrap_or(U::MAX));
         return Some(((sugg - edges[0]).max(ZERO), None));
     }
-    let min_w = simple_min_content_width(tree, ch, env, memos, depth)?;
+    if height_sets_width(m, ctx, cold, ch) {
+        return None;
+    }
+    let min_w = crate::intrinsic::simple_min_content_width(ch, env, ctx, cold, budget, depth)?;
     let sugg = min_w
         .min(size[0].unwrap_or(U::MAX))
         .min(max[0].unwrap_or(U::MAX));
     let bound = (sugg - edges[0]).max(ZERO);
     Some((ZERO, (bound > base).then_some(bound)))
-}
-
-/// Simple upper bound on a flex item's min-content inline width when it is a plain
-/// vertical flex/block container holding empty boxes or measured leaves.
-fn simple_min_content_width(
-    tree: &dyn LayoutTree,
-    node: NodeKey,
-    env: EnvRevision,
-    memos: &mut Pages<LeafMemo>,
-    depth: u8,
-) -> Option<U> {
-    if depth == 0 {
-        return None;
-    }
-    let info = tree.node_info(node);
-    let s = info.style;
-    if s.min_size[0] != LengthValue::Auto && !s.min_size[0].is_zero_px() {
-        return None;
-    }
-    let calc = tree.calc_table();
-    let pad = if all_zero_edges(&s.padding) {
-        [ZERO; 4]
-    } else {
-        resolve_nonneg_edges(&s.padding, None, calc).ok()?
-    };
-    let edges_x = pad[3] + pad[1] + s.border.left + s.border.right;
-    if let Some(w) = (s.size[0] != LengthValue::Auto)
-        .then(|| resolve_border_axis(s.size[0], None, s.box_sizing, edges_x, calc))
-        .flatten()
-        .flatten()
-    {
-        return Some(w);
-    }
-    if info.children.is_empty() {
-        if info.has_leaf {
-            let src = tree.leaf_source(node).flatten()?;
-            let (min_w, _, _, _) =
-                measure_leaf_cached(tree, node, src.as_ref(), env, [None, None], memos)?;
-            return Some(min_w + edges_x);
-        }
-        return Some(edges_x);
-    }
-    if s.display == Display::Block
-        || (s.display == Display::Flex && s.flex_direction == FlexDirection::Column)
-    {
-        let mut max_child = ZERO;
-        for &ch in info.children {
-            let cs = tree.style(ch);
-            if cs.display == Display::None || cs.position == Position::Absolute {
-                continue;
-            }
-            if cs.margin.iter().any(|m| *m == LengthValue::Auto) {
-                return None;
-            }
-            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
-            let mx = cm[3].unwrap_or(ZERO) + cm[1].unwrap_or(ZERO);
-            let cw = simple_min_content_width(tree, ch, env, memos, depth - 1)?;
-            max_child = max_child.max(cw + mx);
-        }
-        return Some(max_child + edges_x);
-    }
-    if s.display == Display::Flex && s.flex_direction == FlexDirection::Row {
-        // A single line's min-content width is the sum of its items' min-content
-        // contributions, and a wrapping one's their largest; the sum bounds both. As in
-        // browsers, an unshrinkable item contributes its min-content width, not CSS
-        // Flexbox 1 §9.9.1's flex base size.
-        let gap = resolve_length(s.gap[0], None, calc)
-            .ok()?
-            .unwrap_or(ZERO)
-            .max(ZERO);
-        let mut sum = 0i64;
-        let mut count = 0i64;
-        for &ch in info.children {
-            let cs = tree.style(ch);
-            if cs.display == Display::None || cs.position == Position::Absolute {
-                continue;
-            }
-            if cs.flex_basis != LengthValue::Auto
-                || cs.margin.iter().any(|m| *m == LengthValue::Auto)
-            {
-                return None;
-            }
-            let cm = resolve_lengths(cs.margin, [None; 4], calc).ok()?;
-            let mx = cm[3].unwrap_or(ZERO) + cm[1].unwrap_or(ZERO);
-            let cw = simple_min_content_width(tree, ch, env, memos, depth - 1)?;
-            sum += i64::from((cw + mx).max(ZERO).raw());
-            count += 1;
-        }
-        sum += (count - 1).max(0) * i64::from(gap.raw());
-        return Some(LayoutSum::from_raw(sum).saturate_to_unit() + edges_x);
-    }
-    None
 }
 
 #[inline]
@@ -506,6 +463,7 @@ fn try_patch_prev_flex_inner(
     let c_inner0 = (target_w - c_edges[0]).max(ZERO);
     let item_basis = [Some(c_inner0), None];
     let m = ContainerMetrics {
+        node,
         a: usize::from(is_col),
         b: usize::from(!is_col),
         c_pad,
@@ -1025,7 +983,11 @@ fn patch_row_wrap_flex(
             return None;
         }
         if cs.automatic_content_minimum(0) {
-            let min_w = simple_min_content_width(tree, ch, space.env, cold.leaf_memos, 4)?;
+            if height_sets_width(m, ctx, cold, ch) {
+                return None;
+            }
+            let min_w =
+                crate::intrinsic::simple_min_content_width(ch, space.env, ctx, cold, budget, 4)?;
             if min_w > fb_w {
                 return None;
             }
@@ -1403,9 +1365,54 @@ fn patch_row_wrap_flex(
     Some(id)
 }
 
+/// Solves a nested container, or has the general solver answer it where the cold path
+/// declines, so the boxes above it stay on the cold path (LLP 1186.007 E7). A box whose
+/// width is not given yet is asked a question the general solver would not ask, so a
+/// decline there goes up to the first box whose width is.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_child_container(
+    child: NodeKey,
+    display: Display,
+    child_space: &ConstraintSpace,
+    provisional: Option<EstimateRevision>,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    child_prev: Option<FragmentId>,
+    budget: &mut Budget,
+    depth: u8,
+    validated: bool,
+) -> Option<FragmentId> {
+    let held = cold.hold_general(child_space.fixed[0].is_none());
+    let general = cold.answers_generally() && !cold.general_held;
+    if depth > 0 || !general {
+        let solved = solve_cold_container(
+            child,
+            display,
+            child_space,
+            provisional,
+            ctx,
+            cold,
+            child_prev,
+            budget,
+            depth,
+            validated,
+        );
+        cold.general_held = held;
+        if solved.is_some() || !general {
+            return solved;
+        }
+    }
+    let kind = QuestionKind::Layout(*child_space);
+    match cold.answer_generally(child, display.child_solver(), kind, depth, budget)? {
+        FrameAnswer::Layout(id) => Some(id),
+        FrameAnswer::Intrinsic(_) => None,
+    }
+}
+
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn solve_cold_container(
     child: NodeKey,
     display: Display,
     child_space: &ConstraintSpace,

@@ -79,7 +79,7 @@ fn snapshots_refuse_wrong_order_session_and_generation() {
         Snapshot { header, ..Snapshot::default() }.apply(r).is_ok()
     };
     let change = Revision { header, ..Revision::default() };
-    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=286) {
+    for schema in [220, 222, 223, 224].into_iter().chain(227..=240).chain(243..=298) {
         // Keep the optional audio and hatch tables in the old reader too.
         let schema = schema | (SCHEMA & !0xffff);
         let old = Revision { header: Header { schema, ..header }, ..Revision::default() };
@@ -244,8 +244,9 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
+    assert!(Role::Toolbar.presented(Host::Appkit) && Role::Toolbar.presented(Host::Uikit));
     // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
-    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Toolbar, Role::Tree] {
+    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Tree] {
         assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
     }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).

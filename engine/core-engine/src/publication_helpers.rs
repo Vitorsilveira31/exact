@@ -296,6 +296,25 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.snap || self.reorder
     }
 
+    /// A change outside the edited nodes requires a comparison of the whole table.
+    pub(super) fn same_dependent_rows(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        numbers: &NodeNumbers,
+        last: &Projection,
+        fresh: &mut exact_scene::Sides,
+    ) -> bool {
+        self.publish_scene_wide(core, numbers, Some(&last.tables.items), fresh);
+        let old = &last.tables.sides;
+        core.table_work().count(|c| {
+            c.entries_compared +=
+                (old.snapports.len() + old.snapareas.len() + old.reorders.len()) as u64
+        });
+        fresh.snapports == old.snapports
+            && fresh.snapareas == old.snapareas
+            && fresh.reorders == old.reorders
+    }
+
     /// A snap area depends on every ancestor up to its nearest scroller.
     pub(super) fn publish_snap(
         &self,

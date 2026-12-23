@@ -86,6 +86,14 @@ internal class CanvasPrimitives(
      * text or symbol, the scheme's ink.
      */
     fun contentColour(scene: SceneState, node: SceneNode, fallbackInk: Int, depth: Int = 0): Int {
+        if (depth == 0 && node.kind == KIND_BUTTON && node.width > 0f && node.height > 0f) {
+            val caption = scene.buttonCaption(node)
+            val part = caption.face ?: caption.symbol
+            if (part != null) {
+                if (!part.hasTextColor) return fallbackInk
+                if ((part.textColor ushr 24) != 0) return part.textColor
+            }
+        }
         if (node.kind == KIND_TEXT && node.text.isNotEmpty() && node.width > 0f && node.height > 0f) {
             if (!node.hasTextColor) return fallbackInk
             if ((node.textColor ushr 24) != 0) return node.textColor
@@ -98,7 +106,7 @@ internal class CanvasPrimitives(
             return vectors.currentColorOf(node.id, fallbackInk, themeState.onSurfaceArgb(false), themeState.onSurfaceArgb(true))
         }
         if (depth < MAX_SCENE_DEPTH) {
-            for (id in node.children) {
+            for (id in if (PAINT_ORDER) node.readingChildren else node.children) {
                 val child = scene.nodes[id] ?: continue
                 if (child.isCovered || child.isDialogRoot || child.opacity <= 0f || (child.bgColor ushr 24) != 0 || (EXACT_GRADIENTS_ENABLED && scene.gradients.isPainted(child.id))) continue
                 val colour = contentColour(scene, child, fallbackInk, depth + 1)

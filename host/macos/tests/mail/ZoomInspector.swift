@@ -52,7 +52,8 @@ extension ExactMacAppDelegate {
           }.joined(separator: ",")
           let inherited = container.additionalSafeAreaInsets
           let extra = pane.additionalSafeAreaInsets
-          let expected = windowTop / factor + inherited.top + extra.top
+          let rawTop = windowTop / factor + inherited.top + extra.top
+          let expected = max(0, rawTop)
           let offset = min(distance, clipView.scrollRange.height)
           let pixel = 1 / (window.backingScaleFactor * factor)
           let frame = pane.convert(pane.bounds, to: host)
@@ -68,7 +69,7 @@ extension ExactMacAppDelegate {
             && abs(clipView.scrollPosition.y - offset) <= pixel + 1e-6
             && abs(row - (expected - offset) * factor) < 1 && abs(CGFloat(local) - expected) < 1
             && port.automaticallyAdjustsContentInsets && abs(clip.top - expected) < 0.01
-            && abs(safe.top - expected) < 0.01
+            && abs(safe.top - rawTop) < 0.01
             && raw == native && abs(frame.maxX - host.bounds.maxX) < 1
             && clip.left == extra.left && abs(clip.right - right) < 0.01
             && clip.bottom == inherited.bottom + extra.bottom
@@ -111,6 +112,9 @@ extension ExactMacAppDelegate {
     press("larger")
     verify(1.25, at: 2400)
     move(0)
+    pane.additionalSafeAreaInsets.top -= pane.safeAreaInsets.top + 17
+    verify(1.25)
+    precondition(pane.safeAreaInsets.top < 0)
     pane.additionalSafeAreaInsets = NSEdgeInsets(top: 20, left: 3, bottom: 6, right: 8)
     verify(1.25)
     // Only the detail touches the left edge. The inspector still reads its parent.

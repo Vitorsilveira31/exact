@@ -654,6 +654,13 @@ fn each_split_route_publishes_what_its_view_uses() {
         "  state mail = \"\"\n  action edit(v: string):\n    mail = v\n  action jump:\n    focus(\"mail\")\n",
         "        input id=\"mail\" aria-label=\"Mail\" value=mail input=edit\n        button \"Go\" press=jump\n",
     ));
+    // With a sum on the page, its derives check their numbers too.
+    template(&two_pages(
+        "",
+        "",
+        "",
+        "        for word, i in [\"b\", \"a\"] key=word:\n          text `${i + 1}. ${word}`\n",
+    ));
     // In tabs a list of numbers can have its own patch, which reads every row.
     template(&two_pages(
         "tab ",

@@ -725,15 +725,24 @@ impl CoreLayoutDriver {
                 ..Default::default()
             }));
         }
-        let expansion = self.observe_expansion(id, style);
+        let (policy, padding) = style.safe_area_policy();
+        let expansion = self.observe_expansion(id, policy);
         if !(kind.is_top_layer()
             || expansion.is_some()
+            || padding.is_some()
             || style.reads_controller_margins()
             || is_math)
         {
             return Ok(None);
         }
         let mut solved = self.box_style(kind, style)?;
+        if let Some(edges) = padding {
+            for (side, edge) in solved.padding.iter_mut().zip(edges) {
+                if edge != 0 {
+                    *side = self.add_px(*side, f32::from(edge) / 64.);
+                }
+            }
+        }
         if kind.is_top_layer() {
             Self::fit_top_layer(&mut solved, kind, space);
         } else if let Some(expansion) = expansion {

@@ -794,7 +794,7 @@
     },
     {
       "name": "toolbar",
-      "uikit": null,
+      "uikit": "",
       "appkit": "",
       "name_from": "author",
       "control": false
@@ -3040,7 +3040,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -4651,6 +4651,14 @@
     {
       "name": "ControllerMargins",
       "rows": "controller_margins",
+      "native_fields": [
+        [
+          "ignores_bottom",
+          "u32",
+          [0, 1],
+          "A fitted route takes the container’s bottom edge independently of keyboard clearance (LLP 1123 D4)."
+        ]
+      ],
       "feature": "native",
       "presented": true,
       "key": [
@@ -5677,8 +5685,8 @@
   "shortcuts_version_bit": 262144,
   "advisory_version_bit": 524288,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 295,
-  "admission_version": 296,
+  "native_version": 299,
+  "admission_version": 300,
   "field_traits": {
     "content": [
       [
@@ -6340,8 +6348,8 @@
   },
   "vector_version": 225,
   "typography_vector_version": 226,
-  "native_vector_version": 297,
-  "admission_vector_version": 298,
+  "native_vector_version": 301,
+  "admission_vector_version": 302,
   "vector_kinds": [
     {
       "name": "Svg",

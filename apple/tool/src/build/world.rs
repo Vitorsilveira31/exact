@@ -527,8 +527,8 @@ fn table_crate_with_dirs(
     let dir = out.join("world-table");
     fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let written = toml::to_string(&manifest).map_err(|e| e.to_string())?;
-    fs::write(dir.join("Cargo.toml"), written).map_err(|e| e.to_string())?;
-    fs::write(dir.join("lib.rs"), table_source(worlds)?).map_err(|e| e.to_string())?;
+    fs::write(dir.join("Cargo.toml"), written)?;
+    fs::write(dir.join("lib.rs"), table_source(worlds)?)?;
     // Start resolution from the app's own lockfile when present so its world
     // packages resolve offline; fall back to the game workspace's lockfile (LLP 1221.000 D1.2, D3.3).
     let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
@@ -536,7 +536,7 @@ fn table_crate_with_dirs(
         .find(|p| p.is_file());
     if let Some(lock) = lock {
         if !dir.join("Cargo.lock").exists() {
-            fs::copy(&lock, dir.join("Cargo.lock")).map_err(|e| e.to_string())?;
+            fs::copy(&lock, dir.join("Cargo.lock"))?;
         }
     }
     Ok((dir.join("Cargo.toml"), world_dirs))
@@ -716,8 +716,7 @@ pub(super) fn build_archive_with_options(
         fs::write(
             crate_dir.join("lib.rs"),
             table_source_with_shaders(worlds, &baked, &baked_assets)?,
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
     }
     let manifest_path = app_dir.join("app.json");
     let two_contacts = if target.contains("apple-ios") && manifest_path.is_file() {

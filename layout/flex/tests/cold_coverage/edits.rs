@@ -1,0 +1,276 @@
+//! Edits and resizes of trees the cold path laid out give a fresh layout.
+
+use super::*;
+
+/// Lays out `tree` from `root` in a synchronous turn, sets one box's style in each turn
+/// after it, and returns the last turn's layout.
+fn relaid(tree: SimpleTree, root: NodeKey, edits: &[(NodeKey, BoxStyle)]) -> Vec<Shape> {
+    relaid_by(flex_factory, true, tree, root, edits)
+}
+
+/// As [`relaid`], by the solver `flex` makes, each turn finished as [`flush`] does.
+pub(super) fn relaid_by(
+    flex: SolverFactory,
+    whole: bool,
+    tree: SimpleTree,
+    root: NodeKey,
+    edits: &[(NodeKey, BoxStyle)],
+) -> Vec<Shape> {
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = flex;
+    registry.register_measured_leaves();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    for edit in core::iter::once(None).chain(edits.iter().map(Some)) {
+        job.begin_txn();
+        if let Some((node, style)) = edit {
+            job.txn_set_style(*node, style.clone());
+        }
+        flush(&mut job, root, whole);
+    }
+    let mut shapes = vec![];
+    published(&job, job.accepted_fragment(root).unwrap(), &mut shapes);
+    shapes
+}
+
+/// Appends the published layout under `fragment` in the order of [`shapes`]. An edit can
+/// replace a child whose parent's fragment still names the old one.
+fn published(job: &LayoutSession, fragment: FragmentId, out: &mut Vec<Shape>) {
+    let fragment = job.published_child(fragment);
+    let (own, children) = job.arena().with(fragment, |f| {
+        let children: Vec<_> = f.children.iter().map(|c| c.fragment).collect();
+        (shape(f), children)
+    });
+    for child in children {
+        published(job, child, out);
+    }
+    out.push(own);
+}
+
+#[test]
+fn a_shrunk_positioned_container_follows_its_content_after_an_edit() {
+    let parent = BoxStyle {
+        position: Position::Relative,
+        size: [LengthValue::Px(200.), LengthValue::Px(80.)],
+        ..container()
+    };
+    let positioned = BoxStyle {
+        display: Display::Flex,
+        position: Position::Absolute,
+        inset: [
+            LengthValue::Px(3.),
+            LengthValue::Auto,
+            LengthValue::Auto,
+            LengthValue::Px(5.),
+        ],
+        ..Default::default()
+    };
+    let inner = |width: f32| BoxStyle {
+        display: Display::Flex,
+        size: [LengthValue::Px(width), LengthValue::Px(10.)],
+        ..Default::default()
+    };
+    for (before, after) in [(30., 10.), (30., 60.)] {
+        let build = |width| {
+            let (mut tree, root) = flat(parent.clone(), &[item(20.)]);
+            let abs = tree.insert(Some(root), positioned.clone());
+            let edited = tree.insert(Some(abs), inner(width));
+            tree.insert(Some(abs), inner(30.));
+            (tree, root, edited)
+        };
+        let (tree, root, edited) = build(before);
+        let edited_layout = relaid(tree, root, &[(edited, inner(after))]);
+        let (tree, root, _) = build(after);
+        let fresh = turn(tree, root, general_flex_factory, false);
+        assert_eq!(edited_layout, shapes(&fresh), "{before} -> {after}");
+    }
+}
+
+#[test]
+fn a_resize_keeps_an_edit_its_parent_held() {
+    // An edit moves the content of a 50 px box, whose parent keeps its placement. The
+    // resize after it lays out the boxes above from their earlier fragments.
+    let root_style = |width| BoxStyle {
+        flex_direction: FlexDirection::Row,
+        size: [LengthValue::Px(width), LengthValue::Px(100.)],
+        align_items: AlignItems::Center,
+        ..container()
+    };
+    let boxed = |justify| BoxStyle {
+        size: [LengthValue::Px(50.), LengthValue::Px(20.)],
+        justify_content: justify,
+        ..container()
+    };
+    let build = |justify, width| {
+        let (mut tree, root) = flat(root_style(width), &[]);
+        let outer = tree.insert(Some(root), boxed(JustifyContent::FlexStart));
+        let inner = tree.insert(Some(outer), boxed(JustifyContent::FlexStart));
+        let edited = tree.insert(Some(inner), boxed(justify));
+        tree.insert(Some(edited), item(10.));
+        (tree, root, edited)
+    };
+    let (tree, root, edited) = build(JustifyContent::FlexStart, 300.);
+    let edits = [
+        (edited, boxed(JustifyContent::FlexEnd)),
+        (root, root_style(200.)),
+    ];
+    let relaid = relaid(tree, root, &edits);
+    let (tree, root, _) = build(JustifyContent::FlexEnd, 200.);
+    let fresh = turn(tree, root, general_flex_factory, false);
+    assert_eq!(relaid, shapes(&fresh));
+}
+
+#[test]
+fn a_zero_basis_item_follows_its_minimum_after_an_edit() {
+    // A box in a zero-basis column grows from 70 to 400 px, past the column's 308 px.
+    let sized = |w: f32| BoxStyle {
+        display: Display::Flex,
+        size: [LengthValue::Px(w), LengthValue::Px(10.)],
+        ..Default::default()
+    };
+    let build = |width: f32| {
+        let row = BoxStyle {
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::FlexStart,
+            size: [LengthValue::Px(400.), LengthValue::Auto],
+            ..container()
+        };
+        let (mut tree, root) = flat(row, &[]);
+        tree.insert(
+            Some(root),
+            BoxStyle {
+                size: [LengthValue::Px(92.); 2],
+                ..sized(0.)
+            },
+        );
+        let col = tree.insert(
+            Some(root),
+            BoxStyle {
+                display: Display::Flex,
+                flex_direction: FlexDirection::Column,
+                flex_grow: 1.,
+                flex_basis: LengthValue::Px(0.),
+                ..Default::default()
+            },
+        );
+        let edited = tree.insert(Some(col), sized(width));
+        (tree, root, edited)
+    };
+    let (tree, root, edited) = build(70.);
+    let relaid = relaid(tree, root, &[(edited, sized(400.))]);
+    let (tree, root, _) = build(400.);
+    assert_eq!(
+        relaid,
+        shapes(&turn(tree, root, general_flex_factory, false))
+    );
+}
+
+#[test]
+fn a_bounded_row_item_follows_its_content_after_an_edit() {
+    // A bubble between 100 and 200 px wide holds a box whose width an edit changes from
+    // `from` to `to` px: the bubble's width follows, held to its bounds.
+    let cases = [(50., 150.), (150., 250.), (250., 50.), (150., 120.)];
+    for (from, to) in cases {
+        let sized = |width: f32| BoxStyle {
+            display: Display::Flex,
+            size: [LengthValue::Px(width), LengthValue::Px(20.)],
+            flex_shrink: 0.,
+            ..Default::default()
+        };
+        let build = |width: f32| {
+            let row = BoxStyle {
+                flex_direction: FlexDirection::Row,
+                size: [LengthValue::Px(400.), LengthValue::Auto],
+                align_items: AlignItems::FlexStart,
+                ..container()
+            };
+            let (mut tree, root) = flat(row, &[]);
+            let bubble = tree.insert(
+                Some(root),
+                BoxStyle {
+                    display: Display::Flex,
+                    min_size: [LengthValue::Px(100.), LengthValue::Auto],
+                    max_size: [LengthValue::Px(200.), LengthValue::Auto],
+                    ..Default::default()
+                },
+            );
+            let edited = tree.insert(Some(bubble), sized(width));
+            (tree, root, edited)
+        };
+        let (_, _, took_fast) = solve(|| {
+            let (tree, root, _) = build(from);
+            (tree, root)
+        });
+        assert!(took_fast, "from {from}");
+        let (tree, root, edited) = build(from);
+        let relaid = relaid(tree, root, &[(edited, sized(to))]);
+        let (tree, root, _) = build(to);
+        assert_eq!(
+            relaid,
+            shapes(&turn(tree, root, general_flex_factory, false)),
+            "from {from} to {to}"
+        );
+    }
+}
+
+/// A text of `self.0` px in one line of 16 px.
+struct Line(f32);
+impl MeasureLeaf for Line {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        Ok(LeafMetrics::fixed([
+            known[0].unwrap_or(px(self.0)),
+            known[1].unwrap_or(px(16.)),
+        ]))
+    }
+}
+
+#[test]
+fn a_fitted_column_item_follows_its_text_after_an_edit() {
+    // A column item that is not stretched is as wide as the text in it. The first edit's
+    // layout records what the column asked, and the second edit changes the answer.
+    let line = |width| Some(std::rc::Rc::new(Line(width)) as std::rc::Rc<dyn MeasureLeaf>);
+    let lay_out = |widths: &[f32]| {
+        let column = BoxStyle {
+            flex_direction: FlexDirection::Column,
+            size: [LengthValue::Px(300.), LengthValue::Px(200.)],
+            align_items: AlignItems::FlexStart,
+            ..container()
+        };
+        let (mut tree, root) = flat(column, &[]);
+        let flex = BoxStyle {
+            display: Display::Flex,
+            ..Default::default()
+        };
+        let fitted = tree.insert(Some(root), flex);
+        let style = BoxStyle {
+            display: Display::Block,
+            leaf_sizing: LeafSizing::BlockText,
+            ..Default::default()
+        };
+        let text = tree.insert(Some(fitted), style);
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        registry.flex = flex_factory;
+        registry.register_measured_leaves();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        for &width in widths {
+            job.begin_txn();
+            job.txn_set_leaf(text, line(width));
+            let slices = LayoutCheckpoints::default();
+            let mut task = job.txn_revalidate_roots(&roots, &slices);
+            slices
+                .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+                .unwrap();
+            drop(task);
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        }
+        let fitted = job.accepted_fragment(fitted).unwrap();
+        job.arena().with(fitted, |f| f.size.width)
+    };
+    for (from, to) in [(120., 50.), (50., 120.)] {
+        assert_eq!(lay_out(&[80., from, to]), px(to), "from {from} to {to}");
+    }
+}

@@ -329,8 +329,7 @@ pub(super) fn input_key(
                 .to_str()
                 .ok_or("Cargo manifest path is not UTF-8")?,
         ]),
-    )?)
-    .map_err(|e| e.to_string())?;
+    )?)?;
     let packages = metadata["packages"]
         .as_array()
         .ok_or("cargo metadata lacks packages")?;
@@ -405,19 +404,10 @@ pub(super) fn input_key(
             }
         }
     }
-    let mut args = strings(&[
-        "-C",
-        workspace
-            .to_str()
-            .ok_or("Cargo workspace path is not UTF-8")?,
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        "--",
-    ]);
-    args.extend(roots.iter().map(|p| p.display().to_string()));
+    workspace
+        .to_str()
+        .ok_or("Cargo workspace path is not UTF-8")?;
+    let mut args = catalogue::source_args(workspace, roots);
     args.extend(strings(&[
         "Cargo.toml",
         "Cargo.lock",
@@ -446,7 +436,7 @@ pub(super) fn input_key(
             &workspace.join("target/skelios"),
         )?,
         sdk.clone(),
-        fs::read_to_string(Path::new(&sdk).join("SDKSettings.json")).map_err(|e| e.to_string())?,
+        fs::read_to_string(Path::new(&sdk).join("SDKSettings.json"))?,
         recipe.into(),
     ] {
         hash.update((identity.len() as u64).to_le_bytes());
@@ -490,32 +480,7 @@ fn hash_build_inputs(
         }
     }
     catalogue::frame(hash, b"prebuilt-cargo-config-v1");
-    let directories = workspace
-        .ancestors()
-        .enumerate()
-        .map(|(depth, path)| (Some(depth), path.join(".cargo")))
-        .filter(|(_, path)| cargo_home != Some(path.as_path()));
-    for (depth, directory) in directories.chain(cargo_home.map(|path| (None, path.to_path_buf()))) {
-        for file in ["config", "config.toml"] {
-            match read(&directory.join(file)) {
-                Ok(bytes) => {
-                    match depth {
-                        Some(depth) => catalogue::frame(hash, &(depth as u64).to_le_bytes()),
-                        None => catalogue::frame(hash, b"user"),
-                    }
-                    catalogue::frame(hash, file.as_bytes());
-                    catalogue::frame(hash, &bytes);
-                }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(error) => return Err(format!("read Cargo configuration: {error}").into()),
-            }
-        }
-    }
-    Ok(())
+    catalogue::hash_cargo_config(hash, workspace, cargo_home, read, true, |_| {})
 }
 
 fn hash_files(
@@ -663,12 +628,8 @@ pub(super) fn stamp_with<'a>(
     let prepared = if kind.draws() {
         stage("compile")?;
         let host = output.path.join("canvas-host");
-        fs::create_dir_all(&host).map_err(|error| error.to_string())?;
-        let options = Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        };
+        fs::create_dir_all(&host)?;
+        let options = Options::development(true);
         let canvas_archive_started = Instant::now();
         let canvas = super::canvas::prepare(
             data_app,
@@ -696,8 +657,7 @@ pub(super) fn stamp_with<'a>(
         )?;
         let canvas_link_ms = canvas_link_started.elapsed().as_millis() as u64;
         let identity = recipe.key(|path| fs::read(path))?;
-        let key =
-            digest(&fs::read(host.join("Hello.app/Hello")).map_err(|error| error.to_string())?);
+        let key = digest(&fs::read(host.join("Hello.app/Hello"))?);
         let mut selection = recipe.selection(identity.sdk, swift_selection);
         selection.extend([
             ("rust flag selection".into(), canvas.rust_flags),
@@ -733,11 +693,11 @@ pub(super) fn stamp_with<'a>(
     let out = output.path;
     let bundle = out.join("Hello.app");
     if bundle.exists() {
-        fs::remove_dir_all(&bundle).map_err(|e| e.to_string())?;
+        fs::remove_dir_all(&bundle)?;
     }
     resident::copy(&prepared.host.join("Hello.app"), &bundle)?;
     haptics.stage(&bundle)?;
-    fs::copy(prepared.host.join("link.map"), out.join("link.map")).map_err(|e| e.to_string())?;
+    fs::copy(prepared.host.join("link.map"), out.join("link.map"))?;
     let identifier = format!("org.exact.skeleton.{}.development.{session}", manifest.id);
     reject_if!(!exact_apple_stamp::plist::background_tasks_from_manifest(&identifier, &manifest)
         .map_err(|e| e.to_string())?
@@ -756,29 +716,27 @@ pub(super) fn stamp_with<'a>(
     .with_protocol_routes(exact_module_schema::local::protocol_routes(app)?);
     opts.app_accent = exact_core_link::app_accent(&plan);
     let plist = exact_apple_stamp::plist::render_info_plist(&opts);
-    fs::write(bundle.join("Info.plist"), &plist).map_err(|e| e.to_string())?;
-    fs::write(bundle.join("hello.plan"), &bytes).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("Info.plist"), &plist)?;
+    fs::write(bundle.join("hello.plan"), &bytes)?;
     publication::stage_font_stacks(&bundle, &plan)?;
     if kind.draws() {
         fs::write(
             bundle.join("canvas-drawers.json"),
-            serde_json::to_vec(&drawers).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+            serde_json::to_vec(&drawers)?,
+        )?;
     }
-    fs::write(bundle.join("vectors.bin"), vector_data).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("vectors.bin"), vector_data)?;
     let sites = map.development_table(&bytes, app)?;
     // XST carries the plan digest in its header.
     let key = format!(
         "{:x}",
         sha2::digest::Output::<Sha256>::from_slice(&sites[4..36])
     );
-    fs::write(bundle.join("hello.sites"), sites).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("hello.sites"), sites)?;
     fs::write(
         bundle.join("hello.selections"),
         map.selection_table(&bytes, app)?,
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     if app.join("assets").is_dir() {
         resident::copy(&app.join("assets"), &bundle.join("assets"))?;
         exact_apple_stamp::stamp::bake_svg_images(&bundle, &map)

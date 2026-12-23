@@ -336,6 +336,53 @@ fn packing_a_list_change_adds_only_arena_storage_to_the_cost_of_applying_it() {
 
 #[cfg(exact_native)]
 #[test]
+fn moving_keyed_boxes_share_the_scene_diff_storage() {
+    let mut engine = open(
+        r#"component App:
+  state t = 0
+  action move:
+    t = 1 - t
+  view:
+    column position="relative":
+      button press=move testId="move":
+        text "Move"
+      for i in range(257) key=i:
+        box position="absolute" left=0 top=0 width=4 height=4 background-color="red" translate=`${i + t}px ${-t}px`
+"#,
+    );
+    settle(&mut engine);
+    let node = find(&mut engine, "move");
+    let mut order = Vec::new();
+    for t in [1, 0, 1] {
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        ALLOCATIONS.with(|c| c.set(Some(0)));
+        let rev = engine.take_revision().unwrap().unwrap();
+        let made = ALLOCATIONS.with(|c| c.replace(None)).unwrap();
+        assert!(rev.nodes.is_empty() && rev.paints.is_empty());
+        assert_eq!(rev.transforms.len() + rev.removals.len(), 257);
+        assert_eq!(rev.removals.len(), usize::from(t == 0));
+        if order.is_empty() {
+            order.extend(rev.transforms.iter().map(|row| row.node));
+        }
+        if t == 0 {
+            assert_eq!(rev.removals[0].key, u64::from(order[0]));
+        }
+        for (i, row) in rev.transforms.iter().enumerate() {
+            assert_eq!(row.node, order[i + rev.removals.len()]);
+            assert_eq!((row.tx, row.ty), ((i + 1) as f32, -(t as f32)));
+        }
+        let h = rev.header;
+        assert_eq!(
+            engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
+            Verdict::Accepted
+        );
+        assert!(made < 257, "{made} allocations for 257 updates");
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
 fn editing_a_label_after_a_list_rebind_does_not_copy_host_numbers() {
     fn measure(count: usize) -> usize {
         let source = r#"component App

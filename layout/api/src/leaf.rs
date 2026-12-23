@@ -509,6 +509,7 @@ impl Pages<LeafMemo> {
     fn current(&mut self, node: NodeKey, epoch: Epoch, env: EnvRevision) -> &mut LeafMemo {
         let entry = self.get_or_insert_with(node, || LeafMemo::empty(epoch, env));
         if entry.epoch != epoch || entry.env != env {
+            core::hint::cold_path();
             *entry = LeafMemo::empty(epoch, env);
         }
         entry
@@ -534,7 +535,7 @@ fn read_memoized_miss(
 
 /// Measures a `natural_block_is_final()` leaf using the session `LeafMemo` cache.
 /// Returns `(min_w, max_w, nat_h, baseline)` (with `min_w == max_w == w` when `known[0]` is `Some(w)`).
-#[inline]
+#[inline(never)]
 pub fn measure_leaf_cached(
     tree: &dyn LayoutTree,
     node: NodeKey,
@@ -566,7 +567,7 @@ pub fn measure_leaf_cached(
 /// with `min_w` only when it is known without a host question: a source that answers
 /// `unwrapped_text()` is asked for no minimum, and an invalid answer refuses. Any other
 /// source is measured in full.
-#[inline]
+#[inline(never)]
 pub fn measure_leaf_natural(
     tree: &dyn LayoutTree,
     node: NodeKey,
@@ -673,7 +674,7 @@ impl LeafConstraints {
             }
         }
         let clamp = |a: usize, v: U| v.min(max[a]).max(min[a]);
-        let known = [0, 1].map(|a| {
+        let mut known = [0, 1].map(|a| {
             space.fixed[a]
                 .map(|(v, _)| clamp(a, (v - edges[a]).max(ZERO)))
                 .or_else(|| {
@@ -682,6 +683,19 @@ impl LeafConstraints {
                         .map(|v| clamp(a, v))
                 })
         });
+        // An out-of-flow box is offered its shrink-to-fit width (CSS Positioned Layout 3
+        // §5.1), so its text wraps there.
+        if known[0].is_none()
+            && matches!(style.position, Position::Absolute | Position::Fixed)
+            && !intrinsic_query
+            && !style.leaf_sizing.is_replaced()
+            && !style.size[0].is_intrinsic_keyword()
+            && (known[1].is_none() || style.aspect_ratio.is_none())
+        {
+            if let Available::Definite(v) = space.available[0] {
+                known[0] = Some(clamp(0, (v - edges[0]).max(ZERO)));
+            }
+        }
         Ok(Self { min, max, known })
     }
 }
@@ -826,28 +840,9 @@ fn answer(
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
     let edges = edge_extents(style.writing, padding, style.padding_edge_inset());
-    let LeafConstraints {
-        min,
-        max,
-        mut known,
-    } = LeafConstraints::new(style, space, edges, calc, intrinsic_query)?;
+    let LeafConstraints { min, max, known } =
+        LeafConstraints::new(style, space, edges, calc, intrinsic_query)?;
     let clamp = |a: usize, v: U| v.min(max[a]).max(min[a]);
-    let positioned = matches!(style.position, Position::Absolute | Position::Fixed);
-    let inline_insets = style.writing.axis_sides(0);
-    if positioned
-        && !style.leaf_sizing.is_replaced()
-        && !style.size[0].is_intrinsic_keyword()
-        && inline_insets
-            .iter()
-            .all(|&i| style.inset[i] != LengthValue::Auto)
-        && known[0].is_none()
-        && (known[1].is_none() || style.aspect_ratio.is_none())
-        && !intrinsic_query
-    {
-        if let Available::Definite(v) = space.available[0] {
-            known[0] = Some(clamp(0, (v - edges[0]).max(ZERO)));
-        }
-    }
     let allow_definite_reuse = style.aspect_ratio.is_none() && !style.leaf_sizing.is_replaced();
     let authored = AspectRatio::preferred(style.aspect_ratio)?.filter(|_| {
         !matches!(

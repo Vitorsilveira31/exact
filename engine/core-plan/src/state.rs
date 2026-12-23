@@ -220,9 +220,9 @@ pub(crate) mod scheduled;
 mod settlement;
 mod splits;
 pub use geometry::{
-    geometry_bar, geometry_chrome, geometry_hierarchy, geometry_keyboard, geometry_keyboard_guide,
-    geometry_keyboard_tracking, geometry_reserved, geometry_view, NativeBand, NativeReport,
-    NativeSnapshot, ReservedRegion,
+    geometry_auxiliary, geometry_bar, geometry_chrome, geometry_hierarchy, geometry_insets,
+    geometry_keyboard, geometry_keyboard_guide, geometry_keyboard_tracking, geometry_view,
+    reads_resource, GeometryInsets, NativeBand, NativeReport, NativeSnapshot, ReservedRegion,
 };
 pub use splits::OwnerBlock;
 mod timers;
@@ -795,6 +795,7 @@ impl MountedRegion {
                 &mut live,
                 image.siblings.as_deref(),
                 publish,
+                crate::baked::row_literals::<SELECT>(),
             )?;
         }
         let rows = kept.map(|(links, mut rows)| {

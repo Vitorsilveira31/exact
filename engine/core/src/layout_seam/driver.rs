@@ -61,6 +61,65 @@ pub struct OwnerBlock {
     pub regions: Option<[[i32; 4]; 5]>,
 }
 
+/// Distances from one reader to the padding boxes between it and its
+/// controller or scroll view. An ordinary path allocates nothing.
+#[derive(Default)]
+pub struct PaddingPath(alloc::vec::Vec<([i64; 2], Constraints, [u16; 4])>);
+
+impl PaddingPath {
+    pub fn push(&mut self, offset: [i64; 2], width: i32, height: i32, edges: [u16; 4]) {
+        self.0.push((offset, Constraints { width, height }, edges));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// A scroll surface consumes the outer band. A reservation below
+    /// that surface still contributes to its own descendants.
+    pub fn observed(
+        self,
+        owner: Option<OwnerBlock>,
+        consumed: bool,
+        [x, y, w, h]: [i64; 4],
+    ) -> Option<[i32; 4]> {
+        let outer = owner.filter(|_| !consumed).map(|o| (o, x, y));
+        self.resolve(outer)
+            .map(|(local, left, top)| local.overlap(left, top, w, h))
+            .or_else(|| owner.map(|_| [0; 4]))
+    }
+
+    /// Project incoming bands into each box before adding its own reservation.
+    /// The reader keeps its controller coordinates for geometry and native guides.
+    pub fn resolve(self, outer: Option<(OwnerBlock, i64, i64)>) -> Option<(OwnerBlock, i64, i64)> {
+        let mut result = outer;
+        for ([x, y], size, edges) in self.0.into_iter().rev() {
+            let mut band = result.map_or([0; 4], |(owner, left, top)| {
+                owner.overlap(
+                    left - x,
+                    top - y,
+                    i64::from(size.width),
+                    i64::from(size.height),
+                )
+            });
+            for (depth, edge) in band.iter_mut().zip(edges) {
+                *depth = depth.saturating_add(i32::from(edge));
+            }
+            result = Some((
+                OwnerBlock {
+                    size,
+                    band,
+                    reserved: 15,
+                    ..Default::default()
+                },
+                x,
+                y,
+            ));
+        }
+        result
+    }
+}
+
 impl OwnerBlock {
     pub fn with_title_scroll(mut self, scroll: Option<SlotId>) -> Self {
         self.title_scroll = scroll.filter(|_| self.first_section_top == 0);
@@ -102,6 +161,34 @@ impl OwnerBlock {
         let height = self.size.height - self.reserved_depth(0, 0);
         let keyboard = self.keyboard.unwrap_or_default().min(height);
         core::array::from_fn(|i| self.depth(i, 0, keyboard))
+    }
+
+    /// The port reaches back through clearance paid to the controller.
+    /// Padding internal to a descendant leaves the keyboard gap unchanged.
+    pub fn port_terms(
+        &self,
+        [x, y, w, h]: [i64; 4],
+        mut overlap: [i32; 4],
+        ignored: u8,
+        consumed: bool,
+    ) -> ([i32; 4], [i32; 4], i64, Option<i32>) {
+        for (edge, depth) in overlap.iter_mut().enumerate() {
+            if ignored & (1 << edge) != 0 {
+                *depth = 0;
+            }
+        }
+        if consumed {
+            return (overlap, [0; 4], i64::MAX, None);
+        }
+        let gaps = self.gaps(x, y, w, h);
+        let mut reach = [0; 4];
+        for (i, gap) in gaps.into_iter().enumerate() {
+            if !self.cover && gap == i64::from(self.band[i]) {
+                reach[i] = self.band[i];
+            }
+        }
+        let gap = (gaps[2] - i64::from(reach[2])).max(0);
+        (overlap, reach, gap, self.keyboard)
     }
 
     pub fn gaps(&self, x: i64, y: i64, width: i64, height: i64) -> [i64; 4] {
@@ -240,22 +327,26 @@ pub struct ScrollBounds {
 }
 
 impl super::LayoutRow {
-    pub(super) fn scroll_flags(&self) -> u8 {
+    pub(super) fn edge_flags(&self, style: &ComputedStyle) -> u8 {
+        use crate::style_ir::{StylePropId, StyleValue};
         let present = matches!(
             self.interior.as_deref(),
             Some([super::LayoutInterior::Scroll(_)])
         );
         let mut flags = u8::from(present) << 1;
         if self.kind == LayoutKind::Scroll {
-            use crate::style_ir::{StylePropId, StyleValue};
-            if self.style.get().horizontal_scroll() {
+            if style.horizontal_scroll() {
                 flags |= super::HORIZONTAL_SCROLL;
             }
-            if let Some(StyleValue::Keyword(width)) =
-                self.style.get().extension(StylePropId::SCROLLBAR_WIDTH)
+            if let Some(StyleValue::Keyword(width)) = style.extension(StylePropId::SCROLLBAR_WIDTH)
             {
                 flags |= (width as u8) << 4;
             }
+        }
+        #[cfg(exact_native)]
+        if matches!(style.extension(StylePropId::SAFE_AREA), Some(StyleValue::Keyword(bits)) if bits & 4 != 0)
+        {
+            flags |= super::IGNORES_BOTTOM;
         }
         flags
     }
@@ -264,7 +355,7 @@ impl super::LayoutRow {
 impl super::Extended {
     /// A box without its own scroll geometry is its own port.
     pub fn scroll(&self) -> Option<ScrollBounds> {
-        (self.scroll_flags & 2 != 0).then_some(self.bounds)
+        (self.edge_flags & 2 != 0).then_some(self.bounds)
     }
 
     pub(super) fn field_margin_units(&self) -> [i32; 2] {
@@ -285,17 +376,17 @@ impl super::Extended {
     }
 
     pub fn scrollbar_width(&self) -> u8 {
-        (self.scroll_flags >> 4) & 3
+        (self.edge_flags >> 4) & 3
     }
 
     pub fn horizontal_scroll(&self) -> bool {
-        self.scroll_flags & super::HORIZONTAL_SCROLL != 0
+        self.edge_flags & super::HORIZONTAL_SCROLL != 0
     }
 
     #[cfg(test)]
     pub(crate) fn clear_scroll(&mut self) {
         if self.scroll().is_some() {
-            self.scroll_flags &= !2;
+            self.edge_flags &= !2;
             self.bounds = ScrollBounds::default();
         }
     }

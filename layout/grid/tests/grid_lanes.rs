@@ -852,3 +852,58 @@ fn grid_lanes_container_justify_and_align_items_edits_match_fresh() {
         "justify-items + align-items + append must match fresh bit-for-bit"
     );
 }
+
+/// The lanes box is asked for a layout again after the fragment its last one bookmarked
+/// was released.
+#[test]
+fn lanes_in_a_grid_follow_edits_of_the_grids_width_and_an_items_padding() {
+    let build = |width: LengthValue, padding: f32| {
+        let mut tree = SimpleTree::default();
+        let mut grid = BoxStyle {
+            display: Display::Grid,
+            size: [width, LengthValue::Auto],
+            ..Default::default()
+        };
+        grid.grid.columns = vec![len(150.), len(40.)];
+        let root = tree.insert(None, grid);
+        let mut lanes = lanes_container(vec![len(25.), len(23.)], 0., 0.);
+        lanes.size = [LengthValue::Px(156.), LengthValue::Percent(0.5)];
+        let lanes = tree.insert(Some(root), lanes);
+        let mut item = lane_box(10.);
+        item.size[0] = LengthValue::Px(31.);
+        item.padding[3] = LengthValue::Px(padding);
+        let item = tree.insert(Some(lanes), item);
+        let mut beside = lane_box(140.);
+        beside.size[0] = LengthValue::Px(20.);
+        tree.insert(Some(root), beside);
+        (tree, [root, lanes, item])
+    };
+    let space = ConstraintSpace {
+        available: [Available::Definite(px(320)), Available::MaxContent],
+        percent_basis: [Some(px(320)), None],
+        ..Default::default()
+    };
+    let (tree, [root, lanes, item]) = build(LengthValue::Px(92.), 7.);
+    let (edited, _) = build(LengthValue::Auto, 0.);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, grid_registry());
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, space, Solver::Grid)];
+    for edit in [None, Some(root), Some(item)] {
+        job.begin_txn();
+        if let Some(node) = edit {
+            job.txn_set_style(node, edited.style(node).clone());
+        }
+        {
+            let mut task = pin!(job.txn_revalidate_roots(&roots, &slices));
+            slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+        }
+        .unwrap();
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    }
+    let (fresh, _, _) = solve_once(edited, root, 320., None, u32::MAX, grid_registry());
+    for node in [root, lanes, item] {
+        let accepted = job.accepted_fragment(node).unwrap();
+        let expected = fresh.fragments.iter().find(|f| f.node == node).unwrap();
+        assert_eq!(job.arena().with(accepted, |f| f.size), expected.size);
+    }
+}

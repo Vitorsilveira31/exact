@@ -102,6 +102,7 @@ pub(crate) fn reusable_row(s: &BoxStyle, scroll: bool) -> bool {
         && (s.position == Position::Static
             || scroll && s.position == Position::Sticky
             || scroll && s.position == Position::Relative && s.inset == [LengthValue::Auto; 4])
+        && !s.margin.contains(&LengthValue::Auto)
         && plain_placement(s)
 }
 
@@ -121,6 +122,9 @@ pub(crate) fn child_placed_ok(
         || f.exclusions_out.is_some()
         || m.top < Z
         || m.bottom < Z
+        // A descendant's negative margin moves the box, or ends the content inside it.
+        || f.bfc_block_offset.is_some_and(|lead| lead < Z)
+        || f.end_margin_strut.negative != Z
     {
         return false;
     }

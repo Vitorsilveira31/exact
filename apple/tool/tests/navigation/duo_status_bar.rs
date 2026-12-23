@@ -4,10 +4,8 @@ pub(super) fn toggle_follows_the_controller_guide() -> Result<()> {
     let route = "/safe-areas/status-bar";
     let hide = "Hide the status bar";
     let show = "Show the status bar";
-    let steps = [hide, show].map(|button| {
-        json!({"press": button, "check-safe-frame": "status-bar-scroll", "wait-for-clock": "yes"})
-    });
-    let [hide_bar, show_bar] = steps;
+    let toggle = |button: &str, id: &str| json!({"press": button, "check-safe-frame": id, "wait-for-clock": "yes", "check-controllers": "yes"});
+    let [hide_bar, show_bar] = [hide, show].map(|b| toggle(b, "status-bar-scroll"));
     let states = duo_presentations(
         "status",
         route,
@@ -18,12 +16,16 @@ pub(super) fn toggle_follows_the_controller_guide() -> Result<()> {
             json!({"press":"Status bar"}),
             hide_bar,
             show_bar,
+            json!({"back":"yes"}),
+            json!({"press":"Controller insets"}),
+            toggle(hide, "more-scroll"),
+            toggle(show, "more-scroll"),
         ],
     )?;
-    assert_eq!(states.len(), 7);
+    assert_eq!(states.len(), 11);
     assert_eq!(states[3]["url"], "/combos");
     let original = &states[0]["contentScroll"]["frame"];
-    for visit in [&states[..3], &states[4..]] {
+    for visit in [&states[..3], &states[4..7]] {
         check_scroll_transitions(visit);
         assert_eq!(&visit[0]["contentScroll"]["frame"], original);
         assert_eq!(&visit[2]["contentScroll"]["frame"], original);
@@ -48,6 +50,51 @@ pub(super) fn toggle_follows_the_controller_guide() -> Result<()> {
                 &state["contentScroll"]["frame"],
                 &state["stack"]["contentFrame"],
             );
+        }
+    }
+    let more = &states[8..];
+    check_scroll_transitions(more);
+    for (index, state) in more.iter().enumerate() {
+        assert_eq!(state["url"], "/safe-areas/more");
+        assert_eq!(state["barsHidden"], index == 1);
+        check_guide(
+            index,
+            &state["contentScroll"]["frame"],
+            &state["stack"]["contentFrame"],
+        );
+        let label = |id: &str| {
+            state["labels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["testId"] == id && row["shown"] == true)
+                .unwrap_or_else(|| panic!("step {index}: missing {id}"))["text"]
+                .as_str()
+                .unwrap()
+        };
+        for edge in ["top", "right", "bottom", "left"] {
+            assert_eq!(label(&format!("more-root-{edge}-verdict")), "holds");
+        }
+        for kind in ["navigation", "tab"] {
+            let expected = &state[kind];
+            let entry = expected["entry"].as_u64().unwrap();
+            assert_eq!(label(&format!("more-{kind}-entry")), entry.to_string());
+            let raw: [f64; 4] = serde_json::from_value(expected["insets"].clone()).unwrap();
+            let text = label(&format!("more-{kind}-insets"));
+            let values = text
+                .split_whitespace()
+                .map(|s| s.parse::<f64>().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(values.len(), 4);
+            for (measured, reference) in values.into_iter().zip(raw) {
+                assert!(
+                    (measured - reference).abs() <= 0.5,
+                    "{kind} step {index}: {text} vs {raw:?}"
+                );
+            }
+            for edge in ["top", "bottom"] {
+                assert_eq!(label(&format!("more-{kind}-{edge}-read-verdict")), "holds");
+            }
         }
     }
     Ok(())

@@ -93,17 +93,17 @@ pub(super) fn record_expressions(
 ) -> Result<()> {
     let path = product.bundle.with_file_name(EXPRESSION_RECORD);
     let Some(bodies) = bodies else {
-        if path.try_exists().map_err(|e| e.to_string())? {
-            fs::remove_file(path).map_err(|e| e.to_string())?;
+        if path.try_exists()? {
+            fs::remove_file(path)?;
         }
         return Ok(());
     };
-    let executable = fs::read(&product.executable).map_err(|e| e.to_string())?;
+    let executable = fs::read(&product.executable)?;
     let record = LinkedExpressions::new(&executable, bootstrap, bodies);
     let dir = path.parent().unwrap();
-    let temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    let temp = tempfile::NamedTempFile::new_in(dir)?;
     let mut writer = std::io::BufWriter::new(temp);
-    serde_json::to_writer(&mut writer, &record).map_err(|e| e.to_string())?;
+    serde_json::to_writer(&mut writer, &record)?;
     let temp = writer.into_inner().map_err(|e| e.to_string())?;
     temp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
@@ -123,8 +123,7 @@ pub fn prepare(
 ) -> Result<Option<Vec<u8>>> {
     let_or_return!(Some(mut cfg) = read(app_dir)? => Ok(None));
     if let Some(bytes) = &packages.receipt {
-        let release: exact_module_schema::local::Release =
-            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let release: exact_module_schema::local::Release = serde_json::from_slice(bytes)?;
         cfg.linked_capabilities
             .extend(release.delivery_capabilities());
     }
@@ -162,8 +161,7 @@ pub fn record_mac_host<'a>(
     plan: &[u8],
 ) -> Result<Vec<u8>> {
     use exact_delivery::{DeliveryBootstrap, MAC_HOST, MAC_PLAN};
-    let mut cfg: DeliveryBootstrap =
-        serde_json::from_slice(bootstrap).map_err(|e| e.to_string())?;
+    let mut cfg: DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
     let caps = &mut cfg.linked_capabilities;
     if caps.iter().any(|cap| cap.starts_with("host.macos.")) {
         return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
@@ -247,11 +245,11 @@ pub(super) fn stage_bundle_assets(
 ) -> Result<()> {
     let exls = exact_loader::exls::encode_for_plan(plan);
     write_bundle(bundle, canonical, origin, plan, ibc, exls.as_deref())?;
-    fs::write(bundle.join("hello.plan"), plan).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("hello.plan"), plan)?;
     for (name, bytes) in [("launch.exls", exls.as_deref()), ("app.ibc", ibc)] {
         let path = bundle.join(name);
         if let Some(bytes) = bytes {
-            fs::write(&path, bytes).map_err(|e| e.to_string())?;
+            fs::write(&path, bytes)?;
         } else if let Err(error) = fs::remove_file(&path) {
             reject_if!(error.kind() != std::io::ErrorKind::NotFound =>
                 "could not remove stale {name} ({error})");
@@ -287,7 +285,7 @@ pub fn record(
     exls: Option<&[u8]>,
 ) -> Result<()> {
     let_or_return!(Some(canonical) = canonical => Ok(()));
-    fs::write(bundle.join("delivery.json"), canonical).map_err(|e| e.to_string())?;
+    fs::write(bundle.join("delivery.json"), canonical)?;
     let blob = |bytes: &[u8]| exact_delivery::Blob {
         sha256: Sha256::digest(bytes).into(),
         bytes: bytes.len() as u64,
@@ -300,7 +298,7 @@ pub fn record(
     }
     let assets =
         serde_json::to_vec(&map).map_err(|e| format!("serialize delivery-assets.json: {e}"))?;
-    fs::write(bundle.join("delivery-assets.json"), assets).map_err(|e| e.to_string().into())
+    fs::write(bundle.join("delivery-assets.json"), assets).map_err(Into::into)
 }
 
 /// Appends the delivery link unit beside the archive the app already selected, so delivery

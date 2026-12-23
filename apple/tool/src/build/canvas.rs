@@ -151,13 +151,12 @@ pub(super) fn prepare(
                 .map(|products| PathBuf::from(products).with_file_name("rust-canvas-product"))
         })
         .unwrap_or_else(|| product_directory("rust-canvas-product"));
-    fs::create_dir_all(&target_dir).map_err(|error| error.to_string())?;
+    fs::create_dir_all(&target_dir)?;
     let build_lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(target_dir.join("archive.lock"))
-        .map_err(|error| error.to_string())?;
+        .open(target_dir.join("archive.lock"))?;
     // Cargo releases its target lock before the caller can copy the named archive.
     build_lock
         .lock()
@@ -194,11 +193,11 @@ fn write_shim(
     let workspace = root();
     let (data, package, source) = exact_engine_carrier::drawing_module(app)?;
     let patches = exact_engine_carrier::patches(
-        &fs::read_to_string(workspace.join("Cargo.toml")).map_err(|e| e.to_string())?,
+        &fs::read_to_string(workspace.join("Cargo.toml"))?,
         &workspace,
     )?;
     let shim = out.join("canvas-link");
-    fs::create_dir_all(&shim).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&shim)?;
     let session_features: &[_] = match host {
         Host::Standalone {
             ibex_carrier: true, ..
@@ -222,8 +221,8 @@ fn write_shim(
         workspace.join("apple/development"),
         workspace.join("engine/api"),
     );
-    fs::write(shim.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
-    fs::copy(workspace.join("Cargo.lock"), shim.join("Cargo.lock")).map_err(|e| e.to_string())?;
+    fs::write(shim.join("Cargo.toml"), manifest)?;
+    fs::copy(workspace.join("Cargo.lock"), shim.join("Cargo.lock"))?;
     fs::write(
         shim.join("link.rs"),
         format!(
@@ -245,12 +244,8 @@ pub unsafe extern "C" fn exact_host_canvas_session(
 }}
 "#,
         ),
-    )
-    .map_err(|e| e.to_string())?;
-    shim.join("Cargo.toml")
-        .canonicalize()
-        .map(|manifest| (manifest, features))
-        .map_err(|e| e.to_string().into())
+    )?;
+    Ok((shim.join("Cargo.toml").canonicalize()?, features))
 }
 
 fn cargo_args(

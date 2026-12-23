@@ -279,8 +279,8 @@ fn publish_with_compiler(
             .ok()
     };
     let pending = catalogue.directory.with_extension("building");
-    store::remove_if_present(&pending).map_err(|e| e.to_string())?;
-    fs::create_dir(&pending).map_err(|e| e.to_string())?;
+    store::remove_if_present(&pending)?;
+    fs::create_dir(&pending)?;
     let _cleanup = prebuilt::Building(pending.clone());
     let scratch = &catalogue.scratch;
     // Cargo uses source mtimes for freshness. A catalogue with any changed inputs
@@ -300,7 +300,7 @@ fn publish_with_compiler(
             .strip_prefix(root().join(SKELIOS))
             .map_err(|e| e.to_string())?;
         let copy = pending.join(relative);
-        fs::create_dir_all(copy.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::create_dir_all(copy.parent().unwrap())?;
         let mut unkeyable = false;
         let build = || {
             eprintln!("Apple {platform} catalogue builds {}", relative.display());
@@ -400,7 +400,7 @@ fn publish_with_compiler(
     } else {
         &catalogue.key
     };
-    fs::write(pending.join("stamp"), stamp).map_err(|error| error.to_string())?;
+    fs::write(pending.join("stamp"), stamp)?;
     store::activate_catalogue(&pending, &publication)?;
     if let Ok(directories) = root().join(scratch).read_dir() {
         for directory in directories.flatten() {
@@ -1196,8 +1196,7 @@ pub(super) fn host_commands(workspace: &Path, target: &str) -> Result<Vec<(Comma
 
 pub(super) fn host_recipes() -> Result<Vec<(Command, Vec<String>)>> {
     let metadata = strings(&["metadata", "--format-version=1", "--no-deps"]);
-    let metadata: serde_json::Value =
-        serde_json::from_str(&run("cargo", &metadata)?).map_err(|e| e.to_string())?;
+    let metadata: serde_json::Value = serde_json::from_str(&run("cargo", &metadata)?)?;
     let target = metadata["target_directory"].as_str();
     let target = target.ok_or("Cargo named no target directory")?;
     host_commands(&root(), target)

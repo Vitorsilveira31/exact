@@ -51,14 +51,8 @@ impl Layout {
             && item.axis == 0
             && measured_auto
             && item.stretched(&self.c, line_cross) == item.natural;
-        let stretch = (item.stretch && !unchanged_fit).then_some((
-            line_cross,
-            if measured_auto {
-                true
-            } else {
-                self.c.definite[b]
-            },
-        ));
+        let stretch = (item.stretch && !unchanged_fit)
+            .then_some((line_cross, measured_auto || self.c.stretches_definitely(b)));
         self.phase = Phase::PlaceAnswer;
         let mut question = item.layout_question(
             style,
@@ -419,7 +413,7 @@ impl Layout {
                         item.cross = Some(inline);
                     }
                     if let Some(q) =
-                        self.measure_base(ctx, parent, style, fitted_minimum.then_some(inline))
+                        self.measure_base(ctx, parent, style, fitted_minimum.then_some(inline), 64)
                     {
                         return Some(FrameStep::Ask(q));
                     }
@@ -624,5 +618,20 @@ impl Layout {
             self.placed = joined;
             return Some(self.finish_fragment(ctx, parent));
         }
+    }
+
+    fn restart(&mut self, ctx: &StepContext<'_>, parent: &BoxStyle) -> Result<(), UnitDiagnostic> {
+        let scratch = self.take_scratch();
+        *self = Self::new_with_scratch(
+            ctx.node,
+            parent,
+            self.space.clone(),
+            ctx,
+            self.mode,
+            None,
+            self.children.restarted(ctx.node),
+            scratch,
+        )?;
+        Ok(())
     }
 }

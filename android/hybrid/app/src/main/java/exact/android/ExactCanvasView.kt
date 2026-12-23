@@ -153,7 +153,6 @@ class ExactCanvasView(
         override fun onDraw(canvas: Canvas) = drawPressRipple(canvas)
     }
     private val ripple = PressRipple(rippleLayer, density)
-    private val rippleCorners = FloatArray(4)
     private var rippleNodeId = 0
     private var rippleNodeGen = 0
 
@@ -712,22 +711,16 @@ class ExactCanvasView(
     override fun onDraw(canvas: Canvas) {
         if (gestures.isAnimating()) ax.markGeometryStale()
         val onlyRoot = renderRootOverride
-        drawPbFrame = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) {
-            val pb = predictiveBack
-            if (pb != null && pb.isActive) {
-                if (pb.outgoingNodeId != 0 && outgoingHasRenderConflict(pb)) {
-                    pb.suppressVisualPreviewKeepSwipe()
-                    pbRender?.discardExitSnapshot()
-                    post { notifyPredictiveBackTransform() }
-                    null
-                } else {
-                    currentPredictiveBackFrame()
-                }
-            } else {
+        val pb = if (ExactPredictiveBack.ENABLED && onlyRoot == 0) predictiveBack else null
+        drawPbFrame = when {
+            pb == null || !pb.isActive -> null
+            pb.outgoingNodeId != 0 && outgoingHasRenderConflict(pb) -> {
+                pb.suppressVisualPreviewKeepSwipe()
+                pbRender?.discardExitSnapshot()
+                post { notifyPredictiveBackTransform() }
                 null
             }
-        } else {
-            null
+            else -> currentPredictiveBackFrame()
         }
         try {
             if (onlyRoot != 0) {
@@ -743,13 +736,10 @@ class ExactCanvasView(
                 for (rootId in scene.roots) {
                     val root = scene.nodes[rootId] ?: continue
                     if (rootId == scene.roots[0] && drawPbFrame == null) drawBelowPage(canvas, root)
-                    drawNode(canvas, root, canCache = true, cacheDepth = 0)
+                    drawNode(canvas, root, canCache = true)
                 }
-                if (ExactPredictiveBack.ENABLED) {
-                    val pb = predictiveBack
-                    if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
-                        pbRender?.drawCommitExitOverlay(canvas, density, pb)
-                    }
+                if (pb != null && pb.phase == ExactPredictiveBack.Phase.SETTLING_COMMIT) {
+                    pbRender?.drawCommitExitOverlay(canvas, density, pb)
                 }
             }
             gestures.drawReorderOverlay(canvas) { rec, row ->
@@ -769,11 +759,7 @@ class ExactCanvasView(
 
     private fun drawPressRipple(canvas: Canvas) {
         if (rippleNodeId == 0) return
-        if (!isRippleTargetLive(scene, rippleNodeId, rippleNodeGen, renderRootOverride)) {
-            clearPressRipple()
-            return
-        }
-        if (!ripple.draw(canvas)) {
+        if (!ripple.drawForTarget(canvas, scene, rippleNodeId, rippleNodeGen, renderRootOverride)) {
             rippleNodeId = 0
             rippleNodeGen = 0
         }
@@ -1212,9 +1198,7 @@ class ExactCanvasView(
                 lastY = event.y
                 dragging = false
                 activeScrollAxis = SCROLL_AXIS_NONE
-                val hitX = event.x / density
-                val hitY = event.y / density
-                val hits = fieldHit ?: hitTest(hitX, hitY)
+                val hits = fieldHit ?: hitTest(event.x / density, event.y / density)
                 if ((nativeViewsEnabled || EXACT_VIDEO_CONTROLS_ENABLED) && !handlingNativeHandoff && hits.nativeViewId != 0) {
                     downTargetId = 0
                     downTargetGen = 0
@@ -1228,7 +1212,8 @@ class ExactCanvasView(
                 downTargetRev = scene.revision
                 activeScrollId = hits.scrollId
                 downHit = hits
-                if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 && hits.gestureChain().isEmpty() &&
+                if (passThroughUnclaimedTouches && downTargetId == 0 && activeScrollId == 0 &&
+                    hits.gestureChain().isEmpty() &&
                     !(nativeViewsEnabled && hits.hitAny && hasVisibleNativeViewAt?.invoke(event.x, event.y) == true)
                 ) {
                     releaseVelocityTracker()
@@ -1243,21 +1228,12 @@ class ExactCanvasView(
                 ) {
                     rippleNodeId = downTargetId
                     rippleNodeGen = downTargetGen
-                    rippleCorners[0] = pressed.radiusTL * density
-                    rippleCorners[1] = pressed.radiusTR * density
-                    rippleCorners[2] = pressed.radiusBR * density
-                    rippleCorners[3] = pressed.radiusBL * density
-                    ripple.press(
-                        hits.pressableTouchX * density,
-                        hits.pressableTouchY * density,
-                        hits.pressableX * density,
-                        hits.pressableY * density,
-                        hits.pressableW * density,
-                        hits.pressableH * density,
-                        rippleCorners,
+                    ripple.pressNode(
+                        scene,
+                        pressed,
+                        hits,
                         primitives.contentColour(scene, pressed, ink()),
-                        transform = gestures.transformFor(downTargetId),
-                        inScroller = activeScrollId != 0,
+                        gestures.transformFor(downTargetId),
                     )
                 }
                 return true
@@ -1485,7 +1461,7 @@ class ExactCanvasView(
             !isUnboundedQuiet(quietLo, quietHi) && (force || y < quietLo || y > quietHi)
 
         fun isRippleTargetLive(scene: SceneState, nodeId: Int, generation: Int, rootOverride: Int = 0): Boolean =
-            isCanvasTargetLive(scene, nodeId, generation, rootOverride)
+            isCanvasTargetLive(scene, nodeId, generation, rootOverride) && scene.nodes[nodeId]?.isDisabled == false
 
         fun pickScrollAxisLock(
             scene: SceneState, scrollChain: IntArray, fallbackScrollId: Int, totalDxPx: Float, totalDyPx: Float,

@@ -669,7 +669,8 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
             else "@inline(__always) func bindSpringLink(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
         arranged || detail => [include_str!("../../../swift/ContentPane.swift")];
         arranged || route_bar => [include_str!("../../../swift/ArrangementBar.swift")];
-        route_bar => [include_str!("../../../swift/RouteBar.swift")];
+        route_bar => [include_str!("../../../swift/RouteBar.swift")]
+            else "typealias WindowScreen = LaunchScreen\n";
         arranged => [include_str!("../../../swift/ArrangementHost.swift")];
     }
     let owner = policy.reports_owners();
@@ -824,6 +825,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
         };
         if hooks.appearance {
             let fitted = fits("host");
+            let paint = hooks.paint_layer();
             let traits = if hooks.colour_scopes {
                 "content.traitCollection"
             } else {
@@ -838,7 +840,7 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
     let content = host.controllers[entry.visit]?.viewIfLoaded,
     let frame = host.snapshot?.node(id)?.frame
   else {{ return }}
-  applyFitSheetGround(content, frame, host.layers[id] ?? host.views[id]?.layer, traits: {traits})
+  applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer, traits: {traits})
 }}"#
             );
         }
@@ -857,9 +859,12 @@ pub(super) fn emit_owner_hooks(out: &mut String, hooks: &super::SwiftHooks) {
   else {{ return }}
   sheet.invalidateDetents()
 }}
-@MainActor func refreshFitDetents(_ view: SessionView, _ geometry: [UInt32]) {{
-  guard !view.modals.navigation.isEmpty else {{ return }}
-  for id in geometry {{ refreshFitOwner(view, id) }}
+@MainActor func refreshFitDetents(_ view: SessionView, _ frames: Set<UInt32>, _ touched: Set<UInt32>) {{
+  for nav in view.modals.navigation.values {{
+    guard let tag = nav.viewControllers.first?.viewIfLoaded?.tag, let id = UInt32(exactly: tag),
+      frames.contains(id) || touched.contains(id) else {{ continue }}
+    refreshFitOwner(view, id)
+  }}
 }}"#
         );
     }
@@ -1067,16 +1072,12 @@ public func exactUIKitGroupedInsets(
         if self.fold_env {
             self.emit_fold_hooks_body(out);
         }
-        if self.field && self.scroll {
-            out.push_str(
-                r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
-  KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
-}
-"#,
-            );
-        }
         if self.field || self.fold_env || self.native_views {
             swift_sources! { out;
+                self.field && self.scroll && self.viewport => [r#"@MainActor func prepareEditorReveal(_ owner: SessionView, _ scroll: UIScrollView, _ previous: CGFloat?, _ clearance: CGFloat) -> (() -> Void)? {
+  KeyboardHost.prepareCaretReveal(in: scroll, owner: owner, previous: previous, clearance: clearance)
+}
+"#];
                 self.keyboard_geometry => [r#"@MainActor func prepareKeyboardHost(_ screen: ScreenController) {
   KeyboardHost.ensure(on: screen) { view in
     guard let session = view.session else { return }
@@ -1111,15 +1112,14 @@ pub const SCROLL_EDGE_HOOKS: &str = "\
 @MainActor @inline(__always) func closeScrollEdgeHost(_ view: SessionView) { ScrollEdgeHost.detach(from: view) }\n";
 
 pub(crate) fn attach_effect_hosts(
+    hooks: &mut super::SwiftHooks,
     plan: &exact_plan::Plan,
     canvas: bool,
-    resident: bool,
-    dynamic_core: bool,
-    uses_transform: bool,
+    reloadable: bool,
     sources: &mut Vec<PathBuf>,
-) -> (bool, bool, bool) {
-    let reloadable = resident || dynamic_core;
-    if !canvas && (reloadable || exact_core_plan::uses_text_selection(plan)) {
+) {
+    let enabled = |uses: fn(&exact_plan::Plan) -> bool| !canvas && (reloadable || uses(plan));
+    if enabled(exact_core_plan::uses_text_selection) {
         if reloadable || exact_core_plan::uses_selectable_paragraph(plan) {
             let links = reloadable || exact_core_plan::presentation::uses_paragraph_links(plan);
             let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");
@@ -1132,24 +1132,21 @@ pub(crate) fn attach_effect_hosts(
             sources.group("swift", &["TextSelection", "TextSelectionLayout"]);
         }
     }
-    if !canvas && (reloadable || exact_core_link::plan_uses_gradient(plan)) {
+    if enabled(exact_core_link::plan_uses_gradient) {
         sources.group("gradient", &["NativeGradient", "UIKitGradient"]);
     }
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }
-    sources.swift(
-        !canvas && (reloadable || exact_core_link::plan_paints_accent(plan)),
-        "accent/AccentPaint",
-    );
-    let box_shadow = !canvas && (reloadable || exact_core_link::plan_uses_box_shadow(plan));
-    let transform = !canvas && (reloadable || uses_transform);
-    let scroll_edge = !canvas && (reloadable || exact_core_link::plan_uses_scroll_edge(plan));
-    sources.swift(box_shadow, "shadow/BoxShadowHost");
-    sources.swift(transform, "transform/TransformHost");
-    sources.swift(transform, "transform/TransitionTiming");
-    sources.swift(scroll_edge, "scroll-edge/ScrollEdgeHost");
-    (box_shadow, transform, scroll_edge)
+    let accent = enabled(exact_core_link::plan_paints_accent);
+    sources.swift(accent, "accent/AccentPaint");
+    hooks.box_shadow = enabled(exact_core_link::plan_uses_box_shadow);
+    hooks.transform = !canvas && (reloadable || hooks.uses_transform);
+    hooks.scroll_edge = enabled(exact_core_link::plan_uses_scroll_edge);
+    sources.swift(hooks.box_shadow, "shadow/BoxShadowHost");
+    sources.swift(hooks.transform, "transform/TransformHost");
+    sources.swift(hooks.transform, "transform/TransitionTiming");
+    sources.swift(hooks.scroll_edge, "scroll-edge/ScrollEdgeHost");
 }
 
 #[cfg(test)]

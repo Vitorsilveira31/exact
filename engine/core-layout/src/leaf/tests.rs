@@ -734,12 +734,13 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
         let before = session.layout_output(text).unwrap();
         session.turn(|turn| turn.set_text(text, "second")).unwrap();
         assert_eq!(session.layout_output(text).unwrap(), before);
-        assert_eq!(session.layout_counters().host_measurements, 1);
-        assert_eq!(
-            session.layout_counters().solver_work,
-            0,
-            "matched text repeated its solve"
-        );
+        // A release build counts nothing.
+        #[cfg(debug_assertions)]
+        {
+            let work = session.layout_counters();
+            assert_eq!(work.host_measurements, 1);
+            assert_eq!(work.solver_work, 0, "matched text repeated its solve");
+        }
         assert!(session
             .turn(|turn| turn.set_text(text, "refuse once"))
             .is_err());
@@ -760,6 +761,7 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
         // The fresh source has a single offer again. A baseline change alone
         // needs a new fragment, even at the same width and height.
         session.turn(|turn| turn.set_text(text, "normal")).unwrap();
+        #[cfg(debug_assertions)]
         assert!(session.layout_counters().solver_work > 0);
         assert_eq!(session.layout_output(text).unwrap().baseline, 14 * 64);
         session.turn(|turn| turn.set_text(text, "taller")).unwrap();
@@ -789,6 +791,7 @@ fn a_text_replacement_matching_the_only_offer_avoids_a_solve() {
             })
             .unwrap();
         session.turn(|turn| turn.set_text(text, "hidden")).unwrap();
+        #[cfg(debug_assertions)]
         assert_eq!(session.layout_counters().host_measurements, 0);
     }
 }

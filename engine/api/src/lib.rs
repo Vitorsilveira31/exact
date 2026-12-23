@@ -1041,6 +1041,9 @@ pub struct WindowFrames {
     pub content_safe: SafeAreaInsets,
     /// Window points per page point for the document allocation.
     pub page_zoom: f64,
+    /// Left and right screen areas in top-down allocation points.
+    pub auxiliary: [[f32; 4]; 2],
+    pub reads_auxiliary: bool,
 }
 
 /// Raw AppKit sheet measurements. All frames are in the sheet window's
@@ -1058,6 +1061,9 @@ pub struct SheetGeometry {
     pub content: SafeAreaInsets,
     pub screen: SafeAreaInsets,
     pub has_screen: u32,
+    /// As for WindowFrames, relative to the pane.
+    pub auxiliary: [[f32; 4]; 2],
+    pub reads_auxiliary: bool,
 }
 
 /// Extra document measurements in their own coordinate spaces. A missing
@@ -1077,13 +1083,15 @@ pub struct WindowInsets {
 /// first covered layout and together on each change. The browser resolves CSS
 /// `env()` itself and uses the existing viewport path.
 pub trait InsetViewport: Engine {
-    /// Accept a complete viewport sample. Invalid sizes or nonfinite or
-    /// negative insets are refused before any work. An inset-only change
+    /// Refuse invalid sizes and nonfinite insets. Only AppKit accepts signed
+    /// view edges and reserves their positive part. An inset-only change
     /// lays out the styles that read an inset in one pass. With no visible
     /// reader it needs no layout or publication. An equal sample does no
     /// work. `Idle` means the host has no revision to take for this sample.
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict;
     /// Replace the view, window content and display edges in one layout transaction.
+    /// AppKit frames preserve signed view edges. Window content and display
+    /// clearances must remain nonnegative.
     fn resize_with_window_insets(
         &mut self,
         viewport: Viewport,

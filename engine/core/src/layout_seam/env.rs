@@ -272,7 +272,7 @@ impl Default for LayoutEnv {
 
 impl LayoutEnv {
     /// Quantize four non-negative point edges to 1/64 pt layout units.
-    pub(crate) fn edges_units(edges: [f32; 4]) -> Option<[i32; 4]> {
+    pub fn edges_units(edges: [f32; 4]) -> Option<[i32; 4]> {
         let mut out = [0i32; 4];
         for (dst, &pts) in out.iter_mut().zip(&edges) {
             *dst = super::point_units(pts).ok()?;

@@ -185,3 +185,119 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
         }
     }
 }
+
+#[test]
+fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
+    for (opacity, grouped) in [
+        ("", false),
+        ("-exact-press-opacity=0.5", false),
+        ("opacity=0.5", true),
+        ("opacity=(busy ? 0.6 : 1)", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state busy = false
+  action toggle
+    busy = !busy
+  view
+    button press=toggle background-color="blue" {opacity}
+      text "Add to cart"
+"#
+        ))
+        .unwrap();
+        let hooks = SwiftHooks {
+            appearance: true,
+            gestures: true,
+            window_host: true,
+            modal_sheets: true,
+            route_detents: vec![(1, vec!["fit-content".into()])],
+            group_opacity: crate::selection::group_opacity(&plan),
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        let paint = if grouped {
+            "independentPaint(id)"
+        } else {
+            "layers[id]"
+        };
+        assert!(
+            links.contains(&format!(
+                "func reorderPaintLayer(_ id: UInt32) -> CALayer? {{ {paint} }}"
+            )),
+            "{opacity}"
+        );
+        assert!(
+            links.contains(&format!(
+                "applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer"
+            )),
+            "{opacity}"
+        );
+    }
+}
+
+#[test]
+fn keyframe_shadows_link_only_for_motion_with_outer_shadows() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    let outer = r#"box-shadow="0 4px 12px #000000""#;
+    let inset = r#"box-shadow="inset 0 4px 12px #000000""#;
+    let conditional = r#"box-shadow=(on ? "none" : "0 4px 12px #000000")"#;
+    let sunken = "class=(on ? Sunken : Flat)";
+    let raised = "class=(on ? Raised : Flat)";
+    let motion = r#"animation="away 1s linear infinite""#;
+    let optional = "class=(on ? Still : Flat)";
+    let exit = r#"-exact-exit-animation="away 1s linear""#;
+    for (shadow, animation, reloadable, expected) in [
+        ("", motion, false, false),
+        (outer, "", false, false),
+        (inset, motion, false, false),
+        (outer, motion, false, true),
+        (conditional, motion, false, true),
+        (sunken, motion, false, false),
+        (raised, motion, false, true),
+        (outer, exit, false, false),
+        (outer, optional, false, false),
+        (
+            "box-shadow=\"0 4px 12px #000000\":\n      column width=8 height=8",
+            motion,
+            false,
+            false,
+        ),
+        ("", "", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes away:
+  0%, 100% translate="140px 0"
+style Sunken:
+  box-shadow="inset 0 4px 12px #000000"
+style Raised:
+  box-shadow="0 4px 12px #000000"
+style Still:
+  animation="none"
+style Flat:
+  opacity=1
+component App:
+  state on = false
+  view:
+    column width=80 height=80 {shadow} {animation}
+"#
+        ))
+        .unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        assert_eq!(
+            sources.iter().any(|s| s.ends_with("ShadowKeyframes.swift")),
+            expected,
+            "{shadow} {animation} reloadable={reloadable}"
+        );
+    }
+}
