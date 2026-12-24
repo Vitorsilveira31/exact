@@ -1249,6 +1249,9 @@ else
         if [ "$has_hrefs" = "1" ]; then
             set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-hrefs.pro"
         fi
+        if [ -f "$nv_stage/src/activities.pro" ]; then
+            set -- "$@" --pg-conf "$nv_stage/src/activities.pro"
+        fi
         if [ -n "$play_input" ]; then
             set -- "$@" --pg-map-output "$stage/unstripped/mapping.txt"
         fi
