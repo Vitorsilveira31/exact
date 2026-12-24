@@ -487,6 +487,13 @@ grow = [
   [13, "Bring the byte checks of routed pages back under their limits. Keep the records that an answer repeats only if the answer holds a list."],
   [13, "Refresh a list after its pending save is cancelled. Setting a mutation's value while its newest send is pending cancels the send."],
   [151, "Web apps can press focused widgets with the keyboard, also in embeds, across routes, beside app shortcuts and before a deferred page has started."],
+  [21, "A background read from a record or a state shows every colour the app writes there, and the check refuses a string that is not one."],
+  [4, "A new publication of a web app keeps the values that people saved in it."],
+  [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
+  [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
+  [3, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [571, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
 ]
 
 [[piece]]
@@ -669,6 +676,8 @@ grow = [
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
   [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [312, "An app with native modules for Windows gets one program of its own: the check reads the modules, the build compiles and stamps the program, and the plan names a missing tool."],
+  [1, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
+  [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
 ]
 
 [[piece]]
@@ -1721,6 +1730,9 @@ grow = [
   [5, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [51, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [26, "UIKit apps keep the current page usable after a refused turn, honor taps outside painted dialogs and adaptive sheets, and keep focus out of hidden editors."],
+  [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
+  [2, "The AppKit window report passes on whether a screen reader runs."],
+  [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
   [815, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
@@ -2671,6 +2683,9 @@ grow = [
   [20, "Android panels and cards play layout transitions with their children inside."],
   [7, "Android refuses a hit slop that its scene cannot carry, and an app without one builds without the reader."],
   [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
+  [4, "The viewport keeps the last report of a screen reader."],
+  [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [41, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
 ]
 
 [[piece]]
@@ -3792,6 +3807,7 @@ grow = [
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
   [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
   [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
 ]
 
 [[piece]]
@@ -5379,6 +5395,10 @@ grow = [
   [54, "An anchored popover can open beside a word and keep its full width when the available space changes."],
   [9, "Clip macOS box shadows at the border and drop them downward. An outer shadow with a positive vertical offset rose above its box, and a negative spread left a faint shape inside a translucent box."],
   [104, "Mac apps can keep their opening colors and window buttons in place across navigation and reopening, register fallback preferences before launch and give a pending save time to finish after quit approval."],
+  [23, "Let a macOS text area's handler own Return and the suggestion keys. AppKit could insert a line or move the focus before a worker answered a key."],
+  [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
+  [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [9, "A label on macOS wraps between words when its column gives it the narrowest width, instead of breaking inside them."],
 ]
 
 [[piece]]
