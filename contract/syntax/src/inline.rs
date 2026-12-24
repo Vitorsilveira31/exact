@@ -461,6 +461,7 @@ fn expand_once(
         injects: source.injects.clone(),
         provides: source.provides.clone(),
         slot: source.slot,
+        unnamed_slot: source.unnamed_slot,
         exposes: source.exposes.clone(),
         states: source.states.clone(),
         persist: source.persist.clone(),

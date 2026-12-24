@@ -515,9 +515,10 @@ pub struct Component {
     /// unless a nearer component's section provides it too. A bare name is
     /// `name = name`; the span is the name's.
     pub provides: Vec<Binding>,
-    /// Whether the component declares `slot`: the nodes indented under a use
-    /// of it fill its `children` node (LLP 1017 P4b).
+    /// Whether the component accepts any slot content.
     pub slot: bool,
+    /// Whether `slot` declares unnamed children, with or without bindings (LLP 1017 P4b).
+    pub unnamed_slot: bool,
     /// Bindings for matching injects in the caller's default fill only.
     pub exposes: Vec<Binding>,
     /// `state` declarations.
