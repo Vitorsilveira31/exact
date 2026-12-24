@@ -3,13 +3,13 @@ use super::{
     StyleType,
 };
 use crate::plan::Plan;
-use crate::resource::{comma, guarded, quote};
+use crate::resource::{comma, guarded, quote, slots};
 use crate::visit_writes::finite_writes;
 use exact_plan::bytecode::{
     js_binary_operator, js_number_literal, stdlib_list_stepped, stdlib_returns_option, Instruction,
     MAX_VALUE_BYTES, MAX_VALUE_DEPTH, MAX_VALUE_NODES,
 };
-use exact_plan::{Opcode, Stdlib, Value};
+use exact_plan::{Code, Opcode, Stdlib, TypeKind, Value};
 
 /// `form` with `{0}`, `{1}` and `{2}` replaced by the arguments, in one pass.
 pub(crate) fn print(form: &str, args: &[impl AsRef<str>]) -> String {
@@ -310,6 +310,83 @@ pub(crate) fn event_arguments(
         parameters.join(","),
         values.join(",")
     )
+}
+
+pub(super) fn load_slot(
+    plan: &Plan,
+    scope: &Scope,
+    id: u32,
+    format_numbers: bool,
+) -> Checked<Entry> {
+    let slot = plan.slots.get(id as usize).ok_or("unreached state")?;
+    let kind = plan.type_(slot.ty).kind;
+    let fold = scope.string_choices || format_numbers && kind == TypeKind::Number;
+    if fold && crate::bindings::fixed_slot(plan, id) {
+        if let Some(value) = super::constant(plan, slot.init, &Scope::default()).and_then(known) {
+            return Ok(value);
+        }
+    }
+    let option = kind == TypeKind::Option;
+    let bool_val = kind == TypeKind::Bool;
+    let scalar_text = bool_val || kind == TypeKind::Number;
+    let mut value = scope.slot(
+        plan,
+        id,
+        slots(plan)
+            .binary_search(&id)
+            .map_err(|_| "unreached state")?,
+    );
+    if scope.gesture
+        && crate::control::gesture_values::slots(plan)
+            .values()
+            .any(|slot| *slot == id)
+    {
+        value = format!("(e._fields?.get({id})??{value})");
+    }
+    Ok(Entry {
+        option,
+        scalar_text,
+        bool_val,
+        slot: (option || scope.swatch.is_some() || scope.validate_only).then_some(id),
+        ..entry(value, false)
+    })
+}
+
+pub(super) fn selection_slot(
+    plan: &Plan,
+    code: Code,
+    ops: &[Instruction],
+    item: usize,
+    callback_end: Option<usize>,
+) -> Option<u32> {
+    let end = ops[0].args[0] as usize;
+    if ops[0].op != Opcode::Filter || callback_end == Some(end) {
+        return None;
+    }
+    let mut body = exact_plan::bytes::Reader::new(plan.code(code));
+    body.bytes(ops.get(1)?.pc).ok()?;
+    let (slot, local) = exact_plan::bytecode::membership_count(body, end)?;
+    (usize::from(local) == item && plan.type_(plan.slot(slot).ty).kind == TypeKind::List)
+        .then_some(slot.0)
+}
+
+pub(super) fn membership_count(visible: &str, selected: &str, page: bool) -> Entry {
+    let body = if page {
+        concat!(
+            "const s=new Set;let i=0,n=0,size;",
+            "for(const x of a){$step(1);while(!s.has(x)&&i<b.length){$step(1);s.add(b[i++])}",
+            "if(s.has(x)){size=pageSize(x,size);n++}}return n"
+        )
+    } else {
+        "const s=new Set(b);return a.reduce((n,x)=>n+s.has(x),0)"
+    };
+    Entry {
+        style_type: Some(StyleType::Number),
+        ..entry(
+            format!("(a=>{{if(!a.length)return 0;const b={selected};{body}}})({visible})"),
+            true,
+        )
+    }
 }
 
 pub(super) fn joins_strings(instruction: &Instruction) -> bool {

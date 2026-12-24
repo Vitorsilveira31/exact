@@ -42,7 +42,7 @@ const INTERNET: &str = "android.permission.INTERNET";
 const NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 /// Every slice of every Beta roster package, by package and slice.
-const SLICES: [(&str, &str, Android); 24] = [
+const SLICES: &[(&str, &str, Android)] = &[
     ("@exact/in-app-browser", "core", Presentation("Browser.kt")),
     (
         "@exact/location",
@@ -84,6 +84,7 @@ const SLICES: [(&str, &str, Android); 24] = [
             &["android.permission.POST_NOTIFICATIONS"],
         ),
     ),
+    ("@exact/notifications", "dismiss", Refused("cancelLocal")),
     (
         "@exact/notifications",
         "push",
@@ -493,7 +494,7 @@ fn roster_failures(packages: &[Package]) -> Vec<String> {
             }
         }
     }
-    for (id, slice, android) in &SLICES {
+    for (id, slice, android) in SLICES {
         let Some(package) = packages.iter().find(|p| p.schema.package_id == *id) else {
             continue;
         };

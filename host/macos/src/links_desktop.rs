@@ -471,6 +471,26 @@ fn emit_video_and_world_links(selected: &SelectedPlan, swift: &mut String) {
 }
 
 fn emit_form_control_links(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift; selected.archive_plan.select_control => [r#"let macTracksSelectPicks = macCoreOffMain
+typealias MacSelectPicks = Set<UInt32>
+
+extension SessionView {
+  func finishSelectPicks() {
+    guard !selectPicks.isEmpty, let snapshot else { return }
+    for id in selectPicks {
+      if let node = snapshot.node(id), !macFieldSettled(self, node) { continue }
+      selectPicks.remove(id)
+      (views[id] as? SceneSelectView)?.updateChoices(snapshot)
+    }
+  }
+}
+"#] else r#"let macTracksSelectPicks = false
+struct MacSelectPicks {
+  @inline(__always) func contains(_: UInt32) -> Bool { false }
+  @inline(__always) func insert(_: UInt32) {}
+}
+extension SessionView { @inline(__always) func finishSelectPicks() {} }
+"#);
     if selected.form_controls && selected.native_hints {
         swift_sources! { swift;
             selected.archive_plan.control_label => [include_str!("../swift/ControlLabel.swift")];

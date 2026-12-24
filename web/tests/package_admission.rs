@@ -175,17 +175,14 @@ fn an_installed_package_keeps_its_provider_when_it_shares_a_standard_name() {
         fragment: None,
     });
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let files: Vec<_> = fs::read_dir(out.join("exact-pkg"))
-        .unwrap()
-        .map(|f| f.unwrap().path())
-        .collect();
-    assert!(!out.join("exact-pkg/location").exists(), "{files:?}");
-    let host = fs::read_to_string(out.join("exact-modules.mjs")).unwrap();
-    assert!(!host.contains("extension === \"location\""));
-    assert!(
-        files
-            .iter()
-            .any(|f| fs::read_to_string(f).is_ok_and(|text| text == provider)),
-        "{files:?}"
-    );
+    // Each published script's address changes with its bytes.
+    let inside = |dir: std::path::PathBuf| fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
+    let packages: Vec<_> = inside(out.join("exact-pkg")).flat_map(inside).collect();
+    assert!(!out.join("exact-pkg/location").exists(), "{packages:?}");
+    let text = |path: &std::path::PathBuf| fs::read_to_string(path).unwrap();
+    assert!(packages.iter().any(|f| text(f) == provider), "{packages:?}");
+    let host = inside(out.clone())
+        .find(|f| f.to_string_lossy().contains("/exact-modules."))
+        .unwrap();
+    assert!(!text(&host).contains("extension === \"location\""));
 }

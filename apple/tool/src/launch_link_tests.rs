@@ -27,6 +27,14 @@ fn host_floor_comes_from_minos_not_the_sdk() {
 }
 
 #[test]
+fn seeded_dtxcode_keeps_the_patch_version() {
+    use dev_host::xcode_number;
+    for (version, number) in [("26.4.1", "2641"), ("27.2", "2720"), ("9.4.1", "0941")] {
+        assert_eq!(xcode_number(version), number);
+    }
+}
+
+#[test]
 fn only_hosts_a_person_runs_link_live_transport() {
     use prebuilt::Recipe;
     use ResidentKind::*;

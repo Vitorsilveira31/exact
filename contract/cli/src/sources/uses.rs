@@ -705,7 +705,11 @@ impl Loader<'_, '_> {
             {
                 // A view-only package has no operation row to carry its pinned schema.
                 if provider == MAPS_PROVIDER {
-                    view.extension = format!("schema:core:{}", self.sources.digests[index]);
+                    view.extension = format!(
+                        "{}{}",
+                        exact_module_schema::local::maps::CAMERA,
+                        self.sources.digests[index]
+                    );
                 }
                 for ((kind, name), to) in names.iter_mut() {
                     if *kind == Kind::Call
