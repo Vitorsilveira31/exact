@@ -1056,7 +1056,7 @@ component Home
     share(text="Notes", url="FILE:///private")
     share(text="Notes", url="private/notes")
     share(url="")
-    share(files=["#open"])
+    share(text="A picture", files=["#open"])
     openURL("EDITOR://item/🚀")
     haptic("impact-heavy")
   inject
