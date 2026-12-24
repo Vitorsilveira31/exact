@@ -919,9 +919,12 @@ pub fn write(command: &Command, world: &mut World, drawn: &Drawn) -> Result<Stri
     )
 }
 
+fn write_error(path: &Path, error: std::io::Error) -> String {
+    format!("{}: {error}; fix: name a writable path", path.display())
+}
+
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    std::fs::write(path, bytes)
-        .map_err(|e| format!("{}: {e}; fix: name a writable path", path.display()))
+    std::fs::write(path, bytes).map_err(|e| write_error(path, e))
 }
 
 fn write_capture(
@@ -958,7 +961,7 @@ fn write_with(
         let save = world.session.save()?;
         writer
             .replace(path, &save, |_| {})
-            .map_err(|error| format!("{}: {error}; fix: name a writable path", path.display()))?;
+            .map_err(|e| write_error(path, e))?;
     }
     world.persist()?;
     Ok(match (command.hash, &drawn.sound) {

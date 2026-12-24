@@ -122,10 +122,9 @@ pub struct Expanded {
     /// Each component-owned resource and mutation, by its root name: the
     /// region arm its use sits in (or none) and the instance that declares it.
     pub requests: BTreeMap<String, (Owner, u32)>,
-    /// The `root.states` owned by an instance outside every region that
-    /// start with the root's own, before boot settlement: those a
-    /// component-owned resource's arguments or gate read, which that
-    /// settlement asks with.
+    /// Resource and arm slot indices, with whether only initialization reads the slot.
+    pub visit_inputs: Vec<(usize, usize, bool)>,
+    /// Instance slots needed before boot settlement.
     pub early: BTreeSet<usize>,
     /// Components left unexpanded during frontend checking (`LLP 1243.002` D4 / Wave 4).
     /// Non-empty only when closed-interface components bypass full expansion to prevent
@@ -379,9 +378,7 @@ pub fn hygiene(expanded: &mut Expanded, file: &File) {
     calls::hygiene(&mut expanded.root.actions, &record_constructors(file));
 }
 
-/// The file's record constructors: every declared shape that is not also a
-/// `fn`. A call naming one builds that record ahead of any name in scope
-/// (LLP 1035.005.000 D3), so expansion never replaces such a call's head.
+/// Shape names that can head a constructor (LLP 1035.005.000 D3).
 fn record_constructors(file: &File) -> BTreeSet<String> {
     file.shapes
         .iter()
@@ -522,6 +519,8 @@ fn expand_prepared(
         fill: None,
         arms: Vec::new(),
         gates: Vec::new(),
+        row: None,
+        row_blocked: false,
         binders: Vec::new(),
         first_root: true,
         declared_router: routes::declared_router(file).map(|r| r.slot.as_str()),
@@ -538,6 +537,7 @@ fn expand_prepared(
         extra_tasks: Vec::new(),
         owned: Vec::new(),
         requests: BTreeMap::new(),
+        visits: BTreeMap::new(),
         route_entry: None,
         instance: 0,
         capture_callers,
@@ -593,6 +593,7 @@ fn expand_prepared(
     owned::check_task_actions(&root, &owners, &ctx.extra_tasks, &mut ctx.errors);
     root.tasks.extend(ctx.extra_tasks);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
+    let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
         root,
@@ -607,6 +608,7 @@ fn expand_prepared(
         sibling_captures: ctx.sibling_captures,
         owned: ctx.owned,
         requests: ctx.requests,
+        visit_inputs,
         early,
         unexpanded: BTreeSet::new(),
         decided_arms: ctx.decided_arms,
@@ -647,7 +649,11 @@ struct Ctx<'a> {
     /// ([`vnext::inline_match_arms`]). `None` for a row, an optional `match`
     /// arm or a tab panel, whose showing no root expression states.
     gates: Vec<Option<Expr>>,
-    /// The names the enclosing view `match` arms bind.
+    /// A single enclosing loop can supply a keyed request's list and key.
+    row: Option<Box<owned::Row>>,
+    /// An enclosing list can omit a row while its key is still present.
+    row_blocked: bool,
+    /// Names bound by enclosing view arms and local declarations.
     binders: Vec<String>,
     /// The first emitted element or region consumes the app's root position.
     first_root: bool,
@@ -677,6 +683,7 @@ struct Ctx<'a> {
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.
     requests: BTreeMap<String, (Owner, u32)>,
+    visits: BTreeMap<String, (Owner, String)>,
     route_entry: Option<RouteVisit>,
     /// The instantiation whose view is being inlined: 0 at the root.
     instance: u32,
@@ -705,16 +712,13 @@ struct RouteVisit {
     depth: usize,
 }
 
-/// A `slot` component's fill: the nodes indented under its use, with what
-/// they are inlined against there — the use site's substitution, providers,
-/// own fill and instance. It is inlined at each `children` node it reaches,
-/// under the region arms around that node, so a fill shown twice, or once
-/// per row, is a separate instance each time, and a stateful child in it is
-/// owned by the arm around `children`, not the arm around the use.
+/// A slot fill expands at each yield in its caller's scope. Each copy
+/// inherits the arm around that yield, including its state lifetime.
 struct Fill {
     nodes: Vec<Node>,
     named: BTreeMap<String, Vec<Node>>,
     subst: BTreeMap<String, Expr>,
+    resources: subst::Resources,
     value_only: BTreeSet<String>,
     /// The caller's providers remain below the callee's on the stack.
     provider_depth: usize,
@@ -847,7 +851,9 @@ fn inline_fill(
     let outer_fill = std::mem::replace(&mut ctx.fill, fill.outer.clone());
     let outer_instance = std::mem::replace(&mut ctx.instance, fill.instance);
     let outer_path = std::mem::replace(&mut ctx.path, fill.path.clone());
-    let mut site = Subst::new(&fill.subst, ctx.records).with_value_only(&fill.value_only);
+    let mut site = Subst::new(&fill.subst, ctx.records)
+        .with_value_only(&fill.value_only)
+        .with_resources(&fill.resources);
     let body = inline_nodes(nodes, &mut site, ctx);
     ctx.provides.truncate(fill.provider_depth);
     ctx.provides.extend(hidden);
@@ -902,41 +908,6 @@ fn inline_when(
         cond,
         then: then?,
         otherwise: otherwise?,
-        span,
-    });
-    Ok(())
-}
-
-#[inline(never)]
-fn inline_each(
-    var: &str,
-    index: Option<&String>,
-    list: &Expr,
-    key: &Expr,
-    body: &[Node],
-    span: crate::Span,
-    subst: &mut Subst<'_, Expr>,
-    ctx: &mut Ctx<'_>,
-    out: &mut Vec<Node>,
-) -> Result<(), SyntaxError> {
-    let tag = ctx.tag();
-    let list = subst_expr(list, subst);
-    let tabs = ctx.tabs;
-    if ctx
-        .declared_router
-        .is_some_and(|slot| routes::is_stack_list(&list, slot))
-    {
-        ctx.tabs = false;
-    }
-    let body = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(body, subst, ctx));
-    ctx.tabs = tabs;
-    out.push(Node::Each {
-        tag,
-        var: var.to_string(),
-        index: index.cloned(),
-        list,
-        key: subst_expr(key, subst),
-        body: body?,
         span,
     });
     Ok(())
@@ -1055,7 +1026,7 @@ fn inline_nodes(
                 body,
                 span,
                 ..
-            } => inline_each(
+            } => owned::inline_each(
                 var,
                 index.as_ref(),
                 list,
