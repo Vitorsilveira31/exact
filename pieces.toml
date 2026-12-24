@@ -422,6 +422,8 @@ grow = [
   [257, "Web activation keeps drafts, focus and early actions with their controls when live page facts change branches or reorder keyed rows."],
   [4, "The route checks verify that a full app opens every route at startup and matches cold entries across timer updates and history traversal."],
   [16, "Move blocks out of six contract and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [34, "Allocate web scope collections on first use. Start each retained scope empty."],
+  [205, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
 ]
 
 [[piece]]
@@ -1545,6 +1547,10 @@ grow = [
   [32, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [3, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
   [39, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
+  [10, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
+  [5, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
+  [1, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
+  [147, "UIKit keeps the editor’s selection and composition intact when its container flattens, and Core identifies which dialog must wait for the requested blur."],
 ]
 
 [[piece]]
@@ -1624,6 +1630,7 @@ grow = [
   [158, "Hostless tests catch a lost key when focus moves before a reply arrives."],
   [1, "Let `exact why` explain test ids that look like another session's ticket. Look up the whole subject as a mounted test id before refusing a ticket from another session."],
   [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
+  [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
 ]
 
 [[piece]]
@@ -2426,6 +2433,10 @@ grow = [
   [17, "A virtualized UIKit list can release offscreen rows as a fling slows while keeping its full buffer for fast movement and avoiding repeated reports for unchanged rows."],
   [22, "Moving boxes retain only their displacements, and Linux windows fit scroll layers to the document, attach buttons with their names and requested state, and reuse virtual list captions in collection sessions."],
   [245, "Routed editors can switch Cancel to a discard prompt while Back, Escape and interactive dismissal follow the same live button and dialog."],
+  [6, "A named image keeps its hint when the image companion supplies its artwork, and a container releases its old accessibility children when a native view takes over."],
+  [2, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
+  [4, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
+  [37, "UIKit keeps the editor’s selection and composition intact when its container flattens, and Core identifies which dialog must wait for the requested blur."],
 ]
 
 [[piece]]
@@ -3534,6 +3545,7 @@ grow = [
   [2, "Carry the host’s local list margin with the controller allocation (LLP 1263.004 D6)."],
   [7, "Android previews use the natural image ratio when a percentage height has no definite basis."],
   [7, "Native text-transform: capitalize finds words as browsers do, so an app shows Don't rather than Don'T."],
+  [25, "Let empty iOS header search scroll away unless pinned. Use the sticky position and zero top inset to pin search below the title."],
 ]
 
 [[piece]]
@@ -3789,6 +3801,7 @@ grow = [
   [1, "Android checks transition lists, gesture ownership, scale pivots and the packaged controller so apps can tell before launch which fades and slides will play."],
   [45, "Android apps can receive custom links in the current session and open independent document windows with matching display and input settings."],
   [95, "Voice note apps can show the live peak from the active microphone and stop sampling when the view unsubscribes."],
+  [1, "Android text fields use their local colour scheme for the cursor and selection while apps without scoped fields omit the editor tint code."],
 ]
 
 [[piece]]

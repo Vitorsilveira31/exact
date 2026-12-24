@@ -762,6 +762,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (!plan.timer_delays, "exact_literal_timers"),
             (plan.button_metrics, "exact_button_metrics"),
             (plan.sheet_return, "exact_sheet_return"),
+            (plan.modal_blur, "exact_modal_blur"),
             (plan.key_routes, "exact_key_routes"),
             (plan.bar_menus, "exact_bar_menus"),
             (plan.shortcut_rows, "exact_shortcuts"),
@@ -815,6 +816,7 @@ fn dynamic_recipe(
         (true, "exact_wall_clock"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
+        (ios, "exact_modal_blur"),
         (ios, "exact_key_routes"),
         (ios, "exact_advisory"),
         (ios, "exact_file_input"),
@@ -956,6 +958,7 @@ pub struct CoreArchivePlan {
     pub bundle_version: bool,
     pub button_metrics: bool,
     pub sheet_return: bool,
+    pub modal_blur: bool,
     pub root_settings: bool,
     /// An AppKit plan that opens a second window and persists root state: its
     /// windows tell each other about a save (`exact_shared_settings`, LLP 1172.009 E7).
