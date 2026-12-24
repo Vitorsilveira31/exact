@@ -1,13 +1,13 @@
 {
   "apps/web-fixture/routes": {
     "404.html": "eb5f2aad1c9cf15a6be105d41742d75c2365453f7ddd24875623e5d5119b8265",
-    "about/index.html": "0f611065e67beb0b5f3de1aece48283ae737a4d917b762c1fce922b87d5e2786",
-    "index.html": "37019ecb4dd09991aea7b28e74a2a5932e79c56d07990c2da23df14bb2835136",
-    "regions/BQ5ZsMAzTnjHFuiX39-Q93Xgqk94WSlSQplLLN62oW0.js": "050e59b0c0334e78c716e897dfdf90f775e0aa4f7859295242994b2cdeb6a16d",
-    "regions/bvSqHR-BDGlenqTr2Zaq65TN9BqmvswE_A1qOcR9qGc.js": "6ef4aa1d1f810c695e9ea4ebd996aaeb94cdf41aa6becc04fc0d6a39c47da867",
-    "regions/ka-tL8XpkW-I2tEbjd8APCAqBYi3a6rodVFyIFhaNGA.js": "91afad2fc5e9916f88dad11b8ddf003c202a0588b76baae875517220585a3460",
+    "about/index.html": "140707bb120d6537790de65f66ae824d229ee45648a5f155696a79d48b916b18",
+    "index.html": "a3b25adbcb8dad5aecb6d7794321ddaecf9e08b79b5ffa9af8a44ba5e0650e22",
+    "regions/c4SqUk8S-kZW2HtAdNsl0xp_YPnbm_VSEc3EyM-PwPk.js": "7384aa524f12fa4656d87b4074db25d31a7f60f9db9bf55211cdc4c8cf8fc0f9",
+    "regions/cYFdCwstfLe9C7W9-4qg_iMiVVknMzBffyhu3nKpiGU.js": "71815d0b0b2d7cb7bd0bb5bdfb8aa0fe232255592733305f7f286ede72a98865",
+    "regions/z7_Fnzxw6hT69gYGUOqH_kKGuFGNxDlNB4PPyOGXYKU.js": "cfbfc59f3c70ea14faf6060650ea87fe4286b8518dc4394d0783cfc8e19760a5",
     "routes.json": "9d68374dcd343ec9e500c5158797cc832c9cdaf87246f729ff20d045bb173420",
-    "routes/2.html": "4329ea4122d0167568e859d34cb60ca5b0e4493081445363c280a8bc14a42b90",
-    "routes/3.html": "ea09f893277ff6cf4339aff39405225ab8a7d6c5aa1f2871f1bf8b84a0203488"
+    "routes/2.html": "e6e2679955dc4f7b63de0f4f1d4cba6b84c353b218b7bf683a65546d223120b2",
+    "routes/3.html": "152582187e25d5e0ead6ee2aac76d93abeb73220d0efd0b345fa2ab096175559"
   }
 }
