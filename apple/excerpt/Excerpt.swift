@@ -11,10 +11,8 @@ struct ShareExcerpt {
     html.unicodeScalars.append(scalar)
   }
 
-  var isRich: Bool { !html.isEmpty }
-
   func item(_ text: String) -> Any {
-    guard isRich else { return text }
+    guard !html.isEmpty else { return text }
     let charset: String.CompareOptions = [.regularExpression, .caseInsensitive]
     let declares = html.range(of: "<meta[^>]*charset", options: charset) != nil
     let page = (declares ? "" : "<meta charset=\"utf-8\">") + html

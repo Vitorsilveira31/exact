@@ -57,7 +57,9 @@ extension ExactMacAppDelegate {
     second.contentMinSize = NSSize(width: 10, height: 10)
     second.setContentSize(NSSize(width: 150, height: 300))
     until("overflow") { item("icon-reader", in: second, of: other)?.isVisible == false }
-    precondition(other.performAccessiblePress(find("icon-reader", in: other)!))
+    let entry = item("icon-reader", in: second, of: other)!.menuFormRepresentation!
+    precondition(entry.title == "Send" && entry.isEnabled)
+    precondition(NSApp.sendAction(entry.action!, to: entry.target, from: entry))
     let picker = picked(other, "overflow")
     let content = second.contentView!
     let edge = content.convert(picker.rect, to: nil)

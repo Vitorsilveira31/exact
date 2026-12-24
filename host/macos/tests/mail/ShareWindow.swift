@@ -72,7 +72,8 @@ extension ExactMacAppDelegate {
     precondition(second.count == 1 && (second[0] as? NSImage)?.size.width == 80)
     let quote = press("excerpt").items
     until("next quote") { host.snapshot!.text(find("quote")!) == "Quote 次" }
-    checkExcerpt(quote)
+    checkExcerpt(quote, ["<meta charset=\"utf-8\"><b>日本</b>", "日本"])
+    checkExcerpt(press("excerpt").items, ["<meta charset=UTF-8><b>次</b>", "次"])
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])
 
@@ -104,7 +105,7 @@ extension ExactMacAppDelegate {
 }
 
 /// A receiver finds one item and asks it for each version, after the page has moved on.
-@MainActor func checkExcerpt(_ items: [Any]) {
+@MainActor func checkExcerpt(_ items: [Any], _ expected: [String]) {
   guard items.count == 1, let item = items[0] as? NSItemProvider else {
     fatalError("not one excerpt: \(items)")
   }
@@ -123,5 +124,5 @@ extension ExactMacAppDelegate {
     precondition(asked.isFinished)
     return version
   }
-  precondition(versions == ["<meta charset=\"utf-8\"><b>日本</b>", "日本"], "\(versions)")
+  precondition(versions == expected, "\(versions)")
 }

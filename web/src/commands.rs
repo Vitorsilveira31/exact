@@ -464,7 +464,7 @@ fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {
 /// Whether the command at `ops[at]` runs on other hosts only: an `if` around it tests an
 /// `exactPage()` field that has one value on the web.
 pub(crate) fn other_host(plan: &Plan, ops: &[Instruction], at: usize) -> bool {
-    use Opcode::{Eq, Field, Jump, JumpIfFalse, LoadResource, Ne, Not, Str};
+    use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
     let field = |page: &Instruction, field: &Instruction| {
         let row = (page.op == LoadResource && field.op == Field)
             .then(|| &plan.resources[page.args[0] as usize])
@@ -476,27 +476,39 @@ pub(crate) fn other_host(plan: &Plan, ops: &[Instruction], at: usize) -> bool {
             .nth(field.args[0] as usize)?;
         Some(plan.str(plan.field(id).name))
     };
+    // The first instruction of the test, and what it answers on the web.
     let answer = |test: &[Instruction]| match test {
-        [.., page, name] if field(page, name) == Some("canSharePictures") => Some(false),
+        [.., page, name] if field(page, name) == Some("canSharePictures") => Some((page.pc, false)),
         [.., page, name, not] if not.op == Not => {
-            (field(page, name) == Some("canSharePictures")).then_some(true)
+            (field(page, name) == Some("canSharePictures")).then_some((page.pc, true))
         }
         [.., page, name, host, same] if host.op == Str && matches!(same.op, Eq | Ne) => {
             let web = plan.str(exact_plan::StrId(host.args[0] as u32)) == "web";
-            (field(page, name) == Some("platform")).then_some(web == (same.op == Eq))
+            (field(page, name) == Some("platform")).then_some((page.pc, web == (same.op == Eq)))
         }
         _ => None,
     };
     let pc = ops[at].pc as u64;
     ops[..at].iter().enumerate().any(|(test, branch)| {
         let otherwise = branch.args[0];
-        branch.op == JumpIfFalse
-            && match answer(&ops[..test]) {
-                Some(false) => pc < otherwise,
-                Some(true) => ops[..at]
+        if branch.op != JumpIfFalse {
+            return false;
+        }
+        let Some((start, answer)) = answer(&ops[..test]) else {
+            return false;
+        };
+        // A jump into the test brings the value of another expression, as in `a ? b : test`.
+        let joined = ops[..test].iter().any(|op| {
+            matches!(op.op, Jump | JumpIfFalse | JumpIfNone)
+                && (start as u64 + 1..=branch.pc as u64).contains(&op.args[0])
+        });
+        !joined
+            && if answer {
+                ops[..at]
                     .windows(2)
-                    .any(|w| w[0].op == Jump && w[1].pc as u64 == otherwise && pc < w[0].args[0]),
-                None => false,
+                    .any(|w| w[0].op == Jump && w[1].pc as u64 == otherwise && pc < w[0].args[0])
+            } else {
+                pc < otherwise
             }
     })
 }
@@ -1234,6 +1246,9 @@ component App:
             format!("if page.canShare:\n      {picture}"),
             format!("if page.platform == \"web\":\n      {picture}"),
             format!("if page.platform != \"web\":\n      {text}\n    else:\n      {picture}"),
+            format!("if (page.canShare ? true : page.canSharePictures):\n      {picture}"),
+            format!("if !(page.canShare ? false : page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare ? \"ios\" : page.platform) == \"ios\":\n      {picture}"),
         ] {
             let found = findings(&action);
             assert!(

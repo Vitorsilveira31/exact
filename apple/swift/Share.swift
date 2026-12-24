@@ -11,10 +11,6 @@ extension SessionView {
   )? { nil }
 }
 
-extension ShareExcerpt {
-  @inline(__always) fileprivate func sheet<T>(_: T, _: String) -> UIActivityViewController? { nil }
-}
-
 @MainActor private final class ActivityItem: NSObject, UIActivityItemSource {
   let value: Any
   let title: String

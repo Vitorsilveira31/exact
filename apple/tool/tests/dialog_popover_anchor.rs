@@ -423,6 +423,8 @@ struct DialogPopoverAnchorMain {
       }
       let quote = decoder.read(15, 1)!
       check(quote.activity(in: host) != nil, "present an excerpt")
+      let link = URL(string: "https://example.org/")!
+      check(quote.excerpt.sheet([link], "Article") == nil, "a link alone keeps its preview")
       let shared = quote.excerpt.configuration(quote.initialItems()!, "Article")
       let providers = shared.itemProvidersForActivityItemsConfiguration
       check(providers.count == 2 && shared.metadataProvider?(.title) as? String == "Article",

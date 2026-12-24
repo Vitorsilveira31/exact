@@ -3,7 +3,7 @@ import UIKit
 extension ShareExcerpt {
   /// UIKit offers both versions of an item only through a configuration of item providers.
   @MainActor func sheet(_ items: [Any], _ title: String) -> UIActivityViewController? {
-    guard isRich else { return nil }
+    guard items.contains(where: { $0 is NSItemProvider }) else { return nil }
     return UIActivityViewController(activityItemsConfiguration: configuration(items, title))
   }
 
