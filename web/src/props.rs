@@ -247,7 +247,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::IntersectMargin => Attribute("data-exact-intersect-margin", Printer::String, Target::Any),
         P::ReachMargin => List("data-exact-margin", Printer::String),
         P::TextReservation => {
-            Attribute("data-exact-titles", Printer::String, Target::Html("div"))
+            Attribute("data-exact-titles", Printer::String, Target::Html(&["div"]))
         }
         P::ButtonStyle => Inert("native button appearance is supplied by authored CSS on the web"),
         P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::Html(&["button"])),

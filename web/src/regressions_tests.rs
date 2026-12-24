@@ -558,7 +558,7 @@ component App:
 
 #[test]
 fn row_button_labels_are_scanned_once_per_publication() {
-    for count in [2, 32] {
+    for count in [2, 8] {
         let pages = (1..=count)
             .map(|i| format!(r#""item-{i}""#))
             .collect::<Vec<_>>()

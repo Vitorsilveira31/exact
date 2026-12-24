@@ -1158,9 +1158,10 @@ component Still(start: string, loaded: action()):
         for part in ["userActivation", "stopImmediatePropagation"] {
             assert_eq!(html.contains(part), starts, "{element}: {part}");
         }
-        let built = crate::build_embed(&request, &Default::default());
-        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
-        let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+        let mut census = crate::census::Census::default();
+        census.embed = Some(Default::default());
+        let site = crate::prepare_recorded(&request, &mut census).unwrap();
+        let js = std::str::from_utf8(&site.files["index.js"]).unwrap();
         for recorder in ["r._media", "e._media", "_early", "_load"] {
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }

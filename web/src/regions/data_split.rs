@@ -208,6 +208,12 @@ const RUNTIME_NAMES: [&str; 5] = [
     "regionModule",
 ];
 
+pub(crate) fn in_tab_panel(plan: &Plan, region_id: exact_plan::RegionsId) -> bool {
+    let row = plan.region(region_id);
+    crate::mode::dom_parent(plan, row.parent, row.arm)
+        .is_some_and(|parent| crate::output::is_tabpanel(plan, parent.0 as usize))
+}
+
 /// Only a tab panel may defer visits to unloaded routes (LLP 1243.001 D4).
 /// An ordinary list can display all the stacks at once.
 pub(crate) fn tab_panel_active_expr(
@@ -217,9 +223,7 @@ pub(crate) fn tab_panel_active_expr(
     joined: bool,
 ) -> Option<String> {
     let (_, depth) = crate::route_scroll::entry_frame(plan, region_id).flatten()?;
-    let row = plan.region(region_id);
-    let parent = crate::mode::dom_parent(plan, row.parent, row.arm)?;
-    if !crate::output::is_tabpanel(plan, parent.0 as usize) {
+    if !in_tab_panel(plan, region_id) {
         return None;
     }
     let tab = scope.item(depth, joined)?;
@@ -374,11 +378,11 @@ fn shell_boot(
 
 /// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
 /// a not-found route, as the router opens it.
-fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
+pub(crate) fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
     let row = &plan.routes[route];
     let mut chain = vec![plan.str(row.name)];
     let mut parent = match row.notfound {
-        true => (route != 0).then_some(0),
+        true => crate::routes::first_root(plan),
         false => row.parent.map(|p| p.0 as usize),
     };
     while let Some(at) = parent {

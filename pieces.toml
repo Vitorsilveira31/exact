@@ -505,6 +505,7 @@ grow = [
   [289, "The web publisher shares repeated component arguments, loop keys and parsed paths while keeping row state independent and refusing invalid edits after reload."],
   [8, "A published button is as wide as the longest title it can show before any script runs."],
   [123, "Web menus focus the requested item even when it loads later, shared buttons respect toolbar key handlers, and Tab returns to the checked radio or selected tab."],
+  [647, "A release build can require a route to load separately, and reads from the published files which routes do and why the others do not."],
 ]
 
 [[piece]]
@@ -691,6 +692,7 @@ grow = [
   [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],
   [13, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [3, "`exact check ios` warns about an HTTP source or `app.ts` that `exact dev ios` refuses beside a canvas or the app's own Swift."],
+  [2, "The release result carries the report of the routes that load separately."],
 ]
 
 [[piece]]
