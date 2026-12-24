@@ -37,6 +37,11 @@ pub(crate) fn each_runtime(plan: &Plan, source: &str, flat: bool) -> Checked<Str
         let named = "return emit(v,id+':'+ordinal,site);";
         each.patch(emit, named)?;
         emit = named;
+    } else if plan.facts.each_prefix.get() {
+        each.patch("function each(rows", "function each(p,rows")?;
+        let prefixed = "return emit(v,p+id+':'+ordinal);";
+        each.patch(emit, prefixed)?;
+        emit = prefixed;
     }
     if crate::projection::nodes::scoped_ids(plan) {
         each.before("function each(", "const $ids=[];")?;
@@ -382,6 +387,31 @@ pub(crate) fn own_patch(plan: &Plan) -> bool {
                     Some((_, Rows::Selection(_) | Rows::Text(_) | Rows::Filtered))
                 )
         })
+}
+
+/// The opening document supplies the renderer and cache keys for every route.
+/// A compiled component uses its own frames even when its caller uses route frames.
+pub(crate) fn split_ranges_only(app: &Plan) -> bool {
+    *app.facts.view.split_ranges_only.get_or_init(|| {
+        if !crate::routes::joined(app) || crate::expr::indexed(app) {
+            return false;
+        }
+        let dead = crate::bindings::dead_length_arms(app);
+        let compiled = |(arm, _)| app.component_defs.iter().any(|def| def.arm == arm);
+        app.regions
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.kind == RegionKind::Each
+                    && crate::regions::included(app, r.parent, r.arm)
+                    && !app.arm_path(r.arm).any(|(arm, _)| dead.contains(&arm))
+            })
+            .all(|(id, r)| {
+                classify(app, id).is_some()
+                    && (app.component_defs.is_empty()
+                        || !app.lexical_arms(r.arm).into_iter().any(compiled))
+            })
+    })
 }
 
 pub(crate) fn root_cache(plan: &Plan) -> bool {

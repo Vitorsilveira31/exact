@@ -283,56 +283,6 @@ pub(super) struct SimpleLine {
     pub(super) offset: i64,
 }
 
-pub(super) enum SmallLines {
-    One([SimpleLine; 1]),
-    Many(Vec<SimpleLine>),
-}
-
-impl SmallLines {
-    #[inline]
-    pub(super) fn new_one() -> Self {
-        Self::One([SimpleLine::default()])
-    }
-
-    #[inline]
-    pub(super) fn as_slice(&self) -> &[SimpleLine] {
-        match self {
-            Self::One(arr) => arr,
-            Self::Many(v) => v,
-        }
-    }
-
-    #[inline]
-    pub(super) fn as_mut_slice(&mut self) -> &mut [SimpleLine] {
-        match self {
-            Self::One(arr) => arr,
-            Self::Many(v) => v,
-        }
-    }
-
-    #[inline]
-    pub(super) fn last_mut(&mut self) -> &mut SimpleLine {
-        match self {
-            Self::One(arr) => &mut arr[0],
-            Self::Many(v) => v.last_mut().unwrap(),
-        }
-    }
-
-    #[inline]
-    pub(super) fn push(&mut self, line: SimpleLine) {
-        match self {
-            Self::One(arr) => {
-                let first = arr[0];
-                let mut v = Vec::with_capacity(8);
-                v.push(first);
-                v.push(line);
-                *self = Self::Many(v);
-            }
-            Self::Many(v) => v.push(line),
-        }
-    }
-}
-
 /// A leaf's min-content and max-content widths, natural block size and baseline.
 /// With `defer`, a leaf that can answer its natural size alone is not asked for
 /// min-content: the item is marked `min_deferred` and the width reads as zero.
@@ -595,6 +545,68 @@ impl Drop for PrebuiltGuard<'_> {
                 self.arena.release(id);
             }
         }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SimpleBox {
+    pub(super) padding: [U; 4],
+    pub(super) edges: [U; 2],
+    pub(super) min: [U; 2],
+    pub(super) max: [Option<U>; 2],
+    pub(super) size: [Option<U>; 2],
+}
+
+/// Filled in place and inlined: a box returned by value is copied for each item.
+impl SimpleBox {
+    #[inline(always)]
+    pub(super) fn resolve_container(
+        &mut self,
+        s: &BoxStyle,
+        space: &ConstraintSpace,
+        calc: &CalcTable,
+    ) -> Option<()> {
+        self.resolve(
+            s,
+            space.percent_basis,
+            space.padding_basis(),
+            space.ignore_own_bounds,
+            calc,
+        )
+    }
+
+    #[inline(always)]
+    pub(super) fn resolve(
+        &mut self,
+        s: &BoxStyle,
+        basis: [Option<U>; 2],
+        inline: Option<U>,
+        ignore_bounds: [bool; 2],
+        calc: &CalcTable,
+    ) -> Option<()> {
+        (self.padding, self.edges) = pad_and_edges(&s.padding, s.border, inline, calc).ok()?;
+        self.min = self.edges;
+        for a in 0..2 {
+            let edges = self.edges[a];
+            let resolve =
+                |value, basis| resolve_border_axis(value, basis, s.box_sizing, edges, calc);
+            self.size[a] = resolve(s.size[a], basis[a])?;
+            if !ignore_bounds[a] {
+                if !s.min_size[a].is_zero_px() {
+                    self.min[a] = resolve(s.min_size[a], basis[a].or(Some(ZERO)))?.unwrap_or(edges);
+                }
+                if s.max_size[a] != LengthValue::Auto {
+                    core::hint::cold_path();
+                    self.max[a] = resolve(s.max_size[a], basis[a])?;
+                }
+            }
+        }
+        Some(())
+    }
+
+    #[inline]
+    pub(super) fn clamp(&self, axis: usize, v: U) -> U {
+        v.min(self.max[axis].unwrap_or(U::MAX)).max(self.min[axis])
     }
 }
 
@@ -1027,21 +1039,6 @@ pub(super) fn can_simple_flex_subtree(
     SubtreeCheck::Yes(max_h)
 }
 
-#[inline(never)]
-pub(super) fn resolve_border_axis(
-    value: LengthValue,
-    basis: Option<U>,
-    box_sizing: BoxSizing,
-    edge: U,
-    calc: &CalcTable,
-) -> Option<Option<U>> {
-    if matches!(value, LengthValue::Keyword(_)) {
-        return None;
-    }
-    let resolved = resolve_length(value, basis, calc).ok()?;
-    Some(resolved.map(|n| box_sizing.border_size(n, edge).max(edge)))
-}
-
 /// An item's max-content border-box width, read without a layout and held to its bounds.
 pub(super) fn held_max_content_width(
     it: &SimpleItem,
@@ -1314,6 +1311,9 @@ fn reads_percent_inside(
     depth: u8,
 ) -> bool {
     let calc = tree.calc_table();
+    if node_s.gap[axis].reads_basis(calc) {
+        return true;
+    }
     let col_flex = axis == 1
         && matches!(node_s.display, Display::Flex | Display::InlineFlex)
         && node_s.flex_direction.is_column();

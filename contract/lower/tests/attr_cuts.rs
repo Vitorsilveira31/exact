@@ -100,18 +100,18 @@ fn refused(view: &str, hint: &str, mapped: bool) {
 
 // Plans emitted by the legacy spellings in their matching SVG contexts.
 const SVG_DIGESTS: &[&str] = &[
-    "53bcd1dec25593c5b27dd965cf59dc4448b856cf149ded41fc393b1308018518",
-    "030e293e1e5a06ffcdc848bdfb6f5d65ca48bc380c9e5ff369c72b6aa7f13854",
-    "d59eb6a871567603fce7ef2842459f68a0eac11cfcd52d618a1bd49112d3e88b",
-    "d55a1170cb215587a2723038266833cda6944d7c44917daceccd4c1308e865f9",
-    "6d91ea1c6b3e2777b0a7932bed00299c9ccab66bc4d4e5a0f4f584e264233efb",
-    "3a81cb265492e2f1b6ab57f3fe7a9821d07ee761b43a6b2b28a4a4d86ec55497",
-    "7509213aa70a70c405f8017e3ed9eb7392204aec277f3a1e2e626b22ec3c1f26",
-    "e189cef6fa4782ca2ec8dd3267b1dcfdb7d821aac60eb0249d2aec133f67e9bc",
-    "d458f5e97524a7e10bbe67573bc08450ef6b3d0477453230b8afe491c47ea11c",
-    "2668d083b19865640f9b4b5cc7ffd53ab2636822844421e883d921e5d9a6ccb7",
-    "3ab0c62b77061918f00f26b77d1dd6184fee37d3fa641f1f732fcdf62e7142a0",
-    "0684aced021c5e5c88cdd083a93451a5cf2fd19cadc563a21ccd89447252c430",
+    "c659b637113ff9ab2b5ca3f3bb85f680bc2a8776adc81039c9f3b02dad95c8b4",
+    "246a9b80b53e54b162f3b6f36d892b4a82529f8a7e1ab0b9a60314c5aebfdffa",
+    "804490da21d64adeba0f4e96761582103fc6e1f28d9b157b1e8c922b8da09f54",
+    "7752122757e146b99a0976cfa1eca237519282b54893e0c06f9d6dfb16f60d5c",
+    "5e9ca1fe33a5b941040444d05111cd3819cc1e931a8b1fab9e04c09341ba30cf",
+    "5bfc479e63907f2d13098c5afc6b392ad2b830b14726c12cead88836c1963c14",
+    "0b4a1ae692f8e2c2994f557ee98c4a04e62e231eb9435eef4f939fab1bdebfa1",
+    "131042b8fbe7464ef8b5fe8822faa1027ffbf49d24078da4807406c014fb0aed",
+    "d290490a024e860547b6b6324534df30f0ab7493f2c6c426dc919689107a5aef",
+    "b7a3a715273bfc33c0b4bd395b6e8bb3394548866bcd17c75e5f94c4462eeb6e",
+    "0deb7796534c1647fa9ef392388d4ff3ef50115fbb6d6af2d767c3cfd2e3d685",
+    "dffe16601ad6dc91720da6108d319f3c51e5a45a82d91c49b0ce6045172deab9",
 ];
 
 #[test]
@@ -144,7 +144,7 @@ component App
         let (plan, sites) = compile_with_sites(source, mapped).unwrap();
         assert_eq!(
             sha(&plan),
-            "1bc6077bdd5c3e5b4d0db0bbe3a271530018a6e704ce7ccb79f7fc43f93f8c38",
+            "577c20a2c02209ca69daf212b05cf8ef2d2edbb49e4cb65d49d5f9bff5115929",
         );
         if mapped {
             let sites = sites.unwrap();
@@ -378,7 +378,7 @@ fn authatt2_retired_spellings_are_refused_with_replacements() {
 
 /// The plan `list appearance="none"` lowered to before `listStyle` held the
 /// projection choice (the base control's build of the same view).
-const OWN_ROWS_DIGEST: &str = "67c343cce83ddea396653da3627a38ed1ede18691c0f094e6368599d9850fa0e";
+const OWN_ROWS_DIGEST: &str = "78e27ecda7df6d5d97acc5aff11171f2cbe23593325a3d7a6e5452691a77406c";
 
 #[test]
 fn a_lists_projection_is_its_list_style() {
@@ -477,22 +477,22 @@ const PRESS_FIXTURES: &[(&str, &str, &str)] = &[
     (
         "press",
         include_str!("fixtures/press.contract"),
-        "b06c8de564c027baf901d8707af3b5ec7e7fb40ceb3fb9dbfe6f1932bbc0d135",
+        "08567e517dc4d0a6249fadd3d87834b8e5afb8e82fb4a14e5aa504fa8af8b6b3",
     ),
     (
         "press-paint",
         include_str!("fixtures/press-paint.contract"),
-        "cd453614127f6ab23f5cf46c600ab8715a8d9bee57284ce2d9028ea97f1d11c3",
+        "fd178a351ee8a47fbbcdc311ebe92b4b4f196b5aff02d2a085d2e99676344a46",
     ),
     (
         "rowsmore",
         include_str!("fixtures/rowsmore.contract"),
-        "70d59495b8a06f695e6b8974da9f77e0ae6782d57651954f72d827b1c3a58df0",
+        "668d04b4fc7b639943f52465ecff4c6683beebdcbfa80983fdaeb790e7894e17",
     ),
     (
         "motion-feel",
         include_str!("../../corpus/motion-feel.contract"),
-        "81e79f126b6766110277d7aa5c5aec51817b217c4c841193334e4a89357d3062",
+        "e16b704bfff784d8c08e87df68827f6d7d1335033df22c99d70b19c6197a863f",
     ),
 ];
 
@@ -617,5 +617,29 @@ fn spring_loading_belongs_to_a_link_with_a_destination() {
                 "{errors:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_preview_selection_needs_web_admission() {
+    let source = r#"component App:
+  state quote = ""
+  action pick(s: Selection):
+    quote = s.text
+  view:
+    column data-markdown-source="Hello" selectionchange=pick:
+      text "Hello"
+"#;
+    let file = contract_syntax::parse(source).unwrap();
+    let checked =
+        contract_types::check_all(&file, false, contract_lower::tags::style, None).unwrap();
+    let analysis = contract_analyze::check(&checked).unwrap();
+    for profile in [Profile::Web, Profile::Terminal] {
+        let errors = contract_lower::lower_all(&checked, &analysis, None, false, profile, None)
+            .err()
+            .expect("a host-independent plan accepted a web-only event");
+        assert!(errors
+            .iter()
+            .any(|e| e.message.contains("data-markdown-source")));
     }
 }
