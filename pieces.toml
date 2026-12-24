@@ -411,6 +411,7 @@ grow = [
   [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
   [219, "A web app can float a playing video and release its source safely when a request is canceled or the player leaves an embedded page."],
   [137, "A site split by routes loads the reader for a page's data with the first page that needs it, and pages that only show text publish without it, so a person who opens such a page downloads about a fifth of the script."],
+  [7, "Web forms receive autofilled values without running key actions or starting a deferred session on a browser event that carries no key."],
 ]
 
 [[piece]]
