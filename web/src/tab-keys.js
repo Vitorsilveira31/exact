@@ -11,10 +11,10 @@ if(!p||/*roving{*/!takes(p,i)/*}else{*/!(i%2)!=(p.ariaOrientation=="vertical")/*
 if(!r.isConnected||!r.contains(p)||(n.closest('[data-exact-tabs]')??r.host)!==h)return;
 e.exactTabs=1;
 /*}else{*//*}fragment*/
-/*guarded{*/if(p.hasAttribute('data-exact-key'))return;/*}else{*//*}guarded*/
+/*guarded{*/if(/*roving{*/authored(p)/*}else{*/p.hasAttribute('data-exact-key')/*}roving*/)return;/*}else{*//*}guarded*/
 /*menus{*/if(enters){
     e.preventDefault();
-    const open=()=>p.matches(':popover-open'),aim=()=>{last=i?null:p;};
+    const open=()=>(p=opens(n))?.matches(':popover-open'),aim=()=>{last=i?null:p;};
     function arrow(){
         if(open())return aim();
         let click;

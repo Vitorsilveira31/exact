@@ -282,3 +282,38 @@ component Item:
     };
     assert_eq!(script, Some(expected));
 }
+
+#[test]
+fn a_menu_leaves_its_arrows_to_a_shared_item_that_hears_them() {
+    for event in ["keydown", "keyup"] {
+        let source = format!(
+            r#"component App:
+  state key = ""
+  action remember(value: string):
+    key = value
+  view:
+    column role="menu" id="menu" popover="auto":
+      Item(name="Cut", hears=remember)
+      Item(name="Copy", hears=remember)
+    text key
+component Item:
+  props:
+    name: string
+    hears: action(value: string)
+  view:
+    button name {event}=hears
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        assert!(!compiled.component_uses.is_empty(), "the item is shared");
+        let plan = Plan::new(&compiled);
+        let selection = select(&plan);
+        let nodes = plan.nodes.iter().enumerate();
+        let marks: Vec<_> = nodes
+            .filter(|(_, node)| !node.handlers.is_empty())
+            .map(|(id, _)| selection.marker(id as u32))
+            .collect();
+        assert_eq!(marks, [Some("data-exact-key")], "{event}");
+        assert!(install(selection.script.unwrap(), false).contains("members(p).some("));
+    }
+}

@@ -177,6 +177,34 @@ const recovery = {
       assert.equal(await active(p),'save',command);
     }
   },
+  async 'a menu leaves its arrows to an item that hears them'(p) {
+    const menu="document.querySelector('[role=menu]')";
+    await p.evaluate(`${node('before')}.popoverTargetElement=${menu};${node('save')}.dataset.exactKey=''`);
+    await focus(p,'before');
+    await key(p,'ArrowDown','before');
+    await click(p,'before');
+    await settle(p);
+    await focus(p,'open');
+    await key(p,'ArrowDown','open');
+  },
+  async 'Up opens the menu that the press chooses on its last item'(p) {
+    await p.evaluate(`(()=>{
+      const other=document.body.appendChild(document.createElement('div'));
+      other.role='menu';
+      other.popover='auto';
+      for(const name of ['first','last']){
+        const item=other.appendChild(document.createElement('button'));
+        item.textContent=item.dataset.testid=name;
+      }
+      const button=${node('before')};
+      button.popoverTargetElement=document.querySelector('[role=menu]');
+      button.addEventListener('click',()=>{button.popoverTargetElement=other},{once:true});
+    })()`);
+    await focus(p,'before');
+    await key(p,'ArrowUp');
+    await settle(p);
+    assert.equal(await active(p),'last');
+  },
   async 'a menu command accepts the original letter case'(p) {
     // Expose the authored spelling even in browsers that lowercase the reflected command.
     await p.evaluate(`(()=>{

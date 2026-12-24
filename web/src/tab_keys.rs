@@ -155,6 +155,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut roving = BTreeSet::new();
     let mut guarded_openers = BTreeSet::new();
     let mut held = BTreeSet::new();
+    let mut lone = BTreeSet::new();
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys, button) in members {
@@ -199,6 +200,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
             owned = groups.len() == 1;
         }
+        // The keydown action of a button that opens a menu can cancel the key itself.
+        let opener = has(PropId::Popovertarget) || has(PropId::Commandfor);
+        if handles_keys && !owned && (!opener || keyup_sites.contains(&site.0)) {
+            lone.insert(site.0);
+        }
     }
     let automatic = |&id: &u32| {
         props::binding(plan, id as usize, PropId::Popover).is_some_and(|binding| {
@@ -224,9 +230,11 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let keys = if !automatic_menus.is_empty() {
         guarded_openers.retain(|&site| opens_menu(plan, site as usize, &automatic_menus));
         if shared {
-            // The plan keeps a shared button apart from the toolbar around its use. Mark the
-            // toolbar too, and the script finds it from the button on the page.
+            // The plan keeps a shared button apart from the toolbar or menu around its use. Mark
+            // the toolbar, which the script finds from the button. Mark the item, which the
+            // script finds from its menu.
             guarded_openers.append(&mut keyup_sites);
+            authored.append(&mut lone);
         }
         Some(Keys::Menus)
     } else if !roving.is_subset(&authored) {
@@ -320,9 +328,9 @@ fn install(script: Script, fragment: bool) -> String {
         out.extend(recovery.lines().map(str::trim));
     }
     let keys = select_template(include_str!("tab-keys.js"), "fragment", fragment);
-    let keys = select_template(&keys, "guarded", selected != Keys::Tabs);
     let keys = select_template(&keys, "menus", menus);
     let keys = select_template(&keys, "roving", roving);
+    let keys = select_template(&keys, "guarded", selected != Keys::Tabs);
     out.extend(keys.lines().map(str::trim));
     out.push_if(roving, "})();");
     out

@@ -15,12 +15,14 @@ function members(p){
     return [...p.querySelectorAll('button,a[href]')].filter(n=>
         (direct?n.parentNode:group(n))===p&&n.matches(selector));
 }
+const authored=p=>p.hasAttribute('data-exact-key')/*menus{*/||
+    p.role==='menu'&&members(p).some(n=>n.hasAttribute('data-exact-key'))/*}else{*//*}menus*/;
 const eligible=n=>!n.closest(':disabled,[inert],[aria-disabled=true],dialog:not([open])')&&
     n.checkVisibility({visibilityProperty:1})&&[...n.getClientRects()].some(r=>r.width*r.height);
 const state=new WeakMap();
 let focused=doc.activeElement;
 function update(p){
-    if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||
+    if(!p?.isConnected||!root.contains(p)||authored(p)||
         p.closest('[data-exact-tabs]')!==mount)return;
     const all=members(p),live=all.filter(eligible),active=doc.activeElement;
     const prev=state.get(p),old=prev?.stop;
