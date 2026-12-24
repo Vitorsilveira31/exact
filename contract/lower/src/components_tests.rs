@@ -304,6 +304,50 @@ component Badge(label: string = "New")
 }
 
 #[test]
+fn a_screen_keeps_its_navigation_key_when_pages_share_their_root() {
+    let source = r#"routes nav:
+  home "/" Home
+  about "/about" About
+  notfound render=build
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  view:
+    Page(title="Home")
+
+component About:
+  view:
+    Page(title="About")
+
+component Page(title: string):
+  view:
+    column:
+      Badge(label=title)
+      Badge(label="New")
+
+component Badge(label: string):
+  view:
+    text label
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    let key = exact_kernel_style::PropId::NavigationKey as u16;
+    let keys = plan
+        .bindings
+        .iter()
+        .filter(|b| b.kind == exact_plan::BindingKind::Prop && b.id == key);
+    assert_eq!(keys.count(), 3, "the root and each screen");
+    assert_eq!(
+        plan.component_defs.len(),
+        1,
+        "a screen still shares its parts"
+    );
+}
+
+#[test]
 fn a_shared_body_admits_an_own_role_and_an_element_command() {
     let source = r#"component App
   view

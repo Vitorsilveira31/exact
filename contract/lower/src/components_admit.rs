@@ -555,6 +555,7 @@ fn use_contexts<'a>(
     styles: &BTreeMap<&str, &[Attr]>,
     svg_tint_props: &BTreeMap<String, BTreeSet<String>>,
     untyped_actions: &BTreeMap<&str, BTreeSet<&str>>,
+    router: Option<&str>,
 ) -> UseContexts<'a> {
     let scoped = |v: &Expr| matches!(v, Expr::Str(r, _) if r == "alertdialog");
     let mut out = UseContexts::new();
@@ -623,6 +624,12 @@ fn use_contexts<'a>(
                 continue;
             }
             Node::WithStyle { .. } => (plain, pop, merged, true, cell),
+            // The root of a screen takes the navigation key that `routes` implies for its visit.
+            Node::Each { list, .. }
+                if router.is_some_and(|slot| crate::routes::is_stack_list(list, slot)) =>
+            {
+                (false, pop, merged, bad, cell)
+            }
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
                     tag == "button" && !attr_is_literal(attrs, styles, "appearance", "none");
@@ -1056,6 +1063,7 @@ pub(crate) fn prepare_with_expanded_tier(
     // Selective per-use-site retention (`LLP 1243.002` D4):
     // Retain every `(name, ContextKey)` variant with `>= min_uses` (capped at 2 variants per
     // component) while selectively inlining singleton, tainted, or unproved-tint sites.
+    let router = contract_syntax::inline::routes::declared_router(file).map(|r| r.slot.as_str());
     let mut allowed_sites: Option<SiteContexts> = None;
     loop {
         if keep.is_empty() {
@@ -1074,26 +1082,23 @@ pub(crate) fn prepare_with_expanded_tier(
             expanded,
         );
         // Collect use contexts from the expanded root AND from kept component bodies (for nested DAG uses).
-        let mut contexts = use_contexts(
-            &ex.root,
-            &expanded.task_frames,
-            &style_map,
-            &svg_tint_props,
-            &untyped_actions,
-        );
+        let contexts_of = |c| {
+            use_contexts(
+                c,
+                &expanded.task_frames,
+                &style_map,
+                &svg_tint_props,
+                &untyped_actions,
+                router,
+            )
+        };
+        let mut contexts = contexts_of(&ex.root);
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         if allow_frames {
             for c in called.iter().skip(1) {
                 if keep.contains(&c.name) {
-                    let body_ctxs = use_contexts(
-                        c,
-                        &expanded.task_frames,
-                        &style_map,
-                        &svg_tint_props,
-                        &untyped_actions,
-                    );
-                    for (name, list) in body_ctxs {
+                    for (name, list) in contexts_of(c) {
                         body_called.insert(name);
                         for &(sp, ctx, _) in &list {
                             body_sites.push((name, sp, ctx, c.name.as_str()));
