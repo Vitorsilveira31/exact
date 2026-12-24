@@ -650,6 +650,8 @@ pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
 
+pub use exact_core_plan::native_tables::plan_uses_alert_default as alert_default;
+
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {
     plan.bindings
         .iter()
