@@ -423,6 +423,7 @@ grow = [
   [4, "The route checks verify that a full app opens every route at startup and matches cold entries across timer updates and history traversal."],
   [16, "Move blocks out of six contract and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [34, "Allocate web scope collections on first use. Start each retained scope empty."],
+  [141, "Routed pages keep the first button press through script loading, including browser commands and presses on icons drawn by shared components."],
 ]
 
 [[piece]]
