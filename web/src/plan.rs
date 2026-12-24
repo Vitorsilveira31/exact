@@ -240,8 +240,8 @@ impl RouterCache {
 
 /// Checked tables shared by all projection threads.
 pub(crate) struct SharedRouting {
-    routes: Result<Option<Arc<RouteTables>>, String>,
-    index: Arc<IndexTables>,
+    pub(crate) routes: Result<Option<Arc<RouteTables>>, String>,
+    pub(crate) index: Arc<IndexTables>,
 }
 
 impl SharedRouting {
@@ -271,6 +271,7 @@ pub(crate) struct ViewIndex {
     pub(crate) url_prelude: [OnceLock<String>; 2],
     pub(crate) has_navigate_handler: OnceLock<bool>,
     pub(crate) has_href: OnceLock<bool>,
+    pub(crate) split_ranges_only: OnceLock<bool>,
     pub(crate) opens_unmatched: OnceLock<bool>,
     pub(crate) route_hash: OnceLock<String>,
     pub(crate) unowned_scope: OnceLock<String>,
@@ -400,6 +401,7 @@ pub(crate) struct Facts {
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
+    pub(crate) refused_action: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,

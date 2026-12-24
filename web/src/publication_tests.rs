@@ -161,6 +161,74 @@ fn hello_and_notes_build_without_a_runtime_on_path() {
 }
 
 #[test]
+fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
+    let scale = "action pick(n: number, by: number):\n    count = n * by";
+    for (action, button, turns) in [
+        (
+            "action pick(n: number):\n    count = n",
+            "button `${count}` press=pick(2)",
+            false,
+        ),
+        (scale, "button `${count}` press=pick(2, 3)", true),
+        (
+            "action pick:\n    if count < 2:\n      count = count + 1",
+            "button `${count}` press=pick",
+            true,
+        ),
+        // The page leaves out this arm, and the action with it.
+        (
+            scale,
+            "if false:\n        button `${count}` press=pick(2, 3)",
+            false,
+        ),
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"component App:
+  state count = 0
+  state width = 100
+  {action}
+  view:
+    column width=width:
+      text "Count"
+      {button}
+"#
+        ));
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert_eq!(html.contains("function turn("), turns, "{button}");
+    }
+}
+
+#[test]
+fn a_record_change_or_an_event_record_alone_brings_the_script_with_turns() {
+    for app in [
+        r#"type Book = { rating: number }
+component App:
+  state book = Book(rating=1)
+  action rate:
+    book = book with { rating: 5 }
+  view:
+    button `${book.rating}` press=rate
+"#,
+        r#"component App:
+  state x = 0
+  action open(event: PointerEvent):
+    x = event.offsetX
+  view:
+    column contextmenu=open:
+      text x
+"#,
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(app);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap();
+        let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+        assert!(html.contains("function turn("), "{app}");
+    }
+}
+
+#[test]
 fn development_documents_share_the_inspector_and_activation() {
     let mut source = String::from(
         "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
@@ -441,6 +509,50 @@ fn server_driven_documents_do_not_copy_the_hoisted_background() {
     assert!(html.contains("x3s-0"));
     assert!(!html.contains("body{background-color:"));
     assert!(!html.contains("new MutationObserver("));
+}
+
+#[test]
+fn only_a_markdown_move_command_selects_the_block_editor() {
+    use base64::Engine;
+    let publish = |action: &str, markup: &str| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  state body = "moveBlockUp"
+  action apply:
+    {action}
+  view:
+    column:
+      textarea {markup} aria-label="Draft" id="draft" bind=body
+      button "Format" press=apply
+"#
+        ))
+    };
+    let markup = r#"markup="markdown""#;
+    let ordinary = publish(r#"format("draft", "quote")"#, markup).unwrap();
+    let down = r#"format("draft", "moveBlockDown")"#;
+    let moves = publish(down, markup).unwrap();
+    let both = publish(
+        &format!("{down}\n    setRangeText(\"draft\", \"x\")"),
+        markup,
+    )
+    .unwrap();
+    assert!(both.contains("move_block") && both.contains("fieldCommand"));
+    for result in [
+        publish(r#"format("draft", "moveBlockUp", "extra")"#, markup),
+        publish(r#"format("draft", "moveBlockUp")"#, ""),
+    ] {
+        assert!(result.is_err_and(
+            |error| error.contains(r#"Use format(id, "moveBlockUp") with a Markdown textarea"#)
+        ));
+    }
+    let editor = base64::engine::general_purpose::STANDARD
+        .encode(include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm")));
+    assert!(ordinary.contains(&editor));
+    assert!(!ordinary.contains("move_block"));
+    assert!(ordinary.contains("fieldCommand"));
+    assert!(!moves.contains(&editor));
+    assert!(moves.contains("move_block"));
+    assert!(!moves.contains("fieldCommand"));
 }
 
 #[test]

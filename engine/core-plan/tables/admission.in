@@ -42,7 +42,7 @@ admission! {
         NavigationHistory,
     }
     native_readers {
-        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),
+        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),
         (2, [ViewportFit, StatusBarStyle, SystemBarsHidden, ScrollInsetAdjustment, ScrollIndicatorAdjustment, ScrollContentInset, ScrollVerticalIndicatorInsets, ScrollHorizontalIndicatorInsets, LayoutMargins, DirectionalLayoutMargins, PreservesSuperviewLayoutMargins, InsetsLayoutMarginsFromSafeArea, RespectsSystemMinimumLayoutMargins]),
         (8, [DisabledStyled]),
         (16, [Closedby, NavigationDetent, NavigationGrabber]),
@@ -312,6 +312,7 @@ admission! {
         ("table.route_inspectors", Metadata),
         ("table.route_sheet_sizes", Metadata),
         ("table.route_sheet_options", Metadata),
+        ("table.visit_inputs", Metadata),
         ("command.openWindow", Metadata),
         ("route_params.kind.text", Metadata),
         ("route_params.kind.safe-uint", Metadata),
@@ -477,6 +478,10 @@ admission! {
         "mutations.assigned",
     }
     native {
+    }
+    localized {
+        "header.format",
+        "command.setLocale",
     }
     appkit_selection {
         "command.setSelectionRange",

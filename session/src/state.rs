@@ -600,6 +600,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::Studio { .. }
             | Op::Wait { .. }
             | Op::StartOpen { .. }
+            | Op::StartLiveOpen { .. }
             | Op::WaitHandle { .. }
             | Op::Handles
             | Op::StartVerify(_)

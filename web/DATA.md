@@ -201,6 +201,25 @@ The publisher includes the shared Rust reader only for a changing binding. The b
 
 Use `textarea markup="markdown"` for source edits. The field's `selectionchange` handler receives an `InputEvent` with UTF-16 offsets. Its `select` handler receives a `MarkdownSelection`. To apply a toolbar command, use `format("draft", "bold")` with the field's ID. The editor needs WebAssembly and accepts up to 128 KiB of source and command text per edit. Without WebAssembly, the field still accepts plain text. An editor can share a publication with routed pages and static page enumeration; snapshots and fragments exclude it.
 
+To move one block in a focused, writable field on the web, call `format("draft", "moveBlockUp")` or `format("draft", "moveBlockDown")`. Write the command as a string literal so the publisher includes block moves only when needed. Your app chooses the keys. This example uses Control+Shift+Up and Control+Shift+Down.
+
+```contract
+component App:
+  state body = "# Weekly review\n\nTwo runs failed on Tuesday.\n\nOnboarding plan"
+  action reorder(key: string, e: KeyboardEvent):
+    if !e.isComposing && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey:
+      if key == "ArrowUp":
+        preventDefault()
+        format("draft", "moveBlockUp")
+      elif key == "ArrowDown":
+        preventDefault()
+        format("draft", "moveBlockDown")
+  view:
+    textarea id="draft" aria-label="Draft" bind=body markup="markdown" keydown=reorder
+```
+
+The block containing the caret or selection trades places with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
+
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 
 A styled field with `maxlength` refuses an edit, `format` or `setRangeText` command that leaves the source above the limit, counted in UTF-16 code units, unless the result is shorter. A draft saved above the limit therefore accepts only edits or commands that shorten it, while undo and redo can still restore a saved state above the limit. In a native Markdown textarea, a `format` or `setRangeText` command whose result exceeds `maxlength` leaves the field unchanged, even when the result is shorter than the current draft. A refused `format` or `setRangeText` command does not move focus in either field.

@@ -1238,3 +1238,74 @@ fn compositionend_requires_an_editor_with_a_commit_signal() {
         }
     }
 }
+
+#[test]
+fn markdown_block_moves_need_a_web_entry() {
+    let source = br#"component App:
+  state body = "top\n\nbottom"
+  action up:
+    format("draft", "moveBlockUp")
+  action down:
+    format("draft", "moveBlockDown")
+  view:
+    column:
+      textarea id="draft" aria-label="Draft" markup="markdown" bind=body
+      button "Up" press=up
+      button "Down" press=down
+"#;
+    let files = [("app.contract", &source[..])];
+    for host in ["ios", "macos", "android", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let key = "command.format";
+        assert_eq!(out.findings.len(), 1, "{host} {:?}", out.findings);
+        assert_eq!(
+            finding_sites(&out, key),
+            [("app.contract", 4), ("app.contract", 6)],
+            "{host} {:?}",
+            out.findings
+        );
+        let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+        assert!(hint.contains("web") && hint.contains("Remove"));
+    }
+}
+
+#[test]
+fn markdown_format_keeps_other_linux_refusals() {
+    let source = r#"component App:
+  action apply:
+    format("draft", "bold")
+  view:
+    column wakelock="screen":
+      textarea id="draft" aria-label="Draft" markup="markdown"
+      button "Bold" press=apply
+"#;
+    let manifest = br#"{"app":{"id":"dev.exact.editor","name":"Editor"}}"#;
+    let check = |app: &str| {
+        let files = [
+            ("app.contract", app.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run("exact check linux", &files).0
+    };
+    let out = check(source);
+    let key = "command.format";
+    assert_eq!(finding_sites(&out, key), [("app.contract", 3)]);
+    let hint = finding(&out, key).unwrap().expected.as_deref().unwrap();
+    assert!(
+        hint.contains("web") && !hint.contains("moveBlock"),
+        "{hint}"
+    );
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("prop.wakelock")),
+        "{out:?}"
+    );
+
+    let origin = include_str!("../../../contract/corpus/origin-collection.contract")
+        .replace("    draft = v", r#"    format("draft", "moveBlockUp")"#);
+    let out = check(&origin);
+    let range = finding(&out, key).unwrap().range.as_ref().unwrap();
+    assert_eq!(&origin[range.start..range.end], "format");
+    assert_eq!(out.findings.len(), 1);
+}

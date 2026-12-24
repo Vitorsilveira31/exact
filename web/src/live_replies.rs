@@ -210,7 +210,12 @@ pub fn emit(plan: &Plan, census: &mut Census, js: &mut String) {
         let module: &[u8] = if replies.editor {
             js.push_if(replies.styled, include_str!("styled_editor.js"));
             js.push_str(include_str!("editor.js"));
-            include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
+            if crate::commands::selected(plan).block_moves.get() {
+                js.push_str(include_str!("block-move.js"));
+                include_bytes!(concat!(env!("OUT_DIR"), "/moves.wasm"))
+            } else {
+                include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm"))
+            }
         } else {
             include_bytes!(concat!(env!("OUT_DIR"), "/reader.wasm"))
         };

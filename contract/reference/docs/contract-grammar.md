@@ -265,8 +265,10 @@ Exact 3 runtimes do not yet execute all of them:
 - **Native core evaluator (`engine/core-eval/` and `engine/core-plan/`):**
   `elementFromPoint`, `elementsFromPoint`, `querySelectorAll` and `sharedFiles`
   are not yet wired into the core evaluator. `rangeFrame` answers on macOS only,
-  for the current selection. `frame` and `measure` answer on every host, and `formatTime`, `formatDate`,
-  `formatNumber`, and `formatDay` currently accept the default `en-US` locale only.
+  for the current selection. `frame` and `measure` answer on every host.
+  `formatTime`, `formatDate`, `formatNumber` and `formatDay` use the selected
+  table on macOS. Other native targets accept only the default `en-US` format
+  locale.
 - **Static web compiler (`web/`)** — For expressions that run in the browser,
   the compiler refuses `sin`, `cos`, `depth`, `params`,
   `formatDecimal`, `calendarDiff`, `elementFromPoint`,
@@ -277,8 +279,11 @@ Exact 3 runtimes do not yet execute all of them:
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. All five
-`exact check` targets reject `setLocale` for switching languages at runtime.
+`exactTime().resolvedLocale` names the strings table that `t` reads. On macOS,
+`setLocale("de-AT")` chooses the first available table among `de-AT`, `de` and
+the base table for the current session. The switch takes effect when the
+action commits. Use `setLocale("")` to resume following the system language.
+Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and
 `formatNumber` (ICU 78.1, CLDR 48). The runtime limits above still apply.

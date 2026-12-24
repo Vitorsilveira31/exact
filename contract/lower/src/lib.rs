@@ -873,6 +873,9 @@ fn lower_body<'a>(
             }
         }
     }
+    for &(resource, slot, initial_only) in &ex.visit_inputs {
+        l.b.visit_input(l.resources[resource], l.slots[slot], initial_only);
+    }
     l.lower_component_bodies()?;
     l.bake_texts()?;
     // A refusal said after the elements' (none yet): never a plan beside it.

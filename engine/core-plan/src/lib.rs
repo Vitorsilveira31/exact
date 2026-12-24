@@ -83,6 +83,17 @@ pub fn text_method(name: &str) -> Option<TextMethod> {
     }
 }
 
+/// Guidance for targets that can select text at launch but cannot switch languages.
+pub fn locale_repair(key: &str) -> Option<&'static str> {
+    match key {
+        "command.setLocale" => Some("Omit `setLocale` and let the host choose the language."),
+        "header.format" => Some(
+            "Use the default en-US format on this target or omit the localized formatter calls.",
+        ),
+        _ => None,
+    }
+}
+
 /// Commands whose host is an AppKit window. Bare focus is shared with other hosts.
 pub fn appkit_command(name: &str) -> bool {
     matches!(
@@ -322,8 +333,8 @@ pub struct Links {
     /// from its own plan's instructions, and an instruction of another plan is in a body
     /// its links do not hold, which is refused whole.
     pub opcodes: fn(&str) -> bool,
-    /// The session's layout driver over the solvers of LLP 1186: present exactly when the
-    /// plan has a node or a region, and built from the solvers the plan's boxes use.
+    /// The session's layout driver over the solvers of LLP 1186. Only sessions
+    /// that mount nodes or regions need one. A document projects its view separately.
     pub layout: Option<exact_core::layout_seam::LayoutDriverFactory>,
     /// Present exactly when the plan needs a session.
     pub run: Option<RunLink>,
@@ -594,6 +605,11 @@ impl Links {
                 return Some(Lower::Metadata);
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
+            if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
+                return metadata(
+                    SELECT & STATEFUL != 0 && (appkit || host == AdmissionHost::Portable),
+                );
+            }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);
             }
@@ -654,7 +670,7 @@ impl Links {
         p: &Plan,
         site: impl FnMut(AdmissionSite, &str),
     ) -> Result<Admission, String> {
-        inspect_selected::<true, { u32::MAX }>(
+        inspect_selected::<true, { u32::MAX }, false>(
             p.into(),
             self.target_lookup::<{ u32::MAX }>(host),
             host,
@@ -695,14 +711,14 @@ impl Links {
         self,
         p: &Plan,
     ) -> Result<Admission, String> {
-        self.inspect_input::<DATA, SELECT>(p.into())
+        self.inspect_input::<DATA, SELECT, false>(p.into())
     }
 
-    fn inspect_input<const DATA: bool, const SELECT: u32>(
+    fn inspect_input<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>(
         self,
         input: exact_plan::input::PlanView<'_>,
     ) -> Result<Admission, String> {
-        inspect_selected::<DATA, SELECT>(
+        inspect_selected::<DATA, SELECT, DOCUMENT>(
             input,
             self.lookup::<SELECT>(),
             self.admission_host(),

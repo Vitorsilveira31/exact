@@ -179,6 +179,11 @@ pub enum Op {
         host: String,
         url: String,
     },
+    /// A distinct request keeps an older session from ignoring a live clock flag.
+    StartLiveOpen {
+        host: String,
+        url: String,
+    },
     WaitHandle {
         handle: String,
         within_ms: u64,

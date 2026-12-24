@@ -630,6 +630,30 @@ where
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
+                #[cfg(exact_reader_links)]
+                if matches!(
+                    self.view.sites.site(session.core(), id),
+                    Some((Kind::WebView, _))
+                ) {
+                    let scene = self.view.scene.snapshot();
+                    let Some((_, source)) = scene.row::<exact_scene::WebViewSource>(target.node)
+                    else {
+                        return Verdict::Dropped;
+                    };
+                    if session.handler(id, event_kind).is_none()
+                        || !self.webview_source_matches(scene.header.session, target, source)
+                    {
+                        return Verdict::Dropped;
+                    }
+                    // The sandbox already cancelled this request. Spend only this action's veto.
+                    let prior = self.session.as_mut().unwrap().drain_commands();
+                    let record = kinds::reader_link(request, value);
+                    let result = self.deliver_action(id, event_kind, Some(record), writes);
+                    let session = self.session.as_mut().unwrap();
+                    session.drain_named_commands("preventDefault");
+                    session.restore_commands(prior);
+                    return result;
+                }
                 let reader = session.reader();
                 let link_target = reader
                     .get(id)

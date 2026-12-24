@@ -131,6 +131,10 @@ AppKit links the dynamic paint reader for open fill, stroke, caret colour, colou
 
 Android links the dynamic paint reader for open SVG fill, stroke and colour scheme. Only fill and stroke also select the sRGB parser. A closed choice between literals needs neither reader (`android_links_the_reader_for_open_vector_paint_and_colour_scheme`).
 
+For `color-scheme=(match ink { case some(_) => none, case none => "dark" })`, the native product links both the clear and the literal scheme. Either arm may clear the scheme. The other supplies `"dark"` or `"light"`. If the binding reads a derive, the linker follows it to the match. Only products with this match select its paint reader (`optional_colour_scheme_links_only_the_closed_pair`, `optional_colour_scheme_follows_a_derive`).
+
+A Badge with ink follows the surrounding scheme. Removing the ink restores the default scheme on the label or capsule. The local scheme updates on static nodes and inside regions (`optional_colour_scheme_follows_ink_on_static_and_regional_nodes`, `exact_content_draws_a_status_badge`).
+
 Signed letter spacing accepts pixels, em and rem. A binding that can return rem subscribes to changes in the body size. For line height, match linked declarations and theme tokens before reading the live value. A number or an explicit em factor follows the font size. Convert pixel lengths with the same checked rounding as measured text (`pixel_line_height_mounts_without_other_style_tables`). Unitless text cannot supply a factor (LLP 1172.004).
 
 A text colour can depend on the top route. When `top(nav)` chooses between literal colours, the product generator parses both alternatives and emits their light and dark channels. The route can change which pair the scene publishes without parsing a colour at runtime (`route_text_colour_tracks_the_selected_tab`).

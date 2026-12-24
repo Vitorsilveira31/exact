@@ -736,6 +736,8 @@ fn missing_native_features_prevent_reuse() {
         missing,
         ["core.clipboard_writer", "core.mac_table", "prepare_editor"]
     );
+    app.reader_navigations.push(1);
+    assert!(app.capabilities().contains("reader"));
 }
 
 #[test]
