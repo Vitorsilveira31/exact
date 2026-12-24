@@ -428,6 +428,7 @@ grow = [
   [22, "Web pages keep styled menus hidden until opened and omit the rule when the browser already handles visibility."],
   [193, "The static web publisher checks computed image URLs against published assets and routes so an app can catch missing images at build time while keeping working redirects."],
   [231, "Web sign-in fields share a form for saved logins and preserve each field’s Enter action through page activation, navigation, repeated rows and embedded views."],
+  [140, "Routed pages keep the first button press through script loading, including browser commands and presses on icons drawn by shared components."],
 ]
 
 [[piece]]
