@@ -495,6 +495,7 @@ grow = [
   [3, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [571, "A web page can be scrolled by the window itself, so Page Down works from the first moment, a phone's browser hides its toolbar, and a header stays in place."],
   [18, "A weekly activity grid can step Gregorian day keys across clock changes and shorter months on every host and in published pages."],
+  [49, "Keyed lists keep their published buttons, replay early presses and reuse unchanged rows across selections, filters and refused edits when CSS handles every viewport read."],
 ]
 
 [[piece]]
