@@ -446,19 +446,21 @@ fn a_routed_local_read_is_keyed_only_without_a_route_session() {
     let session = publish("session", &source);
     assert!(session.contains("function routeGates(){for"));
     assert!(!session.contains("familyRows"));
-    // A second page could open above the first, and its cover needs the session.
-    let still = source
+    // Any action beside a second page needs the session for the page below. Without actions,
+    // the read's argument comes from the other read.
+    let (state, view) = source.split_once("  action pick").unwrap();
+    let (_, view) = view.split_once("  view:\n").unwrap();
+    let still = format!("{state}  view:\n{view}")
+        .replace("  state query = \"red\"\n", "")
+        .replace("query=query", "query=(session ? \"red\" : \"blue\")")
+        .replace("      button \"Blue\" press=pick(\"blue\")\n", "")
+        .replace("      button \"Green\" press=pick(\"green\")\n", "")
+        .replace("      button \"Refresh\" press=again\n", "")
         .replace(" pending=Waiting", "")
-        .replace(
-            "  cards \"/cards\" Cards\n    when session else redirect home\n",
-            "",
-        )
-        .replace(
-            "component Cards:\n  view:\n    text \"Cards\" testId=\"screen\"\n",
-            "",
-        )
+        .replace("    when session else redirect home\n", "")
         .replace("      link \"Cards\" href=\"/cards\"\n", "")
         .replace("\" Home\n", "\" Home render=build\n")
+        .replace("\" Cards\n", "\" Cards render=build\n")
         .replace("notfound Missing", "notfound Missing render=build")
         .replace(
             "component Waiting:\n  view:\n    text \"Waiting\" testId=\"screen\"\n",
