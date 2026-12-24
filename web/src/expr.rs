@@ -1334,7 +1334,7 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    if command != "share" || !crate::commands::other_host(plan, &ops, at) {
+                    if !crate::commands::other_host(plan, &ops, at) {
                         statements.push_str(&crate::commands::lower(
                             plan,
                             command,

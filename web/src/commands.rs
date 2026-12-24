@@ -241,7 +241,12 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             plan.view_bindings(),
             exact_kernel_style::PropId::ContextPopover,
         );
-        for instruction in crate::active::walk(plan, roots) {
+        let mut instructions = vec![];
+        crate::active::visit(plan, roots, |ops, _| {
+            let runs = |&at: &usize| !other_host(plan, ops, at);
+            instructions.extend((0..ops.len()).filter(runs).map(|at| ops[at].clone()));
+        });
+        for instruction in instructions {
             if instruction.op == Opcode::Call {
                 use exact_plan::Stdlib;
                 match Stdlib::from_wire(instruction.args[0] as u8) {
@@ -471,10 +476,14 @@ fn can_remove_dialog(plan: &Plan, body: Code, dialog: usize) -> bool {
     })
 }
 
-/// Whether the command at `ops[at]` runs on other hosts only: an `if` around it tests an
+/// Whether `ops[at]` is a `share` that runs on other hosts only: an `if` around it tests an
 /// `exactPage()` field that has one value on the web.
 pub(crate) fn other_host(plan: &Plan, ops: &[Instruction], at: usize) -> bool {
     use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
+    let op = &ops[at];
+    if op.op != Opcode::Command || plan.str(exact_plan::StrId(op.args[0] as u32)) != "share" {
+        return false;
+    }
     let field = |page: &Instruction, field: &Instruction| {
         let row = (page.op == LoadResource && field.op == Field)
             .then(|| &plan.resources[page.args[0] as usize])
@@ -1230,9 +1239,8 @@ mod tests {
     fn a_picture_is_shared_only_where_the_page_can_share_one() {
         let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/viewport/app.contract");
-        let findings = |action: &str| {
-            let source =
-                r##"type Page = { canSharePictures: bool, canShare: bool, platform: string }
+        let app = |action: &str| {
+            r##"type Page = { canSharePictures: bool, canShare: bool, platform: string }
 component App:
   resource page = exactPage() as shape Page
   action send:
@@ -1242,9 +1250,9 @@ component App:
       text "12 reviewed" id="report"
       button "Share" press=send
 "##
-                .replace("ACTION", action);
-            crate::check_source(&entry, &source)
+            .replace("ACTION", action)
         };
+        let findings = |action: &str| crate::check_source(&entry, &app(action));
         let picture = "share(files=[\"#report\"])";
         let text = "share(text=\"12 reviewed\")";
         for action in [
@@ -1259,6 +1267,9 @@ component App:
         ] {
             let found = findings(&action);
             assert!(found.is_empty(), "{action}\n{found:?}");
+            let plan = contract::compile(&app(&action)).unwrap();
+            let plan = crate::plan::Plan::new(&plan);
+            assert_eq!(selected(&plan).outbound, action.contains(text), "{action}");
         }
         for action in [
             picture.to_owned(),

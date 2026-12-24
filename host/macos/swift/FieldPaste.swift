@@ -79,8 +79,9 @@ final class MacAreaView: MacPasteBase {
     guard Self.accepts(editor, field), let field, let host = field.host,
       let node = host.snapshot?.node(field.nodeId)
     else { return false }
-    let ((text, sources), html) = MacPasteHTML.read(.general, plain: plain) {
-      Self.contents(.general, editor, plain: plain)
+    let board = NSPasteboard.general
+    let ((text, sources), html) = MacPasteHTML.read(board, plain: plain) {
+      Self.contents(board, editor, plain: plain)
     }
     guard !sources.isEmpty else {
       if text.isEmpty { return false }

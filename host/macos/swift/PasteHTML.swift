@@ -5,7 +5,7 @@ struct MacPasteHTML: Sendable {
   private var html = ""
 
   /// Reads the board again if something else was copied during the read. After a second change
-  /// the paste goes out without HTML, so its text and HTML never belong to two copies.
+  /// the paste goes out without HTML, so its HTML never belongs to another copy than its text.
   @MainActor static func read<T>(
     _ board: NSPasteboard, plain: Bool, _ contents: () -> T
   ) -> (T, Self) {

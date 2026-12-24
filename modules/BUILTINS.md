@@ -283,10 +283,9 @@ name. It rejects `files=` anywhere else.
 To keep the links and emphasis of a text, pass an HTML version of it beside
 `text=`, as in `share(text="Read this", html="Read <b>this</b>")`. On iOS and
 macOS, both are one item: Mail and Notes can take the HTML, and a plain text
-field takes `text=`. The web shares `text=` only. Exact sends your HTML as
-written, in UTF-8, and removes nothing from it. If it names no character set,
-Exact puts `<meta charset="utf-8">` in front. Escape any text that you did not
-write, such as a reader's name.
+field takes `text=`. The web shares `text=` only. Exact puts
+`<meta charset="utf-8">` in front of your HTML and removes nothing from it.
+Escape any text that you did not write, such as a reader's name.
 
 On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in
