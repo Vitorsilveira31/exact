@@ -394,6 +394,95 @@ fn install_driver(app: &App) -> std::path::PathBuf {
 
 #[cfg(unix)]
 #[test]
+fn stateless_bytecode_replaces_esm_only_on_supported_native_targets() {
+    let app = App::new("stateless-bytecode");
+    app.write(
+        "app.contract",
+        include_str!("../../../../apps/web-fixture/data/app.contract"),
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    let tools = install_driver(&app);
+    use sha2::{Digest, Sha256};
+    let mut profiled = b"XSC1IBC0\x02\x00ok".to_vec();
+    profiled.extend(Sha256::digest(&profiled));
+    let hex = profiled
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    fs::write(
+        tools.join("bin/exact-ts-build"),
+        format!(
+            r#"#!/bin/sh
+case "$(cat)" in
+  *'"stateless_native":true'*) echo '{{"Ok":[null,"{{}}","{hex}"]}}' ;;
+  *) echo '{{"Err":{{"code":"contract-ts-admission","message":"[<dynamic>]"}}}}' ;;
+esac
+"#
+        ),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .arg("build")
+            .args(PLAIN)
+            .args(args)
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap()
+    };
+
+    for target in ["ios", "android", "macos"] {
+        let stale = app.write(BUNDLE, "stale");
+        assert!(diagnostics(&run(&["--target", target]), 0).is_empty());
+        assert!(!stale.exists(), "{target}");
+        assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), profiled);
+    }
+    let previous = app.write(BUNDLE, "previous");
+    for args in [
+        &[][..],
+        &["--target", "web"],
+        &["--target", "linux"],
+        &["--target", "windows"],
+        &["--target", "tvos"],
+        &["--target", "ios", "--map"],
+    ] {
+        let errors = diagnostics(&run(args), 1);
+        assert_eq!(errors[0]["id"], "contract-ts-admission", "{args:?}");
+        assert_eq!(fs::read(&previous).unwrap(), b"previous");
+    }
+    let driver = tools.join("bin/exact-ts-build");
+    let respond = |parts: &str| {
+        fs::write(
+            &driver,
+            format!("#!/bin/sh\ncat >/dev/null\necho '{{\"Ok\":{parts}}}'\n"),
+        )
+        .unwrap();
+    };
+    respond(r#"["","{}","4942433002006f6b"]"#);
+    for target in ["web", "ios"] {
+        app.write(BUNDLE, "previous");
+        assert!(diagnostics(&run(&["--target", target]), 0).is_empty());
+        assert_eq!(fs::read(&previous).unwrap(), b"");
+    }
+    app.write(BUNDLE, "previous");
+    let corrupt = format!(r#"[null,"{{}}","{hex}00"]"#);
+    for malformed in [
+        &corrupt,
+        r#"[null,"{}","4942433002006f6b"]"#,
+        r#"[null,"{}","585343314942433002006f6b"]"#,
+        r#"["","{}","585343314942433002006f6b"]"#,
+    ] {
+        respond(malformed);
+        let errors = diagnostics(&run(&["--target", "ios"]), 1);
+        assert_eq!(errors[0]["id"], "contract-ts-driver");
+        assert_eq!(fs::read(&previous).unwrap(), b"previous");
+        assert_eq!(fs::read(app.0.join("app.ibc")).unwrap(), b"IBC0\x02\x00ok");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn stateless_fetch_grant_warns_on_check_and_build() {
     let app = App::new("stateless-fetch");
     let tools = install_driver(&app);

@@ -55,11 +55,21 @@ reinstalls the bundle and relaunches the app. Press Read again to see
 “ready”. Edit the return value in `modules/meter/ios/Meter.swift` and
 save. Exact names the file and links a new executable.
 
-Reuse lasts for one run of `exact dev` and covers plain Swift providers,
-including shared Apple sources. If the app also links a provider from the
-toolchain, a Swift package, a framework or a resource bundle, Exact links
-again on every save. Check the [simulator build plan](#build-for-a-phone)
-if a feature prevents linking.
+Reuse lasts for one run of `exact dev`. It covers plain Swift providers,
+including shared Apple sources, and one self-contained Swift library in
+`ios/SDK/<Product>/`. Use SwiftPM’s default source layout with Swift files
+only. For example, import `MeterKit` in `Meter.swift` and return
+`reading()` from `read`. Changing the string in
+`ios/SDK/MeterKit/Sources/MeterKit/Reading.swift` triggers a new link even
+when the provider and `modules/Package.resolved` stay the same.
+
+Exact links on every save for packages with dependencies, custom target
+paths, exclusions, build settings or resources. It builds a library that
+uses `#filePath` or another source location directive in place so it sees
+the original paths. Toolchain providers, frameworks, resource bundles
+and inputs Exact cannot verify also require a new link.
+Check the [simulator build plan](#build-for-a-phone) if a feature
+prevents linking.
 
 The installed CLI uses the simulator SDK pinned by the toolchain.
 If you built the CLI from source, keep Git and the Exact checkout available.
@@ -2286,15 +2296,18 @@ On iOS, an Attach button inside a Contract sheet can use the same
 `try await self.context.present(context) { presenter, reply in … }` as a
 button on the main page. Present the picker from `presenter` and dismiss
 only the picker before sending the reply. The pending state can disable
-the button or replace its row with a progress indicator. The picker
-stays with the nearest container from the press that is still mounted.
+the button or replace its row with a progress indicator. The same action
+can also make the button's screen `inert`, for example to open a recorder
+over it. The picker stays with the nearest container from the press that
+is still mounted.
 Give each draft its own mounted container so replacing the draft
 dismisses the picker and discards its reply.
 
-If the sheet closes before presentation, the page is covered or the
-sheet is in transition, `failure(result)` reports the code `busy` for
-a send named `result`. Start the call from a regular button. Native
-alert actions do not grant user activation.
+If the sheet closes before presentation, another page or sheet covers
+the button's page or the sheet is in transition, `failure(result)`
+reports the code `busy` for a send named `result`. Start the call from
+a regular button in the page or in a native bar. Native alert actions do
+not grant user activation.
 
 For browser authentication, declare `requires auth.redirect` and register
 a dedicated callback scheme in `host.ios.urlSchemes` or

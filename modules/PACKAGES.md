@@ -78,8 +78,43 @@ the `pushEvents` stream from `@exact/notifications`.
 For other standard streams and views, such as `networkChanges` or
 `Viewfinder`, `exact check` reports
 `contract-module-stream-unsupported` or
-`contract-module-view-unsupported`. `app.ts` cannot call a standard
-package: the web build refuses the import with `web.static-required`.
+`contract-module-view-unsupported`.
+
+## Call a package from TypeScript
+
+`app.ts` can import a package's operations and types. Each operation takes
+one options object and returns a promise. List the package and its grants in
+`app.json`, as you would for Contract.
+
+```ts
+import { getCurrentPosition } from "@exact/location";
+
+export async function whereAmI(): Promise<{ text: string }> {
+  const place = await getCurrentPosition();
+  return { text: place.coords ? `${place.coords.latitude}` : place.status };
+}
+```
+
+| Host | Operations `app.ts` can call |
+|---|---|
+| Web | Those in the table above, except the ones that need a press, plus `writePng` |
+| iOS | `getCurrentPosition`, `geolocationPermission`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `subscribePush`, `unsubscribePush`, `translate` and `translationStatus` |
+| Android | `getCurrentPosition`, `geolocationPermission`, `startAudioRecording` and `stopAudioRecording` |
+| macOS | `stopAudioRecording`, `scheduleLocal`, `translate` and `translationStatus` |
+
+An operation that needs a press runs only from a Contract action. Importing
+one, such as `openBrowser`, `readText` or `pickMedia`, reports
+`contract-ts-press`. Streams and views also stay in Contract. On iOS,
+Android, macOS and Linux, call `writeText` in Contract. On Linux, send and
+dismiss reminders there too. On iOS and macOS, start an audio recording
+there, and ask for permission to notify: `scheduleLocal` with
+`requestPermission: true` needs a press. `tapUrl` is a Contract option.
+
+You can leave out an optional field. An absent field in a reply is
+`undefined`. When a package refuses a call, its promise rejects.
+
+In `exact test`, `answer call "getCurrentPosition" with …` answers the call
+from either language.
 
 ## Add a package
 
@@ -229,8 +264,10 @@ their attributes. The plain text omits the contents of `rt` and `rp`, so
 
 `ClipboardText` is `{ text: string? }`, with no text when the clipboard
 is empty. Call `readText` from an action that a person starts, such as a
-button press. All six targets refuse the `writePng` import with
+button press. All six targets refuse a Contract import of `writePng` with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
+On the web, [call it from `app.ts`](#call-a-package-from-typescript) with a
+`Uint8Array`.
 
 ### `@exact/device`
 
@@ -907,5 +944,9 @@ The Exact 2 docs name packages that are not in this list, such as
 `@exact/health`, `@exact/nfc`, `@exact/passkeys`, `@exact/payments`,
 `@exact/purchases`, `@exact/push`, `@exact/speech-recognition` and
 `@exact/widgets`. `exact check` refuses an import from one of them with
-`contract-use-standard-unavailable`. Build an [app-owned
-module](AUTHORING.md) for one of these features.
+`contract-use-standard-unavailable`. To read one foreground position on
+iOS, Android or the web, use the [location package](#exactlocation). For
+push registration on iOS or Web Push, use the
+[notifications package](#exactnotifications). Check each package's
+[native app limits](#where-packages-run). Build an [app-owned
+module](AUTHORING.md) for the other features.
