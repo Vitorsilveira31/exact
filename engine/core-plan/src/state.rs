@@ -161,9 +161,13 @@ struct State {
     last_write_pcs: core::cell::RefCell<Vec<(SlotsId, u64)>>,
 }
 /// The route link installs the table and its destructor together.
-type MountedRoutes = Box<dyn core::borrow::Borrow<exact_core_eval::routes::Routes>>;
+type MountedRoutes = Box<dyn core::borrow::BorrowMut<exact_core_eval::routes::Routes>>;
 
 impl State {
+    fn routes_mut(&mut self) -> Option<&mut exact_core_eval::routes::Routes> {
+        Some(self.routes.as_mut()?.0.as_mut().borrow_mut())
+    }
+
     fn routing(&self) -> Option<(&exact_core_eval::routes::Routes, crate::RouteLinks)> {
         let (routes, link) = self.routes.as_ref()?;
         Some((routes.as_ref().borrow(), *link))

@@ -509,6 +509,8 @@ grow = [
   [78, "The web publisher names each module, gesture and preview script by its contents, so that apps on one origin keep their own."],
   [16, "Tasks of nested rows that are due together run from the parent to the child, and a row's task key must be a finite number."],
   [12, "Fetch the session on demand on a page whose widgets take presses. A page with a box that takes presses carries the key script for it."],
+  [16, "A page loads the location adapter, lets its permission prompt wait outside the module call queue and keeps an installed package of the same name on its own provider."],
+  [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -697,6 +699,7 @@ grow = [
   [3, "`exact check ios` warns about an HTTP source or `app.ts` that `exact dev ios` refuses beside a canvas or the app's own Swift."],
   [2, "The release result carries the report of the routes that load separately."],
   [9, "The plan of a Windows build that compiles its program names a missing linker."],
+  [10, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
 ]
 
 [[piece]]
@@ -1757,6 +1760,10 @@ grow = [
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
+  [10, "Link the location provider and name it when an iOS app cannot host a standard provider."],
+  [377, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
+  [40, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
+  [133, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
   [852, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
@@ -1842,6 +1849,7 @@ grow = [
   [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
   [288, "Apple: these lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [10, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
+  [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
 ]
 
 [[piece]]
@@ -2720,6 +2728,9 @@ grow = [
   [42, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [4, "Starts the timers of a state that arrives from another device at the current time."],
+  [5, "Files chosen on iOS before an input turned single all reach the app, and a Linux app still refuses several files for a single input."],
+  [3, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
+  [93, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
 ]
 
 [[piece]]
@@ -3940,6 +3951,7 @@ grow = [
   [21, "A capture can hand its result to a callback, so that an app answers its page without waiting for the worker."],
   [43, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [18, "A list of displays that Windows does not finish is an error, and the question before a screen picture can belong to the window that asks."],
+  [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
   [399, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
@@ -4138,6 +4150,7 @@ grow = [
   [4, "An app with a `live` source links the decoder that reads it."],
   [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [14, "Stage the location provider with its permission, and generate enum values for local calls."],
 ]
 
 [[piece]]
@@ -5462,6 +5475,7 @@ grow = [
   [69, "Paints the box of shaped labels and reports their character bounds to accessibility."],
   [20, "Hands keys that a popover declines to the session that owns it."],
   [7, "Sets the requested weight of Mac system text between regular and bold."],
+  [245, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
 ]
 
 [[piece]]
