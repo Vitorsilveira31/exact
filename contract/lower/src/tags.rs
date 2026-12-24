@@ -854,6 +854,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "yChannelSelector" => Prop(YChannelSelector),
         "feOrder" => Prop(FeOrder),
         "kernelMatrix" => Prop(KernelMatrix),
+        "kernelUnitLength" => Prop(KernelUnitLength),
         "divisor" => Prop(Divisor),
         "bias" => Prop(Bias),
         "targetX" => Prop(TargetX),
