@@ -791,7 +791,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     tail_part += "let leftKey=navigation.transition?.from?.key;\
 const leftFocus=((node,visit,path)=>{\
 for(;node&&node!==r;node=node.parentElement)path.unshift(node.dataset.k??[...node.parentElement.children].indexOf(node));\
-return ()=>visit===routeTop()[0]&&(leftKey=0,path.length)&&path.reduce((at,key)=>at&&(isNaN(key)?[...at.children].find(n=>n.dataset.k===key):at.children[key]),r);\
+return ()=>visit===routeTop()[0]&&(leftKey=0,path.length)&&path.reduce((at,key)=>at&&(key>=0?at.children[key]:[...at.children].find(n=>n.dataset.k===key)),r);\
 })(r.contains(document.activeElement)&&document.activeElement,routeTop()[0],[]);";
 
     let boxes = route_scroll::scroll_kinds(plan);
