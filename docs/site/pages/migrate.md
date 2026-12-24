@@ -176,18 +176,27 @@ g id="line":
 
 ## Keep custom video controls in full screen on the web
 
-Give the box containing the video and its buttons an `id`, such as `player`. Add `"modules": ["app-sources"]` to `app.json`. Export this function from `modules/web/index.mjs`.
+Give the container holding the video and its controls an `id`. Call `requestFullscreen` directly from the button's press action so the browser can use the gesture. No JavaScript module is needed.
 
-```js
-export async function toggleScreen(id) {
-  const box = document.getElementById(id)
-  if (document.fullscreenElement === box) await document.exitFullscreen()
-  else await box.requestFullscreen()
-  return document.fullscreenElement === box
-}
+```contract
+component App:
+  state full = false
+  action changed(fullscreen: bool):
+    full = fullscreen
+  action toggle:
+    if full:
+      exitFullscreen()
+    else:
+      requestFullscreen("player")
+  view:
+    column id="player" fullscreenchange=changed:
+      video id="clip" src="https://example.com/clip.mp4" width=320 height=180
+      button (full ? "Exit full screen" : "Full screen") press=toggle
 ```
 
-Declare `mutation result as shape bool` and call `send result = toggleScreen("player")` directly from the button's press action. The browser needs the user's activation. Read `document.fullscreenElement` each time because the user can also leave full screen with Escape.
+Let `fullscreenchange` update the label. It sends `true` when the container enters full screen and `false` when it leaves, including when the user presses Escape. If the browser declines the request, the label stays the same.
+
+To show the video alone, use `requestFullscreen("clip")` and move `fullscreenchange=changed` to the `video`. The button is then outside the full-screen element.
 
 ## Move app logic and data
 

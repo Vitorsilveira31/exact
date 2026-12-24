@@ -389,6 +389,8 @@ grow = [
   [41, "A menu shown as an automatic popover takes the keyboard focus from its button and closes when Tab leaves it, so that Enter never presses a control the menu covers."],
   [24, "Keep a web context menu open through the release of its press. WebKit and Firefox hide an automatic popover on the release of the right button that opened it, just before they send `pointerup`."],
   [79, "Size sandboxed web previews to the guest document. A message reader can set frame-sizing=\"content-height\" without letting the guest run scripts."],
+  [23, "Keep drafts with nested list rows on web routes. When an inner list shares its parent element with other outer rows, its keys can repeat in that parent."],
+  [43, "A web player can show its own element full screen and reset its controls when that ends."],
 ]
 
 [[piece]]
@@ -526,6 +528,7 @@ grow = [
   [169, "Exact build windows packs Hello and its plan into one executable and lets it admit the plan before it replaces the previous one."],
   [273, "Check, develop, build and archive an app for Windows by stamping an installed program (LLP 1271.001)."],
   [20, "Share the development loop between the Linux and Windows hosts (LLP 1271.001 D5)."],
+  [2, "A web player can show its own element full screen and reset its controls when that ends."],
 ]
 
 [[piece]]
@@ -2331,6 +2334,7 @@ grow = [
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
   [87, "A scrolling grid reuses unchanged thumbnail paths between replies while HTTP-only lists omit the array writer."],
   [35, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [57, "The engine decides from the changed rows whether a native navigation, tool or tab bar reads any of them, so that changing one text in an app with bars does not compare the whole scene."],
 ]
 
 [[piece]]
@@ -3330,6 +3334,7 @@ grow = [
   [119, "Keep per box whether its style suits the cold flex path, so that a first layout does not ask again, and store what a resize replaces once for its root and in smaller records (LLP 1186.006 D6)."],
   [170, "Release, compare and store the layouts a resize replaces with fewer steps and allocations, and keep the rows of a list as places where an edit can stop (LLP 1186, 1186.006)."],
   [3, "Hold a stretched item with a preferred ratio at the width of its content in a row of definite height, as Chromium does (LLP 1186.000 S5.7)."],
+  [212, "Choose the breaks of balanced flex lines, and resolve the gaps and limits of ordinary wrapping at the fitted width as Chromium does (LLP 1186.000 S5.3)."],
 ]
 
 [[piece]]
