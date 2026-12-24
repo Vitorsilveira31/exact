@@ -190,6 +190,10 @@ extension ExactMacAppDelegate {
             board.setString(html, forType: .html)
           }
         }
+        // A Markdown editor inserts the text of a page. This page has none.
+        func comment(_ bytes: Int) -> String {
+          "<!--" + String(repeating: "a", count: bytes - 7) + "-->"
+        }
         func heard(
           _ html: String, _ words: String, _ action: Selector = #selector(NSText.paste(_:))
         ) {
@@ -202,9 +206,9 @@ extension ExactMacAppDelegate {
         putPage("日本", "<b>日本</b>")
         heard("<b>日本</b>", "日本")
         heard("none", "日本", #selector(NSTextView.pasteAsPlainText(_:)))
-        putPage("largest page", String(repeating: "a", count: 1 << 20))
+        putPage("largest page", comment(1 << 20))
         heard("1048576", "largest page")
-        putPage("larger page", String(repeating: "a", count: (1 << 20) + 1))
+        putPage("larger page", comment((1 << 20) + 1))
         heard("none", "larger page")
         put { board.setString("words", forType: .string) }
         heard("none", "words")
