@@ -231,6 +231,52 @@ fn seeded_constant_text_nothing_reads_is_not_managed() {
     }
 }
 
+/// Only the first control has a handler. Its sibling always links the writer,
+/// so the report must follow the first control's own row (LLP 1172.011.000 §7).
+#[test]
+fn seeded_settle_is_reported_only_for_a_managed_choice() {
+    let states = "  state draft = \"2024-02-29T12:30\"\n  state on = false\n  state pick = \"a\"\n  state last = \"\"\n";
+    let actions = "  action note(text: string)\n    last = text\n  action bump\n    last = \"p\"\n";
+    let options = ":\n        option \"a\" value=\"a\"\n        option \"b\" value=\"b\"";
+    for (tag, kind, constant, bound, body) in [
+        (
+            "input",
+            " type=\"checkbox\"",
+            "checked=true",
+            "checked=on",
+            "",
+        ),
+        ("select", "", "value=\"b\"", "value=pick", options),
+        (
+            "input",
+            " type=\"datetime-local\"",
+            "value=\"2024-02-29T12:30\"",
+            "value=draft",
+            "",
+        ),
+    ] {
+        let settles = |field: &str| {
+            let (html, needs) = published(
+                states,
+                actions,
+                &format!(
+                    "      {tag}{kind} {field} aria-label=\"Choice\"{body}\n      input value=draft aria-label=\"Bound\"\n      text last\n"
+                ),
+            );
+            assert!(html.contains("function controlRepair("), "{html}");
+            let marked = html.contains(&format!("{{tag:'{tag}',control:1,key:'n1'"))
+                || html.contains("n1._control=1");
+            let settles = needs.iter().any(|part| part == "settle");
+            assert_eq!(settles, marked, "{tag}{kind} {field}");
+            settles
+        };
+        assert!(!settles("keydown=note"));
+        assert!(!settles(&format!("{constant} keydown=note blur=bump")));
+        assert!(settles(&format!("{constant} press=bump")));
+        assert!(settles(&format!("{bound} keydown=note")));
+    }
+}
+
 #[test]
 fn single_line_writer_follows_managed_controls() {
     let actions = "  state draft = \"\"\n  action edit(v: string)\n    draft = v\n";

@@ -230,7 +230,7 @@ pub(crate) fn refuses_action(plan: &Plan) -> bool {
     *plan.facts.refused_action.get_or_init(|| {
         if plan.router.is_some()
             || crate::resource::independent_live(plan)
-            || crate::height_drag::releases(plan)
+            || crate::height_drag::selected(plan).is_some()
         {
             return false;
         }

@@ -354,10 +354,12 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
 #[test]
 fn boot_samples_only_opening_field_types() {
     let boot = |markup| {
+        let drawings = super::Pressed::default();
         super::boot(
             "runtime",
             &[("home", "home")],
             false,
+            drawings,
             Default::default(),
             markup,
         )
@@ -1322,6 +1324,9 @@ component ArticlePage(slug: string):
         "shared module publication ({total} B) must be < half of monolithic ({whole} B)"
     );
 }
+
+#[path = "data_split_icon_tests.rs"]
+mod icons;
 
 #[test]
 fn nested_tab_stacks_read_the_tab_beyond_the_panel_and_condition() {

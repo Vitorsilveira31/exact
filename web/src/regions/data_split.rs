@@ -16,8 +16,9 @@
 use super::{chunk, cold, data_arms::GROUP, Files};
 use crate::control::ColdControls;
 use crate::control_emission::{optional, pick};
+use crate::projection::props::artwork::{pressed, Pressed};
 use crate::{census::Census, plan::Plan, resource};
-use exact_kernel_style::{NodeType, PropId};
+use exact_kernel_style::PropId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -40,6 +41,7 @@ const SCRIPT_END: &str = "})();</script>";
 fn runtime(
     library: Option<&str>,
     mouse: bool,
+    drawings: Pressed,
     checkbox: bool,
     media: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
@@ -141,7 +143,7 @@ fn runtime(
             "if({present}(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
-            "{rewind}{after}{early}",
+            "{rewind}{after}{redrawn}{early}",
             "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
@@ -154,6 +156,13 @@ fn runtime(
             "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
         ),
         event = pick(mouse || media, ",e"),
+        // The activation can draw an icon again, under the same parent. The new icon has the
+        // printed one's key with a prefix.
+        // Find it before a media event or a press can change the image again.
+        redrawn = pick(
+            drawings.redrawn,
+            "for(const h of held)if(!h[0].isConnected)h[0]=[...h[3].children].find(c=>c.dataset.k==='svg:'+h[0].dataset.k)??h[0];"
+        ),
         send = pick(media, "if(e?.call)e();else "),
         // The first snapshot was restored before activation. Keep any writes its actions made.
         initial = pick(media, "=first"),
@@ -163,8 +172,18 @@ fn runtime(
             checkbox && media,
             "if(n.type==='checkbox'&&!open(n))change(n,n.value,!n.checked);else "
         ),
-        enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
-        click = crate::active::events::replay_click(mouse),
+        enabled = if drawings.in_control {
+            "&&!n.closest(':disabled,[inert]')"
+        } else if mouse {
+            "&&!n.closest(':disabled')"
+        } else {
+            ""
+        },
+        click = if drawings.any && !mouse {
+            "click?.()"
+        } else {
+            crate::active::events::replay_click(mouse)
+        },
         library = library.unwrap_or_default(),
         begin = begin,
         export = export,
@@ -215,13 +234,17 @@ pub(crate) fn tab_panel_active_expr(
 /// The inline boot, around the runtime's address and the document's routes, each with its
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
-/// it was pressed, and a failed fetch refuses the presses held until then. It keeps the media
-/// events, which do not happen again. A callback carries its own target. Hold it on the root
-/// so replay never looks for a replacement when its original element is gone.
+/// it was pressed, and a failed fetch refuses the presses held until then. Artwork can be
+/// replaced when a shared component mounts or an earlier press changes an image source.
+/// Keep its original control. An HTML element inside a drawing keeps its own press.
+/// The boot keeps the media events, which do not happen again. A callback carries its own
+/// target. Hold it on the root so replay never looks for a replacement when its original
+/// element is gone.
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
     mouse: bool,
+    drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
 ) -> String {
@@ -234,10 +257,17 @@ fn boot(
     let runtime = resource::quote(runtime);
     let open =
         format!("Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))");
-    capture("", &open, mouse, cold, markup)
+    capture("", &open, mouse, drawings, cold, markup)
 }
 
-fn capture(setup: &str, open: &str, mouse: bool, cold: ColdControls, markup: &[u8]) -> String {
+fn capture(
+    setup: &str,
+    open: &str,
+    mouse: bool,
+    drawings: Pressed,
+    cold: ColdControls,
+    markup: &[u8],
+) -> String {
     let media = cold.media;
     let logged = cold.media_log && cold.edits();
     // Only fields in the opening markup can receive edits before activation.
@@ -260,7 +290,7 @@ fn capture(setup: &str, open: &str, mouse: bool, cold: ColdControls, markup: &[u
         concat!(
             "<script>{{{setup}const s=document.currentScript,r=s.parentNode,d=e=>{{",
             "if(e){{if(e.target.closest('a[href]'))return;",
-            "e.preventDefault();e.stopImmediatePropagation();d.held.push([e.target,d.values(){event}]);}}",
+            "e.preventDefault();e.stopImmediatePropagation();{icon}d.held.push([{pressed},d.values(){event}]);}}",
             "{open}.catch(e=>{{{refuse};console.error(e)}})}};",
             "d.values=()=>{snapshot}{values}{end};",
             "{take}{defer}d.held=[];r.addEventListener('click',d,true);d()}}",
@@ -275,7 +305,16 @@ fn capture(setup: &str, open: &str, mouse: bool, cold: ColdControls, markup: &[u
         end = pick(logged, ",{end:r._log.length})"),
         defer = pick(cold.deferred_media, "d.defer=true;"),
         take = pick(media, "r._boot=send=>d.held?.[0]&&d.held.push([r,d.values(),send]);"),
-        event = pick(mouse, ",e"),
+        icon = pick(
+            drawings.fallback,
+            "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
+        ),
+        pressed = if drawings.fallback { "n" } else { "e.target" },
+        event = match (drawings.redrawn, mouse) {
+            (true, _) => ",e,n.parentNode",
+            (_, true) => ",e",
+            _ => "",
+        },
         setup = setup,
         open = open,
         values = values,
@@ -305,6 +344,7 @@ fn shell_boot(
     manifest: &str,
     codec: &str,
     mouse: bool,
+    drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
 ) -> String {
@@ -332,7 +372,7 @@ fn shell_boot(
         "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n]))])",
         ".then(([m])=>m.default(s,names,d,regionPaths))})"
     );
-    capture(&setup, open, mouse, cold, markup)
+    capture(&setup, open, mouse, drawings, cold, markup)
 }
 
 /// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
@@ -571,13 +611,8 @@ pub(crate) fn split(
         }
     }
     let manifest = serde_json::to_string(&templates).unwrap();
-    // SVG descendants have no click() method. Dispatch the original mouse data so
-    // the click can bubble through a button before the next held event.
-    let mouse = plan.takes_mouse_record()
-        || media
-            && plan
-                .view_nodes()
-                .any(|(_, node)| node.node_type == NodeType::Svg as u8);
+    let drawings = pressed(plan);
+    let mouse = drawings.in_control || plan.takes_mouse_record();
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
@@ -586,6 +621,7 @@ pub(crate) fn split(
     let mut source = runtime(
         library.as_deref(),
         mouse,
+        drawings,
         checkbox,
         media,
         &groups,
@@ -660,9 +696,11 @@ pub(crate) fn split(
         }
         let markup = &html[..range.start];
         let boot = if let Some(codec) = &census.shell_codec {
-            shell_boot(plan, &runtime, &manifest, codec, mouse, cold, markup)
+            shell_boot(
+                plan, &runtime, &manifest, codec, mouse, drawings, cold, markup,
+            )
         } else {
-            boot(&runtime, &routes, mouse, cold, markup)
+            boot(&runtime, &routes, mouse, drawings, cold, markup)
         };
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
