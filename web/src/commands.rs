@@ -482,9 +482,11 @@ pub(crate) fn other_host(plan: &Plan, ops: &[Instruction], at: usize) -> bool {
         [.., page, name, not] if not.op == Not => {
             (field(page, name) == Some("canSharePictures")).then_some((page.pc, true))
         }
-        [.., page, name, host, same] if host.op == Str && matches!(same.op, Eq | Ne) => {
-            let web = plan.str(exact_plan::StrId(host.args[0] as u32)) == "web";
-            (field(page, name) == Some("platform")).then_some((page.pc, web == (same.op == Eq)))
+        [.., a, b, c, same] if matches!(same.op, Eq | Ne) => {
+            let (host, page, name) = if a.op == Str { (a, b, c) } else { (c, a, b) };
+            let web = host.op == Str && plan.str(exact_plan::StrId(host.args[0] as u32)) == "web";
+            (host.op == Str && field(page, name) == Some("platform"))
+                .then_some((a.pc, web == (same.op == Eq)))
         }
         _ => None,
     };
@@ -1233,6 +1235,7 @@ component App:
             ),
             format!("if !page.canSharePictures:\n      {text}\n    else:\n      {picture}"),
             format!("if page.platform == \"ios\":\n      {picture}\n    else:\n      {text}"),
+            format!("if \"ios\" == page.platform:\n      {picture}"),
             format!("if page.platform != \"web\":\n      if page.canShare:\n        {picture}"),
             format!("if page.platform == \"web\":\n      {text}\n    else:\n      {picture}"),
         ] {
@@ -1247,6 +1250,8 @@ component App:
             format!("if page.platform == \"web\":\n      {picture}"),
             format!("if page.platform != \"web\":\n      {text}\n    else:\n      {picture}"),
             format!("if (page.canShare ? true : page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare || page.canSharePictures):\n      {picture}"),
+            format!("if (page.canShare && !page.canSharePictures):\n      {text}\n    else:\n      {picture}"),
             format!("if !(page.canShare ? false : page.canSharePictures):\n      {picture}"),
             format!("if (page.canShare ? \"ios\" : page.platform) == \"ios\":\n      {picture}"),
         ] {

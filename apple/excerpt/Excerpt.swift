@@ -14,7 +14,7 @@ struct ShareExcerpt {
   func item(_ text: String) -> Any {
     guard !html.isEmpty else { return text }
     let charset: String.CompareOptions = [.regularExpression, .caseInsensitive]
-    let declares = html.range(of: "<meta[^>]*charset", options: charset) != nil
+    let declares = html.range(of: "<meta[^>]*\\bcharset\\s*=", options: charset) != nil
     let page = (declares ? "" : "<meta charset=\"utf-8\">") + html
     let provider = NSItemProvider()
     // A receiver takes the first type that it knows.

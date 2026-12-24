@@ -82,11 +82,13 @@ fn mac_editor_reports_a_paste_only_where_it_can() {
             assert_eq!(swift.contains("board.changeCount"), linked);
         }
     }
-    let whole = contract::compile(
-        "type Saved = { ok: bool }\ncomponent App:\n  mutation keep as shape Saved\n  action pasted(e: ClipboardEvent):\n    send keep = store(e)\n  view:\n    textarea aria-label=\"Note\" paste=pasted\n",
-    )
-    .unwrap();
-    assert!(exact_core_plan::paste_html_required(&whole));
+    for sent in ["e", "[e]"] {
+        let whole = contract::compile(&format!(
+            "type Saved = {{ ok: bool }}\ncomponent App:\n  mutation keep as shape Saved\n  action pasted(e: ClipboardEvent):\n    send keep = store({sent})\n  view:\n    textarea aria-label=\"Note\" paste=pasted\n"
+        ))
+        .unwrap();
+        assert!(exact_core_plan::paste_html_required(&whole), "{sent}");
+    }
     let area = app(r#"textarea aria-label="Note" paste=pasted"#);
     let refusals = admit_plan(&area, dir.path(), true).err().unwrap();
     assert!(

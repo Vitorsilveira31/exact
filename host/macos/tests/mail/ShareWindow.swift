@@ -72,7 +72,7 @@ extension ExactMacAppDelegate {
     precondition(second.count == 1 && (second[0] as? NSImage)?.size.width == 80)
     let quote = press("excerpt").items
     until("next quote") { host.snapshot!.text(find("quote")!) == "Quote 次" }
-    checkExcerpt(quote, ["<meta charset=\"utf-8\"><b>日本</b>", "日本"])
+    checkExcerpt(quote, ["<meta charset=\"utf-8\"><meta name=a content=charset><b>日本</b>", "日本"])
     checkExcerpt(press("excerpt").items, ["<meta charset=UTF-8><b>次</b>", "次"])
     let last = press("invalid").items
     precondition(last as? [String] == ["After"])

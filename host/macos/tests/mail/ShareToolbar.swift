@@ -35,6 +35,12 @@ extension ExactMacAppDelegate {
         fatalError("\(name) opened at \(picker.rect) of \(String(describing: picker.source))")
       }
     }
+    func offered(_ entry: NSMenuItem) -> Bool {
+      let menu = NSMenu()
+      menu.addItem(entry.copy() as! NSMenuItem)
+      menu.update()
+      return menu.items[0].isEnabled
+    }
     until("reader") { find("icon-reader", in: host) != nil }
     check("words-reader", in: first, of: host)
     check("icon-reader", in: first, of: host)
@@ -67,5 +73,11 @@ extension ExactMacAppDelegate {
     guard picker.source === content,
       edge == NSRect(x: page.maxX - 1, y: page.maxY - 1, width: 1, height: 1)
     else { fatalError("overflow opened at \(edge) of \(page)") }
+    precondition(offered(entry))
+    precondition(other.performAccessiblePress(find("stop-reader", in: other)!))
+    until("disabled entry") {
+      item("icon-reader", in: second, of: other)
+        .map { !offered($0.menuFormRepresentation!) } == true
+    }
   }
 }

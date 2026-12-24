@@ -2,7 +2,7 @@ component App:
   state rows = range(80)
   state wide = false
   state quote = "日本"
-  state head = ""
+  state head = "<meta name=a content=charset>"
   action sendPicture(name: string):
     share(title="山", text="Look 🏔", url="https://example.org/", files=[name])
   action resize:

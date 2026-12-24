@@ -124,7 +124,7 @@ pub(super) fn call(
 }
 
 /// Whether the app can read the HTML of a paste: some value's `html`, or an event that it sends to
-/// a source whole. A host reads the clipboard's HTML only where the plan's `ClipboardEvent` has the
+/// a source, whole or inside another value. A host reads the clipboard's HTML only where the plan's `ClipboardEvent` has the
 /// field.
 pub(crate) fn reads_paste_html(file: &File, types: &contract_types::Types) -> bool {
     let components = file.components.iter().chain(&file.members);
@@ -133,5 +133,5 @@ pub(crate) fn reads_paste_html(file: &File, types: &contract_types::Types) -> bo
         .any(|e| matches!(e, Expr::Member(_, field, _) if field == "html"))
         || (types.components.iter().flat_map(|c| c.sources.values()))
             .flat_map(|(params, _)| params)
-            .any(|ty| matches!(ty, Ty::Record(name) if name == "ClipboardEvent"))
+            .any(|ty| crate::sites::carries("ClipboardEvent", ty, &types.shapes))
 }
