@@ -44,6 +44,8 @@ impl IosAdmissionRefusal {
     }
 }
 
+const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offset. Remove the timeline declarations to use timed keyframes, or target iOS.";
+
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
@@ -55,6 +57,12 @@ pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a n
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("value.style.animation_timeline", r#"On iOS, give the scroller a name with `scroll-timeline="--feed y"` and use `animation-timeline="--feed"` on the animated view."#),
+        ("style.animation_timeline", TIMELINE_HINT),
+        ("style.animation_range", TIMELINE_HINT),
+        ("style.scroll_timeline_name", TIMELINE_HINT),
+        ("style.scroll_timeline_axis", TIMELINE_HINT),
+        ("style.timeline_scope", TIMELINE_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
@@ -505,8 +513,15 @@ pub fn check_ios_plan(
             message,
             None,
         ));
+        // Package resolution would report the invalid mode again. Check links
+        // with the same provider declarations as the iOS build plan.
+        if let Err(message) = exact_apple_stamp::classify::check_protocols(app_dir, &manifest, plan)
+        {
+            refusals.push(app_error(Some("protocol_handlers".into()), message, None));
+        }
     } else if !requests.hatches.is_empty()
         || !requests.uses.is_empty()
+        || manifest.json.get("protocol_handlers").is_some()
         || (!is_origin
             && (link::plan_uses_native_views(plan)
                 || local::has_calls(plan)
@@ -808,6 +823,7 @@ impl From<local::ViewRefusal> for IosAdmissionRefusal {
                 );
                 (key, Some(hint))
             }
+            RefusalCause::ProtocolHandler => ("protocol_handlers".into(), None),
             RefusalCause::Configuration => ("host.ios.native-views.configuration".into(), None),
         };
         Self {
