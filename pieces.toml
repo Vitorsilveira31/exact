@@ -525,6 +525,7 @@ grow = [
   [18, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
   [86, "Give a covered web page no room beside the page on top. An `outlet` draws the pages of a stack one after another."],
   [4, "The reserved data- words have a file of their own, with its header and imports."],
+  [47, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
 ]
 
 [[piece]]
@@ -1786,6 +1787,7 @@ grow = [
   [7, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [176, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
   [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
+  [14, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
 ]
 
 [[piece]]
@@ -2760,7 +2762,7 @@ grow = [
   [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
   [63, "The plan queries stand one a line, so two features that add one do not conflict."],
-  [17, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
 ]
 
 [[piece]]
@@ -4136,7 +4138,6 @@ grow = [
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
   [2, "Only an app that names a button's titles links their layout."],
-  [30, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
 ]
 
 [[piece]]
@@ -4183,7 +4184,7 @@ grow = [
   [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [14, "Stage the location provider with its permission, and generate enum values for local calls."],
-  [9, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [3, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
 ]
 
 [[piece]]

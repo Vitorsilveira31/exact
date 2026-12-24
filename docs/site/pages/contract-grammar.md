@@ -684,7 +684,7 @@ component App:
 | Clause | Meaning |
 | --- | --- |
 | `when cond` | Asks only while the condition is true. |
-| `with a, b` | Passes these values as further arguments. |
+| `with a, b` | Passes these values as further arguments. A change asks again even at the same address. While the same request shows as pending, it finishes first. One or more changes during that read trigger one more read with the latest values. A change replaces a quiet poll immediately. |
 | `for x in xs key=x` | One request for each item. It excludes `with`, `when` and `else`. |
 | `pages … limit N` | Reads a list page by page, up to `N` pages. `more` asks for the next one. It excludes `with`, `else`, `keep` and `for`. |
 | `else empty(…)`, `else source(…)` | The value until the first answer: a zero record with optional field overrides (`empty(field=val)`), or a fallback source call. |

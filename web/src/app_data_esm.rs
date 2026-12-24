@@ -1287,7 +1287,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         } else if crate::mutation::repeat_page_gates(plan) {
             // Settle key changes before release. A prior current() check
             // must not send an obsolete reply under a new identity.
-            let rows = if plan.resource_pages.is_empty() {
+            let rows = if !crate::resource::sources::tracks_inputs(plan) {
                 "do{changed=false;for(const r of resources){"
             } else {
                 "do{changed=false;for(const [index,r]of resources.entries()){"

@@ -24,6 +24,11 @@ pub const LIVE_READS: &str = ".with_live_reads()";
 /// Archive marker for `live` sources, after the marker for functions.
 pub const LIVE_SUFFIX: &str = "+live";
 
+/// Select coalesced HTTP reads for a fixed product or a session archive.
+pub const REREADS: &str = "// HTTP rereads\n";
+/// Marker after the optional live source marker in an archive.
+pub const REREAD_SUFFIX: &str = "+rereads";
+
 /// Archives select their reader before the product links are available.
 pub const fn archive(paged: bool, defaults: bool) -> &'static str {
     match (paged, defaults) {
