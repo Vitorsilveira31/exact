@@ -246,6 +246,9 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::KeepMounted => Elsewhere("windowed rows retain requested keys"),
         P::IntersectMargin => Attribute("data-exact-intersect-margin", Printer::String, Target::Any),
         P::ReachMargin => List("data-exact-margin", Printer::String),
+        P::TextReservation => {
+            Attribute("data-exact-titles", Printer::String, Target::Html("div"))
+        }
         P::ButtonStyle => Inert("native button appearance is supplied by authored CSS on the web"),
         P::Destructive => Attribute("data-destructive", Printer::Boolean, Target::Html(&["button"])),
         P::GroupedRowSeparator => GroupedRow(crate::grouped::ROW),
@@ -290,7 +293,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::MediaTitle | P::MediaArtist | P::MediaAlbum | P::MediaArtwork | P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::ListRows | P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
-        P::Start | P::End | P::TextReservation |
+        P::Start | P::End |
         P::Decorations | P::DecorationStyles | P::Partition | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::Orientationlock |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |

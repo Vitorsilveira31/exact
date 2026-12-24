@@ -503,7 +503,7 @@ grow = [
   [13, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [52, "The web publisher follows pane keys through conditions and component props so covered pages stay inert and browser history restores focus inside the active page."],
   [289, "The web publisher shares repeated component arguments, loop keys and parsed paths while keeping row state independent and refusing invalid edits after reload."],
-  [121, "Web menus focus the requested item even when it loads later, shared buttons respect toolbar key handlers, and Tab returns to the checked radio or selected tab."],
+  [8, "A published button is as wide as the longest title it can show before any script runs."],
 ]
 
 [[piece]]
@@ -2707,6 +2707,7 @@ grow = [
   [219, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
   [78, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [56, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [92, "A button keeps the width of the longest title it can show when its title or its language changes."],
 ]
 
 [[piece]]
@@ -3832,6 +3833,7 @@ grow = [
   [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
   [12, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [51, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [10, "A button hands the titles it can show to the layout."],
 ]
 
 [[piece]]
@@ -4075,6 +4077,7 @@ grow = [
   [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
+  [2, "Only an app that names a button's titles links their layout."],
 ]
 
 [[piece]]
@@ -4416,7 +4419,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1095
+ceiling = 1096
 
 [[piece]]
 path = "host/windows/app"
@@ -4988,6 +4991,7 @@ grow = [
   [12, "Apps can load iOS select options from data and preserve choices by value, while fixed iOS builds and hosts without changing menus refuse lists they cannot display."],
   [13, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
   [1, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [1, "The host admits the titles a button can show."],
 ]
 
 [[piece]]
@@ -5434,6 +5438,7 @@ grow = [
   [8, "A `textarea` on macOS draws its own background, border and corners."],
   [2, "A pill on macOS has round ends with no line beside them in a snapshot."],
   [10, "An `image` on macOS shows an SVG file from `assets/`."],
+  [1, "A Mac app links the layout of a button's other titles only when it names some."],
 ]
 
 [[piece]]

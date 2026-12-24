@@ -1182,3 +1182,13 @@ fn a_dialog_leaves_its_position_to_the_browser() {
         .0
         .contains("position:absolute"));
 }
+
+/// A live `time` keeps the texts it can show in the same property. They are no button's titles.
+#[test]
+fn a_live_time_prints_no_button_titles() {
+    let props::Disposition::Attribute(_, _, target) = props::disposition(P::TextReservation) else {
+        panic!("the titles need an attribute");
+    };
+    assert!(target.accepts("div", nodes::HTML));
+    assert!(!target.accepts("time", nodes::HTML));
+}

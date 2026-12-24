@@ -165,6 +165,8 @@ pub struct CoreLayoutDriver {
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Measurement candidates for live times and fallback titles for native pop-ups.
     reservations: BTreeMap<SlotId, Rc<str>>,
+    /// Whether a caption has had a reservation. Until then no button looks for one.
+    names_titles: bool,
     /// Optional multi-run styled spans attached to Tier-1 text leaves (LLP 1186.005 D1).
     text_runs: BTreeMap<SlotId, Rc<[OwnedTextRun]>>,
     /// The document root viewport, mirrored into out-of-flow modal dialog blocks.
@@ -465,6 +467,7 @@ impl CoreLayoutDriver {
             default_viewport: None,
             intrinsic: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            names_titles: false,
             text_runs: BTreeMap::new(),
             viewport_space: Constraints::default(),
             viewport_space_before: None,
@@ -539,10 +542,11 @@ impl CoreLayoutDriver {
             }
             if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
                 let text = meta.text.trim();
+                let listed = self.looks_for_titles() && self.reservations.contains_key(&child);
+                if first_caption_font.is_none() && (listed || !text.is_empty()) {
+                    *first_caption_font = Some(font_size(meta.kind, &meta.style));
+                }
                 if !text.is_empty() {
-                    if first_caption_font.is_none() {
-                        *first_caption_font = Some(font_size(meta.kind, &meta.style));
-                    }
                     if !label.is_empty() {
                         label.push(' ');
                     }
