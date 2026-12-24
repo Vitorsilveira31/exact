@@ -225,6 +225,7 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
 pub type ActionError = exact_core::vm::action::ActionFault<ActionsId, EventError, Trap>;
 
 mod actions;
+pub use actions::mouse_record;
 use actions::resolve_action_prop;
 #[cfg(exact_host_appkit)]
 pub use actions::HistoryStep;
@@ -1478,16 +1479,3 @@ mod sibling_tests;
 mod settings_tests;
 #[cfg(test)]
 mod update_wait_tests;
-
-/// Contract MouseEvent fields in declaration order. A non-pointer press uses zeroes.
-pub fn mouse_record(flags: u8, x: f64, y: f64, detail: f64) -> Value {
-    Value::record(vec![
-        Value::Bool(flags & 1 != 0),
-        Value::Bool(flags & 2 != 0),
-        Value::Bool(flags & 4 != 0),
-        Value::Bool(flags & 8 != 0),
-        Value::Number(x),
-        Value::Number(y),
-        Value::Number(detail),
-    ])
-}

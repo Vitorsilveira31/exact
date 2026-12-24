@@ -1197,7 +1197,23 @@ impl Loader<'_, '_> {
             }
         }
         self.splice_members();
-        Ok((self.merge(), scopes))
+        let mut file = self.merge();
+        if let Some(map) = self
+            .sources
+            .views
+            .values_mut()
+            .find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
+        {
+            if crate::package_views::map_layers(&file, &map.tag) {
+                use exact_module_schema::local::maps;
+                map.extension = map.extension.replacen(maps::CAMERA, maps::OVERLAYS, 1);
+            }
+            for component in &mut file.components {
+                crate::package_views::map_children(map, &mut component.view)
+                    .map_err(|e| vec![e])?;
+            }
+        }
+        Ok((file, scopes))
     }
 
     fn merge(&mut self) -> File {

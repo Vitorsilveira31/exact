@@ -189,8 +189,6 @@ pub enum Seed {
 pub enum Refusal {
     /// The app's source or manifest prevents verification.
     NoApp(String),
-    /// An operation reached by the walk needs a provider outside its world.
-    Unanswered(String),
     /// Neither hostless model admits the plan.
     Unsupported(String),
     /// The walk or the receipt failed.
@@ -354,10 +352,9 @@ fn walked(
         }
         _ => walk::walk(&development, &mut world, &roots, &context, options),
     }
-    .map_err(|error| match world.unanswered {
-        Some(source) => Refusal::Unanswered(source),
-        None if compiled.verification_refused() => Refusal::Unsupported(error),
-        None => Refusal::Failed(error),
+    .map_err(|error| match compiled.verification_refused() {
+        true => Refusal::Unsupported(error),
+        false => Refusal::Failed(error),
     })?;
     let sessions =
         TestApp { suite: (!collection).then_some(suite), ..TestApp::new(app, &carrying) };
@@ -375,6 +372,16 @@ fn walked(
     for test in &tests {
         options.wanted()?;
         props.push(authored::check(test, sessions, supplied && calls, &journal));
+    }
+    if !world.unanswered.is_empty() {
+        let sources = Vec::from_iter(world.unanswered).join(", ");
+        props.push(Claim::authored(
+            "native-calls".into(),
+            Outcome::Unknown {
+                obligation: format!("a build for the target platform that runs {sources}"),
+            },
+            "the walk left these calls waiting for an answer. Tests cover their replies with `answer call`".into(),
+        ));
     }
     let engine = match options.built {
         Built::Development if compiled.preview_refused() => UIKIT_MODEL,

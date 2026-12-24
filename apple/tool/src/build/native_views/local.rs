@@ -313,6 +313,9 @@ fn resolve_packages(
             Some(Library::new(&schema, folder, provider.library)?)
         };
         let mut bindings = String::new();
+        if id == local::MAPS_PROVIDER && !local::maps::has_layers(plan) {
+            bindings.push_str("typealias MapSurface = MapCamera\n");
+        }
         let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
         if library.is_none() {
             for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {

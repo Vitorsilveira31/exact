@@ -20,6 +20,7 @@ use std::time::Instant;
 #[path = "lookup.rs"]
 mod lookup;
 pub use lookup::{lookup, provenance};
+mod frames;
 mod selection;
 mod unsaved;
 mod web_test;
@@ -416,11 +417,20 @@ fn other(answered: Hosted) -> Diagnostic {
 /// The requests outstanding on the request's host, or the engine.
 fn listed(r: &Request, client: &Client) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
     r.host
-        .map_or_else(|| outstanding(client), |h| host_requests(client, h))
+        .map_or_else(|| outstanding(client), |h| host_requests(client, h, false))
 }
 
-fn host_requests(client: &Client, host: &str) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
-    match on(client, host, Record::Requests)? {
+fn host_requests(
+    client: &Client,
+    host: &str,
+    live: bool,
+) -> Result<Vec<Work<CapabilityInfo>>, Diagnostic> {
+    let read = if live {
+        Record::LiveRequests
+    } else {
+        Record::Requests
+    };
+    match on(client, host, read)? {
         Hosted::Requests(work) => Ok(work),
         answered => Err(other(answered)),
     }
@@ -428,7 +438,10 @@ fn host_requests(client: &Client, host: &str) -> Result<Vec<Work<CapabilityInfo>
 
 /// An open, input or reply on a host, and what the host released and cancelled since.
 fn step(client: &Client, host: &str, record: Record) -> Done {
-    let before: Vec<u64> = (host_requests(client, host)?.iter())
+    // An ordinary requests read can launch a replayable host before a drag is refused.
+    let live = record.needs_live_host();
+    let before: Vec<u64> = host_requests(client, host, live)?
+        .iter()
         .map(|w| w.capability.ticket)
         .collect();
     let mut position = None;
@@ -473,7 +486,7 @@ fn step(client: &Client, host: &str, record: Record) -> Done {
         }
         _ => None,
     };
-    let after = host_requests(client, host)?;
+    let after = host_requests(client, host, live)?;
     let new = |w: &&Work<CapabilityInfo>| !before.contains(&w.capability.ticket);
     let released: Vec<Value> = after.iter().filter(new).map(released).collect();
     let (Hosted::Cancelled(cancelled), Hosted::Url(url)) = (
@@ -703,6 +716,29 @@ pub fn type_text(request: &Request) -> Outcome {
 /// Scroll only a container; the answer states its clamped position.
 pub fn scroll(request: &Request) -> Outcome {
     use exact_engine_api::ScrollMotion;
+    if let Some(duration_ms) = request.integer("drag-ms") {
+        let by = request.string("by").and_then(|n| n.parse::<f64>().ok());
+        let (Some("ios"), None, Some(by)) = (
+            request.host,
+            request.string("to"),
+            by.filter(|n| n.is_finite() && *n != 0.),
+        ) else {
+            return conflicting(
+                "Use `scroll ios <test-id> --by <nonzero distance> --drag-ms <ms>`.",
+            );
+        };
+        return run(request, |r, client| {
+            step(
+                client,
+                "ios",
+                Record::Drag {
+                    test_id: target(r).into(),
+                    by,
+                    duration_ms: duration_ms as u32,
+                },
+            )
+        });
+    }
     let motion = match (request.string("to"), request.string("by")) {
         (Some("start"), None) => ScrollMotion::Start,
         (Some("end"), None) => ScrollMotion::End,
@@ -1239,6 +1275,12 @@ fn session_name(r: &Request) -> String {
 /// The record of the last turn, the turn a checkpoint ends at, or every turn after it, as
 /// lines (LLP 1172.025 A3). It reads; it moves no checkpoint.
 pub fn turns_recorded(request: &Request) -> Outcome {
+    if request.host.is_some()
+        || request.string("frames").is_some()
+        || request.string("scroll").is_some()
+    {
+        return frames::record(request);
+    }
     run(request, |r, client| {
         let range = match (r.target.clone(), r.flag("since")) {
             (None, false) => Range::Last,

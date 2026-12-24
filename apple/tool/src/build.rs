@@ -538,7 +538,7 @@ fn build_at(
         let media = hooks.video || own.config.playback.audio;
         let input_controls =
             hooks.slider || hooks.switch_control || hooks.file_picker || hooks.date_picker.any();
-        hooks.press_detail = reloadable || plan.takes_mouse_record();
+        hooks.press_detail = reloadable || plan.reads_mouse_record();
         own.config.press_detail = hooks.press_detail;
         let direct_input =
             hooks.press_detail || hooks.alerts || hooks.hrefs || hooks.hover || hooks.refresh;

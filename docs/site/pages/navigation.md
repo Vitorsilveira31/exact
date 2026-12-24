@@ -85,6 +85,8 @@ component Search:
         text "Search" role="heading" aria-level=1
 ```
 
+The screens of a stack share the `outlet`. Give the outermost element of each one `position="absolute"` and `inset=0`, as here. On the web, the screen below keeps its place in the layout, so a screen without them starts beneath it, after a blank gap.
+
 This app passes `exact check` on the web, iOS, macOS and Android. For Linux, remove `split width=320 minWidth=700 empty=NoMessage`, the route's `modal` and the column's `navigationPresentation="modal"`.
 
 `follow` replaces an open message at the top of the stack, so `back(nav)` returns to the list. The browser keeps its own history. After you follow links to two messages, the browser's Back button returns to the first message.
