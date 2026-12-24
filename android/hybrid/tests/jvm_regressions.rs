@@ -1,6 +1,8 @@
 //! The hybrid JVM check compiles the full host and its stubs against Android 36.
 //! The app file reader needs only the JDK and Kotlin.
 
+#[path = "jvm/audio_host.rs"]
+mod audio_host;
 #[path = "jvm/tools.rs"]
 mod tools;
 
@@ -1130,46 +1132,7 @@ object PlainStubParityTest {
         "unexpected HttpTransportTest output: {http_stdout}"
     );
 
-    // The players run against a `MediaPlayer` that records its calls.
-    let audio_classes = stage.0.join("audio-classes");
-    fs::create_dir(&audio_classes).unwrap();
-    let jvm = root.join("android/hybrid/tests/jvm");
-    let mut audio_stubs = vec![jvm.join("nv_stubs/android/util/Log.java")];
-    collect_files(&jvm.join("audio_stubs"), "java", None, &mut audio_stubs);
-    run_checked(
-        jdk.command("javac")
-            .args(["--release", "17", "-cp"])
-            .arg(&run_cp)
-            .arg("-d")
-            .arg(&audio_classes)
-            .args(&audio_stubs),
-        "javac audio stubs",
-    );
-    let audio_cp = std::env::join_paths(
-        std::iter::once(audio_classes.clone()).chain(std::env::split_paths(&run_cp)),
-    )
-    .unwrap();
-    run_checked(
-        kotlinc()
-            .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-            .arg(&audio_cp)
-            .arg("-Xfriend-paths=".to_owned() + full_classes.to_str().unwrap())
-            .arg(jvm.join("AudioHostTest.kt"))
-            .arg("-d")
-            .arg(&audio_classes),
-        "kotlinc AudioHostTest",
-    );
-    let audio_stdout = run_checked(
-        jdk.command("java")
-            .arg("-cp")
-            .arg(&audio_cp)
-            .arg("exact.android.AudioHostTest"),
-        "java AudioHostTest",
-    );
-    assert!(
-        audio_stdout.contains("AudioHostTest passed"),
-        "unexpected AudioHostTest output: {audio_stdout}"
-    );
+    audio_host::check(&kotlinc, &jdk, &stage.0, &run_cp, &full_classes);
 }
 
 // Build the host and test with the selections in android-hybrid-jvm.toml.
