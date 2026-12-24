@@ -1336,13 +1336,15 @@ fn lower_checked(
                             value.js
                         })
                         .collect::<Vec<_>>();
-                    statements.push_str(&crate::commands::lower(
-                        plan,
-                        command,
-                        &args,
-                        scope.command_site.as_ref(),
-                        scope.callback_event,
-                    )?);
+                    if command != "share" || !crate::commands::other_host(plan, &ops, at) {
+                        statements.push_str(&crate::commands::lower(
+                            plan,
+                            command,
+                            &args,
+                            scope.command_site.as_ref(),
+                            scope.callback_event,
+                        )?);
+                    }
                     None
                 }
                 Opcode::NativeProps if scope.authored_data.group(&ops, at) => Some(

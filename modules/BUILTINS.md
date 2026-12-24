@@ -117,13 +117,14 @@ Every host accepts all seven fields of `exactTime()`.
 | `visibilityState` | `string` | Web, Android, macOS | `"visible"` |
 | `hasFocus` | `bool` | Web, Android, macOS, Linux | `true` |
 | `canShare` | `bool` | Web | `true` on iOS and macOS, `false` on Android and Linux |
+| `canSharePictures` | `bool` | None | `true` on iOS and macOS, `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `false` |
 | `onLine` | `bool` | Web | `true` |
 | `navigationType` | `string` | Web | `""` |
 | `name` | `string` | macOS (the window's name) | `""`. The web refuses it |
 | `persisted` | `bool` | macOS | `false`. The web refuses it |
 | `restores` | `number` | macOS | 0. The web refuses it |
-| `frozen`, `canShareFiles`, `canSharePictures`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
+| `frozen`, `canShareFiles`, `canOpenFiles`, `iframePartition` | `bool` | None | `false`. The web refuses them |
 
 Because `onLine` is always `true` in a native app, handle a failed request
 instead of reading it.
@@ -257,7 +258,27 @@ collection, uses a `canvas` element or has a nonempty `worlds` object in
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
 `text=` for a message or `url=` for a link. On iOS and macOS, you can
 also share a picture of a visible element. Give it `id="card"` and pass
-`files=["#card"]`. The web rejects any `files=` argument.
+`files=["#card"]`. The web cannot share a picture. To share a text there from
+the same action, test the page's `canSharePictures` field:
+
+```contract
+type Page = { canSharePictures: bool }
+component App:
+  resource page = exactPage() as shape Page
+  action send:
+    if page.canSharePictures:
+      share(files=["#card"])
+    else:
+      share(text="12 reviewed")
+  view:
+    column:
+      text "12 reviewed" id="card"
+      button "Share" press=send
+```
+
+The web build leaves out a `share` in a branch that cannot run there:
+`if page.canSharePictures`, or a comparison of `page.platform` with a literal
+name. It rejects `files=` anywhere else.
 
 To keep the links and emphasis of a text, pass an HTML version of it beside
 `text=`, as in `share(text="Read this", html="Read <b>this</b>")`. On iOS and

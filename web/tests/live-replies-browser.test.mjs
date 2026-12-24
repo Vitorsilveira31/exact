@@ -604,7 +604,9 @@ routes nav:
   tab home "/":
     item "/item/:id"
 
+type Page = { canSharePictures: bool }
 component App:
+  resource page = exactPage() as shape Page
   state editing = ${!styled}
   action openEditor:
     editing = true
@@ -631,7 +633,10 @@ component App:
   action sendLink:
     share(title="Draft", url=body)
   action sendQuote:
-    share(title="Quote", text="日本", html="<b>日本</b>")
+    if page.canSharePictures:
+      share(files=["#quote"])
+    else:
+      share(title="Quote", text="日本", html="<b>日本</b>")
   action up:
     format("draft", "moveBlockUp")
   action down:
@@ -666,7 +671,7 @@ component App:
       button "Change selection" press=stale
       button "Open" press=follow
       button "Share" press=sendLink
-      button "Quote" press=sendQuote
+      button "Quote" id="quote" press=sendQuote
       for name in ["reader"] key=name:
         text body testId=name markup="markdown" selectionchange=pick data-markdown-links="true" data-markdown-tables="true" data-markdown-source-selection=(body == "**drag**!" ? "true" : "false") user-select="text"
       for entry in stack(nav) key=entry.id:
