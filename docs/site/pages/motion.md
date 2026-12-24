@@ -75,7 +75,7 @@ component Save:
 
 - In a web keyframe, `scale="0.4 0.55"` scales width to 40% and height to 55%. One number scales both axes. Use one number on native hosts and outside keyframes.
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host.
-- Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `scale` or `translate` there, use `transition`.
+- Android accepts keyframes, exit animations and press feedback (`:active` or `-exact-press-opacity`) in checks and builds. It shows the resting styles and runs the press action without playing those effects. `exact check android` warns at each `animation` and `-exact-exit-animation`, except with `--strict`. To animate a change of `opacity`, `scale` or `translate` there, use `transition`. macOS shows the resting style for press feedback too.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate` and `background-color` tracks. macOS plays `opacity`, `translate`, `scale` and planar `rotate` tracks. Scale keyframes on macOS use the layer center. A view with a static scale of zero stays hidden. On macOS, do not run a `scale` transition or a layout transition on a view while its `scale` keyframes play: both move the layer, and the view can leave its center. Linux refuses an app that declares any `keyframes`.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
@@ -234,9 +234,9 @@ component Counter:
 
 | Feedback | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:active` with `scale` | Refused | Yes | Refused | Not yet | Refused |
+| `:active` with `scale` | Refused | Yes | Not yet | Not yet | Refused |
 | `-exact-press-haptic` | Yes | Yes | Refused | Refused | Refused |
-| `:hover` or `:focus-visible` with `scale` | Yes | Refused | Refused | Refused | Refused |
+| `:hover` or `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Not yet |
 
 ## Respect reduced motion
 
@@ -440,7 +440,6 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `value.style.press_haptic` | macOS, Android, Linux | `-exact-press-haptic`. |
 | `style-binding.computed` | iOS, Android, Linux | A computed `animation` value on iOS, or a bound `transition` on Android and Linux. |
 | `resources.transient` | iOS, macOS, Android, Linux | `when env.reducedMotion:` in a `style` block. |
-| `table.looks` | iOS, macOS, Android, Linux | A `:hover` or `:focus-visible` style. |
 | `host.macos.keyframe-animations` | macOS | An entry or exit animation uses an unsupported track, such as `background-color`. |
 
 An id appears in the finding's message or in its `actual` field. Linux reports some refusals as plain messages, such as "unsupported Linux style Transition".

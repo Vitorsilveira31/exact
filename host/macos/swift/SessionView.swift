@@ -60,6 +60,7 @@ final class SessionView: SessionViewBase {
   var deferredWrites = MacDeferredWrites()
   var swipePresentation = MacSwipe.Presentation()
   let routeSheets = AppRouteSheets()
+  var selectPicks = MacSelectPicks()
   var windowUpdates = AppWindowUpdates()
   var pendingCompletions = MacPendingCompletions()
   let protocolOpens = AppProtocolOpens()
@@ -137,6 +138,7 @@ final class SessionView: SessionViewBase {
       pointerRoot.removeTrackingArea(area)
       rootTrackingArea = nil
     }
+    selectPicks = MacSelectPicks()
     routeSheets.retire()
   }
 
@@ -434,6 +436,7 @@ final class SessionView: SessionViewBase {
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
+        finishSelectPicks()
         if macCoreOffMain && !retired { flushAppScrollReports(self) }
         refreshNavigationInsets(self)
       } else {
@@ -466,6 +469,7 @@ final class SessionView: SessionViewBase {
         defer { CATransaction.commit() }
         try apply(revision)
         let accepted = acknowledgeAppRevision(self, session, &ack)
+        if accepted { finishSelectPicks() }
         geometryObservers.applied(self, revision, accepted)
         MacImageResults.finish(self, accepted)
         completeModuleCommands(self, accepted)
@@ -690,6 +694,7 @@ final class SessionView: SessionViewBase {
   }
 
   func presentRefusal(_ message: String) {
+    selectPicks = MacSelectPicks()
     routeSheets.retire()
     openingKeys.stop()
     shortcutInput.cancel()

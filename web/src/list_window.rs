@@ -588,17 +588,17 @@ pub(crate) fn route_restore(
     )
 }
 
-pub(crate) fn styles_rows(plan: &Plan, virtualized: exact_plan::BindingsRow) -> bool {
-    !matches!(
-        scalar_literal(plan, virtualized.expr),
-        Some(Value::Bool(false))
-    )
+pub(crate) fn styles_rows(plan: &Plan, site: usize, virtualized: exact_plan::BindingsRow) -> bool {
+    !windows(plan).contains_key(&site)
+        && !matches!(
+            scalar_literal(plan, virtualized.expr),
+            Some(Value::Bool(false))
+        )
 }
 
 pub(crate) fn containment(plan: &Plan) -> bool {
     plan.nodes.iter().enumerate().any(|(i, node)| {
-        !windows(plan).contains_key(&i)
-            && first_prop(plan, &node, PropId::Virtualized).is_some_and(|b| styles_rows(plan, b))
+        first_prop(plan, &node, PropId::Virtualized).is_some_and(|b| styles_rows(plan, i, b))
     })
 }
 

@@ -157,6 +157,14 @@ So 5,000 rows filtered and then sorted take 10,000 of the 65,536 steps, and
 the sort of 30,000 is about 450,000 comparisons on every evaluation that reads
 it, which a `derive` makes once per change of what it reads.
 
+To count the selected rows on a page, keep the selected IDs in list state and
+write `derive count = visible.filter(id => selected.includes(id)).length`.
+Contract indexes the selection once per evaluation. Two `number[256]` lists
+take at most 512 list steps, even on disjoint pages. Each matching row in
+`visible` counts once. Repeating an ID in `selected` leaves the count unchanged.
+This also works for strings and booleans. Looking up the row index or a
+computed key instead of the item uses the usual scan per row.
+
 Compiler intrinsics and special forms additionally include:
 
 | Form | Meaning | Example |
@@ -458,11 +466,11 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 
 | Form | Rule | Example |
 | --- | --- | --- |
-| `tap "<id>" [contextmenu] [expect refusal]` | Presses the control, or opens its context menu. With no such `testId`, a press takes the one control with that accessible name. A disabled control or a refused action fails the step, or passes it with `expect refusal`. | `tap "save" expect refusal` |
+| `tap "<id>" [contextmenu] [expect refusal]` | Presses the control, or opens its context menu. In a hostless test, a press on a control without a `press` handler toggles a checkbox or switch that has `bind`, `input` or `change`, or selects a radio that has `input` or `change`. With no such `testId`, a press takes the one control with that accessible name. A disabled control or a refused action fails the step, or passes it with `expect refusal`. | `tap "save" expect refusal` |
 | `tap "<id>" drag DX DY [from X Y] [press MS] [over MS] [hold MS]` | One finger's drag, from the node's middle or a point from its top left, for a node with its own `pointerdown`, `pointermove` or `pointerup` action. The clock moves by `press` and `over` before the move and by `hold` before the release. A node without such an action makes the test `unknown`. | `tap "talk" drag 0 -80 press 1500 hold 100` |
 | `tap "@browser" dismissed` | Answers the one `openBrowser` call that is waiting with the action `"dismissed"`. In a test with this step, such a call waits if the source takes one string and returns `type BrowserResult = { action: string }`. | `tap "@browser" dismissed` |
 | `scroll "<id>"` | Scrolls the views around the node until it shows, without pressing it. A missing or hidden node fails the step. | `scroll "older"` |
-| `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. | `type "draft" " and bread" append expect refusal` |
+| `type "<id>" "<text>" [append] [expect refusal]` | Replaces the control's value, or adds to its end. In a hostless test, a checkbox or switch takes `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A radio takes its own `value`, or `"on"` without one. A `select` takes the value of an enabled `option`, or the option's text if it has no `value`. A range takes a finite number, clamps it to its bounds and snaps it to its step unless `step="any"`. For these controls, repeating the value that `checked` or `value` already shows runs neither `input` nor `change`. | `type "draft" " and bread" append expect refusal` |
 | `type "<id>" key "<key>"` | Runs the focused control’s own `keydown` handler once. Use a key of 1 to 256 UTF-8 bytes. Password fields require a keyboard host. Enter has the separate submission rule below. | `type "list" key "j"` |
 | `type "<id>" key "Enter"` | Submits the field. | `type "draft" key "Enter"` |
 | `type "<id>" paste "<text>"` | Pastes the text into the field. | `type "draft" paste "Soup"` |

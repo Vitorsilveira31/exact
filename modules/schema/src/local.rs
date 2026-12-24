@@ -733,7 +733,16 @@ pub fn vapid_encoding(key: &str) -> bool {
 }
 
 pub const NOTIFICATIONS: &str = "@exact/notifications";
+pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
+    plan.modules.iter().any(|m| {
+        provider_interface(plan.str(m.package)) == NOTIFICATIONS
+            && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
+                .is_ok_and(|v| v["declared"]["tapUrl"][0] == true)
+    })
+}
+
 const SCHEDULE: &str = "scheduleLocal";
+const CANCEL: &str = "cancelLocal";
 const SUBSCRIBE: &str = "subscribePush";
 const UNSUBSCRIBE: &str = "unsubscribePush";
 
@@ -810,6 +819,7 @@ pub fn bind_native_calls(file: &mut contract_syntax::File, target: &str) {
             }
             (translation::PACKAGE_ID, _, _) => matches!(target, "ios" | "macos"),
             (NOTIFICATIONS, "local", SCHEDULE) => matches!(target, "ios" | "macos" | "linux"),
+            (NOTIFICATIONS, "dismiss", CANCEL) => target == "linux",
             (NOTIFICATIONS, "push", SUBSCRIBE | UNSUBSCRIBE) => ios,
             _ => false,
         };
