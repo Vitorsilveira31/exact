@@ -901,7 +901,7 @@ fn ios_keyboard_notifications_resize_viewport_and_update_fold_host() {
     let triple = sim_target();
     let app = include_str!("../../swift/App.swift");
     let app_src = app.replacen("@main\n", "", 1);
-    let kb_src = include_str!("../../swift/KeyboardHost.swift");
+    let kb_src = include_str!("../../keyboard/KeyboardHost.swift");
     let field_src = include_str!("../../swift/FieldCommands.swift");
     let focus = include_str!("../../swift/FieldFocus.swift");
     let autofocus = include_str!("../../swift/FieldAutofocus.swift");

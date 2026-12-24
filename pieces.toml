@@ -483,6 +483,7 @@ grow = [
   [5, "The web publisher gives each row of a repeated slot its own state and declares the kept state of every embed that reads it."],
   [24, "The web publisher finds the page of a visit at any depth below the loop over the stack, and runs an action that writes again after it opens a page in one turn."],
   [1, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
+  [185, "Web sign-in fields share a form across reusable components and intervening text fields while each login and confirmation keeps its own Enter action."],
 ]
 
 [[piece]]
