@@ -99,11 +99,21 @@ ${panes}`, [[], ['--dev']], async (page, {click, show}) => {
   });
 }, 20000);
 
-test('a link in the selected tab receives clicks through an inactive panel', async () => {
-  await exercise('tab-outlet', async (page, {show}) => {
+test('the selected tab receives clicks and restores focus inside its page', async () => {
+  await exercise('tab-outlet', async (page, {click, show}) => {
     await page.goto('https://app.test/');
     await page.getByRole('link', {name:'More'}).click();
-    await show('About');
+    const about = page.getByRole('heading', {name:'About'}).and(page.locator(':focus'));
+    await about.waitFor();
+    // With no saved control, traversal falls back to the page heading.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.goBack();
+    await page.getByRole('link', {name:'More'}).and(page.locator(':focus')).waitFor();
+    await page.goForward();
+    await about.waitFor();
+    await click('Ask');
+    await click('Close');
+    await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.getByRole('tab', {name:'Search'}).click();
     await show('Find');
     expect(await page.getByText('About', {exact:true}).isVisible()).toBe(false);

@@ -11,8 +11,8 @@ use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition, Printer};
 use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{
-    bytecode::Instruction, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode, Stdlib,
-    TypeKind, TypesId,
+    bytecode::Instruction, ArmsId, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode,
+    RegionKind, RegionsId, Stdlib, TypeKind, TypesId,
 };
 pub(crate) use fields::{departing_field, focused_field, form};
 use operations::live_operations;
@@ -898,6 +898,63 @@ pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     }
     ids
 }
+
+fn list_source(plan: &Plan, id: RegionsId) -> Option<(Code, Option<ArmsId>)> {
+    let row = plan.region(id);
+    (row.kind == RegionKind::Each).then_some(())?;
+    let (mut code, mut arm) = (row.subject, row.arm);
+    for _ in 0..=plan.derives.len() {
+        match crate::plan::direct(plan, code) {
+            Some(op) if op.op == Opcode::LoadDerive => {
+                let d = &plan.derives[op.args[0] as usize];
+                (code, arm) = (d.body, d.owner);
+            }
+            _ => return Some((code, arm)),
+        }
+    }
+    None
+}
+
+// Covering follows the source of the visits. A loop can give the stack a
+// name or stringify its row key without changing which visit it draws.
+fn visit_stack(plan: &Plan, id: RegionsId) -> bool {
+    use crate::route_scroll::{router_projection, tab_source};
+    let Some((subject, arm)) = list_source(plan, id) else {
+        return false;
+    };
+    router_projection(plan, subject, Opcode::Call, Stdlib::Stack as u64)
+        || tab_source(plan, subject, arm)
+            .and_then(|(tabs, _)| list_source(plan, tabs))
+            .is_some_and(|(code, _)| router_projection(plan, code, Opcode::Field, 1))
+}
+
+// A prop can name a visit from outside a route-name guard. Resolve each
+// item in the arm that declares its expression, including in a derive.
+pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
+    let key = crate::plan::first_prop(plan, node, PropId::NavigationKey)?;
+    let mut pending = vec![(key.expr, node.arm)];
+    let mut seen = BTreeSet::new();
+    while let Some((code, arm)) = pending.pop() {
+        for op in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
+            let id = op.args[0] as usize;
+            match op.op {
+                Opcode::LoadDerive if seen.insert(id) => {
+                    let derive = &plan.derives[id];
+                    pending.push((derive.body, derive.owner));
+                }
+                Opcode::LoadItem => {
+                    let &(_, row) = plan.lexical_arms(arm).get(id)?;
+                    if visit_stack(plan, row) {
+                        return Some(row);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 pub(crate) fn handler_codes<'a>(
     plan: &'a Plan,
     handler: &exact_plan::HandlersRow,
@@ -919,7 +976,7 @@ pub(crate) struct Reached {
     pub(crate) stack: bool,
     pub(crate) depth: bool,
     pub(crate) moves: bool,
-    pub(crate) calls_move: bool,
+    pub(crate) can_stack: bool,
     pub(crate) tab: bool,
     pub(crate) tabs: bool,
     pub(crate) record: bool,
@@ -937,8 +994,12 @@ impl Reached {
             let id = op.args[0] as usize;
             let movement = crate::regions::changes_router(plan, op);
             self.moves |= movement;
-            // A store such as `nav = nav` writes the router without calling a navigation verb.
-            self.calls_move |= movement && op.op == O::Call;
+            // Neither a bare store nor a move to the only literal URL adds a visit.
+            self.can_stack |= movement
+                && op.op == O::Call
+                && (plan.routes.len() > 1
+                    || !plan.route_params.is_empty()
+                    || !plan.query_params.is_empty());
             // An inlined local can print as nav, so both forms need routeTop.
             // A derive, parameter or saved router reads its own stack.
             if op.op == O::Call {

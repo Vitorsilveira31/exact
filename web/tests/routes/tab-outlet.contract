@@ -8,6 +8,7 @@ component App:
     nav = go(nav, url)
   view:
     main navigationKey=`${top(nav).id}` navigate=follow:
+      text "Pages" role="heading" aria-level=1
       column position="relative" height=120:
         outlet
       row role="tablist":
@@ -18,9 +19,15 @@ component Home:
     column position="absolute" inset=0:
       link "More" href="/about"
 component About:
+  action reveal:
+    showModal("confirm")
   view:
     column position="absolute" inset=0:
-      text "About"
+      header:
+        text "About" role="heading" aria-level=2
+      button "Ask" press=reveal
+      dialog id="confirm" aria-label="Question":
+        button "Close" commandfor="confirm" command="close"
 component Search:
   view:
     column position="absolute" inset=0:

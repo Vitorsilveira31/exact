@@ -132,6 +132,35 @@ component Home:
       text "Home"
 "#;
     assert!(!script(app, "/", false).contains("data-route-pane"));
+    let only_home = app.replace("  notfound render=build\n", "");
+    for verb in ["go", "push"] {
+        let source = only_home.replace("= nav", &format!(r#"= {verb}(nav, "/")"#));
+        let js = script(&source, "/", false);
+        assert!(!js.contains("data-route-pane"), "{verb}");
+        assert!(!js.contains("data-route-frame"), "{verb}");
+    }
+}
+
+#[test]
+fn a_list_beside_a_stack_read_is_not_a_visit_stack() {
+    let app = r#"routes nav:
+  home "/":
+    about "/about"
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      text stack(nav).length
+      for item in ["A", "B"] key=item:
+        if item != "":
+          column navigationKey=item:
+            text item
+"#;
+    let js = script(app, "/", false);
+    assert!(!js.contains("data-route-pane"));
+    assert!(!js.contains("function routeOwner("));
 }
 
 #[test]
@@ -166,12 +195,37 @@ component About(visitId: string):
           About(visitId=`${e.id}`)
 "#,
     );
+    let named_stack = looped.replace(
+        "for e in stack(nav)",
+        "let visits = stack(nav)\n      for e in visits",
+    );
+    let text_key = looped.replace("key=e.id:", "key=e.id.toString():");
     let outlet = routed(
         "  home \"/\" Home\n  about \"/about\" About\n",
         "      outlet\n",
     );
+    let alias = routed(
+        "  tab home \"/\"\n  tab about \"/about\"\n",
+        r#"      let r = nav
+      for t in r.tabs key=t.name:
+        for e in t.stack key=e.id:
+          let id = e.id.toString()
+          if e.name != "":
+            column navigationKey=id:
+              text e.name
+"#,
+    );
+    let named_tabs = alias.replace("for t in r.tabs", "let tabs = r.tabs\n      for t in tabs");
     let tabs = include_str!("../tests/routes/tab-outlet.contract");
-    for (source, home, about) in [(looped.as_str(), 0, 1), (&outlet, 0, 1), (tabs, 1, 2)] {
+    for (source, home, about) in [
+        (looped.as_str(), 0, 1),
+        (&named_stack, 0, 1),
+        (&text_key, 0, 1),
+        (&outlet, 0, 1),
+        (&alias, 1, 1),
+        (&named_tabs, 1, 1),
+        (tabs, 1, 2),
+    ] {
         let (_temp, mut request) = fixture(source);
         request.development = false;
         let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
@@ -182,6 +236,7 @@ component About(visitId: string):
                 inert,
                 "{file}\n{source}"
             );
+            assert!(html.contains("'data-route-frame':k"), "{file}\n{source}");
         }
     }
 }
