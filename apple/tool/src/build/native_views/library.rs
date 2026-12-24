@@ -233,7 +233,7 @@ impl Library {
         let messages = String::from_utf8_lossy(&output.stdout);
         let archive = core_product::artifact_archive(&messages, &name)
             .ok_or("Cargo did not report the provider's library")?;
-        self.check_inputs(&archive.with_extension("d"), &stage)?;
+        self.check_inputs(&archive.with_extension("d"), &messages, &stage)?;
         let libraries = fs::read_to_string(&libraries)
             .map_err(|e| format!("{}: {e}", libraries.display()))?
             .split_whitespace()
@@ -258,15 +258,21 @@ impl Library {
     }
 
     /// The app's release records what the provider builds from, so Cargo may read nothing else.
-    fn check_inputs(&self, record: &Path, stage: &Path) -> Result<(), String> {
+    fn check_inputs(&self, record: &Path, messages: &str, stage: &Path) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
         let known = present(&self.inputs);
-        let read = recorded(&text).filter(|path| path.is_absolute() && !path.starts_with(stage));
+        // The record leaves out a local crate that only a downloaded one uses.
+        let crates = core_product::artifacts(messages, "path+").filter_map(|row| {
+            let local = row["package_id"].as_str()?.starts_with("path+");
+            local.then(|| row["target"]["src_path"].as_str().map(PathBuf::from))?
+        });
+        let read = recorded(&text).chain(crates);
+        let read = read.filter(|path| path.is_absolute() && !path.starts_with(stage));
         for path in present(&read.collect()) {
             let files = present(&local::rust::named(&path)?);
             if let Some(file) = files.difference(&known).next() {
                 return Err(format!(
-                    "{} reads {}, which the release does not cover. Keep the file with the sources of the crate that reads it",
+                    "{} reads {}, which the release does not cover. Keep the file in the crate that reads it, and name each local crate in Cargo.toml",
                     self.directory.display(),
                     file.display()
                 ));

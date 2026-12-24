@@ -1764,7 +1764,7 @@ grow = [
   [377, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
   [40, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
   [133, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
-  [852, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
+  [857, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
 [[piece]]
