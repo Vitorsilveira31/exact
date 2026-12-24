@@ -224,7 +224,9 @@ component App:
 data = "data" NAME ":" type-expr [ where ] ( "from" STRING | "=" const-expr ) NL ;
 ```
 
-`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a constant value (a literal, negative number, `!bool`, `none`, `some(…)`, list, record constructor or earlier `data` name), not a runtime calculation (`data-const-expr`). See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
+`data` holds a value fixed when the app compiles, and nothing can assign it (`type-assign-const`). `from "./file.json"` reads a `.json`, `.md` or `.txt` file. After `=`, write a constant value (a literal, negative number, `!bool`, `none`, `some(…)`, list, record constructor or earlier `data` name), not a runtime calculation (`data-const-expr`).
+
+A declaration in a component hides file-level `data` of the same name only in that component. See [Data from a file at build time](contract.md#data-from-a-file-at-build-time).
 
 ### source and api
 

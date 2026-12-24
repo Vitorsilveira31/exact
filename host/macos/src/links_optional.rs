@@ -10,6 +10,10 @@ use exact_apple_tool::swift_sources;
 use std::fmt::Write;
 
 pub(crate) fn emit_wheel_links(selected: &SelectedPlan, swift: &mut String) {
+    swift_sources!(swift;
+        selected.scroll || selected.wheel || selected.history_swipe => [include_str!("../swift/WheelDelta.swift")];
+        selected.scroll => [include_str!("../swift/LineWheel.swift")]
+    );
     swift_sources!(swift; selected.wheel => [r#"class MacTextBase: SceneBitmapView {
   var wheelNode: UInt32?
   var acceptsWheel: Bool { wheelNode != nil && NSApp?.currentEvent?.type == .scrollWheel }

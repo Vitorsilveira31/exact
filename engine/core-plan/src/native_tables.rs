@@ -531,6 +531,7 @@ macro_rules! native_readers {
             pub(crate) sheet_headers: Option<crate::tags::PrepareHeaders>,
             pub(crate) style_snapshot: bool,
             pub(crate) preview: bool,
+            pub(crate) unpainted: bool,
             /// The presenter measures and draws vertical paragraphs.
             pub vertical_text: bool,
             pub selectable_paragraphs: bool,
@@ -558,6 +559,7 @@ macro_rules! native_readers {
                     sheet_headers: None,
                     style_snapshot: false,
                     preview: false,
+                    unpainted: false,
                     vertical_text: false,
                     selectable_paragraphs: false,
                     selection_groups: false,
@@ -633,6 +635,12 @@ impl NativeTables {
     pub const PREVIEW: Self = Self {
         preview: true,
         ..Self::DYNAMIC
+    };
+
+    /// A session that a test or a walk drives also accepts styles that only a presenter reads.
+    pub const UNPAINTED: Self = Self {
+        unpainted: true,
+        ..Self::PREVIEW
     };
 
     pub const fn with_sheet_headers(mut self) -> Self {
