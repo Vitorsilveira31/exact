@@ -1141,7 +1141,8 @@ impl LayoutDriver for CoreLayoutDriver {
         self.update_button_registration(key, kind, &box_style);
         let old = self.job.tree().style(key);
         let redisplayed = old.display != box_style.display;
-        let renested = redisplayed || old.position != box_style.position;
+        let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
+        let renested = redisplayed || contained(&old) != contained(&box_style);
         self.job.txn_set_shared_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);

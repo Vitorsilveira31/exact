@@ -690,7 +690,7 @@ fn compile_preview_plan(
     let mut normalized = synth.clone();
     contract_syntax::normalize_merged(&mut normalized)
         .map_err(|e| vec![srcs.resolve(CompileError::from(e))])?;
-    contract_syntax::inline::or_shared(&normalized, |file| {
+    crate::lowered::or_keyed(&normalized, |file| {
         let checked =
             contract_types::check_all(file, false, style, strings.clone()).map_err(|errs| {
                 errs.into_iter()

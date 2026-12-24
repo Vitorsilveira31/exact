@@ -655,6 +655,15 @@ final class MacImageLoader {
           source = try self.appFiles.source(relPath)
         } else {
           guard let dir = Bundle.main.resourceURL else { throw CocoaError(.fileNoSuchFile) }
+          let svg = relPath.suffix(4).lowercased() == ".svg"
+          for (kind, scale) in [("3x.png", 3.0), ("png", 1.0)] where svg {
+            let drawn = dir.appendingPathComponent("ExactImages/\(relPath).\(kind)")
+            guard let data = try? Data(contentsOf: drawn, options: .mappedIfSafe) else { continue }
+            let image = try Self.decodeCGImage(ImagePixels.source(data), pixels: pixels, fit: fit)
+            let (width, height) = (image.natural.width / scale, image.natural.height / scale)
+            return MacLoadedImage(
+              cgImage: image.cgImage, natural: CGSize(width: width, height: height))
+          }
           source =
             try imageDataURL(relPath, limit: ImagePixels.encodedLimit)
             ?? ImagePixels.source(

@@ -272,6 +272,9 @@ pub struct VNextSyntax {
     pub external_paths: ExternalPaths,
     /// Retain every call to a component compiled once, set by `inline::or_shared`.
     pub share_all_calls: bool,
+    /// Keep the frame of a component that a call gives a key, also where its body loses a style
+    /// of the caller. Set for a page that is refused otherwise.
+    pub keep_keyed_calls: bool,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).
