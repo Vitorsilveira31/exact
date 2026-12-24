@@ -393,6 +393,9 @@ grow = [
   [43, "A web player can show its own element full screen and reset its controls when that ends."],
   [39, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
   [65, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [3, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [4, "The script of a web page defines the comparison of lists and records before the first values and route guards that use it."],
+  [21, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
 ]
 
 [[piece]]
@@ -663,6 +666,7 @@ grow = [
   [14, "Emit the development or production APS environment for push registration (LLP 1209.003 D1)."],
   [30, "The iOS development hosts load an app’s gestures, images, SVG and fonts without relinking, and the stamper identifies plans that need a source build."],
   [1, "A full-screen iOS app can count late UIKit updates without drawing over its content and copy the report on demand."],
+  [1, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
 ]
 
 [[piece]]
@@ -1492,6 +1496,7 @@ grow = [
   [34, "On iOS and Mac, Back follows the interface direction and uses the system’s localized name or the app’s current accessibility label."],
   [28, "Move a docked field and its list with the iOS keyboard, in routed pages and after a focus action, by taking the new layout inside the keyboard's animation (LLP 1172.012 E10)."],
   [25, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [16, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
 ]
 
 [[piece]]
@@ -1566,6 +1571,7 @@ grow = [
   [255, "Hostless tests can inspect committed sends, compare state paths, reveal controls, drive pointer handlers and dismiss a pending browser call."],
   [212, "Design checks can compare text lines with nearby elements in one presented browser frame without drawing the text again."],
   [137, "Hostless tests can keep a mutation pending while the app handles a second press and then deliver the original reply."],
+  [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
 ]
 
 [[piece]]
@@ -2343,6 +2349,8 @@ grow = [
   [57, "The engine decides from the changed rows whether a native navigation, tool or tab bar reads any of them, so that changing one text in an app with bars does not compare the whole scene."],
   [24, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [32, "Apps can update a label beside a snap pager without rebuilding unrelated snap targets."],
+  [59, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
+  [70, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
 ]
 
 [[piece]]
@@ -3690,6 +3698,7 @@ grow = [
   [18, "Stage Android URL grants and verify both sides of the selected JNI bridge (LLP 1247.000 D2)."],
   [1, "Android content moves with the software keyboard frame by frame."],
   [14, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
+  [7, "Apps can omit fields with literal defaults in constructors, imported data and replies while apps without defaults leave the reader out of their fixed products."],
 ]
 
 [[piece]]
@@ -4527,6 +4536,7 @@ grow = [
   [10, "Validate each distinct PNG once and charge each path against both bundle limits (LLP 1231.000 D3)."],
   [11, "Expand PNG rows into the final pixel buffer while preserving interlace order (LLP 1231.000 D3)."],
   [50, "Expand checked opaque PNGs into native pixels and preserve RGBA for catalogue callers (LLP 1231.000 D3)."],
+  [2, "An app can choose its layout from whether a split pane is collapsed, with the same window sample that places the panes."],
 ]
 
 [[piece]]
