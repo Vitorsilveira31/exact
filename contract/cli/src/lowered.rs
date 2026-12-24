@@ -148,7 +148,8 @@ fn compile_path_lowered(
             PathMode::Check(checked) => (ComponentTier::Frames, true, Some(&mut checked.holes)),
         };
         sources.allow_web_options = checking;
-        let target = (capture, surfaces, profile, checking, tier, None);
+        let host = cx.page_target.clone();
+        let target = (capture, surfaces, profile, checking, tier, host.as_deref());
         compile_loaded_lowered_with_holes(
             cx,
             path,
@@ -395,6 +396,11 @@ fn compile_loaded_lowered_with_holes(
     if sources.allow_web_options {
         manifest::admit_external_paths(&mut file, &manifest.json)
             .map_err(|message| invalid_manifest(message, &app_root.join("app.json")))?;
+    } else if host.is_some() && manifest.json["web_routes"].get("transition").is_some() {
+        return Err(invalid_manifest(
+            "web_routes.transition requires the web publisher. Remove it from this target's app.json.".into(),
+            &app_root.join("app.json"),
+        ));
     }
     if manifest.json.get("ndjson_posts").is_some() {
         return Err(vec![CompileError {
@@ -440,7 +446,7 @@ fn compile_loaded_lowered_with_holes(
             }
         }
     }
-    let targets = (host == Some("android"), sources.allow_web_options);
+    let targets = (host, sources.allow_web_options);
     // A target without the port refuses a collection: what it reports first is the
     // types' refusals, then the port's.
     if !port && !file.collections().is_empty() {
@@ -617,6 +623,10 @@ fn compile_loaded_lowered_with_holes(
                 contract_types::routes::check_reserved_paths(&file)
                     .map_err(|error| vec![sources.resolve(error.into())])?;
             }
+        }
+        if let Some(target) = host {
+            plan.bind_page_target(target)
+                .map_err(|why| invalid_manifest(why.to_owned(), path))?;
         }
         let placed = package_views::placed(plan);
         let linked = sources
@@ -858,7 +868,7 @@ pub(crate) fn compile_file_lowered<'a>(
         warned,
         finalize_account,
         None,
-        (false, false),
+        (None, false),
         BTreeMap::new(),
     )
 }
@@ -873,7 +883,7 @@ fn compile_file_lowered_with_holes<'a>(
     mut warned: Option<&mut Vec<CompileError>>,
     mut finalize_account: Option<&'a mut FinalizeAccount<'a>>,
     mut holes_out: Option<&mut TypedHoles>,
-    targets: (bool, bool),
+    targets: (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     // The second try starts from what the build held before the first.
@@ -931,7 +941,7 @@ fn compile_file_as_shared<'a>(
     warned: Option<&mut Vec<CompileError>>,
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
     holes_out: Option<&mut TypedHoles>,
-    (android_target, web_target): (bool, bool),
+    (host, web_target): (Option<&str>, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let reserve_literals = (holes_out.is_some()
@@ -980,7 +990,7 @@ fn compile_file_as_shared<'a>(
         capture,
         profile,
         tier,
-        android_target,
+        host: host.map(str::to_owned),
         web_target,
         declared_views: declared_views.clone(),
     });
@@ -1055,7 +1065,7 @@ fn compile_file_as_shared<'a>(
     let analysis = contract_analyze::check_all(&checked);
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
-        android_target,
+        android_target: host == Some("android"),
         web_target,
         reserve_literals,
         declared_views: declared_views.clone(),
@@ -1068,7 +1078,7 @@ fn compile_file_as_shared<'a>(
     };
     let mut captured = contract_lower::LowerCapture::default();
     let result = match analysis {
-        Ok(analysis) => {
+        Ok(_) => {
             vnext::eval_asserts(&checked)?;
             crate::assert_scenarios::eval_scenarios(&checked)?;
             let evaluated_pages = crate::route_pages::eval_route_pages(&checked)?;
@@ -1087,40 +1097,18 @@ fn compile_file_as_shared<'a>(
             } else {
                 &checked
             };
-            match (asset_root.zip(manifest), port, finalize_account) {
-                (Some(assets), _, finalize) => contract_lower::lower_admitted_with_options(
-                    lower_ref,
-                    assets,
-                    capture,
-                    profile,
-                    port,
-                    tier,
-                    warned.as_ref().map(|_| &mut lower_warnings),
-                    finalize,
-                    lower_options,
-                    Some(&mut captured),
-                ),
-                (None, true, Some(finalize)) => {
-                    contract_lower::lower_with_collection_port_finalizing_account(
-                        lower_ref, &analysis, asset_root, capture, finalize,
-                    )
-                }
-                (None, true, None) => contract_lower::lower_with_collection_port_captured(
-                    lower_ref, &analysis, asset_root, capture,
-                ),
-                (None, false, _) => contract_lower::lower_all_with_options(
-                    lower_ref,
-                    &analysis,
-                    asset_root,
-                    capture,
-                    profile,
-                    warned.as_ref().map(|_| &mut lower_warnings),
-                    tier,
-                    lower_options,
-                    Some(&mut captured),
-                )
-                .map(|(plan, sites)| (LoweredPlan::Ordinary(plan), sites)),
-            }
+            contract_lower::lower_admitted_with_options(
+                lower_ref,
+                (asset_root, manifest),
+                capture,
+                profile,
+                port,
+                tier,
+                warned.as_ref().map(|_| &mut lower_warnings),
+                finalize_account,
+                lower_options,
+                Some(&mut captured),
+            )
             .map_err(|all| each(all, |e| e))
             .and_then(|built| {
                 let plan = match &built.0 {
@@ -1133,7 +1121,7 @@ fn compile_file_as_shared<'a>(
                     if plan.str(row.source) != exact_plan_analysis::page::SOURCE {
                         continue;
                     }
-                    if let Err(message) = bake::page_answer(plan, row.ty) {
+                    if let Err(message) = bake::page_answer(plan, row.ty, host) {
                         let root = &checked.expanded.root;
                         let decl = root.resources.iter().find(|r| r.name == plan.str(row.name));
                         return Err(vec![contract_lower::LowerError {

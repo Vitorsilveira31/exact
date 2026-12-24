@@ -137,6 +137,11 @@ fn the_slot_is_placed_once_unconditionally_never_forwarded() {
             "inside a `match`",
         ),
         (
+            "keyed",
+            "    column\n      Box() key=1\n        children\n\ncomponent Box\n  slot\n  view\n    column\n      children\n",
+            "key=",
+        ),
+        (
             "forwarded",
             "    column\n      Box()\n        children\n\ncomponent Box\n  slot\n  view\n    column\n      children\n",
             "another component's slot",

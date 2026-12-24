@@ -112,9 +112,9 @@ pub const ANDROID_URL_BRIDGE: bool = cfg!(exact_android_open_url);
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, delivery_check_key,
-    dialog_commands_required, haptic_commands_required, has_app_sources, list_seek_required,
-    needs_dialogs, never_wakes, open_url_required, root_font_command_required,
-    surface_resource_reads, uses_range_frame,
+    dialog_commands_required, direct_dialog_commands_required, haptic_commands_required,
+    has_app_sources, list_seek_required, modal_back_required, needs_dialogs, never_wakes,
+    open_url_required, root_font_command_required, surface_resource_reads, uses_range_frame,
 };
 mod mounts;
 mod regions;
@@ -228,7 +228,7 @@ pub use links::{
     TEXT_ROOT, THEME, TIMERS, UNREAD_ROWS, VIEWPORT_MINIMA, WAKELOCK, WINDOWS,
 };
 pub(crate) use links::{forest, held};
-pub use regions::{paragraph_regions, DescriptionMargins, RegionLinks, RegionTree};
+pub use regions::{paragraph_regions, select_mounts, DescriptionMargins, RegionLinks, RegionTree};
 pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
@@ -642,6 +642,7 @@ impl Links {
                 .or_else(|| metadata(selected & ROOT_FONT != 0 && key == support::ROOT_FONT_KEY))
                 .or_else(|| metadata(self.decoder.tables.timer_delays && selected & TIMERS != 0 && key == "table.timer_delays"))
                 .or_else(|| metadata(key == "table.refusals" && self.decoder.tables.refusals))
+                .or_else(|| metadata(key == "table.page_targets" && self.data.is_some_and(|d| d.reads_page())))
                 .or_else(|| metadata(key == "table.mutation_failures" && self.data.is_some_and(|d| d.failures)))
                 .or_else(|| metadata(self.admits_pages::<SELECT>() && catalog::PAGE_TABLES.contains(&key)))
                 .or_else(|| terminal.then(|| terminal::lookup(key)).flatten())

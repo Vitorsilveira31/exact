@@ -723,7 +723,8 @@ element   = TAG [ "#" NAME ]
             [ block( attr-line | style-state | part | media | node ) ] ;
 attr-line = attr { attr } NL ;
 content   = expr ;
-use-node  = NAME "(" [ args ] ")" [ block( node | "@" NAME [ "when" expr ] block(node) ) ] ;
+use-node  = NAME "(" [ args ] ")" [ "key" "=" expr ]
+            [ block( node | "@" NAME [ "when" expr ] block(node) ) ] ;
 attr      = NAME [ "." NAME ] "=" value | NAME ;
 if-node   = "if" expr block(node) { "elif" expr block(node) } [ "else" block(node) ] ;
 for-node  = "for" NAME [ "," NAME ] "in" expr [ "key" "=" expr ] block(node)
@@ -786,6 +787,7 @@ component App:
 ```
 
 - `if` needs a bool (`type-condition`). Contract does not treat an empty string or zero as false.
+- `Card(id=selected) key=selected` gives one child a string, finite number or Boolean key. While the key stays equal, the child receives new props and keeps its state. Changing the key starts the child and its descendants afresh. Inside the parentheses, `key` is an ordinary prop.
 - `for` needs `key=`, a value that no two items share, so that each row keeps its state. A loop over a collection takes no `key=`.
 - `empty:` follows a `for` at the same indentation, and draws when the list has no items.
 - `match` draws one case of an option, an enum or a resource. A resource's cases are `Ok(value)`, `Pending`, `Failed(e)` and `Idle`.

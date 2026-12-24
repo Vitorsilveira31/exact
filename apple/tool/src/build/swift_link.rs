@@ -237,6 +237,7 @@ pub(super) fn select_opt_in_hosts(
         native_views: own.packages.views,
         hatches: own.packages.has_hatches(),
         select_control: selection::select_control(plan, canvas, reloadable),
+        live_options: reloadable || exact_core_plan::select_mounts(plan).next().is_some(),
         slider: selection::slider(plan, canvas, reloadable),
         switch_control: selection::switch_control(plan, canvas, reloadable),
         file_picker: selection::file_picker(plan, canvas, reloadable),
@@ -1140,6 +1141,7 @@ fn link_and_finalize(
         };
     }
     check_hosts! {
+        ctx.manifest.json.get("share_target").is_some(), "share_target", "Inbox.swift and Receive.swift" => ["ShareInbox", "receiveSharedText"];
         ctx.manifest.frame_health_core(), "frame_health", "FrameHealth.swift" => ["FrameHealthTap", "UIUpdateLink"];
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
@@ -1208,6 +1210,9 @@ fn link_and_finalize(
     let plist = ctx
         .own
         .named(exact_apple_stamp::plist::render_info_plist(&opts));
+    if !entitlements.application_groups.is_empty() {
+        share_target::package(ctx, &opts, &entitlements)?;
+    }
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),
@@ -1261,7 +1266,8 @@ pub(super) fn entitle_simulator(
 ) -> Result<SimulatorEntitlements> {
     if simulator
         && (!entitlements.keychain_access_groups.is_empty()
-            || !entitlements.associated_domains.is_empty())
+            || !entitlements.associated_domains.is_empty()
+            || !entitlements.application_groups.is_empty())
     {
         account_origin::entitle(args, bundle, entitlements)?;
         let dir = bundle

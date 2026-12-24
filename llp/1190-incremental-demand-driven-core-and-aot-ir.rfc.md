@@ -712,6 +712,12 @@ The presentation clock supplies formatted text and a width reservation for a `ti
 
 Of the 72 properties used by the plans, 68 agree in every case that runs. Both hosts observe 12 of these and neither observes the other 56. Of the 68, 52 agree without a property refusal and 16 also have named refusals. Two properties, `text` and `semanticTag`, differ in these 592 column cases. Both hosts observe both properties. LLP 1186 E1 requires the core to add the placed 1/64-unit child heights. The current engine adds binary32 measurements. The awaited row `layout.difference.intrinsic-column-sum` names the height and sibling-origin pins. Two have only named refusals in the default catalogue. `popover` requires shown state and `imageSource` needs the image catalogue, where both hosts receive its row. Of 95 plans including fixtures, 49 are admitted whole in the default catalogue. Each used property with no agreeing case must have its own admission key. A recorded difference counts as a difference on the used property.
 
+A `select` is a measured leaf whose children supply the menu. A keyed or conditional region can attach there if every child it can mount is an `option`. Admission checks every arm and follows component calls and slot fills to their attachment sites. A non-option identifies its own declaration (`select.child`). UIKit and the hostless engine accept these mounts. AppKit, GTK, Windows and Android refuse a changing list at the select (`select.options`).
+
+UIKit reads the choices from the applied scene. Fixed and changing menus follow the [HTML value setter](https://html.spec.whatwg.org/multipage/form-elements.html#dom-select-value). A bound value, including the empty string, selects its first match. Without a binding the first enabled option supplies the title. A menu with no selection stays blank. Layout reserves the widest option title and ignores an unmatched value.
+
+Only iOS products with changing options and reloadable iOS hosts link the check that lets a retained menu action choose its enabled value after a reorder in the same control generation. A product without this support refuses plans that mount options, including updates to an installed app.
+
 The region renderer gives a fixed `dl` or `dd` the same implied margins as a static mount. This covers conditional content, fixed siblings between regions and their descendants. A list takes 1em above and below from its own font. A description takes 40px on the side set by the nearest fixed direction. Authored lengths override the defaults. Clearing an inline margin exposes the implied value. A generated product recognizes each authored clear at admission. At mount the row can read an empty string or a lowercase clear such as `unset` directly. Other spellings such as `UNSET` need a declaration in the mounted table. A static box outside the region interval reads its prepared alternatives directly. Only a binding that the region renderer publishes can require a mounted table for a computed style alternative. The product generator and the row publisher share the test for these spellings. Admission checks the selected table for each reachable regional value. Host controls cannot supply a missing table or a value absent from that table.
 
 A regional description needs a single literal tag binding. The product must know each authored margin value before mount. A conditional expression can choose between fixed values. A slot supplied by the host, a theme substitution or a write with unproved results could introduce a value absent from the generated declarations. Two bindings for the same style cannot compete if either is computed. Only changed fields publish on a retained row, so an earlier writer could override the last declaration. The nearest direction must be a single literal without theme substitution, or default to left-to-right. A condition gives the description a fresh mount when the branch reopens. Within a repeated row or option match, the guarantee covers a nested `if` so the description has its own branch key. Regions inside list containers or component frames remain unsupported. Hosts with controls keep the same refusals for unsupported `dl` and `dd` tags. They also refuse open tag bindings because those can select a description at runtime.
@@ -1601,12 +1607,20 @@ operand and conflicting stack types at a join. A projection test
 compares mixed and fully prepared axes with ordinary layout on a
 fractional change and the following turn (`seeded_projection_prepares_only_pure_arithmetic_and_drops_it_on_relayout`).
 
-Stage one number per dynamic binding in row order. Keep an independent
-read set for a row only if its subscriptions change. An empty set may
-reuse storage across rows, never a previous read. Materialize fields
-from the original rows and staged numbers on the ordinary path.
+When all dynamic position bindings are prepared, convert each row's
+numbers to a displacement before reading the next row. Only the
+displacement array grows with the group. A nonnumeric or fractional
+coordinate or an overflow returns the whole group to ordinary rendering.
+Count only the bindings evaluated before leaving the prepared path
+(`projected_work_stops_at_the_first_nonnumeric_position`).
+
+For other groups, stage one number per dynamic binding in row order.
+Keep a separate read set only when the row's subscriptions change.
+Reuse the storage of an empty set across rows. Materialize fields from
+the original rows and staged numbers on the ordinary path.
 For two moving axes, growing a group from 8 to 256 boxes adds at most
-four allocations and 32 bytes per added row in the second turn
+four allocations in the second turn. Each additional row costs at most
+eight bytes with both axes prepared and 32 bytes otherwise
 (`projected_numeric_updates_share_storage_across_rows`). A fixed axis
 stays at its original coordinate. If even the last displacement exceeds
 the signed 16-bit range, every field and computed style must agree with

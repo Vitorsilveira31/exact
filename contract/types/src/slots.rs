@@ -2,7 +2,7 @@
 //! a misspelled fill because it only visits content a placeholder requests.
 
 use super::{Sink, TypeError};
-use contract_syntax::{ast::vnext::NamedSlot, Component, Expr, File, Node, Span};
+use contract_syntax::{ast::vnext::NamedSlot, Component, File, Node, Span};
 use std::collections::{BTreeSet, HashMap};
 
 /// Check every view, including components and previews that expansion skips.
@@ -289,20 +289,7 @@ fn check_use(
 /// shell's screen, so none of their named slots is ever filled.
 fn check_routes(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) {
     let Some(routes) = &file.routes else { return };
-    let screens = routes
-        .rows
-        .iter()
-        .filter_map(|r| Some((r.component.as_ref()?, r.span)));
-    let fields = routes
-        .fields
-        .iter()
-        .chain(routes.rows.iter().flat_map(|r| &r.fields))
-        .filter(|f| matches!(f.name.as_str(), "shell" | "pending" | "empty"))
-        .filter_map(|f| match &f.value {
-            Expr::Ident(name, _) => Some((name, f.span)),
-            _ => None,
-        });
-    for (component, span) in screens.chain(fields) {
+    for (component, span) in routes.components() {
         let (names, fixes): (Vec<_>, Vec<_>) = file
             .named_slots(component)
             .iter()
@@ -310,7 +297,7 @@ fn check_routes(file: &File, index: &HashMap<&str, usize>, sink: &mut Sink) {
             .map(|s| (format!("`@{}`", s.name), format!("`@{}?: view`", s.name)))
             .unzip();
         if !names.is_empty() {
-            let Some(&at) = index.get(component.as_str()) else {
+            let Some(&at) = index.get(component) else {
                 continue;
             };
             sink.push(TypeError::new(
