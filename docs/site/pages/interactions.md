@@ -174,6 +174,8 @@ component Sort:
 
 The Sort menu works on the web, iOS, macOS, Android and Linux. On iOS, the Sort button opens a native pull-down in the page body.
 
+On the web, press Enter or Down on Sort to open the menu at the first available item. Press Up to start at the last one. If you set `autofocus` on an item, it takes focus instead. If the items load later, the menu takes focus when an item becomes available.
+
 For an iOS page menu, put the menu and its only opener under the same parent. Give the menu a unique, nonempty constant ID. Set `popovertarget` on the opener and omit `popovertargetaction` and event handlers. Keep the menu flat, with one text label and a `press` action on each item.
 
 You can repeat the items with `for`. Keep the opener and menu outside the loop. To show a checkmark beside the current choice, set `role="menuitemradio"` and bind `aria-checked` on each item. Choose Second, then reopen the menu to see the checkmark move.
@@ -487,9 +489,9 @@ With a handle focused, press Space to lift, use the arrows to move, then press E
 | `longpress`, `dblclick` | After a long press, or a double click or tap | Yes | Yes | Not yet | Yes | Yes |
 | `swipeleft`, `swiperight` | On release after a sideways drag of at least 64 points by default | Yes | Yes | Not yet | Yes | Yes |
 | `hover` | With `true` and `false` as the pointer enters and leaves | Yes | Yes | Yes | Not yet | Yes |
-| `pan` | With the distance moved | Yes | Yes | Yes | Refused | Refused |
+| `pan` | With the distance moved | Yes | Yes | Yes | Yes | Refused |
 | `pointerdown`, `pointermove`, `pointerup` | With a `PointerEvent` | Yes | Refused | Yes | Refused | Refused |
-| `wheel` | With a `WheelEvent` | Yes | Refused | Refused | Refused | Refused |
+| `wheel` | With a `WheelEvent` | Yes | Refused | Yes | Refused | Refused |
 
 "Not yet" means that `exact check` accepts the event, but the host does not send it yet.
 

@@ -28,7 +28,7 @@ pub(crate) struct Census {
     pub(crate) motion: crate::motion::Motion,
     pub(crate) media: crate::media::Media,
     pub(crate) length_stops: crate::bindings::stops::Stops,
-    pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) tab_keys: crate::tab_keys::Selection,
     pub(crate) frame_sizing: crate::preview::FrameSizing,
     pub control_paint: BTreeMap<usize, String>,
     /// The rules that the current page's script added to `control_paint`, in order.
