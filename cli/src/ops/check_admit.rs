@@ -112,7 +112,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
-        "node.Audio" => "Omit audio from this entry. Use audio on the web or in a standalone iOS app. On Android, omit its event handlers and `currentTime`.",
+        "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit its event handlers and `currentTime`.",
         "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires a standalone iOS app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
