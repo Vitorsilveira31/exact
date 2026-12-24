@@ -25,28 +25,11 @@ extension ExactMacAppDelegate {
       host.sharing.sharingServicePicker(picker, didChoose: nil)
       return picker
     }
-    /// AppKit can finish tracking inside mouseDown or on the next window event.
-    func click(_ view: NSView, in window: NSWindow) {
-      let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
-      func event(_ type: NSEvent.EventType) -> NSEvent {
-        NSEvent.mouseEvent(
-          with: type, location: point, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
-      }
-      NSApp.postEvent(event(.leftMouseUp), atStart: true)
-      window.sendEvent(event(.leftMouseDown))
-      if let up = window.nextEvent(
-        matching: .leftMouseUp, until: .distantPast, inMode: .eventTracking, dequeue: true)
-      {
-        window.sendEvent(up)
-      }
-    }
     func check(_ name: String, in window: NSWindow, of host: SessionView) {
       until("\(name) in the toolbar") { item(name, in: window, of: host)?.isVisible == true }
-      let button = item(name, in: window, of: host)!.view!
+      let button = item(name, in: window, of: host)!.view as! NSButton
       precondition(button.window === window && button.toolTip == button.accessibilityLabel())
-      click(button, in: window)
+      button.performClick(nil)
       let picker = picked(host, name)
       guard picker.source === button, picker.rect == button.bounds, !picker.rect.isEmpty else {
         fatalError("\(name) opened at \(picker.rect) of \(String(describing: picker.source))")
