@@ -1439,6 +1439,12 @@ A host can accept a command and do nothing. For example, `haptic` plays only on 
 
 ### Links, sharing and files
 
+To resume an action when a reader closes a web page, use
+[`openBrowser(url=link)`](../../@main/modules/PACKAGES.md#exactin-app-browser)
+from `@exact/in-app-browser`. It opens Safari on iOS, a Custom Tab on Android
+or a new tab on the web. On macOS it hands the link to the default browser
+and returns immediately.
+
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android |
