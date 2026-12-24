@@ -315,10 +315,13 @@ selection_flags! {
         status_items: true,
         tooltips: true [hint] from selection::native_property(plan, &[PropId::Title]),
         tab_indices: true [hint] from selection::native_property(plan, &[PropId::TabIndex]),
-        return_presses: true [hint] from selection::native_property(plan, &[PropId::ReturnPresses]),
+        return_presses: true [hint] from plan.bindings.iter().any(|b| {
+            b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) != Some("default")
+        }),
         retain_focus: true [hint] from selection::native_property(plan, &[PropId::RetainFocus]),
         dialogs: true [shown] => "macosHasDialogs",
         prompt_fields: true,
+        alert_default: true [hint] from selection::alert_default(plan),
         alert_checkboxes: true,
         dialog_commands: true from exact_core_link::dialog_commands_required(plan),
         dialog_sheets: true,
