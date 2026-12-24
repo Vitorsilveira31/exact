@@ -884,7 +884,8 @@ A dependency can name one of the app’s own crates by `path`. The build
 takes the dependencies, features, patches and `[profile.release]` settings
 from that manifest, and compiles the provider as a static library. It
 ignores `RUSTFLAGS` and the `rustflags` of a Cargo configuration, and
-refuses a build script in the provider’s own package. The provider compiles
+refuses a build script in the provider’s own package. A dependency’s build
+script can generate code from the files of its crate. The provider compiles
 only inside the app, where `super::api` exists. Put logic that you want to
 test with `cargo test` in a crate of its own.
 

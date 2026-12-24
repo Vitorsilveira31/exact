@@ -65,6 +65,17 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     Ok(files)
 }
 
+/// The files that a build script reads when it names `path`, which can be a folder.
+pub fn named(path: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    let mut files = BTreeSet::new();
+    if path.is_dir() {
+        tree(path, &mut files, 0, !path.join("Cargo.toml").exists())?;
+    } else {
+        files.insert(path.to_owned());
+    }
+    Ok(files)
+}
+
 /// The nearest folder that holds the app and all the `inputs` of its provider in `dir`.
 /// What is above it belongs to the computer.
 pub fn home(dir: &Path, inputs: &BTreeSet<PathBuf>) -> Result<PathBuf, String> {

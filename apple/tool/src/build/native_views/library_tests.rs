@@ -378,11 +378,65 @@ fn a_provider_reads_only_files_that_the_release_covers() {
     };
     let error = reads("../../../notes.txt").unwrap_err();
     assert!(
-        error.contains("notes.txt, which its crates do not contain"),
+        error.contains("notes.txt, which the release does not cover"),
         "{error}"
     );
     fs::write(app.join("modules/notes/rust/notes.txt"), "inside").unwrap();
     reads("notes.txt").unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_dependency_generates_code_from_its_own_files() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    // The build keeps what a script generates, wherever a configuration sends it.
+    let elsewhere = format!("[build]\nbuild-dir = {:?}\n", app.join("elsewhere"));
+    let package = |name: &str| {
+        format!("[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2021\"\n")
+    };
+    let provider = package("notes") + "[dependencies]\nwords = { path = \"../../../words\" }\n";
+    let locked = |name: &str| format!("[[package]]\nname = {name:?}\nversion = \"0.0.0\"\n");
+    let lock = format!(
+        "version = 4\n{}dependencies = [\"words\"]\n{}",
+        locked("notes"),
+        locked("words")
+    );
+    for (path, text) in [
+        (".cargo/config.toml", elsewhere.as_str()),
+        ("modules/notes/rust/Cargo.toml", &provider),
+        ("modules/notes/rust/Cargo.lock", &lock),
+        ("words/Cargo.toml", &package("words")),
+        (
+            "words/src/lib.rs",
+            "include!(concat!(env!(\"OUT_DIR\"), \"/words.rs\"));",
+        ),
+        ("words/list/a.txt", "a"),
+        ("shared/b.txt", "b"),
+    ] {
+        fs::create_dir_all(app.join(path).parent().unwrap()).unwrap();
+        fs::write(app.join(path), text).unwrap();
+    }
+    let build = |folder: &str| {
+        let script = r#"fn main() {
+    println!("cargo::rerun-if-changed=FOLDER");
+    println!("cargo::rerun-if-changed=absent.txt");
+    let words = std::env::var("OUT_DIR").unwrap() + "/words.rs";
+    std::fs::write(words, "pub const WORD: &str = \"a\";").unwrap();
+}"#;
+        fs::write(app.join("words/build.rs"), script.replace("FOLDER", folder)).unwrap();
+        let provider = PROVIDER.replace("args.label)", "args.label + words::WORD)");
+        let library = library(app, "notes", &provider);
+        library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
+    };
+    for folder in ["list", "."] {
+        build(folder).unwrap();
+    }
+    let error = build("../shared").unwrap_err();
+    assert!(
+        error.contains("shared/b.txt, which the release does not cover"),
+        "{error}"
+    );
 }
 
 #[test]
