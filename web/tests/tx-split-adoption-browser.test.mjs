@@ -1114,8 +1114,25 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // The address of a campaign has a parameter that the app does not declare.
     currentRoot = join(dir, 'pages');
+    // The cart rows keep this page's script inline. Both links in the static
+    // column have the same site key in the markup and the same destination.
+    {
+      const {targetId, evaluate} = await openPage('/second');
+      try {
+        await evaluate(`const link = document.querySelectorAll('a[href="/"]')[1];
+          link.focus();
+          link.click()`);
+        await fixtureReady({evaluate}, 'Start over', "document.getElementById('home')");
+        await evaluate('history.back()');
+        await fixtureReady({evaluate}, 'Back to the cart', "document.getElementById('second')");
+        expect(await evaluate('document.activeElement.textContent')).toBe('Start over');
+      } finally {
+        await browser.cdp.send('Target.closeTarget', {targetId});
+      }
+    }
+
+    // The address of a campaign has a parameter that the app does not declare.
     for (const [href, target] of [['/second', 'document.documentElement'], ['/second#end', "document.getElementById('end')"]]) {
       const {targetId, evaluate} = await openPage('/?campaign=mail');
       try {

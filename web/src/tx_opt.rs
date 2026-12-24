@@ -790,8 +790,8 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "txFrom=current().router??(txRaw===launch.stack.at(-1)[2]&&navigation.entries().find(e=>e.sameDocument)===historyEntry()?launch:void 0),",
     )?;
 
-    // Adoption leaves some static blocks without row keys. Only the in-memory path
-    // uses child indices. Later captures still require keys for every step.
+    // Adoption skips the children of a kept block. Their markup can omit keys
+    // or repeat one site key for several rows. Only the block itself has a row key.
     tail_part.after(
         "for(let key of path||[]){",
         "if(typeof key==='number'){node=node?.children[key];continue;}",
@@ -800,12 +800,16 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "let left=r._left;
         r._left=false;
         if(left){
-          let node=left.node;
-          left.node=null;
           left.visit=routeTop()[0];
           left.focus=[];
-          if(r.contains(node))for(;node!==r;node=node.parentElement)
-            left.focus.unshift(node.dataset.k??[].indexOf.call(node.parentElement.children,node));",
+          function trace(node){
+            if(node===r)return;
+            const parent=node.parentElement,kept=trace(parent);
+            left.focus.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
+            return kept||node._row?.keep;
+          }
+          if(r.contains(left.node))trace(left.node);
+          left.node=null;",
     );
 
     let boxes = route_scroll::scroll_kinds(plan);

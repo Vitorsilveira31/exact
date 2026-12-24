@@ -469,7 +469,10 @@ component App:
     let views = format!(
         "      if top(nav).name == \"home\":\n        text#home \"Home\"\n{pad}      \
          if top(nav).name == \"second\":\n        text#second \"Second\"\n        \
-         button \"Add\" press=add testId=\"add\"\n{pad}        \
+         button \"Add\" press=add testId=\"add\"\n        \
+         for item in (added ? [\"In cart\"] : []) key=item:\n          text item\n        \
+         column:\n          for label in [\"Home\", \"Start over\"] key=label:\n            \
+         link label href=\"/\"\n{pad}        \
          text#end \"End\"\n{pad}"
     );
     std::fs::write(pages.join("app.contract"), source.to_owned() + &views).unwrap();
