@@ -343,6 +343,7 @@ pub(crate) struct Facts {
     pub(crate) view_each: Cell<bool>,
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
+    pub(crate) indexed_lists: OnceCell<bool>,
     pub(crate) compared_rows: RefCell<BTreeMap<usize, Vec<usize>>>,
     pub(crate) display_rows: RefCell<BTreeSet<usize>>,
     pub(crate) filtered_rows: Cell<bool>,
@@ -443,6 +444,7 @@ pub(crate) struct Facts {
     pub(crate) transactional: OnceCell<bool>,
     pub(crate) keyed_resources: OnceCell<bool>,
     pub(crate) bound_split: OnceCell<bool>,
+    pub(crate) split_navigation: bool,
     pub(crate) joined: OnceCell<bool>,
     pub(crate) keyed_stack: OnceCell<bool>,
     pub(crate) has_tabpanel: OnceCell<bool>,
@@ -564,6 +566,7 @@ impl Facts {
         target.route_arms = self.route_arms.clone();
         target.authored_tab_keys = self.authored_tab_keys.clone();
         target.cold_region = self.cold_region.clone();
+        target.split_navigation = self.split_navigation;
         target.tx_split = self.tx_split;
         target.variable_address = self.variable_address;
         target.release_single_session = self.release_single_session;
