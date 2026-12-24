@@ -918,7 +918,9 @@ pub(crate) struct Reached {
     pub(crate) stack: bool,
     pub(crate) depth: bool,
     pub(crate) moves: bool,
+    pub(crate) calls_move: bool,
     pub(crate) tab: bool,
+    pub(crate) tabs: bool,
     pub(crate) record: bool,
 }
 
@@ -934,6 +936,8 @@ impl Reached {
             let id = op.args[0] as usize;
             let movement = crate::regions::changes_router(plan, op);
             self.moves |= movement;
+            // A store such as `nav = nav` writes the router without calling a navigation verb.
+            self.calls_move |= movement && op.op == O::Call;
             // An inlined local can print as nav, so both forms need routeTop.
             // A derive, parameter or saved router reads its own stack.
             if op.op == O::Call {
@@ -960,6 +964,7 @@ impl Reached {
                 continue;
             }
             if let Some(next) = ops.get(at + 1) {
+                self.tabs |= next.op == O::Field && next.args[0] == 1;
                 match next.op {
                     O::Field if next.args[0] == 0 => self.tab = true,
                     O::Field | O::BindLocal | O::Jump | O::Some | O::List | O::Record => {

@@ -76,7 +76,7 @@ component Compose:
       header display="flex" align-items="center" padding="8px 16px":
         button "Cancel" id="back" press=cancel testId="cancel"
         text "New message" role="heading" aria-level=2 flex=1
-      textarea value="" aria-label="Message" height=200
+      textarea value="" aria-label="Message" placeholder="Message" height=200
 
 component Search:
   view:
@@ -134,8 +134,9 @@ component App:
   action follow(url: string):
     nav = go(nav, url)
   view:
-    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
-      outlet
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
       row role="tablist":
         button role="tab" aria-controls="panel-photos" aria-selected=(nav.tab == "photos") press=pick("photos"):
           text "Photos"

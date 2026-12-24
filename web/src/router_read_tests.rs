@@ -116,6 +116,77 @@ fn reads_tab_fields_in_a_single_stack_session() {
 }
 
 #[test]
+fn a_fixed_visit_needs_no_covering_rule() {
+    let app = r#"routes nav:
+  home "/" Home
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = nav
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      outlet
+component Home:
+  view:
+    column:
+      text "Home"
+"#;
+    assert!(!script(app, "/", false).contains("data-route-pane"));
+}
+
+#[test]
+fn a_page_with_its_own_pane_is_inert_below_another() {
+    let routed = |routes: &str, pages: &str| {
+        format!(
+            r#"routes nav:
+{routes}  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${{top(nav).id}}` navigate=follow:
+{pages}component Home(visitId: string):
+  view:
+    column navigationKey=visitId:
+      link "About" href="/about"
+component About(visitId: string):
+  view:
+    column navigationKey=visitId:
+      text "About"
+"#
+        )
+    };
+    // Both keys pass through a component prop, which the compiler keeps as a derive.
+    let looped = routed(
+        "  home \"/\"\n  about \"/about\"\n",
+        r#"      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          Home(visitId=`${e.id}`)
+        else:
+          About(visitId=`${e.id}`)
+"#,
+    );
+    let outlet = routed(
+        "  home \"/\" Home\n  about \"/about\" About\n",
+        "      outlet\n",
+    );
+    let tabs = include_str!("../tests/routes/tab-outlet.contract");
+    for (source, home, about) in [(looped.as_str(), 0, 1), (&outlet, 0, 1), (tabs, 1, 2)] {
+        let (_temp, mut request) = fixture(source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        for (file, inert) in [("index.html", home), ("about/index.html", about)] {
+            let html = std::str::from_utf8(&site.files[file]).unwrap();
+            assert_eq!(
+                html.matches("data-route-pane inert").count(),
+                inert,
+                "{file}\n{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_second_document_binds_its_own_stack_and_tab() {
     let app = alias("`${top(history).name} ${history.tab} ${history.tabs.length} ${depth(nav)} ${stack(nav).length}`");
     press(&app, "/about/", "about home 1 2 2", "/about/", false);

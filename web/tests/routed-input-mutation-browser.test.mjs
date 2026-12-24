@@ -70,7 +70,7 @@ test('a button moves a keyed stack without a navigate handler and Back restores 
           column navigationKey=visit.id.toString():
             text "About"
 `];
-  for (const page of pages) await exerciseSource(`routes nav:
+  for (const panes of pages) await exerciseSource(`routes nav:
   home "/" render=build
   about "/about" render=build
   notfound render=build
@@ -83,7 +83,7 @@ component App:
   view:
     main navigationKey=top(nav).id.toString():
       for visit in stack(nav) key=visit.id:
-${page}`, [[], ['--dev']], async (page, {click, show}) => {
+${panes}`, [[], ['--dev']], async (page, {click, show}) => {
     await page.goto('https://app.test/');
     await click('Count 0');
     await click('Open');
@@ -96,6 +96,21 @@ ${page}`, [[], ['--dev']], async (page, {click, show}) => {
     await page.waitForURL('https://app.test/');
     await click('Count 1');
     await show('Count 2');
+  });
+}, 20000);
+
+test('a link in the selected tab receives clicks through an inactive panel', async () => {
+  await exercise('tab-outlet', async (page, {show}) => {
+    await page.goto('https://app.test/');
+    await page.getByRole('link', {name:'More'}).click();
+    await show('About');
+    await page.getByRole('tab', {name:'Search'}).click();
+    await show('Find');
+    expect(await page.getByText('About', {exact:true}).isVisible()).toBe(false);
+    await page.goBack();
+    await show('About');
+    await page.goForward();
+    await show('Find');
   });
 }, 20000);
 

@@ -112,7 +112,7 @@ fn comparison(browser: bool) {
         (
             "resurrects-state",
             vec![
-                ("routeLocals.delete(key);", "void key;"),
+                ("routeLocals.delete(k);", "void k;"),
                 (
                     "nav=routeMove('go',nav,routeAddress(),undefined,current().router);",
                     "nav=routeShape(current().router);",

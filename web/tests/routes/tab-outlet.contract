@@ -1,0 +1,27 @@
+routes nav:
+  tab home "/" Home:
+    about "/about" About
+  tab search "/search" Search
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      column position="relative" height=120:
+        outlet
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=follow("/")
+        button "Search" role="tab" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=follow("/search")
+component Home:
+  view:
+    column position="absolute" inset=0:
+      link "More" href="/about"
+component About:
+  view:
+    column position="absolute" inset=0:
+      text "About"
+component Search:
+  view:
+    column position="absolute" inset=0:
+      text "Find"

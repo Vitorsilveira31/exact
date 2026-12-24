@@ -4,7 +4,7 @@ pub(crate) use crate::control_emission::select_template;
 use crate::events::Template;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
-    active::{access, events::replace_once, reached},
+    active::{events::replace_once, reached},
     census::Census,
     diagnostic::{invalid, unsupported},
     plan::Plan,
@@ -946,20 +946,23 @@ pub(crate) fn call(
     })
 }
 
-// A direct load can include a parent visit even when no action moves the stack.
+// A route-name test can sit between the pane and its row. A component prop
+// can also pass the row's key through a derive.
+pub(crate) fn keyed_by_row(plan: &Plan, site: usize) -> bool {
+    props::binding(plan, site, PropId::NavigationKey)
+        .is_some_and(|key| plan.any_instruction(vec![key.expr], |op| op.op == Opcode::LoadItem))
+}
+
+// A direct load can include a parent or another tab even without a navigation action.
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
-        let parent = stack_parent(plan);
         plan.router.is_some()
             && !plan.handlers.is_empty()
             && crate::resource::outlet_key(plan).is_some()
-            && (reached(plan).stack || reached(plan).record)
-            && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
-            // The key can sit under a route-name test, or come through a component's prop.
-            && plan.nodes.iter().any(|node| {
-                let key = crate::plan::first_prop(plan, &node, PropId::NavigationKey);
-                key.is_some_and(|key| !access(plan, key.expr, Opcode::LoadItem).is_empty())
-            })
+            && (reached(plan).stack || reached(plan).tabs)
+            && (reached(plan).calls_move
+                || plan.routes.iter().filter(|r| !r.notfound).nth(1).is_some())
+            && (0..plan.nodes.len()).any(|site| keyed_by_row(plan, site))
     })
 }
 
@@ -1104,15 +1107,9 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .next()
         .ok_or("route landing needs a root node")?;
     let root = format!("r.querySelector('[data-k=n{root}]')");
-    let frames = plan
-        .nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(id, node)| {
-            let binding = crate::plan::first_prop(plan, &node, PropId::NavigationKey)?;
-            let item = !access(plan, binding.expr, Opcode::LoadItem).is_empty();
-            item.then(|| format!("[data-k^='n{id}[']"))
-        })
+    let frames = (0..plan.nodes.len())
+        .filter(|&site| keyed_by_row(plan, site))
+        .map(|site| format!("[data-k^='n{site}[']"))
         .collect::<Vec<_>>();
     let pane = match frames.as_slice() {
         _ if !plan.route_splits.is_empty() => {
