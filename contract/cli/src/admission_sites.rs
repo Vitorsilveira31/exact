@@ -137,6 +137,13 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.clone()));
             }
         }
+        if target == "android" {
+            for &span in &sites.share_files {
+                let message = "`android` cannot share pictures or files yet. \
+                               Share text with `text=` or a link with `url=`.";
+                errors.push(refusal("share-file-target", span, message.into()));
+            }
+        }
         if let Some(span) = sites.atoms {
             errors.push(refusal(
                 "lower-atom-field", span,

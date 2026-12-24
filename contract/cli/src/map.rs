@@ -14,8 +14,6 @@ mod admission_sites;
 mod component_costs;
 #[path = "component_locations.rs"]
 mod component_locations;
-#[path = "host_support.rs"]
-mod host_support;
 #[path = "omitted_sites.rs"]
 mod omitted_sites;
 #[path = "plan_map.rs"]
