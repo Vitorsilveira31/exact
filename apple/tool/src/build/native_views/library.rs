@@ -1,6 +1,6 @@
 //! Builds an app's Rust provider and connects it to the module's Swift (LLP 1172.008.003 D3).
 use super::local::Build;
-use crate::build::{core_product, world};
+use crate::build::{core_product, swift_args, world};
 use crate::tool_command;
 use exact_module_schema::{codegen, local, ModuleSchema};
 use sha2::{Digest, Sha256};
@@ -99,7 +99,8 @@ impl Library {
         inputs: BTreeSet<PathBuf>,
     ) -> Result<Self, String> {
         Ok(Self {
-            directory,
+            // Both the cache key and Cargo's staged path dependencies need an absolute root.
+            directory: directory.canonicalize().map_err(|e| format!("{}: {e}", directory.display()))?,
             api: codegen::generate_ios_rust(schema).map_err(|error| {
                 format!("{error}. To keep the declaration, replace rust/lib.rs with a Swift provider in ios/")
             })?,
@@ -159,7 +160,8 @@ impl Library {
         let object = ctx.out.join(format!("{module}Rust.o"));
         isolate(&archive, target, minimum, module, &object)?;
         let mut link = vec![object.display().to_string()];
-        link.extend(libraries);
+        // A library name such as -language-mode can also be a Swift driver option.
+        link.extend(swift_args("-Xlinker", libraries.split_whitespace()));
         Ok(Built { link, interface })
     }
 
@@ -170,7 +172,7 @@ impl Library {
         cache: &Path,
         target: &str,
         minimum: &str,
-    ) -> Result<(PathBuf, Vec<String>), String> {
+    ) -> Result<(PathBuf, String), String> {
         let name = format!("exact_{}", self.package().replace('-', "_"));
         let stage = cache.join(module);
         fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
@@ -210,7 +212,10 @@ impl Library {
             .arg("--target-dir")
             .arg(&target_dir)
             // Cargo then takes no flag, compiler or wrapper from a configuration file.
-            .env("CARGO_ENCODED_RUSTFLAGS", self.shorter_paths()?)
+            .env(
+                "CARGO_ENCODED_RUSTFLAGS",
+                self.shorter_paths(std::env::home_dir())?,
+            )
             .env("RUSTC", "rustc")
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "")
@@ -221,7 +226,7 @@ impl Library {
             keep(&stage.join("Cargo.lock"), &lock.map_err(|e| e.to_string())?)?;
             cargo.arg("--locked");
         }
-        let libraries = stage.join("libraries.txt");
+        let libraries = stage.join(format!("libraries-{target}.txt"));
         cargo.arg("--").arg(format!(
             "--print=native-static-libs={}",
             libraries.display()
@@ -243,23 +248,20 @@ impl Library {
         let archive = core_product::artifact_archive(&messages, &name)
             .ok_or("Cargo did not report the provider's library")?;
         self.check_inputs(&archive.with_extension("d"), &messages, &stage)?;
-        let libraries = fs::read_to_string(&libraries)
-            .map_err(|e| format!("{}: {e}", libraries.display()))?
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
+        let libraries =
+            fs::read_to_string(&libraries).map_err(|e| format!("{}: {e}", libraries.display()))?;
         Ok((archive, libraries))
     }
 
     /// The flags that keep the developer's folders out of the app. Rust writes the path of a
     /// source beside each check that can panic.
-    fn shorter_paths(&self) -> Result<String, String> {
+    fn shorter_paths(&self, home: Option<PathBuf>) -> Result<String, String> {
         let sources = local::rust::home(&self.directory, &self.inputs)?;
         // The crates that Cargo downloads and Rust's own sources are under the home folder.
-        let home = std::env::var_os("HOME").map(|home| (PathBuf::from(home), "~"));
+        let home = home.map(|home| (home, "~"));
         let mut folders: Vec<_> = home.into_iter().chain([(sources, "")]).collect();
-        // The last flag that fits wins, so put a folder after the one that holds it.
-        folders.sort();
+        // Rust uses the last match. Keep the source mapping last when the roots coincide.
+        folders.sort_by(|a, b| a.0.cmp(&b.0));
         let flags = folders
             .iter()
             .map(|(from, to)| format!("--remap-path-prefix={}={to}", from.display()));
@@ -389,7 +391,7 @@ fn isolate(
 const UNWINDER: &str = "_rust_eh_personality";
 
 /// Apple's linker accepts three unwinders in one app, and C++ and Objective-C may need two. Make
-/// the one in this object weak, so the app keeps only the one in its own Rust core.
+/// this definition weak so the app and all its providers share one Rust unwinder.
 fn yield_unwinder(object: &mut [u8]) -> Option<()> {
     const SYMBOLS: usize = 2;
     let word = |object: &[u8], at: usize| {

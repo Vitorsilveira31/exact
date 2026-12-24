@@ -202,8 +202,17 @@ use super::api::{Context, Default, Operations, Page, PageArgs, ReadArgs};
 pub struct Provider;
 
 impl Operations for Provider {
-    fn read(&mut self, _: &Context, args: ReadArgs) -> Result<String, String> {
+    fn read(&mut self, context: &Context, args: ReadArgs) -> Result<String, String> {
         assert!(option_env!("EXACT_PROVIDER_VALUE").is_none());
+        if args.label == "folder" {
+            return Ok(context.data_dir()?.display().to_string());
+        }
+        if args.label == "wait" {
+            while !context.cancelled() {
+                std::thread::yield_now();
+            }
+            return Err("stopped".into());
+        }
         assert_ne!(args.label, "panic");
         let setting = option_env!("EXACT_TEST_RUST_PROVIDERS").unwrap_or_default();
         Ok(format!("NAME: {}{setting}", args.label))
@@ -316,7 +325,7 @@ rustflags = [\"-Cpanic=abort\"]
         assert_eq!(exports.unwrap().lines().collect::<Vec<_>>(), expected);
         header.push_str(&HEADER.replace("ModuleName", module));
         args.push(object.display().to_string());
-        args.extend(libraries);
+        args.extend(libraries.split_whitespace().map(str::to_owned));
     }
     for (name, source) in [
         ("calls.h", header.as_str()),
@@ -361,8 +370,134 @@ int objc(void) {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "hourly: compiles a Rust provider and its Swift with Xcode"]
-fn a_rust_provider_compiles_with_its_swift_for_the_simulator() {
+#[ignore = "hourly: builds the same module for the simulator and device"]
+fn a_rust_provider_keeps_native_libraries_per_target() {
+    let app = tempfile::tempdir().unwrap();
+    let code = r#"
+#[cfg(target_env = "sim")]
+#[link(name = "CoreText", kind = "framework")]
+unsafe extern "C" {}
+#[link(name = "anguage-mode")]
+unsafe extern "C" {}
+"#;
+    let provider = library(app.path(), "notes", &(PROVIDER.to_owned() + code));
+    let out = tempfile::tempdir().unwrap();
+    let sdk_name = "iphonesimulator";
+    let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
+    let ctx = Build {
+        out: out.path(),
+        cache: out.path(),
+        resources: out.path(),
+        sdk: sdk.trim(),
+        sdk_name,
+        triple: "arm64-apple-ios17.0-simulator",
+        has_exact_modules: false,
+    };
+    let build = |ctx: &Build| provider.build("LocalNotes", ctx).unwrap().link;
+    let first = build(&ctx);
+    let device = build(&Build {
+        sdk_name: "iphoneos",
+        triple: "arm64-apple-ios17.0",
+        ..ctx
+    });
+    let warm = build(&ctx);
+    assert!(first.iter().any(|x| x == "CoreText"));
+    assert!(!device.iter().any(|x| x == "CoreText"));
+    assert_eq!(first, warm);
+    // The joined library name also spells a Swift driver option.
+    fs::write(ctx.out.join("libanguage-mode.a"), b"!<arch>\n").unwrap();
+    let mut cmd = strings(&[
+        "--sdk",
+        sdk_name,
+        "swiftc",
+        "-target",
+        ctx.triple,
+        "-sdk",
+        ctx.sdk,
+        "-L",
+        ctx.out.to_str().unwrap(),
+        "-emit-library",
+        "-o",
+        ctx.out.join("Probe.dylib").to_str().unwrap(),
+    ]);
+    cmd.extend(warm);
+    crate::run_swift(&cmd, ctx.out).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+const SWIFT_HOST: &str = r##"
+import Foundation
+import ExactModules
+import ExactAppModules
+
+extension ExactSDKHost: ModuleServiceLifetime {}
+
+@main @MainActor struct Host {
+  static func main() async throws {
+    let owner = NSObject()
+    let host = AppModuleHost.owned(by: owner)
+    @MainActor func invoke(_ id: UInt64, _ method: String, _ args: [String: String]) async throws -> Data {
+      let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
+        origin: .app, userActivation: false, foreground: true)
+      let input = try JSONEncoder().encode(args)
+      return try await invokeAppModule(host, "local/module-class." + method, context, input)
+    }
+    @MainActor func call(_ id: UInt64, _ label: String) async throws -> String {
+      let result = try await invoke(id, "read", ["label": label])
+      return try JSONDecoder().decode(String.self, from: result)
+    }
+
+    let page = try await invoke(1, "page", ["title": "news"])
+    precondition(String(decoding: page, as: UTF8.self) ==
+      #"{"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"news"}"#)
+    let folder = try await call(2, "folder")
+    let expected = URL.applicationSupportDirectory.appending(path: "modules/module-class")
+    precondition(folder == expected.path(percentEncoded: false))
+    // Keep the worker occupied. Only the refusal can arrive before cancellation.
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for ticket: UInt64 in 3...35 {
+        group.addTask {
+          do {
+            _ = try await call(ticket, "wait")
+            fatalError("wait returned")
+          } catch ModuleCallError.declaredRefusal(let reason) {
+            precondition(Task.isCancelled && ["stopped", "provider retired"].contains(reason))
+          }
+        }
+      }
+      do {
+        try await group.next()
+        fatalError("missing busy refusal")
+      } catch ModuleCallError.busy(let resource) {
+        precondition(resource == "module-class")
+      }
+      group.cancelAll()
+      try await group.waitForAll()
+    }
+    let answer = try await call(36, "next")
+    precondition(answer == "NAME: next")
+    for (id, label, reason) in [(37, "panic", "provider panicked"), (38, "later", "provider retired")] {
+      do {
+        _ = try await call(UInt64(id), label)
+        fatalError("missing refusal")
+      } catch ModuleCallError.declaredRefusal(let message) {
+        precondition(message == reason)
+      }
+    }
+    weak var instance: ExactModule?
+    host.forEachModule { instance = $0 }
+    precondition(instance != nil)
+    AppModuleHost.detach(from: owner)
+    precondition(instance == nil)
+    print("retired")
+  }
+}
+"##;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: links and runs the installed Swift registration on an iOS simulator"]
+fn a_rust_provider_answers_through_the_installed_registration() {
     let app = tempfile::tempdir().unwrap();
     let app = app.path();
     library(app, "module-class", PROVIDER);
@@ -384,19 +519,62 @@ component App:
     let sdk_name = "iphonesimulator";
     let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
     let out = tempfile::tempdir().unwrap();
+    let public = out.path();
     let ctx = Build {
-        out: out.path(),
-        cache: out.path(),
-        resources: out.path(),
+        out: public,
+        cache: public,
+        resources: public,
         sdk: sdk.trim(),
         sdk_name,
         triple: "arm64-apple-ios17.0-simulator",
         has_exact_modules: false,
     };
-    let link = packages.attach(&ctx, &mut Vec::new()).unwrap();
-    assert!(link
-        .iter()
-        .any(|arg| arg.ends_with("LocalModuleClassRust.o")));
+    let mut sources = Vec::new();
+    packages.attach_development(&ctx, &mut sources).unwrap();
+    let installed = public.join("installed");
+    let args = packages
+        .attach_installed(
+            &Build {
+                out: &installed,
+                ..ctx
+            },
+            public,
+        )
+        .unwrap();
+    let probe = public.join("Probe");
+    let host = public.join("Host.swift");
+    fs::write(&host, SWIFT_HOST).unwrap();
+    let mut cmd = strings(&[
+        "--sdk",
+        sdk_name,
+        "swiftc",
+        "-sdk",
+        ctx.sdk,
+        "-target",
+        ctx.triple,
+        "-I",
+        public.to_str().unwrap(),
+        "-L",
+        public.to_str().unwrap(),
+        "-parse-as-library",
+        host.to_str().unwrap(),
+        "-o",
+        probe.to_str().unwrap(),
+    ]);
+    for source in sources {
+        if source.ends_with("AppModules.swift") || source.ends_with("NativeProviders.swift") {
+            cmd.push(source.display().to_string());
+        }
+    }
+    cmd.extend(args);
+    cmd.extend(strings(&["-lExactModules", "-lExactAppModules"]));
+    crate::run_swift(&cmd, public).unwrap();
+    let sim = crate::simulator::Simulator::named_for_automation("rust-modules").unwrap();
+    let result = sim.run_probe(&probe).unwrap();
+    assert!(
+        result.status.success() && result.stdout.trim_ascii() == b"retired",
+        "{result:?}"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -498,12 +676,13 @@ fn a_manifest_names_each_local_crate() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_dependency_generates_code_from_its_own_files() {
-    let app = tempfile::tempdir().unwrap();
-    let app = app.path();
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let app = Path::new(dir.path().file_name().unwrap());
     // Neither setting may hide a file that the build reads.
+    let root = app.canonicalize().unwrap();
     let config = format!(
-        "[build]\nbuild-dir = {:?}\ndep-info-basedir = {app:?}\n",
-        app.join("elsewhere")
+        "[build]\nbuild-dir = {:?}\ndep-info-basedir = {root:?}\n",
+        root.join("elsewhere")
     );
     let package = |name: &str| format!("[package]\nname = {name:?}\nversion = \"1.0.0\"\n");
     // A manifest without an edition uses Rust 2015, including for the generated API.
@@ -553,13 +732,25 @@ fn a_dependency_generates_code_from_its_own_files() {
 }
 
 #[test]
-fn a_crate_outside_the_home_folder_keeps_that_folder_out_of_the_app() {
+fn remapping_prefers_the_nearest_folder_and_the_sources_on_a_tie() {
     let app = tempfile::tempdir().unwrap();
     let mut library = library(app.path(), "notes", PROVIDER);
+    let home = app
+        .path()
+        .canonicalize()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    library.inputs.insert(home.join("words/Cargo.toml"));
+    let flags = library.shorter_paths(Some(home.clone())).unwrap();
+    assert!(flags.ends_with(&format!("--remap-path-prefix={}=", home.display())));
     library.inputs.insert("/crates/words/Cargo.toml".into());
-    let home = std::env::var("HOME").unwrap();
-    let flags = format!("--remap-path-prefix=/=\u{1f}--remap-path-prefix={home}=~");
-    assert_eq!(library.shorter_paths().unwrap(), flags);
+    let flags = format!(
+        "--remap-path-prefix=/=\u{1f}--remap-path-prefix={}=~",
+        home.display()
+    );
+    assert_eq!(library.shorter_paths(Some(home)).unwrap(), flags);
 }
 
 #[test]
