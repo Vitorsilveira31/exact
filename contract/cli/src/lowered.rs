@@ -873,7 +873,7 @@ fn compile_file_lowered_with_holes<'a>(
     mut warned: Option<&mut Vec<CompileError>>,
     mut finalize_account: Option<&'a mut FinalizeAccount<'a>>,
     mut holes_out: Option<&mut TypedHoles>,
-    android_target: bool,
+    targets: (bool, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     // The second try starts from what the build held before the first.
@@ -909,7 +909,7 @@ fn compile_file_lowered_with_holes<'a>(
             warned.as_deref_mut(),
             finalize_account.as_mut().map(|f| &mut **f as _),
             holes_out.as_deref_mut(),
-            android_target,
+            targets,
             declared_views.clone(),
         );
         // No errors means that the build stopped where the design server asked.
