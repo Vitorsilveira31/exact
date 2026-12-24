@@ -636,3 +636,194 @@ fn android_refuses_system_colours_in_caret_color_and_reads_open_values() {
         assert_eq!(out.exit_code, 0, "{source}: {:?}", out.findings);
     }
 }
+
+#[test]
+fn native_checks_explain_how_to_omit_picture_in_picture() {
+    let source = r#"component App:
+  state status = "Inline"
+  action start:
+    requestPictureInPicture("clip")
+  action stop:
+    exitPictureInPicture()
+  action entered:
+    status = "Floating"
+  action left:
+    status = "Inline"
+  action refused(reason: string):
+    status = reason
+  view:
+    column:
+      video "/clip.mp4" id="clip" playsinline=true enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
+      button "Start" press=start
+      button "Stop" press=stop
+      text status
+"#;
+    for host in ["ios", "android", "macos", "linux"] {
+        let check = |src: &str| {
+            run(
+                &format!("exact check {host}"),
+                &[("app.contract", src.as_bytes())],
+            )
+            .0
+        };
+        let out = check(source);
+        if host == "linux" {
+            assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+            let error = finding(&out, "node.video").unwrap();
+            assert!(error.range.is_some() && error.expected.as_deref().unwrap().contains("Omit"));
+            assert!(error.message.contains("requestPictureInPicture"));
+            assert!(!error.message.contains('{'));
+            let fixed = check("component App:\n  view:\n    text \"Film\"\n");
+            assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+            continue;
+        }
+        for key in [
+            "command.requestPictureInPicture",
+            "command.exitPictureInPicture",
+            "handlers.event.enterpictureinpicture",
+            "handlers.event.leavepictureinpicture",
+            "handlers.event.pictureinpictureerror",
+        ] {
+            let error = finding(&out, key).unwrap();
+            assert!(
+                error.range.is_some() && error.message.contains("inline"),
+                "{host}: {error:?}"
+            );
+        }
+        let fixed = check("component App:\n  view:\n    video \"/clip.mp4\" playsinline=true\n");
+        assert_eq!(fixed.exit_code, 0, "{host}: {:?}", fixed.findings);
+    }
+}
+
+#[test]
+fn linux_reports_only_the_failed_admission_step_for_video() {
+    let source = b"component App:\n  view:\n    video \"/clip.mp4\"\n";
+    let manifest = br#"{"app":{"id":"org.Test.Movie","name":"Movie"}}"#;
+    let (out, _) = run(
+        "exact check linux",
+        &[("app.contract", source), ("app.json", manifest)],
+    );
+    assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+    assert!(out.findings[0].message.contains("lowercase"));
+    let (plain, _) = run("exact check linux", &[("app.contract", source)]);
+    assert_eq!(plain.findings.len(), 1, "{:?}", plain.findings);
+    assert!(finding(&plain, "node.video").unwrap().range.is_some());
+    let mixed = br#"component App:
+  view:
+    column:
+      audio "/song.mp3"
+      video "/clip.mp4"
+"#;
+    let (out, _) = run("exact check linux", &[("app.contract", mixed)]);
+    assert_eq!(finding_sites(&out, "node.video"), [("app.contract", 5)]);
+}
+
+#[test]
+fn mobile_paragraphs_admit_text_runs_and_locate_a_non_text_arm() {
+    let source = r#"component App:
+  state names = ["Hel", "Bay"]
+  state edited = true
+  view:
+    column:
+      text line-clamp=2:
+        for name in names key=name:
+          text name href=("https://example.com/" + name)
+        if edited:
+          text "(edited)" font-weight=700
+"#;
+    let bad = format!(
+        r#"{source}        else:
+          image "https://example.com/icon.png" width=16 height=16
+          image "https://example.com/flag.png" width=16 height=16
+"#
+    );
+    for command in ["exact check ios", "exact check android"] {
+        let check = |src: &str| run(command, &[("app.contract", src.as_bytes())]).0;
+        let rejected = check(&bad);
+        let key = "regions.container";
+        assert_eq!(
+            finding_sites(&rejected, key),
+            [("app.contract", 12), ("app.contract", 13)]
+        );
+        let issue = finding(&rejected, key).unwrap();
+        assert!(issue.message.contains("2 occurrences"), "{issue:?}");
+        assert!(issue.message.contains("paragraph"));
+        let accepted = check(source);
+        assert_eq!(accepted.exit_code, 0, "{accepted:?}");
+    }
+}
+
+#[test]
+fn a_refused_paragraph_run_keeps_the_sibling_region_binding_error() {
+    let source = br#"component App:
+  state on = false
+  view:
+    column:
+      text:
+        if on:
+          image "https://example.com/icon.png" width=16 height=16
+      if on:
+        text "Lake" filter=(on ? "none" : "blur(65px)")
+"#;
+    let (out, _) = run("exact check android", &[("app.contract", source)]);
+    assert_eq!(
+        finding_sites(&out, "regions.container"),
+        [("app.contract", 7)]
+    );
+    assert!(
+        finding(&out, "regions.style-binding.computed").is_some(),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn android_checks_animation_strings_before_a_hidden_view_can_mount() {
+    let source = r#"keyframes wiggle:
+  from rotate="0deg"
+  to rotate="10deg"
+
+component App:
+  state open = false
+  state delay = 1200
+  action show:
+    open = true
+  view:
+    main:
+      button "Show" press=show
+      if open:
+        view animation=VALUE
+"#;
+    let focus = source.replace("component App:", "type Page = { hasFocus: bool }\ncomponent App:\n  resource page = exactPage() as shape Page");
+    for guard in ["page.hasFocus", "!page.hasFocus"] {
+        let src = focus.replace("VALUE", &format!(r#"({guard} ? "wiggle 5s" : "none")"#));
+        let out = run_app("exact check android", &src);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    }
+    for parent in ["main:", "main opacity=(delay / 2000):"] {
+        let source = source.replace("main:", parent);
+        for command in [
+            "exact check android",
+            "exact build android --profile app-drop --plan",
+        ] {
+            for value in [
+                "`wiggle 5s ${delay}ms infinite`",
+                r#"(open ? `wiggle 5s ${delay}ms` : "none")"#,
+            ] {
+                let src = source.replace("VALUE", value);
+                let out = run_app(command, &src);
+                assert_eq!(out.exit_code, 1, "{command} {src}");
+                let issue = finding(&out, "host.android.animation").unwrap();
+                let site = issue.range.as_ref().unwrap();
+                assert_eq!(&src[site.start..site.end], "animation");
+                assert!(issue.expected.as_deref().unwrap().contains("literal"));
+            }
+            for value in [
+                r#""wiggle 5s 1200ms infinite""#,
+                r#"(delay == 1200 ? "wiggle 5s 1200ms" : "none")"#,
+            ] {
+                let out = run_app(command, &source.replace("VALUE", value));
+                assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+            }
+        }
+    }
+}
