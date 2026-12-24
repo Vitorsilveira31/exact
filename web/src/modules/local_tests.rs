@@ -446,12 +446,19 @@ fn a_routed_local_read_is_keyed_only_without_a_route_session() {
     let session = publish("session", &source);
     assert!(session.contains("function routeGates(){for"));
     assert!(!session.contains("familyRows"));
+    // A second page could open above the first, and its cover needs the session.
     let still = source
         .replace(" pending=Waiting", "")
-        .replace("    when session else redirect home\n", "")
+        .replace(
+            "  cards \"/cards\" Cards\n    when session else redirect home\n",
+            "",
+        )
+        .replace(
+            "component Cards:\n  view:\n    text \"Cards\" testId=\"screen\"\n",
+            "",
+        )
         .replace("      link \"Cards\" href=\"/cards\"\n", "")
         .replace("\" Home\n", "\" Home render=build\n")
-        .replace("\" Cards\n", "\" Cards render=build\n")
         .replace("notfound Missing", "notfound Missing render=build")
         .replace(
             "component Waiting:\n  view:\n    text \"Waiting\" testId=\"screen\"\n",
