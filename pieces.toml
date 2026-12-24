@@ -3724,6 +3724,7 @@ grow = [
   [7, "Android content moves with the software keyboard frame by frame."],
   [15, "Android has no callback for a composition that ends without replacing text, so the field filter follows what the composition typed and trims only that when it ends."],
   [83, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
+  [14, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
 ]
 
 [[piece]]
@@ -3752,6 +3753,7 @@ grow = [
   [2, "The package check names the stub that a build without a limit compiles."],
   [6, "Android apps draw progress, keep button captions legible as backgrounds change, inherit requested fonts and detect unreadable animation bindings before launch."],
   [67, "Android apps can use a library’s raw resources and ship each license text once, with APK verification that catches missing or changed notices."],
+  [6, "An app's haptic(kind) actions play touch feedback on Android, through a class, a JNI call and a package check that only an app with such an action carries."],
 ]
 
 [[piece]]
