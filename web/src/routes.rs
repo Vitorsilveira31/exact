@@ -950,9 +950,9 @@ fn keyed_stack(plan: &Plan) -> bool {
         plan.router.is_some()
             && !plan.handlers.is_empty()
             && crate::resource::outlet_key(plan).is_some()
-            && reached(plan).stack
+            && (reached(plan).stack || reached(plan).record)
             && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
-            && plan.nodes.iter().any(|node| entry_frame(plan, &node))
+            && plan.nodes.iter().any(|node| keyed_by_row(plan, &node))
     })
 }
 
@@ -1305,12 +1305,25 @@ pub(crate) fn wrap_direct_handlers(plan: &Plan, development: bool) -> bool {
 }
 
 pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    crate::plan::bindings(plan, node).any(|b| {
-        b.kind == exact_plan::BindingKind::Prop
-            && b.id == exact_kernel_style::PropId::NavigationKey as u16
-            && exact_plan::bytecode::instructions(plan.code(b.expr))
-                .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::LoadItem && i.args[0] == 0))
+    pane_key(plan, node).is_some_and(|code| {
+        exact_plan::bytecode::instructions(plan.code(code))
+            .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::LoadItem && i.args[0] == 0))
     })
+}
+
+// A route-name test can sit between the loop and the pane, and the key can be a component's
+// prop. Both still read the row.
+fn keyed_by_row(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    pane_key(plan, node).is_some_and(|code| {
+        crate::active::walk(plan, vec![code])
+            .iter()
+            .any(|i| i.op == exact_plan::Opcode::LoadItem)
+    })
+}
+
+fn pane_key(plan: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Code> {
+    let key = exact_kernel_style::PropId::NavigationKey;
+    crate::plan::first_prop(plan, node, key).map(|b| b.expr)
 }
 
 pub(crate) fn commit_body(plan: &Plan, routed: bool) -> &'static str {

@@ -464,3 +464,67 @@ component App:
         }
     }
 }
+
+#[test]
+fn a_page_with_its_own_pane_is_inert_below_another() {
+    let routed = |routes: &str, pages: &str| {
+        format!(
+            r#"routes nav:
+{routes}  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${{top(nav).id}}` navigate=follow:
+{pages}component Home(visitId: string):
+  view:
+    column navigationKey=visitId:
+      link "About" href="/about"
+component About:
+  view:
+    column:
+      text "About"
+component Search:
+  view:
+    column:
+      text "Search"
+"#
+        )
+    };
+    // The key of the first page is a prop, which the compiler keeps as a derived value.
+    let looped = routed(
+        "  home \"/\"\n  about \"/about\"\n",
+        r#"      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          Home(visitId=`${e.id}`)
+        else:
+          About()
+"#,
+    );
+    let outlet = routed(
+        "  home \"/\" Home\n  about \"/about\" About\n",
+        "      outlet\n",
+    );
+    // An empty panel covers the selected one when nothing hides it.
+    let tabs = routed(
+        "  tab home \"/\" Home:\n    about \"/about\" About\n  tab search \"/search\" Search\n",
+        r#"      outlet
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=follow("/")
+        button "Search" role="tab" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=follow("/search")
+"#,
+    );
+    for (source, home, about) in [(looped, 0, 1), (outlet, 0, 1), (tabs, 1, 2)] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        for (file, inert) in [("index.html", home), ("about/index.html", about)] {
+            let html = std::str::from_utf8(&site.files[file]).unwrap();
+            assert_eq!(
+                html.matches("data-route-pane inert").count(),
+                inert,
+                "{file}\n{source}"
+            );
+        }
+    }
+}
