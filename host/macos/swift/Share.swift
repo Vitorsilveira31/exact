@@ -44,9 +44,8 @@ import AppKit
       let rect = view.visibleContentBounds
       return rect.isEmpty ? nil : (view, rect)
     }
-    let toolbar = owner.toolbar?.delegate as? MacToolbarHost
     let source =
-      request.origin.flatMap { anchor($0) ?? toolbar?.anchor($0, over: content) }
+      request.origin.flatMap { anchor($0) ?? toolbarAnchor($0, owner) }
       ?? request.pictures.lazy.compactMap(anchor).first
     let (view, rect) =
       source ?? (
@@ -60,6 +59,9 @@ import AppKit
     return true
   }
 
+  /// ShareToolbar.swift replaces this in an app with a toolbar.
+  @inline(__always) private func toolbarAnchor<T>(_: T, _: NSWindow) -> (NSView, NSRect)? { nil }
+
   func sharingServicePicker(
     _ sender: AppKit.NSSharingServicePicker, didChoose service: NSSharingService?
   ) {
@@ -67,21 +69,5 @@ import AppKit
     if !subject.isEmpty { service?.subject = subject }
     picker = nil
     subject = ""
-  }
-}
-
-extension MacToolbarHost {
-  /// The button of a projected control. An item in the overflow menu has no view in the window, so
-  /// its picker opens under the trailing end of the toolbar.
-  fileprivate func anchor(_ id: UInt32, over content: NSView) -> (NSView, NSRect)? {
-    guard let item = toolbar.items.first(where: { $0.tag == Int(id) }) else { return nil }
-    if item.isVisible, let view = item.view, view.window != nil, !view.bounds.isEmpty {
-      return (view, view.bounds)
-    }
-    guard let window = content.window else { return nil }
-    let page = content.convert(window.contentLayoutRect, from: nil)
-    let trailing = NSApp.userInterfaceLayoutDirection == .rightToLeft ? page.minX : page.maxX - 1
-    let top = content.isFlipped ? page.minY : page.maxY - 1
-    return (content, NSRect(x: trailing, y: top, width: 1, height: 1))
   }
 }

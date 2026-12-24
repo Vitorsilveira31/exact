@@ -138,6 +138,7 @@ struct NativeGradient {
     swift_sources!(swift; selected.share => [
         include_str!("../../../apple/swift/ShareRequest.swift"),
         include_str!("../swift/Share.swift"),
+        optional(selected.nav_chrome, include_str!("../swift/ShareToolbar.swift")),
         if selected.archive_plan.share_html {
             include_str!("../../../apple/excerpt/Excerpt.swift")
         } else {

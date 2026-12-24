@@ -11,7 +11,7 @@ component App:
   view:
     main navigationKey=`${top(nav).id}` width="100%" height="100%":
       for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` position="absolute" inset=0:
+        column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0:
           header:
             h1 (e.name == "notes" ? "Notes" : "Article")
             button "Share" press=send testId=`words-${e.name}`
@@ -19,3 +19,7 @@ component App:
               image "sf:square.and.arrow.up"
           button "Open notes" press=open testId=`open-${e.name}`
           button "Open again" press=again testId=`again-${e.name}`
+          list virtualized=true width=120 height=80 estimated-item-height=40:
+            for i in range(0, 20) key=i:
+              row height=40:
+                text i
