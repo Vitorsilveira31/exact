@@ -181,6 +181,15 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         if selected.archive_plan.mac_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
+            swift_sources!(swift; selected.archive_plan.mac_paste_html => [include_str!("../swift/PasteHTML.swift")] else r#"
+struct MacPasteHTML: Sendable {
+  @MainActor @inline(__always) static func read<T>(_: NSPasteboard, plain _: Bool, _ contents: () -> T) -> (T, Self) {
+    (contents(), Self())
+  }
+  @inline(__always) var request: UInt64 { 0 }
+  @inline(__always) func payload(_ text: String) -> String { text }
+}
+"#);
         } else {
             swift.push_str(&format!(
                 "typealias MacAreaView = {area}\ntypealias MacLineCell = SceneTextFieldCell\n"
@@ -770,6 +779,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   let coloured, light, dark, secure, multiple: UInt32
   let correctionOff, spellingOff, substitutionsOff: UInt32
   var contentSizing: UInt32 = 0
+  var returnKey: UInt32 = 0
 }
 "#,
     );
@@ -796,7 +806,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return MacFieldHints(
     placeholder: placeholder, coloured: row.coloured, light: row.light, dark: row.dark,
     secure: row.secure, multiple: row.multiple, correctionOff: row.correction_off, spellingOff: row.spelling_off,
-    substitutionsOff: row.substitutions_off, contentSizing: row.content_sizing)
+    substitutionsOff: row.substitutions_off, contentSizing: row.content_sizing, returnKey: row.returnkey)
 }"#], "nil";
     }
 
