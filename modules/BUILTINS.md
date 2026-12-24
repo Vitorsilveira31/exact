@@ -259,9 +259,8 @@ opens the app's settings.
 `share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
 `text=` for a message or `url=` for a link. On iOS and macOS, you can
 also share a picture of a visible element. Give it `id="card"` and pass
-`files=["#card"]`. Android rejects any `files=` argument. The web
-cannot share a picture either. To share a text there from the same action,
-test the page's `canSharePictures` field:
+`files=["#card"]`. The web and Android cannot share a picture. To share a
+text there from the same action, test the page's `canSharePictures` field:
 
 ```contract
 type Page = { canSharePictures: bool }
@@ -278,9 +277,9 @@ component App:
       button "Share" press=send
 ```
 
-The web build leaves out a `share` in a branch that cannot run there:
+The web and Android accept `files=` only in a branch that cannot run there:
 `if page.canSharePictures`, or a comparison of `page.platform` with a literal
-name. It rejects `files=` anywhere else.
+name.
 
 To keep the links and emphasis of a text, pass an HTML version of it beside
 `text=`, as in `share(text="Read this", html="Read <b>this</b>")`. On iOS and

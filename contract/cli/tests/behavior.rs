@@ -314,16 +314,38 @@ fn native_hosts_refuse_the_files_they_cannot_share_where_they_are_written() {
             .check_target(path, Some(host), &mut Default::default())
             .unwrap();
     }
-    let words = r#"component App:
-  action send:
-    share(title="Notes", text="Hello", url="https://example.com/")
+    let mut android = |test: &str| {
+        let source = r##"type Page = { canSharePictures: bool, platform: string }
+component App:
   view:
-    button "Share" press=send
-"#;
-    session.set_contract_overlay(path, words);
-    session
-        .check_target(path, Some("android"), &mut Default::default())
-        .unwrap();
+    column:
+      Idle()
+      Card()
+component Idle:
+  action unused:
+    copyText("Hello")
+  view:
+    text "Idle"
+component Card:
+  resource page = exactPage() as shape Page
+  action send:
+    if TEST:
+      share(files=["#card"])
+    else:
+      share(title="Notes", text="Hello", url="https://example.com/")
+  view:
+    button "Share" id="card" press=send
+"##;
+        session.set_contract_overlay(path, source.replace("TEST", test));
+        session.check_target(path, Some("android"), &mut Default::default())
+    };
+    for test in ["page.canSharePictures", r#"page.platform == "ios""#] {
+        android(test).unwrap();
+    }
+    for test in ["!page.canSharePictures", r#"page.platform == "android""#] {
+        let errors = android(test).err().expect("a picture that Android shares");
+        assert_eq!((errors.len(), errors[0].span.line), (1, 16), "{errors:?}");
+    }
 }
 
 #[test]
