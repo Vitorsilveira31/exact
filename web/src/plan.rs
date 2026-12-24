@@ -1089,6 +1089,14 @@ impl<'p> Plan<'p> {
             .or_else(|| site.parent.and_then(|id| self.node(id).arm))
     }
 
+    /// The caller's arm for a fill that shows once. The state of a fill that shows more often
+    /// belongs to each place, not to the caller's visit.
+    pub(crate) fn single_fill_arm(&self, site: &exact_plan::ComponentUsesRow) -> Option<ArmsId> {
+        (!self.keyed_fills().contains(&site.def))
+            .then(|| self.caller_arm(site))
+            .flatten()
+    }
+
     // Plan validation requires a node or region to share its parent's arm.
     // Follow only region edges to visit each enclosing arm once, innermost first.
     pub(crate) fn arm_path(

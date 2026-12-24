@@ -772,7 +772,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         if scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
             || requests::has_refresh(plan)
-            || !joined(plan) && reached(plan).moves
+            || reached(plan).moves && (!joined(plan) || crate::active::writes_again(plan))
         {
             selected.facts.transactional.get_or_init(|| true);
         }
@@ -949,7 +949,7 @@ pub(crate) fn call(
 fn keyed_stack(plan: &Plan) -> bool {
     *plan.facts.keyed_stack.get_or_init(|| {
         plan.router.is_some()
-            && !plan.handlers.is_empty()
+            && !(plan.handlers.is_empty() && plan.timers.is_empty())
             && crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).tabs)
             && (reached(plan).can_stack
@@ -961,7 +961,7 @@ fn keyed_stack(plan: &Plan) -> bool {
 pub(crate) fn joined(plan: &Plan) -> bool {
     *plan.facts.joined.get_or_init(|| {
         if plan.handlers.is_empty() {
-            return plan.reads_split();
+            return plan.reads_split() || keyed_stack(plan);
         }
         let keeps_state =
             plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
