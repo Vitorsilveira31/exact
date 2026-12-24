@@ -1,6 +1,5 @@
 import ExactAppModules
 import ExactModules
-internal import ExactRust_moduleName
 import Foundation
 
 @MainActor

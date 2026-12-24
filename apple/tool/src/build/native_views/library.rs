@@ -116,10 +116,15 @@ impl Library {
         folder.unwrap_or_default().to_string_lossy()
     }
 
+    fn interface_name(module: &str) -> String {
+        format!("ExactRust_{module}")
+    }
+
     pub(super) fn swift(&self, module: &str) -> String {
-        SWIFT
+        let source = SWIFT
             .replace("moduleName", module)
-            .replace("module-folder", &self.package())
+            .replace("module-folder", &self.package());
+        format!("internal import {}\n{source}", Self::interface_name(module))
     }
 
     pub(super) fn build(&self, module: &str, ctx: &Build<'_>) -> Result<Built, String> {
@@ -136,7 +141,10 @@ impl Library {
         fs::create_dir_all(&interface).map_err(|e| e.to_string())?;
         keep(
             &interface.join("module.modulemap"),
-            &format!("module ExactRust_{module} {{ header \"calls.h\" }}\n"),
+            &format!(
+                "module {} {{ header \"calls.h\" }}\n",
+                Self::interface_name(module)
+            ),
         )?;
         keep(
             &interface.join("calls.h"),
