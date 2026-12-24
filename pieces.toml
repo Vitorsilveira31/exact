@@ -393,6 +393,7 @@ grow = [
   [43, "A web player can show its own element full screen and reset its controls when that ends."],
   [39, "Apps can open source links in Safari or a Custom Tab and resume on dismissal while apps that never open links omit the provider and browser queries."],
   [65, "Publish inline SVG filters on the web. Let the browser draw highlights and shadows inside a stroke."],
+  [23, "The publisher asks whether the small script holds each action of a page and selects the script with turns otherwise."],
 ]
 
 [[piece]]
