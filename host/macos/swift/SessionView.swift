@@ -41,6 +41,7 @@ final class SessionView: SessionViewBase {
   weak var lastContentStop: NSView?
   var fieldFocus: (node: UInt32, generation: UInt32, ending: Bool)?
   let interest = MacInterest()
+  var liveRegions = MacLiveRegions()
   var hoveredNode: UInt32?
   var currentCursor: NSCursor = .arrow
   let pointerInput = AppPointerInput()
@@ -471,6 +472,7 @@ final class SessionView: SessionViewBase {
         routeSheets.settle(self)
         pointerInput.revalidate(self)
         if accepted {
+          liveRegions.applied(self, revision)
           scrollGeometry.schedule(self)
           drainAppHostCommands(self, session, ack)
           refreshAppSelection(self)
@@ -547,7 +549,7 @@ final class SessionView: SessionViewBase {
         break
       }
       applyWindowScheme(UInt32(scheme))
-    case 10...15, 53: sharing.apply(self, kind, arg)
+    case 10...15, 53, 83: sharing.apply(self, kind, arg)
     case 16...52, 54...56, Float.leastNormalMagnitude.bitPattern...: reveal.apply(self, arg, kind)
     case 2: focusMacNodeById(arg, notifyEngine: true)
     case 60: selectMacFieldText(self, arg)

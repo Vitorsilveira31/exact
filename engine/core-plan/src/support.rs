@@ -90,6 +90,7 @@ pub(crate) const SHARE_ROWS: bool = HOST_TOOL || crate::host_facts::NATIVE_SHARE
 pub(crate) const WHEEL_ROWS: bool = cfg!(any(not(exact_core_product), exact_native));
 pub(crate) const FIELD_PAINT: bool = HOST_TOOL || cfg!(exact_field_decorations);
 pub(crate) const VIDEO_POLICY: bool = HOST_TOOL || cfg!(exact_video_policy);
+pub(crate) const POPOVER_SIDE: bool = HOST_TOOL || cfg!(exact_popover_side);
 pub(crate) const WAKE_ROWS: bool = HOST_TOOL || cfg!(exact_wakelock);
 pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationlock);
 
@@ -159,6 +160,8 @@ pub(crate) fn lookup_for(key: &str, uikit: bool, host: crate::AdmissionHost) -> 
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
         "style.transition" if !apple => Some(Metadata),
+        // The system places UIKit menus, so an app without a panel links no side.
+        "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]
         "handlers.event.resize" if !appkit => None,
         #[cfg(any(not(exact_core_product), exact_geometry_observers))]

@@ -943,9 +943,12 @@ where
                     return Verdict::Accepted;
                 }
                 if kind == NativeEvent::Contextmenu {
-                    if cfg!(exact_host_appkit) && exact_core_plan::PARAGRAPH_MENUS {
-                        return self.deliver_action_args(id, event_kind, &[], writes);
-                    }
+                    #[cfg(exact_host_appkit)]
+                    return match gesture_commit::parse_core_gesture_commit(kind, value) {
+                        Some(args) => self.deliver_action_args(id, event_kind, &args, writes),
+                        None => Verdict::AppRefused,
+                    };
+                    #[cfg(not(exact_host_appkit))]
                     return self.deliver_action(id, event_kind, None, writes);
                 }
                 let Some((payload, input_record)) = self.control_value(id, value) else {
@@ -957,7 +960,15 @@ where
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
             #[cfg(exact_mac_paste)]
             NativeEvent::Paste => {
-                let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
+                #[cfg(not(exact_mac_paste_html))]
+                let record = controls::clipboard_event(value).filter(|_| request == 0);
+                #[cfg(exact_mac_paste_html)]
+                let record = controls::clipboard_html_event(
+                    value,
+                    request,
+                    exact_core_plan::paste_html_required(&self.plan),
+                );
+                let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
                 match listener() {
@@ -1438,6 +1449,7 @@ pub(super) fn pointer_record(
     buttons: f64,
     pressure: f64,
     flags: u8,
+    character: Option<Value>,
 ) -> Value {
     // PointerEvent fields follow the Contract declaration order.
     let mut fields = Vec::with_capacity(13);
@@ -1445,5 +1457,6 @@ pub(super) fn pointer_record(
     fields.push(Value::str(pointer));
     fields.extend([1., client_x, client_y].map(Value::Number));
     fields.extend([1, 2, 4, 8].map(|mask| Value::Bool(flags & mask != 0)));
+    fields.extend(character);
     Value::record(fields)
 }
