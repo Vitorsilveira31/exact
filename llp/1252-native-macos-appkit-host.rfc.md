@@ -548,6 +548,10 @@ that only reads the zone needs the notifications without a timer.
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
 
+The reader makes no autoresizing constraints. The text around it has none, so
+in a window that uses any, AppKit would size that text to zero to satisfy
+those of the reader. Its frame follows the text in `layout()`.
+
 Check paragraph selection geometry on both delivery paths (LLP 1258.001
 D3.1). In `selection_commands_on_appkit`, expose just the middle of three
 lines. End the first line with a paragraph break and the second with a
