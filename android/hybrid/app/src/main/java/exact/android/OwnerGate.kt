@@ -136,6 +136,57 @@ internal fun fastCoreMask(capacities: List<Int>): Long {
     return if (mask.countOneBits() in 2 until capacities.size) mask else 0L
 }
 
+// A decoded whole frame will sync its dialogs before the UI can draw.
+internal inline fun <T> decodeScene(
+    scheme: Boolean?,
+    decode: () -> T,
+    show: (dark: Boolean, syncingDialogs: Boolean) -> Unit,
+    refuse: (Throwable) -> T,
+): T {
+    val commands = try {
+        decode()
+    } catch (error: Throwable) {
+        return refuse(error)
+    }
+    if (scheme != null) show(scheme, true)
+    return commands
+}
+
+// All presenters must apply the scene before the owner acknowledges it (LLP 1247.000 D2).
+internal inline fun publishAppliedScene(
+    isPosOnly: Boolean,
+    hasNativeViews: Boolean,
+    hasFields: Boolean,
+    hasCommands: Boolean,
+    commitPlacement: () -> Unit,
+    applyAuthoredScroll: () -> Unit,
+    syncImages: () -> Unit,
+    syncVideo: () -> Unit,
+    syncGestures: () -> Unit,
+    syncDialogs: () -> Unit,
+    syncFields: () -> Unit,
+    applyCommands: () -> Unit,
+    registerSplashExit: () -> Unit,
+    updateCanvas: () -> Unit,
+    finishAndAcknowledge: () -> Unit,
+) {
+    if (!isPosOnly) {
+        commitPlacement()
+        applyAuthoredScroll()
+    }
+    syncImages()
+    // The first video projection needs the same translation sample as the canvas.
+    val syncPlain = !isPosOnly && !hasNativeViews
+    if (syncPlain) syncGestures()
+    syncVideo()
+    if (syncPlain) syncDialogs()
+    if (hasFields) syncFields()
+    if (!isPosOnly && hasCommands) applyCommands()
+    registerSplashExit()
+    updateCanvas()
+    finishAndAcknowledge()
+}
+
 internal enum class DrainOutcome {
     IDLE,
     WITHHELD,

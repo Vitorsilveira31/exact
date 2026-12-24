@@ -426,6 +426,11 @@ pub trait Scope {
             capability: "geometry",
         })
     }
+    /// Enter one visit before its gate and arguments run. A local edit can skip
+    /// unchanged members. Only the selected visit reader admits this operation.
+    fn enter_visit(&mut self, _entry: &Value) -> Result<bool, Trap> {
+        Err(Trap::Malformed { pc: 0 })
+    }
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap>;
     fn slot_changes(&self) -> Option<SlotChanges<'_>> {
         None
@@ -955,6 +960,48 @@ pub mod op {
         failed_mutation => mutation(true),
     }
 
+    /// Keep arguments below a private stack floor. Arithmetic uses the caller's
+    /// existing storage and handlers without entering a derive or a callback.
+    #[cfg(exact_functions)]
+    pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
+        let id = f.index(s, f.plan.functions.len())?;
+        let row = &f.plan.functions[id as usize];
+        let malformed = || Trap::Malformed { pc: s.pc };
+        let at = f.arguments(usize::from(row.arity)).ok_or_else(malformed)?;
+        if !f.stack[at..].iter().all(|v| matches!(v, Value::Number(_))) {
+            return Err(s.mismatch(Opcode::CallFn));
+        }
+        let base = f.stack_base;
+        f.stack_base = f.stack.len();
+        let body = f.plan.code_at(row.body);
+        for ins in exact_plan::bytecode::instructions(&body) {
+            let ins = ins.map_err(|_| malformed())?;
+            match ins.op {
+                Opcode::Number => f.stack.push(Value::Number(ins.number)),
+                Opcode::LoadLocal => {
+                    let arg = f.stack[at..f.stack_base]
+                        .get(ins.args[0] as usize)
+                        .ok_or_else(malformed)?;
+                    f.stack.push(arg.clone());
+                }
+                Opcode::Neg => neg(f, s)?,
+                Opcode::Add => add(f, s)?,
+                Opcode::Sub => sub(f, s)?,
+                Opcode::Mul => mul(f, s)?,
+                Opcode::Div => div(f, s)?,
+                Opcode::Rem => rem(f, s)?,
+                Opcode::Return if f.stack.len() == f.stack_base + 1 => {
+                    let result = f.pop(s.pc)?;
+                    f.stack_base = base;
+                    f.stack.truncate(at);
+                    f.stack.push(result);
+                    return Ok(());
+                }
+                _ => return Err(malformed()),
+            }
+        }
+        Err(malformed())
+    }
     fn resource(f: &mut Frame<'_>, s: &Step, part: ResourcePart) -> Result<(), Trap> {
         let index = f.index(s, f.plan.resources.len())?;
         f.stack.push(f.scope.resource(index, part, s.pc)?);
@@ -1049,7 +1096,13 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
-    (
+    (local { $($locals:tt)* } functions { $($functions:tt)* } $($rest:tt)*) => {
+        #[cfg(exact_functions)]
+        handlers!(@selected local { $($locals)* None => { $($functions)* } } $($rest)*);
+        #[cfg(not(exact_functions))]
+        handlers!(@selected local { $($locals)* } $($rest)*);
+    };
+    (@selected
         local { $($arity:expr => { $($local:ident => $step:ident,)+ })+ }
         reads { $($read:ident => $load:ident,)+ }
         other { $($other:ident => $run:ident,)+ }
@@ -1103,6 +1156,9 @@ handlers! {
             Pop => pop, BindLocal => bind, DropLocal => drop_local,
             Record => record, List => list,
         }
+    }
+    functions {
+        CallFn => call_fn,
     }
     reads {
         Unit => unit, LoadSlot => load_slot, LoadDerive => load_derive,

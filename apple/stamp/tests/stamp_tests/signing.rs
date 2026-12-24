@@ -34,6 +34,22 @@ component App:
 "#,
     )
     .unwrap();
+    let path = app.path().join("app.json");
+    let original = fs::read(&path).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    for (modes, supported) in [
+        (serde_json::json!(["audio", "voip"]), false),
+        (serde_json::json!(["audio"]), true),
+    ] {
+        manifest["host"]["ios"]["backgroundModes"] = modes;
+        fs::write(&path, manifest.to_string()).unwrap();
+        for sdk in [SdkTarget::Simulator, SdkTarget::Device] {
+            let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+            assert!(!plan.stampable);
+            assert_eq!(plan.module_link, supported, "{plan:?}");
+        }
+    }
+    fs::write(&path, original).unwrap();
     build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
     let req = StampRequest {
         app_dir: app.path(),
@@ -528,4 +544,96 @@ const ROWS: &[&str] = &[
 #[test]
 fn seeded_template_refuses_unlisted_code_before_publication() {
     assert_eq!(admission::check(|name| ROWS.contains(&name)), ROWS.len());
+}
+
+#[test]
+fn restamping_publishes_bundle_and_receipts_after_signing_succeeds() {
+    use exact_apple_stamp::stamp::{assemble, Tools};
+    let app = TempDir::new().unwrap();
+    let pack = TempDir::new().unwrap();
+    let out = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"com.example.test","name":"Test"}}),
+    );
+    build_host_pack(pack.path(), SdkTarget::Simulator, COMMIT_A, "interim");
+    let req = StampRequest {
+        app_dir: app.path(),
+        out_dir: out.path(),
+        host_pack_dir: pack.path(),
+        sdk: SdkTarget::Simulator,
+        host_target: Target::MacArm64,
+        host_env: HostEnvironment::default(),
+        expected_commit: Some(COMMIT_A),
+        allow_unpinned_host_pack: false,
+        bundle_id_override: None,
+        version_override: None,
+        build_number_override: None,
+        part_pin: None,
+    };
+    let previous = stamp(&req, |_| {}).unwrap();
+    assert_eq!(previous.product.identifier, "com.example.test");
+    let record = fs::read(&previous.build_record_path).unwrap();
+    let before = fs::read(&previous.product_path).unwrap();
+    let failed = assemble(
+        &req,
+        |_| {},
+        Tools {
+            prepare_signer: Some(&|_| {
+                Ok(Box::new(|bundle, _| {
+                    let entitlements = bundle.parent().unwrap().join("entitlements.plist");
+                    assert!(entitlements.is_file());
+                    fs::remove_file(bundle.join("hello.plan")).unwrap();
+                    Err(exact_apple_stamp::StampError::new(
+                        "stamp.signing",
+                        "signer refused",
+                    ))
+                }))
+            }),
+            ..Tools::default()
+        },
+    );
+    assert_eq!(failed.unwrap_err().code, "stamp.signing");
+    assert!(previous.bundle_path.join("hello.plan").is_file());
+    assert_eq!(fs::read(&previous.product_path).unwrap(), before);
+    assert_eq!(fs::read(&previous.build_record_path).unwrap(), record);
+    write_hello_app(
+        app.path(),
+        serde_json::json!({
+            "app":{"id":"com.example.test","name":"Test"},
+            "host":{"ios":{"bundleId":"org.example.2048-ios"},
+                    "android":{"applicationId":"org.example.play_app"}}
+        }),
+    );
+    let signed = assemble(
+        &req,
+        |_| {},
+        Tools {
+            prepare_signer: Some(&|_| {
+                Ok(Box::new(|bundle, _| {
+                    let plist = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+                    assert!(plist.contains(
+                        "<key>CFBundleIdentifier</key><string>org.example.2048-ios</string>"
+                    ));
+                    fs::write(bundle.join("signature"), b"ad hoc").unwrap();
+                    Ok(())
+                }))
+            }),
+            ..Tools::default()
+        },
+    )
+    .unwrap();
+    assert!(signed.product.signed);
+    assert_eq!(signed.product.identifier, "org.example.2048-ios");
+    assert_eq!(signed.cohort.bundle_id, signed.product.identifier);
+    assert_eq!(signed.cohort.plan_digest, previous.cohort.plan_digest);
+    assert!(signed.bundle_path.join("signature").is_file());
+    assert!(signed.product.bundle_bytes > previous.product.bundle_bytes);
+    assert_eq!(
+        signed.build_record.publication.unwrap().bundle_bytes,
+        signed.product.bundle_bytes
+    );
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(signed.product_path).unwrap()).unwrap();
+    assert_eq!(receipt["signed"], true);
 }

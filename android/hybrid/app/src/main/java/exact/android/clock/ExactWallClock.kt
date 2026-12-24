@@ -23,15 +23,15 @@ internal fun wallClockHost(
 internal fun createWithWallClock(
     plan: ByteArray, sharedApp: Long, sid: Long, primary: Boolean, rooted: Boolean,
     initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
-    window: WindowSample, measurer: TextMeasurer, waker: AuthFenceWaker, context: Context?,
+    window: WindowSample, dark: Boolean, measurer: TextMeasurer, waker: AuthFenceWaker, context: Context?,
 ): Long {
     if (ROOT_SETTINGS) check(sharedApp != 0L) { "Persisted state requires a shared Android app session" }
     val clock = ExactWallClock.sample()
     val version = context?.let { installedVersion(it) }
     val created = WallClockNative.create(
         plan, sharedApp, sid, primary, rooted, initialUrl, savedNav, kept, ibc,
-        window.width, window.height, window.font, window.top, window.right, window.bottom, window.left,
-        measurer, waker, clock.epochMs, clock.utcOffsetMinutes, clock.timeZone, clock.locale, clock.formatLocale,
+        window.width, window.height, window.font, window.top, window.right, window.bottom, window.left, dark,
+        measurer, waker, clock.epochMs, clock.utcOffsetMinutes, clock.timeZone, preferredLanguages(clock.locale), clock.formatLocale,
         version?.first, version?.second,
     )
     check(created != 0L) { "Could not open the Android clock session" }
@@ -42,7 +42,7 @@ internal object WallClockNative {
     @JvmStatic external fun create(
         plan: ByteArray, sharedApp: Long, sid: Long, primary: Boolean, rooted: Boolean,
         initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
-        width: Float, height: Float, font: WindowFont, top: Float, right: Float, bottom: Float, left: Float,
+        width: Float, height: Float, font: WindowFont, top: Float, right: Float, bottom: Float, left: Float, dark: Boolean,
         measurer: TextMeasurer, waker: AuthFenceWaker,
         epochMs: Double, utcOffsetMinutes: Double, timeZone: String, locale: String, formatLocale: String,
         version: String?, build: String?,
@@ -67,7 +67,7 @@ internal data class WallClockSnapshot(
     val formatLocale: String,
 ) {
     fun refresh(handle: Long, nowMs: Long): Boolean =
-        WallClockNative.refresh(handle, nowMs, epochMs, utcOffsetMinutes, timeZone, locale, formatLocale)
+        WallClockNative.refresh(handle, nowMs, epochMs, utcOffsetMinutes, timeZone, preferredLanguages(locale), formatLocale)
 }
 
 /** Refresh a live session on time, zone, offset and locale changes and after a pause (LLP 1027.000.000). */

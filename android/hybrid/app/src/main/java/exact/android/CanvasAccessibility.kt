@@ -854,6 +854,12 @@ internal class CanvasAccessibility(
         }
     }
 
+    /** What is drawn of a node, on the screen. */
+    internal fun shownBounds(id: Int): Rect? {
+        refresh()
+        return absRects[id]?.bounds
+    }
+
     private fun rawVirtualViewAt(xPx: Float, yPx: Float, includeSentinels: Boolean): Int {
         refresh()
         return hitVirtualAt(
@@ -937,8 +943,6 @@ internal class CanvasAccessibility(
         return createAccessibilityNodeInfo(id)
     }
 
-    private fun classNameOf(node: SceneNode): String = Companion.classNameOf(node)
-
     override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
         val exposed = isSurfaceExposed()
         if (virtualViewId == HOST_VIEW_ID) {
@@ -994,7 +998,12 @@ internal class CanvasAccessibility(
         info.setParent(view, entry.parent)
         info.setBoundsInScreen(entry.bounds)
         info.isVisibleToUser = true
-        applyNodeSemantics(info, node)
+        info.isEnabled = !node.isDisabled
+        info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone
+        if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
+        info.isScrollable = node.canScrollX || node.canScrollY
+        applyAccessibilityNodeRoleAndRange(info, node)
+        applyLinkRole(info, node, view)
         val focused = axFocusedId == virtualViewId && axFocusedGeneration == node.generation
         info.isAccessibilityFocused = focused
         info.addAction(
@@ -1096,7 +1105,7 @@ internal class CanvasAccessibility(
         event.packageName = view.context.packageName
         event.className = when {
             scopedSnap != null -> "android.widget.TextView"
-            node != null -> classNameOf(node)
+            node != null -> accessibilityClassNameOf(node)
             else -> "android.view.View"
         }
         event.setSource(view, id)
@@ -1470,17 +1479,5 @@ internal class CanvasAccessibility(
 
         internal const val OPAQUE_BARRIER_SENTINEL = Int.MIN_VALUE
         internal const val NATIVE_VIEW_PASSTHROUGH_SENTINEL = Int.MIN_VALUE + 1
-
-        fun classNameOf(node: SceneNode): String = accessibilityClassNameOf(node)
-
-        fun isCheckableRole(role: Int): Boolean = isCheckableAccessibilityRole(role)
-
-        fun applyNodeSemantics(info: AccessibilityNodeInfo, node: SceneNode) {
-            info.isEnabled = !node.isDisabled
-            info.isClickable = node.isPressable && !node.isDisabled && !node.isPointerNone
-            if (DATE_PICKERS && node.kind == KIND_BUTTON && node.isFieldReadonly) info.isClickable = false
-            info.isScrollable = node.canScrollX || node.canScrollY
-            applyAccessibilityNodeRoleAndRange(info, node)
-        }
     }
 }

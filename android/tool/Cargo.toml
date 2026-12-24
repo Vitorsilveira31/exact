@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
 exact-toolchain-api = { path = "../../toolchain/api" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-route = { path = "../../engine/core-route" }
@@ -14,6 +15,7 @@ exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-loader = { path = "../../loader" }
+exact-pkg-media = { path = "../../modules/packages/media" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan = { path = "../../plan" }
 exact-vector = { path = "../../vector" }

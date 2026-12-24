@@ -12,9 +12,13 @@ use crate::{Bytes, Code, Plan, PlanError, StrId};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+mod defaults;
+#[cfg(exact_functions)]
+mod functions;
 mod runs;
 mod sheets;
 mod timers;
+mod visit_inputs;
 
 /// One face of a declared family, as [`PlanBuilder::font_family`] takes it:
 /// `@font-face`'s descriptors (LLP 1019 D2).
@@ -305,25 +309,6 @@ impl PlanBuilder {
             },
             maximum.map_or(0, std::num::NonZeroU32::get),
         )
-    }
-
-    /// A record type with named fields in order.
-    pub fn record(&mut self, name: &str, fields: &[(&str, TypesId)]) -> TypesId {
-        let start = self.plan.fields.len() as u32;
-        for (fname, ty) in fields {
-            let name = self.str(fname);
-            self.plan.fields.push(FieldsRow { name, ty: *ty });
-        }
-        let name = self.str(name);
-        self.push_type(TypesRow {
-            kind: TypeKind::Record,
-            elem: None,
-            fields: FieldsRange {
-                start,
-                len: fields.len() as u32,
-            },
-            name,
-        })
     }
 
     fn push_type(&mut self, row: TypesRow) -> TypesId {
@@ -928,6 +913,17 @@ impl PlanBuilder {
     pub fn refusal(&mut self, source: SourcesId, field: &str) {
         let field = self.str(field);
         self.plan.refusals.push(RefusalsRow { source, field });
+    }
+
+    /// Keep this HTTP source's answers up to date while a resource reads them.
+    pub fn live(&mut self, source: SourcesId) {
+        #[cfg(exact_live_reads)]
+        self.plan.lives.push(crate::generated::LivesRow { source });
+        #[cfg(not(exact_live_reads))]
+        {
+            let _ = source;
+            unreachable!("this product was built without live reads");
+        }
     }
 
     /// A source declared in Contract (LLP 1162.001): the runner answers

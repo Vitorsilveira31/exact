@@ -10,9 +10,9 @@
 //! column has it ([`in_column`]), and the setter then reads a value no column decides.
 use super::{Declaration, Direction, StyleValue};
 use exact_core_plan::{presentation::UIKIT_GROUPED_ROW_INSET, supports_colour_roles, BindingKey};
-use exact_kernel_style::style::{metrics::Column, roles, theme::typeface};
+use exact_kernel_style::style::{calc, metrics::Column, roles, theme::typeface};
 use exact_kernel_style::{ColorValue, StyleId, StyleProps};
-use exact_plan::{bytecode::returns_value, BindingsRow, Plan, Value};
+use exact_plan::{BindingsRow, Plan, Value};
 
 #[path = "box_values.rs"]
 mod box_values;
@@ -25,9 +25,13 @@ pub(crate) mod theme_batch;
 
 pub(crate) fn line_height_reader(p: &Plan) -> &'static str {
     if exact_core_plan::LineHeights::needs_theme(p) {
-        "Some(exact_core_plan::LineHeights::with_theme(exact_core_plan::themed_line_height))"
-    } else {
+        "Some(exact_core_plan::LineHeights::THEMED)"
+    } else if p.bindings.iter().any(|b| {
+        b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::needs_writers(p, &b)
+    }) {
         "Some(exact_core_plan::LineHeights::PLAIN)"
+    } else {
+        "Some(exact_core_plan::LineHeights::PLAIN_NO_WRITERS)"
     }
 }
 
@@ -68,6 +72,18 @@ pub(super) fn product_literal(
     let allow_roles = !literal_colours && supports_colour_roles(None);
     if !b.written && value.as_str() == Some("-exact-grouped-list-bottom") {
         return metric_with_roles(plan, b, value, column, allow_roles);
+    }
+    if value.as_str().and_then(calc::math_function).is_some()
+        && b.style_id()
+            .and_then(super::style_operand)
+            .is_some_and(|p| p.accepts_math_input())
+    {
+        let column = if column == Column::Mac {
+            Column::Web
+        } else {
+            column
+        };
+        return parse_in_column(plan, b, value, column);
     }
     parse_with_roles(plan, b, value, allow_roles)
 }
@@ -219,14 +235,25 @@ fn literal_role(plan: &Plan, name: &str) -> Option<[u32; 2]> {
     literal_pair(patch.text_color)
 }
 
-fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
+pub(super) fn literal_pair(colour: ColorValue) -> Option<[u32; 2]> {
     fixed_or_pair(colour, |c| [c; 2], core::convert::identity)
+}
+
+pub(super) fn theme_colour_value<'p>(plan: &'p Plan, name: &str) -> Option<&'p str> {
+    exact_core_plan::theme_colour_with(plan, name, |css| {
+        exact_kernel_style::Color::parse(css).is_some()
+            || matches!(
+                ColorValue::parse_light_dark(css),
+                Some(ColorValue::LightDark(..) | ColorValue::Wide(_))
+            )
+    })
 }
 
 fn fixed_or_pair<T>(colour: ColorValue, fixed: fn(u32) -> T, pair: fn([u32; 2]) -> T) -> Option<T> {
     match colour {
         ColorValue::Fixed(c) => Some(fixed(c.0)),
         ColorValue::LightDark(l, d) => Some(pair([l.0, d.0])),
+        ColorValue::Wide(_) => fixed_or_pair(colour.fallback(), fixed, pair),
         _ => None,
     }
 }
@@ -358,10 +385,11 @@ fn set(
         let mut colors = Vec::new();
         for color in &palette.0 {
             colors.push(match *color {
-                ColorValue::Fixed(c) => [c.0, c.0, 0],
-                ColorValue::LightDark(l, d) => [l.0, d.0, 0],
                 ColorValue::Role(role) => palette_role(plan, role)?,
-                _ => return None,
+                c => {
+                    let [l, d] = literal_pair(c)?;
+                    [l, d, 0]
+                }
             });
         }
         return Some(Declaration::Palette(colors.into()));
@@ -469,7 +497,7 @@ fn set(
     }
     let ink = value
         .as_str()
-        .filter(|_| id == K::TextColor)
+        .filter(|_| matches!(id, K::TextColor | K::PlaceholderColor))
         .and_then(|name| (super::THEME.colour)(plan, name))
         .map(Value::str);
     let value = ink.as_ref().unwrap_or(value);
@@ -501,6 +529,13 @@ fn set(
         {
             return None;
         }
+    }
+    if id == K::FontFamily
+        && value
+            .as_str()
+            .is_some_and(|s| exact_core_plan::inherits_family(binding, s))
+    {
+        return Some(Declaration::Set(StyleValue::Auto));
     }
     // A branch that leaves no value removes the declaration, as an authored clear does.
     if matches!(value, Value::Option(None)) || unsets(binding.id, value) {
@@ -537,13 +572,11 @@ fn set(
         K::TextColor => match patch.text_color {
             ColorValue::Role(id) if allow_roles => StyleValue::ColorRole(id + 1),
             ColorValue::Role(id) => StyleValue::ColorPair(resolve_role_pair(plan, id)?),
-            c => {
-                let literal = match c {
-                    ColorValue::Wide(_) => c.fallback(),
-                    _ => platform_fallback(c)?,
-                };
-                fixed_or_pair(literal, StyleValue::Color, StyleValue::ColorPair)?
-            }
+            c => fixed_or_pair(
+                platform_fallback(c)?,
+                StyleValue::Color,
+                StyleValue::ColorPair,
+            )?,
         },
         K::PointerEvents => match patch.get(id) {
             RowValue::Enum(word @ ("auto" | "none")) => {
@@ -777,6 +810,7 @@ pub(super) fn metric_with_roles(
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
+        d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)
             | StyleValue::ControllerMargin(_)
@@ -811,6 +845,14 @@ pub(super) fn unsets(id: u16, value: &Value) -> bool {
     })
 }
 
+pub(super) fn bind_profiles(plan: &Plan) -> exact_kernel_style::style::profiled::DeclarationScope {
+    exact_kernel_style::style::profiled::declarations(
+        plan.profiles
+            .iter()
+            .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
+    )
+}
+
 /// Parse one style binding of `plan` into `patch` without depending on `exact-runner`.
 pub(super) fn set_binding_style(
     patch: &mut exact_kernel_style::StyleProps,
@@ -836,14 +878,8 @@ pub(super) fn set_binding_style(
             .windows(8)
             .any(|w| w.eq_ignore_ascii_case(b"color(--"))
     });
-    let _profiles =
-        (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty())).then(|| {
-            style::profiled::declarations(
-                plan.profiles
-                    .iter()
-                    .map(|r| (plan.str(r.name), plan.str(r.src), plan.str(r.intent))),
-            )
-        });
+    let _profiles = (has_profile_fn || (!plan.theme.is_empty() && !plan.profiles.is_empty()))
+        .then(|| bind_profiles(plan));
     let _theme = (!plan.theme.is_empty() && value.is_str()).then(|| theme_batch::bind(plan));
     let style = StyleId::from_bit(u32::from(binding.id)).ok_or(())?;
     let input = match value {
@@ -907,7 +943,8 @@ fn stack_keys(plan: &Plan) -> impl Iterator<Item = (String, u16)> + '_ {
     })
 }
 
-fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
+/// The stack for a family that a page computes: one that the plan holds, or a generic one.
+pub fn font_stack(plan: &Plan, family: &str) -> Option<u16> {
     let key = typeface::family_key_of(family);
     if let Some((_, id)) = stack_keys(plan).find(|(k, _)| *k == key) {
         return Some(id);
@@ -1035,282 +1072,165 @@ pub(super) fn guards(
     Some(std::iter::once((false, guard)).chain(alias))
 }
 
-/// A product needs the host reading even if a conditional overlay is absent
-/// at boot. Keep the numeric expression in Contract and link its surrounding
-/// CSS once. Match both delimiters again when the actual value arrives.
-pub(super) struct LengthTemplate<'a> {
-    pub prefix: &'a str,
-    pub suffix: &'a str,
-    pub subtract: bool,
-    pub source: math::Source,
+#[path = "lengths.rs"]
+mod lengths;
+use lengths::{open_results, Source};
+
+#[derive(Default)]
+pub(super) struct OpenLengths<'a> {
+    pub fixed: Vec<(Value, Declaration)>,
+    pub terms: Vec<(&'a str, &'a str, math::Source)>,
+    pub unread: Vec<(&'a str, Missing<'a>)>,
 }
 
+pub(super) enum Missing<'a> {
+    Invalid,
+    Whole,
+    Part,
+    Partial(&'a str),
+    Template(&'a str),
+}
+
+/// A choice can return a complete literal on one arm and a live calculation
+/// on another. Check and emit both with the same readers.
 pub(super) fn open_lengths<'a>(
     plan: &'a Plan,
     binding: &BindingsRow,
-    parse: fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
-) -> Option<Vec<LengthTemplate<'a>>> {
-    use exact_plan::{Opcode, StrId};
-    let mut out = Vec::new();
-    let id = StyleId::from_bit(u32::from(binding.id))?;
-    if !super::style_operand(id)?.accepts_math_input() {
-        return Some(out);
+    index: usize,
+    parse: exact_core_plan::StyleLink,
+) -> OpenLengths<'a> {
+    let mut out = OpenLengths::default();
+    let Some(id) = binding.style_id().filter(|&id| is_length(id)) else {
+        return out;
+    };
+    if let Some(pair) = fixed_length(plan, binding, parse) {
+        out.fixed.push(pair);
+        return out;
     }
+    let live = super::style_operand(id).is_some_and(|p| p.accepts_math_input());
     let font = id == StyleId::FontSize;
-    // A size clamps its negative values. Read the fixed part as an offset and clamp only the sum.
-    let signed = BindingsRow {
-        id: StyleId::Left as u16,
-        ..*binding
-    };
-    let code = plan.code_at(binding.expr);
-    let mut reader = exact_plan::bytes::Reader::new(&code);
-    let mut prefix = None;
-    while !reader.is_empty() {
-        let (op, args) = exact_core_eval::instruction(&mut reader).ok()?;
-        if op == Opcode::Str {
-            let text = plan.str(StrId(args[0] as u32));
-            if (font && text.contains('('))
-                || text.starts_with("calc(")
-                || matches!(text, "min(" | "max(")
-            {
-                prefix = Some(text);
+    for (source, kept) in open_results(plan, binding.expr, index, id) {
+        let (text, suffix) = match source {
+            Source::Literal(id) => {
+                let text = plan.str(id);
+                let value = Value::str(text);
+                if !needs_link(plan, binding, &value) {
+                    continue;
+                }
+                if let Some(decl @ Declaration::Set(_)) =
+                    parse(plan, binding, &value).filter(lowers)
+                {
+                    out.fixed.push((value, decl));
+                    continue;
+                }
+                if !names_function(text) && in_column(plan, binding, &value, Column::Web).is_none()
+                {
+                    continue;
+                }
+                (text, Missing::Whole)
             }
-        }
-        if op != Opcode::Concat {
-            continue;
-        }
-        let Some(head) = prefix.take() else { continue };
-        let mut tail = exact_plan::bytes::Reader::new(&code[reader.position()..]);
-        let (Opcode::Str, args) = exact_core_eval::instruction(&mut tail).ok()? else {
-            continue;
+            Source::Template(head, tail) => {
+                let (prefix, suffix) = (plan.str(head), plan.str(tail));
+                if live {
+                    let tree = if font {
+                        calc::font_size_template(prefix, suffix)
+                    } else {
+                        math::link_segments();
+                        calc::box_template(prefix, suffix)
+                    };
+                    if let Some(term) = tree
+                        .map(math::Source::Template)
+                        .filter(|s| s.lower(&mut Vec::new()).is_some())
+                    {
+                        out.terms.push((prefix, suffix, term));
+                        continue;
+                    }
+                }
+                (prefix, Missing::Template(suffix))
+            }
+            // The rest of a shared numeric reader's template must be fixed.
+            Source::Partial(head, _, true) if live => (plan.str(head), Missing::Invalid),
+            Source::Partial(head, tail, _) => (plan.str(head), Missing::Partial(plan.str(tail))),
+            Source::Invalid(head) => (plan.str(head), Missing::Invalid),
+            Source::Part(id) => {
+                let text = plan.str(id);
+                if !names_function(text) {
+                    let value = Value::str(&format!("1{text}"));
+                    if !needs_link(plan, binding, &value)
+                        || !matches!(parse(plan, binding, &value), Some(Declaration::Set(_)))
+                    {
+                        continue;
+                    }
+                }
+                (text, Missing::Part)
+            }
+            _ => continue,
         };
-        if exact_core_eval::instruction(&mut tail).ok()?.0 != Opcode::Concat
-            || returns_value(&code, reader.position() + tail.position()) != Some(true)
-        {
-            continue;
-        }
-        let suffix = plan.str(StrId(args[0] as u32));
-        if font {
-            if let Some(tree) = exact_kernel_style::style::calc::font_size_template(head, suffix) {
-                out.push(LengthTemplate {
-                    prefix: head,
-                    suffix,
-                    subtract: false,
-                    source: math::Source::FontTemplate(tree),
-                });
-            }
-        } else if let Some(term) =
-            length_template(head, suffix, |s| parse(plan, &signed, &Value::str(s)))
-        {
-            out.push(term);
+        if !kept {
+            out.unread.push((text, suffix));
         }
     }
-    Some(out)
+    out
 }
 
-fn length_template<'a>(
-    prefix: &'a str,
-    suffix: &'a str,
-    parse: impl FnOnce(&str) -> Option<Declaration>,
-) -> Option<LengthTemplate<'a>> {
-    use exact_kernel_style::style::{env::Edge, Dimension};
-    use math::Combine;
-    let subtract = prefix.ends_with(" - ");
-    let (combine, fixed) = if prefix.starts_with("calc(") && suffix == "px)" {
-        let base = prefix.strip_suffix(if subtract { " - " } else { " + " })?;
-        (Combine::Sum, format!("{base})"))
-    } else {
-        let combine = match prefix {
-            "min(" => Combine::Min,
-            "max(" => Combine::Max,
-            _ => return None,
-        };
-        let other = suffix.strip_prefix("px,")?.strip_suffix(')')?.trim();
-        (combine, other.to_owned())
+/// Whether the math table of a product can hold the value.
+pub(super) fn lowers(value: &Declaration) -> bool {
+    let Declaration::Set(StyleValue::Math(id)) = value else {
+        return true;
     };
-    // A sum with `0%` does not depend on the containing block, and the evaluator refuses
-    // a percentage there. Keep only its length.
-    let linear = |share: i32, px: i32| {
-        let px = px as f32 / 64.;
-        math::intern(match share {
-            0 => Dimension::Points(px),
-            _ => Dimension::Calc(share as f32 / 100., px),
-        })
-    };
-    let id = match parse(&fixed)? {
-        Declaration::Set(StyleValue::Math(id)) => id,
-        Declaration::Set(StyleValue::Length(px)) => linear(0, px),
-        Declaration::Set(StyleValue::Points(bits)) => {
-            math::intern(Dimension::Points(f32::from_bits(bits)))
-        }
-        Declaration::Set(StyleValue::Percent(share)) => linear(share, 0),
-        Declaration::Set(StyleValue::Calc(c)) => linear(c.basis_points, c.length),
-        Declaration::Set(StyleValue::Inset(inset)) => math::intern(Dimension::Env(
-            *Edge::ALL.get(usize::from(inset.edge))?,
-            inset.adjustment as f32 / 64.,
-        )),
-        _ => return None,
-    };
-    Some(LengthTemplate {
-        prefix,
-        suffix,
-        subtract,
-        source: math::Source::Dimension(id, Some(combine)),
-    })
+    let source = math::Source::Dimension(*id);
+    source.lower(&mut Vec::new()).is_some()
 }
 
-/// A computed colour can return a system role through an optional argument
-/// or its fallback. Resolve those names before the product's sRGB reader runs.
-pub(super) fn open_roles(
+/// The calculation a helper returns for constant arguments, when a product links it whole.
+fn fixed_length(
     plan: &Plan,
     binding: &BindingsRow,
     parse: exact_core_plan::StyleLink,
-    arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
-) -> Option<()> {
-    use exact_plan::{bytecode, Opcode, StrId};
-    let mut word = None;
-    for step in bytecode::transitive_instructions(plan, &plan.code_at(binding.expr)) {
-        let step = step.ok()?;
-        if let Some(id) = word.take() {
-            if matches!(
-                step.op,
-                Opcode::Return | Opcode::Jump | Opcode::DropLocal | Opcode::Some
-            ) {
-                let name = plan.str(id);
-                if roles::role(name).is_some() {
-                    let value = Value::str(name);
-                    arm(&value, parse(plan, binding, &value)?)?;
-                }
-            }
-        }
-        if step.op == Opcode::Str {
-            word = Some(StrId(step.args[0] as u32));
-        }
-    }
-    Some(())
+) -> Option<(Value, Declaration)> {
+    let value = exact_core_plan::fixed_template(plan, binding)?;
+    let decl = parse(plan, binding, &value).filter(lowers)?;
+    let whole = matches!(
+        decl,
+        Declaration::Set(StyleValue::Math(_) | StyleValue::Inset(_))
+    );
+    (whole
+        || binding.is_style(StyleId::LineHeight)
+        || value.as_str().and_then(calc::math_function).is_some())
+    .then_some((value, decl))
 }
 
-/// Whether a caret can name a colour that the device chooses. A theme can fix it for a literal.
-/// The reader of an open value knows no such name.
-pub(super) fn caret_follows_host(plan: &Plan, binding: &BindingsRow) -> bool {
-    let mut found = false;
-    let literal = exact_core_plan::binding_literal_value(plan, binding).is_some();
-    let mut read = |value: &Value| {
-        found |= !literal
-            && value
-                .as_str()
-                .is_some_and(|word| roles::role(word).is_some());
-        let mut patch = StyleProps::default();
-        found |= set_binding_style(&mut patch, binding, value, plan).is_ok()
-            && match patch.caret_color {
-                Some(ColorValue::Role(id)) => {
-                    roles::role_of(id).is_none_or(|r| fixed_role_pair(plan, r.name).is_none())
-                }
-                Some(ColorValue::Platform(_)) => true,
-                _ => false,
-            };
+/// Whether the first parenthesis in `text` opens a CSS length function.
+fn names_function(text: &str) -> bool {
+    let name = text
+        .split_once('(')
+        .and_then(|(before, _)| before.rsplit(|c: char| !c.is_ascii_alphanumeric()).next());
+    name.is_some_and(|name| {
+        ["calc", "min", "max", "clamp", "env", "var"]
+            .iter()
+            .any(|function| function.eq_ignore_ascii_case(name))
+    })
+}
+
+#[path = "open_colours.rs"]
+mod open_colours;
+pub(super) use open_colours::{android, caret_follows_host, invalid_initial_colour, open_roles};
+
+pub(super) fn is_length(id: StyleId) -> bool {
+    super::style_operand(id).is_some_and(|p| {
+        exact_core_plan::open_style_supported(p)
+            && (matches!(id, StyleId::FontSize | StyleId::LineHeight) || p.font_relative_length())
+    })
+}
+
+/// Whether the product's reader for live values cannot take this value of a length.
+fn needs_link(plan: &Plan, binding: &BindingsRow, value: &Value) -> bool {
+    let live = match StyleId::from_bit(binding.id.into()) {
+        Some(StyleId::LineHeight) => exact_core_plan::themed_line_height,
+        Some(id) if is_length(id) => exact_core_plan::parse_scalar_open,
+        _ => return false,
     };
-    let closed = exact_core_plan::binding_closed_values(plan, binding, |value| {
-        read(&value);
-        Some(())
-    });
-    if closed.is_none() {
-        open_words(plan, binding, |word| read(&Value::str(word)));
-    }
-    found
-}
-
-/// The words an open value can take from its expression, from the state it reads, from the
-/// actions that set that state and from the arguments of their handlers. A word that only a
-/// predicate reads is not one of them. A word that a local keeps may be.
-fn open_words(plan: &Plan, binding: &BindingsRow, mut word: impl FnMut(&str)) {
-    use exact_plan::{Opcode, StrId};
-    let mut bodies = vec![(binding.expr, None)];
-    let mut seen = std::collections::BTreeSet::new();
-    while let Some((body, slot)) = bodies.pop() {
-        if !seen.insert((body.offset, slot)) {
-            continue;
-        }
-        let code = plan.code_at(body);
-        let mut reader = exact_plan::bytes::Reader::new(&code);
-        while let Ok((op, args)) = exact_core_eval::instruction(&mut reader) {
-            if !becomes(&code, reader.position(), slot) {
-                continue;
-            }
-            let id = args[0] as u32;
-            match op {
-                Opcode::Str => word(plan.str(StrId(id))),
-                Opcode::LoadDerive => {
-                    bodies.extend(plan.derives.get(id as usize).map(|row| (row.body, None)));
-                }
-                Opcode::LoadSlot => {
-                    bodies.extend(plan.slots.get(id as usize).map(|row| (row.init, None)));
-                    let sets = |i| plan.write(i).slot.0 == id;
-                    for (at, action) in plan.actions.iter().enumerate() {
-                        if action.writes.iter().any(sets) {
-                            bodies.push((action.body, Some(id)));
-                            let calls = plan.handlers.iter().filter(|h| h.action.0 as usize == at);
-                            let args = calls.flat_map(|h| h.args.iter());
-                            bodies.extend(args.map(|arg| (plan.arg(arg).expr, None)));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-/// Whether the value just loaded is what the code returns, or what it stores in `slot`.
-fn becomes(code: &[u8], mut at: usize, slot: Option<u32>) -> bool {
-    use exact_plan::Opcode;
-    while let Some(rest) = code.get(at..) {
-        let mut reader = exact_plan::bytes::Reader::new(rest);
-        let Ok((op, args)) = exact_core_eval::instruction(&mut reader) else {
-            return false;
-        };
-        match op {
-            Opcode::Return => return slot.is_none(),
-            Opcode::BindLocal => return true,
-            Opcode::StoreSlot => return slot.map(u64::from) == Some(args[0]),
-            Opcode::DropLocal | Opcode::Some | Opcode::JumpIfNone => at += reader.position(),
-            Opcode::Jump if args[0] > at as u64 => at = args[0] as usize,
-            _ => return false,
-        }
-    }
-    false
-}
-
-/// A numeric padding expression can share a class choice with a local
-/// inset or a platform length. The scalar fallback cannot read those names.
-/// Emit only strings returned directly, never operands of a predicate.
-pub(super) fn open_padding(
-    plan: &Plan,
-    binding: &BindingsRow,
-    parse: fn(&Plan, &BindingsRow, &Value) -> Option<Declaration>,
-    arm: &mut impl FnMut(&Value, Declaration) -> Option<()>,
-) -> Option<()> {
-    use exact_plan::{Opcode, StrId};
-    use StyleValue::{Inset, Length, Math};
-    let property = StyleId::from_bit(binding.id.into()).and_then(super::style_operand);
-    if property.and_then(|p| p.padding_side()).is_none() {
-        return Some(());
-    }
-    let code = plan.code_at(binding.expr);
-    let mut reader = exact_plan::bytes::Reader::new(&code);
-    while !reader.is_empty() {
-        let (op, args) = exact_core_eval::instruction(&mut reader).ok()?;
-        if op != Opcode::Str || returns_value(&code, reader.position()) != Some(true) {
-            continue;
-        }
-        let value = Value::str(plan.str(StrId(args[0] as u32)));
-        if let Some(d @ Declaration::Set(Math(_) | Inset(_) | Length(_))) =
-            parse(plan, binding, &value)
-        {
-            arm(&value, d)?;
-        }
-    }
-    Some(())
+    live(plan, binding, value).is_none()
 }
 
 #[cfg(test)]

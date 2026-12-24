@@ -144,7 +144,7 @@ protocol MacAccessibilityLeaf: AnyObject {
   var axHidden: Bool { get set }
 }
 
-typealias MacChoiceBox = SceneBoxView
+typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
@@ -163,6 +163,8 @@ func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
+func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }
+func macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool) {}
 func macReturnPresses(_ view: SceneControlView) -> Bool { false }
 func bindDragLink(_ view: SceneControlView, _ a: Any?, _ b: Any?) {}
 func resolveMacCustomFont(
@@ -300,7 +302,7 @@ private func renderUncroppedTextRGBA(
     var desc: CGFloat = 0
     var lead: CGFloat = 0
     _ = CTLineGetTypographicBounds(lines[i], &asc, &desc, &lead)
-    let yFromTop = CGFloat(i) * lineHeight + (lineHeight - (asc + desc)) * 0.5 + asc
+    let yFromTop = CGFloat(i) * lineHeight + macLineBaseline(asc, desc, lineHeight)
     ctx.textPosition = CGPoint(x: origins[i].x, y: bounds.height - yFromTop)
     CTLineDraw(lines[i], ctx)
   }

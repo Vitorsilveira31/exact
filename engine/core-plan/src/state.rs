@@ -26,6 +26,8 @@ use list::forest::Payload;
 pub use list::WindowFeedback;
 pub(crate) use list::{WindowReader, Windows};
 pub use list::{PLACEMENT_PIXEL, PLACES};
+#[cfg(exact_localized)]
+mod locale;
 mod mount;
 mod root_font;
 mod selection;
@@ -93,6 +95,8 @@ enum RegionChange {
 }
 #[derive(Default)]
 struct State {
+    #[cfg(exact_localized)]
+    locale: Option<Box<locale::Device>>,
     geometry: Option<Box<geometry::Samples>>,
     #[cfg(test)]
     force_whole: bool,
@@ -103,6 +107,7 @@ struct State {
     data: Option<Box<dyn exact_core_data::Book>>,
     baked: BTreeMap<usize, data::Baked>,
     order_members: bool,
+    visit_inputs: Option<visits::Reader>,
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,
@@ -126,7 +131,7 @@ struct State {
     settled_guard_resources: BTreeSet<usize>,
     open_modals: Vec<String>,
     commands: Vec<(String, Vec<Value>)>,
-    validate_dialog_commands: bool,
+    dialog_host: Option<crate::AdmissionHost>,
     #[cfg(not(exact_core_product))]
     sent: Option<Box<BTreeMap<u32, (u64, Vec<Value>)>>>,
     last_turn_reset: bool,
@@ -163,6 +168,13 @@ impl State {
         let (routes, link) = self.routes.as_ref()?;
         Some((routes.as_ref().borrow(), *link))
     }
+
+    // A scalar such as `auto` can name a theme token. Let the publisher look it up.
+    fn row_literals<const SELECT: u32>(&self) -> Option<exact_core::keyed::tree::StyleOf<Value>> {
+        let plan = self.plan.as_ref()?;
+        crate::baked::row_literals::<SELECT>().filter(|_| plan.theme.is_empty())
+    }
+
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
         if SELECT & crate::CARRIED != 0 {
             self.columns
@@ -218,7 +230,10 @@ pub(crate) mod geometry;
 mod guards;
 #[cfg(not(exact_core_no_std))]
 pub mod hooks;
+pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
+#[cfg(exact_live_reads)]
+mod feeds;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;
@@ -356,8 +371,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn drain_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.commands))
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |s| core::mem::take(&mut s.commands))
     }
     /// Drain commands whose names match `pred` in one single ordered pass, leaving all
     /// other queued commands untouched (`LLP 1258.001` D3).
@@ -397,19 +411,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .map(|(_, args)| args)
             .collect()
     }
-    /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
-    pub fn set_validate_dialog_commands(&mut self, enabled: bool) {
-        if let Some(state) = self.state.as_mut() {
-            state.validate_dialog_commands = enabled;
+    /// Drop uncollected launches before the next continuation can add its own.
+    pub fn discard_launches(&mut self) {
+        use crate::{host_facts::NATIVE_SHARE, ANDROID_URL_BRIDGE, HOST_COMMANDS};
+        if const { SELECT & HOST_COMMANDS != 0 && (ANDROID_URL_BRIDGE || NATIVE_SHARE) } {
+            if let Some(state) = self.state.as_mut() {
+                state.commands.retain(|(name, args)| {
+                    !(name == "openURL" && args.len() == 1 || NATIVE_SHARE && name == "share")
+                });
+            }
         }
     }
-    /// Whether the most recently committed turn executed a `reset` on `plan.router`
-    /// (`LLP 1212.000` D4).
+    /// Refuse `showModal` / `close` commands whose target is absent or not a dialog/popover.
+    pub fn select_dialog_commands(&mut self, links: &crate::Links) {
+        if let Some(state) = self.state.as_mut() {
+            state.dialog_host = Some(links.admission_host());
+        }
+    }
+    /// Whether the last turn or its mutation continuations reset the router (LLP 1212.000 D4).
     pub fn take_did_reset(&mut self) -> bool {
         self.state
             .as_mut()
-            .map(|s| core::mem::take(&mut s.last_turn_reset))
-            .unwrap_or(false)
+            .is_some_and(|s| core::mem::take(&mut s.last_turn_reset))
     }
     /// Evaluate `route_guards` against `router` across ALL visits on ALL retained tabs
     /// (`LLP 1212.000` D4, `LLP 1212.001` D1/D2).
@@ -761,10 +784,7 @@ impl MountedRegion {
         let mut hook = borrowed
             .as_mut()
             .map(|s| &mut **s as &mut dyn exact_core_regions::template::Sole);
-        let (mut nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
-        if let Some(theme) = &image.state.theme {
-            theme.rows(p, &mut nodes);
-        }
+        let (nodes, live) = render(source, p, image, previous, locals, &mut hook)?;
         Ok((nodes, live, None))
     }
 
@@ -820,7 +840,7 @@ impl MountedRegion {
                 &mut live,
                 image.siblings.as_deref(),
                 publish,
-                crate::baked::row_literals::<SELECT>(),
+                image.state.row_literals::<SELECT>(),
             )?;
         }
         let rows = kept.map(|(links, mut rows)| {
@@ -916,6 +936,10 @@ struct Prepared {
 
 #[derive(Default)]
 struct ActionIntents {
+    #[cfg(any(not(exact_core_product), exact_list_selection))]
+    boot_questions: BTreeMap<usize, exact_core_data::Question>,
+    #[cfg(exact_localized)]
+    locale_override: Option<bool>,
     writes: Vec<(SlotsId, Value)>,
     journal: Vec<String>,
     demands: BTreeMap<usize, Demand>,
@@ -1244,6 +1268,13 @@ impl<const DATA: bool, const SELECT: u32> Scope for Image<'_, DATA, SELECT> {
         let Some((plan, _)) = self.allowed else {
             return Err(Trap::Malformed { pc });
         };
+        #[cfg(exact_localized)]
+        if plan.str(name) == "setLocale" {
+            let device = self.state.locale.as_ref().ok_or(Trap::Malformed { pc })?;
+            self.turn.locale_override =
+                Some(device.command(plan, &args, pc, &mut self.turn.writes)?);
+            return Ok(());
+        }
         self.turn.commands.push((plan.str(name).to_owned(), args));
         Ok(())
     }

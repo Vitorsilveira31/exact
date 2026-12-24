@@ -52,8 +52,8 @@ fn selected(source: &str) -> (CollectionPlan, Vec<u8>) {
 /// a served collection was declarable: a program with no served collection keeps its
 /// envelope's bytes and digest.
 const ORIGIN_ENVELOPES: &str = "\
-origin-collection 2429 0xa37941eec83b5cef 63eb43dc6ec31518
-origin-collection-set 2429 0xa37941eec83b5cef 0fc6e22776199817
+origin-collection 2429 0xa37941eec83b5cef e7718cfd17b34992
+origin-collection-set 2429 0xa37941eec83b5cef e3c215ef7884fba6
 ";
 
 fn origin_envelope_rows() -> String {
@@ -340,6 +340,16 @@ fn a_paged_source_is_refused_at_each_single_reply_use() {
             ("lower-source-paged-resource", *line, *col)
         );
         assert!(error.message.contains("collection") && error.message.contains("remove `next`"));
+    }
+}
+
+#[test]
+fn a_collection_reads_its_source_once() {
+    let url = "  url \"https://products.example/items\"\n";
+    for lines in ["  live\n", "  live\n  next link\n"] {
+        let (id, _, message) = refusal(&edited(&[(url, &format!("{url}{lines}"))])).unwrap();
+        assert_eq!(id, "source-live-use", "{message}");
+        assert!(message.contains("collection `items` reads its source once"));
     }
 }
 

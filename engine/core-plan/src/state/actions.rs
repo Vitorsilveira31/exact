@@ -56,6 +56,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         target: SlotId,
         mouse: impl FnOnce() -> Option<Value>,
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        if const { SELECT & crate::WINDOWS != 0 } {
+            if let Some(selection) = self.row_selection(target) {
+                let (action, args) = selection.press(mouse());
+                return Ok((action, args, Context::default()));
+            }
+        }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
         if args.len() < self.plan.action(action).params.len as usize {
             args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0.)));
@@ -253,7 +260,8 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
 }
 
 #[cfg(exact_host_appkit)]
-pub enum HistoryStep {
+pub enum HistoryStep<'a> {
+    Modal(&'a mut bool),
     Navigate(Value),
     Guard(SlotId),
     Route(Value),
@@ -267,7 +275,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         root: SlotId,
         record: Value,
-        step: HistoryStep,
+        step: HistoryStep<'_>,
         now: Option<f64>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.sampled(now, ActionError::MissingRouter, |s| {
@@ -282,7 +290,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     Some(s.invocation(root, EventKind::Navigate, Some(url.clone()))?)
                 }
                 HistoryStep::Guard(id) => Some(s.press_invocation(id, || None)?),
-                HistoryStep::Route(_) => None,
+                HistoryStep::Route(_) | HistoryStep::Modal(_) => None,
             };
             let owner = next.as_ref().map_or(&context, |n| &n.2);
             s.settle(
@@ -305,8 +313,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             scope.evaluate(plan, Call::new(plan, *action, params)?)?;
                             return scope.intents();
                         }
-                        if let HistoryStep::Route(value) = step {
-                            scope.turn.writes.push((router, value));
+                        match step {
+                            HistoryStep::Route(value) => scope.turn.writes.push((router, value)),
+                            HistoryStep::Modal(open) => *open = true,
+                            _ => {}
                         }
                     }
                     scope.intents()

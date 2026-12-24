@@ -371,6 +371,7 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
     let plain = app
         .replace(r#" target="_blank""#, "")
         .replace(r#" target="compose""#, "")
+        .replace(r#" target="cover""#, "")
         .replace(r#" target="settings""#, "");
     let local = "/preferences";
     for (href, target, windows) in [
@@ -547,5 +548,27 @@ fn popover_window(worker: bool) {
         "Popover",
         &include_str!("PopoverCommandsWindow.swift").replace("expectsWorker", &worker.to_string()),
         false,
+    );
+}
+
+#[test]
+#[ignore = "presents tooltip popovers in a release AppKit window"]
+fn interestfor_window() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("interest.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Hints","id":"org.example.hints"},"web_tooltips":{"hover_delay_ms":200}}"#,
+    ).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-interest-window"),
+        "Hints",
+        include_str!("InterestWindow.swift"),
+        true,
     );
 }

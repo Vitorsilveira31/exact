@@ -64,6 +64,28 @@ pub(super) fn mount_view_reader(
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    #[cfg(exact_native)]
+    pub(super) fn publish_controls(
+        &self,
+        projection: &mut Projection,
+        core: &exact_core::CoreSession,
+        numbers: &NodeNumbers,
+        entries: &routing::Entries,
+    ) -> Result<(), String> {
+        projection.publish_bars_and_dialogs(
+            core,
+            numbers,
+            &entries.pushed,
+            &self.plan,
+            self.dialogs,
+            self.native.copied(),
+        )?;
+        if let Some(nav) = &projection.nav {
+            self.publish_tab_bars(&core.reader(), numbers, &mut projection.tables, nav.tabbed);
+        }
+        Ok(())
+    }
+
     pub(crate) fn repeated_site(&self, declaration: u32) -> Option<(Kind, Site)> {
         if const { SELECT & exact_core_plan::WINDOWS != 0 }
             && declaration == exact_core_plan::lists::VIEW
@@ -225,6 +247,16 @@ pub(super) fn sort_removals(removals: &mut [exact_scene::Removal]) {
     removals.sort_unstable_by_key(|r| (r.table, r.key));
 }
 
+/// Whether `id` is one of `rows`, the updated rows in ascending slot order.
+#[cfg(any(exact_native, exact_tier2_text))]
+pub(super) fn is_updated(core: &exact_core::CoreSession, rows: &[TextNode], id: SlotId) -> bool {
+    let compare = |row: &TextNode| {
+        core.table_work().count(|c| c.entries_compared += 1);
+        row.id.cmp(&id)
+    };
+    rows.binary_search_by(compare).is_ok()
+}
+
 impl<const SELECT: u32> Sites<SELECT> {
     pub(crate) fn check_stacking_updates(
         &self,
@@ -370,14 +402,30 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.snap || self.reorder
     }
 
-    /// A change outside the edited nodes requires a comparison of the whole table.
-    pub(super) fn same_dependent_rows(
+    /// A leaf has no descendant snap targets. Scroll margins and padding
+    /// can change outside the node delta, and a handle can name another row.
+    pub(super) fn stage_dependent_rows(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
+        updates: &[TextNode],
         fresh: &mut exact_scene::Sides,
     ) -> bool {
+        if !self.reorder
+            && !self.snap_spacing
+            && updates.iter().all(|row| {
+                last.rows
+                    .index(row.id)
+                    .is_some_and(|i| last.tables.items[i].children.is_empty())
+            })
+        {
+            let reader = core.reader();
+            for row in updates {
+                self.snap_row(core, &reader, row, fresh);
+            }
+            return true;
+        }
         self.publish_scene_wide(core, numbers, Some(&last.tables.items), fresh);
         let old = &last.tables.sides;
         core.table_work().count(|c| {
@@ -389,8 +437,21 @@ impl<const SELECT: u32> Sites<SELECT> {
             && fresh.reorders == old.reorders
     }
 
+    pub(super) fn snap_row(
+        &self,
+        core: &exact_core_plan::paint::Reader<'_>,
+        reader: &exact_core::scene_delta::ReaderProjection,
+        row: &TextNode,
+        sides: &mut exact_scene::Sides,
+    ) {
+        let snap = reader.extended(row.id).map_or(0, |e| e.snap);
+        if snap != 0 {
+            self.publish_snap(core, reader, row, snap, sides);
+        }
+    }
+
     /// A snap area depends on every ancestor up to its nearest scroller.
-    pub(super) fn publish_snap(
+    fn publish_snap(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         reader: &exact_core::scene_delta::ReaderProjection,

@@ -655,14 +655,14 @@ struct FoldHostProbeMain {
     view.frame.size.height = 441
     view.scheduleViewportUpdate()
     view.applyingFieldRevision = true
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(view.viewportUpdatePending, "resize lost during an edit")
     view.applyingFieldRevision = false
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(probe_last_sample().height == 441 && !view.viewportUpdatePending, "delayed keyboard viewport")
     view.frame.size = CGSize(width: 950, height: 486)
     view.scheduleViewportUpdate()
-    view.publishPendingViewport(forKeyboard: true)
+    view.publishKeyboardResize()
     check(probe_last_sample().width == 951 && view.viewportUpdatePending, "published a transient width")
     view.frame = original
     view.publishPendingViewport()
@@ -1180,6 +1180,7 @@ struct FoldHostProbeMain {
     check(view.scrollInsets.applied.isEmpty && view.scrollInsets.routes.isEmpty,
       "outgoing list left a contribution on a reusable id")
     rotatingOwner()
+    keyboardPages()
     unchangedPlacement()
     movingScrollGroup()
     movingUnreportedGroup()
@@ -1206,9 +1207,9 @@ fn fold_host_and_viewport_verify_regions_segments_and_w1_seeds_on_simulator_1245
             "final class AppDelegate",
             1,
         );
-    let fold_src = fs::read_to_string(root.join("apple/swift/FoldHost.swift")).unwrap();
+    let fold_src = fs::read_to_string(root.join("apple/fold/FoldHost.swift")).unwrap();
     let vp_src = fs::read_to_string(root.join("apple/swift/Viewport.swift")).unwrap();
-    let search = include_str!("../../swift/HeaderSearch.swift")
+    let search = include_str!("../../search/HeaderSearch.swift")
         .split_once("\n#if SCROLL && VIEWPORT\n")
         .unwrap()
         .1
@@ -1467,7 +1468,7 @@ fn configured_hatched_buttons_stay_stable_across_fold_and_reversal() {
     let triple = sim_target();
     let tmp = tempfile::tempdir().unwrap();
     let _stubs_o = fold_seeds::prepare_fold_bridge(tmp.path(), &root, &sdk, &triple);
-    let fold_path = root.join("apple/swift/FoldHost.swift");
+    let fold_path = root.join("apple/fold/FoldHost.swift");
     let (probe_bin, seeds) =
         fold_seeds::compile_button_hatch_fold_probe(tmp.path(), &root, &sdk, &triple, &fold_path);
 

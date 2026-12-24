@@ -66,7 +66,7 @@ internal class ExactFieldHost(
         hasFocus: Boolean,
     ) -> Unit,
     private val suppressFocusRestore: () -> Boolean = { false },
-) : FieldCommandHost() {
+) : CompositionHost() {
     internal data class SavedFieldFocus(
         val nodeId: Int,
         val generation: Int,
@@ -86,6 +86,10 @@ internal class ExactFieldHost(
     private val placement = FieldPlacement()
     private val axManager = context.getSystemService(AccessibilityManager::class.java)
 
+    init {
+        if (GESTURE_TRANSFORMS) canvasView?.fieldHost = this
+    }
+
     internal open class ExactEditText(context: Context) : InputEditText(context) {
         var onCompositionChanged: (() -> Unit)? = null
         // A later focus request replaces any earlier one for this editor.
@@ -94,6 +98,15 @@ internal class ExactFieldHost(
         var port = 0
         var portX = 0f
         var portY = 0f
+        var portScale = 1f
+        var fieldScale = 1f
+
+        fun applyFieldScale() {
+            pivotX = 0f
+            pivotY = 0f
+            scaleX = fieldScale
+            scaleY = fieldScale
+        }
         var backPreview = false
         val drawInPort: Boolean get() = port != 0 && !backPreview
         var viewportClip: Rect? = null
@@ -108,8 +121,10 @@ internal class ExactFieldHost(
             val bounds = Rect()
             info.getBoundsInScreen(bounds)
             if (!bounds.intersect(
-                    origin[0] + clip.left, origin[1] + clip.top,
-                    origin[0] + clip.right, origin[1] + clip.bottom,
+                    origin[0] + (clip.left * scaleX).roundToInt(),
+                    origin[1] + (clip.top * scaleY).roundToInt(),
+                    origin[0] + (clip.right * scaleX).roundToInt(),
+                    origin[1] + (clip.bottom * scaleY).roundToInt(),
                 )
             ) {
                 bounds.setEmpty()
@@ -124,15 +139,21 @@ internal class ExactFieldHost(
             }
         }
 
+        private fun outsideViewport(event: MotionEvent): Boolean {
+            val clip = viewportClip ?: return false
+            return event.x < clip.left || event.x >= clip.right || event.y < clip.top || event.y >= clip.bottom
+        }
+
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-                val clip = viewportClip
-                if (clip != null && (event.x < clip.left || event.x >= clip.right ||
-                        event.y < clip.top || event.y >= clip.bottom)
-                ) return false
-                if (binding?.acceptDown(event) == false) return false
+                if (outsideViewport(event) || binding?.acceptDown(event) == false) return false
             }
             return super.dispatchTouchEvent(event)
+        }
+
+        override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_SCROLL && outsideViewport(event)) return false
+            return super.dispatchGenericMotionEvent(event)
         }
 
         private var connection: FieldConnection? = null
@@ -186,13 +207,17 @@ internal class ExactFieldHost(
             val next = super.onCreateInputConnection(outAttrs)?.let { FieldConnection(it) }
             val wasBatching = inImeBatchEdit
             connection = next
-            if (wasBatching) onCompositionChanged?.invoke()
+            if (wasBatching) changed()
+            if (FIELD_COMPOSITION && next != null && Build.VERSION.SDK_INT >= 33) {
+                return next.observeAttributes(::changed)
+            }
             return next
         }
 
-        // Connections share the editable. Even a replaced connection can finish its
-        // composing span, but only the current connection controls the batch.
+        // Old connections can finish the shared span. Only the current one controls the batch.
         private fun changed() {
+            if (FIELD_LENGTH) finishLength()
+            if (FIELD_COMPOSITION) binding?.sampleComposition()
             if (!inImeBatchEdit) onCompositionChanged?.invoke()
         }
 
@@ -225,11 +250,12 @@ internal class ExactFieldHost(
 
         override fun onSelectionChanged(selStart: Int, selEnd: Int) {
             super.onSelectionChanged(selStart, selEnd)
-            changed()
+            if (FIELD_LENGTH) finishLength()
+            if (!inImeBatchEdit) onCompositionChanged?.invoke()
         }
     }
 
-    internal inner class FieldBinding(val id: Int, val view: GrowingEditText, val defaultKeyListener: KeyListener?) : CaretBinding(), FieldSettlement {
+    internal inner class FieldBinding(val id: Int, val view: GrowingEditText, val defaultKeyListener: KeyListener?) : CompositionBinding(), FieldSettlement {
         var generation: Int = Int.MIN_VALUE
         var leftPx: Int = Int.MIN_VALUE
         var topPx: Int = Int.MIN_VALUE
@@ -273,8 +299,8 @@ internal class ExactFieldHost(
         fun acceptDown(event: MotionEvent): Boolean {
             if (canvasView == null || rootLayout !is FieldScrollLayout) return true
             val density = canvasView.primitives.density
-            val x = (event.x + view.x - canvasView.left) / density
-            val y = (event.y + view.y - canvasView.top) / density
+            val x = (event.x * view.scaleX + view.x - canvasView.left) / density
+            val y = (event.y * view.scaleY + view.y - canvasView.top) / density
             val hit = canvasView.hitTest(x, y, id)
             if (hit.fieldId != id) return false
             rootLayout.captureDown(view, scene, canvasView, event, hit)
@@ -312,6 +338,33 @@ internal class ExactFieldHost(
         syncEditableIds(darkMode, density, dialogNodeId, promptOnly = true)
     }
 
+    private fun place(node: SceneNode, root: Int, density: Float): Boolean {
+        if (node.inert || node.isCovered || (node.isDialogRoot && root != node.id) ||
+            node.opacity <= 0f || node.width <= 0f || node.height <= 0f
+        ) return false
+        val cv = canvasView
+        if (!placement.resolve(scene, node, root, density) { cv?.gestureTransform(it) }) return false
+        // A box passing over a field while the keyboard moves must not dismiss the keyboard.
+        if (scene.keyboardMotion.isMoving && node.id in bindings) return true
+        return cv == null || !scene.coveredByLaterSibling(
+            node.id, placement.x, placement.y,
+            placement.x + node.width * placement.scale, placement.y + node.height * placement.scale,
+            cv::gestureTransform, cv.height / density, rootOverride = root,
+        )
+    }
+
+    // Keep the input connection and selection intact. Only a visibility change needs a full sync.
+    fun syncTransforms() {
+        val cv = canvasView ?: return
+        val density = cv.primitives.density
+        for (id in scene.editableIds) {
+            val node = scene.nodes[id] ?: continue
+            val binding = bindings[id]
+            if (place(node, cv.renderRootOverride, density) != (binding != null)) return sync(cv.isDarkMode)
+            if (binding != null) syncGeometry(binding, node, density)
+        }
+    }
+
     private fun syncEditableIds(
         darkMode: Boolean,
         density: Float,
@@ -332,27 +385,8 @@ internal class ExactFieldHost(
 
         for (id in orderedIds) {
             val node = scene.nodes[id] ?: continue
-            if (node.inert || node.isCovered || (node.isDialogRoot && rootOverride != id) || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
-
-            if (!placement.resolve(scene, node, rootOverride, density)) continue
-            val absX = placement.x
-            val absY = placement.y
+            if (!place(node, rootOverride, density)) continue
             val axHidden = scene.isEffectivelyAxHidden(id)
-            val cv = canvasView
-            // A box that only passes over a field while the keyboard moves must not dismiss the keyboard.
-            val keep = scene.keyboardMotion.isMoving && id in bindings
-            if (!promptOnly && cv != null && !keep && scene.coveredByLaterSibling(
-                    id,
-                    absX,
-                    absY,
-                    absX + node.width,
-                    absY + node.height,
-                    cv::gestureTransform,
-                    cv.height / density,
-                    rootOverride = rootOverride,
-                )
-            ) continue
-
             live.add(id)
             val existingBinding = bindings[id]
             val isNewBinding = existingBinding == null
@@ -371,6 +405,7 @@ internal class ExactFieldHost(
 
             if (binding.generation != node.generation) {
                 binding.view.pendingWindowFocus = null
+                if (FIELD_COMPOSITION) binding.resetComposition()
                 binding.generation = node.generation
                 binding.isInvalid = node.isAxInvalid
                 binding.expandedState = CanvasAccessibility.expandedStateOf(node)
@@ -511,66 +546,12 @@ internal class ExactFieldHost(
             } else if (edit.backPreview) {
                 edit.translationX = 0f
                 edit.translationY = 0f
-                edit.scaleX = 1f
-                edit.scaleY = 1f
-                edit.resetPivot()
+                edit.applyFieldScale()
                 edit.clipBounds = edit.viewportClip
                 edit.backPreview = false
                 if (edit.port != 0) rootLayout.invalidate()
             }
         }
-    }
-
-    private fun collectPromptFieldsInOrder(nodeId: Int, out: MutableList<Int>, depth: Int) {
-        if (depth >= MAX_SCENE_DEPTH) return
-        val node = scene.nodes[nodeId] ?: return
-        if (depth > 0 && node.isDialogRoot) return
-        if (node.isEditable) {
-            out.add(nodeId)
-            return
-        }
-        for (cid in if (PAINT_ORDER) node.readingChildren else node.children) {
-            collectPromptFieldsInOrder(cid, out, depth + 1)
-        }
-    }
-
-    private fun syncPromptGeometry(
-        binding: FieldBinding,
-        topDp: Float,
-        heightDp: Float,
-        density: Float,
-    ) {
-        val hPx = (heightDp * density).roundToInt().coerceAtLeast(1)
-        val tPx = (topDp * density).roundToInt()
-        if (binding.leftPx != 0 || binding.topPx != tPx || binding.widthPx != FrameLayout.LayoutParams.MATCH_PARENT || binding.heightPx != hPx) {
-            binding.leftPx = 0
-            binding.topPx = tPx
-            binding.widthPx = FrameLayout.LayoutParams.MATCH_PARENT
-            binding.heightPx = hPx
-            val lp = (binding.view.layoutParams as? FrameLayout.LayoutParams)
-                ?: FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, hPx)
-            lp.width = FrameLayout.LayoutParams.MATCH_PARENT
-            lp.height = hPx
-            lp.leftMargin = 0
-            lp.topMargin = tPx
-            binding.view.layoutParams = lp
-        }
-    }
-
-    /** Compute total container height (in dp) needed for stacked prompt fields inside [dialogNodeId]. */
-    fun promptStackHeightDp(dialogNodeId: Int): Float {
-        val found = ArrayList<Int>(4)
-        collectPromptFieldsInOrder(dialogNodeId, found, 0)
-        var total = 0f
-        var count = 0
-        for (id in found) {
-            val node = scene.nodes[id] ?: continue
-            if (node.inert || node.isCovered || node.opacity <= 0f || node.width <= 0f || node.height <= 0f) continue
-            if (count > 0) total += 8f
-            total += node.height.coerceAtLeast(44f)
-            count++
-        }
-        return total.coerceAtLeast(48f)
     }
 
     private fun createBinding(id: Int, node: SceneNode, axHidden: Boolean): FieldBinding {
@@ -688,11 +669,26 @@ internal class ExactFieldHost(
         val id = binding.id
         val edit = binding.view
         edit.binding = binding
-        edit.onCompositionChanged = {
+        if (CANVAS_SCROLL && rootLayout is FieldScrollLayout && canvasView != null) {
+            // The canvas draws editors inside scroll ports.
+            edit.setOnScrollChangeListener { _, _, _, _, _ ->
+                if (edit.drawInPort) canvasView.invalidate()
+            }
+        }
+        edit.onCompositionChanged = changed@{
             if (!isComposing(edit)) {
                 binding.deferredInputTypeHints?.let { deferred ->
                     binding.deferredInputTypeHints = null
                     applyInputType(binding, deferred)
+                }
+                if (FIELD_COMPOSITION && binding.submitAfterBatch) {
+                    val target = scene.nodes[id]
+                    if (target != null && target.generation == binding.generation && target.acceptsSubmit &&
+                        !target.inert && !target.isDisabled && !target.isReadonlyField
+                    ) {
+                        commitAndSubmit(id, binding, target)
+                        return@changed
+                    }
                 }
                 if (!binding.changeOnlyMode) {
                     val value = edit.text ?: ""
@@ -703,6 +699,7 @@ internal class ExactFieldHost(
                         dispatchLiveTextEdit(id, binding, target, value.toString())
                     }
                 }
+                if (FIELD_COMPOSITION) finishComposition(binding)
                 maybeReleaseHeldEngineText(binding)
             }
         }
@@ -710,6 +707,7 @@ internal class ExactFieldHost(
             val target = scene.nodes[id]
             if (!hasFocus) {
                 focus = null
+                if (FIELD_LENGTH) edit.commitComposition()
                 if (binding.changeOnlyMode && binding.changeDraftDirty) {
                     flushChangeDraft(id, binding)
                 } else if (target != null && !target.inert && !target.isDisabled && !target.isReadonlyField) {
@@ -718,8 +716,15 @@ internal class ExactFieldHost(
                         dispatchLiveTextEdit(id, binding, target, live)
                     }
                 }
+                // The input method can finish the old connection after the blur handler runs.
+                if (FIELD_COMPOSITION && binding.hasMark) {
+                    edit.clearComposingText()
+                    binding.sampleComposition()
+                    finishComposition(binding)
+                }
                 maybeReleaseHeldEngineText(binding)
             } else {
+                if (FIELD_SCHEME) binding.syncSelection(edit, target?.fieldHints, fieldTheme)
                 // A service can edit the field before it is focused.
                 if (!binding.changeDraftDirty) binding.changeDraftOriginal = edit.text?.toString() ?: ""
                 if (canvasView != null) {
@@ -741,6 +746,11 @@ internal class ExactFieldHost(
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 if (binding.suppressWatch) return
+                // Backspace and replacement can remove the span without a connection callback.
+                if (FIELD_COMPOSITION && binding.hasMark && !isComposing(edit)) {
+                    binding.sampleComposition()
+                    edit.onCompositionChanged?.invoke()
+                }
                 val value = s ?: ""
                 if (binding.changeOnlyMode) {
                     binding.changeDraftDirty = !android.text.TextUtils.equals(value, binding.changeDraftOriginal)
@@ -816,6 +826,7 @@ internal class ExactFieldHost(
     @JvmName("flushChangeDraft")
     internal fun flushChangeDraft(id: Int, binding: FieldBinding) {
         val target = scene.nodes[id] ?: return
+        if (FIELD_LENGTH) binding.view.commitComposition()
         val value = binding.view.text?.toString() ?: ""
         binding.changeDraftDirty = false
         if (value == binding.changeDraftOriginal || target.isDisabled || target.isReadonlyField) {
@@ -832,7 +843,14 @@ internal class ExactFieldHost(
 
     private fun commitAndSubmit(id: Int, binding: FieldBinding, target: SceneNode) {
         val edit = binding.view
-        edit.clearComposingText()
+        if (FIELD_LENGTH) edit.commitComposition() else edit.clearComposingText()
+        if (FIELD_COMPOSITION && binding.hasMark) {
+            binding.sampleComposition()
+            if (edit.inImeBatchEdit) {
+                binding.submitAfterBatch = true
+                return
+            }
+        }
         val live = edit.text?.toString() ?: ""
         val needsFlush = if (binding.changeOnlyMode) {
             binding.changeDraftDirty && live != binding.changeDraftOriginal
@@ -847,8 +865,9 @@ internal class ExactFieldHost(
             binding.lastDispatchedText = flushText
             binding.changeDraftOriginal = flushText
             binding.changeDraftDirty = false
-            binding.pendingTextPosts += 1
         }
+        if (FIELD_COMPOSITION && binding.hasMark && finishComposition(binding, submit = true, flush = flushText)) return
+        if (flushText != null) binding.pendingTextPosts += 1
         onDispatchSubmit(id, rev, gen, flushText, secureAtCapture) { settledGen, _, queued ->
             if (binding.generation == settledGen) {
                 if (flushText != null) {
@@ -871,7 +890,12 @@ internal class ExactFieldHost(
             if (placement.port != 0) {
                 edit.portX = placement.portX * density
                 edit.portY = placement.portY * density
+                edit.portScale = placement.portScale
             }
+        }
+        if (GESTURE_TRANSFORMS && edit.fieldScale != placement.scale) {
+            edit.fieldScale = placement.scale
+            if (!edit.backPreview) edit.applyFieldScale()
         }
         val left = (placement.left * density).roundToInt().coerceIn(0, wPx)
         val top = (placement.top * density).roundToInt().coerceIn(0, hPx)
@@ -884,6 +908,7 @@ internal class ExactFieldHost(
         }
         if (!edit.backPreview) edit.clipBounds = edit.viewportClip
         if (binding.leftPx != lPx || binding.topPx != tPx || binding.widthPx != wPx || binding.heightPx != hPx) {
+            val resized = binding.widthPx != wPx || binding.heightPx != hPx
             binding.leftPx = lPx
             binding.topPx = tPx
             binding.widthPx = wPx
@@ -894,7 +919,8 @@ internal class ExactFieldHost(
             lp.height = hPx
             lp.leftMargin = lPx
             lp.topMargin = tPx
-            binding.view.layoutParams = lp
+            // Measuring an editor scrolls its text back to the caret. A move alone does not need it.
+            if (resized || edit.parent !== rootLayout) edit.layoutParams = lp else rootLayout.requestLayout()
         }
     }
 
@@ -923,7 +949,7 @@ internal class ExactFieldHost(
         binding: FieldBinding,
         node: SceneNode,
         axHidden: Boolean,
-        darkMode: Boolean,
+        windowDark: Boolean,
         density: Float,
     ) {
         val edit = binding.view
@@ -972,13 +998,15 @@ internal class ExactFieldHost(
         binding.typefaceKey = node.syncFieldTypeface(binding.typefaceKey) { family, weight, italic ->
             if (fonts != null) edit.typeface = fonts.resolveTypeface(family, weight, italic)
         }
+        val field = node.fieldHints
+        val darkMode = if (FIELD_SCHEME && field != null) field.traits and DARK_FIELD_BIT != 0 else windowDark
+        if (FIELD_SCHEME && edit.isFocused) binding.syncSelection(edit, field, fieldTheme)
         val tColor = if (node.hasTextColor) node.textColor else if (darkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
         if (!binding.textColorSet || binding.textColor != tColor) {
             binding.textColorSet = true
             binding.textColor = tColor
             edit.setTextColor(tColor)
         }
-        val field = node.fieldHints
         if (CARET_COLOR) binding.syncCaret(edit, field)
         val hColor = if (field != null && ((field.traits and PLACEHOLDER_COLOURED_BIT) != 0 || field.placeholderColor != 0)) {
             field.placeholderColor
@@ -1066,12 +1094,14 @@ internal class ExactFieldHost(
                 edit.setPadding(padH, 0, padH, 0)
             }
         }
-
+        if (FIELD_LENGTH) binding.syncLength(node.fieldHints)
         if (forceApply || binding.isDisabled != disabled) {
             binding.isDisabled = disabled
             edit.isEnabled = !disabled
         }
-        val hints = node.fieldHints?.traits ?: 0
+        // A scheme change must leave the input connection and its composing span alone.
+        var hints = node.fieldHints?.traits ?: 0
+        if (FIELD_SCHEME) hints = hints and DARK_FIELD_BIT.inv()
         if (forceApply || binding.isReadonly != readonly) {
             binding.isReadonly = readonly
             if (readonly) {
@@ -1217,6 +1247,7 @@ internal class ExactFieldHost(
 
     private fun maybeReleaseHeldEngineText(binding: FieldBinding) {
         if (binding.pendingTextPosts > 0 || binding.engineEditQueued) return
+        if (FIELD_COMPOSITION && binding.hasMark) return
         // An input action can trim an edit back to the bound value without publishing a delta.
         val value = binding.pendingEngineText ?: binding.lastAppliedEngineText.takeIf {
             binding.controlledInput && it != binding.lastDispatchedText
@@ -1322,6 +1353,7 @@ internal class ExactFieldHost(
     }
 
     fun destroy() {
+        canvasView?.fieldHost = null
         clearPredictiveBackTransform()
         savedFocusByScope.clear()
         retireExcept(emptySet(), 0, promptOnly = true)

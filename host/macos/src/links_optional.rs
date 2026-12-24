@@ -115,8 +115,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
     ]);
     swift_sources!(swift; selected.template_icons => [include_str!("../swift/TemplateIcons.swift")]
         else "@inline(__always) func macTemplateIcon(_: String, _: CGFloat, tint: NSColor? = nil) -> NSImage? { nil }\n");
-    swift_sources!(swift; selected.focus_ring_override => [r#"@MainActor func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {
-  let suppress = flags & SceneFlag.suppressFocusRing != 0
+    swift_sources!(swift; selected.focus_ring_override => [r#"func macSuppressesFocusRing(_ flags: UInt32) -> Bool { flags & SceneFlag.suppressFocusRing != 0 }
+@MainActor func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {
+  let suppress = macSuppressesFocusRing(flags)
   guard suppress || view.focusRingType == .none else { return }
   // A recycled control can move between declarations with different outlines.
   func apply(_ owner: NSView) {
@@ -128,7 +129,9 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
   let target = macFocusTargetView(view)
   if target !== view { apply(target) }
 }
-"#] else "@inline(__always) func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {}\n");
+"#] else r#"@inline(__always) func macSuppressesFocusRing(_ flags: UInt32) -> Bool { false }
+@inline(__always) func syncMacFocusRing(_ view: NSView, _ flags: UInt32) {}
+"#);
     swift_sources!(swift; selected.field_keys => [r#"typealias MacKeyListeners = MacProjectionIndex<UInt32>
 @MainActor func syncMacKeyListeners(
   _ host: SessionView, _ snapshot: Snapshot, _ revision: Revision,
@@ -239,16 +242,21 @@ typealias ListPlacementRow = (sequence: UInt32, input_epoch: UInt32, kind: UInt3
 @inline(__always) func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
 "#);
     swift_sources!(swift; selected.tab_indices => [r#"let macHasTabRanks = true
-func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? {
-  guard let row: ExactSceneKeyboardHints = snapshot.row(id, .keyboardhints), row.flags & 1 != 0 else { return nil }
-  return row.rank
+private func macTabRank(_ row: ExactSceneKeyboardHints) -> Int64? {
+  row.flags & 1 != 0 ? row.rank : nil
 }
-func macTabRanksChanged(_ revision: Revision) -> Bool {
-  !revision.keyboard_hints.isEmpty || revision.removals.contains { $0.table == SceneTable.keyboardhints.rawValue }
+func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? {
+  snapshot.row(id, .keyboardhints).flatMap(macTabRank)
+}
+func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool {
+  revision.keyboard_hints.contains { macTabRank(before, $0.node) != macTabRank($0) }
+    || revision.removals.contains {
+      $0.table == SceneTable.keyboardhints.rawValue && macTabRank(before, UInt32($0.key)) != nil
+    }
 }
 "#] else r#"let macHasTabRanks = false
 @inline(__always) func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int64? { nil }
-@inline(__always) func macTabRanksChanged(_ revision: Revision) -> Bool { false }
+@inline(__always) func macTabRanksChanged(_ revision: Revision, _ before: Snapshot) -> Bool { false }
 "#);
     swift_sources!(swift; selected.retain_focus => [r#"func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   var node: UInt32? = id
@@ -313,6 +321,25 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
         @MainActor "macTabFocusNode(_ view: NSView) -> UInt32?" => "(view as? MacTabStrip)?.selectedNode", "nil";
     }
     emit_scroll_and_recycle_links(selected, header, swift);
+    if selected.archive_plan.interest {
+        for (name, delay) in ["Hover", "Focus"].into_iter().zip(selected.tooltip_delays) {
+            let delay = delay.map_or_else(|| "nil".to_string(), |n| n.to_string());
+            swift.push_str(&format!("let mac{name}Delay: Int? = {delay}\n"));
+        }
+    }
+    swift_sources!(swift; selected.archive_plan.interest => [include_str!("../swift/Interest.swift")]
+        else r#"
+typealias MacInterestControl = MacChoiceBox
+struct MacInterest {
+  var sheet: NSView? { nil }
+  @inline(__always) func track(_ host: SessionView, _ pane: @autoclosure () -> NSView?) {}
+  var shown: UInt32? { nil }
+  @inline(__always) func update(_ host: SessionView, _ hit: NSView?, keyboard: Bool) {}
+  @inline(__always) func stale(_ id: UInt32, _ snapshot: Snapshot) -> Bool { false }
+  @inline(__always) func closed(_ id: UInt32) {}
+  @discardableResult @inline(__always) func dismiss(_ host: SessionView) -> Bool { false }
+}
+"#);
     swift_sources!(swift; selected.hover => [include_str!("../swift/Hover.swift")]
         else "extension SessionView { @inline(__always) func updateHover(_ hit: NSView?) {} }\n");
     emit_router_and_href_links(selected, header, swift);
@@ -321,6 +348,10 @@ func macTabContainer(_ role: SceneRole) -> Bool {{
 }
 
 fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) {
+    hooks! { swift, selected.workspace_activation;
+        @MainActor "activateMacListRow(_ host: SessionView, _ target: ExactSceneTarget, _ event: NSEvent?)" =>
+            "if event?.clickCount == 2 { (host.workspaceStorage as? MacWorkspace)?.activateListRow(target) }";
+    }
     hooks! { swift, selected.workspace;
         @MainActor "installMacDocumentCommands()" => ["{ ExactTextDocument.installCommands() }"];
         @MainActor "installMacWorkspace(_ window: ExactWindow, _ host: SessionView)" =>
@@ -375,7 +406,7 @@ fn emit_host_init_and_window_links(selected: &SelectedPlan, swift: &mut String) 
     swift_sources!(swift; !selected.field => [r#"@inline(__always) func addMacPlainPaste(to menu: NSMenu) {}
 @inline(__always) func macWorkspaceComposing(_ host: SessionView) -> Bool { false }
 @inline(__always) func finishAppFieldComposition(_ host: SessionView) -> Bool { false }
-@inline(__always) func prepareAppFieldPress(_ host: SessionView, _ valid: () -> Bool) -> Bool { true }
+@inline(__always) func prepareAppFieldPress(_ host: SessionView, action: UInt32? = nil, _ valid: () -> Bool) -> Bool { true }
 "#]);
     swift_sources!(swift; selected.local_drops => [
         include_str!("../../../apple/motion/LocalDrop.swift"),
@@ -590,10 +621,26 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
     swift_sources!(swift; selected.dialogs || !selected.route_heights.is_empty() => [include_str!("../swift/SheetHeight.swift")]);
     let captured = selected.captured.is_some() && !selected.origin;
     if captured && selected.route_sheets {
+        if selected.form_widths.is_empty() {
+            swift.push_str(r#"struct MacFormWidth {
+  @inline(__always) mutating func open(_ route: UInt32, _ width: CGFloat, _ parent: NSWindow) -> CGFloat { width }
+  @inline(__always) mutating func fit(_ sheet: MacRouteSheet, _ pane: AppRoutePane, _ size: inout CGSize) {}
+}
+"#);
+        } else {
+            swift.push_str(include_str!("../swift/FormWidth.swift"));
+            swift.push_str(
+                "private func formWidth(_ route: UInt32) -> CGFloat? {\n  switch route {\n",
+            );
+            for (route, width) in &selected.form_widths {
+                writeln!(swift, "  case {route}: return {width:?}").unwrap();
+            }
+            swift.push_str("  default: return nil\n  }\n}\n");
+        }
         if selected.route_heights.is_empty() {
             swift.push_str(r#"struct MacRouteHeight {
   @inline(__always) mutating func open(_ route: UInt32, _ height: CGFloat, _ parent: NSWindow) -> CGFloat { height }
-  @inline(__always) func fit(_ sheet: MacRouteSheet, _ pane: NSView, _ id: ExactContentOwnerId) {}
+  @inline(__always) func fit(_ sheet: MacRouteSheet, _ pane: NSView, _ id: ExactContentOwnerId, _ size: inout CGSize) {}
 }
 "#);
         } else {
@@ -646,6 +693,7 @@ fn emit_router_and_href_links(selected: &SelectedPlan, header: &mut String, swif
         );
     }
     swift_sources!(swift; !selected.router => [r#"struct AppRouteRoots {
+  @inline(__always) func restores(_ node: ExactSceneNode) -> Bool { false }
   @inline(__always) func restoreFocus(_ host: SessionView) {}
   var toolbarRoutes: Set<UInt32> { [] }
   var showBack: Bool { false }
@@ -680,6 +728,31 @@ extension SessionView {
   }
 }
 "#.replace("$schemes", &crate::links::href_schemes())] else "struct AppExternalLinks {}\n");
+    // Like a native button, a control takes the click that also activates its window. A box, a
+    // scroll area or the space around a switch inside a control can take the hit and pass it on.
+    swift_sources!(swift; selected.first_click => [r#"@MainActor func macAcceptsFirstClick(_ hit: NSView) -> Bool {
+  for view in sequence(first: hit, next: \.superview) {
+    guard let box = view as? SceneBoxView, box.isPressable else { continue }
+    return !box.isDisabled && !box.pointerEventsNone
+  }
+  return false
+}
+extension SceneBoxView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { macAcceptsFirstClick(self) }
+}
+"#,
+        optional(selected.form_controls && selected.native_hints, r#"extension MacFormView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { macAcceptsFirstClick(self) }
+}
+"#),
+        optional(selected.scroll, r#"extension FlippedDocumentView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { macAcceptsFirstClick(self) }
+}
+extension RangeClipView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { macAcceptsFirstClick(self) }
+}
+"#)
+    ]);
     swift_sources!(swift; selected.open_url => [include_str!("../swift/OpenURL.swift")]
         else "struct MacURLCommand { @MainActor @inline(__always) mutating func consume(_ host: SessionView, _ kind: UInt32, _ arg: UInt32) -> Bool { false } }\n");
     swift_sources!(swift; hrefs => [r#"private func appHrefValue(_ snapshot: Snapshot, _ id: UInt32) -> String {
@@ -729,6 +802,28 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }
     let menus = selected.native_hints && selected.has_menu_host();
+    swift_sources!(swift; menus && selected.ordered_keys && selected.focus_events && selected.shortcuts => [r#"final class AppMenuBar: NSMenu {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let delegate = NSApp.delegate as? ExactMacAppDelegate
+    let controller = delegate?.mainMenuControllerStorage as? MacMainMenuController
+    if let host = MainActor.assumeIsolated({ controller?.activeHost?.host }),
+      host.isWindowKey, event.window == nil || event.window === host.window,
+      holdFocusEquivalent(host, event)
+    {
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+}
+
+func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
+  host.flushPendingFocusOut()
+  guard let session = host.session else { return false }
+  return host.shortcutInput.holdEquivalent(event, session)
+}
+"#] else r#"typealias AppMenuBar = NSMenu
+@inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+"#);
     swift_sources!(swift; menus || (selected.native_hints && selected.nav_chrome) => [r#"private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
   var bytes = ArraySlice(raw.utf8)
   func nextPart() -> String {
@@ -829,6 +924,8 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             "(host.dialogHostStorage as? MacDialogHost)?.presentedCount ?? 0", "0";
         "appOpenDialogsCount(_ host: SessionView) -> Int" =>
             "(host.dialogHostStorage as? MacDialogHost)?.openDialogCount ?? 0", "0";
+        "appHasDialogSurfaces(_ host: SessionView) -> Bool" =>
+            "((host.dialogHostStorage as? MacDialogHost)?.surfaceCount ?? 0) > 0", "false";
         "requestCloseAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.requestCloseDialog(dialogId) ?? false", "false";
         "requestCloseTopmostAppDialog(_ host: SessionView)" =>
@@ -851,18 +948,50 @@ fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut String) {
             r#"extension MacDialogHost {
   func promptPresentation(_ spec: MacDialogSpec, _ target: ExactSceneTarget, in scene: Snapshot, visible: Bool) -> MacAlertPresentation? { nil }
   func hostsPrompt(_ node: UInt32) -> Bool { false }
-  func retirePrompts() {}
   func missingPrompt(_ id: UInt32, in scene: Snapshot) -> Bool { false }
   func finishPrompt(_ presentation: MacAlertPresentation) -> Bool { true }
   func mountPrompt(_ alert: NSAlert, _ opening: MacDialogOpening, _ host: SessionView) {}
 }
 "#
         },
+        if selected.alert_checkboxes {
+            include_str!("../swift/AlertSuppression.swift")
+        } else {
+            r#"struct MacAlertSuppression {
+  mutating func mount(_ alert: NSAlert, _ dialog: UInt32, _ scene: Snapshot) {}
+  mutating func sync(_ dialog: UInt32, _ scene: Snapshot) -> Bool { true }
+  func commit(_ host: SessionView) -> Bool { true }
+}
+"#
+        },
+        optional(selected.focus_events, r#"private final class MacDialogSheet: NSWindow {
+  weak var host: SessionView?
+
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    guard super.makeFirstResponder(responder) else { return false }
+    host?.responderChanged(in: self)
+    return true
+  }
+}
+"#),
+        "func macDialogWindow(_ host: SessionView, _ frame: NSRect, _ background: Bool) -> NSWindow {\n  let sheet = ",
+        if selected.focus_events { "MacDialogSheet" } else { "NSWindow" },
+        "(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)\n",
+        optional(selected.focus_events, "  sheet.host = host\n"),
+        "  return sheet\n}\n",
         if selected.material {
             include_str!("../swift/GlassPanel.swift")
         } else {
             "@inline(__always) func macGlassPanel(_ dialogs: MacDialogHost, _ id: UInt32, _ snapshot: Snapshot, _ frame: NSRect) -> NSPanel? { nil }\n"
         },
+        optional(selected.material && selected.focus_events, r#"extension MacGlassPanel {
+  override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+    guard super.makeFirstResponder(responder) else { return false }
+    dialogs?.host?.responderChanged(in: self)
+    return true
+  }
+}
+"#),
         optional(!selected.page_zoom || selected.origin, "@inline(__always) func macPopoverContent(_: SessionView, _ content: NSView, _: NSView) -> NSView { content }\n"),
         r#"func applyAppDialogCommands(_ host: SessionView, _ commands: [MacDialogCommand]) {
   (host.dialogHostStorage as? MacDialogHost)?.applyDialogCommands(commands)
@@ -927,6 +1056,27 @@ fn emit_chrome_material_and_scope_links(selected: &SelectedPlan, swift: &mut Str
   return true
 }
 "#] else "@inline(__always) func prepareAppBackEdit(_ host: SessionView) -> Bool { true }\n");
+    swift_sources!(swift; selected.search_controls && selected.field => [r#"@MainActor func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool {
+  guard let scene = host.snapshot, let control: ExactSceneKeyboardHints = scene.row(action, .keyboardhints),
+    control.flags & 32 != 0, let id = host.activeFocusedMacNodeId(),
+    let field: ExactSceneFieldHints = scene.row(id, .fieldhints), field.search != 0
+  else { return false }
+  return scene.parent(action) == scene.parent(id)
+}
+"#] else "@inline(__always) func ownsSearchEdit(_ host: SessionView, _ action: UInt32) -> Bool { false }\n");
+    let scopes = selected.search_controls && selected.form_controls && selected.native_hints;
+    swift_sources!(swift; scopes => [
+        include_str!("../../../apple/scene/SearchOptions.swift"),
+        include_str!("../swift/SearchScopes.swift")
+    ]);
+    swift_sources!(swift; selected.nav_chrome && scopes => [r#"@MainActor func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? {
+  guard let host, let scene = host.snapshot else { return nil }
+  let control = MacSearchScopes()
+  control.configure(host, id, scene, !enabled, scene.name(id), host.testIds[id])
+  control.sizeToFit()
+  return control
+}
+"#] else "@inline(__always) func macToolbarScopes(_ host: SessionView?, _ id: UInt32, _ enabled: Bool) -> NSControl? { nil }\n");
     let search = selected.header_search && selected.nav_chrome && selected.native_hints;
     swift_sources!(swift; search => [include_str!("../swift/ToolbarSearch.swift")]
         else "@inline(__always) func appSearchField(_ host: SessionView, _ id: UInt32) -> NSTextField? { nil }\n\
@@ -1013,13 +1163,16 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item, field: true)
     }
     let (title, symbol, label) = decodeLenPrefixed3(snapshot.sideText(id, .chromeitem))
-    let display = title.isEmpty ? (label.isEmpty ? "Action" : label) : title
+    let scopes = row.flags & 1024 != 0
+    let fallback = scopes ? "Search" : "Action"
+    let display = scopes || title.isEmpty ? (label.isEmpty ? fallback : label) : title
     // The native action replaces its covered header. Scene admission excludes
     // that cover alone while retaining disabled, authored inert and modal checks.
     let enabled = snapshot.acceptsTarget(id, generation: node.generation) && (row.flags & (1 << 1)) == 0
     let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
       toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
-      nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0)
+      nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
+      searchFlags: row.flags & (2048 | 512 | 1024), scopeContents: scopes ? title : nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
   let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
@@ -1035,7 +1188,10 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let actions = source.actions.values
     let search = macToolbarSearch(host, snapshot, win, th, activeRoutes, actions)
     let items = actions.filter { action in
-      !action.field && (activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route))
+      if action.item.searchFlags != 0 {
+        return actions.contains { $0.field && $0.route == action.route && $0.item.identifier == search?.itemIdentifier.rawValue }
+      }
+      return !action.field && (activeRoutes.isEmpty || action.route == 0 || activeRoutes.contains(action.route))
     }.sorted {
       $0.item.leading != $1.item.leading ? $0.item.leading : $0.ordinal < $1.ordinal
     }.map(\.item)
@@ -1058,9 +1214,12 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     {
       win.toolbarStyle = .unifiedCompact
     }
+    let before = win.frame
     win.toolbar = toolbar
     if prevSize.width > 0 && prevSize.height > 0 {
       win.setContentSize(prevSize)
+      // The window was too tall until its content shrank back, and AppKit lifts it off the Dock.
+      win.keepTop(of: before)
     }
 }
 "#,
@@ -1112,6 +1271,22 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
              @inline(__always) func syncAppToolbarChrome(_ host: SessionView, _ snapshot: Snapshot, _ revision: Revision, whole: Bool, changed: Set<UInt32>, removed: [UInt32], reordered: Bool) {}\n\
              @inline(__always) func appToolbarBack(_ host: SessionView) -> (id: UInt32, enabled: Bool)? { nil }\n\
              @inline(__always) func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }\n");
+    let sheets = selected.route_sheets && selected.captured.is_some() && !selected.origin;
+    swift_sources!(swift; selected.header_subtitle => [
+        r#"@MainActor func syncMacSubtitles(_ host: SessionView, _ snapshot: Snapshot) {
+  func show(_ route: UInt32?, in window: NSWindow) {
+    let row: ExactSceneChrome? = route.flatMap { snapshot.row($0, .chrome) }
+    let node = row?.subtitle ?? 0
+    let subtitle = node == 0 ? "" : collapseWhitespace(snapshot.text(node))
+    if window.subtitle != subtitle { window.subtitle = subtitle }
+  }
+  let routes = host.routeRoots.toolbarRoutes
+  let front = snapshot.entries.last { $0.node != 0 && routes.contains($0.node) }
+  if let window = host.window { show(front?.node, in: window) }
+"#,
+        optional(sheets, "  for sheet in host.routeSheets.windows { show(sheet.route, in: sheet) }\n"),
+        "}\n"
+    ] else "@inline(__always) func syncMacSubtitles(_: SessionView, _: Snapshot) {}\n");
     swift_sources!(swift; selected.material && selected.native_hints && selected.field => [include_str!("../swift/FieldMaterials.swift")]
         else r#"struct MacFieldMaterials {
   @inline(__always) func compact(floor: Int) {}
@@ -1120,11 +1295,36 @@ func isAppToolbarChromeNode(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   @inline(__always) func remove(_ id: UInt32) {}
 }
 "#);
-    hooks! { swift, selected.button_face && selected.native_hints;
+    let button_face = selected.button_face && selected.native_hints;
+    let accent = button_face && selected.button_accent;
+    if button_face {
+        swift.push_str(
+            "@inline(__always) func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel {\n  switch style {\n",
+        );
+        for (index, name) in exact_schema::BUTTON_STYLES.iter().enumerate() {
+            let style = exact_schema::button_style(name).unwrap();
+            let bezel = match style.macos.trim_start_matches('~') {
+                "borderless" => "borderless",
+                "push-accent" if accent => "accent",
+                _ => continue,
+            };
+            writeln!(swift, "  case {}: return .{bezel}", index + 1).unwrap();
+        }
+        swift.push_str("  default: return .push\n  }\n}\n");
+    } else {
+        swift.push_str("@inline(__always) func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }\n");
+    }
+    hooks! { swift, button_face;
         "macButtonFaceSpec(_ snapshot: Snapshot, _ id: UInt32) -> MacButtonFaceSpec?" => [r#"{
-guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
-return MacButtonFaceSpec(style: row.style, controlSize: row.control_size, imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
+  guard let row: ExactSceneButtonFace = snapshot.row(id, .buttonface) else { return nil }
+  return MacButtonFaceSpec(
+    style: row.style, controlSize: row.control_size,
+    imagePlacement: row.image_placement, textAlign: row.text_align, lineBreak: row.line_break)
 }"#], "nil";
+    }
+    hooks! { swift, accent;
+        @MainActor "macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool)" =>
+            "face.applyAccent(accent, disabled: disabled)";
     }
     if selected.material && selected.native_hints {
         emit_materials(swift);

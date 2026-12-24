@@ -55,6 +55,10 @@ fn closed_input(event: exact_engine_api::Event) {
             let _ = (node, mount, phase, offset, client);
         }
         #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::Key { node, key } => {
+            let _ = (node, key);
+        }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
         Event::Reveal { node } => {
             let _ = node;
         }
@@ -75,6 +79,15 @@ fn closed_input(event: exact_engine_api::Event) {
             let _ = (node, action);
         }
         Event::Back => {}
+        #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+        Event::Traverse {
+            shown,
+            outlet,
+            source,
+            destination,
+        } => {
+            let _ = (shown, outlet, source, destination);
+        }
         Event::DismissModal { modal_root_visit } => {
             let _ = modal_root_visit;
         }

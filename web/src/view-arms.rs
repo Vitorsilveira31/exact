@@ -236,7 +236,11 @@ pub(super) fn emit(
 }
 
 pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, session_selection: bool) -> bool {
-    if plan.facts.variable_address || session_selection && !plan.component_uses.is_empty() {
+    if plan.facts.variable_address
+        || plan.facts.cold_region.is_some() && crate::list_window::needs_cold_keys(plan)
+        || session_selection && !plan.component_uses.is_empty()
+        || crate::control::submit::repeated(plan)
+    {
         return true;
     }
     let joined = crate::routes::joined(plan);

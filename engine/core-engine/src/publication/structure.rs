@@ -501,16 +501,8 @@ impl Built {
                 for (node, update) in self.nav_updates {
                     nav.apply(node, update);
                 }
-                if !self.nav_unchanged {
-                    nav.publish(
-                        &core.reader(),
-                        numbers,
-                        &mut last.tables.sides,
-                        pushed,
-                        plan,
-                    )?;
-                }
             }
+            let rebuild_dialogs = self.has_dialogs && self.staged_menus.is_none();
             if self.has_dialogs {
                 for &(_, node, _) in &self.removed {
                     last.dialogs.remove(node);
@@ -522,16 +514,17 @@ impl Built {
                     menus
                         .into_iter()
                         .for_each(|menu| side(&mut last.tables.sides, menu));
-                } else {
-                    last.dialogs.publish(
-                        &mut last.tables,
-                        self.links,
-                        numbers,
-                        &last.rows,
-                        &core.reader(),
-                        core,
-                    )?;
                 }
+            }
+            if !self.nav_unchanged || rebuild_dialogs {
+                last.publish_bars_and_dialogs(
+                    core,
+                    numbers,
+                    pushed,
+                    plan,
+                    rebuild_dialogs,
+                    self.links,
+                )?;
             }
         }
         Ok(())
@@ -544,68 +537,56 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.site(core, slot).is_some_and(|(_, site)| site.press)
     }
 
-    pub(super) fn guards_back(
-        &self,
-        core: &exact_core::CoreSession,
-        slot: SlotId,
-        allow_pop: bool,
-    ) -> bool {
-        self.site(core, slot).is_some_and(|(_, site)| {
-            site.press && (!self.uikit || !allow_pop || !site.plain_back(&self.plan))
-        })
-    }
-
+    /// Structural edits can append parents after the delta's sorted rows.
     #[cfg(exact_tier2_text)]
-    pub(super) fn add_text_ancestors(
+    fn add_text_ancestors(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         updates: &mut Vec<TextNode>,
     ) {
+        updates.sort_unstable_by_key(|row| row.id);
         let reader = core.reader();
-        let mut extras: Vec<TextNode> = Vec::new();
+        let text = |id: &SlotId| self.site(core, *id).is_some_and(|(k, _)| k == Kind::Text);
+        let mut extras = BTreeMap::new();
         for row in updates.iter() {
             let mut cur = row.layout.and_then(|l| l.parent);
-            while let Some(pid) = cur {
-                if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
-                    break;
-                }
-                let Some(prow) = reader.get(pid) else { break };
+            while let Some(prow) = cur.filter(text).and_then(|id| reader.get(id)) {
                 cur = prow.layout.and_then(|l| l.parent);
-                if !updates.iter().any(|u| u.id == pid) && !extras.iter().any(|u| u.id == pid) {
-                    extras.push(prow);
+                if !helpers::is_updated(core, updates, prow.id) {
+                    extras.insert(prow.id, prow);
                 }
             }
         }
-        updates.extend(extras);
+        updates.extend(extras.into_values());
     }
 
+    /// A run can change its paragraph's glyphs and a caption can change its button's face.
+    /// Search only the original updates because appended ancestors can have earlier slots.
     #[cfg(exact_native)]
-    pub(super) fn add_button_parents(
+    pub(super) fn add_parents(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
         updates: &mut Vec<TextNode>,
     ) {
+        debug_assert!(updates.is_sorted_by_key(|row| row.id));
+        let changed = updates.len();
+        #[cfg(exact_tier2_text)]
+        self.add_text_ancestors(core, updates);
         let reader = core.reader();
-        let mut extras: Vec<TextNode> = Vec::new();
-        for row in updates.iter() {
-            let Some(pid) = row.layout.and_then(|l| l.parent) else {
-                continue;
-            };
+        let mut extras = BTreeSet::new();
+        for (row, pid) in updates.iter().filter_map(|r| Some((r, r.layout?.parent?))) {
             if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Button)
-                || updates.iter().any(|u| u.id == pid)
-                || extras.iter().any(|u| u.id == pid)
+                || extras.contains(&pid)
+                || helpers::is_updated(core, &updates[..changed], pid)
             {
                 continue;
             }
             let order = reader.child_order(pid);
-            let has_image = (0..order.len()).any(|i| {
-                order
-                    .get(i)
-                    .and_then(|cid| self.site(core, cid))
-                    .is_some_and(|(_, s)| s.node_type == NodeType::Image as u8)
-            });
+            let has_image = (0..order.len())
+                .filter_map(|i| self.site(core, order.get(i)?))
+                .any(|(_, s)| s.node_type == NodeType::Image as u8);
             let text_face_styled = (SELECT & exact_core_plan::STYLE_MASK != 0)
                 && core.computed_style(row.id).is_some_and(|s| {
                     use exact_core::style_ir::StylePropId as P;
@@ -618,12 +599,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .and_then(|n| last.tables.sides.button_faces.get(&u64::from(n)))
                 .is_some_and(|(f, _)| f.text_align != 0 || f.line_break != 0);
             if has_image || text_face_styled || had_text_face {
-                if let Some(prow) = reader.get(pid) {
-                    extras.push(prow);
-                }
+                extras.insert(pid);
             }
         }
-        updates.extend(extras);
+        updates.extend(extras.into_iter().filter_map(|id| reader.get(id)));
     }
 
     /// The revision `change` makes against `last`, or `None` for a change only a walk can
@@ -1047,7 +1026,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             let update = crate::native::Navigation::extract(
                 node,
                 &host.row,
-                site,
+                site.1,
                 &self.plan,
                 nav_children.map(<[u32]>::to_vec),
             )?;
@@ -1262,14 +1241,13 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         built.entries = entries;
-        if self.back_guards && !built.entries.is_empty() {
-            apply_back_guards(
-                &core.reader(),
-                |n| fresh.get(&n).map(|&(_, id)| id).or_else(|| numbers.id(n)),
-                |slot, allow_pop| self.guards_back(core, slot, allow_pop),
-                &mut built.entries,
-            );
-        }
+        self.apply_back_guards(
+            core,
+            |n| fresh.get(&n).map(|&(_, id)| id).or_else(|| numbers.id(n)),
+            #[cfg(exact_native)]
+            &last.tables.sides.invocations,
+            &mut built.entries,
+        );
         let held = &last.tables.sides.entries;
         let mut compared = 0;
         for (key, row) in &built.entries {
@@ -1372,23 +1350,42 @@ pub(super) fn unstack_if_absent(pane: &mut Entry) {
     }
 }
 
-/// Update `Entry::back_guarded` on every entry when `back_guards` is enabled.
-pub(crate) fn apply_back_guards(
-    reader: &exact_core::scene_delta::ReaderProjection,
-    slot_of: impl Fn(u32) -> Option<SlotId>,
-    intercepts: impl Fn(SlotId, bool) -> bool,
-    entries: &mut exact_scene::Rows<exact_scene::Entry>,
-) {
-    for (&visit, (entry, _)) in entries.iter_mut() {
-        if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
-            continue;
+impl<const SELECT: u32> Sites<SELECT> {
+    pub(crate) fn apply_back_guards(
+        &self,
+        core: &exact_core::CoreSession,
+        slot_of: impl Fn(u32) -> Option<SlotId>,
+        #[cfg(exact_native)] _invocations: &Rows<exact_scene::Invocation>,
+        entries: &mut Rows<Entry>,
+    ) {
+        if !self.back_guards || entries.is_empty() {
+            return;
         }
-        // Only a push has a predecessor for the gesture. Sheet and inspector
-        // dismissal can remove several visits in one turn.
-        let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
-        let guards = |slot, disabled: bool| intercepts(slot, single && !disabled);
-        let guarded = entry_back_guarded(reader, &slot_of, &guards, entry.node, entry.outlet);
-        *entry = entry.with_back_guarded(guarded);
+        let reader = core.reader();
+        let intercepts = |slot, allow_pop: bool| {
+            if let Some((_, site)) = self.site(core, slot).filter(|(_, s)| s.press) {
+                return !self.uikit || !allow_pop || !site.plain_back(&self.plan);
+            }
+            #[cfg(all(exact_native, exact_invokers))]
+            if self.modal_back {
+                return reader
+                    .number(slot)
+                    .and_then(|n| crate::native::modal_target(_invocations, n))
+                    .is_some();
+            }
+            false
+        };
+        for (&visit, (entry, _)) in entries.iter_mut() {
+            if visit & exact_route::PLACEHOLDER_VISIT_BIT != 0 {
+                continue;
+            }
+            // Only a push has a predecessor for the gesture. Sheet and inspector
+            // dismissal can remove several visits in one turn.
+            let single = entry.stack_order() > 0 && entry.modal_group == 0 && entry.column != 3;
+            let guards = |slot, disabled: bool| intercepts(slot, single && !disabled);
+            let guarded = entry_back_guarded(&reader, &slot_of, &guards, entry.node, entry.outlet);
+            *entry = entry.with_back_guarded(guarded);
+        }
     }
 }
 

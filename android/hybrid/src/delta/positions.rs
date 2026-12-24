@@ -62,7 +62,7 @@ impl Session {
             .row::<Authored>(id)
             .map_or((0, 0), |(a, _)| (a.state, a.value));
         #[cfg(all(exact_native, exact_dialogs))]
-        let is_dialog_root = self.dialogs.hidden_roots.contains(&id);
+        let is_dialog_root = self.dialogs.has_own_window(id);
         #[cfg(not(all(exact_native, exact_dialogs)))]
         let is_dialog_root = false;
         let covered = self.cover_roots.contains(&id) || ax & state::DISPLAYNONE != 0;
@@ -107,10 +107,11 @@ impl Session {
                 k if k == Kind::Text as u32 => 1,
                 k if k == Kind::Pressable as u32 => 2,
                 k if k == Kind::Button as u32 => 3,
-                #[cfg(all(exact_native, exact_date_input))]
-                k if k == Kind::Date as u32 => 3,
+                k if crate::fields::picker(k) => 3,
                 k if k == Kind::Field as u32 => 4,
                 k if k == Kind::Scroll as u32 => 5,
+                #[cfg(exact_dynamic_colours)]
+                k if k == Kind::Progress as u32 => 10,
                 #[cfg(exact_canvas_images)]
                 k if k == Kind::Image as u32 => 6,
                 #[cfg(exact_vectors)]
@@ -222,7 +223,7 @@ impl Session {
             return false;
         }
         #[cfg(exact_android_open_url)]
-        if !self.launches.1.is_empty() {
+        if !self.engine.android_launches().is_empty() {
             return false;
         }
         #[cfg(exact_native)]
@@ -241,6 +242,7 @@ impl Session {
         if self.dialogs.pending_tail_sync
             || self.dialogs.projection_dirty
             || !self.dialogs.open.is_empty()
+            || self.dialogs.has_route_sheets()
             || !self.dialogs.deferred_invokers.is_empty()
         {
             return false;

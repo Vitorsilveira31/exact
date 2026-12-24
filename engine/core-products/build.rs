@@ -6,6 +6,8 @@ use std::{
 
 #[path = "tests/support/border_cases.rs"]
 mod border_cases;
+#[path = "tests/support/height_cases.rs"]
+mod height_cases;
 #[path = "tests/support/indexed_plans.rs"]
 mod indexed_plans;
 #[path = "tests/support/selection_cases.rs"]
@@ -57,6 +59,8 @@ fn main() {
         ("opacity-only", engine, "opacity-only"),
         ("line-clamp", link, "line-clamp"),
         ("colour", link, "colour"),
+        ("box-math", "fixtures", "box-math"),
+        ("row-math", "fixtures", "row-math"),
         ("live-font", "fixtures", "live-font"),
         ("grouped-button", "fixtures", "grouped-button"),
         ("list", "fixtures", "list-product"),
@@ -73,6 +77,7 @@ fn main() {
     });
     let write = |name: &str, variant: &str, plan: exact_plan::Plan, native: bool| {
         let links = match (name, native) {
+            ("box-math" | "row-math", _) => exact_core_link::emit_android(&plan),
             ("live-font", _) => emit_uikit_development(&plan, false, false, true, false),
             (_, true) => emit_uikit(&plan, false, false, true, false),
             _ => emit(&plan),
@@ -102,12 +107,16 @@ fn main() {
     }
     for (cases, native) in [
         (selection_cases::CASES, false),
+        (height_cases::HEIGHTS, false),
         (selection_cases::UIKIT, true),
     ] {
         for &(name, source, fragment, replacement) in cases {
             let without = source.replace(fragment, replacement);
             for (variant, source) in [("with", source), ("without", without.as_str())] {
                 let plan = selection_cases::compile(&output, name, variant, source);
+                if name == "mounted-leading" && variant == "with" {
+                    write(name, "uikit", plan.clone(), true);
+                }
                 write(name, variant, plan, native);
             }
         }

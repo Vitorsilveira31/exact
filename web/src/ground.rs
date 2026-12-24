@@ -4,7 +4,7 @@ use crate::control_emission::{optional, pick};
 use crate::expr::{finite, Scope};
 use crate::projection::styles::{self, Printer};
 use crate::projection::unsupported;
-use crate::{bindings, census::Census, mode, plan::Plan};
+use crate::{bindings, census::Census, mode, plan::Plan, tint};
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
 use exact_diag::Diagnostic;
 use exact_kernel_style::style::{roles, ColorValue, Dimension, RowValue};
@@ -23,7 +23,7 @@ pub(crate) struct Ground {
 
 /// A short page can fill the canvas. A panel with gutters or holes cannot, nor can one that moves
 /// or fades. `None` is for a style that changes none of this, whatever its value.
-fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
+pub(crate) fn covers(id: StyleId, style: &StyleProps) -> Option<bool> {
     let value = style.get(id);
     // `1em` is zero while the font is.
     let absolute = style.relative.get(id).is_none_or(|(_, n)| n == 0.);
@@ -156,7 +156,11 @@ pub(crate) fn of(
     let popover = crate::plan::first_prop(plan, &node, PropId::Popover).is_some();
     // A server-driven document holds the root's paint in a class, which the script can't read.
     let page = census.embed.is_none() && census.fragment.is_none() && !census.sdui_document;
-    let page = page && !popover && wide(plan, &node);
+    let media = census
+        .pointer
+        .marker(site.0)
+        .is_some_and(|(_, paint)| paint.blocks_ground);
+    let page = page && !popover && !media && wide(plan, &node);
     let fades = declared(Transition).is_some();
     let (Some(background), Some(initial)) = (
         declared(BackgroundColor).filter(|_| page),
@@ -172,12 +176,7 @@ pub(crate) fn of(
         let id = StyleId::from_bit(b.id.into()).expect("validated style");
         let mut passes =
             |style: Option<&StyleProps>| style.is_none_or(|style| covers(id, style) != Some(false));
-        // The page follows no look or media query that paints the root. The binding of a media
-        // query has only its value for a mouse left.
-        let media = census.pointer.style(site.0, id);
-        let paints = matches!(id, BackgroundColor | ColorScheme) && (look || media);
-        !paints
-            && !(media && covers(id, style).is_some())
+        !(look && matches!(id, BackgroundColor | ColorScheme))
             && (look || passes(Some(style)))
             && (!(look || modes || state(b)) || always(plan, b, &tuples, &mut passes))
     };
@@ -185,8 +184,16 @@ pub(crate) fn of(
     let looks = plan.looks.iter().filter(|look| look.node == site);
     let mut looks = looks.flat_map(|look| look.bindings.iter());
     let clear = initial.resolve(false).a() == 0;
+    let accent = declared(AccentColor).filter(|_| tint::enabled(plan));
+    let mut reads_accent = false;
     let mut changes = false;
     let mut takes = |style: Option<&StyleProps>| {
+        if accent.is_some() && !reads_accent {
+            reads_accent = style.is_some_and(|s| {
+                styles::value(s, BackgroundColor, Printer::Color, plan)
+                    .is_ok_and(|v| v.contains("--exact-accent"))
+            });
+        }
         let color = style.map(|style| whole(style, fades));
         changes |= color.map_or(!clear, |color| color != Some(initial));
         color.map_or(!fades, |color| color.is_some())
@@ -236,9 +243,32 @@ pub(crate) fn of(
             let initial = optional(!edited, || format!("--exact-scheme:{initial};"));
             format!("{initial}color-scheme:var(--exact-scheme);")
         }
-        Some(_) => styles::declaration(style, ColorScheme, plan)?,
+        Some(_) => styles::own_declaration(style, ColorScheme, plan)?,
     };
-    let css = format!("body{{{scheme}{}}}", paint.trim_end_matches(';'));
+    // A root painted in its own accent takes the canvas with it.
+    let mut fill = String::new();
+    if let Some(b) = accent.filter(|_| edited || reads_accent || paint.contains("--exact-accent")) {
+        let window = fixed(plan, &b).filter(|_| modes && !pinned && !edited);
+        if edited || state(&b) || pinned {
+            // A pin lives on the root. Read its variable there, leaving
+            // light-dark() for the browser to resolve in the canvas scheme.
+            let own = pick(
+                pinned,
+                "if(a.startsWith('var(--exact-mode-'))a=getComputedStyle(e).getPropertyValue(a.slice(4,-1).split(',')[0]);",
+            );
+            follow.push_str(&format!("for(const k of ['--exact-accent','--exact-accent-text']){{let a=e.style.getPropertyValue(k);{own}r.style.setProperty(k,a||'unset')}}"));
+        }
+        if !edited {
+            let css = match window {
+                Some(value) => mode::leaf(plan, &b, &value, &tuples, census)?.0.text,
+                None => styles::declaration(style, AccentColor, plan)?,
+            };
+            if let Some((_, vars)) = css.split_once(';') {
+                fill.push_str(vars);
+            }
+        }
+    }
+    let css = format!("body{{{scheme}{fill}{}}}", paint.trim_end_matches(';'));
     let mode = pick(pinned, ",'data-exact-mode'");
     // Only scripts stand beside the root, which stays for the life of the page. This one leaves,
     // so that the activation finds what it expects there.

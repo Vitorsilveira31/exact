@@ -104,10 +104,11 @@ import UIKit
       object.accessibilityElements = nil
       setAutomationElements(object, nil)
     }
+    private func retireAccessObject(_ id: UInt32) {
+      if let element = accessObjects.removeValue(forKey: id)?.1 { clearContainerElements(element) }
+    }
     func retireAccess(_ id: UInt32) {
-      if let element = accessObjects.removeValue(forKey: id)?.1 {
-        containerAccess.remove(ObjectIdentifier(element))
-      }
+      retireAccessObject(id)
       presentedStates.removeValue(forKey: id)
       liveRegionCadence.removeValue(forKey: id)
     }
@@ -171,11 +172,12 @@ import UIKit
       view.semanticContentAttribute =
         n.flags & SceneFlag.layoutRtl != 0 ? .forceRightToLeft : .unspecified
       #if STATUS_ANNOUNCEMENTS
-        if (role == .status || role == .alert) && name.isEmpty {
+        if role == .status || role == .alert, view.accessibilityLabel?.isEmpty ?? true {
           view.accessibilityLabel = snapshot.text(id)
         }
       #endif
       if let access = role.access, !access.element {
+        retireAccessObject(id)
         let silent = access.container == .none && access.traits.isEmpty && !access.modal
         let active = !silent && !(access.named && name.isEmpty)
         view.isAccessibilityElement = false
@@ -224,6 +226,9 @@ import UIKit
       func accessContent(_ ids: [UInt32]) -> [Any] {
         ids.flatMap { id -> [Any] in
           guard covered?.contains(id) != true, accessExposed(id, in: snapshot) else { return [] }
+          if !forAutomation, let actions = swipeAccessibility(self, id, accessContent) {
+            return actions
+          }
           let role = snapshot.role(id)
           let children = { accessContent(snapshot.children(id)) }
           // UIKit owns the presented subtree. A sheet asks for its own contents.
@@ -320,7 +325,7 @@ import UIKit
           && frame.size.height.isFinite ? frame : .zero
       let held = accessObjects[id].flatMap {
         if $0.0 == n.generation { return $0.1 }
-        containerAccess.remove(ObjectIdentifier($0.1))
+        clearContainerElements($0.1)
         return nil
       }
       let element = held ?? UIAccessibilityElement(accessibilityContainer: parent)
@@ -629,3 +634,5 @@ private func setSceneTraits<T: UIView>(_: T, _ view: UIView, _ traits: UIAccessi
   false
 }
 @MainActor private func chromeReadoutInert(_: some UIView, _: UInt32, _: Snapshot) -> Bool? { nil }
+
+private func swipeAccessibility(_: some UIView, _: UInt32, _: ([UInt32]) -> [Any]) -> [Any]? { nil }

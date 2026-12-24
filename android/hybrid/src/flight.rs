@@ -81,29 +81,22 @@ impl Session {
             Some(ack) => self.engine.take_acknowledged_host_commands(ack),
             None => self.engine.take_host_commands(),
         };
-        #[cfg(exact_android_open_url)]
-        {
-            let epoch = self.engine.seen_auth_epoch();
-            if self.launches.0 != epoch {
-                self.launches = (epoch, Vec::new());
-            }
-        }
         for command in commands {
             match command {
                 #[cfg(exact_android_open_url)]
                 OpenUrl(url) => {
                     // NUL marks a share. The Activity refuses an empty URL in its place.
                     let marked = cfg!(exact_android_share) && url.starts_with('\0');
-                    self.launches
-                        .1
-                        .push(if marked { String::new() } else { url });
+                    let url = if marked { String::new() } else { url };
+                    self.engine.android_launches().push(url);
                 }
                 // NUL starts no URL, so it marks a share and ends the title.
                 #[cfg(exact_android_share)]
                 Share(request) => {
                     let [title, text] = request.and_then(|r| share_text(*r)).unwrap_or_default();
                     let title = title.replace('\0', "");
-                    self.launches.1.push(format!("\0{title}\0{text}"));
+                    let share = format!("\0{title}\0{text}");
+                    self.engine.android_launches().push(share);
                 }
                 #[cfg(exact_list_reveals)]
                 Reveal(..) | RevealInsets(..) => self.host_commands.push(command),
@@ -128,6 +121,15 @@ impl Session {
 
     /// A flight, queued refresh or unsuccessful take still needs delivery.
     pub fn has_pending_revision(&self) -> bool {
+        #[cfg(all(
+            exact_native,
+            exact_android_canvas,
+            exact_canvas_images,
+            any(exact_android_image_events, not(exact_core_product))
+        ))]
+        if self.engine.image_scene_pending() {
+            return true;
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync || !self.dialogs.deferred_invokers.is_empty() {
             return true;

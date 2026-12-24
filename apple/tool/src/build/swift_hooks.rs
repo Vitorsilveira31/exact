@@ -128,6 +128,7 @@ pub(super) fn account_delivery_hooks() -> &'static str {
 pub fn emit_image_loader_hooks(source: &mut String) {
     SwiftHooks {
         image_data: true,
+        image_cache_only: true,
         ..Default::default()
     }
     .emit_image_loader(source);
@@ -135,7 +136,10 @@ pub fn emit_image_loader_hooks(source: &mut String) {
 
 impl SwiftHooks {
     fn emit_image_loader(&self, out: &mut String) {
-        out.push_str(&super::image_data_swift(self.image_data));
+        out.push_str(&super::image_loader_swift(
+            self.image_data,
+            self.image_cache_only,
+        ));
         out.push_str("extension SceneImageView {\n");
         methods! { out, "@inline(__always) ";
             self.image_acceptance, "notifyImageMountRemoved(cancelled: Bool)" =>
@@ -184,6 +188,8 @@ impl SwiftHooks {
         let reloadable = self.resident || dynamic_core;
         let sheets = navigation && selection::route_sheets(plan);
         self.window_host = navigation;
+        self.back_history = navigation
+            && (reloadable || selection::native_property(plan, &[PropId::NavigationKey]));
         let material_container =
             self.material && (reloadable || selection::material_container(plan));
         self.moving_mounts = reloadable
@@ -194,7 +200,8 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
-        self.shortcuts = reloadable || selection::shortcuts(plan);
+        self.menu_commands = reloadable || selection::menu_commands(plan);
+        self.shortcuts = self.menu_commands || selection::shortcuts(plan);
         self.button_hints = reloadable || selection::control_hints(plan);
         self.search_field = self.field && (reloadable || selection::search_field(plan));
         self.keyboard_geometry = self.resident || selection::keyboard_geometry(plan);
@@ -213,7 +220,7 @@ impl SwiftHooks {
                 });
         self.selected_stop = self.live_routes()
             || navigation && selection::native_property(plan, &[PropId::NavigationSelectedDetent]);
-        self.route_sheet_sizes.clone_from(&plan.route_sheet_sizes);
+        self.route_sheet_sizes = plan.sheet_sizes().collect();
         self.window_split_acceptance = navigation && development && self.route_split;
         self.menu_interactions |= dynamic_core;
     }
@@ -252,11 +259,9 @@ impl SwiftHooks {
         swift_sources! { out;
             chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) { BarPop.settle(host, accepted) }\n"];
             chrome && !menus => ["@MainActor @inline(__always) func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? { nil }\n"];
-            menus => [
-                "@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> UIImage? {\n",
-                swift(contexts && images, "var ids = [id] + scene.children(id)\nreturn host.buttonSymbol(scene, &ids)?.1\n", "return nil\n"),
-                "}\n"
-            ] else "@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n";
+            menus && images => [include_str!("../../../swift/MenuSymbol.swift")];
+            menus && !images => ["@MainActor func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool) -> (key: String?, image: UIImage?) { (nil, nil) }\n"];
+            !menus => ["@inline(__always) func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
             !(menus && contexts) => ["@inline(__always) func bindLinkMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}\n"];
         }
     }
@@ -300,7 +305,7 @@ pub(super) struct LayoutPan {
     selection: bool,
 }
 
-pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<LayoutPan> {
+pub(super) fn layout_pan(plan: &exact_plan::Plan) -> Option<LayoutPan> {
     use exact_core_plan::presentation::{hears_pan, resolve};
     use exact_core_plan::{handles, mount_parents, node_bindings, selection_binding};
     // A region, component or slot can add children beyond the static node tree.
@@ -315,8 +320,7 @@ pub(super) fn layout_pan(plan: &exact_plan::Plan, reloadable: bool) -> Option<La
     hears_pan(plan).then(|| LayoutPan {
         // The pan handler (bit 2) and explicit axis (bit 1) must share a row.
         axis: resolve(plan).iter().any(|(_, row)| row.touch & 6 == 6),
-        selection: reloadable
-            || exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
+        selection: exact_core_plan::uses_text_selection(plan) && candidates.any(under_pan),
     })
 }
 
@@ -344,9 +348,13 @@ pub(super) struct SwiftHooks {
     pub field_input: bool,
     pub field_keys: bool,
     pub shortcuts: bool,
+    pub press_detail: bool,
+    pub menu_commands: bool,
     pub button_hints: bool,
     pub textarea: bool,
     pub field_selection: bool,
+    pub field_decorations: bool,
+    pub decoration_checks: bool,
     pub growing_textarea: bool,
     pub markdown: bool,
     pub native_hints: bool,
@@ -359,16 +367,18 @@ pub(super) struct SwiftHooks {
     pub image_companion: bool,
     pub image_events: super::images::ImageEvents,
     pub image_data: bool,
+    pub image_cache_only: bool,
     pub image_edges: bool,
     pub symbol_paint: bool,
     pub video: bool,
-    pub audio: bool,
+    pub playback: crate::admit::Playback,
     pub native_views: bool,
     pub hatches: bool,
     pub app_modules: bool,
     pub background_calls: bool,
     pub menu_interactions: bool,
     pub select_control: bool,
+    pub live_options: bool,
     pub slider: bool,
     pub slider_text: bool,
     pub switch_control: bool,
@@ -386,6 +396,7 @@ pub(super) struct SwiftHooks {
     pub motion: bool,
     pub native_tab_bar: bool,
     pub custom_fonts: bool,
+    pub font_lines: bool,
     pub app_fonts: Vec<String>,
     pub app_accent: Option<[u32; 2]>,
     pub window_tint: bool,
@@ -403,12 +414,14 @@ pub(super) struct SwiftHooks {
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,
     pub row_raster: bool,
+    pub geometry_only: bool,
     pub worker_engine: bool,
     pub scroll: bool,
     pub scroll_touch: bool,
     pub pinned_headers: bool,
     pub grouped_rows: bool,
     pub delete_rows: bool,
+    pub swipe_actions: bool,
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
@@ -457,15 +470,17 @@ pub(super) struct SwiftHooks {
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     pub gestures: bool,
     pub gesture_commits: bool,
+    pub tap_positions: bool,
     pub layout_pan: Option<LayoutPan>,
     pub window_host: bool,
+    pub back_history: bool,
     pub account_view: bool,
     pub in_app_abi: bool,
     pub in_app_styled: bool,
     pub route_split: bool,
     pub modal_sheets: bool,
     pub route_splits: Vec<(u32, u32, u32, u32)>,
-    pub route_sheet_sizes: Vec<exact_plan::RouteSheetSizesRow>,
+    pub route_sheet_sizes: Vec<(exact_plan::RoutesId, bool, Option<f64>)>,
     pub route_detents: Vec<(u32, Vec<String>)>,
     pub selected_stop: bool,
     pub route_grabber: bool,
@@ -554,6 +569,7 @@ impl SwiftHooks {
             navigation_acceptance, "navigation", "NavigationChecks";
             appearance_acceptance, "appearance", "AppearanceChecks";
             alerts_acceptance, "alerts", "AlertChecks";
+            decoration_checks, "decorations", "DecorationChecks";
             fields_acceptance, "fields", "FieldChecks";
             image_acceptance, "image", "ImageProductChecks";
             list_acceptance, "list", "ListChecks";
@@ -593,6 +609,27 @@ impl SwiftHooks {
             let _ = writeln!(out, "typealias SnapScrollBase = {scroll}");
             scroll = "SnapScroll";
         }
+        let end_reveal = self.scroll
+            && self.owner.element_scroll
+            && (self.owner.smooth_end || self.owner.reloadable);
+        if end_reveal {
+            let _ = writeln!(out, "typealias EndRevealScrollBase = {scroll}");
+            out.push_str(include_str!("../../../swift/EndReveal.swift"));
+            scroll = "EndRevealScroll";
+        }
+        if !self.row_recycle {
+            if end_reveal {
+                out.push_str(include_str!("../../../swift/ScrollInterruption.swift"));
+            } else if self.snap {
+                *out += "extension SessionView: UIScrollViewDelegate {\n";
+                out.method(
+                    "",
+                    "scrollViewWillBeginDragging(_ scroll: UIScrollView)",
+                    "beginSnapDrag(self, scroll)",
+                );
+                *out += "}\n";
+            }
+        }
         let _ = writeln!(out, "typealias ReportingScrollBase = {scroll}");
         if self.row_recycle && (self.owner.scroll_completion || universal) {
             scroll = "CompletionScroll";
@@ -610,6 +647,22 @@ impl SwiftHooks {
         );
         self.emit_scroll_base(out, scroll);
         swift_sources! { out;
+            self.account_view && self.back_history => ["let exact_session_traverse = exact_account_view_traverse\n"];
+            self.window_host && !self.back_history => [r#"struct HistoryPops {
+  subscript(_: ObjectIdentifier) -> HistoryPop? {
+    get { nil }
+    set {}
+  }
+  func removeAll() {}
+  func removeValue(forKey _: ObjectIdentifier) -> HistoryPop? { nil }
+}
+struct HistoryPop {
+  init?(_: SessionView, _: (UInt32, [ExactSceneEntry]), _: UIViewController,
+    _: UIViewControllerTransitionCoordinator?, _: Bool) { return nil }
+  func finish(_: SessionView, _: UInt32, _: [ExactSceneEntry], _: UIViewController) {}
+  static func isAncestor(_: SessionView, _: [ExactSceneEntry], _: UIViewController) -> Bool { false }
+}
+"#];
             self.scroll_touch && !self.hrefs => ["typealias LinkFeedbackControl = UIControl\n"];
             !self.scroll_touch && self.hrefs => ["typealias SceneControlBase = LinkFeedbackControl\n"];
             !self.scroll_touch && !self.hrefs => ["typealias SceneControlBase = UIControl\n"];
@@ -619,7 +672,11 @@ impl SwiftHooks {
                 else "typealias ExactSduiHostRef = Void\n";
         }
         out.push_str("extension SessionView {\n");
-        let field = swift(self.field, "fieldFace(id);", "");
+        let field = if self.field_decorations {
+            "fieldFace(id); (views[id] as? DecoratedTextArea)?.applyDecorations();"
+        } else {
+            swift(self.field, "fieldFace(id);", "")
+        };
         let button = match (self.button, self.images) {
             (true, true) => "buttonFace(id, symbolUpdate: buttonSymbolUpdate)",
             (true, false) => "buttonFace(id)",
@@ -740,8 +797,9 @@ impl SwiftHooks {
             self.images, "refreshImages()";
             self.hover, "updateHover(_ view: UIView, _ node: ExactSceneNode)";
             self.visual_effects, "applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>)";
-            self.shortcuts, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32])" =>
-                "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }";
+            self.shortcuts, "updateShortcutMenu(_ revision: Revision, _ whole: Bool, _ generations: [UInt32], _ rootsChanged: Bool, _ reordered: [UInt32])" =>
+                swift(self.menu_commands, "updatePlacedCommands(self, revision, whole || rootsChanged || !reordered.isEmpty || !generations.isEmpty)",
+                    "if whole || !generations.isEmpty || revision.tableMask & (1 << SceneTable.shortcut.rawValue) != 0, usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() }");
             self.document_head, "presentDocumentTitle()";
             self.document_head, "updateDocumentTitle(contextChanged: Bool, revision: Revision)";
             self.accessibility, "presentAccess(_ view: UIView, _ id: UInt32, inert: @autoclosure () -> Bool? = nil)";
@@ -867,17 +925,31 @@ impl SwiftHooks {
     }
 
     fn emit_host_hooks(&self, out: &mut String) {
-        gesture_hooks::emit_shadow(out, self);
+        gesture_hooks::emit_host_hooks(out, self);
+        if self.menu_commands {
+            let _ = writeln!(
+                out,
+                "private let menuDisplayNone: UInt32 = {}",
+                exact_scene::state::DISPLAYNONE
+            );
+        }
         swift_sources! { out;
             self.moving_mounts => [include_str!("../../../swift/MovingMounts.swift")];
             self.ordered_materials => [include_str!("../../../glass/MaterialMounts.swift")];
             self.recycled_glass_groups => [include_str!("../../../glass/GroupMounts.swift")];
+            self.press_detail => [include_str!("../../../swift/PressDetail.swift")]
+                else "extension SessionView { @objc func press(_ control: UIControl) { controlPress(control, detail: 0) } }\n";
             self.shortcuts => [
                 include_str!("../../../swift/Shortcuts.swift"),
+                swift(self.menu_commands, include_str!("../../../system-bars/MenuCommands.swift"), ""),
                 "private func shortcutBarItem(_ scene: Snapshot, _ id: UInt32) -> Bool { ",
                 swift(self.native_hints, "scene.row(id, .chromeitem) as ExactSceneChromeItem? != nil", "false"),
-                " }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
-                swift(self.field, "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput", "nil"),
+                " }\nextension ScreenController { fileprivate var shortcutWindow: UIWindow? { viewIfLoaded?.window",
+                swift(self.menu_commands && self.window_host, " ?? soleSession?.modals.presentedWindow", ""),
+                " } }\n@MainActor private func shortcutEditor(_ host: SessionView) -> UITextInput? { ",
+                swift(self.field, swift(self.menu_commands && self.window_host,
+                    "KeyboardHost.firstResponder(in: host.window ?? host.modals.presentedWindow ?? host) as? UITextInput",
+                    "KeyboardHost.firstResponder(in: host.window ?? host) as? UITextInput"), "nil"),
                 " }\n"
             ];
             self.uses_menu_interactions() => ["@MainActor func hasMenuInteraction(_ view: UIView) -> Bool { view.interactions.contains { $0 is UIContextMenuInteraction || $0 is UIEditMenuInteraction } }\n"]
@@ -940,12 +1012,20 @@ impl SwiftHooks {
         out.when(self.field && !self.field_selection, NO_SELECTION);
         out.when(self.field && self.textarea, "@MainActor @inline(__always) func applyTextAreaGate(_ view: SessionView, _ child: UIView, enabled: Bool, node: ExactSceneNode) { if let area = child as? SceneTextArea { area.textInputApplyEnabled(enabled, editable: node.flags & SceneFlag.editable != 0, readonly: node.flags & SceneFlag.fieldReadonly != 0) } }\n");
         if self.window_host && !self.live_routes() && !self.route_sheet_sizes.is_empty() {
-            out.push_str("@MainActor func routeSheetStyle(_ view: SessionView, _ route: UInt32) -> UIModalPresentationStyle {\n  switch route {\n");
-            for size in &self.route_sheet_sizes {
-                let style = if size.form { "formSheet" } else { "pageSheet" };
-                let _ = writeln!(out, "  case {}: return .{style}", size.route.0 + 1);
+            out.push_str("@MainActor func configureRouteSheet(_ view: SessionView, _ route: UInt32, _ nav: UINavigationController) {\n  switch route {\n");
+            for &(route, form, width) in &self.route_sheet_sizes {
+                let style = if form { "formSheet" } else { "pageSheet" };
+                let _ = writeln!(
+                    out,
+                    "  case {}: nav.modalPresentationStyle = .{style}",
+                    route.0 + 1
+                );
+                if let Some(width) = width {
+                    // Leave the full presentation height available to UIKit's detents.
+                    let _ = writeln!(out, "    nav.preferredContentSize = CGSize(width: {width:?}, height: view.bounds.height)");
+                }
             }
-            out.push_str("  default: return .automatic\n  }\n}\n");
+            out.push_str("  default: nav.modalPresentationStyle = .automatic\n  }\n}\n");
         }
         if self.live_routes() {
             out.push_str(include_str!("../../../swift/LoadedRoutes.swift"));
@@ -1022,6 +1102,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.when(self.text_styles, "@inline(__always) func resolveCustomMeasureFontHook(_ measurer: StyledTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> UIFont? { measurerCustomFontsHost(for: measurer).resolveUIFont(family: family, size: size, weight: weight, slant: slant) }\n");
             out.when(self.worker_engine, "@inline(__always) func resolveWorkerCustomFontHook(_ measurer: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32) -> CTFont? { family >= 3 ? workerCustomFontsHost(for: measurer).resolveCTFont(family: family, size: size, weight: weight, slant: slant) : nil }\n");
         }
+        out.when(
+            self.font_lines && self.worker_engine && self.typography,
+            include_str!("../../../worker/NormalLine.swift"),
+        );
         self.emit_viewport_hooks(out);
         swift_sources! { out;
             self.images && self.row_recycle => ["func rebalanceImagePriorities(_ view: SessionView) { view.scheduleImagePriorityRebalance() }\n"];
@@ -1059,6 +1143,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         }
         if !self.header_search {
             super::captured_inputs::no_header_search(out);
+        } else if !self.owner.search_controls && !self.owner.reloadable {
+            out.push_str("@inline(__always) func searchControlUpdate(_: Snapshot, _: Set<UInt32>, _: Set<UInt32>) -> Bool { false }\n");
+            out.push_str("extension SearchEvents { @inline(__always) func syncSearchControls(_ host: SessionView, _ bar: UISearchBar, _ scene: Snapshot) {} }\n");
+        } else if !self.select_control {
+            out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
         out.when(self.ibex_carrier && !self.app_http, super::APP_HTTP_STUB);
@@ -1153,6 +1242,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("}\n");
         }
         if self.alerts {
+            if self.menu_commands {
+                out.push_str("@MainActor func dialogMenuChanged(_: DialogHost) { if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() } }\n");
+            }
             out.push_str("extension DialogHost {\n");
             methods! { out, "@inline(__always) ";
                 self.alerts_acceptance, "allowsRetiredAlertHandler() -> Bool" => r#"CommandLine.arguments.contains("--retired-alert-handler")"#, "false";
@@ -1242,6 +1334,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             super::selected([
                 (self.accessibility, "resetRecycledPresentation(id, view)"),
                 (self.button_hints, "view.accessibilityHint = nil"),
+                (self.swipe_actions, "view.accessibilityCustomActions = nil"),
             ]),
         );
         let label = swift(self.typography, "PlainTypographyLabel", "PlatformLabel");

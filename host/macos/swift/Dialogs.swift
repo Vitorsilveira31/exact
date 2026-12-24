@@ -83,6 +83,7 @@ class MacAlertPresentation {
   let target: ExactSceneTarget
   let actions: [MacDialogActionSpec]
   final weak var window: NSWindow?
+  final var suppression = MacAlertSuppression()
   init(target: ExactSceneTarget, actions: [MacDialogActionSpec]) {
     (self.target, self.actions) = (target, actions)
   }
@@ -145,15 +146,21 @@ final class MacDialogHost {
   private var requestSeq: UInt64 = 0
   private(set) var presentedCount = 0
 
-  var openDialogCount: Int { openSheets.count + openAlerts.count + openPopovers.count }
+  var surfaceCount: Int { openSheets.count + openAlerts.count + openPopovers.count }
+  var openDialogCount: Int {
+    guard let hint = host?.interest.shown, openPopovers[hint] != nil else { return surfaceCount }
+    return surfaceCount - 1
+  }
   var openDialogIds: Set<UInt32> {
-    openDialogCount == 0 ? [] : Set(openSheets.keys).union(openAlerts.keys).union(openPopovers.keys)
+    surfaceCount == 0 ? [] : Set(openSheets.keys).union(openAlerts.keys).union(openPopovers.keys)
   }
   func isOpenDialog(_ id: UInt32) -> Bool {
     openSheets[id] != nil || openAlerts[id] != nil || openPopovers[id] != nil
   }
   var inputWindow: NSWindow? {
-    stack.last.flatMap { openAlerts[$0.node]?.window ?? host?.views[$0.node]?.window }
+    stack.last { $0.node != host?.interest.shown }.flatMap {
+      openAlerts[$0.node]?.window ?? host?.views[$0.node]?.window
+    }
   }
   func requestCloseTopmost() {
     if let top = stack.last { requestCloseDialog(top.node) }
@@ -190,7 +197,7 @@ final class MacDialogHost {
   }
 
   func retirePresentations() {
-    retirePrompts()
+    for id in openAlerts.keys { dismissDialog(id, notifyClose: false) }
     toggles.removeAll()
     for id in Array(openPopovers.keys) { dismissDialog(id, notifyClose: false, retiring: true) }
     lastDismissal = nil
@@ -211,7 +218,9 @@ final class MacDialogHost {
     host?.keyViewLoopDirty = true
     guard let host, !host.retired, let session = host.session else { return }
     pendingClose = pendingClose.filter { isOpenDialog($0.key) }
-    if !publishAppDialogStack(session, stack.map(\.node)) {
+    var presented = stack.map(\.node)
+    if let hint = host.interest.shown { presented.removeAll { $0 == hint } }
+    if !publishAppDialogStack(session, presented) {
       // Retry with the current stack if input filled the worker queue.
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self] in
         self?.reportPresentedStack()
@@ -233,7 +242,9 @@ final class MacDialogHost {
         dismissDialog(id, notifyClose: false, retiring: true)
         continue
       }
-      if missingPrompt(id, in: snapshot) {
+      if host?.interest.stale(id, snapshot) == true || missingPrompt(id, in: snapshot)
+        || openAlerts[id]?.suppression.sync(id, snapshot) == false
+      {
         dismissDialog(id, notifyClose: false)
         continue
       }
@@ -287,7 +298,8 @@ final class MacDialogHost {
 
   /// Handle pressing an invoker (`commandfor` / `command`) or a dialog action part (`part == 4`).
   func handleInvokerOrPart(_ buttonId: UInt32, _ snapshot: Snapshot, _ mouseValue: String) -> Bool {
-    let inv: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
+    let row: ExactSceneInvocation? = snapshot.row(buttonId, .invocation)
+    let inv = row?.command == 0 ? nil : row
     let part: ExactSceneDialogPart? = snapshot.row(buttonId, .dialogpart)
     let partOwner = part?.part == 4 ? part?.owner : nil
     guard partOwner != nil || inv != nil,
@@ -351,7 +363,8 @@ final class MacDialogHost {
     presentation.window = nil
     let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     let id = presentation.target.node
-    if presentation.actions.indices.contains(index), let host {
+    if let host, presentation.suppression.commit(host), presentation.actions.indices.contains(index)
+    {
       let action = presentation.actions[index]
       _ = host.performAccessiblePress(action.node) {
         action.enabled && self.ownsAlert(presentation)
@@ -381,6 +394,7 @@ final class MacDialogHost {
       // Background probes keep the logical alert open without a modal window.
       guard !background, let window = presenter else { return }
       let alert = spec.makeAlert()
+      presentation.suppression.mount(alert, dialogId, snapshot)
       mountPrompt(alert, opening, host)
       presentation.window = alert.window
       transitions.enqueue(on: window) { [weak self, weak window] done in
@@ -457,7 +471,7 @@ final class MacDialogHost {
       host.resnapDescendants(dialogId, in: snapshot)
       present(opening)
       notifyToggle(opening, open: true)
-      focusInitialField()
+      if host.interest.shown != dialogId { focusInitialField() }
       return
     }
 
@@ -477,8 +491,7 @@ final class MacDialogHost {
     if let panel = macGlassPanel(self, dialogId, snapshot, frame) {
       sheetWin = panel
     } else {
-      sheetWin = NSWindow(
-        contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: background)
+      sheetWin = macDialogWindow(host, frame, background)
       (sheetWin.isOpaque, sheetWin.backgroundColor) = (true, NSColor.windowBackgroundColor)
     }
     (sheetWin.isReleasedWhenClosed, sheetWin.title) = (false, spec.title)
@@ -504,6 +517,7 @@ final class MacDialogHost {
     (content.isHidden, content.frame, content.autoresizingMask) = (false, frame, [.width, .height])
     container.addSubview(content)
     sheetWin.contentView = container
+    if !background { host.interest.track(host, container) }
     host.resnapDescendants(dialogId, in: snapshot)
     refreshSheetSubtreeDisplay(content)
     focusInitialField()
@@ -574,10 +588,16 @@ final class MacDialogHost {
     let alert = openAlerts.removeValue(forKey: dialogId)
     let sheetWin = openSheets.removeValue(forKey: dialogId)
     let popover = openPopovers.removeValue(forKey: dialogId)
+    host?.interest.closed(dialogId)
     if stack.last?.node == dialogId { cancelPointer() }
     guard alert != nil || sheetWin != nil || popover != nil else { return }
     stack.first { $0.node == dialogId }?.detach?()
     sheetWin?.makeFirstResponder(nil)
+    if sheetWin != nil, !background, let host {
+      host.interest.track(
+        host, stack.last { openSheets[$0.node] != nil }.flatMap { openSheets[$0.node]?.contentView }
+      )
+    }
     if !background, let window = alert?.window ?? sheetWin { transitions.end(window) }
     if popover != nil { nativePopovers.close(dialogId) }
     if retiring {

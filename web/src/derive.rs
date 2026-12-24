@@ -607,11 +607,7 @@ fn active_on_route(plan: &Plan, id: u32) -> bool {
     if plan.facts.tx_split {
         return !validator_disjoint_on_route(plan, id);
     }
-    let writes = plan
-        .facts
-        .validation_writes
-        .get_or_init(|| crate::active::stores(plan, crate::regions::codes(plan), false));
-    !dependencies(plan, plan.derives[id as usize].body).is_disjoint(writes)
+    crate::active::depends_on_route(plan, plan.derives[id as usize].body)
 }
 
 // The page transaction validates a projected list before exposing its new version.
@@ -645,9 +641,9 @@ pub(crate) fn may_need_root_guard(plan: &Plan, id: usize) -> bool {
     !inherited
 }
 
-fn arithmetic(op: Opcode) -> bool {
+pub(crate) fn arithmetic(op: Opcode) -> bool {
     use Opcode::*;
-    matches!(op, Add | Sub | Mul | Div | Rem)
+    matches!(op, Add | Sub | Mul | Div | Rem | CallFn)
 }
 
 fn candidate(plan: &Plan, id: u32) -> bool {

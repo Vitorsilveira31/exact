@@ -119,7 +119,7 @@ pub trait Platform {
 }
 pub type Node = u32;
 /// Maximum UTF-8 bytes in a posted native keyboard record.
-#[cfg(exact_native)]
+#[cfg(any(exact_native, not(any(exact_core_no_std, exact_core_product))))]
 pub const MAX_NATIVE_KEY_BYTES: usize = 256;
 
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
@@ -228,6 +228,12 @@ pub enum Event {
         y: f32,
         modifiers: u8,
     },
+    /// A complete key press addressed to the focused control in an authored test.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Key {
+        node: Node,
+        key: String,
+    },
     /// Reveal a mounted target in an authored test without activating it.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Reveal {
@@ -235,6 +241,14 @@ pub enum Event {
     },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
+    /// A platform Back selection on the stack shown at this revision.
+    #[cfg(all(not(exact_core_no_std), any(exact_native, target_os = "ios")))]
+    Traverse {
+        shown: Acknowledgement,
+        outlet: Node,
+        source: u64,
+        destination: u64,
+    },
 }
 
 /// A single pointer edge addressed to the mount where the test started the drag.

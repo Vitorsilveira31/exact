@@ -782,6 +782,9 @@ component App
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let scene_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/Scene.kt")).unwrap();
+    let node_kt =
+        std::fs::read_to_string(root.join("app/src/main/java/exact/android/SceneMetadata.kt"))
+            .unwrap();
     let host_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactFieldHost.kt"))
             .unwrap();
@@ -790,8 +793,8 @@ component App
         "Scene.kt must define FLAG_FIELD_MULTILINE = 1 shl 19"
     );
     assert!(
-        scene_kt.contains("val isFieldMultiline: Boolean"),
-        "Scene.kt must expose SceneNode.isFieldMultiline"
+        node_kt.contains("val isFieldMultiline: Boolean"),
+        "SceneMetadata.kt must expose SceneNode.isFieldMultiline"
     );
     for needle in [
         "node.isFieldMultiline",
@@ -962,8 +965,15 @@ component App:
         height: 851.0,
         font: 16.0,
     };
-    let mut session =
-        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let boot = Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure);
+    if !cfg!(exact_dynamic_colours) {
+        assert!(boot
+            .err()
+            .expect("progress needs the palette")
+            .contains("exact_dynamic_colours"));
+        return;
+    }
+    let mut session = boot.unwrap();
     let mut mirror = Mirror::default();
     let initial = session
         .take_and_acknowledge_delta()

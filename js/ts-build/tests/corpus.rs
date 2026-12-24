@@ -233,6 +233,10 @@ fn corpus_in_tree_schema_library_tracks_origin_and_rewrites_lazy_trap() {
     .expect("library bundle must build");
 
     assert_eq!(built.manifest.exports, vec!["parseItem"]);
+    for lookup in ["all[name]", "fn[__getOwnPropNames(fn)[0]]"] {
+        assert!(built.bundle_mjs.contains(lookup), "missing {lookup}");
+    }
+    exact_js_ts_build::compile_to_ibc(&built).unwrap();
     assert!(built
         .manifest
         .modules
@@ -1215,6 +1219,36 @@ export function countLetters(text: string) { return text.length + word.length + 
             assert_eq!(err.location.unwrap().file, workspace.join(suffix));
         },
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_local_module_bundler_that_cannot_start_is_no_fault_of_the_app() {
+    let Some(tools) = resolve_tools_or_skip("a_local_module_bundler") else {
+        return;
+    };
+    // The real checker accepts the app, so the unusable bundler is the first tool that fails.
+    let directory = tempfile::tempdir().unwrap();
+    let checker = tools.checker().canonicalize().unwrap();
+    std::os::unix::fs::symlink(checker.parent().unwrap(), directory.path().join("lib")).unwrap();
+    let bundler = directory.path().join("bin/esbuild");
+    std::fs::create_dir(bundler.parent().unwrap()).unwrap();
+    std::fs::write(&bundler, "no program").unwrap();
+    let tools = Tools::resolve_in(directory.path()).unwrap();
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/process-identity");
+    let req = BuildRequest {
+        app_dir: &app,
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let error =
+        exact_js_ts_build::bundle_local_esm(&tools, &req, &["export {};"], None).unwrap_err();
+    assert_eq!(error.code(), "toolchain.execute", "{error}");
+    assert!(error.message.contains("bin/esbuild"), "{error}");
 }
 
 #[test]

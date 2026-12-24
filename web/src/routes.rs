@@ -1,5 +1,6 @@
 //! Pattern documents and their URL projection (LLP 1172.011).
 use crate::control_emission::pick;
+pub(crate) use crate::control_emission::select_template;
 use crate::events::Template;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
@@ -9,7 +10,7 @@ use crate::{
     plan::Plan,
     projection::{nodes, props, Page},
 };
-use exact_plan::{RenderPolicy, TypeKind};
+use exact_plan::{Plan as RawPlan, RenderPolicy, RoutesRow, TypeKind};
 use serde_json::json;
 use std::collections::BTreeSet;
 #[path = "route_codec.rs"]
@@ -31,6 +32,8 @@ pub(crate) use fragments::{fragment_link, unmatched_link};
 pub(crate) use moves::{back_or_select, moves_router, operations, Operations};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
+#[path = "route_slide.rs"]
+pub(crate) mod slide;
 #[path = "route_split.rs"]
 pub(crate) mod split;
 
@@ -409,6 +412,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     plan.router.is_some()
         && (has_navigate_handler(plan)
             || retained(plan) && client(plan)
+            || plan.reads_split()
             || (split::selected(plan) || crate::route_window::enabled(plan))
                 && !plan.handlers.is_empty()
             || crate::admission::live(plan)
@@ -865,6 +869,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     let view = crate::resource::children(plan, None, None, census)?;
+    census.emitted_component_defs.clear();
+    let view_functions = census.view_functions.take();
     let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
     crate::projection::nodes::specialize(plan, page, &mut runtime)?;
     js.push_str(&runtime);
@@ -875,6 +881,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     if crate::route_window::enabled(plan) {
         js.push_str(&crate::route_window::runtime(plan, census, false));
     }
+    js.push_str(&view_functions);
     js.push_str("const view=()=>");
     js.push_str(&view);
     js.push_str(";patch(r,view());addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});})();</script>");
@@ -952,7 +959,7 @@ fn keyed_stack(plan: &Plan) -> bool {
 pub(crate) fn joined(plan: &Plan) -> bool {
     *plan.facts.joined.get_or_init(|| {
         if plan.handlers.is_empty() {
-            return false;
+            return plan.reads_split();
         }
         let keeps_state =
             plan.slots.len() > 1 || !plan.mutations.is_empty() || back_or_select(plan);
@@ -985,9 +992,7 @@ pub(crate) fn first_root(plan: &Plan) -> Option<usize> {
     let root = plan.routes.iter().position(|r| r.tab).unwrap_or(0);
     plan.routes.get(root).filter(|r| !r.notfound).map(|_| root)
 }
-pub(crate) fn roots<'a>(
-    plan: &'a Plan,
-) -> impl Iterator<Item = (usize, &'a exact_plan::RoutesRow)> + Clone {
+pub(crate) fn roots(plan: &RawPlan) -> impl Iterator<Item = (usize, &RoutesRow)> + Clone {
     plan.routes
         .iter()
         .enumerate()
@@ -998,30 +1003,11 @@ pub(crate) fn multiple_roots(plan: &Plan) -> bool {
     roots(plan).nth(1).is_some()
 }
 
-pub(crate) fn declared_ancestors<'a>(
-    plan: &'a Plan,
-    index: usize,
-) -> impl Iterator<Item = usize> + 'a {
+pub(crate) fn declared_ancestors(plan: &RawPlan, index: usize) -> impl Iterator<Item = usize> + '_ {
     std::iter::successors(Some(index), |&i| {
         Some(plan.routes.get(i)?.parent?.0 as usize)
     })
     .skip(1)
-}
-
-pub(crate) fn select_template(mut rest: &str, choice: &str, selected: bool) -> String {
-    let start = format!("/*{choice}{{*/");
-    let end = format!("/*}}{choice}*/");
-    let mut out = String::with_capacity(rest.len());
-    // contains can rule out the long suffix after the last marker with a vectorized search.
-    while rest.contains(&start) {
-        let (head, tail) = rest.split_once(&start).unwrap();
-        out.push_str(head);
-        let (yes, tail) = tail.split_once("/*}else{*/").expect("route alternative");
-        let (no, tail) = tail.split_once(&end).expect("route alternative end");
-        out.push_str(if selected { yes } else { no });
-        rest = tail;
-    }
-    out + rest
 }
 
 // These hooks apply to the fixed focus template before authored code enters.
@@ -1036,7 +1022,7 @@ const PLAIN_HEADING: &[(&str, &str)] = &[
 ];
 
 // A top-level destination opens above the first tab, implicit when none is declared.
-pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&exact_plan::RoutesRow) -> Option<u32> {
+pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&RoutesRow) -> Option<u32> {
     let root = first_root(plan).map(|i| (plan.routes[i].name, i as u32));
     move |r| {
         let implicit = root.filter(|&(name, _)| !r.tab && !r.notfound && r.name != name);
@@ -1047,7 +1033,6 @@ pub(crate) fn stack_parent(plan: &Plan) -> impl Fn(&exact_plan::RoutesRow) -> Op
 fn record_key(plan: &Plan) -> serde_json::Value {
     #[cfg(test)]
     crate::census::record_visit(&plan.facts.publication_work.scope_key_builds);
-    use exact_plan::RoutesRow;
     let text = |id| plan.str(id);
     let parent = stack_parent(plan);
     let row = |r: &RoutesRow| (text(r.name), text(r.pattern), parent(r), r.tab, r.notfound);
@@ -1108,7 +1093,7 @@ pub(crate) fn tab_contexts(plan: &Plan) -> bool {
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     use exact_kernel_style::PropId;
-    use exact_plan::{Opcode, RoutesRow};
+    use exact_plan::Opcode;
     let (root, _) = plan
         .nodes_at(None, None)
         .next()

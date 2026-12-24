@@ -76,12 +76,16 @@ fn automatic_card_inset_keeps_the_encoded_sheet() {
         contract::compile(&explicit).unwrap().encode(),
         plan.encode()
     );
-    // A change to any platform's schema updates this field in every plan.
+    // A change to any platform's schema, or to the core plan format, updates its digest in every plan.
     plan.kernel_schema_digest = 0;
+    let mut encoded = plan.encode();
+    let format = &mut encoded[8..16];
+    assert_eq!(format, exact_plan::FORMAT_DIGEST.to_le_bytes());
+    format.fill(0);
     // The list owns the closing gap after its last footer (LLP 1245.000 S3).
     assert_eq!(
-        contract::plan_digest(&plan.encode()),
-        "d7e02e72b0acb6510ae983b7677c71eb41461481d930330d290a5ad9b09c43d9"
+        contract::plan_digest(&encoded),
+        "d271341c141b653acc0c2d09be8495d95bd82041bac902ca1f98ea16bec93cb4"
     );
 }
 
@@ -99,5 +103,37 @@ fn card_inset_requires_a_nonnegative_literal_on_a_grouped_list() {
         let error = contract::compile(&app("", attrs)).unwrap_err();
         assert_eq!(error.id, "lower-grouped-list", "{attrs}: {error}");
         assert!(error.message.contains("cardInset"), "{attrs}: {error}");
+    }
+}
+
+#[test]
+fn grouped_headers_can_stack_text_above_the_card() {
+    let source = r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        header:
+          column:
+            text "Title"
+            text "Source" font-weight=400
+        row:
+          text "Amount"
+"#;
+    contract::compile(source).unwrap();
+    for other in [
+        source.replace("text \"Title\"", "button \"Edit\""),
+        source.replace("column:", "row:"),
+        source
+            .replace("header:", "footer:")
+            .replace("        row:\n          text \"Amount\"\n", "")
+            .replace(
+                "      section:",
+                "      section:\n        row:\n          text \"Amount\"",
+            ),
+    ] {
+        assert_eq!(
+            contract::compile(&other).unwrap_err().id,
+            "lower-grouped-list"
+        );
     }
 }

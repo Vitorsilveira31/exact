@@ -1,5 +1,6 @@
 //! Resolve plan admission failures to the declarations that supplied them.
 use super::SourceMap;
+use crate::{CompileError, RelatedLocation};
 use contract_syntax::Span;
 use exact_core_plan::AdmissionSite;
 use exact_kernel_style::{NodeType, PropId, StyleId};
@@ -38,7 +39,313 @@ pub fn binding_declarations(
     uses
 }
 
+#[path = "press_detail.rs"]
+mod press_detail;
+
+/// The first image that can request a cache-only read, including an inactive choice.
+pub fn cache_only_image(plan: &Plan) -> Option<usize> {
+    cache_only_images(plan).next()
+}
+
+fn cache_only_images(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
+    use exact_core_plan::{closed_string_words, node_bindings, BindingKey};
+    plan.nodes.iter().enumerate().filter_map(|(index, node)| {
+        let cached = node.node_type == NodeType::Image as u8
+            && node_bindings(plan, &node).any(|b| {
+                if !b.is_prop(PropId::Loading) {
+                    return false;
+                }
+                let mut found = false;
+                !closed_string_words(plan, &b, |v| {
+                    found |= v.eq_ignore_ascii_case("only-if-cached")
+                }) || found
+            });
+        cached.then_some(index)
+    })
+}
+
+fn alert_checkbox_refusal(target: &str, span: Span) -> CompileError {
+    let remedy = if target == "ios" {
+        "Use a plain `dialog` without `role=\"alertdialog\"` and add `switch` to the checkbox."
+    } else {
+        "Keep the checkbox in a plain `dialog` by removing `role=\"alertdialog\"`."
+    };
+    contract_lower::LowerError {
+        id: "lower-alertdialog",
+        span,
+        message: format!("`{target}` cannot show a checkbox in a native alert. {remedy}"),
+    }
+    .into()
+}
+
+pub(crate) fn check_saved_host_support(
+    plan: &Plan,
+    target: &str,
+    input: &Path,
+    target_result: Result<(), Vec<CompileError>>,
+) -> Result<(), Vec<CompileError>> {
+    let mut errors = image_refusals(plan, target, None);
+    if exact_core_plan::lists::uses_section_reorder(plan) {
+        errors.extend(section_reorder_error(target, Span::default()));
+    }
+    if target != "web" && crate::has_mounted_reorder(plan) {
+        errors.push(crate::collection::grid_refusal(target, Span::default()).into());
+    }
+    if !matches!(target, "macos" | "web") && exact_core_plan::alert_checkboxes(plan) {
+        errors.push(alert_checkbox_refusal(target, Span::default()));
+    }
+    if let Err(other) = target_result {
+        errors.extend(other);
+    }
+    for error in &mut errors {
+        error.file.get_or_insert_with(|| input.into());
+    }
+    errors.is_empty().then_some(()).ok_or(errors)
+}
+
+fn section_reorder_error(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "web")).then(|| contract_lower::LowerError {
+        id: "lower-reorder-collection",
+        message: format!("`{target}` cannot reorder a grouped section. Remove `reorderdrop` and `reorderFor` or target iOS or web."),
+        span,
+    }.into())
+}
+
+fn image_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<CompileError> {
+    if matches!(target, "ios" | "macos") {
+        return Vec::new();
+    }
+    cache_only_images(plan).map(|node| {
+        let at = map.and_then(|m| m.named_binding_source(node, "loading"));
+        let mut error = CompileError::from(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(
+                r#"`{target}` cannot read an image with `loading="only-if-cached"`. Target iOS or macOS, or omit `loading` to allow a download."#
+            ),
+            span: at.map_or_else(Span::default, |(_, span)| span),
+        });
+        error.file = at.map(|(file, _)| file.into());
+        error
+    }).collect()
+}
+
 impl SourceMap {
+    /// Reads in the actions that survived publication pruning.
+    pub fn event_fields(&self) -> &contract_lower::EventFields {
+        &self.sites.event_fields
+    }
+
+    /// Name each authored construct that `target` cannot run.
+    pub(crate) fn check_host_support(
+        &self,
+        target: &str,
+        plan: &Plan,
+    ) -> Result<(), Vec<CompileError>> {
+        let (full, map) = self.unpruned().map_or((plan, self), |(p, m)| (p, m));
+        let sites = &map.sites;
+        let mut errors = image_refusals(full, target, Some(map));
+        let refusal = |id, span, message| {
+            CompileError::from(contract_lower::LowerError { id, message, span })
+        };
+        if let Some(error) = sites
+            .form_width
+            .and_then(|span| crate::module_targets::form_width_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        let split = sites.split_read;
+        if let Some(span) = split.filter(|_| !crate::module_targets::can_read_split(target)) {
+            errors.push(refusal(
+                "route-split-target",
+                span,
+                Plan::SPLIT_REMEDY.into(),
+            ));
+        }
+        if let Some(span) = sites.list_selection.filter(|_| target != "macos") {
+            errors.push(crate::module_targets::list_selection_refusal(target, span));
+        }
+        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+            errors.push(refusal(
+                "lower-attr-tag", span,
+                format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
+            ));
+        }
+        if let Some(error) = sites
+            .list_action
+            .and_then(|span| crate::module_targets::list_action_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        if target == "web" {
+            return self.resolve_refusals(errors);
+        }
+        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
+            let message = format!(
+                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
+                 Share text with `text=` or a picture with `files=[\"#id\"]`."
+            );
+            for &span in &sites.share_paths {
+                errors.push(refusal("share-file-target", span, message.clone()));
+            }
+        }
+        if target == "android" {
+            for &span in &sites.share_files {
+                let message = "`android` cannot share pictures or files yet. \
+                               Share text with `text=` or a link with `url=`.";
+                errors.push(refusal("share-file-target", span, message.into()));
+            }
+        }
+        if let Some(span) = sites.atoms {
+            errors.push(refusal(
+                "lower-atom-field", span,
+                format!("`{target}` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web."),
+            ));
+        }
+        for (tag, uses) in &sites.svg_filters {
+            let mut uses = uses.iter().copied();
+            let Some(span) = uses.next() else { continue };
+            let message = format!(
+                "`{target}` cannot draw SVG `{tag}`. Remove the inline filter and its references or target web."
+            );
+            let mut error = refusal("lower-svg-content", span, message);
+            error.related = uses
+                .map(|span| RelatedLocation {
+                    span,
+                    file: None,
+                    note: format!("Another use of `{tag}`."),
+                })
+                .collect();
+            errors.push(error);
+        }
+        for &span in &sites.grid_reorder {
+            errors.push(crate::collection::grid_refusal(target, span).into());
+        }
+        for &span in &sites.frame_sizing {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!(
+                    "`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web."
+                ),
+            ));
+        }
+        if let Some(span) = sites.scale_pair {
+            errors.push(refusal(
+                "lower-keyframes",
+                span,
+                format!("`{target}` cannot play two-factor `scale` keyframes. Use one factor for both axes or target web."),
+            ));
+        }
+        if let Some(span) = sites.backdrop {
+            errors.push(refusal(
+                "lower-attr-tag",
+                span,
+                format!(
+                    "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
+                ),
+            ));
+        }
+        if target != "macos" {
+            for &span in &sites.alert_checkboxes {
+                errors.push(alert_checkbox_refusal(target, span));
+            }
+        }
+        let detail = sites.event_fields.get("MouseEvent.detail");
+        if let Some(read) = detail.filter(|_| matches!(target, "ios" | "android")) {
+            let plan = self.unpruned().map_or(plan, |(plan, _)| plan);
+            if let Some((node, kind)) = press_detail::unsupported(plan, &read.actions, target) {
+                errors.push(refusal(
+                    "mouse-detail-target", sites.nodes[node].span,
+                    format!("On `{target}` a native {kind} supplies no pointer count for `press`. Omit `MouseEvent.detail` here or use an ordinary button in the page."),
+                ));
+            }
+        }
+        let counts = matches!(target, "macos" | "ios" | "android");
+        if let Some(read) = detail.filter(|_| !counts) {
+            errors.push(refusal(
+                "mouse-detail-target", read.first,
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web, macOS, iOS or Android."),
+            ));
+        }
+        if let Some(read) = sites.event_fields.get("FocusEvent.within") {
+            errors.push(refusal(
+                "focus-within-target", read.first,
+                format!("`{target}` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web."),
+            ));
+        }
+        if let Some(span) = sites.section_reorder {
+            errors.extend(section_reorder_error(target, span));
+        }
+        if let Some(span) = sites.interest.filter(|_| target != "macos") {
+            errors.push(refusal(
+                "lower-attr-tag", span,
+                format!("`interestfor` needs hover and keyboard tooltip presentation on `{target}`. Use `aria-describedby` for help text or an explicit `showPopover` on hosts with popovers."),
+            ));
+        }
+        use exact_plan::EventKind::{Focusin, Focusout, Press};
+        if target != "macos"
+            && plan
+                .handlers
+                .iter()
+                .any(|h| matches!(h.event, Focusin | Focusout))
+        {
+            let mut cache = Default::default();
+            let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut cache);
+            let mut owners = BTreeSet::new();
+            let mut forms = BTreeSet::new();
+            for (index, node) in plan.nodes.iter().enumerate() {
+                // A form can observe its fields even when it also has a submit button.
+                if node.node_type == NodeType::TextInput as u8 {
+                    forms.extend(mounts.ancestors(&node));
+                    continue;
+                }
+                if !(matches!(
+                    NodeType::from_wire(node.node_type),
+                    Some(NodeType::Control | NodeType::Pressable)
+                ) || exact_core_plan::binds_focus_or_link(plan, &node)
+                    || node.handlers.iter().any(|h| plan.handler(h).event == Press))
+                {
+                    continue;
+                }
+                // A shared child can bubble to each call site, including slot fills.
+                owners.insert(NodesId(index as u32));
+                owners.extend(mounts.ancestors(&node));
+            }
+            for &owner in owners.difference(&forms) {
+                for id in plan.node(owner).handlers.iter() {
+                    let event = plan.handler(id).event;
+                    let name = match event {
+                        Focusin => "focusin",
+                        Focusout => "focusout",
+                        _ => continue,
+                    };
+                    let index = owner.0 as usize;
+                    if let Some(span) = self
+                        .handler_source(index, event)
+                        .map(|(_, s)| s)
+                        .or_else(|| self.node(index).map(|(_, (s, _))| s))
+                    {
+                        errors.push(refusal("lower-attr-tag", span, format!(
+                                "`{target}` cannot deliver `{name}` from a non-field control. Select the pane explicitly with `press` or target macOS or web."
+                            )));
+                    }
+                }
+            }
+        }
+        self.resolve_refusals(errors)
+    }
+
+    fn resolve_refusals(&self, errors: Vec<CompileError>) -> Result<(), Vec<CompileError>> {
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors
+                .into_iter()
+                .map(|e| self.sources.resolve(e))
+                .collect())
+        }
+    }
+
     /// Resolve a host style key that already names the node that rejected it.
     pub fn named_binding_source(&self, index: usize, name: &str) -> Option<(&Path, Span)> {
         let (kind, id) = style_id_by_key(name)
@@ -87,8 +394,11 @@ impl SourceMap {
             }
         } else if let Some(name) = key.strip_prefix("node.") {
             for (idx, node) in plan.nodes.iter().enumerate() {
-                if NodeType::from_wire(node.node_type)
-                    .is_some_and(|ty| ty.name().eq_ignore_ascii_case(name))
+                let audio =
+                    name == "video" && exact_core_plan::native_tables::is_audio(plan, &node);
+                if !audio
+                    && NodeType::from_wire(node.node_type)
+                        .is_some_and(|ty| ty.name().eq_ignore_ascii_case(name))
                 {
                     sites.insert(Node(NodesId(idx as u32)));
                 }

@@ -14,6 +14,12 @@ use exact_engine_api::{
 pub use record::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{self, BufRead};
+
+/// Why a test that names a host cannot use `burst`.
+pub fn burst_refusal(host: &str) -> String {
+    format!("{host} tests do not support `burst`. Remove any `on` list and run `exact test` without a host to hold replies between inputs.")
+}
+
 /// A request on one connection. `seq` is one more than the connection's last; any other is
 /// refused unread, so a carrier that reorders or repeats is caught where it happens.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -115,6 +121,8 @@ pub enum Op {
     State(exact_session_host::StateRead),
     /// Only available in an authored test session.
     TestValue(String),
+    /// Keep replies pending through the next sequence of authored inputs.
+    TestBurst,
     TestSend {
         slot: String,
         defer: bool,
@@ -176,6 +184,11 @@ pub enum Op {
     Refuse(Acknowledgement),
     Open(String),
     StartOpen {
+        host: String,
+        url: String,
+    },
+    /// A distinct request keeps an older session from ignoring a live clock flag.
+    StartLiveOpen {
         host: String,
         url: String,
     },

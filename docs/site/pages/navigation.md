@@ -176,6 +176,8 @@ Back removes the top screen and does nothing on the first one. iOS adds the edge
 
 On Android, Back on the first screen of any tab leaves the app.
 
+On the web, Back and Forward put the page and each `scroll`, `list` or `overflow="auto"` box where the reader left it. Write `scroll-restoration="manual"` on a box that your app places itself, such as a carousel with a bound `scrollLeft`.
+
 ## Tabs
 
 `tab mail "/"` declares a tab, and the routes indented under it belong to its stack. `select(nav, "mail")` shows a tab as the person left it. Selecting the tab that already shows returns it to its first screen. With `outlet`, each tab button needs `aria-controls="panel-<tab name>"`.
@@ -214,7 +216,7 @@ tab mail "/" split width=320 minWidth=700 empty=NoMessage Mail:
 | `minPane`, `maxPane` | How narrow and wide the list can get. On the web they add a divider to drag. | |
 | `empty` | A component for the detail side while nothing is open. It can have no state. | Blank |
 
-**On iOS, build the app from a clone to see the split.** The host that `exact dev ios` and `exact build ios` use has no split: an iPad shows one screen at a time, with no warning. Use [the standalone `core` build](platforms/ios.md#build-the-app) instead.
+**On iOS, use [the standalone `core` build](platforms/ios.md#build-the-app) to see both columns.** `exact dev ios` and apps stamped by `exact build ios` use a prebuilt host that shows one screen at a time, even on a wide iPad. When you declare a split, `exact dev ios` warns you and prints the build command. If you also read `splitCollapsed`, the host cannot report the split state, so the preview refuses to launch.
 
 Below `minWidth`, the app shows one screen at a time, and the message opens on top of the list. An open message stays open when the window changes size. Without `minWidth`, an iPad also shows one screen while its window is compact, as in Slide Over.
 
@@ -234,7 +236,7 @@ Two other route options change the presentation.
 - `fullscreen` covers the whole window.
 - `modal-on-compact` is a sheet below 600 pixels and an ordinary pushed screen above that.
 
-`detents="medium large"` after `modal` sets the heights a sheet can rest at on iOS. Android accepts the field and does not apply it yet. `navigationDetent` is for a `dialog` or a popover: on a route, iOS, macOS, Android and Linux refuse it.
+`detents="medium large"` after `modal` sets the heights a sheet can rest at on iOS and Android. It opens at the first one. On Android a modal route without `detents` covers the whole window, and so does one that shows a `video`. `navigationDetent` is for a `dialog` or a popover: on a route, iOS, macOS, Android and Linux refuse it.
 
 [Recipe: edit in a sheet](../../@main/contract/reference/docs/recipes/edit-sheet.md) fills a form from a row and saves it.
 

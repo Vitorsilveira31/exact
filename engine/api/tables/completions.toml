@@ -267,7 +267,7 @@ configuration = ["default", "exact_typography", "exact_native", "exact_typograph
 id = "e-input"
 family = "E"
 kind = "input"
-protocol = ["exact_engine_api::Event::Press", "exact_engine_api::Event::MousePress", "exact_engine_api::Event::Text", "exact_engine_api::Event::Paste", "exact_engine_api::Event::KeyboardHeight", "exact_engine_api::Event::Pick", "exact_engine_api::Event::Enter", "exact_engine_api::Event::ContextMenu", "exact_engine_api::Event::Back", "exact_engine_api::Event::DismissModal", "exact_engine_api::Event::Scroll", "exact_engine_api::Event::Reveal", "exact_engine_api::Event::Touch"]
+protocol = ["exact_engine_api::Event::Press", "exact_engine_api::Event::MousePress", "exact_engine_api::Event::Text", "exact_engine_api::Event::Paste", "exact_engine_api::Event::KeyboardHeight", "exact_engine_api::Event::Pick", "exact_engine_api::Event::Enter", "exact_engine_api::Event::ContextMenu", "exact_engine_api::Event::Back", "exact_engine_api::Event::DismissModal", "exact_engine_api::Event::Scroll", "exact_engine_api::Event::Key", "exact_engine_api::Event::Reveal", "exact_engine_api::Event::Touch"]
 compares = { session = false, generation = false, owner = false }
 in_turn = "queued"
 status = "carried"
@@ -522,6 +522,20 @@ status = "carried"
 interim = "published field policy"
 evidence = "engine/core-engine/src/input.rs: install_field_policy; engine/api/tests/completions/native.rs: field_policy_describes_the_shown_binding"
 scope = "The local read uses the displayed field and generation. Value binding, editability and reader presence travel in that snapshot. The ensuing edit uses the captured shown input row, which checks session and construction as well."
+finding = []
+
+[[row]]
+configuration = ["exact_native", "exact_typography+exact_native", "exact_native+exact_canvas_draw", "exact_typography+exact_native+exact_canvas_draw"]
+id = "e-native-traverse"
+family = "E"
+kind = "input"
+protocol = ["exact_engine_api::Event::Traverse"]
+compares = { session = true, generation = true, owner = true }
+in_turn = "queued"
+status = "carried"
+interim = "native stack traversal"
+evidence = "engine/core-engine/src/routing.rs: traverse; engine/core-engine/src/routing_tests/history_tests.rs"
+scope = "Back history compares the displayed session, generation and revision. The source and destination visits must belong to the same selected stack and outlet."
 finding = []
 
 [[row]]

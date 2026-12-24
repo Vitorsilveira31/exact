@@ -212,15 +212,22 @@ impl Metrics {
         inner: Option<U>,
         calc: &CalcTable,
     ) -> Option<U> {
-        if self.min[1] <= self.edges[1] || !cell.has_cell_height(calc) {
+        let Some(own) = self.cell_height(cell, calc) else {
             return inner;
-        }
+        };
         if child.leaf_sizing.is_replaced() {
-            return Some(self.min[1] - self.edges[1]);
+            return Some(own);
         }
         let scrolls = matches!(child.overflow[1], Overflow::Auto | Overflow::Scroll)
             && child.size[1].reads_basis(calc);
         inner.or(scrolls.then_some(Z))
+    }
+    /// The height a table cell sets for its contents. While its columns are measured, the
+    /// percentages of every child resolve against it.
+    #[inline]
+    pub(crate) fn cell_height(&self, cell: &BoxStyle, calc: &CalcTable) -> Option<U> {
+        (self.min[1] > self.edges[1] && cell.has_cell_height(calc))
+            .then(|| self.min[1] - self.edges[1])
     }
     /// The border-box block bounds resolved in this layout offer.
     pub(crate) fn block_bounds(&self) -> [U; 2] {
@@ -522,6 +529,14 @@ impl Metrics {
     }
     pub fn inner(&self, axis: usize) -> Option<U> {
         self.size[axis].map(|n| (n - self.edges[axis]).max(Z))
+    }
+    /// The height that percentages of the children read, if it is known: that of a flex item
+    /// measured at a given height is what it is given.
+    #[inline]
+    pub fn child_block_basis(&self, space: &ConstraintSpace) -> Option<U> {
+        (space.block_measurement_target())
+            .map(|target| (target - self.edges[1]).max(Z))
+            .or_else(|| self.inner(1).filter(|_| self.definite[1]))
     }
     /// A block stretch fit excludes margins only at edges where the
     /// parent prevents collapse. The child's offset still uses its strut.

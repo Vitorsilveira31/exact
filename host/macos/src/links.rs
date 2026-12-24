@@ -5,7 +5,8 @@ pub(crate) mod updates;
 
 use crate::build::SelectedPlan;
 use exact_apple_tool::build::{
-    appkit, carrier_bindings, image_data_swift, link_wall_clock, LinkSelection, TIER2_TEXT_C_HEADER,
+    appkit, carrier_bindings, image_loader_swift, link_wall_clock, LinkSelection,
+    TIER2_TEXT_C_HEADER,
 };
 use exact_apple_tool::swift_sources;
 use exact_scene::state::{DISPLAYNONE, VALUED};
@@ -94,12 +95,18 @@ func workerTextFrame(
 ) -> CTFrame {
   macTextFrame(text as NSAttributedString, width: width, clamp: clamp).0
 }
-"#]);
+"#, optional(selected.inline_paragraphs, include_str!("../swift/WorkerFirstLine.swift"))]);
     }
     updates::emit(&mut swift, delivery, ibex, framed);
     if delivery && selected.archive_plan.mac_table {
+        writeln!(
+            swift,
+            "private let macTableActivation = {}\nprivate let macTableTypeSelect = {}",
+            selected.workspace_activation, selected.archive_plan.mac_type_select
+        )
+        .unwrap();
         header.push_str(
-            "bool exact_mac_table_matches(const uint8_t *, size_t, const uint8_t *, size_t);\n",
+            "bool exact_mac_table_matches(const uint8_t *, size_t, const uint8_t *, size_t, bool, bool);\n",
         );
         swift.push_str(r#"
 func deliverySessionRefusal(_ plan: Data) -> String? {
@@ -108,9 +115,12 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
   else { return "Missing workspace settings" }
   var ids = ([options.rows] + macTableIDs).joined(separator: "\0")
   let matches = withDecodedPlanBytes(plan) { bytes in
-    ids.withUTF8 { exact_mac_table_matches(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count) }
+    ids.withUTF8 {
+      exact_mac_table_matches(bytes.baseAddress, bytes.count, $0.baseAddress, $0.count,
+                              macTableActivation, macTableTypeSelect)
+    }
   }
-  return matches == true ? nil : "The update must match the installed workspace table columns"
+  return matches == true ? nil : "The update must match the installed workspace table columns and row actions"
 }
 "#);
     }
@@ -157,13 +167,18 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
              @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
         );
     }
+    if !selected.field || !selected.archive_plan.composition {
+        swift.push_str("struct MacPendingCompletions { @inline(__always) func retry(_ host: SessionView) {} }\n");
+    }
     if selected.field {
+        swift_sources!(swift; selected.archive_plan.composition => [include_str!("../swift/Composition.swift")]
+            else include_str!("../swift/CompositionStub.swift"));
         let area = if selected.markdown_editor {
             "MacMarkdownArea"
         } else {
             "SceneTextAreaView"
         };
-        if selected.field_paste {
+        if selected.archive_plan.mac_paste {
             swift.push_str(&format!("typealias MacPasteBase = {area}\n"));
             swift.push_str(include_str!("../swift/FieldPaste.swift"));
         } else {
@@ -190,7 +205,7 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         swift_sources!(swift; selected.worker_engine && !selected.origin => ["func geometryCanDefer(_ scene: Snapshot) -> Bool { scene.authority != nil }\n"]
             else "func geometryCanDefer(_ scene: Snapshot) -> Bool { false }\n");
     }
-    swift_sources!(swift; observers => [include_str!("../swift/GeometryObservers.swift")]
+    swift_sources!(swift; observers => [include_str!("../swift/GeometryObservers.swift"), include_str!("../../../apple/scene/GeometryObservers.swift")]
         else r#"
 typealias SessionViewBase = NSView
 extension SessionView {
@@ -295,6 +310,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
                 companion: false,
                 accessible: false,
                 navigation: !selected.worker_engine && (selected.router || selected.multi_window),
+                back_history: false,
                 live_routes: false,
                 dialog_owner: selected.dialog_sheets && !selected.worker_engine,
                 core_in_app: !selected.worker_engine && selected.multi_window,
@@ -453,7 +469,31 @@ func closeAppTransport(_ host: SessionView) {{
     let observer = if selected.archive_plan.wall_clock {
         link_wall_clock(header, swift, selected.worker_engine, selected.origin);
         swift.push_str(include_str!("../swift/WallClock.swift"));
-        "observeWallClock(host)"
+        // The language list and regional settings can have different first choices.
+        if selected.archive_plan.localized {
+            swift.push_str(
+                r#"@_cdecl("exact_mac_locale")
+public func exactMacLocale(
+  _ language: UnsafeMutablePointer<CChar>, _ format: UnsafeMutablePointer<CChar>, _ size: Int
+) -> Bool {
+  let current = Locale.current
+  var components = Locale.Components(locale: current)
+  if current.hourCycle != Locale(identifier: current.identifier).hourCycle {
+    components.hourCycle = current.hourCycle
+  }
+  let tag = Locale.preferredLanguages.first ?? current.identifier(.bcp47)
+  let regional = Locale(components: components).identifier(.bcp47)
+  return strlcpy(language, tag, size) < size && strlcpy(format, regional, size) < size
+}
+"#,
+            );
+            r#"observeWallClock(host)
+  NotificationCenter.default.addObserver(
+    host, selector: #selector(SessionView.wallClockChanged(_:)),
+    name: NSLocale.currentLocaleDidChangeNotification, object: nil)"#
+        } else {
+            "observeWallClock(host)"
+        }
     } else {
         ""
     };
@@ -601,6 +641,19 @@ struct ScrollPositionWrites {
   @inline(__always) func apply(_ host: SessionView, _ revision: Revision, _ touched: Set<UInt32>) {}
 }
 "#);
+    swift_sources!(swift; selected.swipe_actions && selected.scroll => [
+        include_str!("../../../apple/list-placement/SwipeRow.swift"),
+        include_str!("../swift/Swipe.swift")
+    ] else r#"struct MacSwipe {
+  struct Presentation {}
+  @inline(__always) static func needsPlacement(_ view: NSView) -> Bool { false }
+  @inline(__always) func close(_ scroll: NSView) {}
+  @inline(__always) static func applyAccessibility(_ host: SessionView, _ scene: Snapshot, _ ids: [UInt32]) {}
+  @inline(__always) func reset(_ scroll: NSView) {}
+  @inline(__always) func place(_ scroll: NSView) {}
+  @inline(__always) func wheel(_ scroll: NSView, _ event: NSEvent) -> Bool { false }
+}
+"#);
     swift_sources!(swift; selected.snap && selected.scroll => [
         include_str!("../../../apple/swift/SnapAreas.swift"),
         include_str!("../swift/Snap.swift")
@@ -671,7 +724,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
 "#;
     swift_sources! { swift;
         selected.field => [
-            optional(!selected.field_paste, "final "),
+            optional(!selected.archive_plan.mac_paste, "final "),
             r#"class SceneTextFieldCell: NSTextFieldCell, MacInsetCell {
   // The first keystroke can precede controlTextDidBeginEditing.
   override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
@@ -852,7 +905,7 @@ const IMAGE_LOAD: &str = include_str!("../../../apple/swift/ImageLoad.swift");
 pub(crate) fn hash_shared_images(hash: &mut sha2::Sha256) {
     use sha2::Digest;
     hash.update(IMAGE_PIXELS);
-    hash.update(image_data_swift(true));
+    hash.update(image_loader_swift(true, true));
     hash.update(IMAGE_LOAD);
 }
 
@@ -891,7 +944,10 @@ fn emit_media_and_vector_links(selected: &SelectedPlan, header: &mut String, swi
     if selected.archive_plan.images {
         swift_sources!(swift; selected.image_edges => [include_str!("../../../apple/image-pipeline/ImageEdges.swift")]);
         swift.push_str(IMAGE_PIXELS);
-        swift.push_str(&image_data_swift(selected.image_data));
+        swift.push_str(&image_loader_swift(
+            selected.image_data,
+            selected.image_cache_only,
+        ));
         swift.push_str(include_str!("../swift/ImageReports.swift"));
 
         let status_image = optional(

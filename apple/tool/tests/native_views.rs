@@ -975,6 +975,9 @@ fn run_native_panel(source: &Path, fixture: &str) -> exact_apple_tool::Result<()
 }
 
 #[cfg(target_os = "macos")]
+#[path = "native_views/browser.rs"]
+mod browser;
+#[cfg(target_os = "macos")]
 #[path = "native_views/fixture.rs"]
 mod local_fixture;
 
@@ -1060,6 +1063,19 @@ fn cold_protocol_link_reaches_the_routed_provider() -> exact_apple_tool::Result<
 #[cfg(target_os = "macos")]
 #[path = "support/ui.rs"]
 mod xctest;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "draws through guide changes and rotation on an owned iOS simulator"]
+fn transparent_ink_keeps_strokes_and_receives_touches_above_a_button(
+) -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "ink",
+        "appearance/ink/app.contract",
+        "testInk",
+        include_str!("appearance/ink/Observe.swift"),
+    )
+}
 
 #[cfg(target_os = "macos")]
 #[test]

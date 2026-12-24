@@ -16,12 +16,14 @@ import unittest
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.append(str(Path(__file__).resolve().parent))
 import mobile_release as release
 import mobile_worker as worker
 import expo_handoff as expo
+from activity_repack import ActivityRepack
 
 
-class Products(unittest.TestCase):
+class Products(ActivityRepack, unittest.TestCase):
     # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
     parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
 
@@ -72,6 +74,15 @@ class Products(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.verify(prepared, "0" * 64)
         (self.app / "app.contract").write_text("different")
+        self.assertNotEqual(self.source, release.source_id(self.app))
+
+    def test_only_the_source_inventory_skips_local_feedback(self):
+        log = self.app / ".exact3/feedback/sessions/test/telemetry.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_bytes(b"{}\n")
+        self.assertEqual(self.source, release.source_id(self.app))
+        self.assertIn(log.relative_to(self.app).as_posix(), release.inventory(self.app))
+        (self.app / ".exact3/settings.json").write_bytes(b"{}")
         self.assertNotEqual(self.source, release.source_id(self.app))
 
     def test_links_are_refused(self):
@@ -417,18 +428,19 @@ class Products(unittest.TestCase):
                 release.check_distribution_leaf(self.root / "leaf")
 
     def test_source_export_rechecks_signed_archive_and_exported_resources(self):
-        root, meta = self.prepared("ios")
-        meta["product"] = "ios"
-        app = root / "App.xcarchive/Products/Applications/Hello.app"
-        app.mkdir(parents=True)
-        (root / "App.xcarchive/dSYMs").mkdir()
-        info = {"CFBundleExecutable": "Hello"}
-        approved = dict(info, NSMicrophoneUsageDescription="Record a note.")
-        resources = {"launch.exls": b"approved", "PrivacyInfo.xcprivacy": b"approved",
-                     "Info.plist": release.plistlib.dumps(approved)}
-        for name, data in resources.items():
-            (app / name).write_bytes(data)
+        root, meta, app, info = self.unsigned_archive()
+        meta["rehearsal"] = False
+        info.update(NSMicrophoneUsageDescription="Talk during calls.", UIBackgroundModes=["audio", "voip"])
+        receipt = release.encode({"grants": [{"kind": "capability", "name": name}
+                                             for name in ("device.calls", "media.microphone")]})
+        (app / "Info.plist").write_bytes(plistlib.dumps(info))
+        (app / "ExactModules.json").write_bytes(receipt)
+        resources = {f.name: f.read_bytes() for f in app.iterdir()}
+        resources["embedded.mobileprovision"] = resources["_CodeSignature/CodeResources"] = b"signed"
         expected = (meta["native"], meta["plan"])
+
+        def plist(**values):
+            return {"Info.plist": plistlib.dumps(dict(info, **values))}
 
         def export(*argv):
             self.assertEqual(argv[:2], ("xcodebuild", "-exportArchive"))
@@ -438,42 +450,54 @@ class Products(unittest.TestCase):
             dest = argv[argv.index("-exportPath") + 1]
             dest.mkdir()
             with ZipFile(dest / "App.ipa", "w") as z:
-                for name, data in dict(resources, Hello=b"binary").items():
-                    z.writestr("Payload/Hello.app/" + name, data)
+                for name, data in {**resources, **changes}.items():
+                    if data is not None:
+                        z.writestr("Payload/Hello.app/" + name, data)
 
         env = dict(EXACT_APPLE_TEAM="T", EXACT_STORE_CERT_SHA256="a" * 64,
                    EXACT_APPLE_PROFILE="UUID")
         with patch.dict(release.os.environ, env, clear=True), \
              patch.object(release, "sign_archive", return_value=("pinned", "UUID")), \
              patch.object(release, "apple_archive", return_value=expected) as archive, \
-             patch.object(release, "apple_product", return_value=expected) as product, \
+             patch.object(release, "apple_native", return_value=meta["native"]), \
              patch.object(release, "run", side_effect=export) as command:
             archive.side_effect = [expected, ("wrong", expected[1])]
             with self.assertRaisesRegex(ValueError, "signing changed"):
                 release.sign_apple(root, meta, self.root, self.root)
             command.assert_not_called()
             archive.side_effect = None
-            for name in (*resources, "plan", "ok"):
-                work = self.root / name
+            for label, changes, reason in [
+                ("launch", {"launch.exls": b"changed"}, "export changed"),
+                ("privacy", {"PrivacyInfo.xcprivacy": plistlib.dumps({"changed": True})}, "export changed"),
+                ("purpose", plist(NSMicrophoneUsageDescription="Changed."), "export changed"),
+                ("plan", {"hello.plan": b"changed"}, "export changed"),
+                ("receipt", {"ExactModules.json": receipt + b" "}, "module receipt"),
+                ("missing", {"ExactModules.json": None}, "UIBackgroundModes"),
+                ("modes", plist(UIBackgroundModes=["audio"]), "UIBackgroundModes"),
+            ]:
+                work = self.root / label
                 work.mkdir()
-                if name in resources:
-                    original = resources[name]
-                    resources[name] = release.plistlib.dumps(info) if name == "Info.plist" else b"changed"
-                product.return_value = ("wrong", "wrong") if name == "plan" else expected
-                if name == "ok":
-                    result = release.sign_apple(root, meta, work, work)
-                    self.assertEqual(result["team"], "T")
-                    self.assertTrue((work / "signed.xcarchive.zip").is_file())
-                else:
-                    with self.assertRaisesRegex(ValueError, "export changed"):
-                        release.sign_apple(root, meta, work, work)
-                if name in resources:
-                    resources[name] = original
+                with self.subTest(label=label), self.assertRaisesRegex(ValueError, reason):
+                    release.sign_apple(root, meta, work, work)
+            changes = {}
+            work = self.root / "ok"
+            work.mkdir()
+            result = release.sign_apple(root, meta, work, work)
+            self.assertEqual(result["team"], "T")
+            self.assertTrue((work / "signed.xcarchive.zip").is_file())
             imported = self.root / "imported"
             imported.mkdir()
+            changed = self.root / "changed"
+            changed.mkdir()
+            signed = dict(meta, product="ios-archive")
+            approved = dict(info, UIBackgroundModes=["audio"])
+            (app / "Info.plist").write_bytes(plistlib.dumps(approved))
             selected = (None, {"UUID": "UUID"}, None, "pinned", "iPhone Distribution: Example")
             with patch.object(release, "apple_identity", return_value=selected):
-                release.sign_apple(root, dict(meta, product="ios-archive"), imported, imported)
+                with self.assertRaisesRegex(ValueError, "export changed.*background modes"):
+                    release.sign_apple(root, signed, changed, changed)
+                resources["Info.plist"] = plistlib.dumps(approved)
+                release.sign_apple(root, signed, imported, imported)
             self.assertFalse((imported / "signed.xcarchive.zip").exists())
 
     def test_eas_worker_publishes_an_export_and_draft_together(self):
@@ -731,7 +755,7 @@ class Products(unittest.TestCase):
                 '[[package]]\nname = "shop-gpu"\nversion = "1.0.0"\ndependencies = ["decode"]\n'),
         }
         excluded = ["gpu/.cargo/config.toml", "gpu/src/.tmp/key.rs", "gpu/src/key.p12",
-                    "gpu/target/debug/build/generated.rs", "gpu/vendor/other/src/lib.rs",
+                    "gpu/target/generated.rs", "gpu/vendor/other/src/lib.rs",
                     "vendor/private/Cargo.toml", "vendor/pixel/.env", "vendor/pixel/target/lib.rs",
                     "vendor/pixel/src/table.bin", "vendor/pixel/core.rs", "vendor/Cargo.toml"]
         for name, data in {**sources, **dict.fromkeys(excluded, "private")}.items():
@@ -1055,6 +1079,22 @@ class Products(unittest.TestCase):
         manifest.write_bytes(release.encode(config))
         meta["source"] = release.source_id(self.app)
 
+    def request_background_audio(self, meta):
+        manifest = self.app / "app.json"
+        config = json.loads(manifest.read_bytes())
+        config["host"] = {"ios": {"backgroundModes": ["audio"]}}
+        manifest.write_bytes(release.encode(config))
+        meta["source"] = release.source_id(self.app)
+
+    def test_background_audio_requires_an_externally_signed_archive(self):
+        root, meta, app, info = self.unsigned_archive()
+        self.request_background_audio(meta)
+        for modes in ([], ["audio"]):
+            info["UIBackgroundModes"] = modes
+            (app / "Info.plist").write_bytes(plistlib.dumps(info))
+            with self.assertRaisesRegex(ValueError, "ios-archive"):
+                self.preview(root, meta)
+
     def test_plan_checks_apple_archive_before_requesting_signing_tools(self):
         root, meta = self.prepared("ios")
         archive = root / "App.xcarchive"
@@ -1081,6 +1121,15 @@ class Products(unittest.TestCase):
         self.assertIn("archive-layout", result["checked"])
         self.assertIn("native-uuid", result["pending"])
         self.assertIn("signing", result["pending"])
+        self.request_background_audio(meta)
+        for modes in ([], ["fetch"], "audio"):
+            info["UIBackgroundModes"] = modes
+            (app / "Info.plist").write_bytes(plist(info))
+            with self.assertRaisesRegex(ValueError, "UIBackgroundModes.*audio"):
+                self.preview(root, meta)
+        info["UIBackgroundModes"] = ["audio", "fetch"]
+        (app / "Info.plist").write_bytes(plist(info))
+        self.assertIn("archive-layout", self.preview(root, meta)["checked"])
         record = root / "linked-expressions.json"
         record.touch()
         with self.assertRaisesRegex(ValueError, r"linked-expressions\.json"):
@@ -1145,6 +1194,41 @@ class Products(unittest.TestCase):
             release.verify(root, result["input"])
         with self.assertRaisesRegex(ValueError, r"unexpected\.json"):
             self.preview(root, meta)
+
+    def test_store_call_modes_require_the_provider_and_app_approval(self):
+        root, meta, app, info = self.unsigned_archive()
+        key = "NSMicrophoneUsageDescription"
+        manifest = self.app / "app.json"
+        config = json.loads(manifest.read_bytes())
+        config["apple"] = {"permissions": {key: "Talk during calls."}}
+        record = app / "ExactModules.json"
+        modes = ["audio", "voip"]
+        grants = ["media.microphone", "device.calls"]
+
+        def plan(approved=grants, selected=grants, **changes):
+            manifest.write_bytes(release.encode(dict(config, grants=approved)))
+            meta["source"] = release.source_id(self.app)
+            record.write_bytes(release.encode({
+                "grants": [{"kind": "capability", "name": name} for name in selected]}))
+            plist = dict(info, UIBackgroundModes=modes, **config["apple"]["permissions"])
+            plist.update(changes)
+            (app / "Info.plist").write_bytes(plistlib.dumps(plist))
+            return self.preview(root, meta)
+
+        self.assertIn("archive-layout", plan()["checked"])
+        for wrong in ([], ["audio"], modes + ["fetch"], modes + ["voip"]):
+            with self.subTest(modes=wrong), self.assertRaisesRegex(ValueError, "UIBackgroundModes"):
+                plan(UIBackgroundModes=wrong)
+        with self.assertRaisesRegex(ValueError, "UIBackgroundModes"):
+            plan(**{"UIBackgroundModes~ipad": ["voip"]})
+        for one in grants:
+            with self.assertRaisesRegex(ValueError, "device.calls|media.microphone"):
+                plan(approved=[one])
+            with self.assertRaisesRegex(ValueError, "device.calls|media.microphone"):
+                plan(selected=[one])
+        del config["apple"]["permissions"][key]
+        with self.assertRaisesRegex(ValueError, key):
+            plan()
 
     def test_store_sign_in_requires_a_linked_provider_app_grant_and_profile(self):
         root, meta, app, _ = self.unsigned_archive()

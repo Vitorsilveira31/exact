@@ -1,7 +1,7 @@
 //! Session-scoped Android Material You dynamic colour palette and `Table::ColourRoles`
 //! resolution (`LLP 1095`, `LLP 1115.001`, `P9`, `P12`).
 //!
-//! Glass and text share the painted surface and its ancestor invalidations.
+//! Glass, text and carets share the painted surface and its ancestor invalidations.
 
 #[cfg(exact_dynamic_colours)]
 use crate::delta::MASK_TEXT_STYLE;
@@ -243,41 +243,99 @@ pub(crate) fn row_follows_accent(roles: &ColourRoles) -> bool {
     roles.roles().any(|(_, role)| role_follows_accent(role))
 }
 
-/// Whether `id` carries any `ColourRoles` or `ImageStyle.symbol_ink` role following `accent-color`.
-#[cfg(all(exact_native, exact_scene_admission, exact_dynamic_colours))]
-pub(crate) fn node_follows_accent(snap: &Snapshot, id: u32) -> bool {
-    if snap
-        .row::<ColourRoles>(id)
-        .is_some_and(|(roles, _)| row_follows_accent(roles))
+// Native faces use the same scope, palette and backdrop tracking as authored roles.
+#[cfg(exact_dynamic_colours)]
+fn paint_roles(snap: &Snapshot, id: u32) -> Option<ColourRoles> {
+    let authored = snap.row::<ColourRoles>(id).map(|(r, _)| *r);
+    #[cfg(exact_native)]
     {
-        return true;
+        use ColourRole as R;
+        let mut roles = authored.unwrap_or_default();
+        let node = &snap.item(id)?.node;
+        if node.kind == exact_scene::Kind::Progress as u32 {
+            roles.tint = R::AccentColor;
+        } else if node.kind == exact_scene::Kind::Button as u32 {
+            let Some((face, _)) = snap.row::<ButtonFace>(id) else {
+                return authored;
+            };
+            let disabled = node.flags & flag::DISABLED != 0
+                && !snap
+                    .row::<exact_scene::Effect>(id)
+                    .is_some_and(|(ef, _)| ef.disabled_styled != 0);
+            let (bg, ink) = match face.style {
+                2..=4 | 7..=8 if disabled => (R::QuaternaryLabel, R::CanvasText),
+                2 => (R::ButtonFace, R::CanvasText),
+                3 | 7 => (R::Highlight, R::AccentColor),
+                4 | 8 => (R::AccentColor, R::AccentColorText),
+                6 => {
+                    let (edge, ink) = if disabled {
+                        (R::QuaternaryLabel, R::CanvasText)
+                    } else {
+                        (R::Separator, R::AccentColor)
+                    };
+                    for side in [
+                        &mut roles.top,
+                        &mut roles.right,
+                        &mut roles.bottom,
+                        &mut roles.left,
+                    ] {
+                        if *side == R::None {
+                            *side = edge;
+                        }
+                    }
+                    (R::None, ink)
+                }
+                _ => return authored,
+            };
+            if roles.background == R::None {
+                roles.background = bg;
+            }
+            if roles.text == R::None && snap.row::<exact_scene::TextColour>(id).is_none() {
+                roles.text = ink;
+            }
+        } else {
+            return authored;
+        }
+        return Some(roles);
     }
+    #[cfg(not(exact_native))]
+    authored
+}
+
+#[cfg(exact_dynamic_colours)]
+fn uses_role(snap: &Snapshot, id: u32, matches: fn(ColourRole) -> bool) -> bool {
     #[cfg(exact_canvas_images)]
     if snap
         .row::<exact_scene::ImageStyle>(id)
-        .is_some_and(|(s, _)| {
-            s.symbol_ink != 0 && ColourRole::of(s.symbol_ink).is_some_and(role_follows_accent)
-        })
+        .and_then(|(s, _)| ColourRole::of(s.symbol_ink))
+        .is_some_and(matches)
     {
         return true;
     }
-    false
+    paint_roles(snap, id).is_some_and(|r| r.roles().any(|(_, role)| matches(role)))
+}
+
+#[cfg(all(exact_native, exact_scene_admission, exact_dynamic_colours))]
+pub(crate) fn node_follows_accent(snap: &Snapshot, id: u32) -> bool {
+    uses_role(snap, id, role_follows_accent)
 }
 
 fn surface_mask(snap: &Snapshot, id: u32) -> u8 {
+    let mut mask = 0;
     #[cfg(exact_dynamic_colours)]
-    if snap.row::<ColourRoles>(id).is_some_and(|(r, _)| {
-        r.roles()
-            .any(|(_, role)| role == ColourRole::AccentColorText)
-    }) {
-        return MASK_PAINT | MASK_TEXT_STYLE;
+    if uses_role(snap, id, |r| r == ColourRole::AccentColorText) {
+        mask |= MASK_PAINT | MASK_TEXT_STYLE;
     }
-    #[cfg(all(exact_dynamic_colours, exact_canvas_images))]
-    if snap
-        .row::<exact_scene::ImageStyle>(id)
-        .is_some_and(|(s, _)| s.symbol_ink == ColourRole::AccentColorText as u32)
+    #[cfg(all(
+        exact_native,
+        exact_scene_admission,
+        exact_caret_color,
+        exact_dynamic_colours
+    ))]
+    if snap.row::<exact_scene::FieldHints>(id).is_some()
+        && crate::fields::caret_role(snap, id) == Some(ColourRole::AccentColorText)
     {
-        return MASK_PAINT | MASK_TEXT_STYLE;
+        mask |= crate::delta::MASK_META_STR;
     }
     #[cfg(exact_native)]
     if crate::material::BACKDROPS
@@ -286,9 +344,9 @@ fn surface_mask(snap: &Snapshot, id: u32) -> u8 {
             m.tinted != 0 && (translucent(m.tint_light) || translucent(m.tint_dark))
         })
     {
-        return MASK_PAINT;
+        mask |= MASK_PAINT;
     }
-    0
+    mask
 }
 
 fn ancestor_chain(snap: &Snapshot, start: Option<u32>) -> Vec<u32> {
@@ -320,28 +378,30 @@ pub(crate) fn collect_role_invalidations(
     let mut paint_changed: HashSet<u32> = HashSet::new();
     for r in &rev.removals {
         let id = r.key as u32;
-        let table = Table::of(r.table);
-        let uses_surface = match table {
-            #[cfg(exact_dynamic_colours)]
-            Some(Table::ColourRoles) => true,
+        match Table::of(r.table) {
+            Some(Table::Node) => state.remove_accent_text(id),
+            #[cfg(all(
+                exact_native,
+                exact_scene_admission,
+                exact_caret_color,
+                exact_dynamic_colours
+            ))]
+            Some(Table::FieldHints) => update_surface_chain(snap, id, state),
             #[cfg(all(exact_dynamic_colours, exact_canvas_images))]
-            Some(Table::ImageStyle) => true,
-            #[cfg(exact_native)]
-            Some(Table::Material) => crate::material::BACKDROPS,
-            _ => false,
-        };
-        if table == Some(Table::Node) || (uses_surface && surface_mask(snap, id) == 0) {
-            state.remove_accent_text(id);
+            Some(Table::ImageStyle) => update_surface_chain(snap, id, state),
+            #[cfg(all(exact_native, exact_dynamic_colours))]
+            Some(Table::TextColour) if snap.row::<ButtonFace>(id).is_some() => {
+                update_surface_chain(snap, id, state);
+            }
+            Some(Table::Paint) => {
+                paint_changed.insert(id);
+            }
+            Some(Table::ColourRoles | Table::Material | Table::ButtonFace) => {
+                paint_changed.insert(id);
+                update_surface_chain(snap, id, state);
+            }
+            _ => {}
         }
-        match table {
-            Some(Table::Paint) => {}
-            #[cfg(exact_dynamic_colours)]
-            Some(Table::ColourRoles) => {}
-            #[cfg(exact_native)]
-            Some(Table::Material | Table::ButtonFace) => {}
-            _ => continue,
-        }
-        paint_changed.insert(id);
     }
     #[cfg(exact_dynamic_colours)]
     for row in &rev.colour_roles {
@@ -359,6 +419,29 @@ pub(crate) fn collect_role_invalidations(
             update_surface_chain(snap, row.node, state);
         }
         paint_changed.insert(row.node);
+    }
+    #[cfg(all(exact_native, exact_dynamic_colours))]
+    {
+        #[cfg(all(exact_scene_admission, exact_caret_color))]
+        for field in &rev.fields {
+            update_surface_chain(snap, field.node, state);
+        }
+        for row in &rev.colours {
+            if snap.row::<ButtonFace>(row.node).is_some() {
+                update_surface_chain(snap, row.node, state);
+            }
+        }
+        for row in &rev.button_faces {
+            update_surface_chain(snap, row.node, state);
+        }
+        for row in &rev.nodes {
+            if row.kind == exact_scene::Kind::Button as u32
+                && snap.row::<ButtonFace>(row.node).is_some()
+            {
+                paint_changed.insert(row.node);
+                update_surface_chain(snap, row.node, state);
+            }
+        }
     }
     if state.accent_text_nodes.is_empty() {
         return out;
@@ -496,9 +579,7 @@ fn resolve_surface(
         let id_dark = host_dark;
         #[cfg(exact_dynamic_colours)]
         let (resolved, accent_fill) = {
-            let role = snap
-                .row::<ColourRoles>(id)
-                .map_or(ColourRole::None, |(r, _)| r.background);
+            let role = paint_roles(snap, id).map_or(ColourRole::None, |r| r.background);
             let accent = role_follows_accent(role)
                 .then(|| effective_accent_argb(snap, id, id_dark))
                 .flatten();
@@ -634,10 +715,10 @@ pub(crate) fn apply_paint_roles(
     palette: Option<&DynamicPalette>,
     channels: &mut PaintChannels,
 ) {
-    let Some((roles, _)) = snap.row::<ColourRoles>(node) else {
+    let Some(roles) = paint_roles(snap, node) else {
         return;
     };
-    let accent = if row_follows_accent(roles) {
+    let accent = if row_follows_accent(&roles) {
         effective_accent_argb(snap, node, dark)
     } else {
         None
@@ -709,7 +790,7 @@ pub(crate) fn apply_text_roles(
             snap.row::<ColourRoles>(node)
                 .map_or(ColourRole::None, |(r, _)| r.symbol_tint)
         }
-    } else if let Some((roles, _)) = snap.row::<ColourRoles>(node) {
+    } else if let Some(roles) = paint_roles(snap, node) {
         if roles.tint != ColourRole::None {
             roles.tint
         } else {
@@ -721,17 +802,29 @@ pub(crate) fn apply_text_roles(
     if active_role == ColourRole::None {
         return;
     }
-    let accent = if role_follows_accent(active_role) {
+    if let Some(c) = resolve_ink(snap, node, active_role, dark, host_dark, palette) {
+        *text_color_argb = Some(c);
+    }
+}
+
+#[cfg(exact_dynamic_colours)]
+pub(crate) fn resolve_ink(
+    snap: &Snapshot,
+    node: u32,
+    role: ColourRole,
+    dark: bool,
+    host_dark: bool,
+    palette: Option<&DynamicPalette>,
+) -> Option<u32> {
+    let accent = if role_follows_accent(role) {
         effective_accent_argb(snap, node, dark)
     } else {
         None
     };
-    let effective_surface = if active_role == ColourRole::AccentColorText {
+    let effective_surface = if role == ColourRole::AccentColorText {
         resolve_surface(snap, node, accent, dark, host_dark, palette, true).0
     } else {
         AccentTextSurface::Unbacked
     };
-    if let Some(c) = resolve_role_argb(active_role, dark, palette, accent, effective_surface) {
-        *text_color_argb = Some(c);
-    }
+    resolve_role_argb(role, dark, palette, accent, effective_surface)
 }

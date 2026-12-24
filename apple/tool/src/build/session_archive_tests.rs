@@ -28,6 +28,17 @@ fn shortcuts_add_a_row_and_hints_select_the_publisher_on_every_catalogue() {
 }
 
 #[test]
+fn only_a_press_with_an_event_selects_the_click_count_reader() {
+    for (signature, value, selected) in [("", "1", false), ("(e: MouseEvent)", "e.detail", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action pick{signature}:\n    n = {value}\n  view:\n    button \"Pick\" press=pick\n"
+        )).unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(archive.press_detail, selected);
+    }
+}
+
+#[test]
 fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
     let text = contract::compile("component App:\n  view:\n    text \"Dark\"\n").unwrap();
     assert!(SessionArchive::for_plan(&text, false, None).is_none());
@@ -39,6 +50,22 @@ fn a_select_alone_needs_intrinsic_sizing_without_a_javascript_carrier() {
         assert!(archive.select_control);
         assert_eq!(archive.ibex_carrier, carrier);
         assert!(!archive.gestures);
+    }
+}
+
+#[test]
+fn standalone_archives_admit_changing_options_only_when_the_menu_links_them() {
+    for (options, live) in [
+        ("option \"Dark\"", false),
+        ("for id in [\"dark\"] key=id:\n        option id", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    select aria-label=\"Theme\":\n      {options}\n"
+        ))
+        .unwrap();
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap();
+        let (_, _, args) = archive.recipe("out", "aarch64-apple-ios", "rust-native", "session");
+        assert_eq!(args.iter().any(|a| a.contains("exact_live_options")), live);
     }
 }
 
@@ -70,8 +97,11 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    for mask in 1..2048 {
+    for mask in 1..16384 {
         let selected = SessionArchive {
+            functions: mask & 4096 != 0,
+            field_defaults: mask & 2048 != 0,
+            live_reads: mask & 8192 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -79,11 +109,14 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             gestures: mask & 1 != 0,
             ibex_carrier: mask & 2 != 0,
             select_control: mask & 4 != 0,
+            live_options: false,
             switch_control: mask & 32 != 0,
             grouped_rows: mask & 64 != 0,
             key_routes: mask & 16 != 0,
             shortcuts: false,
             button_hints: false,
+            press_detail: mask & 2048 != 0,
+            localized: mask & 8192 != 0,
             wall_clock: mask & 8 != 0,
         };
         let (_, _, args) = selected.recipe(
@@ -112,6 +145,12 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             .unwrap();
         assert_eq!(flags.contains("exact_app_http"), selected.app_http);
         assert!(flags.contains("exact_literal_timers"), "{flags}");
+        assert_eq!(flags.contains("exact_no_functions"), !selected.functions);
+        assert_eq!(
+            flags.contains("exact_no_field_defaults"),
+            !selected.field_defaults
+        );
+        assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
         for flag in [
             "exact_vectors",
             "exact_typography",
@@ -135,6 +174,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             selected.markdown_runs
         );
         assert_eq!(flags.contains("exact_key_routes"), selected.key_routes);
+        assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
+        assert_eq!(flags.contains("exact_localized"), selected.localized);
         assert_eq!(flags.contains("exact_wall_clock"), selected.wall_clock);
         assert_eq!(
             flags.contains("exact_bundle_version"),
@@ -232,6 +273,7 @@ fn resident_rust_flags_match_the_uikit_host() {
                 development && kind.draws()
             );
             assert_eq!(flags.contains("'exact_switch_control'"), !kind.draws());
+            assert_eq!(flags.contains("'exact_live_options'"), !kind.draws());
             assert_eq!(flags.contains("'exact_grouped_rows'"), !kind.draws());
             assert_eq!(
                 flags.contains("'exact_select_control'"),

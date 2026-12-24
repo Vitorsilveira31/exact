@@ -12,7 +12,11 @@ pub(crate) fn guarded(plan: &Plan, root: Option<exact_plan::Code>) -> bool {
 
 fn arithmetic(plan: &Plan) -> bool {
     let mut codes = if plan.facts.route_arms.is_some() {
-        crate::regions::codes(plan)
+        let mut roots = crate::regions::codes(plan);
+        if !plan.mutation_failures.is_empty() {
+            roots.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        }
+        roots
     } else {
         let mut roots: Vec<_> = plan.view_bindings().map(|b| b.expr).collect();
         roots.extend(plan.regions.iter().flat_map(|r| [r.subject, r.key]));
@@ -29,15 +33,8 @@ fn arithmetic(plan: &Plan) -> bool {
 }
 
 pub(crate) fn can_cycle_gates(plan: &Plan) -> bool {
-    let codes: Vec<_> = plan
-        .resources
-        .iter()
-        .flat_map(|r| crate::active::resource_inputs(plan, r))
-        .collect();
-    !codes.is_empty()
-        && crate::active::walk(plan, codes)
-            .iter()
-            .any(|i| crate::active::uses_resource(i.op))
+    let codes = plan.all_resource_inputs().collect();
+    plan.any_instruction(codes, |i| crate::active::uses_resource(i.op))
 }
 
 fn dependent_gates(plan: &Plan) -> bool {
@@ -179,7 +176,7 @@ pub(crate) fn unread_router(plan: &Plan, router: exact_plan::SlotsId) -> bool {
             .filter(|derive| derive.owner.is_none())
             .map(|derive| derive.body),
     );
-    !crate::active::walk(plan, codes).iter().any(|i| {
+    !plan.any_instruction(codes, |i| {
         matches!(i.op, Opcode::LoadSlot | Opcode::StoreSlot) && i.args[0] == u64::from(router.0)
     })
 }
