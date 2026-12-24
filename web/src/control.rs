@@ -85,11 +85,14 @@ pub(crate) fn admits_text_plan(plan: &Plan) -> bool {
 }
 
 pub(crate) fn retain_focus(plan: &Plan) -> bool {
+    if !crate::plan::has_prop(plan.bindings.iter(), PropId::RetainFocus) {
+        return false;
+    }
     plan.nodes.iter().enumerate().any(|(site, node)| {
         let Some(binding) = props::binding(plan, site, PropId::RetainFocus) else {
             return false;
         };
-        let mut selection = Plan::new(plan);
+        let mut selection = plan.unselected();
         selection
             .facts
             .route_arms

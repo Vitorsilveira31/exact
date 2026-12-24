@@ -205,8 +205,14 @@ extension SceneLinkTextView {
         },
         if selected.archive_plan.mac_paragraph_menus {
             include_str!("../swift/ParagraphMenu.swift")
+        } else if selected.hover {
+            r#"@MainActor class MacParagraphBase: NSTextView {
+  private(set) var node: UInt32 = 0
+  func bindOwner(_ host: SessionView, _ id: UInt32) { node = id }
+}
+"#
         } else {
-            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindMenu(_ host: SessionView, _ id: UInt32) {} }\n"
+            "typealias MacParagraphBase = NSTextView\nextension MacParagraph { @inline(__always) func bindOwner(_ host: SessionView, _ id: UInt32) {} }\n"
         },
         include_str!("../swift/SelectableParagraph.swift")
     ] else r#"
@@ -1117,6 +1123,20 @@ extension ExactWindow {
         include_str!("../swift/Reorder.swift"),
         "typealias AppPointerInput = GestureSessionHost\n"
     ] else "typealias AppPointerInput = MacPointerInput\n");
+    swift_sources!(swift; selected.hover => [
+        include_str!("../swift/Hover.swift"),
+        "@MainActor func macHoverControlNode(_ view: NSView) -> UInt32? {\n",
+        optional(selected.video, "  if let video = view as? SceneVideoView { return video.nodeId }\n"),
+        optional(selected.text_selection && selected.native_hints,
+            "  if let text = view as? MacParagraph { return text.node }\n"),
+        "  return macFieldNodeId(view) ?? macFormControlNodeId(view)\n}\n"
+    ]
+        else r#"struct MacHoverPath {}
+extension SessionView {
+  @inline(__always) func updateHover(_ hit: NSView?) {}
+  @inline(__always) func leaveHover(where leaves: (UInt32) -> Bool) {}
+}
+"#);
     swift_sources!(swift; selected.pointer => [
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!reorder, "final"))
     ]
@@ -1136,8 +1156,8 @@ struct MacPointerInput {
 @inline(__always) func applyMacPointerTarget(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32) {}
 "#);
     swift.push_str("extension ExactWindow {\n  override func sendEvent(_ event: NSEvent) {\n");
-    let routing = replay_keys || selected.editor_keys || selected.pointer || selected.shortcuts;
-    swift_sources!(swift; routing => [
+    let keys = replay_keys || selected.editor_keys || selected.shortcuts;
+    swift_sources!(swift; keys || selected.pointer || selected.hover => [
         "    if let host = sessionView, let session = host.session {\n",
         optional(selected.opening_keys, "      if host.openingKeys.hold(event, host) { return }\n"),
         optional(selected.shortcuts, r#"      // Window delivery bypasses the menu bar. Queue a matched command by identity
@@ -1149,7 +1169,7 @@ struct MacPointerInput {
       }
 "#),
         r#"      if host.shortcutInput.hold(event, session) { return }
-      if host.pointerInput.route(host, event) { return }
+      if host.routePointer(event, from: self) { return }
       if routeAppEditorKey(host, self, event) { return }
     }
 "#
