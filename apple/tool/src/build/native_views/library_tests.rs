@@ -274,7 +274,7 @@ fn rust_providers_join_an_app_with_other_unwinders() {
         let cache = tempfile::tempdir().unwrap();
         let cache_path = cache.path().canonicalize().unwrap();
         let config = format!(
-            "[source.crates-io]\nreplace-with = 'local'\n[source.local]\ndirectory = {:?}\n",
+            "[source.crates-io]\nreplace-with = 'offline'\n[source.offline]\ndirectory = {:?}\n",
             cache_path.join("registry/src/cache")
         );
         write(
@@ -411,7 +411,7 @@ int objc(void) {
     let contains = |text: &str| host.windows(text.len()).any(|w| w == text.as_bytes());
     assert!(contains("modules/first/rust/lib.rs"));
     assert!(contains("modules/second/rust/lib.rs"));
-    assert!(contains("~/.cargo/registry/src/cache/labels/src/lib.rs"));
+    assert!(contains("cargo/registry/src/cache/labels/src/lib.rs"));
     assert!(!contains(&std::env::var("CARGO_HOME").unwrap()));
     assert!(!contains(&app.file_name().unwrap().to_string_lossy()));
     assert!(!contains(&std::env::var("HOME").unwrap()));

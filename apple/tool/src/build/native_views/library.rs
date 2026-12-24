@@ -262,8 +262,8 @@ impl Library {
         let mut folders: Vec<_> = home.into_iter().map(|path| (path, "~")).collect();
         if let Some(cache) = cache.filter(|path| !path.as_os_str().is_empty()) {
             let cache = self.directory.join(cache);
-            folders.extend(cache.canonicalize().map(|path| (path, "~/.cargo")));
-            folders.push((cache, "~/.cargo"));
+            folders.extend(cache.canonicalize().map(|path| (path, "cargo")));
+            folders.push((cache, "cargo"));
         }
         folders.push((local::rust::home(&self.directory, &self.inputs)?, ""));
         // Rust uses the last match. Keep the source mapping last when the roots coincide.
