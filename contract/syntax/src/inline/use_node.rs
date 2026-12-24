@@ -208,7 +208,7 @@ fn refuse_recursion(ctx: &mut Ctx<'_>, name: &str, at: usize, span: crate::Span)
     };
     ctx.refuse(
         "syntax-inline-depth",
-        format!("component `{name}` uses itself{via}: a component cannot recurse (LLP 1017.002); draw a tree's levels as rows of a `for` over its flattened list"),
+        format!("component `{name}` uses itself{via}: a component cannot recurse; draw a tree's levels as rows of a `for` over its flattened list"),
         span,
     );
 }

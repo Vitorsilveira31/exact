@@ -671,12 +671,16 @@ fn write(app: &Path, files: &[(&str, &str)]) {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn a_manifest_names_each_local_crate() {
+fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
     let app = tempfile::tempdir().unwrap();
     let app = app.path();
     // Cargo treats `outer` as a crate that it downloaded.
-    let source = "[source.crates-io]\nreplace-with = \"folder\"\n\
-                  [source.folder]\ndirectory = \"crates\"\n";
+    let source = |folder: &str| {
+        format!(
+            "[source.crates-io]\nreplace-with = \"folder\"\n\
+             [source.folder]\ndirectory = {folder:?}\n"
+        )
+    };
     let patch = |path: &str| format!("[patch.crates-io]\ninner = {{ path = {path:?} }}\n");
     let lock = format!(
         "version = 4\n{}{}dependencies = [\"outer\"]\n{}\
@@ -687,26 +691,31 @@ fn a_manifest_names_each_local_crate() {
         locked("outer")
     );
     let uses = |name: &str| format!("[dependencies]\n{name} = \"1\"\n");
+    let outer = package("outer") + &uses("inner");
+    for folder in ["", "modules/notes/rust"] {
+        write(
+            &app.join(folder),
+            &[
+                ("crates/outer/Cargo.toml", &outer),
+                ("crates/outer/.cargo-checksum.json", "{\"files\":{}}"),
+                ("crates/outer/src/lib.rs", "pub use inner::WORD;"),
+            ],
+        );
+    }
     write(
         app,
         &[
             ("modules/notes/rust/Cargo.lock", &lock),
-            (
-                "crates/outer/Cargo.toml",
-                &(package("outer") + &uses("inner")),
-            ),
-            ("crates/outer/.cargo-checksum.json", "{\"files\":{}}"),
-            ("crates/outer/src/lib.rs", "pub use inner::WORD;"),
             ("inner/Cargo.toml", &package("inner")),
             ("inner/src/lib.rs", "pub const WORD: &str = \"a\";"),
         ],
     );
-    let build = |config: &str, manifest: &str| {
+    let build = |config: String, manifest: &str| {
         let manifest = package("notes") + &uses("outer") + manifest;
         write(
             app,
             &[
-                (".cargo/config.toml", config),
+                (".cargo/config.toml", &config),
                 ("modules/notes/rust/Cargo.toml", &manifest),
             ],
         );
@@ -714,12 +723,21 @@ fn a_manifest_names_each_local_crate() {
         let library = library(app, "notes", &provider);
         library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
     };
-    let error = build(&(source.to_owned() + &patch("inner")), "").unwrap_err();
-    assert!(
-        error.contains("inner/src/lib.rs, which the release does not cover"),
-        "{error}"
-    );
-    build(source, &patch("../../../inner")).unwrap();
+    let inside = source("modules/notes/rust/crates");
+    let local = patch("../../../inner");
+    for (file, config, manifest) in [
+        ("inner", inside.clone() + &patch("inner"), ""),
+        ("crates/outer", source("crates"), local.as_str()),
+    ] {
+        let error = build(config, manifest).unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "{file}/src/lib.rs, which the release does not cover"
+            )),
+            "{error}"
+        );
+    }
+    build(inside, &local).unwrap();
 }
 
 #[cfg(target_os = "macos")]
@@ -781,7 +799,7 @@ fn a_dependency_generates_code_from_its_own_files() {
 }
 
 #[test]
-fn remapping_prefers_the_nearest_folder_and_the_sources_on_a_tie() {
+fn the_app_names_no_folder_of_the_developer() {
     let app = tempfile::tempdir().unwrap();
     let mut library = library(app.path(), "notes", PROVIDER);
     let home = app
@@ -792,14 +810,34 @@ fn remapping_prefers_the_nearest_folder_and_the_sources_on_a_tie() {
         .unwrap()
         .to_owned();
     library.inputs.insert(home.join("words/Cargo.toml"));
-    let flags = library.shorter_paths(Some(home.clone()), None).unwrap();
-    assert!(flags.ends_with(&format!("--remap-path-prefix={}=", home.display())));
+    let variables = [("HOME".into(), home.clone().into_os_string())].into();
+    let flags = library
+        .shorter_paths("/target".as_ref(), "/rust", &variables)
+        .unwrap();
+    let source = format!("--remap-path-prefix={}=", home.display());
+    let rules: Vec<_> = flags
+        .split('\u{1f}')
+        .filter(|s| s.starts_with(&source))
+        .collect();
+    assert_eq!(rules.last(), Some(&source.as_str()));
     library.inputs.insert("/crates/words/Cargo.toml".into());
-    let flags = format!(
-        "--remap-path-prefix=/=\u{1f}--remap-path-prefix={}=~",
-        home.display()
+    let variables = [("HOME", "/developer"), ("CARGO_HOME", "/cache")];
+    let flags = library.shorter_paths(
+        "/developer/target".as_ref(),
+        "/toolchains/stable",
+        &variables
+            .map(|(name, value)| (name.into(), value.into()))
+            .into(),
     );
-    assert_eq!(library.shorter_paths(Some(home), None).unwrap(), flags);
+    let expected = [
+        "/=",
+        "/cache=cargo",
+        "/developer=~",
+        "/developer/target=target",
+        "/toolchains/stable=rust",
+    ]
+    .map(|folder| format!("--remap-path-prefix={folder}"));
+    assert_eq!(flags.unwrap(), expected.join("\u{1f}"));
 }
 
 #[test]

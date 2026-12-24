@@ -1,16 +1,17 @@
 //! Builds an app's Rust provider and connects it to the module's Swift (LLP 1172.008.003 D3).
 use super::local::Build;
-use crate::build::{core_product, swift_args, world};
+use crate::build::{core_product, paths::cargo_home, swift_args, world};
 use crate::tool_command;
 use exact_module_schema::{codegen, local, ModuleSchema};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Command, Stdio},
 };
 
 const SWIFT: &str = include_str!("../../../../native-views/ModuleWorker.swift");
@@ -176,7 +177,6 @@ impl Library {
         let name = format!("exact_{}", self.package().replace('-', "_"));
         let stage = cache.join(module);
         fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
-        // Cargo runs in the provider's folder, where its toolchain file and configuration are.
         let stage = stage.canonicalize().map_err(|e| e.to_string())?;
         let source = self.source().canonicalize().map_err(|e| e.to_string())?;
         let quoted = format!("{:?}", source.display().to_string());
@@ -192,16 +192,22 @@ impl Library {
         )?;
         keep(&stage.join("api.rs"), &self.api)?;
         keep(&stage.join("worker.rs"), WORKER)?;
-        let mut cargo = tool_command("cargo");
-        let variables = std::env::vars_os();
-        let cache = std::env::var_os("CARGO_HOME").map(PathBuf::from);
-        let flags = self.shorter_paths(std::env::home_dir(), cache)?;
+        let variables: BTreeMap<_, _> = std::env::vars_os()
+            .filter(|(name, _)| name.to_str().is_some_and(passes))
+            .collect();
+        // Work in the provider's folder, where its toolchain file and configuration are.
+        let tool = |program: &str| {
+            let mut tool = tool_command(program);
+            tool.env_clear()
+                .envs(&variables)
+                .current_dir(&self.directory);
+            tool
+        };
+        let rust = self.run(tool("rustc").args(["--print", "sysroot"]), target)?;
         let target_dir = stage.with_file_name("target");
         let folder = toml::Value::String(target_dir.display().to_string());
+        let mut cargo = tool("cargo");
         cargo
-            .env_clear()
-            .envs(variables.filter(|(name, _)| name.to_str().is_some_and(passes)))
-            .current_dir(&self.directory)
             .args(["rustc", "--lib", "--release", "--target", target])
             .args(["--message-format=json-render-diagnostics", "--config"])
             .arg("profile.release.panic=\"unwind\"")
@@ -214,12 +220,14 @@ impl Library {
             .arg("--target-dir")
             .arg(&target_dir)
             // Cargo then takes no flag, compiler or wrapper from a configuration file.
-            .env("CARGO_ENCODED_RUSTFLAGS", flags)
+            .env(
+                "CARGO_ENCODED_RUSTFLAGS",
+                self.shorter_paths(&target_dir, rust.trim_end(), &variables)?,
+            )
             .env("RUSTC", "rustc")
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "")
-            .env("IPHONEOS_DEPLOYMENT_TARGET", minimum)
-            .stderr(Stdio::inherit());
+            .env("IPHONEOS_DEPLOYMENT_TARGET", minimum);
         if self.directory.join("Cargo.toml").exists() {
             let lock = fs::read_to_string(self.directory.join("Cargo.lock"));
             keep(&stage.join("Cargo.lock"), &lock.map_err(|e| e.to_string())?)?;
@@ -230,59 +238,81 @@ impl Library {
             "--print=native-static-libs={}",
             libraries.display()
         ));
-        let output = cargo.output().map_err(|e| match e.kind() {
-            ErrorKind::NotFound => format!(
-                "{} needs Rust. Install it from https://rustup.rs and run rustup target add {target}",
-                self.directory.display()
-            ),
-            _ => format!("cannot run cargo: {e}"),
-        })?;
-        if !output.status.success() {
-            return Err(format!(
-                "{} did not build for {target} (Cargo's output is above)",
-                self.directory.display()
-            ));
-        }
-        let messages = String::from_utf8_lossy(&output.stdout);
+        let messages = self.run(&mut cargo, target)?;
         let archive = core_product::artifact_archive(&messages, &name)
             .ok_or("Cargo did not report the provider's library")?;
-        self.check_inputs(&archive.with_extension("d"), &messages, &stage)?;
+        self.check_inputs(&archive.with_extension("d"), &messages, &stage, &variables)?;
         let libraries =
             fs::read_to_string(&libraries).map_err(|e| format!("{}: {e}", libraries.display()))?;
         Ok((archive, libraries))
     }
 
-    /// The flags that keep the developer's folders out of the app. Rust writes the path of a
-    /// source beside each check that can panic.
+    fn run(&self, command: &mut Command, target: &str) -> Result<String, String> {
+        let folder = self.directory.display();
+        let output = command.stderr(Stdio::inherit()).output();
+        let output = output.map_err(|e| match e.kind() {
+            ErrorKind::NotFound => format!(
+                "{folder} needs Rust. Install it from https://rustup.rs and run rustup target add {target}"
+            ),
+            _ => format!("cannot run Rust: {e}"),
+        })?;
+        if !output.status.success() {
+            return Err(format!(
+                "{folder} did not build for {target} (Rust's output is above)"
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// The flags that keep the developer's folders out of the app, where `rust` is the folder of
+    /// the toolchain. Rust writes the path of a source beside each check that can panic.
     fn shorter_paths(
         &self,
-        home: Option<PathBuf>,
-        cache: Option<PathBuf>,
+        target_dir: &Path,
+        rust: &str,
+        variables: &BTreeMap<OsString, OsString>,
     ) -> Result<String, String> {
-        let mut folders: Vec<_> = home.into_iter().map(|path| (path, "~")).collect();
-        if let Some(cache) = cache.filter(|path| !path.as_os_str().is_empty()) {
-            let cache = self.directory.join(cache);
-            folders.extend(cache.canonicalize().map(|path| (path, "cargo")));
-            folders.push((cache, "cargo"));
-        }
-        folders.push((local::rust::home(&self.directory, &self.inputs)?, ""));
+        let sources = local::rust::home(&self.directory, &self.inputs)?;
+        let cache = cargo_home(&self.directory, variables);
+        let mut folders = vec![
+            (Some(target_dir.to_owned()), "target"),
+            (Some(rust.into()), "rust"),
+            (
+                cache.as_ref().and_then(|dir| dir.canonicalize().ok()),
+                "cargo",
+            ),
+            (cache, "cargo"),
+            (variables.get(OsStr::new("HOME")).map(PathBuf::from), "~"),
+            (Some(sources), ""),
+        ];
         // Rust uses the last match. Keep the source mapping last when the roots coincide.
         folders.sort_by(|a, b| a.0.cmp(&b.0));
         folders.dedup();
-        let flags = folders
-            .iter()
-            .map(|(from, to)| format!("--remap-path-prefix={}={to}", from.display()));
+        let flags = folders.iter().filter_map(|(from, to)| {
+            let from = from.as_ref()?.display();
+            Some(format!("--remap-path-prefix={from}={to}"))
+        });
         Ok(flags.collect::<Vec<_>>().join("\u{1f}"))
     }
 
     /// The app's release records what the provider builds from, so Cargo may read nothing else.
-    fn check_inputs(&self, record: &Path, messages: &str, stage: &Path) -> Result<(), String> {
+    fn check_inputs(
+        &self,
+        record: &Path,
+        messages: &str,
+        stage: &Path,
+        variables: &BTreeMap<OsString, OsString>,
+    ) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
         let known = present(&self.inputs);
-        // The record leaves out a local crate that only a downloaded one uses.
-        let crates = core_product::artifacts(messages, "path+").filter_map(|row| {
-            let local = row["package_id"].as_str()?.starts_with("path+");
-            local.then(|| row["target"]["src_path"].as_str().map(PathBuf::from))?
+        // The lock pins the crates in these folders. Cargo's record leaves out others that it takes
+        // for downloads, such as vendored ones, and those that only a download uses.
+        let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
+        let downloads = ["registry/src", "git/checkouts"].map(|folder| cargo.join(folder));
+        let crates = core_product::artifacts(messages, "").filter_map(|row| {
+            let source = PathBuf::from(row["target"]["src_path"].as_str()?);
+            let pinned = downloads.iter().any(|folder| source.starts_with(folder));
+            (!pinned).then_some(source)
         });
         let read = recorded(&text).chain(crates);
         let read = read.filter(|path| path.is_absolute() && !path.starts_with(stage));
@@ -290,7 +320,7 @@ impl Library {
             let files = present(&local::rust::named(&path)?);
             if let Some(file) = files.difference(&known).next() {
                 return Err(format!(
-                    "{} reads {}, which the release does not cover. Keep the file in the crate that reads it, and name each local crate in Cargo.toml",
+                    "{} reads {}, which the release does not cover. Keep the file in the crate that reads it, name each local crate in Cargo.toml, and keep vendored crates in the provider's folder",
                     self.directory.display(),
                     file.display()
                 ));
