@@ -504,6 +504,7 @@ grow = [
   [52, "The web publisher follows pane keys through conditions and component props so covered pages stay inert and browser history restores focus inside the active page."],
   [289, "The web publisher shares repeated component arguments, loop keys and parsed paths while keeping row state independent and refusing invalid edits after reload."],
   [8, "A published button is as wide as the longest title it can show before any script runs."],
+  [123, "Web menus focus the requested item even when it loads later, shared buttons respect toolbar key handlers, and Tab returns to the checked radio or selected tab."],
 ]
 
 [[piece]]
