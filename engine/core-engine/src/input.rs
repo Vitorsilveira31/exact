@@ -893,7 +893,15 @@ where
             NativeEvent::HistorySwipe => self.history_swipe(target, request, value, writes),
             #[cfg(exact_mac_paste)]
             NativeEvent::Paste => {
-                let Some(record) = controls::clipboard_event(value).filter(|_| request == 0) else {
+                #[cfg(not(exact_mac_paste_html))]
+                let record = controls::clipboard_event(value).filter(|_| request == 0);
+                #[cfg(exact_mac_paste_html)]
+                let record = controls::clipboard_html_event(
+                    value,
+                    request,
+                    exact_core_plan::paste_html_required(&self.plan),
+                );
+                let Some(record) = record else {
                     return Verdict::AppRefused;
                 };
                 match listener() {

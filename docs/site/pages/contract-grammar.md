@@ -1400,7 +1400,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 | `DragEvent` | `offsetX`, `offsetY`, `files` (`string[]`, on `drop` only), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `clientX`, `clientY`, `types` (`string[]`), `items` (`DragDataItem[]`) |
 | `DragDataItem` | `index`, `type`, `data` (string) |
 | `ReorderEvent` | `from`, `to` (string) |
-| `ClipboardEvent` | `text` (string), `files` (`string[]`) |
+| `ClipboardEvent` | `text` (string), `files` (`string[]`), `html` (`string?`) |
 | `ToggleEvent` | `oldState`, `newState` (string) |
 | `HistorySwipeEvent` | `phase`, `direction` (string), `amount`, `clientX`, `clientY` |
 | `MediaSessionActionDetails` | `action` (string), `seekOffset`, `seekTime`, `fastSeek` (bool) |

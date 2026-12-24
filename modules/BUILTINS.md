@@ -328,6 +328,25 @@ component App:
     button "Copy code" press=copy
 ```
 
+## Read the HTML of a paste
+
+On macOS, a `paste=` handler can read the HTML that the reader copied beside
+its text, such as the address of a link. `e.html` is `none` for a copy
+without HTML, for one over 1 MiB, and for Paste and Match Style. The field
+still inserts plain text.
+
+```contract
+component App:
+  state fragment = ""
+  action pasted(e: ClipboardEvent):
+    fragment = match e.html { case some(html) => html, case none => "" }
+  view:
+    textarea aria-label="Article" paste=pasted
+```
+
+Any app can put any HTML on the clipboard. Parse the string as data. Do not
+load it as a page or run it.
+
 ## Open a window
 
 `openWindow(location)` opens a route in its own window. Declare `routes`

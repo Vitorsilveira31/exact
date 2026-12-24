@@ -30,6 +30,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_popovers)");
     println!("cargo:rustc-check-cfg=cfg(exact_selection_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paste)");
+    println!("cargo:rustc-check-cfg=cfg(exact_mac_paste_html)");
     println!("cargo:rustc-check-cfg=cfg(exact_composition)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_text)");
     println!("cargo:rustc-check-cfg=cfg(exact_dynamic_slider_text)");
@@ -80,6 +81,7 @@ fn main() {
         && env::var_os("EXACT_ORIGIN_CODE").is_none()
     {
         println!("cargo:rustc-cfg=exact_mac_paste");
+        println!("cargo:rustc-cfg=exact_mac_paste_html");
     }
     if general {
         println!("cargo:rustc-cfg=exact_dynamic_host");
