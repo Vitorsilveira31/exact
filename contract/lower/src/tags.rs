@@ -436,8 +436,6 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "ratechange" => Handler("ratechange"),
         "volumechange" => Handler("volumechange"),
         "error" => Handler("error"),
-        // A `video` entered or left full screen (`requestFullscreen`, the
-        // platform's own controls); the payload says which.
         "fullscreenchange" => Handler("fullscreenchange"),
         // An `image` floated or stopped floating in picture in picture
         // (`requestPictureInPicture`, LLP 1042 §9).
