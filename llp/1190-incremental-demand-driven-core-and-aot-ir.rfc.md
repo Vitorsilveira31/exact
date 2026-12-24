@@ -782,7 +782,7 @@ the physical origin. It refuses a reversed direction on the port itself
 (`layout.reverse-scroll`) at admission for known values and before layout for
 open values. A reversed row or column can sit inside the port.
 
-**Transactional layout seam.** `exact-core` owns no layout solver. A session with a node holds one `LayoutDriver` (`engine/core/src/layout_seam/driver.rs`), which its links construct over the LLP 1186 solvers the plan's boxes use (`exact-core-layout`), and every frame the core publishes comes from it. Each root is the one child of a viewport box the driver keeps for it: a positioned block of the root's offer, left to right. A root is therefore placed as the pinned browser places a body's one child, in flow at the origin or at its own insets when it is absolutely positioned, and a root's own direction orders its content without placing it. The seam tells the driver each box a turn mounts, unmounts, moves, restyles or retexts and each root's offer, and asks it to `flush` before a layout read and at publication. The general driver keeps one LLP 1186 layout job and its release queue for the session. A flush yields to the seam after each budget, and the seam polls commit or rollback to completion in the same turn. It applies each edit to the job's tree inside the job's transaction, revalidates from the edited boxes up to the lowest boundary whose answer to its parent is unchanged (LLP 1186 §3.4), and emits a delta, the box's rectangle in its parent, its baseline, its first line's baseline, whether it participates and its scroll extent, in 1/64 px, only for a box whose settled geometry changed since the last flush. The seam installs each delta in the box's row through its first-write journal. A scroll container's extent is the reachable overflow of its accepted fragment in scrollport coordinates, journaled with the frame. Retained solver state is the driver's: the job's tree, caches, observations and accepted root, and the driver's record of each box, are written only through the job's transaction and the driver's undo log, which `begin` opens with the turn. `rollback` replays both in reverse and returns the number of records replayed; `commit` seals them without a solve. What a box's layout depends on outside its own style is settled again when that changes: a button box takes its contents' width under a block and fills under a flex container, so a parent whose display changes lays its button boxes out again. A frame is published when anything the scene reads of it changes, the first line's baseline included, though the box's size and clamped baseline stand. A refusal by a solver crosses the seam under its name: the driver maps it to a `LayoutRefusalKey` (`layout.grid-track-limit`, `layout.positioned-block-alignment`, `layout.writing-mode`, `layout.solver.flex`, `.grid`, `.inline` and `.columns` for a solver the product does not link, and `layout.space`, `layout.fragmentation`, `layout.length`, `layout.measured-leaf` and `layout.node`), the session refuses the turn with that key, and admission refuses by the same key a plan that shows it statically: a bare grid of more children than the solver's 4,096 tracks, and an absolutely positioned box with its own alignment in a block. An action or delivery refused by the solver keeps the key by the turn's index (`CoreEngine::refusal`), beside the verdict the engine interface reports, which says only that the commit was refused. When the root navigation handler refuses an open this way, the host receives the same solver key and repair guidance as at launch. Other failures retain their verdict. A product links the solvers its boxes' display forms name, flex with the resumption of a kept column only where a box may be a column; a text, field or native button is a measured leaf whatever display it declares, and names none. A native button's children are captions, which no solver lays out; when the button is removed each becomes a root, and a caption it holds becomes that root's child. A button box's sizing rule is read from the box its solver places it in, a root's viewport (a block) included. The session's journal holds the published rows and the driver's log holds the solver state; neither holds the other's bytes, and a refused turn replays both. Intermediate query scratch uses turn-local storage. A refusal after an `into_view` or layout query leaves the next ordinary layout consistent with the restored document.
+**Transactional layout seam.** `exact-core` owns no layout solver. A session with a node holds one `LayoutDriver` (`engine/core/src/layout_seam/driver.rs`), which its links construct over the LLP 1186 solvers the plan's boxes use (`exact-core-layout`), and every frame the core publishes comes from it. Each root is the one child of a viewport box the driver keeps for it: a positioned block of the root's offer, left to right. A root is therefore placed as the pinned browser places a body's one child, in flow at the origin or at its own insets when it is absolutely positioned, and a root's own direction orders its content without placing it. The seam tells the driver each box a turn mounts, unmounts, moves, restyles or retexts and each root's offer, and asks it to `flush` before a layout read and at publication. The general driver keeps one LLP 1186 layout job and its release queue for the session. A flush yields to the seam after each budget, and the seam polls commit or rollback to completion in the same turn. It applies each edit to the job's tree inside the job's transaction, revalidates from the edited boxes up to the lowest boundary whose answer to its parent is unchanged (LLP 1186 §3.4), and emits a delta, the box's rectangle in its parent, its baseline, its first line's baseline, whether it participates and its scroll extent, in 1/64 px, only for a box whose settled geometry changed since the last flush. The seam installs each delta in the box's row through its first-write journal. A scroll container's extent is the reachable overflow of its accepted fragment in scrollport coordinates, journaled with the frame. Retained solver state is the driver's: the job's tree, caches, observations and accepted root, and the driver's record of each box, are written only through the job's transaction and the driver's undo log, which `begin` opens with the turn. `rollback` replays both in reverse and returns the number of records replayed; `commit` seals them without a solve. What a box's layout depends on outside its own style is settled again when that changes: a button box takes its contents' width under a block and fills under a flex container, so a parent whose display changes lays its button boxes out again. A frame is published when anything the scene reads of it changes, the first line's baseline included, though the box's size and clamped baseline stand. A refusal by a solver crosses the seam under its name: the driver maps it to a `LayoutRefusalKey` (`layout.grid-track-limit`, `layout.writing-mode`, `layout.solver.flex`, `.grid`, `.inline` and `.columns` for a solver the product does not link, and `layout.space`, `layout.fragmentation`, `layout.length`, `layout.measured-leaf` and `layout.node`), the session refuses the turn with that key, and admission refuses by the same key a plan that shows it statically: a bare grid of more children than the solver's 4,096 tracks. An action or delivery refused by the solver keeps the key by the turn's index (`CoreEngine::refusal`), beside the verdict the engine interface reports, which says only that the commit was refused. When the root navigation handler refuses an open this way, the host receives the same solver key and repair guidance as at launch. Other failures retain their verdict. A product links the solvers its boxes' display forms name, flex with the resumption of a kept column only where a box may be a column; a text, field or native button is a measured leaf whatever display it declares, and names none. A native button's children are captions, which no solver lays out; when the button is removed each becomes a root, and a caption it holds becomes that root's child. A button box's sizing rule is read from the box its solver places it in, a root's viewport (a block) included. The session's journal holds the published rows and the driver's log holds the solver state; neither holds the other's bytes, and a refused turn replays both. Intermediate query scratch uses turn-local storage. A refusal after an `into_view` or layout query leaves the next ordinary layout consistent with the restored document.
 
 The driver publishes a leaf's first-line baseline even if its box baseline
 stays fixed. It reads the current source's measurement at flush and rolls
@@ -1395,30 +1395,41 @@ Window hooks keep their own accounting. With a 91-item selection projected
 to flags, changing two flags skips 89 three-node rows even when the header
 appears or disappears (`selection_reuses_unchanged_items_beside_a_conditional_header`).
 
-A keyed item can also keep the children of a conditional container.
-The item owns no local slots and contains just one two-way conditional.
-Each arm has one fixed container and can own local slots. When the item
-needs work, evaluate the condition and the selected container again.
-A change of item value or arm discards the saved children. So does any
-local write during this replay, since an event handler can capture an
-enclosing local without reading it for display. A partially rendered
-item keeps its place in the loop and places its changed children inside
-the container. The hover case skips at least 13 nodes on a display
-change beside a conditional header and agrees with a full render after
-switching arms (`a_display_change_after_hover_reuses_clean_children`).
+During a whole render, a keyed item with one container can keep that
+container's children independently. A direct row of plain leaves keeps
+just the row's subscriptions. An item and any chain of conditions
+leading to its container occupy one span in the parent. Evaluate the
+conditions and container again when the item needs work. Place changed
+children in the container's own collection.
+
+When a route loop shares the region with an empty-state condition,
+extending a reply skips the loop over 500 earlier messages. Each press
+runs 22 bindings and makes nine key comparisons
+(`growing_a_reply_skips_the_previous_messages_inside_a_route`).
+When the route loop is the root's only content, the engine still
+renders each changed route entry in full.
+
+A change of item value, position or selected arm discards the saved
+children. A write to a local discards them at the frame that owns the
+local because handlers can capture it without reading it for display.
+Editing one counter leaves the other five mounted with their handlers,
+and moving the page preserves the count at its new position
+(`a_local_edit_skips_the_other_rows_but_rebinds_its_own_buttons`).
+The hover case skips at least 13 nodes on a display change beside a
+conditional header and agrees with a full render after switching arms
+(`a_display_change_after_hover_reuses_clean_children`).
 
 A window beside the loop keeps its own charge and subscriptions. In a
 30-item loop, changing two flags skips the other 28 three-node rows.
-A chain of conditions occupies one span. Follow each selected arm
-while it has no local slots and contains just the next condition or
-one container. The container can keep its children while the full arm
-address matches. Switching arms discards the old subscriptions and
-handler addresses. A page label change skips a header and three
-two-node rows, including after replacing an item or reopening the arm
+A page label change skips a header and three two-node rows, including
+after replacing an item or reopening the arm
 (`a_guard_that_stays_on_the_same_arm_keeps_its_rows`).
-A component with one container can keep its children separately
-if its arguments are lazy or it has no arguments or local
-slots. A window that can affect tab selection still supplies its rows’
+A component call can keep children separately when its body has a
+single container as its root. The call must evaluate its arguments
+lazily or have neither arguments nor local slots. A guarded call
+skips eight labels until the enclosing item changes under the same key
+(`a_guarded_component_reuses_rows_until_the_enclosing_item_changes`).
+A window that can affect tab selection still supplies its rows’
 panel facts. Check reachable component definitions and slot fills at mount.
 
 A mounted window row can recheck up to 16 bindings and conditions in the
@@ -1434,7 +1445,10 @@ When a stateless row has one wrapper with invariant fields and one
 conditional child, a changed cell can leave the wrapper empty. Recheck
 the guard with the current item and index. Keep the wrapper only if the
 guard still selects the empty arm and reads the same cells. A short
-circuit can change those reads while the result stays false. Moving a
+circuit can change those reads while the result stays false. Each row
+records its own first branch. A nested loop's last row can be empty
+while the enclosing page still has content
+(`an_empty_last_row_does_not_make_the_whole_page_empty`). Moving a
 91-page strip from page zero to page one keeps all 88 pages outside both
 preview bands. Check both root shapes against complete scene deltas with
 `cargo test -p exact-core-plan --lib sibling_tests`.
@@ -1609,6 +1623,12 @@ A keyed region that is a node's only content inside an occurrence is kept the sa
 
 Outside a native catalogue the engine adapter builds each revision itself, numbered as the scene producer numbers it. A pending delta that only updates rows rebuilds each updated node's record and side rows beside the last projection, without changing it, and publishes exactly the records and side rows that differ against the acknowledged revision, in the order the comparison of whole projections gives them: records in preorder, side rows by table and key, removals by table and then key. A record is compared without its child list, which an update keeps; a changed record is published with its children, as the wire carries them. The rebuilt rows enter the last projection only once their revision is published, so a publication refused partway or by the scene leaves the projection, its origins and the host numbers as they were, and the retry equals a clean control's. A delta that creates, removes or moves nodes, or a route change, is published from its records the same way: each created subtree is projected from the reader, each parent whose child order changed is published with its new child list, each updated row as above, and the projection's items, kept in preorder, take each parent's changed children as splices, the rows after each moving by its length. A parent's children on the heaviest increasing run of their old places stay where they are, a child holding another changed parent outweighing all its siblings, and each gap between two that stay is one splice, so a child that stays, and what changes inside it, is outside every splice of its parent; every splice takes its held rows before any splice moves them, so a child can leave one gap of its parent for another. Of two splices at one place, the first is an insertion at the end of a deeper parent's children, whose subtree ends where the other begins. Each created record is numbered when it is staged, in the order a walk of the whole projection issues numbers (a node's children when the node is visited in the new preorder), and the numbers are recorded only when the revision is published; the installation visits each run and, while the runs before them change the length, the rows after it, and no row between runs that keep it. A region ends where the changes in length cancel. If they never cancel, the last region includes the shifted tail. Size each region first and collect its replacement rows directly in one buffer. Read every source before installing any region because a moved child can come from another region. Install each region in one splice and visit its new range once to index the moved rows. Check with `splice_regions_preserve_moves_and_visit_only_displaced_rows`. A navigation key adds a node to one published row: the entry of the visit whose id the key is names the first node in preorder carrying that key below a back action, and that back action's node as its outlet; the navigation root has an implied back action, so in Notes every visit's column is its entry's node and the root its outlet. The projection keeps the nodes with a back action and the keyed nodes below one, by node and by key, so a push, a pop or a route change recomputes the entries from the router's rows and those nodes alone, in the new preorder. Five changes still publish from the projection compared with the acknowledged tables, which are held once and never copied: a back action added to or removed from a node that stays, which moves the outlet of every keyed node below it; a node moved to another parent; a node joining or leaving the root list; two splices that overlap, or at one place where the first is not an insertion at the end of a deeper parent's children, which only a walk orders; and a parent whose children change while another parent's splice moves or removes it, whose own splice's place is among the moved rows: two children holding changed parents whose order changes. A row that has, or is held as having, a navigation key or back action is the structural builder's even when its update only clears one, so the kept nodes stay those a walk finds. `table_work` counts each such revision, and no measured turn makes one. Acknowledging retires the revision in flight in constant work; the core's reader then releases the pages the revision replaced, which is the size of the revision. The snapshot that input acceptance reads holds each published revision's node records, tree and navigation entries, which are all a shown target's acceptance reads (its generation and flags, its ancestors and the entries that cover it), and no other side table, so applying a change to it costs the change and the entries; it can defer up to 64 deltas until the next read. One delta behind is applied as it is. Several are applied one by one in a product whose deltas only update rows, which links no fold, and otherwise, where a plan can create, remove or move a node after boot or change its route, as the one change they make: for each node and each navigation entry the last record or removal that names it, and the last roots, so that a node or an entry made and removed again is not named, one removed is removed at the generation held, and one at another generation replaces the one held. A development build applies the deltas one by one beside the folded change and holds it to them. A read after a press, its reply and Back applies one change where it applied three revisions: 42,000 instructions against 87,000 at 1,000 notes, and 25,000 on the current engine. A native catalogue holds composition text in the tables it publishes and keeps the whole-table producer and its full snapshot.
 
+In Tier 2 the paragraph carries the glyph lines for all its runs. A
+structural delta rebuilds the text ancestors of each updated row and
+each parent whose children changed. Check the glyph text and the whole
+projection after both insertion and removal with
+`RUSTFLAGS='--cfg exact_native --cfg exact_tier2_text' cargo test -p exact-core-engine --test all contract::text::paragraph_refreshes`.
+
 Installing a removal retires the published row, its scroll offset and
 both directions of its reused slot’s host number mapping. A whole
 projection checks each retained slot against the reader’s generation
@@ -1698,7 +1718,14 @@ A native refill can reuse navigation rows when the edits leave the
 routes, visited entries, back actions, headers and named targets unchanged.
 If the engine cannot establish that, rebuild the projection. The
 `refill_equivalence` tests compare both paths through scrolling, height
-changes, a route push and a tab badge update.
+changes, a route push, and a tab's badge and title.
+
+An edit that can be published in place without bars asks the same of its
+rows beside them. If none lies where a bar reads and none changed its name,
+role, symbol, disabled state or another property that a bar could read,
+publish the rows alone. The cost of that must not depend on the length of
+the page
+(`an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length`).
 
 The `hidden_bar_list` tests require the same counts of comparisons,
 bytes copied and sites projected when unrelated labels grow from two
