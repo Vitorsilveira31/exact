@@ -188,18 +188,17 @@ impl Library {
                 cargo.env_remove(name);
             }
         }
-        // Cargo's record then has a relative path for what the build makes in this folder, and
-        // an absolute one for each input, whatever a configuration file says.
         let target_dir = stage.with_file_name("target");
-        for key in ["build-dir", "dep-info-basedir"] {
-            let folder = toml::Value::String(target_dir.display().to_string());
-            cargo.arg("--config").arg(format!("build.{key}={folder}"));
-        }
+        let folder = toml::Value::String(target_dir.display().to_string());
         cargo
             .current_dir(&self.directory)
             .args(["rustc", "--lib", "--release", "--target", target])
             .args(["--message-format=json-render-diagnostics", "--config"])
             .arg("profile.release.panic=\"unwind\"")
+            // Cargo's record then has a relative path for what the build makes in this folder,
+            // and an absolute one for each input, whatever a configuration file says.
+            .args(["--config", &format!("build.build-dir={folder}")])
+            .args(["--config", &format!("build.dep-info-basedir={folder}")])
             .arg("--manifest-path")
             .arg(stage.join("Cargo.toml"))
             .arg("--target-dir")
