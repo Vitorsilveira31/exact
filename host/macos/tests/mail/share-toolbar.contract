@@ -20,6 +20,6 @@ component App:
           button "Open notes" press=open testId=`open-${e.name}`
           button "Open again" press=again testId=`again-${e.name}`
           list virtualized=true width=120 height=80 estimated-item-height=40:
-            for i in range(0, 20) key=i:
+            for i in range(20) key=i:
               row height=40:
                 text i
