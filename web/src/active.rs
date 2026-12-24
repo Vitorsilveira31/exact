@@ -967,22 +967,21 @@ pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<Regi
     None
 }
 
-// The row whose key names the visit of a pane. A loop over `[top(nav)]` draws one visit, which
-// no other visit can cover. Its row key still has the visit's number, and Back can give the
-// visit another one, so its state needs the frame too.
-pub(crate) fn pane_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
-    visit_row(plan, node).or_else(|| {
-        let row = plan.repeat_regions(node.arm).next()?;
-        let arms = plan.lexical_arms(node.arm);
-        let key = crate::plan::first_prop(plan, node, PropId::NavigationKey)?;
-        let named = plan.any_instruction(vec![key.expr], |op| {
-            op.op == Opcode::LoadItem && arms.get(op.args[0] as usize).is_some_and(|a| a.1 == row)
-        });
-        let single = plan.any_instruction(vec![list_source(plan, row)?.0], |op| {
-            op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64
-        });
-        (named && single).then_some(row)
-    })
+// A loop over `[top(nav)]` draws one visit, which no other visit can cover. Its row key still
+// has the visit's number, and Back can give the visit another one, so its state needs the frame.
+pub(crate) fn single_visit(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    let row = plan.repeat_regions(node.arm).next();
+    let Some((subject, _)) = row.and_then(|row| list_source(plan, row)) else {
+        return false;
+    };
+    let arms = plan.lexical_arms(node.arm);
+    let item = |op: &Instruction| {
+        op.op == Opcode::LoadItem && arms.get(op.args[0] as usize).map(|arm| arm.1) == row
+    };
+    let top = |op: &Instruction| op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64;
+    crate::plan::first_prop(plan, node, PropId::NavigationKey)
+        .is_some_and(|key| plan.any_instruction(vec![key.expr], item))
+        && plan.any_instruction(vec![subject], top)
 }
 
 pub(crate) fn handler_codes<'a>(
