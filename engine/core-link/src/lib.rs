@@ -1,7 +1,5 @@
-//! The build-time and dynamic side of the core: emit a plan's selected links at build
-//! time, and admit and boot any plan with every link. The kernel's style parser is a
-//! dependency of this crate only, so a generated product, which names only
-//! `exact-core-plan` and its own links, compiles neither.
+//! Admit plans at runtime or emit their links at build time. Generated products use
+//! `exact-core-plan` and the selected links, so they omit this crate and the kernel style parser.
 #![forbid(unsafe_code)]
 use exact_core::layout_seam::Constraints;
 use exact_core_plan::{
