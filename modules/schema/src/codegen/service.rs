@@ -44,7 +44,10 @@ pub(super) fn result(host: &str, op: &OperationDecl) -> Result<String, String> {
             | TypeRef::Named { .. }
     );
     if !op.grants.is_empty() || !supported {
-        return Err(format!("unsupported {host} operation {}", op.name));
+        return Err(format!(
+            "unsupported {host} operation {}. Return a scalar or a record of required scalar fields and reserve grants for present",
+            op.name
+        ));
     }
     Ok(rust_type(&op.result, false))
 }
@@ -81,7 +84,10 @@ pub(super) fn results(host: &str, schema: &ModuleSchema, out: &mut String) -> Re
                         | TypeRef::Float { .. }
                 )
             {
-                return Err(format!("unsupported {host} result field {name}.{}", f.name));
+                return Err(format!(
+                    "unsupported {host} result field {name}.{} for {}. Use required bool, number, string or Id<T> fields",
+                    f.name, op.name
+                ));
             }
             writeln!(
                 out,
@@ -121,14 +127,14 @@ pub(super) fn fields(
             TypeRef::Id { .. } | TypeRef::String { .. } => "as_str().map(str::to_owned)",
             _ => {
                 return Err(format!(
-                    "unsupported {host} argument {}.{}",
+                    "unsupported {host} argument {}.{}. Use bool, number, string or Id<T>",
                     operation, field.name
                 ))
             }
         };
         if field.optional {
             return Err(format!(
-                "optional {host} argument {}.{} is unsupported",
+                "optional {host} argument {}.{} is unsupported. Make it required",
                 operation, field.name
             ));
         }

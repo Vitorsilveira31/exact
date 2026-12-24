@@ -442,6 +442,7 @@ impl Services {
                 Target::Linux => linux_access(&schema)?,
                 _ => LinuxAccess::Plain,
             };
+            exact_module_schema::local::check_operation_modes(plan, &schema)?;
             let data_dir = if schema.kind == exact_module_schema::ModuleKind::AppLocal {
                 let slug = exact_module_schema::local::slug(package)?;
                 app_dir.map(|dir| Arc::<Path>::from(dir.join("modules").join(slug)))
@@ -470,9 +471,6 @@ impl Services {
                     .iter()
                     .find(|o| o.name == plan.str(row.declared))
                     .ok_or_else(|| format!("unlinked operation {source}"))?;
-                if row.live {
-                    return Err(format!("unsupported operation {source}"));
-                }
                 let mut fields = op.args.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
                 fields.sort();
                 let result = match &op.result {
