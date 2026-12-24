@@ -3921,7 +3921,7 @@ grow = [
   [59, "The generator writes the Windows interface of a module from the same declaration as the Linux one, and refuses what Windows cannot run yet."],
   [151, "A standalone iOS app can offer a recording control with a Live Activity and collect the voice note through its existing media actions."],
   [21, "A capture can hand its result to a callback, so that an app answers its page without waiting for the worker."],
-  [356, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
+  [376, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
 [[piece]]

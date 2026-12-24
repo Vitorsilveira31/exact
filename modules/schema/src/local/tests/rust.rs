@@ -1,5 +1,5 @@
 use super::*;
-use crate::local::rust::{inputs, selected, staged_manifest};
+use crate::local::rust::{inputs, named, selected, staged_manifest};
 
 const ID: &str = "local/barcode";
 const PROVIDER: &str = "apps/shop/modules/barcode/rust";
@@ -141,6 +141,28 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
     assert_eq!(alone, record(&repository.0));
     repository.file("apps/shop/.cargo/config.toml", "# changed");
     assert!(alone.check(&record(&repository.0)).is_err());
+}
+
+#[test]
+fn a_release_covers_what_a_build_script_can_read() {
+    let repository = repository();
+    let reader = repository.0.join("crates/reader");
+    repository.file("crates/reader/build.rs", "");
+    // The build refuses the package inside the crate when the script names their folder.
+    for (file, covered, checked) in [
+        ("tests/words.txt", true, true),
+        (".words", true, true),
+        ("Cargo.lock", true, true),
+        ("macros/Cargo.toml", false, true),
+        ("target/debug/out", false, false),
+        (".git/HEAD", false, false),
+    ] {
+        let before = record(&repository.0);
+        repository.file(&format!("crates/reader/{file}"), "");
+        assert_eq!(before != record(&repository.0), covered, "{file}");
+        let named = named(&reader).unwrap();
+        assert_eq!(named.contains(&reader.join(file)), checked, "{file}");
+    }
 }
 
 #[test]

@@ -885,9 +885,12 @@ takes the dependencies, features, patches and `[profile.release]` settings
 from that manifest, and compiles the provider as a static library. It
 ignores `RUSTFLAGS` and the `rustflags` of a Cargo configuration, and
 refuses a build script in the provider’s own package. A dependency’s build
-script can generate code from the files of its crate. The provider compiles
-only inside the app, where `super::api` exists. Put logic that you want to
-test with `cargo test` in a crate of its own.
+script can generate code from the files of its crate. Keep what it reads
+there, because [an update](#check-an-update) does not notice a change to a
+file elsewhere. The build refuses one that the script names in
+`rerun-if-changed`, and cannot see one that it does not name. The provider
+compiles only inside the app, where `super::api` exists. Put logic that you
+want to test with `cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
 its own thread and answers one call at a time. Stop long work when

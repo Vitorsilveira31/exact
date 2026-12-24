@@ -419,6 +419,7 @@ fn a_dependency_generates_code_from_its_own_files() {
             "include!(concat!(env!(\"OUT_DIR\"), \"/words.rs\"));",
         ),
         ("words/list/a.txt", "a"),
+        ("words/tests/a.txt", "a"),
         ("shared/b.txt", "b"),
     ] {
         fs::create_dir_all(app.join(path).parent().unwrap()).unwrap();

@@ -25,7 +25,7 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         return Ok(files);
     }
     let dir = absolute(&child(root, FOLDER)?)?;
-    tree(&dir, &mut files, 0, true)?;
+    tree(&dir, &mut files, 0, foreign)?;
     let mut crates = Vec::new();
     if let Some(mut manifest) = provider_manifest(&dir)? {
         files.insert(child(&dir, "Cargo.lock").map_err(|_| {
@@ -42,8 +42,13 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         if !seen.insert(dir.clone()) {
             continue;
         }
-        tree(&dir, &mut files, 0, false)?;
         let mut manifest = read(&dir)?;
+        let skip = if scripted(&dir, &manifest) {
+            unread
+        } else {
+            uncompiled
+        };
+        tree(&dir, &mut files, 0, skip)?;
         manifest.remove("patch");
         crates.extend(local_crates(&dir, &mut manifest, &mut files)?);
     }
@@ -69,7 +74,7 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
 pub fn named(path: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
     if path.is_dir() {
-        tree(path, &mut files, 0, !path.join("Cargo.toml").exists())?;
+        tree(path, &mut files, 0, generated)?;
     } else {
         files.insert(path.to_owned());
     }
@@ -149,15 +154,20 @@ fn provider_manifest(dir: &Path) -> Result<Option<Table>, String> {
         || (!manifest.contains_key("workspace") && inherits(&Toml::Table(manifest.clone())))
     {
         "cannot inherit from a workspace. Write the value here"
-    } else if match package.and_then(|p| p.get("build")) {
-        Some(script) => script.as_bool() != Some(false),
-        None => dir.join("build.rs").exists(),
-    } {
+    } else if scripted(dir, &manifest) {
         "cannot run a build script. Move it to a crate that this one depends on"
     } else {
         return Ok(Some(manifest));
     };
     Err(format!("{}/Cargo.toml {refusal}", dir.display()))
+}
+
+/// Whether the crate in `dir` has a build script.
+fn scripted(dir: &Path, manifest: &Table) -> bool {
+    match manifest.get("package").and_then(|p| p.get("build")) {
+        Some(script) => script.as_bool() != Some(false),
+        None => dir.join("build.rs").exists(),
+    }
 }
 
 /// Call `visit` with the table, name and value of each dependency that can be a local crate.
@@ -267,10 +277,37 @@ fn inherits(value: &Toml) -> bool {
     }
 }
 
-/// The files of one crate. Another package inside its folder is not part of it, and neither
-/// are the targets that only its own tests build. Take a `whole` folder with those as well,
-/// because a provider can keep vendored crates in its own.
-fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, whole: bool) -> Result<(), String> {
+/// Whether a walk leaves out `path`, which is `depth` folders below its start.
+type Skip = fn(path: &Path, name: &str, depth: u8) -> bool;
+
+/// What is not the provider's in its own folder, where it can also keep crates.
+fn foreign(_: &Path, name: &str, depth: u8) -> bool {
+    (name.starts_with('.') && name != ".cargo")
+        || matches!((depth, name), (0, "target" | "Cargo.lock"))
+}
+
+/// What a crate does not compile: the targets that only its own tests build, and another
+/// package inside its folder.
+fn uncompiled(path: &Path, name: &str, depth: u8) -> bool {
+    foreign(path, name, depth)
+        || matches!((depth, name), (0, "tests" | "benches" | "examples"))
+        || path.join("Cargo.toml").exists()
+}
+
+/// What the build script of a crate reads only if it names a folder: another package inside the
+/// crate. It can read every other file there.
+fn unread(path: &Path, name: &str, depth: u8) -> bool {
+    generated(path, name, depth) || path.join("Cargo.toml").exists()
+}
+
+/// What Git, Finder and Cargo keep in a folder.
+fn generated(path: &Path, name: &str, _: u8) -> bool {
+    matches!(name, ".git" | ".DS_Store")
+        || (name == "target" && path.with_file_name("Cargo.toml").exists())
+}
+
+/// Add the files under `dir` but those that `skip` leaves out.
+fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, skip: Skip) -> Result<(), String> {
     if depth >= 64 {
         return Err(format!("{} is too deep", dir.display()));
     }
@@ -280,9 +317,7 @@ fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, whole: bool) -> Re
     {
         let path = entry.map_err(|e| e.to_string())?.path();
         let name = utf8(&path)?.rsplit(['/', '\\']).next().unwrap_or_default();
-        if (name.starts_with('.') && name != ".cargo")
-            || matches!((depth, name), (0, "target" | "Cargo.lock"))
-        {
+        if skip(&path, name, depth) {
             continue;
         }
         // The build names a file that Cargo read and this list lacks, such as a broken link.
@@ -291,11 +326,8 @@ fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, whole: bool) -> Re
         };
         if info.is_file() {
             files.insert(path);
-        } else if whole
-            || !path.join("Cargo.toml").exists()
-                && !matches!((depth, name), (0, "tests" | "benches" | "examples"))
-        {
-            tree(&path, files, depth + 1, whole)?;
+        } else if info.is_dir() {
+            tree(&path, files, depth + 1, skip)?;
         }
     }
     Ok(())
