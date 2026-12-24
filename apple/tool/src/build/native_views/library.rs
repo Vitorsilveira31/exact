@@ -323,7 +323,8 @@ fn isolate(
     object: &Path,
 ) -> Result<(), String> {
     let calls = ["call", "cancel", "close", "open"].map(|n| format!("_exact_module_{module}_{n}"));
-    let mut select = vec!["-exported_symbol", UNWINDER];
+    // The linker would otherwise add the absolute archive path to its debug map.
+    let mut select = vec!["-S", "-exported_symbol", UNWINDER];
     for call in &calls {
         select.extend(["-u", call, "-exported_symbol", call]);
     }
