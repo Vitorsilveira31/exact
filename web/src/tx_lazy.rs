@@ -302,6 +302,8 @@ pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
         Keycapture => capture_keys,
         _ => false,
     })
+        // A guard decides as the page opens.
+        && plan.route_guards.is_empty()
         && plan.module_events.is_empty()
         && plan.tools.is_empty()
         && plan.sequences.is_empty()

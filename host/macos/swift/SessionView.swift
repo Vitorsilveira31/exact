@@ -997,8 +997,8 @@ final class SessionView: SessionViewBase {
           DispatchQueue.main.asyncAfter(deadline: .now() + delay) { executeNext() }
           return
         case "wait-for", "bench-press":
-          guard let count = value.flatMap(Int.init), (1...5000).contains(count), !parts[1].isEmpty
-          else {
+          let count = value.flatMap(Int.init) ?? 0
+          guard (1...(op == "wait-for" ? 60_000 : 5000)).contains(count), !parts[1].isEmpty else {
             missedSteps.append(rawStep)
             continue
           }

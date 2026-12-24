@@ -669,10 +669,15 @@ component NotFound
     let rich_guards_block = {
         let start = rich_js.find("const routeGuards=").expect("routeGuards");
         let rest = &rich_js[start..];
-        let end = rest
-            .find("routeGuardEnforce();")
+        let last = rest
+            .find("function routeGuardEnforce()")
             .expect("end of routeGuards");
-        &rest[..end]
+        let mut depth = 0;
+        let end = rest[last..].char_indices().find_map(|(at, letter)| {
+            depth += i32::from(letter == '{') - i32::from(letter == '}');
+            (letter == '}' && depth == 0).then_some(last + at + 1)
+        });
+        &rest[..end.expect("the body of routeGuardEnforce")]
     };
     let split_codec_and_session =
         extract_between(&split_js, "const {routeRows,", "function routeFocus()");

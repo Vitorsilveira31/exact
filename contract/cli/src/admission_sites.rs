@@ -10,6 +10,39 @@ use exact_plan::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// Uses of `keyframes` that `target` accepts and does not play.
+pub fn resting_animations(plan: &Plan, target: &str) -> Vec<(AdmissionSite, String)> {
+    use exact_core_plan::BindingKey as _;
+    let mut uses = Vec::new();
+    if target != "android" {
+        return uses;
+    }
+    for (index, node) in plan.nodes.iter().enumerate() {
+        for id in node.bindings.iter() {
+            let binding = plan.binding(id);
+            let style = [StyleId::Animation, StyleId::ExitAnimation]
+                .into_iter()
+                .find(|&style| binding.is_style(style));
+            let Some(style) = style else { continue };
+            let mut plays = false;
+            let known = exact_core_plan::binding_closed_values(plan, &binding, |value| {
+                plays |= value.as_str() != Some("none");
+                Some(())
+            });
+            if plays || known.is_none() {
+                let site = AdmissionSite::NodeBinding(NodesId(index as u32), id);
+                let message = if style == StyleId::Animation {
+                    "Android does not play `animation`. The view shows its resting styles. To animate a change of `opacity`, `scale` or `translate`, use `transition`."
+                } else {
+                    "Android does not play `-exact-exit-animation`. The view disappears at once."
+                };
+                uses.push((site, message.into()));
+            }
+        }
+    }
+    uses
+}
+
 /// Expand shared declarations in plan order. A node-specific refusal stays
 /// on its owner. An unattached binding still needs a plan-level diagnostic.
 pub fn binding_declarations(

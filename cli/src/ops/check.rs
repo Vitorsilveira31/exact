@@ -913,16 +913,19 @@ fn check_report(
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
-        // A strict check asks what a shipped app presents.
-        let warn = host == "ios" && request.verb == "check" && !request.flag("strict");
-        if warn && !is_origin && !findings.iter().any(is_error) {
-            let sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
-            let styles = ios::development_styles(&plan, false).into_iter();
-            let styles = styles.map(|(site, message)| (Some(site), message));
-            for (site, message) in styles.chain(sources.map(|why| (None, why))) {
-                let ranges = admit::refusal_ranges(&ctx, None, &site.into_iter().collect());
+        // `--strict` fails on a warning, so it omits what a shipped app runs without.
+        let warn = request.verb == "check" && !request.flag("strict");
+        if warn && !findings.iter().any(is_error) {
+            let (mut warned, mut sources) = (contract::resting_animations(&plan, host), None);
+            if host == "ios" && !is_origin {
+                warned = ios::development_styles(&plan, false);
+                sources = exact_apple_tool::build::resident::unlinked_sources(&plan, app_dir);
+            }
+            let warned = warned.into_iter().map(|(site, why)| (Some(site), why));
+            for (site, message) in warned.chain(sources.map(|why| (None, why))) {
                 let mut warning = Diagnostic::new(ids::CHECK_WARNING, message);
-                warning.range = ranges.into_iter().next();
+                let sites = site.into_iter().collect();
+                warning.range = admit::refusal_ranges(&ctx, None, &sites).pop();
                 findings.push(warning);
             }
         }

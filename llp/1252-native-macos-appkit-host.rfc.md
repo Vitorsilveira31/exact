@@ -1542,6 +1542,21 @@ between updates and trims rows at constant height. It also restores a row
 at 360 after an 80-point trim during a gesture. Release must leave the
 clip at 360.
 
+#### Reading across a width change
+
+When a resting list changes width away from either end, keep its first
+visible text at the same height in the viewport. For a paragraph that
+starts above the clip, follow the character near the horizontal centre
+of the first visible line through wrapping. Use the label's own layout.
+Ignore nested scroll views, and leave a position that the inspector
+reader holds to that reader. Only restore the same mounted label with
+unchanged text and row count. Apply authored positions and explicit
+reveals afterward.
+
+The Mail placement tests narrow and widen one row, rewrap a plain and a
+shaped paragraph, then resize at the end. Check the text position and the
+end on both session owners.
+
 #### Jumping to the end of a list
 
 An estimated row can be shorter than the first layout of that row.
@@ -3602,10 +3617,14 @@ breaks keeps its intrinsic advance up to the available width. If it
 overflows, use the full offer. A word break can fall short of the
 room AppKit needs to tighten the title and place the ellipsis.
 
-Measure height and baseline from the visible lines. A fallback font in
-the first line can change both, while one beyond the clamp must change
-neither. Publish the baseline on the whole point where AppKit and Core
-Text draw the line: round the ascent and descent, then center them in
+Measure height and baseline from the visible lines. A fallback font on
+the first line can change its natural height and baseline. Keep the
+fractional part of an explicit line height through measurement on
+both the worker and the direct path (LLP 1245.001 D2). A fallback
+font beyond the clamp changes neither height nor baseline.
+
+Publish the baseline on the whole point where AppKit and Core Text
+draw the line. Round the ascent and descent, then center them in
 the line height with a half point upwards. For one-line titles, try a frame first if the first 64 UTF-8
 bytes contain non-ASCII text. This bounds the cost of choosing which
 measurement to try. On the line path reuse an overflowing line only

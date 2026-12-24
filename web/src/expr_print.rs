@@ -372,14 +372,6 @@ pub(crate) fn can_refuse(plan: &Plan, instruction: &Instruction) -> bool {
     }
 }
 
-pub(super) fn has_current(plan: &Plan, id: exact_plan::ResourcesId) -> bool {
-    let row = plan.resource(id);
-    crate::resource::sources::platform(plan, row)
-        || plan.facts.app_module.has_owned_sources()
-            && row.each.is_empty()
-            && crate::app_data::esm::resource(plan, row)
-}
-
 pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
     if op == Opcode::CurrentResource
         && crate::resource::sources::platform(plan, plan.resource(exact_plan::ResourcesId(id)))
@@ -389,6 +381,9 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
         ));
     }
     let field = match op {
+        Opcode::CurrentResource if plan.pagination(exact_plan::ResourcesId(id)).is_none() => {
+            return Some(format!("$current({id})"));
+        }
         Opcode::CurrentResource => "current",
         Opcode::HasMoreResource => "hasMore",
         Opcode::CappedResource => "capped",
