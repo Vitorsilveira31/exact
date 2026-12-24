@@ -214,10 +214,12 @@ pub(crate) fn view(
     let split = crate::routes::split::active(plan, census);
     scope.root_text =
         scope.flat && instances && !split && arm.is_none() && range_rows::root_text(plan);
-    nested(plan, parent, arm, census, &scope, split)
+    let mut body = nested(plan, parent, arm, census, &scope, split)?;
+    census.view_functions.share_literals(&mut body);
+    Ok(body)
 }
 
-pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs, shows_visits};
+pub(crate) use crate::resource_heading::{navigation_shell, outlet_key, pane_inputs};
 
 // Only the traversal keeps a frame per view site. Finish lowering bindings before
 // descending and format the parent row after its children have registered their helpers.
