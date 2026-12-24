@@ -16,6 +16,8 @@ use std::fs;
 
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
+#[path = "accessibility/press_point.rs"]
+mod press_point;
 
 #[test]
 #[ignore = "checks the ink and touch target of a standalone text button on the simulator"]
@@ -51,6 +53,26 @@ fn text_buttons_draw_and_press_with_and_without_inline_links() -> Result<()> {
         observe = observe.replace(app, &product.identifier);
     }
     inline_observer::observe(&device.id, out.path(), &observe, "TextButton")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "toggles button titles in two languages and text sizes on a simulator"]
+fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/sizing-titles.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "sizing-titles", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("sizing-titles-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/SizingTitles.swift")
+        .replace("sizing-titles", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "SizingTitles")?;
     device.delete()
 }
 

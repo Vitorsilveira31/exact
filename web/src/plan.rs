@@ -320,7 +320,7 @@ pub(crate) struct Facts {
     pub(crate) dialog_row_handlers: RefCell<BTreeSet<u32>>,
     pub(crate) scoped_dialog: Cell<bool>,
     pub(crate) unscoped_dialog: Cell<bool>,
-    pub(crate) authored_tab_keys: BTreeSet<u32>,
+    pub(crate) tab_keys: crate::tab_keys::Selection,
     pub(crate) action_clock: OnceCell<bool>,
     focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
@@ -421,6 +421,7 @@ pub(crate) struct Facts {
     pub(crate) login_forms: OnceCell<crate::control::submit::Logins>,
     pub(crate) scalar_fallback: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
+    mouse_offsets: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
     pub(crate) changing_mode: OnceCell<bool>,
@@ -529,7 +530,7 @@ impl Facts {
             media,
             development,
             test_hooks,
-            authored_tab_keys,
+            tab_keys,
             route_options,
             app_id,
             tx_split,
@@ -567,7 +568,7 @@ impl Facts {
         target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
-        target.authored_tab_keys = self.authored_tab_keys.clone();
+        target.tab_keys = self.tab_keys.clone();
         target.cold_region = self.cold_region.clone();
         target.split_navigation = self.split_navigation;
         target.tx_split = self.tx_split;
@@ -801,6 +802,13 @@ impl<'p> Plan<'p> {
         let mut plan = self.route_selection(false);
         plan.timers.selected = Some(ids);
         plan
+    }
+
+    pub(crate) fn uses_mouse_offsets(&self) -> bool {
+        *self
+            .facts
+            .mouse_offsets
+            .get_or_init(|| self.handlers.iter().any(|h| self.reads_mouse_offsets(&h)))
     }
 
     /// A split session keeps the opening document's listeners when it mounts another route.

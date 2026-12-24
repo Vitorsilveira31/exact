@@ -134,15 +134,15 @@ pub use contract_types::strings::Strings;
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
 pub use manifest::{
-    admit_external_paths, external_paths, reserved_literals_refusal, web_auth, Activity,
-    AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
+    admit_external_paths, external_paths, reserved_literals_refusal, separate_routes, web_auth,
+    Activity, AuthManifest, CapturedManifest, Configuration, EventStream, Manifest, Parameter,
     TooltipPlacement, TooltipSettings, WebAuth, Widget, WEB_FIX, WEB_OUTPUT_DIRECTORIES, WEB_PATHS,
 };
 pub use map::{
     binding_declarations, cache_only_image, compile_path_mapped_inline,
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
-    contract_revision, contract_revision_label, paint_row, plan_digest, ComponentLocations,
-    DevelopmentLocation, DevelopmentTable, SourceMap,
+    contract_revision, contract_revision_label, paint_row, plan_digest, resting_animations,
+    ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;
 pub use resolve::Origin;
