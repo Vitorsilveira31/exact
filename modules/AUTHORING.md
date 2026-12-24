@@ -856,59 +856,6 @@ import against its own `packages` list in `app.json` and its own
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
 
-### Write an iOS provider in Rust
-
-Put the provider in `modules/<slug>/rust/lib.rs`, written as for Linux.
-iOS builds it when `ios/` and `apple/` contain no Swift, so delete the file
-that `exact module new` put in `ios/`. For a module that declares
-`read catalog(source: string, limit: number) -> Page`, which a Contract
-[resource can request](#read-a-page-from-a-local-module), the provider can
-be as follows.
-
-```rust
-use super::api::{CatalogArgs, Context, Operations, Page};
-
-#[derive(Default)]
-pub struct Provider;
-
-impl Operations for Provider {
-    fn catalog(&mut self, _: &Context, args: CatalogArgs) -> Result<Page, String> {
-        let entries = catalog::read(&args.source, args.limit as usize)?;
-        Ok(Page { title: entries.title, count: entries.rows.len() as f64 })
-    }
-}
-```
-
-To use other crates, add a `Cargo.toml` and its `Cargo.lock` to `rust/`.
-A dependency can name one of the app’s own crates by `path`. The build
-takes the dependencies, features, patches and `[profile.release]` settings
-from that manifest, and compiles the provider as a static library. It
-ignores `RUSTFLAGS` and the `rustflags` of a Cargo configuration, and
-refuses a build script in the provider’s own package. A dependency’s build
-script can generate code from the files of its crate. Keep what it reads
-there, because [an update](#check-an-update) does not notice a change to a
-file elsewhere. The build refuses one that the script names in
-`rerun-if-changed`, and cannot see one that it does not name. The provider
-compiles only inside the app, where `super::api` exists. Put logic that you
-want to test with `cargo test` in a crate of its own.
-
-Each session has its own provider, which opens on the first call, runs on
-its own thread and answers one call at a time. Stop long work when
-`context.cancelled()` answers `true`. An `Err` or a panic fails the call
-with the message `native provider declined the request`. After a panic, the
-module’s later calls in that session fail too. Save files under
-`context.data_dir()`. Create the directory first.
-
-Arguments are those of a Linux operation. A result can also hold lists,
-optional fields and other records, as in
-`type Page = { rows: Row[], best: Row? }`, but no bytes or enums. Views,
-streams, published values and `present` operations need Swift. The build needs
-[Rust](https://rustup.rs) and the target `aarch64-apple-ios`, or
-`aarch64-apple-ios-sim` for the simulator. Each module in Rust brings its
-own copy of the standard library, so keep related operations in one module.
-`exact dev ios` watches the app’s folder. Press `r` after an edit in a crate
-outside it.
-
 For a dynamic Apple framework, select the platform directory
 `iphoneos`, `iphonesimulator` or `macosx` inside `Frameworks/`. Supply the
 matching architecture, deployment target, bundle identifier, executable
@@ -1056,6 +1003,86 @@ in the SDK. Use the host Kotlin standard library. All build profiles use
 the same locked release selections. Align the versions and checksums
 of shared libraries. If two JARs define a class, keep one copy or share
 the same JAR byte for byte, as the Stocktake camera and labels providers do.
+
+### Write an iOS provider in Rust
+
+Use `modules/<slug>/rust/lib.rs` for a module that answers calls in Rust.
+iOS selects it when `ios/` and `apple/` contain no Swift. Remove the Swift
+file that `exact module new` put in `ios/`.
+
+For the [page read](#read-a-page-from-a-local-module), put this provider in
+`modules/cards/rust/lib.rs`. Keep the same declaration and Contract view.
+
+```rust
+use super::api::{Context, Operations, SearchCardsArgs, SearchPage};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn search_cards(&mut self, _: &Context, args: SearchCardsArgs) -> Result<SearchPage, String> {
+        let bird = match (args.query.as_str(), args.offset) {
+            ("red", _) => "red kite",
+            (_, 0.0) => "blue jay",
+            _ => "blue tit",
+        };
+        Ok(SearchPage { title: format!("{} / {bird}", args.deck_i_d) })
+    }
+}
+```
+
+The generator inserts an underscore before each capital letter, so
+`deckID` becomes `deck_i_d`. This provider needs no Cargo manifest.
+
+To use other crates, add a `Cargo.toml` in `rust/`. Set `path = "lib.rs"`
+under `[lib]` so Cargo can find the entry file. For example, if the app
+has a crate at `catalog/Cargo.toml`, use the following manifest.
+
+```toml
+[package]
+name = "cards"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+catalog = { path = "../../../catalog" }
+
+[workspace]
+```
+
+Run `cargo generate-lockfile` in `rust/` and check in `Cargo.lock`.
+Exact builds a static library with the dependencies, features, patches and
+release settings from the manifest. It requires unwinding to contain
+panics and ignores both `RUSTFLAGS` and Cargo’s `rustflags` settings.
+
+Only dependencies can run build scripts. Keep each script’s inputs in its
+crate so [an update](#check-an-update) detects changes. The build refuses
+unrecorded files named in `rerun-if-changed`. Cargo cannot report files
+that a script or macro reads without naming them.
+
+The provider compiles inside the app, where `super::api` exists. Put
+logic you want to test with `cargo test` in a separate crate.
+
+Each session has its own provider, which opens on the first call, runs on
+its own thread and answers one call at a time. Stop long work when
+`context.cancelled()` answers `true`. An `Err` or a panic fails the call
+with the message `native provider declined the request`. After a panic, the
+module’s later calls in that session fail too. Save files under
+`context.data_dir()`. Create the directory first.
+
+Use required `bool`, `number`, `string` or `Id<T>` arguments. A result can
+be `unit`, a scalar or a record. Results can also hold lists,
+optional fields and other records, as in
+`type Page = { rows: Row[], best: Row? }`, but no bytes or enums. Views,
+streams, published values and `present` operations need Swift. The build needs
+[Rust](https://rustup.rs) and the target `aarch64-apple-ios`, or
+`aarch64-apple-ios-sim` for the simulator. Each module in Rust brings its
+own copy of the standard library, so keep related operations in one module.
+`exact dev ios` watches the app’s folder. Press `r` after an edit in a crate
+outside it.
 
 ## Pin Swift dependencies
 

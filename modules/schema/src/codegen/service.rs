@@ -88,13 +88,13 @@ pub(super) fn results(
             .find(|s| s.name == *name)
             .ok_or_else(|| format!("unsupported {host} result {name}"))?;
         let ty = rust(name);
-        // A record inside another one can have the name of either trait.
+        // A nested record can have the name of a trait. The 2015 edition needs std here.
         writeln!(
             out,
-            "impl ::core::convert::From<{ty}> for Json {{ fn from(reply: {ty}) -> Self {{"
+            "impl ::std::convert::From<{ty}> for Json {{ fn from(reply: {ty}) -> Self {{"
         )
         .unwrap();
-        out.push_str("let mut record = Json::Object(::core::default::Default::default());\n");
+        out.push_str("Json::Object(::std::iter::FromIterator::from_iter([\n");
         for f in &shape.fields {
             if (f.optional && !deep) || !carries(&f.ty, deep) {
                 let allowed = if deep {
@@ -110,13 +110,13 @@ pub(super) fn results(
             types.push((&f.ty, op));
             writeln!(
                 out,
-                "record[{:?}] = Json::from(reply.{});",
+                "({:?}.into(), Json::from(reply.{})),",
                 f.name,
                 snake_ident(&f.name)
             )
             .unwrap();
         }
-        out.push_str("record\n} }\n");
+        out.push_str("]))\n} }\n");
     }
     Ok(())
 }

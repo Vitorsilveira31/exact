@@ -311,19 +311,24 @@ fn resolve_packages(
             let folder = provider.directory.with_file_name("rust");
             Some(Library::new(&schema, folder, provider.library)?)
         };
-        let mut bindings = String::new();
-        let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
-        if library.is_none() {
+        let mut bindings = if let Some(library) = &library {
+            library.swift(&module)
+        } else {
+            let mut bindings = String::new();
+            let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
             for file in codegen::generate_swift6_package(&schema, &slices, "ExactModules")? {
                 bindings.push_str(&file.content);
             }
-        }
-        bindings.push_str("import Foundation\nimport ExactAppModules\n");
-        writeln!(
-            bindings,
-            "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
-        )
-        .unwrap();
+            bindings.push_str("import Foundation\nimport ExactAppModules\n");
+            writeln!(
+                bindings,
+                "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
+            )
+            .unwrap();
+            super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
+            super::views::emit(&schema, &module, &provider_type, &mut bindings);
+            bindings
+        };
         // Updates may use any public sibling of this package. Generate the
         // complete dispatch table while keeping unselected packages absent.
         result.views |= !schema.views.is_empty();
@@ -352,12 +357,6 @@ fn resolve_packages(
                 .iter()
                 .any(|d| local::view_tag(id, &d.name) == tag) =>
                 "{id} has no view for {tag}");
-        }
-        if let Some(library) = &library {
-            bindings.push_str(&library.swift(&module, &provider_type));
-        } else {
-            super::calls::adapter(&schema, &module, &provider_type, &mut bindings);
-            super::views::emit(&schema, &module, &provider_type, &mut bindings);
         }
         if bindings.contains("ExactByteLayout.") {
             bindings.push_str(include_str!("../../../../native-views/NativeBytes.swift"));
@@ -665,7 +664,7 @@ impl Packages {
     /// object and links the two SDK archives once in the final executable.
     pub fn attach_installed(&self, ctx: &Build<'_>, sdk_dir: &Path) -> Result<Vec<String>, String> {
         reject_if!(!self.can_register() =>
-            "the installed host supports only local Swift providers without temporary files");
+            "the installed host supports only local providers without temporary files");
         fs::create_dir_all(ctx.out).map_err(|e| e.to_string())?;
         let mode = Composition::Installed(sdk_dir);
         let mut flags = strings(&["-Onone"]);

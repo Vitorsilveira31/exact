@@ -114,10 +114,9 @@ impl Library {
         folder.unwrap_or_default().to_string_lossy()
     }
 
-    pub(super) fn swift(&self, module: &str, class: &str) -> String {
+    pub(super) fn swift(&self, module: &str) -> String {
         SWIFT
-            .replace("ModuleName", module)
-            .replace("ModuleClass", class)
+            .replace("moduleName", module)
             .replace("module-folder", &self.package())
     }
 
@@ -135,7 +134,7 @@ impl Library {
         fs::create_dir_all(&interface).map_err(|e| e.to_string())?;
         keep(
             &interface.join("module.modulemap"),
-            &format!("module {module}Rust {{ header \"calls.h\" }}\n"),
+            &format!("module ExactRust_{module} {{ header \"calls.h\" }}\n"),
         )?;
         keep(
             &interface.join("calls.h"),

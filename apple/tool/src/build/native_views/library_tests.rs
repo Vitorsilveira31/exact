@@ -49,11 +49,12 @@ impl Service for Provider {
         match operation {
             "count" => Ok(f64::from(self.calls).into()),
             "echo" => {
-                let fields = Json::Object(fields.clone());
-                let mut record = Json::Object(Default::default());
-                record["label"] = fields["label"].clone();
-                record["folder"] = context.data_dir()?.display().to_string().into();
-                Ok(record)
+                let label = fields.get("label").cloned().unwrap_or(Json::Null);
+                let folder = context.data_dir()?.display().to_string();
+                Ok(Json::Object(Fields::from([
+                    ("label".into(), label),
+                    ("folder".into(), folder.into()),
+                ])))
             }
             "wait" => {
                 let started = STARTED.lock().unwrap().take().unwrap();
@@ -333,11 +334,11 @@ int objc(void) {
 fn a_rust_provider_compiles_with_its_swift_for_the_simulator() {
     let app = tempfile::tempdir().unwrap();
     let app = app.path();
-    library(app, "first", PROVIDER);
+    library(app, "module-class", PROVIDER);
     let entry = app.join("app.contract");
     fs::write(
         &entry,
-        r#"use read from "local/first"
+        r#"use read from "local/module-class"
 component App:
   mutation answer as shape string
   action start:
@@ -362,7 +363,9 @@ component App:
         has_exact_modules: false,
     };
     let link = packages.attach(&ctx, &mut Vec::new()).unwrap();
-    assert!(link.iter().any(|arg| arg.ends_with("LocalFirstRust.o")));
+    assert!(link
+        .iter()
+        .any(|arg| arg.ends_with("LocalModuleClassRust.o")));
 }
 
 #[cfg(target_os = "macos")]
@@ -399,9 +402,8 @@ fn a_dependency_generates_code_from_its_own_files() {
         "[build]\nbuild-dir = {:?}\ndep-info-basedir = {app:?}\n",
         app.join("elsewhere")
     );
-    let package = |name: &str| {
-        format!("[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2021\"\n")
-    };
+    let package = |name: &str| format!("[package]\nname = {name:?}\nversion = \"0.0.0\"\n");
+    // A manifest without an edition uses Rust 2015, including for the generated API.
     let provider = package("notes") + "[dependencies]\nwords = { path = \"../../../words\" }\n";
     let locked = |name: &str| format!("[[package]]\nname = {name:?}\nversion = \"0.0.0\"\n");
     let lock = format!(
@@ -433,7 +435,8 @@ fn a_dependency_generates_code_from_its_own_files() {
     std::fs::write(words, "pub const WORD: &str = \"a\";").unwrap();
 }"#;
         fs::write(app.join("words/build.rs"), script.replace("FOLDER", folder)).unwrap();
-        let provider = PROVIDER.replace("args.label)", "args.label + words::WORD)");
+        let provider = String::from("extern crate words;\n")
+            + &PROVIDER.replace("args.label)", "args.label + words::WORD)");
         let library = library(app, "notes", &provider);
         library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
     };
