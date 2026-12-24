@@ -7,6 +7,7 @@ use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{
     bytecode::Instruction, ActionsId, BindingKind, BindingsId, NodesId, Opcode, Plan, StrId,
 };
+use exact_plan_analysis::page;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -265,9 +266,21 @@ impl SourceMap {
             }
         }
         if target == "android" {
-            for &span in &sites.share_files {
+            let mut files = BTreeSet::new();
+            for (&(id, pc), &span) in &sites.share_files {
+                let body = full.code_at(full.action(id).body);
+                let ops: Vec<_> = exact_plan::bytecode::instructions_of(body)
+                    .flatten()
+                    .collect();
+                let at = ops.iter().position(|op| op.pc == pc);
+                if !at.is_some_and(|at| page::skips_share(full, &ops, at, target)) {
+                    files.insert(span);
+                }
+            }
+            for span in files {
                 let message = "`android` cannot share pictures or files yet. \
-                               Share text with `text=` or a link with `url=`.";
+                               Share text with `text=` or a link with `url=`, or share pictures only \
+                               where the `canSharePictures` field of `exactPage()` is true.";
                 errors.push(refusal("share-file-target", span, message.into()));
             }
         }

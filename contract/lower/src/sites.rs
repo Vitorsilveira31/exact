@@ -140,8 +140,8 @@ pub struct Sites {
     pub form_width: Option<Span>,
     /// Literal file paths in share requests, once per authored entry.
     pub share_paths: std::collections::BTreeSet<Span>,
-    /// The `files=` of each share request, for hosts that share text alone.
-    pub share_files: std::collections::BTreeSet<Span>,
+    /// The `files=` of each share request, keyed as `commands`, for hosts that share text alone.
+    pub share_files: std::collections::BTreeMap<(exact_plan::ActionsId, usize), Span>,
     /// First field with inline atoms, for host admission.
     pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
