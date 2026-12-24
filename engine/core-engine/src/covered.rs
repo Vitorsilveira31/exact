@@ -141,8 +141,7 @@ where
             scene: &self.view.scene.snapshot(),
             dup_keys: core::cell::OnceCell::new(),
             #[cfg(exact_native)]
-            tab_routes: last.nav.is_some()
-                && self.plan.routes.iter().filter(|r| r.tab).nth(1).is_some(),
+            bars: core::cell::OnceCell::new(),
         };
         let preserved = core.visit_pending(|item| guard.preserves(item).is_some()) == Some(true);
         self.view.covered.preserved.set(Some((head, preserved)));
@@ -426,7 +425,7 @@ struct PendingInput<'a, const SELECT: u32> {
     scene: &'a exact_scene::Snapshot,
     dup_keys: core::cell::OnceCell<bool>,
     #[cfg(exact_native)]
-    tab_routes: bool,
+    bars: core::cell::OnceCell<super::tab_bar::BarReads<'a>>,
 }
 
 impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
@@ -487,11 +486,15 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             return None;
         }
         #[cfg(exact_native)]
-        if self.last.nav.as_ref().is_some_and(|nav| {
-            nav.touches_chrome(node, self.tab_routes, &self.last.tables.sides, self.scene)
-        }) || (self.view.sites.dialogs
-            && (self.last.dialogs.has_dialog_binding(node)
-                || self.last.dialogs.in_dialog(self.scene, node)))
+        if const { SELECT & exact_core_plan::NATIVE_BAR != 0 }
+            && self.last.nav.as_ref().is_some_and(|nav| {
+                let reads =
+                    || super::tab_bar::BarReads::new(nav, &self.last.tables.sides, self.scene);
+                self.bars.get_or_init(reads).touch(node)
+            })
+            || (self.view.sites.dialogs
+                && (self.last.dialogs.has_dialog_binding(node)
+                    || self.last.dialogs.in_dialog(self.scene, node)))
         {
             return None;
         }
@@ -500,7 +503,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
 
     fn row(&self, row: &TextNode, created: bool) -> Option<()> {
         let sites = &self.view.sites;
-        let (kind, site) = sites.site(self.core, row.id)?;
+        let (_, site) = sites.site(self.core, row.id)?;
         let p = &row.properties;
         if publication::navigates(row) || self.row_error(row, site) {
             return None;
@@ -529,7 +532,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         }
         let node = self.independent(row.id)?;
         let published = &self.scene.item(node)?.node;
-        let hidden = publication::hidden_label(kind, site);
+        let hidden = site.hidden;
         let disabled = carried && p.flag(PropId::Disabled as u16) == Some(true);
         if self.last.keyed.holds(node)
             || parent.map(|p| self.view.numbers.held(p)) != self.scene.parent(node).map(Some)
@@ -567,8 +570,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             }
             if let Some(nav) = &self.last.nav {
                 let update =
-                    crate::native::Navigation::extract(node, row, (kind, site), &sites.plan, None)
-                        .ok()?;
+                    crate::native::Navigation::extract(node, row, site, &sites.plan, None).ok()?;
                 if update.route.is_some() || nav.nodes.get(&node)?.props != update.props {
                     return None;
                 }

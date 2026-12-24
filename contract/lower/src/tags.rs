@@ -436,8 +436,6 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "ratechange" => Handler("ratechange"),
         "volumechange" => Handler("volumechange"),
         "error" => Handler("error"),
-        // A `video` entered or left full screen (`requestFullscreen`, the
-        // platform's own controls); the payload says which.
         "fullscreenchange" => Handler("fullscreenchange"),
         // An `image` floated or stopped floating in picture in picture
         // (`requestPictureInPicture`, LLP 1042 §9).
@@ -659,7 +657,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationTabAccessory" => Prop(ToolbarPlacement),
         "retainFocus" => Prop(RetainFocus),
         "focusGuide" => Prop(FocusGuide),
-        "swipeIndicator" => Prop(SwipeIndicator),
+        "-exact-type-select" => Prop(TypeSelect),
         "aria-live" => Prop(AccessibilityLive),
         "aria-busy" => Prop(AccessibilityBusy),
         "aria-atomic" => Prop(AccessibilityAtomic),
@@ -856,6 +854,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "yChannelSelector" => Prop(YChannelSelector),
         "feOrder" => Prop(FeOrder),
         "kernelMatrix" => Prop(KernelMatrix),
+        "kernelUnitLength" => Prop(KernelUnitLength),
         "divisor" => Prop(Divisor),
         "bias" => Prop(Bias),
         "targetX" => Prop(TargetX),

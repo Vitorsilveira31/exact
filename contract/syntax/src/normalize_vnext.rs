@@ -144,6 +144,7 @@ pub fn normalize_merged(file: &mut File) -> Result<(), SyntaxError> {
         )?;
     }
 
+    crate::scope::fill_shape_field_defaults(file);
     crate::inline::routes::normalize_stack_splits(file);
     Ok(())
 }
@@ -670,6 +671,7 @@ fn ensure_media_resource(file: &mut File, needed: &[(&str, &str)]) {
             transient: false,
             keep: false,
             gate: None,
+            tests_idle: false,
             span,
         });
     }

@@ -812,8 +812,8 @@ component App
 names: record, struct, interface, typedef, model
 
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
-`T?`, `T[]` or another shape. A record is built with every field named, `Item(id="1", ...)`,
-and updated with postfix `item with { done: true }`. A resource's `as shape T` and a data
+`T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
+and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
 source's answer are this type.
 
 ```contract
@@ -832,7 +832,9 @@ component App
       text `${item.title}: ${item.done ? "done" : "to buy"}`
 ```
 
-- A shape has no optional fields and declares no methods: a field that may be missing is an `option<T>`.
+- A constructor, JSON data file or source answer can omit a field with a literal default such as `done: bool = false`.
+  Use a matching boolean, finite number or string. A supplied `null` requires `T?` and stays `none`.
+- A settled record has every field. Use `T?` for a field whose value can be absent.
 
 ## props: a component's inputs, and its children
 names: prop, children, slot, inject, provide, component
@@ -841,6 +843,12 @@ A child `component` declares `props` as indented `name: type` lines (a type `act
 handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
 the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
 the caller indents under the use, as `Card` does. Props are read-only.
+
+A `slot:` block can list bindings such as `groupValue = current` and `groupSelect = select`
+for matching `inject:` declarations in the default fill. Write the action parameter types
+in the group. A plain `slot` keeps only the caller's providers. A slot cannot replace a
+provider or a different component's slot binding. Nested uses of the same group read the
+nearest group.
 
 ```contract
 component App
@@ -1427,7 +1435,7 @@ component App
   takes such an announcement (out of flow, `aria-live`, letting taps through) as lying over
   the page by design, so a test may end while it shows.
 - The action the task runs clears the message whatever it reads: a gated task is armed at
-  commits, not by the clock (docs/agent-pitfalls.md, "A gate reads state at commits").
+  commits, not by the clock.
 
 ## titlebar: a row beside the Mac's traffic lights
 names: titlebar-area, titlebar-area-x, titlebar-area-y, titlebar-area-width, titlebar-area-height, title-bar, traffic-lights, trafficLightPosition, window-controls-overlay, hiddenInset
@@ -1635,7 +1643,8 @@ its first box pads `var(--exact-safe-area-inset-top)` itself. A box may set
 - A scroller's last row sits its `padding-bottom` above UIKit's inset: subtract the inset
   from the original's gap rather than adding `env(safe-area-inset-bottom)`.
 
-More: docs/agent-pitfalls.md ("Native presentation and navigation (iOS)"), docs/contract-grammar.md (length strings)
+See https://exact.expo.dev/docs/reference/pitfalls/layout#a-safe-area-inset-is-zero-inside-a-route
+and https://exact.expo.dev/docs/learn/styles#safe-areas-and-layout-regions
 
 ## var: a design token by CSS's `var(--name)`, and a stylesheet's custom properties
 names: var(), custom-property, custom-properties, tokens.css
