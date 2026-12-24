@@ -428,30 +428,7 @@ struct DialogPopoverAnchorMain {
       hero.isHidden = false
       host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
       check(child.shares.count == 2, "no partial request or stale delivery")
-      var decoder = AppleShareDecoder()
-      let words = [(12, "日本"), (83, "<b>日本</b>"), (13, "https://example.org/")]
-      _ = decoder.read(53, 0)
-      for (kind, text) in words {
-        for scalar in text.unicodeScalars { _ = decoder.read(UInt32(kind), scalar.value) }
-      }
-      let quote = decoder.read(15, 1)!
-      check(quote.activity(in: host) != nil, "present an excerpt")
-      let link = URL(string: "https://example.org/")!
-      check(quote.excerpt.sheet([link], "Article") == nil, "a link alone keeps its preview")
-      let shared = quote.excerpt.configuration(quote.initialItems()!, "Article")
-      let providers = shared.itemProvidersForActivityItemsConfiguration
-      check(providers.count == 2 && shared.metadataProvider?(.title) as? String == "Article",
-        "one excerpt, its link and their title")
-      for (type, text) in [("public.html", "<meta charset=\"utf-8\"><b>日本</b>"), ("public.utf8-plain-text", "日本")] {
-        var version: String?
-        providers[0].loadDataRepresentation(forTypeIdentifier: type) { data, _ in
-          let read = data.flatMap { String(data: $0, encoding: .utf8) } ?? "unreadable"
-          DispatchQueue.main.async { version = read }
-        }
-        let deadline = Date().addingTimeInterval(10)
-        while version == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-        check(version == text, "\(type) read \(version ?? "nothing")")
-      }
+      checkExcerpt(in: host)
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil
@@ -730,7 +707,9 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
     )
     .unwrap();
     fs::write(&dialogs_path, &dialogs_src).unwrap();
-    fs::write(&harness_path, [DIALOG_TYPES, ALERT_ANCHOR_HARNESS].concat()).unwrap();
+    let excerpt = include_str!("ExcerptShare.swift");
+    let harness = [DIALOG_TYPES, ALERT_ANCHOR_HARNESS, excerpt].concat();
+    fs::write(&harness_path, harness).unwrap();
 
     // Verify Dialogs.swift never attaches popoverPresentationController to `.alert` (`r.kind == 0`),
     // and never passes `host.bounds` as a popover `sourceRect`.
