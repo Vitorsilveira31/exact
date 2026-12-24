@@ -82,6 +82,22 @@ fn keyframes_parse_merge_and_order() {
 }
 
 #[test]
+fn scale_keyframes_interpolate_both_axes() {
+    let a = anim("shrink 200ms linear both", "from{scale:1}to{scale:0.4 55%}");
+    let css = a.keyframes.css();
+    assert_eq!(css, "0%{scale:1;}100%{scale:0.4 0.55;}");
+    assert_eq!(Keyframes::parse(&css).unwrap(), a.keyframes);
+    let at = |a: &Animation| a.sample(0.1, Property::Scale, Value::scalar(1.)).unwrap();
+    assert_eq!(at(&a), Value::new(0.7, 0.775));
+    let implicit = anim("fold 200ms linear", "to{scale:-1 0}");
+    assert_eq!(at(&implicit), Value::new(0., 0.5));
+    for bad in ["1 2 3", "1 inf", "x 1", "1, 2", "1 5px"] {
+        assert!(Keyframes::parse(&format!("to{{scale:{bad}}}")).is_err());
+    }
+    assert!(Keyframes::parse("to{opacity:0 1}").is_err());
+}
+
+#[test]
 fn phases_and_fill_modes() {
     let k = "from{opacity:0}to{opacity:1}";
     let none = anim("a 1s linear 0.5s", k);
@@ -277,6 +293,21 @@ fn keyframe_numbers_require_a_digit_after_the_decimal_point() {
     ] {
         Keyframes::parse(valid).unwrap_or_else(|e| panic!("{valid}: {e}"));
         assert!(Keyframes::parse(invalid).is_err(), "accepted {invalid}");
+    }
+}
+
+#[test]
+fn a_keyframe_unit_follows_its_number_with_no_space() {
+    for invalid in [
+        "50 %{opacity:1}",
+        "to{opacity:50 %}",
+        "to{rotate:45 deg}",
+        "to{r:5 px}",
+        "to{font-stretch:75 %}",
+    ] {
+        assert!(Keyframes::parse(invalid).is_err(), "accepted {invalid}");
+        let valid = invalid.replace(' ', "");
+        Keyframes::parse(&valid).unwrap_or_else(|e| panic!("{valid}: {e}"));
     }
 }
 

@@ -10,6 +10,29 @@ const BUILD: &[&str] = &["app.contract", "--json", "-o", "out.plan", "--map"];
 const MAP: &str = "out.plan.map.json";
 
 #[test]
+fn native_build_refuses_inline_screenshot_steps_before_writing_a_plan() {
+    let app = App::new("screenshot-target");
+    let source = r#"component App:
+  view:
+    box testId="stage"
+test "read":
+  remember screenshot "stage" at 0 0 size 1 1 as original
+"#;
+    let mut args = PLAIN.to_vec();
+    args.extend(["--target", "ios"]);
+    app.write("app.contract", source);
+    let errors = diagnostics(&app.run(&args), 1);
+    assert_eq!(errors[0]["id"], "screenshot-target");
+    assert_eq!(errors[0]["line"], 5);
+    assert!(errors[0]["message"].as_str().unwrap().contains("on web"));
+    assert!(!app.0.join("out.plan").exists());
+    let web = source.replace("\"read\":", "\"read\" on web:");
+    app.write("app.contract", &web);
+    assert!(diagnostics(&app.run(&args), 0).is_empty());
+    assert!(app.0.join("out.plan").is_file());
+}
+
+#[test]
 fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
     let app = App::new("typescript-unsupported");
     app.write(
@@ -81,6 +104,89 @@ component Card:
     for name in [BUNDLE, MANIFEST] {
         assert!(!app.0.join(name).exists());
     }
+}
+
+#[test]
+fn activity_text_in_a_typescript_app_is_separate_from_its_native_inputs() {
+    let app = App::new("activity-text");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},"live_activities":[
+          {"kind":"train","component":"Activity","state":"State","preview":{"items":[1]}}
+        ]}"#,
+    );
+    app.write("app.ts", "export function heading() { return 'Trains'; }");
+    let source = include_str!("../fixtures/termination/activity.txt")
+        .replace("number[]", "number[3]")
+        .replace(
+            "  view:\n    text \"App\"",
+            "  resource title = heading() as shape string\n  view:\n    text title",
+        )
+        .replace(
+            "component Activity:",
+            "component Activity:\n  fragment badge():\n    text \"Badge\"",
+        )
+        .replace(
+            "text items.join(\",\")",
+            r#"for item in items key=item:
+        text "Train"
+      empty:
+        text "Empty"
+      badge()
+      badge()"#,
+        );
+    let output = app.0.join("train.plan");
+    let run = |text: &str, code| {
+        app.write("app.contract", text);
+        let out = app.run(&[
+            "app.contract",
+            "--json",
+            "--target",
+            "ios",
+            "--entry",
+            "train",
+            "-o",
+            "train.plan",
+        ]);
+        diagnostics(&out, code)
+    };
+    let build = |text: &str| {
+        run(text, 0);
+        let bytes = fs::read(&output).unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&fs::read(contract::package_admission_path(&output)).unwrap())
+                .unwrap();
+        assert_eq!(record["digest"], contract::plan_digest(&bytes));
+        (bytes, record["text_template"].as_str().unwrap().to_owned())
+    };
+    let (plan, template) = build(&source);
+    let (edited, same) = build(
+        &source
+            .replace("Train", "Départ retardé")
+            .replace("Empty", "No trains")
+            .replace("Badge", "Platform"),
+    );
+    assert_ne!(plan, edited);
+    assert_eq!(same, template);
+    assert!(!app.0.join(BUNDLE).exists());
+    for changed in [
+        source.replace("heading()", "another()"),
+        source.replace("text \"Minimal\"", "text \"Minimal\" font-size=16"),
+        source.replace("number[3]", "number[4]"),
+    ] {
+        assert_ne!(build(&changed).1, template);
+    }
+    let errors = run(
+        &source.replace(
+            "component Activity:",
+            "component Activity:\n  resource label = heading() as shape string",
+        ),
+        1,
+    );
+    assert!(
+        errors.iter().any(|e| e["id"] == "snapshot-request"),
+        "{errors:?}"
+    );
 }
 
 #[test]

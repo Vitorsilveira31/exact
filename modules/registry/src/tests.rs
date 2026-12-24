@@ -35,20 +35,19 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
     let roster = all_roster_packages();
     assert_eq!(roster.len(), ROSTER_PACKAGE_COUNT);
 
-    // The maps package extends Wave 2 without changing Wave 1B.
     assert_eq!(
         roster
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1A)
             .count(),
-        13
+        14
     );
     assert_eq!(
         roster
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1B)
             .count(),
-        1
+        2
     );
     assert_eq!(
         roster
@@ -62,7 +61,7 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.wave == RolloutWave::Wave2)
             .count(),
-        2
+        4
     );
 
     // Unique IDs, clean validation, all-7-target coverage, and multi-target codegen.
@@ -482,6 +481,7 @@ fn third_party_sdk_schema() -> ModuleSchema {
             callbacks: vec![],
             durable: None,
             grants: vec![],
+            read_only: false,
             requires_user_activation: false,
             requires_foreground: false,
             doc: "Join a vendor RTC room.".into(),
@@ -951,6 +951,7 @@ fn optional_answer_uses_the_doors_null_or_bare_value_shape() {
         callbacks: vec![],
         durable: None,
         grants: vec![],
+        read_only: false,
         requires_user_activation: false,
         requires_foreground: false,
         doc: String::new(),

@@ -1,9 +1,11 @@
 import { test, expect } from 'bun:test';
 import { countMagentaPixels } from '../routes/covering-descendants.mjs';
+import { registerRoutedForms } from './routed-forms.mjs';
 import { duoGuest } from './duo-guest.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
+import { decodePng } from '../../../tools/browser/png.mjs';
 
 // Hold the parser before activation. Clearing the field is an edit even
 // when it leaves the same text as the original HTML.
@@ -38,7 +40,13 @@ async function storageChange(page, change) {
 }
 
 export function registerPublications(build, visit, read, cli) {
-  function splitPage(fields) {
+  registerRoutedForms(build, visit);
+  function traceBoot(out) {
+    return readFileSync(join(out, 'index.html'), 'utf8')
+      .replace('api=_boot(1,iu)', 'window.booted=true;$&');
+  }
+
+  function splitPage(fields, home = '') {
     // The paragraphs split the publication. The item links make the home page start lazily.
     const fill = name => Array.from({length: 45}, (_, i) =>
       `        text "${name} paragraph ${i}, long enough for a separate document."`).join('\n');
@@ -53,6 +61,7 @@ component App:
     column navigationKey=top(nav).id.toString() navigate=follow:
       if top(nav).name == "home":
         link "Search" href="/search?q=shoes#results"
+${home}
 ${Array.from({length: 12}, (_, i) => `        link "Item ${i}" href="/item/${i}"`).join('\n')}
 ${fill('Home')}
       if top(nav).name == "item":
@@ -76,14 +85,12 @@ component Field(name: string):
           text "No results"
         text fragment(top(nav)) testId="section"
         Field(name="First")
-        Field(name="Last")`);
+        Field(name="Last")`, '        input type="email" aria-label="Email"');
     const {result, out} = build('split-address', source, false);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
     const search = '/search?q=shoes#results';
-    const home = readFileSync(join(out, 'index.html'), 'utf8');
-    expect(home).toContain('function _boot(');
-    await visit(home, async (page, url) => {
+    await visit(traceBoot(out), async (page, url) => {
       await page.goto(new URL('/item/7', url).href);
       expect(await read(page, 'item')).toBe('7');
       const checkSearch = async () => {
@@ -105,11 +112,19 @@ component Field(name: string):
       await page.reload();
       await checkSearch();
       await page.goto(url.href);
-      await page.evaluate(() => { window.openingDocument = document; });
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.evaluate(() => {
+        window.openingDocument = document;
+        document.querySelector('input').dispatchEvent(new Event('keydown', {bubbles: true}));
+      });
+      expect(await page.evaluate(() => window.booted)).toBeUndefined();
       await page.getByRole('link', {name: 'Search'}).click();
+      expect(await page.evaluate(() => window.booted)).toBe(true);
       await page.waitForFunction(() => !navigation.transition);
       expect(await page.evaluate(() => window.openingDocument === document)).toBe(true);
       await checkSearch();
+      expect(errors).toEqual([]);
     }, path => {
       if (path === '/item/7') return new Response(Bun.file(join(out, 'routes/1.html')));
       if (path === '/search') return new Response(Bun.file(join(out, 'search/index.html')));
@@ -167,6 +182,66 @@ component Field(name: string):
           if (path === '/search') return new Response(search, {headers: {'content-type': 'text/html'}});
           if (path.startsWith('/regions/')) return new Response(Bun.file(join(out, path)));
         }, host);
+      } finally {
+        await host.close();
+      }
+    }
+  });
+
+  test('a progressive blur fades out downward behind sharp content', async () => {
+    const stripes = Array.from({length: 40}, (_, i) => `        box width=8 height=200 background-color="${i % 2 ? '#ffffff' : '#000000'}"`).join('\n');
+    const {result, out} = build('progressive-blur', `component App:
+  state on = true
+  action flip:
+    on = !on
+  view:
+    column position="relative" width=320 height=200:
+      row:
+${stripes}
+      row testId="bar" position="absolute" left=0 right=0 top=0 height=80 backgroundMaterial="progressive-blur" progressiveBlurRadius=(on ? 16 : 0):
+        button press=flip testId="mark" width=40 height=24 background-color="#ff0000" aria-label="Flip"
+        box testId="low" position="absolute" z-index=-2 left=4 top=40 width=24 height=24 background-color="#00ff00"
+`, false);
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+    const html = readFileSync(join(out, 'index.html'), 'utf8');
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const host = await suiteBrowser(engine);
+      try {
+        await visit(html, async (page, url) => {
+          await page.goto(url.href);
+          const bar = await page.getByTestId('bar').boundingBox();
+          // How far black and white stripes differ along one row, right of the button.
+          const contrast = async () => {
+            const {data, width} = decodePng(await page.screenshot());
+            const scale = width / page.viewportSize().width;
+            return [4, 20, 40, 60, 76, 79, 90].map(y => {
+              const row = Math.round((bar.y + y) * scale) * width;
+              const reds = Array.from({length: 200}, (_, i) => data[(row + Math.round((bar.x + 80 + i) * scale)) * 4]);
+              return Math.max(...reds) - Math.min(...reds);
+            });
+          };
+          const layer = () => page.getByTestId('bar').evaluate(node => {
+            const style = getComputedStyle(node, '::after');
+            return [style.backdropFilter, style.maskImage !== 'none', style.zIndex];
+          });
+          expect(await layer(), engine).toEqual(['blur(16px)', true, '-2147483648']);
+          // Firefox and WebKit leave backdrop filters out of their screenshots.
+          const painted = engine === 'chromium';
+          if (painted) {
+            const shown = await contrast();
+            expect(shown[0], `${shown}`).toBeLessThan(40);
+            expect(shown.every((value, i) => i === 0 || value >= shown[i - 1]), `${shown}`).toBe(true);
+            expect(shown[4], `${shown}`).toBeGreaterThan(200);
+            expect(shown.slice(5)).toEqual([255, 255]);
+          }
+          const mark = decodePng(await page.getByTestId('mark').screenshot());
+          expect([...mark.data.subarray(0, 3)], engine).toEqual([255, 0, 0]);
+          const low = decodePng(await page.getByTestId('low').screenshot());
+          expect([...low.data.subarray(0, 3)], engine).toEqual([0, 255, 0]);
+          await page.getByTestId('mark').click();
+          expect(await layer(), engine).toEqual(['blur(0px)', true, '-2147483648']);
+          if (painted) expect(await contrast()).toEqual(Array(7).fill(255));
+        }, undefined, host);
       } finally {
         await host.close();
       }
@@ -669,18 +744,20 @@ component App:
       const rows = dev ? '' : `      text ("${'x'.repeat(512)}" + keys)\n`.repeat(48);
       const {result,out} = build(`root-keys-${dev}`, source + rows, dev);
       expect(result.exitCode,result.stdout.toString()).toBe(0);
-      const pageSource = readFileSync(join(out,'index.html'),'utf8');
-      if (!dev) expect(pageSource).toContain('function _boot(');
-      await visit(pageSource, async (page,url) => {
+      await visit(traceBoot(out), async (page,url) => {
         await page.goto(url.href);
         expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+        const field = page.getByRole('textbox');
+        await field.evaluate(n => n.dispatchEvent(new Event('keydown', {bubbles:true})));
+        if (!dev) expect(await page.evaluate(() => window.booted)).toBeUndefined();
+        expect(await read(page,'keys')).toBe('');
         await page.keyboard.press('/');
+        if (!dev) expect(await page.evaluate(() => window.booted)).toBe(true);
         expect(await read(page,'keys')).toBe('/');
         const slash = () => page.evaluate(() => document.documentElement.dispatchEvent(
           new KeyboardEvent('keydown', {key:'/',bubbles:true,cancelable:true})));
         expect(await slash()).toBe(false);
         expect(await read(page,'keys')).toBe('//');
-        const field = page.getByRole('textbox');
         await field.press('a');
         await field.evaluate(n => {
           for (const flags of [{keyCode:229}, {isComposing:true}, {keyCode:13}]) {
@@ -700,6 +777,9 @@ component App:
     item "/items/:id"
 component App:
   state last = ""
+  state releases = 0
+  action release(k: string):
+    releases = releases + 1
   action follow(url: string):
     nav = go(nav, url)
   action capture(k: string, event: KeyboardEvent):
@@ -716,8 +796,9 @@ component App:
   action choose:
     last = "selected"
   view:
-    main navigationKey=top(nav).id.toString() navigate=follow keycapture=capture keydown=write:
+    main navigationKey=top(nav).id.toString() navigate=follow keycapture=capture keydown=write keyup=release:
       text last testId="keys"
+      text releases.toString() testId="releases"
       button "Focus"
       column keyup=write:
         dialog id="options" aria-label="Options" keycapture=mark keydown=write:
@@ -730,7 +811,13 @@ component App:
       expect(result.exitCode,result.stdout.toString()).toBe(0);
       await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
         await page.goto(url.href);
+        await page.evaluate(() => {
+          for (const type of ['keydown','keyup']) document.body.dispatchEvent(new Event(type, {bubbles:true}));
+        });
+        expect(await read(page,'keys')).toBe('');
+        expect(await read(page,'releases')).toBe('0');
         await page.keyboard.press('w');
+        expect(await read(page,'releases')).toBe('1');
         await page.keyboard.press('Escape');
         await page.getByRole('button').focus();
         await page.keyboard.press('z');
@@ -801,6 +888,60 @@ component App:
       }, path => path === '/cold' ? new Response(html, {
         headers: { 'content-type': 'text/html', 'content-security-policy': "script-src 'none'" },
       }) : undefined);
+    });
+    test(`grouped reorder keeps both fixed sections beside a tile grid (dev=${dev})`, async () => {
+      const source = readFileSync(join(import.meta.dir,
+        '../../../contract/tests/fixtures/section-reorder.contract'), 'utf8')
+        .replace('  view:', `  action move(item: string, before: string?):
+    result = item + " moved"
+  view:`) + `      list id="tiles" width=208 display="flex" flex-wrap="wrap" gap=8 reorderdrop=move:
+        for tile in ["x", "y"] key=tile:
+          column width=100 height=44:
+            button "Move" reorderFor="tiles" touch-action="none" aria-label=tile
+`;
+      const {result,out} = build(`grouped-order-${dev}`,source,dev);
+      expect(result.exitCode,result.stdout.toString()).toBe(0);
+      await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+        await page.goto(url.href);
+        const grip = name => page.getByRole('button',{name:'Reorder '+name,exact:true});
+        const alpha = grip('Alpha');
+        await page.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+        const check = async (before,order) => {
+          const value = 'Alpha/'+before+'/items/items';
+          await page.getByTestId('result').filter({hasText:value}).waitFor();
+          expect(await page.locator('section').allTextContents()).toEqual(['Profile','Agents'+order,'About']);
+        };
+        const drag = async target => {
+          await alpha.hover();
+          const box = await target.boundingBox();
+          await page.mouse.down();
+          await page.mouse.move(box.x+10,box.y+2,{steps:10});
+          await page.mouse.up();
+        };
+        await drag(page.getByText('About',{exact:true}));
+        await check('end','BetaGammaAlpha');
+        await drag(grip('Gamma'));
+        await check('Gamma','BetaAlphaGamma');
+        await alpha.focus();
+        const center = () => alpha.evaluate(grip => {
+          const row = grip.parentElement.getBoundingClientRect();
+          return row.x + row.width / 2;
+        });
+        const resting = await center();
+        await page.keyboard.press('Space');
+        expect(await center()).toBeCloseTo(resting, 1);
+        for (const key of ['ArrowUp','Enter']) await page.keyboard.press(key);
+        await check('Beta','AlphaBetaGamma');
+        await alpha.focus();
+        for (const key of ['Space','ArrowDown']) await page.keyboard.press(key);
+        expect(await alpha.getAttribute('aria-pressed')).toBe('true');
+        await alpha.evaluate(n => n.setAttribute('aria-disabled','true'));
+        await page.keyboard.press('Enter');
+        await check('Beta','AlphaBetaGamma');
+        await page.getByRole('button',{name:'x',exact:true}).focus();
+        for (const key of ['Space','ArrowRight','Enter']) await page.keyboard.press(key);
+        await page.getByTestId('result').filter({hasText:'x moved'}).waitFor();
+      }, path => ['/motion.wasm','/exact-motion.mjs'].includes(path) ? new Response(Bun.file(join(out,path))) : undefined);
     });
     test(`a keyed list can reorder without a virtual rail (dev=${dev})`, async () => {
       const source = `component App:

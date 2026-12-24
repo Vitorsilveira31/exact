@@ -28,6 +28,9 @@ mod nodes;
 mod placement;
 pub use placement::{PIXEL as PLACEMENT_PIXEL, PLACES};
 mod render;
+#[cfg(any(not(exact_core_product), exact_list_selection))]
+mod selection;
+mod tall;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Child {
@@ -112,6 +115,8 @@ pub(crate) struct List {
     nearby_images: core::cell::OnceCell<bool>,
     /// A clipped buffer or a jump may keep adjacent mounted rows.
     retain_rows: bool,
+    /// A tall row kept past its window until a row enters.
+    passed: Option<usize>,
     #[cfg(test)]
     whole_invalidations: u64,
 }
@@ -532,6 +537,7 @@ impl List {
             lead_mult: [1.0, 1.0],
             nearby_images: Default::default(),
             retain_rows: false,
+            passed: None,
             #[cfg(test)]
             whole_invalidations: 0,
         };
@@ -541,9 +547,22 @@ impl List {
         let window = list.children()?;
         let mut nodes = Vec::with_capacity(window.len());
         let mut mounted = Vec::with_capacity(window.len());
+        #[cfg(any(not(exact_core_product), exact_list_selection))]
+        let initial = core::cell::OnceCell::new();
         for child in window {
             let left = limit.saturating_sub(list.bytes);
-            let r = list.render(child, program, p, scope, previous, writes, live, left)?;
+            let r = list.render(
+                child,
+                program,
+                p,
+                scope,
+                previous,
+                writes,
+                live,
+                left,
+                #[cfg(any(not(exact_core_product), exact_list_selection))]
+                Some(&initial),
+            )?;
             Rc::make_mut(&mut list.body_reads).extend(r.facts.reads());
             list.bytes = list.charge_row(list.bytes, r.facts.bytes, limit)?;
             nodes.push(r.node);
@@ -627,6 +646,7 @@ impl List {
         if subject_changed || body_changed {
             next.quiet_origin = None;
             next.retain_rows = false;
+            next.passed = None;
         }
         let index_turn = (subject_changed || body_changed).then(|| IndexTurn::arm(self));
         let work = if subject_changed {
@@ -1019,6 +1039,9 @@ impl List {
             None => (vec![initial.clone()], initial),
             Some((port, ..)) => {
                 let mut window = self.row_window(&index, port).map_err(corrupt)?;
+                if let Some(row) = self.passed.filter(|_| tall::ROWS) {
+                    index.cover(&mut window, row..row + 1);
+                }
                 if let Some(at) = self.deferred_offset() {
                     let band = index.host_band(at, port).map_err(corrupt)?;
                     host = index.cover(&mut window, band);
@@ -1194,7 +1217,18 @@ impl List {
             };
             let rendered = if update {
                 let left = limit.saturating_sub(bytes);
-                Some(self.render(child, program, p, scope, previous, writes, &mut live, left)?)
+                Some(self.render(
+                    child,
+                    program,
+                    p,
+                    scope,
+                    previous,
+                    writes,
+                    &mut live,
+                    left,
+                    #[cfg(any(not(exact_core_product), exact_list_selection))]
+                    None,
+                )?)
             } else {
                 None
             };
@@ -1411,6 +1445,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             return None;
         }
         self.state.as_ref()?.region.as_ref()?.windows()
+    }
+
+    /// A live scroll mounts rows at the input sample even when it has no listener.
+    #[inline]
+    pub fn measure_window_at(
+        &mut self,
+        id: SlotId,
+        offset: f64,
+        target: crate::lists::WindowTarget,
+        now: Option<f64>,
+    ) -> Result<WindowFeedback, ActionError> {
+        if now.is_none() {
+            return self.measure_window(id, offset, target);
+        }
+        let missing = ActionError::Event(EventError::UnknownTarget(id));
+        self.sampled(now, missing, |s| s.measure_window(id, offset, target))
     }
 
     pub fn shown_target(

@@ -17,16 +17,18 @@ function matches(chord, event) {
   return (key === 'Space' ? ' ' : key === 'Plus' ? '+' : key.toLowerCase()) === event.key.toLowerCase();
 }
 function claim(event) {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.getModifierState('AltGraph')) return;
+  if (event.key == null || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.getModifierState('AltGraph')) return;
   const target = event.target;
   if (!(target instanceof Element) || !root.contains(target) && target !== document.body && target !== document.documentElement) return;
   const plain = !(event.ctrlKey || event.altKey || event.metaKey || event.shiftKey);
   if (plain && event.key === 'Escape' && 'popover' in root &&
       [...document.querySelectorAll(':popover-open')].some(panel => panel.popover !== 'manual')) return;
   const field = target.isContentEditable || target.closest('input,textarea,select');
-  const native = target.closest('button,summary,a[href],[role=button]');
+  const native = target.closest('button,summary,a[href],[role=button]')/*press-keys{*/ ??
+    (target.matches('[data-exact-press]') ? target : null)/*}else{*//*}press-keys*/;
   if (plain && native && native !== pointerFocus &&
-      (event.key === 'Enter' || event.key === ' ' && native.localName !== 'a')) return;
+      (event.key === 'Enter' || event.key === ' ' && native.localName !== 'a'/*press-keys{*/ &&
+        native.getAttribute('data-exact-press') !== 'link'/*}else{*//*}press-keys*/)) return;
   const modal = target.closest('dialog:modal') ?? document.activeElement?.closest('dialog:modal');
   /*modal-keys{*/if (event._keyModal && event._keyModal !== modal) return;
   /*}else{*//*}modal-keys*/if (!modal && document.querySelector('dialog:modal')) return;

@@ -32,7 +32,7 @@ const cases={
 
 const helpers="const a=document.querySelector('[data-testid=a]');globalThis.read=()=>out.push(a.textContent);globalThis.press=id=>document.querySelector(`[data-testid=${id}]`).click();globalThis.retire=()=>{dispatchEvent(new PageTransitionEvent('pagehide'));document.body.remove();};";
 
-for(const [name,[def,steps,expected]] of Object.entries(cases))test(`shared component tasks match inline execution in Chrome: ${name}`,async()=>{
+async function withClock(check) {
   const dir=mkdtempSync(resolve(tmpdir(),'exact-component-timers-'));let browser,server,html='';
   try{
     const build=(name,source)=>{const at=resolve(dir,name);mkdirSync(at);writeFileSync(resolve(at,'app.json'),app);writeFileSync(resolve(at,'app.contract'),source);
@@ -40,20 +40,97 @@ for(const [name,[def,steps,expected]] of Object.entries(cases))test(`shared comp
       expect(out.exitCode,out.stdout.toString()+out.stderr.toString()).toBe(0);return readFileSync(resolve(at,'site/index.html'),'utf8');};
     server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'content-type':'text/html'}})});
     browser=await cdpBrowser();
-    const run=async(page,steps)=>{html=page;const {targetId,sessionId}=await browser.page();const call=(m,p)=>browser.cdp.send(m,p,sessionId);
+    const run=async(page,steps,id="a")=>{html=page;const {targetId,sessionId}=await browser.page();const call=(m,p)=>browser.cdp.send(m,p,sessionId,100000);
       const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression:'if(self.clockError) throw self.clockError; '+expression,returnByValue:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
       try{await call('Page.enable');await call('Page.addScriptToEvaluateOnNewDocument',{source:injected});await call('Page.navigate',{url:server.url.href});
-        await fixtureReady({evaluate},'component timers',"!!document.querySelector('[data-testid=a]')");
+        await fixtureReady({evaluate},'component timers',`document.readyState==='complete'&&!!document.querySelector('[data-testid=${id}]')`);
         return await evaluate(`globalThis.out=[];${helpers}${steps.join(';')};JSON.stringify(out)`);
       }finally{await browser.cdp.send('Target.closeTarget',{targetId});}};
+    await check(build,run);
+  }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
+}
+
+for(const [name,[def,steps,expected]] of Object.entries(cases))test(`shared component tasks match inline execution in Chrome: ${name}`,()=>withClock(async(build,run)=>{
     const shared=build(name+'-shared',page(def,['a','b'])),inline=build(name+'-inline',page(def,['a']));
     expect(shared,name+': two uses share the def').toContain('function _c0(');
     expect(inline,name+': one use inlines the def').not.toContain('function _c0(');
     const traces=[await run(shared,steps),await run(inline,steps)];
     expect(traces[0],name+': shared and inline differ').toBe(traces[1]);
     expect(traces[1],name).toBe(expected);
-  }finally{await browser?.close();server?.stop(true);rmSync(dir,{recursive:true,force:true});}
-},120000);
+}),120000);
+
+test('row deadlines follow their mounts in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/row_timers.contract'),'utf8');
+  const html=build('rows',source);
+  for(const [added,edit,first,both] of [[300,'swap','z','za'],[300,'drop','','a'],[0,'swap','za','za']]){
+    const trace=await run(html,[
+      "const log=()=>out.push(document.querySelector('[data-testid=log]').textContent)",
+      `advance(${added})`,'press("add")','advance(500)',`press("${edit}")`,
+      'advance(599)','log()','advance(600)','log()','advance(899)','log()','advance(900)','log()',
+    ],'add');
+    expect(JSON.parse(trace)).toEqual(['',first,first,both]);
+  }
+}),120000);
+
+test('one wake runs all 200 row turns in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
+  const html=build('bells',source);
+  const trace=await run(html,[
+    'wake(100)',
+    'out.push([...document.querySelectorAll("[data-testid=bell]")].filter(b=>b.textContent==="yes").length)',
+  ],'bell');
+  expect(JSON.parse(trace)).toEqual([200]);
+}),120000);
+
+test('offscreen rows keep their timers with their state in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
+  const list=source.replace('column:', 'list virtualized=true height=144 estimated-item-height=48 testId="port":');
+  const rows=[
+    list.replace('testId="bell"', 'height=48 testId="bell"'),
+    list.replace('        Bell()', '        column height=48:\n          Bell()\n          text "label"'),
+  ];
+  for(const [i,row] of rows.entries()){
+    const html=build('window'+i,row);
+    const trace=await run(html,[
+      'const box=document.querySelector("[data-testid=port]")','frame(0)','frame(100)',
+      'box.scrollTop=3000','box.dispatchEvent(new Event("scroll"))','frame(105)',
+      'out.push(box.scrollTop,box.innerText.split("\\n")[0])',
+    ],'port');
+    expect(JSON.parse(trace)).toEqual([3000,'yes']);
+  }
+}),120000);
+
+test('the fire limit names the component task and its mounts in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/bells.contract'),'utf8');
+  const html=build('many',source
+    .replace('      for id in range(200) key=id:\n        Bell()', `      for id in range(1) key=id:
+        Bell()
+      view id="tip" popover="manual":
+        for id in range(5000) key=id:
+          Bell()`)
+    .replace('(rang ? "yes" : "no")', '"row"'));
+  const trace=await run(html,['try { wake(100); } catch(e) { out.push(e.message); }'],'bell');
+  expect(JSON.parse(trace)[0]).toMatch(/4096.*Bell\.bell.*5001 mounted instances/);
+}),120000);
+
+test('a keyed card owns its hint deadline in Chrome',()=>withClock(async(build,run)=>{
+  const source=readFileSync(resolve(root,'contract/cli/tests/compiled_components/keyed_card.contract'),'utf8');
+  const html=build('card',source);
+  const trace=await run(html,[
+    "const hint=()=>out.push(document.querySelector('[data-testid=hint]').textContent)",
+    'advance(1000)','press("switch")',
+    'advance(2000)','press("switch")',
+    'advance(3000)','hint()','press("edit")','hint()',
+    'advance(4000)','press("invalid")','hint()',
+    'advance(4999)','hint()',
+    'advance(5000)','hint()','press("switch")','hint()',
+    'advance(8000)','hint()',
+  ],'hint');
+  expect(JSON.parse(trace)).toEqual([
+    'first Hidden','second Hidden','second Hidden','second Hidden',
+    'second A','second Hidden','second B',
+  ]);
+}),120000);
 
 // The first script of a page rendered for each request keeps a row until one of its inputs changes.
 // The inputs of a shared component's rows include the props, actions and children it receives.

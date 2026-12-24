@@ -9,6 +9,10 @@ pub(crate) fn choose<'a>(enabled: bool, yes: &'a str, no: &'a str) -> &'a str {
     }
 }
 
+#[path = "alternatives.rs"]
+mod alternatives;
+pub(crate) use alternatives::select_template;
+
 pub(crate) fn pick<T: Default>(enabled: bool, fragment: T) -> T {
     if enabled {
         fragment
@@ -23,6 +27,18 @@ pub(crate) fn optional(enabled: bool, emit: impl FnOnce() -> String) -> String {
 
 pub(crate) fn when(enabled: bool) -> impl Fn(&str) -> &str {
     move |body| pick(enabled, body)
+}
+
+// Only controls inherit a fieldset's disabled state. Keep explicit disabled
+// attributes on other gesture owners, and specialize only static templates.
+pub(crate) fn disabled_guard(template: &str, fieldset: bool) -> Cow<'_, str> {
+    if fieldset {
+        return template.into();
+    }
+    template
+        .replace(":is([disabled],:disabled):not(fieldset)", "[disabled]")
+        .replace(":not(fieldset)", "")
+        .into()
 }
 
 const AUDIT: bool = option_env!("EXACT_CONTROL_AUDIT").is_some();
@@ -102,9 +118,15 @@ row_hooks! {
     retired_events: bool = false,
     root_capture: bool = false,
     modal_keys: bool = false,
+    press_keys: bool = false,
+    focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,
+    /// Delivers the document's early media events, where no log of early presses does.
+    early_media: String = String::new(),
     layout_pan: bool = false,
+    fieldset: bool = false,
+    source_selection: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,

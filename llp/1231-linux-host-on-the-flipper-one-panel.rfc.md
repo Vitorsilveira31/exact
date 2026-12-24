@@ -4,7 +4,7 @@
 **Status:** Draft, 2026-12-08
 **Systems:** the Linux host (`host/linux`, crate `exact-linux`), the panel monitor and the Notes desktop trial
 **Scope:** The Linux alpha waiver in `rules/DEFERRED.md` covers staged desktop work and focused checks. No beta lane depends on it.
-**Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/panel-monitor.toml`
+**Governs:** `host/linux/`, `apps/panel-monitor/`, `loop/tables/units/linux-host.toml`, `loop/tables/units/linux-desktop.toml`, `loop/tables/units/linux-desktop-common-apps.toml`, `loop/tables/units/linux-host-full.toml`, `loop/tables/units/linux-signed-live.toml`, `loop/tables/units/linux-runners.toml`, `loop/tables/units/linux-runners-libraries.toml`, `loop/tables/units/panel-monitor.toml`
 **Related:** LLP 1172.023 (the painted host; step 9, the desktop window); LLP 1211 (the terminal host, whose engine doors this host uses); LLP 1115.001.003 (D3, D4: a device with no pointer); LLP 1015 (exact2's Linux host, whose key map and input cases this host takes); LLP 1177.010 (W1 to W10); LLP 1207 (D8, scope); P1, P9, P11, P12, P13, P18
 
 ## Properties
@@ -18,6 +18,7 @@
 | `1231/remote` | The arrows move the focus by the rules of LLP 1115.001.003 D4, on the cases exact2 holds its own remote to (D4). | `cargo test -p exact-linux --test remote` | holds |
 | `1231/shown` | A key reaches only what the presented frame shows (D2). | `cargo test -p exact-linux --test session a_button_not_yet_shown_takes_no_key` | holds |
 | `1231/acknowledged` | A revision is acknowledged when its frame is presented, and what changes before that arrives as one revision afterwards (D2). | `cargo test -p exact-linux --test session changes_made_while_a_frame_is_on_its_way_arrive_after_it` | holds |
+| `1231/headless` | An exported frame pairs CPU pixels with the requested revision’s accessibility tree even when the opening frame still awaits presentation (D2). | `cargo test -p exact-linux --features headless --test headless` | holds |
 | `1231/frame-work` | A frame walks each node of the scene once, and one is due only when the session changed (D3, W10). | `cargo test -p exact-linux --test session a_frame_visits_each_node_once` | holds |
 | `1231/late-answer` | An app function's answer given later, from another thread, reaches the page, and one dropped without being given fails its call (D8). | `cargo test -p exact-linux --test answers` | holds |
 | `1231/keyboard` | On a keypad, Ok on a field asks the system's keyboard and types what it gives (D8). | `cargo test -p exact-linux --test keyboard` | holds |
@@ -70,6 +71,22 @@ These are the system interface's own rules, from its guide to writing an app (`d
     with an app path and no press handler opens the URL through the engine.
     The router owns the resulting history and Back behavior.
   - A revision is acknowledged when its frame has been handed to the display, never before. While it waits, the engine keeps what changes and publishes it as one revision afterwards (`1231/acknowledged`).
+  - The opt-in [headless session](../host/linux/src/host/headless.rs) compiles
+    one standalone Contract for a fixed viewport. A caller can render a still
+    or pass an integer frame number to a declared numeric action. The action
+    runs once. Present each pending revision until the host is current, then
+    lend the opaque `0xFFRRGGBB` pixels and the scene together. Read the
+    accessibility tree only on request. An unchanged still reuses its pixels.
+  - Export supports boxes, bitmap text and caller-supplied pictures. Compile
+    only local state and drawing the CPU host can present. Use conditional
+    nodes to omit content from both pixels and tree. Refuse dialogs,
+    `display="none"`, scrolling, routes, persistence, timers and external
+    services. Derive time and dimensions from the template or frame number.
+    Refuse `performanceNow()`, `frame()` and `measure()` at compile time.
+    Check glyphs after whitespace processing and pictures on the
+    requested revision. Supplying a picture for a later frame leaves the
+    current pixels intact. The caller owns timing and encoding. Only the
+    `headless` feature brings the compiler and tree reader into the export path.
   - A caller can stage into pixels retired by an earlier presentation. The painter resets every pixel to the display ground before drawing. Only a successful handoff releases the preceding frame's storage for reuse, so a refused frame leaves the displayed pixels and input targets intact.
   - Keys are aimed at the frame presented: a control the session has mounted and the display has not yet shown takes none (`1231/shown`).
   - Timers use the engine's deadlines: the host lends its clock, sleeps until the armed deadline, and posts the wake.
@@ -129,6 +146,18 @@ These are the system interface's own rules, from its guide to writing an app (`d
     [Check clipping, scrolling, ink at 150%, layer order and both fallbacks](../host/linux/tests/native.rs).
   - A window can pair its own measurer with a [native label painter](../host/linux/src/paint.rs).
     Hand it the inherited clip and ink at the label's place in paint order.
+    When passive text runs share one layout box, paint the paragraph once.
+    Carry ranges in displayed bytes after resolving white space across
+    nested runs. A collapsed space keeps the first run that supplied it.
+    Leave out a `display: none` run, as layout does. Take what layout
+    measured with: the font of the first run left, even if its text
+    collapses, and the wrapping and direction of the paragraph
+    (`seeded_joined_runs_break_and_scale_like_one_label`).
+    Resolve each run's ink and background independently under its inherited
+    opacity. Compare the bitmap and replayed commands pixel for pixel
+    (`seeded_inline_runs_keep_ink_opacity_and_interior_space`).
+    Moving the fill between repeated words leaves every glyph in place
+    (`seeded_inline_background_moves_without_reflow`).
     A button title follows the border and precedes focus inversion. The
     [Windows reference](1197-the-windows-host-in-exact3.rfc.md) uses this
     path for both software and device frames. Project each logical edge to the

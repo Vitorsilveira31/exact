@@ -1,9 +1,5 @@
 package exact.android
 
-import android.graphics.Bitmap
-import android.graphics.BitmapShader
-import android.graphics.RenderNode
-import android.text.StaticLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
@@ -20,6 +16,7 @@ const val KIND_IMAGE = 6
 const val KIND_VIDEO = 7
 const val KIND_SVG = 8
 const val KIND_NATIVE_VIEW = 9
+const val KIND_PROGRESS = 10
 
 const val FLAG_PRESSABLE = 1 shl 0
 const val FLAG_EDITABLE = 1 shl 1
@@ -52,15 +49,13 @@ const val FLAG_AX_INVALID = 1 shl 29
 const val FLAG_AX_VALUED = 1 shl 30
 const val FLAG_AX_COLLAPSED = 1 shl 31
 
-// Optional `AXVL` range-value tail magic (`"AXVL"`), range bound, and sheet presentation ordinal.
 const val AX_VALUE_TAIL_MAGIC = 0x4C565841
 const val AX_VALUE_MAX = 1_000_000
 const val PRESENTATION_SHEET = 1
 
 // Flags that affect HWUI canvas drawing so pure ARIA state flips do not dirty RenderNodes (P1).
-private const val VISUAL_FLAGS_MASK = FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_LAYOUT_RTL
-// Bitmask flags recorded in `SceneState.axStateChanged` for targeted virtual accessibility
-// state-change events when accessibility services are active.
+private const val VISUAL_FLAGS_MASK = FLAG_DISABLED or FLAG_SCROLLS or FLAG_COVERED or FLAG_DIALOG_ROOT or FLAG_LAYOUT_RTL
+// `SceneState.axStateChanged` holds these bits; each sends its own accessibility state event.
 const val AX_CHANGE_EXPANDED = 1 shl 0
 const val AX_CHANGE_INVALID = 1 shl 1
 const val AX_CHANGE_CHECKED = 1 shl 2
@@ -113,188 +108,11 @@ const val MASK_CHILDREN = 1 shl 5
 const val MASK_TEXT_STR = 1 shl 6
 const val MASK_META_STR = 1 shl 7
 
-class SceneNode(var id: Int) : ControlNode() {
-    var generation: Int = 0
-    var kind: Int = KIND_BOX
-    var role: Int = 0
-    var flags: Int = 0
-    var parentId: Int = 0
-    var x: Float = 0f
-    var y: Float = 0f
-    internal var layoutSample: DoubleArray? = null
-    var width: Float = 0f
-    var height: Float = 0f
-
-    var bgColor: Int = 0
-    var borderTop: Float = 0f
-    var borderRight: Float = 0f
-    var borderBottom: Float = 0f
-    var borderLeft: Float = 0f
-    var borderColorTop: Int = 0
-    var borderColorRight: Int = 0
-    var borderColorBottom: Int = 0
-    var borderColorLeft: Int = 0
-    var radiusTL: Float = 0f
-    var radiusTR: Float = 0f
-    var radiusBR: Float = 0f
-    var radiusBL: Float = 0f
-
-    var textColor: Int = 0
-    val hasTextColor: Boolean get() = (textFlags and 16) != 0
-    var fontSize: Float = 0f
-    var fontWeight: Int = 400
-    var fontFamily: Int = 0
-    var textFlags: Int = 0
-    var maxLines: Int = 0
-    val isPointerNone: Boolean get() = (textFlags and 32) != 0
-    val italic: Boolean get() = (textFlags and 2) != 0
-    val singleLine: Boolean get() = (textFlags and 64) != 0
-    val ellipsize: Boolean get() = (textFlags and 128) != 0
-
-    fun layoutText(source: String): String =
-        if (singleLine) source.replace('\n', ' ').replace('\r', ' ') else source
-
-    var lineHeight: Float = 0f
-    var letterSpacing: Float = 0f
-    var textAlign: Int = 0
-    val tabularNums: Boolean get() = (textFlags and 1) != 0
-    var opacity: Float = 1f
-    var objectFit: Int = FIT_FILL
-
-    var clipEnabled: Boolean = false
-    var clipX: Float = 0f
-    var clipY: Float = 0f
-    var clipW: Float = 0f
-    var clipH: Float = 0f
-
-    var contentWidth: Float = 0f
-    var contentHeight: Float = 0f
-    @JvmField internal var scrollFlags: Byte = 0
-    val reportsScrollX: Boolean get() = scrollFlags.toInt() and 2 != 0
-    val reportOffset: Float get() = if (reportsScrollX) scrollX else scrollY
-    var quietLo: Float = Float.POSITIVE_INFINITY
-    var quietHi: Float = Float.NEGATIVE_INFINITY
-    var inert: Boolean = false
-    var axValue: Int = 0
-    internal var lastApplyStamp: Long = 0
-    internal var posnSeenStamp: Long = 0
-
-    var children: IntArray = EMPTY_INTS
-    var text: String = ""
-    var label: String = ""
-    var testId: String = ""
-    var imageUrl: String = ""
-    var placeholder: String = ""
-    internal var fieldHints: FieldHints? = null
-    internal var mountedAt = 0L
-    internal var inputToken: Any? = null
-    internal fun inputIdentity(): Any = inputToken ?: Any().also { inputToken = it }
-    internal var motion: CanvasMotion? = null
-    var gestureSpec: String = ""
-    var gestureStyleMask: Int = 0
-    var gestureAuthoredTx: Float = 0f
-    var gestureAuthoredTy: Float = 0f
-    var gestureAuthoredScale: Float = 1f
-    var gestureAuthoredRot: Float = 0f
-    var gestureAuthoredOpacity: Float = 1f
-    var gestureAuthoredHeight: Float = 0f
-    var isReorderHandle: Boolean = false
-    var reorderHandleDisabled: Boolean = false
-    var reorderRowNode: Int = 0
-    var reorderListNode: Int = 0
-
-    // Platform-owned scroll state for scrollable containers.
-    var scrollX: Float = 0f
-    var scrollY: Float = 0f
-
-    // Cached HWUI display list for list rows and static panels.
-    var renderNode: RenderNode? = null
-    var renderDirty: Boolean = true
-
-    // Cached StaticLayout & single-line fast-path metrics for text nodes.
-    var cachedLayout: StaticLayout? = null
-    var cachedLayoutWidthPx: Int = -1
-    var singleLineState: Int = 0 // 0=unknown, 1=single-line drawText, 2=needs StaticLayout
-    var singleLineWidthPx: Float = 0f
-
-    // Cached BitmapShader for rounded image nodes.
-    var cachedShader: BitmapShader? = null
-    var cachedShaderBmp: Bitmap? = null
-    var cachedShaderW: Float = -1f
-    var cachedShaderH: Float = -1f
-    var cachedShaderFit: Int = -1
-
-    val isScrollable: Boolean get() = (flags and FLAG_SCROLLS) != 0
-    val isPressable: Boolean get() = (flags and FLAG_PRESSABLE) != 0
-    val isEditable: Boolean get() = (flags and FLAG_EDITABLE) != 0 || kind == KIND_FIELD
-    val isDisabled: Boolean get() = (flags and FLAG_DISABLED) != 0
-    val isFieldReadonly: Boolean get() = (flags and FLAG_FIELD_READONLY) != 0
-    val isReadonlyField: Boolean get() = isFieldReadonly
-    val hasFieldPolicy: Boolean get() = (flags and FLAG_FIELD_POLICY) != 0
-    val listensFieldFocus: Boolean get() = (flags and FLAG_FIELD_FOCUS) != 0
-    val listensFieldBlur: Boolean get() = (flags and FLAG_FIELD_BLUR) != 0
-    val acceptsSubmit: Boolean get() = (flags and FLAG_FIELD_SUBMIT) != 0
-    val isFieldBare: Boolean get() = (flags and FLAG_FIELD_BARE) != 0
-    val isFieldMultiline: Boolean get() = (flags and FLAG_FIELD_MULTILINE) != 0
-    val isAxSelected: Boolean get() = (flags and FLAG_AX_SELECTED) != 0
-    val isAxChecked: Boolean get() = (flags and FLAG_AX_CHECKED) != 0
-    val isAxPressed: Boolean get() = (flags and FLAG_AX_PRESSED) != 0
-    val isAxExpanded: Boolean get() = (flags and FLAG_AX_EXPANDED) != 0
-    val isAxHidden: Boolean get() = (flags and FLAG_AX_HIDDEN) != 0
-    val isCovered: Boolean get() = (flags and FLAG_COVERED) != 0
-    val isDialogRoot: Boolean get() = (flags and FLAG_DIALOG_ROOT) != 0
-    val isAxLiveOff: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_OFF
-    val isAxLivePolite: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_POLITE
-    val isAxLiveAssertive: Boolean get() = (flags and FLAG_AX_LIVE_OFF) == FLAG_AX_LIVE_ASSERTIVE
-    val isAxLive: Boolean get() = LiveRegionTracker.liveRegionModeOf(this) != 0
-    val isAxInvalid: Boolean get() = (flags and FLAG_AX_INVALID) != 0
-    val isAxValued: Boolean get() = (flags and FLAG_AX_VALUED) != 0
-    val isAxCollapsed: Boolean get() = (flags and FLAG_AX_COLLAPSED) != 0 && !isAxExpanded
-    val maxScrollX: Float get() = (contentWidth - width).coerceAtLeast(0f)
-    val maxScrollY: Float get() = (contentHeight - height).coerceAtLeast(0f)
-    val canScrollX: Boolean get() = isScrollable && maxScrollX > 0.5f
-    val canScrollY: Boolean get() = isScrollable && maxScrollY > 0.5f
-
-    fun reset(newId: Int) {
-        inputToken = null
-        if (NATIVE_CONTROLS) nativeControl = false
-        layoutSample = null
-        id = newId
-        generation = 0; kind = KIND_BOX; role = 0; flags = 0; parentId = 0
-        x = 0f; y = 0f; width = 0f; height = 0f
-        if (MATERIAL_BACKDROPS) resetBackdrop(0L)
-        bgColor = 0; borderTop = 0f; borderRight = 0f; borderBottom = 0f; borderLeft = 0f
-        borderColorTop = 0; borderColorRight = 0; borderColorBottom = 0; borderColorLeft = 0
-        radiusTL = 0f; radiusTR = 0f; radiusBR = 0f; radiusBL = 0f
-        letterSpacing = 0f
-        textColor = 0; fontSize = 0f; fontWeight = 400; fontFamily = 0; textFlags = 0; maxLines = 0; lineHeight = 0f
-        textAlign = 0; opacity = 1f; objectFit = FIT_FILL
-        clipEnabled = false; clipX = 0f; clipY = 0f; clipW = 0f; clipH = 0f
-        contentWidth = 0f; contentHeight = 0f
-        scrollFlags = 0
-        quietLo = Float.POSITIVE_INFINITY; quietHi = Float.NEGATIVE_INFINITY
-        inert = false; axValue = 0; lastApplyStamp = 0; posnSeenStamp = 0; children = if (PAINT_ORDER) resetOrder() else EMPTY_INTS
-        text = ""; label = ""; testId = ""; imageUrl = ""; placeholder = ""
-        fieldHints = null
-        motion = null
-        gestureSpec = ""
-        gestureStyleMask = 0; gestureAuthoredTx = 0f; gestureAuthoredTy = 0f
-        gestureAuthoredScale = 1f; gestureAuthoredRot = 0f; gestureAuthoredOpacity = 1f; gestureAuthoredHeight = 0f
-        isReorderHandle = false; reorderHandleDisabled = false; reorderRowNode = 0; reorderListNode = 0
-        scrollX = 0f; scrollY = 0f; renderDirty = true
-        cachedLayout = null; cachedLayoutWidthPx = -1; singleLineState = 0; singleLineWidthPx = 0f
-        cachedShader = null; cachedShaderBmp = null; cachedShaderW = -1f; cachedShaderH = -1f; cachedShaderFit = -1
-    }
-
-    companion object {
-        val EMPTY_INTS = IntArray(0)
-    }
-}
-
-class SceneState : ControlOwner() {
+class SceneState : ProgressOwner() {
     internal val layoutMotion = LayoutMotion(this)
     internal val transforms = ExactTransforms()
     internal val gradients = ExactGradients()
+    internal val backdrops = ExactBackdropBlur()
     var revision: Long = 0L
     var generation: Int = 0
     var roots: IntArray = SceneNode.EMPTY_INTS
@@ -460,8 +278,10 @@ class SceneState : ControlOwner() {
     }
 
     private fun recycleNode(node: SceneNode) {
+        if (PROGRESS && node.kind == KIND_PROGRESS) trackRing(node, false)
         if (STATUS_BAR_STYLE) removeStatus(node)
         if (BOX_SHADOWS) removeShadow(node)
+        if (HIT_SLOP) removeHitSlop(node)
         if (nodePool.size < 512) {
             node.reset(0)
             node.renderNode = null
@@ -500,10 +320,8 @@ class SceneState : ControlOwner() {
         nodeChunkCounts = SceneNode.EMPTY_INTS
         nodeChunksEnabled = false
         if (SCROLL_SNAP) clearSnap()
-        if (DATE_PICKERS) {
-            if (hardReset) dismissPicker()
-            clearPickers()
-        }
+        if (DATE_PICKERS) clearPickers(hardReset)
+        if (SELECT_MENUS) clearSelects(hardReset)
         imageNodesByUrl.clear()
         if (NATIVE_CONTROLS) forgetControls()
         editableIds.clear()
@@ -527,7 +345,7 @@ class SceneState : ControlOwner() {
         dialogClearHook?.invoke()
         vectorClearHook?.invoke()
         transforms.clear()
-        if (EXACT_GRADIENTS_ENABLED && hardReset) gradients.clear()
+        if (hardReset) clearEffects()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewClearHook?.invoke(hardReset)
         if (hardReset) layoutMotion.clear()
     }
@@ -660,6 +478,7 @@ class SceneState : ControlOwner() {
                 scrollRequests?.remove(id)
                 val old = removeNodeEntry(id)
                 if (DATE_PICKERS) removePicker(id)
+                if (SELECT_MENUS) removeSelect(id)
                 if (SCROLL_SNAP) removeSnap(id)
                 vectorRemoveHook?.invoke(id)
                 layoutMotion.remove(id)
@@ -921,8 +740,10 @@ class SceneState : ControlOwner() {
                 node.placeholder = readUtf8(buf)
                 if (STATUS_BAR_STYLE) readStatus(node, buf)
                 if (BOX_SHADOWS) readShadow(node, buf)
+                if (HIT_SLOP) readHitSlop(node, buf)
                 if (DATE_PICKERS) removePicker(id)
-                node.fieldHints = when (val tag = buf.get().toInt() and 0xFF) {
+                if (SELECT_MENUS) removeSelect(id)
+                node.fieldHints = if (FIELD_LENGTH && buf.hasLimit()) buf.readLimitedField() else when (val tag = buf.get().toInt() and 0xFF) {
                     0 -> null
                     1, 3, 5, 6, 7 -> buf.readFieldHints(tag)
                     2 -> {
@@ -931,6 +752,7 @@ class SceneState : ControlOwner() {
                         null
                     }
                     4 -> FieldHints(0, 0, buf.float, buf.float, buf.float, buf.float)
+                    8 -> if (SELECT_MENUS) readSelect(node, buf) else error("unexpected select")
                     else -> error("unexpected field_hints tag $tag")
                 }
             }
@@ -1086,6 +908,7 @@ class SceneState : ControlOwner() {
             }
 
             val visualChanged = isNew || scrolled ||
+                (PROGRESS && node.kind == KIND_PROGRESS && ((oldFlags xor node.flags) and FLAG_AX_VALUED) != 0) ||
                 oldKind != node.kind ||
                 ((oldFlags xor node.flags) and VISUAL_FLAGS_MASK) != 0 ||
                 oldW != node.width ||
@@ -1117,6 +940,7 @@ class SceneState : ControlOwner() {
                 oldUrl != node.imageUrl
 
             if (visualChanged) {
+                if (PROGRESS && (node.kind == KIND_PROGRESS || oldKind == KIND_PROGRESS)) trackRing(node, true)
                 node.renderDirty = true
                 dirtyVisual.add(id)
             } else if (oldX != node.x || oldY != node.y) {
@@ -1171,6 +995,7 @@ class SceneState : ControlOwner() {
         if (EXACT_GRADIENTS_ENABLED && gradients.applyTail(buf, this, whole)) {
             if (EXACT_NATIVE_VIEWS_ENABLED && trackNativeViews) nvLayoutTouched = true
         }
+        applyEffectTails(buf, whole)
         dialogTailHook?.invoke(buf)
         val commands = if (LIST_REVEALS || FIELD_COMMANDS) readSceneCommands(buf) else null
         if (LIST_PLACEMENT) placements.read(this, buf, renewedIds)
@@ -1192,6 +1017,7 @@ class SceneState : ControlOwner() {
         if (layoutMotion.commit(whole)) rebuildGestureAncestors()
         check(buf.remaining() == 0) { "trailing ${buf.remaining()} unconsumed delta bytes" }
         if (DATE_PICKERS) reconcilePicker()
+        if (SELECT_MENUS) reconcileMenu()
         return commands
     }
 

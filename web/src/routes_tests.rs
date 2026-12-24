@@ -177,7 +177,14 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
         ("navigate_input", navigate_script),
         (
             "navigate_attachment",
-            crate::active::events::runtime_for_plan(&navigate, navigate.multiple_handlers(), false),
+            crate::active::events::runtime_for_plan(
+                &navigate,
+                navigate.multiple_handlers(),
+                false,
+                String::new(),
+                crate::press_keys::selected(&navigate),
+                false,
+            ),
         ),
         ("routed_href", include_str!("route-href.js").into()),
         (
@@ -229,14 +236,8 @@ fn seeded_initializer_hooks_refuse_missing_and_duplicate_anchors() {
     for own in [false, true] {
         let runtime = select_template(include_str!("route-instances.js"), "mixed-kept", own);
         let runtime = select_template(&runtime, "owner-kept", own);
-        for (from, to) in [
-            (
-                "function routeLocal(slot,key){",
-                "function routeLocal(slot,key,init){",
-            ),
-            ("{value:read()[slot]}", "{value:init?init():read()[slot]}"),
-        ] {
-            assert_route_hook_seeds(&runtime, from, &[(from, to)]);
+        for anchor in ["function routeLocal(slot,key){", "{value:read()[slot]}"] {
+            assert_route_hook_seeds(&runtime, anchor, &[(anchor, "")]);
         }
     }
 }
@@ -270,6 +271,61 @@ fn fragment_link_tracks_page_failure_messages() {
     let plan = Plan::new(&compiled);
     assert!(fragment_link(&plan, plan.derives[0].body));
     assert!(!fragment_link(&plan, plan.derives[1].body));
+}
+
+#[test]
+fn only_a_link_that_can_miss_every_route_selects_the_mark_for_the_browser() {
+    let opens = |more: &str, link: &str| {
+        let app = format!(
+            r#"routes nav:
+  home "/"
+  item "/items/:id: uint"
+  zero "/files/0"
+  search "/search" ?q: string
+  doc "/docs/:slug" render=build pages=["a", "b"]
+  {more}
+component App:
+  state to = "/"
+  state id = 3
+  state shown = "/items/3"
+  state listed = "/docs/a"
+  action choose(address: string):
+    to = address
+    listed = "/docs/c?page=2"
+    id = id + 1
+    shown = "/items/4#top"
+  view:
+    column:
+      Go(address="/items/3")
+      Go(address="/")
+      link "Open" href={link}
+component Go(address: string):
+  view:
+    link "Go" href=address
+"#
+        );
+        let compiled = contract::compile(&app).unwrap_or_else(|e| panic!("{link}: {e:?}"));
+        opens_unmatched(&Plan::new(&compiled))
+    };
+    let missing = [
+        "to",
+        "listed",
+        "\"/\"\n      Go(address=to)",
+        r#"(id == 3 ? "/" : `/files/${encodeRouteSegment(to)}`)"#,
+        r#"(id == 3 ? "/" : `${shown}/report.pdf`)"#,
+        r#"(id == 3 ? "/" : shown.replaceAll("items", "files"))"#,
+    ];
+    assert_eq!(missing.map(|link| opens("", link)), [true; 6]);
+    let known = [
+        r#"path("item", id)"#,
+        r#"`mailto:${to}`"#,
+        r#"path("doc", id == 3 ? "a" : "b")"#,
+        r#"path("search", q=to)"#,
+        "shown",
+        r##"(id == 3 ? "/" : (shown + "#top"))"##,
+    ];
+    assert_eq!(known.map(|link| opens("", link)), [false; 6]);
+    assert!(!opens("notfound render=build", "to"));
 }
 
 #[test]
@@ -689,3 +745,6 @@ mod publication_work;
 
 #[path = "router_read_tests.rs"]
 mod router_reads;
+
+#[path = "shared_document_tests.rs"]
+mod shared_documents;

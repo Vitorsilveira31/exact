@@ -36,7 +36,7 @@ keywords! {
     BoxSizing { ContentBox, BorderBox };
     Position { Static, Relative, Absolute, Fixed, Sticky };
     FlexDirection { Row, RowReverse, Column, ColumnReverse };
-    FlexWrap { Nowrap, Wrap, WrapReverse };
+    FlexWrap { Nowrap, Wrap, WrapReverse, Balance, BalanceReverse };
     JustifyContent { Normal, FlexStart, FlexEnd, Start, End, Center, SpaceBetween, SpaceAround, SpaceEvenly, Stretch };
     AlignItems { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline };
     AlignSelf { Auto, Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline };
@@ -63,6 +63,17 @@ impl FlexDirection {
         matches!(self, Self::RowReverse | Self::ColumnReverse)
     }
 }
+
+impl FlexWrap {
+    pub fn is_balanced(self) -> bool {
+        matches!(self, Self::Balance | Self::BalanceReverse)
+    }
+
+    pub fn is_reverse(self) -> bool {
+        matches!(self, Self::WrapReverse | Self::BalanceReverse)
+    }
+}
+
 impl Display {
     /// Route a child after its parent has checked eligibility for the layout path.
     #[inline]
@@ -232,7 +243,9 @@ impl CalcExpression {
         raw / 64.
     }
     pub fn reads_basis(&self) -> bool {
-        self.fraction != 0. || !self.percent.is_zero()
+        // An authored 0% still needs a definite basis. Only a missing
+        // percentage has the default representation.
+        self.fraction != 0. || self.percent != AuthoredPercentage::default()
     }
     pub(crate) fn has_nan(self) -> bool {
         self.px.is_nan() || self.fraction.is_nan()
@@ -476,6 +489,8 @@ pub struct BoxStyle {
     pub box_sizing: BoxSizing,
     pub leaf_sizing: crate::LeafSizing,
     pub position: Position,
+    /// Transforms, filters and presented surfaces contain even fixed descendants.
+    pub contains_fixed: bool,
     /// An absolutely positioned box whose display before blockification
     /// (CSS Display 3 §2.7) was inline-level: its hypothetical static box is
     /// inline content, placed in a line (CSS 2.2 §10.3.7). False for every
@@ -536,6 +551,7 @@ impl Default for BoxStyle {
             box_sizing: BoxSizing::default(),
             leaf_sizing: Default::default(),
             position: Position::default(),
+            contains_fixed: false,
             hypothetical_inline: false,
             part: None,
             size: [LengthValue::Auto; 2],
@@ -1218,6 +1234,9 @@ impl SimpleTree {
     }
     pub fn touch_local(&mut self, key: NodeKey) {
         self.node_mut(key).epoch = self.turn;
+    }
+    pub(crate) fn touch_style(&mut self, key: NodeKey) {
+        self.node_mut(key).style_epoch = self.turn;
     }
     #[inline]
     pub(crate) fn bump_natural_gen(&mut self) {

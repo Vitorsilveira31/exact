@@ -64,7 +64,7 @@ Bringing up a fast, native macOS AppKit host requires solving three concrete pre
     - `seeded = "cargo test -p exact-macos seeded_"`,
     - Initial Slice 1a `ceiling = 3500` (tracked `.rs` + `.swift` non-test source lines under `host/macos/`, grown explicitly via `grow` pairs per slice `W2`).
   - **Gate vs. hardware units (`loop/tables/units/`):**
-    - `macos-host.toml` blocks on named tests for selection, scene and wire formats, Swift source contracts, packaging and Fieldbook. Share the compiled plan and bytecode within the test binary. Each test owns its app state and store. The revision check formats changed Swift lines on macOS.
+    - `macos-host.toml` blocks on named tests for selection, scene and wire formats, Swift source contracts, packaging and Fieldbook. Its tests start no `swiftc`, `tsc` or `esbuild`; a test that needs one is skipped there and runs in `macos-host-full`. Share the compiled plan and bytecode within the test binary. Put a small suite of link selections in `tests/links`, since every further test binary links the whole contract compiler. Each test owns its app state and store. The revision check formats changed Swift lines on macOS.
     - `macos-host-full.toml` runs the full default suite hourly on macOS. It formats all host and benchmark sources and runs the native probes with their own Swift bindings. A new window probe enters this suite by default. Keep its selection and refusal cases in the gate (LLP 1172.025 B1).
     - Hourly/manual hardware qualification unit `loop/tables/units/macos-host-appkit.toml` (`gate = false`, `platform = "macos"`) compiling, signing, launching, and verifying real `.app` bundles outside the process (`P16`).
   - **`Governs:` rule (`llp/AGENTS.md:15`):** `host/macos/` will be appended to `**Governs:**` in the same commit that adds tracked files under `host/macos/` (and this RFC gets its row in `llp/0000-exact3.explainer.md` immediately).
@@ -158,6 +158,13 @@ An acknowledged event can enqueue another delivery. Keep both turns covered
 by the same five second limit. The module fixture checks the label sent by
 a factory and refuses events from removed views without adding a delay.
 
+Before creating the application, register the fallback preferences of each
+`ExactLaunchDefaults` part in manifest order. Stored preferences take precedence.
+After document review approves quitting, keep sessions alive for the longest
+finite positive delay requested by a started `ExactQuitDelay` part, up to one
+second. Reply to AppKit from its modal run loop so a quit on the main queue
+can complete.
+
 Launch parts belong to the application delegate. Start them once on the main actor
 after installing the SIGTERM handler and before building menus or reading the plan.
 This lets helpers run while the host prepares the window. If a part throws or the host
@@ -166,10 +173,39 @@ Normal termination releases session views before launch parts.
 A window can close while a scene is being applied. Keep its session until the next main
 queue turn or drain it at termination before releasing the shared application handle.
 
-Any of these inputs selects an app-specific development build. The builder stages
-declared resources under `Contents/Resources` before signing. It compares source identities
+App-owned Swift and ordinary resources select an app-specific development build. The builder stages
+ordinary resources under `Contents/Resources` before signing. It compares source identities
 at admission and copy time, rejects links and special files, and reserves host paths
 and case-equivalent destinations. A failed build leaves the last published bundle intact.
+
+A native store that serves [local MCP sessions](1213.002-progressive-stdio-mcp-operation-bridge.rfc.md#local-clients-on-the-mac)
+can set `host.macos.mcpRelay` to `true` alongside `host.macos.store`.
+The client runs `Contents/Helpers/exact-mcp` with no arguments while the app
+is open. The builder compiles this separate executable only on request and
+[signs it before the enclosing app](https://developer.apple.com/library/archive/technotes/tn2206/_index.html).
+The setting packages the relay. The store chooses when to accept clients
+and which operations they can call.
+
+The helper resolves symlinks before looking up the enclosing bundle ID.
+It uses that ID to find the store in the user's Application Support directory.
+It checks the private directory and the peer's account and waits up to
+30 seconds for consent, including any interruptions. The client can still
+receive the last reply if stdin closes, a read from stdin fails or the
+client writes after the app stops reading.
+Check with `cargo test -p exact-macos --lib mcp_relay`. This covers
+ordinary Mac apps. A team-signed App Sandbox build remains unverified.
+
+A signed direct release can map one executable to `Helpers/<name>` in
+`host.macos.resources`. The name `exact-mcp` belongs to the relay. Apply the
+same source checks and require one thin arm64 macOS executable targeting the app's minimum OS or earlier. Its library
+loads must resolve directly under `/usr/lib/` or `/System/Library/`.
+Require exactly one `LC_LOAD_DYLINKER` naming `/usr/lib/dyld` and one
+`LC_MAIN` entry point. Refuse embedded loader environment settings.
+Inspect only the header and up to 1 MiB of load commands. Check the source
+identity after reading and compare the admitted bytes again during staging.
+The app's Swift provider owns the process and shutdown. Omission adds no
+bundle entry, entitlement, link input or launch work. LLP 1258.002 D3
+governs signing.
 
 Both macOS builders keep an ordinary `plan.bin` in raw `EXPL` form unless
 LZFSE saves at least 32 KiB including the 16-byte header. This reserves two
@@ -263,7 +299,7 @@ at the first unposted listener on the next main queue turn. Revisit a moving cli
 the batch finishes. If the worker cannot accept a reading, retry after 8 ms or as soon
 as the next revision is acknowledged. Before capturing a window with mounted listeners,
 wait for both the main queue deliveries and the worker replies.
-`cargo test -p exact-macos --test geometry_observers` checks selection and native delivery.
+`cargo test -p exact-macos --test links geometry_observers::` checks selection and native delivery.
 `cargo test -p exact-macos --test appkit_hardware geometry:: -- --ignored` checks a
 release window and a virtualized list on the worker.
 
@@ -276,12 +312,13 @@ release window and a virtualized list on the worker.
    - A focused box handles Tab and Shift-Tab before a key listener, including when explicit focus placed it at a negative rank. Leave modified shortcuts and ordinary keys to the responder chain. Hit test a focusable box after its children and before allowing a window drag. The mail key exercises check both directions through a custom listener, explicit focus at a skipped box, Control-Tab delivery and click eligibility.
    - A button click leaves the first responder and its selection in place, including on a toolbar that sets `retainFocus`. Like a native button, a scene button declines key status on mouse-down. It still accepts explicit focus and keyboard traversal. An app action can request a different focus.
    - Space presses the focused control. Return and keypad Enter activate a link. For a button or pressable, read the nearest ancestor's `-exact-return-presses` from the displayed scene, including groups with no native view. Under `descendants`, activate it as for Space. Under `none` or with no declaration, leave Return to the responder chain. A modified key remains available to the shortcut or key handler. Link the ancestor lookup only for plans that use the property.
+   - A click that activates an inactive window also presses the control under it, as it does a native button. A disabled scene button, link or pressable box, and one with `pointer-events: none`, leave the click to the window. A box inside a pressable box answers for it, and so does the space around a switch. `painted_controls_in_the_title_bar_receive_clicks` clicks a control in an inactive window and asks each view under the pointer.
    - Select the native `KeyboardHints` rank reader when the plan uses `tabindex`. Keep negative ranks out of the key-view loop without changing explicit focus, click handling or accessibility order. Visit positive ranks first, in ascending order with ties in reading order. Follow with zero and implicit stops in reading order. Sort only the positive ranks. Adding, changing or removing a rank invalidates the loop for its next traversal. From a focused negative rank, resume at the next eligible stop in reading order in the requested direction. Leave native validation to AppKit.
    - When the window or its content view holds focus, offer Tab and Shift-Tab to the app once, before AppKit routes the event to a toolbar with Keyboard Navigation on. A handled key leaves the loop untouched. Otherwise start Tab at the first eligible control and Shift-Tab at the last. Follow the declared key-view links between scene buttons, including inside sheets. A segmented control takes the row’s place. Route Tab and Shift-Tab from that control through the owning window’s forward and backward traversal commands. Leave editor traversal to AppKit. The navigation exercises check both origins with key events and window commands. The mail key exercises check that a list can handle Tab without rebuilding the loop.
    - After Tab or Shift-Tab changes focus, reveal the mounted control in its own window or sheet. Ask AppKit to scroll each enclosing document from the inside out. Convert the control’s bounds again after each move. AppKit accounts for the clip insets, so extend the rectangle only by the safe area the document supplies (LLP 1263.000 D5.1). Before moving any document, check every enclosing scene scroll view. During live scrolling, transfer focus and keep all scroll positions unchanged.
    - In the navigation exercise, put Pause halfway behind the toolbar. Shift-Tab from Edit must bring Pause to the safe edge within half a point with automatic insets and with document padding. A live scroll keeps its position. Tab back to the visible Edit button must leave the clip still. Moving back to the draft must expose the multiline editor at the same safe edge. In the sheet, start a live scroll in the horizontal strip and then in its enclosing vertical list. In both cases Shift-Tab from the root must focus Done without moving either list. After the gesture ends, repeat Shift-Tab and require Done to be visible in both lists.
    - The navigation exercises change ranks on the same controls and restore natural order. A click on a focused Back control with `tabindex=-1` removes it while the mounted inbox retains the same list, row and native offset. The field exercises skip a negative rank with Tab and Shift-Tab and focus the same editor explicitly.
-   - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
+   - Fill the native focus mask of a styled button with the shape the button shows: its border's corners, even with a transparent fill, or the corners of its glass. AppKit keeps a mask until the view moves or resizes, so request a new one when a focused button's row changes and its ring is enabled. Use the outer edge of a border. A material follows the same corners even when the button lets children extend outside them. Keep the platform focus ring unless the control declares `outline="none"` or `outline-style="none"`. Apply `suppressFocusRing` to the wrapper and its native focus target, including the document view of a text area. Restore the normal ring when a recycled view loses the flag. Tab traversal and focus events are independent of this visual choice.
    - Rebuild the closed `nextKeyView` cycle only for sequential focus traversal. Prepare it when an editor receives `insertTab:` or `insertBacktab:` because AppKit checks the next valid view before calling the window. The window also prepares the cycle for `selectKeyView(following:)`, `selectKeyView(preceding:)`, `selectNextKeyView(_:)` and `selectPreviousKeyView(_:)`, covering Full Keyboard Access and VoiceOver traversal. Fieldbook checks the first Tab from title to tags. The mail composer checks both directions between To and Cc.
    - Walk the snapshot's modal-aware reading order (`exact_snapshot_order`, `scene/src/read.rs:316` — which already handles open modal sheets escaping inert ancestors!) once top-down, carrying `inert`/`hidden` in O(N) with zero ancestor re-walks.
    - **Work law (`W10`):** Non-Tab key turns (`j`, `k`, `x`, `F13`, typing) execute **`0`** key-view-loop visits (`keyLoopRebuilds == 0`), verified by a counted test at 100 and 1,000 rows.
@@ -303,6 +340,7 @@ release window and a virtualized list on the worker.
    - **Launch keys.** When a window becomes key or a focusable subtree changes, let the session view take keys if the window is still its own first responder. Preserve any live responder, including a field that received autofocus. A plain field earlier in document order must not capture list keys. A worker window can take keyboard focus before it has a scene. Hold its keystrokes through the first scene and deliver them to the resulting responder (LLP 1258.001 D2.1).
    - **Field blur ordering:** Record the field and generation when AppKit ends editing. Enqueue its blur before the next focus, key, shortcut, press or text input, or on the next main loop turn if idle. Drop the pending blur when the field retires. A window losing key status preserves logical focus. No input waits for an engine round trip (P2, LLP 1253.000 D3).
    - **Field borders.** For a field with `appearance="none"`, use the same widths, colors and corner radii as a box. A uniform border stays on the backing layer. Keep separate edges in place while their paint, scale and bounds are unchanged. Remove them and any corner mask when restoring the native bezel. The field exercises sample a half-point underline on a password field at 2× before and after resize, a one-point underline on a text area and the distinct bottom color and corner mask of a recipient field across editing and reuse.
+   - **Field colors.** Use the nearest explicit appearance on the field or its ancestors. Otherwise inherit from the session view because AppKit can refresh it before its children. Use the same scheme for text, background and placeholder. Fieldbook changes the application appearance on the worker path and the window appearance on the direct path. Both keep the editor focused and its selection intact.
    - **Placeholders.** Reuse a styled placeholder while the text bytes, font, color, alignment and line break mode match. Clear the cached style when a recipient field leaves a draft. Prepare the prompt for a populated text area but attach it only when the text first becomes empty. A text area still updates visibility and placement when the style stays the same.
    - **Field fonts.** The field exercises check the subject font before and after focus and the fonts of message, password and address fields. In light and dark appearances, the right-aligned subject’s placeholder must draw the same pixels as text with the same font and translucent color (LLP 1253.000 D3).
    - **Field materials.** Mount the native effect immediately behind the field in the same parent. A child would cover the cell or move with the text. Use the placed field’s frame, transform, stacking order and appearance. Leave hits, selection and scrolling with AppKit. In both field window tests, check the 12-point radius, remove and restore the material, and change the filter’s appearance while editing. Closing the filter must detach its effect. Link this path only for apps using both fields and materials (LLP 1053.000).
@@ -314,8 +352,9 @@ release window and a virtualized list on the worker.
    - **Single-line padding.** Keep AppKit’s own plain, secure and token cells. A bordered cell already asks for its drawing rectangle when installing the shared editor. A bare cell takes the editing frame directly. Apply padding once in either case. Check the editor clip against the drawing rectangle before and after layout on keyboard focus and first click. Change the left inset from 26 to 10 points and back during an edit. Preserve the editor and selection. Exercise the recipient handoff in `list_fields_on_appkit` and `list_fields_on_main`.
    - **Field alignment.** Check alignment through a preview, a change in recipient padding and the handoff of a password editor. Keep the draft, selection and marked range on a style change. The next draft can reuse the recipient field with natural alignment.
    - **Field values.** The field exercises check the bytes submitted and restored for canonically equivalent Unicode text in a subject, note, password and recipient list (LLP 1253.000 D3 and D4).
-   - **Paste.** Admit `paste` on a text area or single-line text field. Report a paste before AppKit inserts anything, as the DOM does. Regular files on the pasteboard, or a PNG or TIFF picture, reach the handler as copies under `app:/tmp/picked/`, and AppKit inserts nothing. An office app puts a picture beside the text it copies, so a picture counts only when the pasteboard has no text of its own. A browser's image address is not text of its own. The event carries the plain string AppKit reads from the pasteboard, which it also derives from RTF, even where a Markdown editor inserts Markdown for the same content. Without a plain string, a Markdown editor reports the Markdown it inserts from Markdown or HTML. Enable the Paste command for a picture, which a plain editor would refuse. Copy on a serial queue off the main thread, so a large file cannot hold up typing. One editor's pastes reach the handler in order, so text pasted during a copy reports after the files, when it is already in the field. If any file is missing or a copy fails, beep and report nothing. Delete the copies when the session refuses the event. A worker accepts an event before its handler runs, so a handler that fails there leaves the copies for the system to clear. A single-line field with a handler brings its own field editor, because the window's shared editor also serves fields without one. Refuse the handler on password, search and recipient inputs, which have editors of their own, and in an Origin app, whose server cannot read the copies. A release app with no handler links none of this. `cargo test -p exact-macos --test appkit_hardware paste:: -- --include-ignored` checks admission, both editors, a private pasteboard with each kind of content, the order of quick pastes, a missing file, a failed handler and undo.
+   - **Paste.** Admit `paste` on a text area or single-line text field. Report a paste before AppKit inserts anything, as the DOM does. Regular files on the pasteboard, or a PNG or TIFF picture, reach the handler as copies under `app:/tmp/picked/`, and AppKit inserts nothing. An office app puts a picture beside the text it copies, so a picture counts only when the pasteboard has no text of its own. A browser's image address counts as part of the image when parsing the readable string with Foundation produces the pasteboard URL. Ignore case only in the hexadecimal digits of percent escapes. For example, `café.png` matches both `caf%C3%A9.png` and `caf%c3%a9.png`. The event carries the plain string AppKit reads from the pasteboard, which it also derives from RTF, even where a Markdown editor inserts Markdown for the same content. Without a plain string, a Markdown editor reports the Markdown it inserts from Markdown or HTML. Enable Paste from the advertised file and picture types. Read the contents when the user chooses Paste. Copy on a serial queue off the main thread, so a large file cannot hold up typing. One editor's pastes reach the handler in order, so text pasted during a copy reports after the files, when it is already in the field. If any file is missing or a copy fails, beep and report nothing. Delete the copies when the session refuses the event. A worker accepts an event before its handler runs, so a handler that fails there leaves the copies for the system to clear. A single-line field with a handler brings its own field editor, because the window's shared editor also serves fields without one. Refuse the handler on password, search and recipient inputs, which have editors of their own, and in an Origin app, whose server cannot read the copies. A release app with no handler links none of this. `cargo test -p exact-macos --test appkit_hardware paste:: -- --include-ignored` checks admission, both editors, a private pasteboard with each kind of content, the order of quick pastes, a missing file, a failed handler and undo.
    - **AppKit field-editor IME fencing:** Because an active `NSTextField` delegates typing to `window.fieldEditor(true, for: field)` (`field.currentEditor() as? NSTextView`), Slice 1b's `SceneField` checks `editor.hasMarkedText()` on `currentEditor()`, holds programmatic `stringValue` writes in `pendingValue` while composing (and preserves `editor.selectedRange` across echoing revisions), and calls `editor.inputContext?.discardMarkedText()` before `editor.unmarkText()` when committing composition on chords or blur.
+   - A posted `compositionend` keeps the mounted field unsettled through the worker turn. When the turn finishes, apply the current binding to a field with a held write even if the handler left the scene unchanged. An accepted candidate keeps its selection and undo history. Check both outcomes in the toolbar search window.
    - A press on an eligible app command first finishes marked text in the active scene field. Let the input method release its candidate, then confirm the range only if it is still marked. Let AppKit publish the live input before posting the command. A synchronous edit may remove or disable the target, so validate the original generation again. Consume a shortcut whose target disappeared during the edit. Unhandled chords and editor operations stay with AppKit.
    - **Showing the window first.** A plain app starts in `applicationWillFinishLaunching(_:)`. AppKit delivers an opening document or link before `applicationDidFinishLaunching(_:)`, so an app that declares document types or URL schemes starts there. The session boots, the window lays out and draws, and only then is it ordered in and committed, so it appears with its content. A window that waits for a worker or an origin appears empty. `appkit_draws_before_showing_and_starts_early_without_links_or_documents` checks the order. With `--exact-background`, start once and drive timers, main queue work and control requests with the main run loop. A launch notification may never arrive without an active console login. Ignore a late notification.
    - Keep a background window deferred and offscreen. Lay out its content at the requested size. Ordering it behind other windows can constrain it to the screen and wait for the desktop's text services. `cached_window_menus_follow_the_current_plan` checks the initial content size. `nested_buttons_survive_row_background_changes` checks a scripted resize, hit testing and a median below five seconds for five launches through report delivery and exit.
@@ -330,7 +369,7 @@ release window and a virtualized list on the worker.
    - A scripted `blur` counts only when the named control holds focus and AppKit accepts the change. Use the input window and deliver the same event as the app’s `blur()`. On refusal, record the step in `script.missed`, preserve the edit and continue. Use the same focus owner for `focused_test_id`. A native module owns its editor and a segmented control represents the selected item. A box, scroll view or game canvas owns focus only as first responder. `seeded_probe_waits_only_for_the_named_mount` checks an uncommitted draft, a module that can refuse to end editing and a tab row. `seeded_worker_probe_misses_text_a_person_cannot_type` checks refused, accepted and repeated blurs on the worker. The Plant Life probe checks focus on the canvas and on a button inside it.
    - A scripted `type` step and the control socket’s `type` command require a mounted field, date input or time input. A worker can accept a post before the engine drops the edit, so the host checks the displayed target first. Reject disabled and read-only targets. Apply the editor’s field policy and allow only the installed toolbar search through its own header cover. Refuse a field with no `input` or `change` handler, since nothing would receive the text. UIKit writes scripted text into the editor and accepts it there. A successful post counts and contributes a timing even when the value is empty or unchanged. On refusal, return `ok: false` on the socket or add the step to `script.missed` and continue. `seeded_probe_waits_only_for_the_named_mount` checks both paths, including clearing a field, repeating its value and setting a date and time. `seeded_worker_probe_misses_text_a_person_cannot_type` checks disabled, read-only, inert, display-only and unbound fields and a label, then a successful edit in a release app.
      Before posting a date or time to a worker, check the text against the displayed `FormControl` limits with Core’s parser. The script and socket can then report an unreadable value immediately. A missed step contributes no timing. Only worker apps with pickers link this check. If the bounds change before dispatch, Core drops a choice outside the new range. A handler failure still ends the worker session.
-     Both packaged probes check unreadable dates and times. The worker probe also checks both bounds and a following edit. A read-only time input can still count because the scene omits its read-only flag.
+     Both packaged probes check unreadable dates and times. The worker probe also checks both bounds, a read-only date and time, and a following edit.
    - A scripted `submit` step and the control socket’s `submit` command use the same mounted field and Return handler. Refuse while the editor holds marked text. Otherwise commit its draft, even when the field has no submit handler. Check that the original field generation still has an enabled single-line submit handler and that the scene accepts the target. The same editor policy as for `type` applies to disabled and inert fields, including toolbar search.
      Count and time an accepted post even when its handler leaves the scene unchanged. Record a refusal in `script.missed` and continue, or return `ok: false` on the socket. A worker can accept a post before applying a draft that removes the field. That submit counts even if the engine later drops it.
      `seeded_probe_waits_only_for_the_named_mount` checks six refusals and two handlers through both paths. It also checks draft commits with no handler and with a field that disappears. `seeded_worker_probe_misses_text_a_person_cannot_type` checks five refusals and a following submit in a release app on a worker.
@@ -535,7 +574,7 @@ only hides or reveals the placed view. Read the
 logical width from the bounds so repeated updates never accumulate
 a previous offset.
 
-A rotation around the z axis turns the view around its layout centre. A computed angle can select from a closed set of planar rotations. Every branch must be planar, including branches the initial state skips. A state value may select a branch but cannot supply an arbitrary angle. AppKit rotates around the frame origin, so placement adds the difference between the original and rotated half-size. Split columns and transitions use the same offset. The transformed view supplies native hit testing.
+A rotation around the z axis turns the view around its layout centre. A computed angle can supply finite degrees or select from a closed set of planar rotations. Every branch must be planar, including branches the initial state skips. AppKit rotates around the frame origin, so placement adds the difference between the original and rotated half-size. Split columns and transitions use the same offset. The transformed view supplies native hit testing.
 
 A negative uniform scale turns both axes by half a turn. Hide a zero-scale
 subtree to keep it out of hit testing. Consult the previous scene when
@@ -547,16 +586,38 @@ or a gesture.
 
 When a header has a search field, use the field’s own scene identity and generation for the toolbar editor (LLP 1263.002 D1). A field alone warrants a toolbar. A split window can retain the search from the leading column while Back and other actions follow the detail. Keep the item in place across button changes so AppKit keeps its field editor. In a sheet use only the sheet’s own search. Keep results where the app declared them.
 
+Keep the search control with the toolbar’s chosen search, including a search from the leading column. Name a scope selector with its accessible label. A search button shows its pressed state with a symbol or a title. When the editor owns the pressed control, leave composition open. An ordinary button or command still finishes composition, even when it retains focus.
+
 The scene accepts the field through its own header cover. Keep that exception local to the installed item. A disabled field, inert ancestor, blocking modal or detached editor cannot use it. Reuse the single-line field’s composition and draft handling. A covered input has no second editor in the document.
+
+#### The subtitle in a native header
+
+The window's subtitle is the first plain text after the heading of the
+page in front (LLP 1172.007 E7), with white space collapsed. Choose the
+page as the Settings title does. Read the text on every applied revision
+of an app that may have one. The native engine takes the header out of
+the page even when the app links no toolbar, so the subtitle does not
+depend on the navigation chrome. The minimal engine keeps the header in
+the page, and the subtitle must not select the native one. A page without a subtitle clears it, and a change
+on a covered page appears when that page returns. A sheet shows the
+subtitle of its own page. Check two widths, a changing count, a page
+without a subtitle, a change on a covered page, Back, a sheet and a
+visit whose page is not on screen with
+`a_header_subtitle_follows_the_page_in_front`. Check an app with neither
+document titles nor navigation chrome with
+`a_header_subtitle_shows_without_navigation_chrome`.
 
 #### Back in a native header
 
 When one presented stack can go back, its visible header may name the
 Back control in the route’s `Chrome` row (LLP 1172.023.000 R10).
+Use the same name for the toolbar label and image description. Take it
+from the bound button’s nonblank `aria-label` or the directional system
+symbol (LLP 1172.007 E7). Update both on the existing item.
 Omit the Back item while the page in front has `navigationBar="none"`, in the
-window or a sheet, so an otherwise empty toolbar goes away. In a split inside
-a tab, every visible page has to hide its bar, because the scene does not say
-which column is in front. Hiding the bar changes no other Back handling: the
+window or a sheet, so an otherwise empty toolbar goes away. A sheet uses its
+own stack. In a split inside a tab, both visible navigation columns must hide
+their bars. The inspector has no say in that decision. Hiding the bar changes no other Back handling: the
 command and its shortcut follow the navigation root's `navigationHistory`. A
 release app that can never set `none` does not link this rule.
 Mark Back and leading actions as navigational so AppKit can put them before the title. Validate Back against that row. A disabled control, an
@@ -727,6 +788,16 @@ the app’s links. Select a dedicated development host when the shared
 template lacks the table (LLP 1258.002 D2). A route without detents
 keeps its opening size until AppKit resizes it.
 
+For a form with a preferred width, limit the opening width to the
+presenter’s content frame in window points. A zoomed document can have
+different bounds. Resolve the original request again when the
+presenter changes width, even while a pushed page occupies the sheet.
+A manual resize sets the width until dismissal. In `mail::dialog::route_heights`, narrow
+the presenter to 420 points and restore it. Require the 640-point form
+to fit a wrapping caption and recover its width and height, then keep
+the user's 560-point resize. Open it again over a scaled content view
+and check the width in window points.
+
 While the declared height governs the sheet, observe changes in the
 immediate presenter’s `contentLayoutRect` height. Resolve the same detent
 in the next pane measurement. This keeps a large inspector below the
@@ -740,9 +811,9 @@ origin includes the page’s top margin and any top clearance it uses.
 Before the first sheet sample, leave out the document origin. Add the
 nonnegative part of the bottom inset unless the route takes that edge
 (LLP 1123 D4). A covering page uses the full pane.
-Round once to the backing grid. Keep the native width and stop fitting
-if AppKit or the user has chosen another height. Leave the window alone
-while another page occupies the sheet.
+Round once to the backing grid. Stop fitting the height if AppKit or
+the user has chosen another height. Keep the height while another
+page occupies the sheet.
 
 In `mail::dialog::route_heights` exercise both engine placements. Give a
 240-point form 9 points of clearance above and 17 below. Take only
@@ -932,11 +1003,24 @@ The exit can start away from the displayed centre when a rotation track is
 running, paused or held on the entry. The in-process presentation layer
 composes the additive matrices in a different order from the window server.
 
-A change of the static scale resolves the running tracks again at their
-current time. A transition and a keyframe on the same channel both play:
-translations add and scales multiply. While both scales run, the centre can
-drift. A layout transition that reverses or resizes the view during a scale
-track can also jump.
+A change of the static scale resolves rotation and scale tracks again at
+their current time. When only the scale magnitude changes, an opacity
+track at the default origin keeps its clock and layer animation.
+A layout reversal subtracts the displayed scale’s centring offset before
+restarting the slide. A scale transition adds the difference between the
+displayed scale and the incoming keyframe sampled against the new placement.
+Use the outgoing track for the displayed sign. Install the incoming track
+first so its scale cannot multiply the transition's correction. When the
+track disappears, use the new static scale as the target. The offset that
+holds the centre follows the same difference. With a literal
+pivot, the placed centre also moves. On reversal take the displayed
+position and subtract the offset the new keyframe sample supplies. Once
+a keyframe ends without a fill, only the ordinary transition contributes.
+Translations add. Resizing a view during a scale track can still move its centre.
+
+The collection window reverses a 350 ms transition about the bottom-right
+corner after 70 ms with a running, held or finished scale track. The
+position must stay within half a point on each axis.
 
 The collection window renders an 80 by 30 toast at 50, 100 and 200 ms. It
 grows from quarter to half scale over 100 ms while it rises for 200 ms.
@@ -1052,9 +1136,10 @@ Reserve the terminal report in queue order (LLP 1250.001 D2). A replacement
 tracker starts fresh when the old target retires. A publication that makes
 the root inert or disabled cancels tracking even if its final sample cannot
 reach Core. Commit the release handler and its navigation together.
-A router write by the handler owns the step. For an implicit Back, check
-the named Back press before calling the root's navigation handler. A disabled
-press blocks the gesture. An implicit Forward without a navigation handler
+A router write by the handler owns the step even when the visit keeps its ID.
+For an implicit Back, give the named control priority over the root’s
+navigation handler. Run its press or open its discard dialog once. A disabled
+control blocks the gesture. An implicit Forward without a navigation handler
 appends the next destination to the current stack even if its URL occurs
 earlier. The root's `navigationHistory` also governs the agent, keyboard and
 toolbar Back command, including on roots without a swipe listener.
@@ -1473,6 +1558,10 @@ action tests check the native position after each appended page.
 Keep eligible grouped headers at the adjusted leading edge of their own clip view (LLP 1263.004 D1–D3). Update them synchronously on bounds changes and after inset layout, independently of scroll reports. Keep the label and its pointer and accessibility geometry in the moving view.
 
 Placement returns the absolute origin of the child, including offsets from flattened boxes. Snap the absolute leading and trailing edges. Subtract the snapped parent origin for local placement. Adjacent boxes must agree at a fractional boundary on both 1× and 2× displays.
+
+On `SceneBoxView`, give a visible uniform border a minimum width of one device pixel. Limit the minimum to half the shorter side so the stroke of a one-pixel rounded box stays visible. Preserve wider authored strokes. Keep layout and hit bounds in points. A display scale change requests a repaint only when the visible width changes.
+
+Check both the backing layer and the rounded fill across display changes and at 25%, 200% and 100% page zoom. Sample each edge of an opaque half-point border at its midpoint for full opacity at 1× and 2×. Shrink a rounded box to one pixel, change scales and restore its size. Check that a transparent border and a one-point border require no repaint between 2× and 1× at normal zoom.
 
 #### Scroll indicators
 
@@ -2286,8 +2375,9 @@ The Settings shortcut on an internal link without a target opens
 link. An explicit target takes precedence. An action keeps its own handler.
 Show the active pane heading in the title bar. Disable minimize, zoom and
 tabbing. Repeating the Settings command keeps the shown pane. Remember
-its frame and pane for the same entry route and authorization epoch
-during this run. Closing the window still retires its session.
+its pane for the same entry route and authorization epoch during this
+run. Its frame is stored like that of any named window (LLP 1253.001 D2).
+Closing the window still retires its session.
 
 The four dimensions in `host.macos.window` measure content in points.
 `width` and `height` set the main window's opening size. Apply `minWidth`
@@ -2302,6 +2392,26 @@ At the minimum frame it checks for 820 by 540 points of content with and
 without a title bar and after reopening Settings.
 `mail::list_windows_on_appkit` and `mail::list_windows_on_main` check page
 names, navigation of an existing window and sign-out on both engine paths.
+
+For a window with a custom title bar, set `host.macos.window.hiddenTitle` to
+true. The main and named windows open with a hidden title and an empty unified
+toolbar so the window buttons keep their position when the scene appears.
+Restore the requested content size after attaching the toolbar. AppKit can
+otherwise add the old title bar's height to the content. Store a named
+window's frame with a plain title bar. On reopening, recover the content
+size and top edge with the current toolbar. Keep the title bar transparent
+when the page leaves cover mode. When the last toolbar action goes away,
+leave the empty toolbar in place.
+
+`menus::hidden_title_survives_reopening_and_toolbar_changes` checks two
+reopenings with and without cover, then removes the last toolbar item and
+checks all three window buttons in both toolbar styles.
+
+Set `host.macos.window.background` to a pair of `light` and `dark` colors in
+`#rrggbb` form to match the page before the first scene. The default is the
+system window background. Both choices follow changes in appearance. Select
+the two options independently at build time. The shared development host
+reads both from the installed bundle.
 
 Set `host.macos.window.compactToolbar` to true for AppKit’s unified compact toolbar. Document windows use the system style by default. Route sheets keep their own style.
 
@@ -3428,7 +3538,9 @@ room AppKit needs to tighten the title and place the ellipsis.
 
 Measure height and baseline from the visible lines. A fallback font in
 the first line can change both, while one beyond the clamp must change
-neither. For one-line titles, try a frame first if the first 64 UTF-8
+neither. Publish the baseline on the whole point where AppKit and Core
+Text draw the line: round the ascent and descent, then center them in
+the line height with a half point upwards. For one-line titles, try a frame first if the first 64 UTF-8
 bytes contain non-ASCII text. This bounds the cost of choosing which
 measurement to try. On the line path reuse an overflowing line only
 when it has one glyph run. For mixed runs use the visible frame.

@@ -33,8 +33,12 @@ do. A rate below 1 comes from 100,000 trees or more.
 Without these cases no block, grid or lanes difference is left in 200,000 trees of each kind. What
 still differs there is inside flex containers: 9, 4 and 5 trees of the 200,000.
 
-The trees above have no wrapping flex columns. With them, 7 more grid, 7 more block, 6 more lanes and
-24 more flex trees of 10,000 differ, mostly in the width of the wrapping column or its items.
+The trees above have no wrapping flex columns. With them, 14 flex, 5 grid, 1 block and 1 lanes tree of
+10,000 differ, nearly all in the width of an item of such a column. Firefox agrees with Exact on each
+it can lay out.
+
+Trees with `calc()`, `min()`, `max()` and `clamp()` in place of half their percentages differ no more
+often than trees without.
 
 The trees also have no floats, tables, vertical text, subgrids, scroll bars, fragmentation or
 `flow-tolerance` other than 0. The gaps that LLP 1186.000 names are not counted.
@@ -95,7 +99,14 @@ grows. Chromium then breaks the column's line at its content height, and the col
 - The space that sharing a baseline puts before an item counts in lanes as it does in a grid, where it
   does not add to an authored minimum. Chromium adds it to one in lanes if the lanes place the item, or
   the one it shares the baseline with.
-
+- The flex base size of a grid is its content's size without its `min-width` or `min-height` (CSS
+  Flexbox 1 §9.2, step 3). Chromium stretches the grid's automatic tracks to that minimum (CSS Grid 2
+  §12.8) and takes the result as the base: in a column 200px high, a grid at `min-height: 60px` and a
+  box, both with 20px of content and `flex-grow: 1`, are 120 and 80px high there, and 100px each here
+  and in Firefox. This is about 1 of 10,000 trees with flex at the root.
+- An item of a wrapping flex column that does not stretch fits its content into the container's width
+  (CSS Flexbox 1 §9.4, step 7). In Chromium it can be as wide as its line: next to a box 150px wide in a
+  column 136px wide, a 200px text is 150px wide there, and 136px here and in Firefox.
 - A scroll bar takes no room, as on iOS, Android and a Mac with a trackpad, where it is drawn over
   the content. Chromium on Linux and Windows takes 15px from a box with `overflow: scroll`, and from one
   with `overflow: auto` whose content is larger. Whether hosts with such bars should take the room is
@@ -137,3 +148,61 @@ lanes to compare.
   with images at 100%, and an empty box at 3:2 in a grid at 1:2 in a grid 300px wide, where the inner
   grid is 900px wide in Chromium and 300px here and in Firefox, with a box 900px wide here and 300px
   in Firefox.
+
+## Controls, canvases and positioned boxes with a ratio
+
+Unless the line says otherwise, these are gaps and not choices.
+
+- A border that an author writes on a checkbox: Chromium and Firefox draw their own checkbox and leave
+  the border out. A web page made by Exact does so too, and a native host should show the border.
+- A height limit of a canvas does not reach its automatic width: `max-height: 30px` gives 300 by 30 px,
+  and 60 by 30 px in both browsers; `min-height: 200px` gives 300 by 200 px, not 400 by 200. With
+  `box-sizing: border-box` its limits are off by the padding. Without a width it is not stretched across
+  a flex column, and a width of `min-content` or another keyword differs.
+- By choice, a range 10px wide at 2:1 keeps the height of the platform's range. The browsers make it 5px
+  high.
+- An absolute box with a width, a height and a ratio is at least as wide as its content:
+  `width: 10px; height: 20px` at 16:9 around a box 44px wide is 44px wide. Chromium does this too, and
+  Firefox gives 10px, as CSS Sizing 4 §4.3 does, since the ratio does not set the width. For a control,
+  and with `overflow: clip`, both browsers give 10px.
+- By choice, an absolute control with `top`, `bottom` and a ratio but no width is at least as wide as its
+  content, as other boxes are in Chromium. Both browsers give the control the width from the ratio.
+
+## Paragraphs with styled runs
+
+Of 6,471 random paragraphs of a few runs, with every property that a run takes, 123 differ from
+Chromium: 49 only in where the text stands, the others also in a box. The causes are these. The first two are
+gaps, and the others choices.
+
+- A run that holds only runs adds no line height of its own, since a paragraph is a flat list of runs
+  here. `font-size: 20px` around a run at 5px gives a line 10px high here and 20px in both browsers.
+- Two `nowrap` runs beside each other stay on one line. In both browsers a line can break between them
+  where the paragraph wraps, for example after `ab-`. Exact cannot tell them from two runs inside one
+  `nowrap` run, which stay together in the browsers too.
+- `text-wrap-style: balance` leaves it to the browser how to balance (CSS Text 4 §6.4). Of two divisions
+  that are equally even, Chromium and Exact can take different ones, and Firefox a third.
+- A newline in a hidden line of a `line-clamp` text ends a line that does not count for the max-content
+  width (LLP 1186.000 S11.4). The browsers count it.
+- A preserved space at a line's end hangs also when a collapsible space follows it (CSS Text 3 §4.1.3). In
+  both browsers it then takes room, which shows with `text-align: end`.
+- A line does not break before a space that opens a `nowrap` run. Firefox agrees. Chromium breaks there
+  after a run inside a run, and after a `nowrap` run that is too wide it gives that space no line height.
+- A line can break after `!` before a letter, as in `a!b`, and between `)` and `+`, as in `(a)+7`, by the current
+  UAX #14 (LB31, LB25). Firefox does the first too. Chromium does neither.
+
+To close the two gaps, the list of runs that the core makes (`OwnedTextRun`) must say which run holds which.
+Two readers use the list:
+
+- Exact's own paragraphs, in iOS, macOS and Android builds whose plan needs them (`engine/core-layout/src/inline.rs`).
+  They make one inline box for each entry, and would make the outer ones too. This closes both gaps there.
+- The measurement of a text by the platform, on Apple, Android, Windows, Linux and in the terminal. It gets a copy
+  of each entry's text, font, line height and letter spacing (`engine/core/src/layout_seam/points.rs`), so nothing changes
+  on a host that is not told of the outer runs. There a paragraph has one `white-space`, so the second gap
+  does not arise. The first stays until each host adds the outer run's line height both where it measures and
+  where it draws.
+
+## Out of an app's reach
+
+A table keeps its size when a `tbody` or `tr` is removed and the boxes in it are not. No turn an app
+can make does this: a removed row takes everything in it along (`retire_row` in
+`engine/core/src/keyed.rs`). Only a direct call of `Turn::remove` with that one box can.

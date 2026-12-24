@@ -33,10 +33,11 @@ impl SolverFrame for Leaf {
                 .map(|(size, _)| size)
                 .unwrap_or_else(|| match style.size[axis] {
                     LengthValue::Px(value) => LayoutUnit::from_f32(value, Rounding::Trunc).unwrap(),
-                    LengthValue::Percent(value) => {
-                        resolve_percent(space.percent_basis[axis].unwrap(), value, Rounding::Trunc)
-                            .unwrap()
-                    }
+                    LengthValue::Percent(value) => LayoutUnit::from_f64(
+                        percent_px(space.percent_basis[axis].unwrap(), value),
+                        Rounding::Trunc,
+                    )
+                    .unwrap(),
                     _ => fallback,
                 })
         };
@@ -544,10 +545,7 @@ fn grid_style_edit_matches_a_fresh_solve_and_refusal_preserves_the_old_fragment(
 
     assert_eq!(
         job.write(move |tree| {
-            tree.set_style(
-                root,
-                repeated_positioned_grid(MAX_GRID_TRACKS + 1, Some(false)),
-            )
+            tree.set_style(root, repeated_positioned_grid(MAX_GRID_TRACKS + 1, None))
         }),
         WriteDisposition::Applied
     );

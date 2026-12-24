@@ -13,7 +13,7 @@ endef
 driver := -I $(out) -import-objc-header apple/include/Session.h $(out)/Scene.swift $(src)/WatchDriver.swift
 export CARGO_TARGET_DIR := target
 
-.PHONY: test prepare simulator companion run
+.PHONY: test prepare simulator companion observe run
 
 define copy_scene
 import json, pathlib, shutil
@@ -29,7 +29,7 @@ test: prepare
 	target/debug/contract build $(src)/Counter.contract -o $(out)/counter.plan
 	target/debug/contract build $(src)/Styled.contract -o $(out)/styled.plan
 	$(call watch_plan,$(src)/workout,$(out)/workout.plan)
-	swiftc $(driver) $(src)/Conformance.swift target/debug/libexact_apple_session.a -o $(out)/check
+	swiftc -D WATCH_SYNC $(driver) $(src)/Conformance.swift target/debug/libexact_apple_session.a -o $(out)/check
 	$(out)/check $(out)/counter.plan $(out)/styled.plan $(out)/workout.plan
 
 prepare:
@@ -43,10 +43,14 @@ simulator: prepare
 	mkdir -p $(app)
 	$(if $(project),$(call watch_plan,$(project),$(out)/watch.plan),target/debug/contract build "$(entry)" -o $(out)/watch.plan)
 	cp $(out)/watch.plan $(app)/watch.plan
-	WATCHOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --release --lib --crate-type staticlib \
-		--target $(target) -p exact-apple-session
-	xcrun --sdk watchsimulator swiftc -Osize -Xlinker -dead_strip -target arm64-apple-watchos26.0-simulator \
-		$(driver) $(src)/WatchApp.swift \
+	settings=; keeps=$$(cargo run --locked -p exact-core-link -- --has-root-settings $(out)/watch.plan) && \
+		if test "$$keeps" = 1; then settings="--cfg exact_root_settings"; fi && \
+		WATCHOS_DEPLOYMENT_TARGET=26.0 cargo rustc --locked --release --lib --crate-type staticlib \
+		--target $(target) -p exact-apple-session -- $$settings
+	sync=; if plutil -extract watch.sync json -o - "$(project)/app.json" > /dev/null 2>&1; then \
+		sync="-D WATCH_SYNC $(src)/PhoneLink.swift"; fi && \
+		xcrun --sdk watchsimulator swiftc -Osize -Xlinker -dead_strip -target arm64-apple-watchos26.0-simulator \
+		$(driver) $(src)/WatchApp.swift $$sync \
 		target/$(target)/release/libexact_apple_session.a -o $(app)/WatchTrial
 	cp $(src)/Info.plist $(app)
 	codesign --force --sign - $(app)
@@ -88,6 +92,9 @@ companion: simulator
 		test "$$(plutil -extract CFBundleIdentifier raw $(watch)/Info.plist)" = "$$parent.watchkitapp"
 	codesign --force --sign - $(phone)
 	codesign --verify --deep --strict $(phone)
+
+observe: companion
+	python3 $(src)/observe.py
 
 run: simulator
 	xcrun simctl install "$(device)" $(app)

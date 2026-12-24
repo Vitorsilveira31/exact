@@ -15,26 +15,35 @@ function members(p){
     return [...p.querySelectorAll('button,a[href]')].filter(n=>
         (direct?n.parentNode:group(n))===p&&n.matches(selector));
 }
-const authored=p=>p.hasAttribute('data-exact-key')/*menus{*/||
-    rules[p.role].axis&&members(p).some(n=>n.hasAttribute('data-exact-key'))/*}else{*//*}menus*/;
-const eligible=n=>!n.closest(':disabled,[inert],[aria-disabled=true],dialog:not([open])')&&
+const eligible=n=>!n.closest(':disabled:not(fieldset),[inert],[aria-disabled=true],dialog:not([open])')&&
     n.checkVisibility({visibilityProperty:1})&&[...n.getClientRects()].some(r=>r.width*r.height);
 const state=new WeakMap();
 let focused=doc.activeElement;
 function update(p){
-    if(!p?.isConnected||!root.contains(p)||authored(p)||
+    if(!p?.isConnected||!root.contains(p)||p.hasAttribute('data-exact-key')||
         p.closest('[data-exact-tabs]')!==mount)return;
-    const all=members(p),live=all.filter(eligible),active=doc.activeElement;
+    const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*/members(p)/*}panels*/;
+    const live=all.filter(eligible),active=doc.activeElement;
     const prev=state.get(p),old=prev?.stop;
+    /*panels{*/
+    if(!all.some(n=>n.getAttribute('aria-controls')?.split(/\s+/)
+        .some(id=>doc.getElementById(id)?.role==='tabpanel'))){
+        if(prev){
+            state.delete(p);
+            for(const n of prev.all)n.removeAttribute('tabindex');
+        }
+        return;
+    }
+    /*}else{*//*}panels*/
     const lost=old&&old===focused&&!live.includes(old);
     const take=lost&&(!active||active===doc.body||active===old);
     const {entry}=rules[p.role];
     let stop=live.includes(active)?active:null;
-    if(!stop&&p.role==='toolbar')stop=live.find(n=>n.tabIndex===0);
+    /*panels{*//*}else{*/if(!stop&&p.role==='toolbar')stop=live.find(n=>n.tabIndex===0);/*}panels*/
     const chosen=!stop&&entry&&live.find(n=>n.getAttribute(entry)==='true');
     if(!take&&chosen)stop=chosen;
-    if(!stop&&live.includes(old))stop=old;
-    if(!stop&&old){
+    /*panels{*//*}else{*/if(!stop&&live.includes(old))stop=old;/*}panels*/
+    if(!stop&&/*panels{*/lost/*}else{*/old/*}panels*/){
         const i=prev.all.indexOf(old);
         const remaining=new Set(live);
         stop=prev.all.slice(i+1).find(n=>remaining.has(n))||
@@ -72,6 +81,13 @@ function scan(node,add){
 }
 new MutationObserver(records=>{
     const dirty=new Set(),add=p=>dirty.add(p);
+    /*panels{*/
+    const panel='[role=tabpanel]';
+    if(records.some(({target,attributeName:a,addedNodes,removedNodes})=>a?
+        a==='role'&&target.id||a==='id'&&target.role==='tabpanel':
+        [...addedNodes,...removedNodes].some(n=>n.matches?.(panel)||n.querySelector?.(panel))))
+        root.querySelectorAll('[role=tablist]').forEach(add);
+    /*}else{*//*}panels*/
     for(const {target,addedNodes,attributeName} of records){
         const p=group(target);
         if(p)add(p);
@@ -79,7 +95,7 @@ new MutationObserver(records=>{
         if(attributeName&&!p&&target.childElementCount)scan(target,add);
     }
     dirty.forEach(update);
-}).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','aria-selected','aria-checked','inert','open','hidden','tabindex','style','class']});
+}).observe(root,{subtree:true,childList:true,attributeFilter:['role','disabled','aria-disabled','aria-selected',/*panels{*/'aria-controls','id'/*}else{*/'aria-checked'/*}panels*/,'inert','open','hidden','tabindex','style','class']});
 root.addEventListener('toggle',({target:p,newState})=>{
     /*menus{*/if(p===opened)opened=null;
     if(newState==='open'&&automatic(p))return p.addEventListener('toggle',()=>{

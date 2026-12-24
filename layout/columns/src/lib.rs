@@ -840,7 +840,7 @@ impl Columns {
             let contains = e.containing_block.is_some()
                 || self.space.layout_root
                 || ctx.tree.parent(ctx.node).is_none()
-                || (style.position != Position::Static && child.position != Position::Fixed);
+                || style.contains_positioned(child.position);
             if !contains {
                 self.exported.push(e);
                 return FrameStep::Continue;
@@ -907,13 +907,8 @@ impl Columns {
                 },
             );
         }
-        let scroll = self
-            .scroll
-            .finish(style, self.size, style.writing.reversed_physical_axes());
-        let overflow = scroll.as_deref().map_or_else(
-            || self.scroll.border_overflow(self.size),
-            |scroll| scroll.border_overflow(self.size),
-        );
+        let axes = style.writing.reversed_physical_axes();
+        let (scroll, overflow) = self.scroll.finish_box(style, self.size, axes);
         let id = ctx.arena.insert(Fragment {
             node: ctx.node,
             key: ctx.key.unwrap(),
@@ -996,13 +991,8 @@ impl SolverFrame for Columns {
         match self.phase {
             Phase::FitButton => {
                 if let Some(Ok(FrameAnswer::Intrinsic(sizes))) = ctx.child {
-                    let Available::Definite(offer) = self.space.available[0] else {
-                        unreachable!()
-                    };
-                    self.space.fixed[0] = Some((
-                        sizes.max_content.min(offer).max(sizes.min_content),
-                        Definite(true),
-                    ));
+                    let width = sizes.fit(self.space.available[0]);
+                    self.space.fixed[0] = Some((width, Definite(true)));
                     self.phase = Phase::Start;
                     FrameStep::Continue
                 } else {

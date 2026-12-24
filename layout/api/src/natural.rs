@@ -337,8 +337,10 @@ fn natural_box(
         return false;
     }
     if s.display == Display::Grid {
-        // A row gives the grid a width that depends on the height of a column that breaks.
+        // A row gives the grid a width that depends on the height of a column that breaks, or of
+        // a box with a ratio.
         return !finds_wrapping_column(tree, node, &mut 64, false, |_, _| true)
+            && !stretches_a_ratio(tree, node)
             && s.grid_container.auto_repeat[1].is_none()
             && !s.gap[1].reads_basis(calc)
             && row_basis_independent(tree.deps(node))
@@ -516,7 +518,28 @@ pub fn in_flow(s: &BoxStyle) -> bool {
 
 #[inline]
 pub fn wraps_as_column(s: &BoxStyle) -> bool {
-    s.flex_wrap != FlexWrap::Nowrap && s.flex_direction.is_column()
+    s.flex_wrap != FlexWrap::Nowrap
+        && matches!(s.display, Display::Flex | Display::InlineFlex)
+        && s.flex_direction.is_column()
+}
+
+/// Whether the lines of a wrapping column, measured while its percentages do not resolve,
+/// can break elsewhere at the height it is given: by a percentage maximum or, as a percentage
+/// minimum has it fit its content height again, at that height.
+#[inline]
+pub fn breaks_by_percentage(tree: &dyn LayoutTree, info: &NodeInfo<'_>, calc: &CalcTable) -> bool {
+    let s = info.style;
+    wraps_as_column(s)
+        && (s.max_size[1].reads_basis(calc)
+            || s.min_size[1].reads_basis(calc) && breaks_at_own_height(tree, info))
+}
+
+/// Whether a wrapping column can break at its own content height once that is definite. A
+/// balanced column can, because a zero inner height puts each item on its own line.
+fn breaks_at_own_height(tree: &dyn LayoutTree, info: &NodeInfo<'_>) -> bool {
+    info.style.flex_wrap.is_balanced()
+        || has_negative_margin(tree, info.children)
+        || percentages_shorten_items(tree, info.children)
 }
 
 /// Whether a wrapping column that `counts`, or any if a box around it is `capped` at a maximum
@@ -527,14 +550,14 @@ fn finds_wrapping_column(
     node: NodeKey,
     left: &mut u8,
     mut capped: bool,
-    counts: fn(&dyn LayoutTree, &[NodeKey]) -> bool,
+    counts: fn(&dyn LayoutTree, &NodeInfo<'_>) -> bool,
 ) -> bool {
     let info = tree.node_info(node);
     // The hint includes every wrapping column.
     if info.hints.intrinsic_depends_on_block == 0 || info.style.display == Display::None {
         return false;
     }
-    if *left == 0 || wraps_as_column(info.style) && (capped || counts(tree, info.children)) {
+    if *left == 0 || wraps_as_column(info.style) && (capped || counts(tree, &info)) {
         return true;
     }
     *left -= 1;
@@ -550,7 +573,7 @@ fn wrapping_column(
     arena: &FragmentArena,
     node: NodeKey,
     slot: u8,
-    counts: fn(&dyn LayoutTree, &[NodeKey]) -> bool,
+    counts: fn(&dyn LayoutTree, &NodeInfo<'_>) -> bool,
 ) -> bool {
     let find = || finds_wrapping_column(tree, node, &mut 64, false, counts);
     tree.hints(node).intrinsic_depends_on_block != 0 && arena.known(tree, node, slot, find)
@@ -560,32 +583,59 @@ pub fn holds_wrapping_column(tree: &dyn LayoutTree, arena: &FragmentArena, node:
     wrapping_column(tree, arena, node, 6, |_, _| true)
 }
 
-/// Whether a wrapping column in the flow of `node` can break at its own content height once
-/// that is definite.
+/// Whether [`breaks_at_own_height`] holds for a wrapping column in the flow of `node`.
 #[inline(never)]
 pub fn breaks_at_content_height(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
     node: NodeKey,
 ) -> bool {
-    wrapping_column(tree, arena, node, 7, |tree, items| {
-        has_negative_margin(tree, items) || has_percentage_minimum(tree, items)
-    })
+    wrapping_column(tree, arena, node, 7, breaks_at_own_height)
 }
 
-/// Whether an item can be taller while its content width is found, which counts a percentage
-/// as nothing, than in its layout, where a percentage minimum widens it or a box inside. A
-/// minimum inside counts only under an item whose own width is a percentage, as in Chromium.
-pub fn has_percentage_minimum(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
-    fn inside(tree: &dyn LayoutTree, node: NodeKey) -> bool {
-        may_read_basis(tree, node, 0)
-            && tree.children(node).iter().any(|&ch| {
-                tree.style(ch).min_size[0].reads_basis(tree.calc_table()) || inside(tree, ch)
-            })
+/// Whether the height of `node`, once definite, stretches a box in it whose ratio then gives a
+/// width that widens `node`. Rows and grids pass their height on. A column passes it to an item
+/// that grows, but is not widened by it, and a block passes on none.
+pub fn stretches_a_ratio(tree: &dyn LayoutTree, node: NodeKey) -> bool {
+    let info = tree.node_info(node);
+    let s = info.style;
+    let row =
+        matches!(s.display, Display::Flex | Display::InlineFlex) && !s.flex_direction.is_column();
+    // The hint includes every ratio.
+    info.hints.intrinsic_depends_on_block != 0
+        && (row || s.display.is_grid_like())
+        && info.children.iter().any(|&child| {
+            let cs = tree.style(child);
+            in_flow(cs)
+                && cs.display != Display::None
+                && cs.size[1] == LengthValue::Auto
+                && (cs.aspect_ratio.is_some() && cs.size[0] == LengthValue::Auto
+                    || stretches_a_ratio(tree, child))
+        })
+}
+
+/// Whether an item can be shorter in its layout than while its content width is found, which
+/// counts percentages as nothing. A minimum of its own can widen it. As in Chromium, an item
+/// whose own width is a percentage also counts where a box inside that gets less than its
+/// content width, by a percentage or a flex basis, can make another taller.
+pub fn percentages_shorten_items(tree: &dyn LayoutTree, items: &[NodeKey]) -> bool {
+    /// `found`: a box that can get less than its content width, and one whose height follows.
+    fn squeezes(tree: &dyn LayoutTree, kids: &[NodeKey], found: &mut [bool; 2]) -> bool {
+        kids.iter().any(|&ch| {
+            let info = tree.node_info(ch);
+            let s = info.style;
+            let plain = matches!(s.display, Display::Block | Display::Flex | Display::None);
+            found[0] |= s.flex_basis != LengthValue::Auto || info_may_read_basis(&info, 0);
+            found[1] |= info.has_leaf || info.has_text || !plain || s.flex_wrap != FlexWrap::Nowrap;
+            *found == [true; 2] || squeezes(tree, info.children, found)
+        })
     }
     let calc = tree.calc_table();
-    items.iter().any(|&item| {
-        let s = tree.style(item);
-        s.min_size[0].reads_basis(calc) || s.size[0].reads_basis(calc) && inside(tree, item)
-    })
+    items.len() > 1
+        && items.iter().any(|&item| {
+            let s = tree.style(item);
+            s.min_size[0].reads_basis(calc)
+                || s.size[0].reads_basis(calc)
+                    && squeezes(tree, tree.children(item), &mut [false; 2])
+        })
 }

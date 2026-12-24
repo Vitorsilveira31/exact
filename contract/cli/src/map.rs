@@ -23,7 +23,8 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
-pub use admission_sites::binding_declarations;
+pub(crate) use admission_sites::check_saved_host_support;
+pub use admission_sites::{binding_declarations, cache_only_image};
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -187,37 +188,6 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
-    pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
-        let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let refusal = |id, span, message| {
-            self.sources
-                .resolve(contract_lower::LowerError { id, message, span }.into())
-        };
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            return Err(sites
-                .share_paths
-                .iter()
-                .map(|&span| refusal("share-file-target", span, message.clone()))
-                .collect());
-        }
-        let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
-            (Some(span), _) if target != "web" => (
-                "lower-attr-tag", span,
-                format!("`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."),
-            ),
-            (_, Some(span)) if !matches!(target, "web" | "macos") => (
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ),
-            _ => return Ok(()),
-        };
-        Err(vec![refusal(id, span, message)])
-    }
-
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }
@@ -400,14 +370,6 @@ impl SourceMap {
     fn source_at(&self, span: Span) -> Option<(&Path, &str, Span)> {
         let text = self.sources.texts.get(span.source_id as usize)?;
         Some((self.sources.path(span), text, span))
-    }
-
-    /// The selected detent fields of modal routes in the admission map.
-    pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
-        self.sites
-            .modal_detents
-            .iter()
-            .filter_map(|&span| self.source_at(span))
     }
 
     /// The declaration that selected the collection port, in its original source.
@@ -729,7 +691,7 @@ impl SourceMap {
 
     /// Resolve one admission site, falling back to the declaring node when
     /// the attribute span is absent. Callers expand shared bindings and calls.
-    fn admission_source(
+    pub fn admission_source(
         &self,
         plan: &exact_plan::Plan,
         site: exact_core_plan::AdmissionSite,

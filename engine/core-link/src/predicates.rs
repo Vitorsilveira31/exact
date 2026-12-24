@@ -34,6 +34,11 @@ pub fn plan_uses_image_events(p: &Plan) -> bool {
 /// Conservative for dynamic roles/sources and repeated `for`-generated tab templates so a
 /// build never omits `TabBarHost.swift` when the engine projects `Table::TabBar`.
 pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
+    any_native_tab_bar(p, |_| true)
+}
+
+/// Check individual lists because a page can also have text-only tabs.
+pub fn any_native_tab_bar(p: &Plan, include: impl Fn(exact_plan::NodesId) -> bool) -> bool {
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
         return false;
     }
@@ -65,7 +70,10 @@ pub fn plan_uses_native_tab_bar(p: &Plan) -> bool {
         })
     };
     p.nodes.iter().enumerate().any(|(bar_idx, n)| {
-        if !may_have_role(&n, "tablist") || is_literal_appearance_none(&n) {
+        if !include(exact_plan::NodesId(bar_idx as u32))
+            || !may_have_role(&n, "tablist")
+            || is_literal_appearance_none(&n)
+        {
             return false;
         }
         let mut sym_tabs = 0usize;
@@ -124,6 +132,23 @@ pub fn plan_uses_material(p: &Plan) -> bool {
     })
 }
 
+/// The bindings that can set `backgroundMaterial="progressive-blur"`. A binding whose words cannot be
+/// listed counts only in a plan that holds this one.
+pub fn progressive_blur_bindings(p: &Plan) -> impl Iterator<Item = exact_plan::BindingsId> + '_ {
+    let named = p.strings.iter().any(|s| s == "progressive-blur");
+    (0..).zip(p.bindings.iter()).filter_map(move |(id, b)| {
+        let blurs = named
+            && b.is_prop(PropId::BackgroundMaterial)
+            && word_binding_active(p, &b, |w| w == "progressive-blur");
+        blurs.then_some(exact_plan::BindingsId(id))
+    })
+}
+
+/// Only an app that names the material links the code that draws it (P9).
+pub fn plan_uses_progressive_blur(p: &Plan) -> bool {
+    progressive_blur_bindings(p).next().is_some()
+}
+
 /// Whether `p` declares any glass `buttonStyle` (`glass`, `prominent-glass`, `clear-glass`,
 /// `prominent-clear-glass`), used by hosts that back glass buttons with a backdrop view.
 pub fn plan_uses_glass_button(p: &Plan) -> bool {
@@ -146,6 +171,28 @@ pub fn plan_uses_button_face(p: &Plan) -> bool {
             exact_kernel_style::generated::button_style(name).is_some()
         })
     })
+}
+
+pub fn plan_uses_android_progress(p: &Plan) -> bool {
+    p.nodes.iter().any(|n| {
+        n.node_type == NodeType::Control as u8
+            && node_bindings(p, &n)
+                .any(|b| b.is_prop(PropId::Type) && b.direct_text(p) == Some("progress"))
+    })
+}
+
+/// Native control defaults read the same palette as authored colour roles.
+pub fn plan_uses_android_palette(p: &Plan) -> bool {
+    plan_uses_colour_roles(p)
+        || plan_uses_android_progress(p)
+        || p.bindings.iter().any(|b| {
+            b.is_style(StyleId::CaretColor) && crate::style::caret_follows_host(p, &b)
+                || b.is_prop(PropId::ButtonStyle)
+                    && word_binding_active(p, &b, |name| {
+                        exact_kernel_style::generated::button_style(name)
+                            .is_some_and(|style| matches!(style.look, "fill" | "soft" | "ua"))
+                    })
+        })
 }
 
 /// A clip and its corners must belong to the same node. A bound overflow can change at runtime.
@@ -247,6 +294,13 @@ pub fn plan_uses_color_scheme(p: &Plan) -> bool {
 /// Whether `p` declares any `accent-color` binding (`Table::ColourScope` accent override).
 pub fn plan_uses_accent_color(p: &Plan) -> bool {
     binds_style(p, &[StyleId::AccentColor])
+}
+
+pub fn plan_uses_hit_slop(p: &Plan) -> bool {
+    use exact_core_plan::presentation::slop_edge;
+    p.bindings
+        .iter()
+        .any(|b| b.style_id().and_then(slop_edge).is_some())
 }
 
 pub fn plan_uses_text_decoration(p: &Plan) -> bool {
@@ -404,10 +458,15 @@ pub fn plan_uses_colour_roles(p: &Plan) -> bool {
             let role = p.str(row.role);
             let matches_row = p.str(row.name).eq_ignore_ascii_case(trimmed)
                 || (!role.is_empty() && role.eq_ignore_ascii_case(trimmed));
-            matches_row
-                && (row.slices.len != 0
-                    || !role.is_empty()
-                    || exact_core_plan::theme_fixed_literal(p, trimmed).is_none())
+            if !matches_row {
+                return false;
+            }
+            let fixed = if row.kind == 0 {
+                crate::style::theme_colour_value(p, trimmed)
+            } else {
+                exact_core_plan::theme_fixed_literal(p, trimmed)
+            };
+            row.slices.len != 0 || !role.is_empty() || fixed.is_none()
         })
     };
     let parse_checked = |b: &BindingsRow, v: &Value| {
@@ -498,6 +557,13 @@ pub fn plan_uses_dialogs(p: &Plan) -> bool {
     exact_core_plan::dialog_commands_required(p) || exact_core_plan::needs_dialogs(p)
 }
 
+/// Whether a modal route in `p` declares the heights at which its sheet rests.
+pub fn plan_uses_route_sheets(p: &Plan) -> bool {
+    p.routes
+        .iter()
+        .any(|route| p.sheet_stops(route).next().is_some())
+}
+
 fn video_nodes(p: &Plan) -> impl Iterator<Item = exact_plan::NodesRow> + '_ {
     let video = NodeType::Video as u8;
     p.nodes
@@ -523,6 +589,12 @@ pub fn video_control_sites(p: &Plan) -> impl Iterator<Item = exact_core_plan::Ad
             exact_core_plan::native_tables::requests_playback_controls(p, &p.binding(id))
         })
         .map(exact_core_plan::AdmissionSite::Binding)
+}
+
+pub fn plan_uses_composition_end(p: &Plan) -> bool {
+    p.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Compositionend)
 }
 
 /// Whether `p` declares any `textarea` with literal `field-sizing="content"` (`LLP 1245.001`, `P9`).
@@ -566,22 +638,7 @@ pub fn plan_uses_vectors(p: &Plan) -> bool {
     p.nodes.iter().any(|n| n.node_type == NodeType::Svg as u8)
 }
 
-/// Whether `p` declares any `href` property binding that can resolve to an external URL
-/// (matching `core-engine` `publication.rs`: non-empty and not a single-leading-slash app path).
-pub fn plan_uses_hrefs(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| {
-        if !b.is_prop(PropId::Href) {
-            return false;
-        }
-        let mut may_be_external = false;
-        let closed = exact_core_plan::closed_words(p, &b, |val| {
-            if !val.is_empty() && (!val.starts_with('/') || val.starts_with("//")) {
-                may_be_external = true;
-            }
-        });
-        !closed || may_be_external
-    })
-}
+pub use exact_core_plan::{plan_uses_hrefs, plan_uses_link_role};
 
 /// The only member of a constant gesture dataset. Conditional values and
 /// additional properties require a host that can rebind the whole program.

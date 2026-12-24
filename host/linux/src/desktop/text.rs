@@ -162,15 +162,20 @@ impl Font {
                 )
             })
             .then(|| {
-                let mut measure = self.measurer();
-                if exact_core_plan::lists::uses_window(plan) {
-                    measure.labels = Some(Box::default());
-                }
+                let measure = self.for_plan(plan);
                 if let Some(face) = &self.theme {
                     let _ = measure.context.load_font(face);
                 }
                 measure
             })
+    }
+
+    pub(super) fn for_plan(&self, plan: &exact_plan::Plan) -> Measurer {
+        let mut measure = self.measurer();
+        if exact_core_plan::lists::uses_window(plan) {
+            measure.labels = Some(Box::default());
+        }
+        measure
     }
 
     pub fn measurer(&self) -> Measurer {
@@ -363,6 +368,9 @@ pub(super) fn runs(
     let mut stack = Vec::new();
     while let Some((id, inherited)) = first.take().or_else(|| stack.pop()) {
         let Some(item) = scene.item(id) else { continue };
+        if id != node && scene.display_none(id) {
+            continue;
+        }
         let palette = inherited.enter(companion, id);
         stack.extend(item.children.iter().rev().map(|&id| (id, palette)));
         let Some((_, raw)) = scene.row::<Text>(id) else {

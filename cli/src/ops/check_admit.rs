@@ -27,9 +27,9 @@ pub(super) fn read_entry(root: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
-/// Desktop checks already compile the module. Mobile and preview checks need
-/// only the entry declaration, even on a machine without TypeScript tools.
-pub(super) fn app_grants(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
+/// Check grants before invoking the compiler so a refusal keeps its source
+/// range even on a machine without the TypeScript tools.
+pub(super) fn app_module(ctx: &AdmissionContext<'_>, verb: &str) -> Option<Diagnostic> {
     if !matches!(ctx.host, "ios" | "android" | "preview")
         || !exact_core_plan::has_app_sources(ctx.plan)
     {
@@ -45,13 +45,32 @@ pub(super) fn app_grants(ctx: &AdmissionContext<'_>) -> Option<Diagnostic> {
         Ok(source) => source,
         Err(e) => return Some(Diagnostic::new(ids::CHECK_FINDING, format!("{file}: {e}"))),
     };
-    let error = exact_js_ts_build::check_app_grants(&source).err()?;
-    let range = Range::in_text(file, &source, error.range.start, error.range.end);
-    Some(
-        Diagnostic::new(ids::CHECK_FINDING, error.message)
-            .actual("contract-ts-grants")
-            .range(range),
-    )
+    if let Err(error) = exact_js_ts_build::check_app_grants(&source) {
+        let range = Range::in_text(file, &source, error.range.start, error.range.end);
+        return Some(
+            Diagnostic::new(ids::CHECK_FINDING, error.message)
+                .actual("contract-ts-grants")
+                .range(range),
+        );
+    }
+    // `check_standalone` already requires the compiler for a data actor.
+    if ctx.host != "ios"
+        || verb != "check"
+        || ctx
+            .map
+            .admitted_manifest()
+            .is_some_and(|(m, _)| m.data_actor().is_some())
+    {
+        return None;
+    }
+    if let Err(e) = exact_js_ts_build::Tools::resolve() {
+        let message = format!(
+            "Skipped compiling app.ts. The standalone iOS build requires the TypeScript tools. {e}"
+        );
+        return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
+    }
+    let message = exact_apple_tool::build::actor::check(ctx.plan, ctx.map).err()?;
+    Some(Diagnostic::new(ids::CHECK_FINDING, message))
 }
 
 pub(super) fn check_source_fix(host: &str) -> Fix {
@@ -68,18 +87,35 @@ pub(super) fn source_finding(host: &str, message: String) -> Outcome {
     ])
 }
 
+pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web only. Pin the box with `position="absolute"` directly inside a viewport-sized root and put the scrolling content in a `scroll` beside it."#;
+
+pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in a web entry.";
+
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
+        "select.options" => "For a changing list, put a button for each choice in a column.",
+        "select.child" => "Return only option elements inside a select.",
+        "command.requestPictureInPicture" | "command.exitPictureInPicture"
+        | "handlers.event.enterpictureinpicture" | "handlers.event.leavepictureinpicture"
+        | "handlers.event.pictureinpictureerror" => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
+        "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
+        "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
+        "command.format" => FORMAT_REPAIR,
         "command.showModal.target" => "Give this id to a `dialog` for `showModal`. To open this popover, use a button with `popovertarget`.",
+        "layout.position.fixed" => FIXED_REPAIR,
         "style.field_sizing" => "Omit `field-sizing`. For a fixed-height textarea set `rows` to the desired line count.",
         "value.style.control_size" => exact_apple_tool::admit::CONTROL_SIZE_HINT,
         "style.control_size" => "Omit `-exact-control-size` to use the default size for this control.",
         "handlers.event.paste" => "Use `input` or `change` to read the updated field value, including pasted text.",
+        "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
+        "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
+        "node.Audio" => "Omit audio from this entry. Use audio on the web or in a standalone iOS app.",
+        "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires a standalone iOS app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
-        _ => return exact_core_plan::lists::repair_for(key),
+        _ => return exact_core_plan::locale_repair(key).or_else(|| exact_core_plan::lists::repair_for(key)),
     })
 }
 
@@ -297,17 +333,33 @@ pub(super) fn push_admission_missing(
             Some(ids) => mapped_ranges(ctx, ids),
             None => ranges_for_key(ctx, &sources, key),
         };
-        let uses = occurrences(count);
-        let (msg, hint) = if host == "ios" && key == "handlers.event.paste" {
+        // One rejected region template can contain several authored sites.
+        let region = key == "regions.container" && !ranges.is_empty();
+        let uses = occurrences(if region { ranges.len() } else { count });
+        let (msg, hint) = if let Some(repair) =
+            exact_core_plan::native_tables::video_repair(key, host)
+        {
+            let message =
+                format!("The `{host}` player cannot apply this setting ({uses}). {repair}");
+            (message, Some(repair))
+        } else if host == "ios" && key == "value.style.user_select" && sites.is_some_and(|ids| ids.iter().any(|site| {
+            matches!(site, AdmissionSite::NodeBinding(id, _) if exact_core_plan::paragraph_context_menu(ctx.plan, &ctx.plan.node(*id)))
+        })) {
+            let hint = "Keep `user-select=\"text\"` and put the action on a separate button on iOS. macOS and the web support both on the same paragraph.";
+            (format!("On iOS, a context menu (`contextmenu` or `contextPopover`) and `user-select=\"text\"` need the same long press to open the context menu and the edit menu. {hint}"), Some(hint.into()))
+        } else if host == "ios" && key == "handlers.event.paste" {
             let repair = format!("{} For attachments from Files, use a separate image picker (`input type=\"file\" accept=\"image/*\" change=picked`).", binding_repair(key).unwrap_or_default());
             let message = format!("iOS does not support `paste=` handlers ({uses}). {repair}");
             (message, Some(repair))
         } else {
-            let hint = if key == "regions.container"
-                && !ranges.is_empty()
-                && !admission_sites.contains_key(key)
-            {
-                Some("Wrap the root `svg` in a `column`. The conditional selects whole drawings and needs a stable parent.".into())
+            let hint = if region {
+                if sites.is_some() {
+                    Some("Keep only text runs inside the paragraph. Move other elements to a surrounding `column`.".into())
+                } else if (exact_core_plan::REGIONS.interval)(ctx.plan).is_some() {
+                    Some("Move the conditional or loop to a container such as a `column`.".into())
+                } else {
+                    Some("Wrap the root `svg` in a `column`. The conditional selects whole drawings and needs a stable parent.".into())
+                }
             } else {
                 guidance_for(key, count, sites).or_else(|| binding_repair(key).map(String::from))
             };
@@ -404,13 +456,26 @@ fn ranges_for_key(
         range.file = rel_display(ctx.cwd, &range.file);
         return vec![range];
     }
+    if key == "regions.container" {
+        if let Some(span) = (exact_core_plan::REGIONS.interval)(ctx.plan) {
+            return ctx
+                .plan
+                .regions
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.parent == Some(span.parent))
+                .filter_map(|(i, _)| ctx.map.region(i))
+                .filter_map(|(file, (start, _))| to_range((file, start)))
+                .collect();
+        }
+    }
     if key == "table.tools" {
         return ctx.map.tool_names().filter_map(to_range).collect();
     }
     if matches!(key, "stdlib.t" | "table.texts") {
         return ctx.map.translation_calls().filter_map(to_range).collect();
     }
-    if matches!(key, "header.locale" | "table.locales") {
+    if matches!(key, "header.locale" | "header.format" | "table.locales") {
         let directory = ctx.map.compiled_app_root().join("strings");
         return ctx
             .plan
@@ -470,4 +535,14 @@ fn span_to_range(
     let (start, end) = contract::edits::span_byte_range(text, span)?;
     let display = rel_display(cwd, &file.to_string_lossy());
     Some(Range::in_text(&display, text, start, end))
+}
+
+#[test]
+fn select_repairs_distinguish_host_support_from_invalid_children() {
+    assert!(binding_repair("select.options")
+        .unwrap()
+        .contains("button for each choice"));
+    assert!(binding_repair("select.child")
+        .unwrap()
+        .contains("only option"));
 }

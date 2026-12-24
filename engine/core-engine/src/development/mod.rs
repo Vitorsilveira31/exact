@@ -32,6 +32,8 @@ fn mount(row: &TextNode, style: &Reader<'_>) -> Mount {
 /// One turn's detail, beside the turn of the same index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Detail {
+    /// The cause omits secure text and cannot be replayed.
+    pub secure_input: bool,
     /// The test id of the node the input was aimed at.
     pub target: Option<String>,
     /// The action the node's handler for the input names.
@@ -429,6 +431,15 @@ impl CoreEngine {
                     .unwrap_or_else(|| verdict.fix().into()));
             }
             if fired == TIMER_FIRE_LIMIT {
+                if let Some((name, task, count)) = self
+                    .session
+                    .as_ref()
+                    .and_then(Session::pending_component_timer)
+                {
+                    return Err(format!(
+                        "The clock reached {TIMER_FIRE_LIMIT} fires with `{name}.{task}` still due ({count} mounted instances). Gate the task with `when` or stagger its deadlines."
+                    ));
+                }
                 return Err(format!(
                     "The clock step exceeded the limit of {TIMER_FIRE_LIMIT} timer fires. Split the advance into smaller `clock +N` steps."
                 ));
@@ -710,6 +721,7 @@ where
                 )
             }
             Event::Field { node, action } => (*node, crate::input::field_kind(action)),
+            Event::Key { node, .. } => (*node, EventKind::Key),
             Event::Enter { node } => (*node, EventKind::Submit),
             Event::ContextMenu { node } => (*node, EventKind::Contextmenu),
             Event::Press { node } | Event::MousePress { node, .. } => (*node, EventKind::Press),
@@ -724,7 +736,7 @@ where
             Event::Scroll { node, .. } => (*node, EventKind::Reachend),
             _ => (0, EventKind::Press),
         };
-        let old = Self::snapshot_slots(&self.plan, session);
+        let old = self.snapshot_slots(session);
         let reader = session.reader();
         let Some(id) = reader.resolve(node) else {
             return Some((None, None, old));
@@ -748,14 +760,17 @@ where
 
     pub(super) fn dev_snapshot_slots(&self) -> Option<Vec<(String, String)>> {
         self.inspect.dev.as_ref()?;
-        Some(Self::snapshot_slots(&self.plan, self.session.as_ref()?))
+        Some(self.snapshot_slots(self.session.as_ref()?))
     }
 
-    fn snapshot_slots(plan: &Plan, session: &Session<DATA, SELECT>) -> Vec<(String, String)> {
-        (0..plan.slots.len())
+    fn snapshot_slots(&self, session: &Session<DATA, SELECT>) -> Vec<(String, String)> {
+        (0..self.plan.slots.len())
             .filter_map(|i| {
                 let slot = SlotsId(i as u32);
-                let write = journal::write(plan, slot, session.slot(slot)?);
+                let mut write = journal::write(&self.plan, slot, session.slot(slot)?);
+                if let Some(passwords) = &self.log.passwords {
+                    passwords.hide_previous(&mut write);
+                }
                 Some((write.slot, write.value))
             })
             .collect()
@@ -794,17 +809,17 @@ where
         };
         detail.target = target;
         detail.handler = handler;
-        let mask = cfg!(exact_native) && secure;
+        detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
-                *old = Some(if mask {
-                    "\"•••\"".into()
-                } else {
-                    value.clone()
-                });
+                let mut value = value.clone();
+                if let Some(passwords) = &self.log.passwords {
+                    passwords.hide(&mut value);
+                }
+                *old = Some(value);
             }
         }
-        if mask && detail.refusal.is_some() {
+        if secure && detail.refusal.is_some() {
             detail.refusal = Some("secure input was refused".into());
         }
     }
@@ -838,7 +853,22 @@ where
         let Some(session) = &self.session else {
             return Ok(None);
         };
-        Self::walked(session, &self.view, self.inspect.dev.as_deref()).map(Some)
+        let mut tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
+        // Only inspection hides the value. The host needs the text for editing.
+        if self.admitted.used().contains_key("prop.type") {
+            for item in &tables.items {
+                if item.node.kind != Kind::Field as u32 {
+                    continue;
+                }
+                let node = item.node.node;
+                if let Some((_, text)) = tables.sides.texts.get_mut(&u64::from(node)) {
+                    if !text.is_empty() && self.secure_node(node) {
+                        input::MASKED.clone_into(text);
+                    }
+                }
+            }
+        }
+        Ok(Some(tables))
     }
 
     /// [`Self::walk`] for a caller that holds the session apart from the engine.
@@ -866,7 +896,7 @@ where
             .session
             .as_ref()
             .ok_or("open the app before reading the screen")?;
-        let tables = Self::walked(session, &self.view, self.inspect.dev.as_deref())?;
+        let tables = self.walk()?.expect("open session");
         let scene = exact_scene::Snapshot::for_reading(tables, self.selected_tab_orders())?;
         Ok((session, scene))
     }
@@ -1201,19 +1231,8 @@ where
         name: String,
         value: String,
     ) -> Result<Answered, Verdict> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Err(Verdict::AppRefused);
-        };
-        let entry = dev.directory.join("app.contract");
-        let development = dev.locations.uses.is_some();
-        let publish = |plan, map| self.publish_design(plan, map);
-        let edit = if development {
-            contract::forma_params::edit_design_token(&entry, &name, &value, publish)
-        } else {
-            contract::edit_design_token_for_verification(&entry, &name, &value, publish)
-        }
-        .map_err(|_| Verdict::AppRefused)?;
-        Ok(Answered::Texts(edit.changed_lines()))
+        self.replay_design_token(&mut contract::CompileSession::new(), &name, &value)
+            .map(Answered::Texts)
     }
 
     /// Replay a design token edit against an explicit [`contract::CompileSession`] (for
@@ -1224,15 +1243,21 @@ where
         name: &str,
         value: &str,
     ) -> Result<Vec<String>, Verdict> {
-        let Some(dev) = self.inspect.dev.as_ref() else {
-            return Err(Verdict::AppRefused);
-        };
+        let dev = self.inspect.dev.as_ref().ok_or(Verdict::AppRefused)?;
         let entry = dev.directory.join("app.contract");
-        let publish = |plan, map| self.publish_design(plan, map);
-        let edit = session
-            .edit_design_token(&entry, name, value, publish)
-            .map_err(|_| Verdict::AppRefused)?;
-        Ok(edit.changed_lines())
+        let verification = dev.locations.uses.is_none();
+        let target = self.plan.page_platform().map(str::to_owned);
+        session
+            .edit_design_token_for_target(
+                &entry,
+                name,
+                value,
+                target.as_deref(),
+                verification,
+                |plan, map| self.publish_design(plan, map),
+            )
+            .map(|edit| edit.changed_lines())
+            .map_err(|_| Verdict::AppRefused)
     }
 
     /// Whether the current request is extending the committed page chain.

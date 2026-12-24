@@ -532,10 +532,10 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
         assert!(chunks.contains("fresh=false;node._k=row.key;node.dataset.k=row.key;"));
         // With a password, the router keeps private rows out of history by rules of its own.
         assert_eq!(router.contains("entryPaths="), boxes);
-        // Another link can come before the page wakes, so the sleeping page notes the entry too.
-        assert_eq!(page.contains("r._left??from"), boxes);
+        // Focus can move before the page wakes or before the router loads.
+        assert!(page.contains("node:document.activeElement"));
+        assert!(chunks.contains("node:document.activeElement"));
         let all = page + &chunks;
-        assert_eq!(all.matches("r._left??from").count() > 1, boxes);
         // The browser goes to the part that a link names. The commit places the others, and
         // every page of an app with scroll boxes.
         assert_eq!(all.contains("focusReset:'manual',scroll:'manual'"), boxes);
@@ -966,5 +966,92 @@ fn a_page_that_reads_its_address_compares_its_first_values() {
     assert!(takes_markup("index.html"));
     for file in ["routes/1.html", "search/index.html", "about/index.html"] {
         assert!(!takes_markup(file), "{file}");
+    }
+}
+
+/// Only a page that sends and assigns a refreshing mutation carries the code that asks for its
+/// lists again.
+#[test]
+fn a_page_with_a_failure_handler_refreshes_after_a_cancellation() {
+    for (sent, on_failed, cancel, refreshes) in [
+        ("saved", "note = e.message", "note = \"\"", false),
+        ("saved", "note = e.message", "saved = none", true),
+        (
+            "saved",
+            "saved = note == \"\" ? some(1) : none",
+            "note = \"\"",
+            true,
+        ),
+        ("other", "note = e.message", "saved = none", false),
+    ] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state note = ""
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+    on failed(e):
+      {on_failed}
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    {cancel}
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{note}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let helper = super::apply_write(&crate::plan::Plan::new(&compiled), false);
+        assert_eq!(
+            helper.contains("ended.add"),
+            refreshes,
+            "{sent}, {on_failed}, {cancel}"
+        );
+    }
+    // A component that a condition shows keeps its mutations in the arm.
+    for (sent, refreshes) in [("saved", true), ("other", false)] {
+        let source = format!(
+            r#"source feed() -> number:
+  url "https://example.test/feed"
+source keep(id: number) -> number:
+  method "POST"
+  url "https://example.test/keep/{{id}}"
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      if open:
+        Editor()
+component Editor:
+  resource total = feed() as shape number
+  mutation saved as shape number refreshes total
+  mutation other as shape number
+  action send:
+    send {sent} = keep(1)
+  action cancel:
+    saved = none
+  view:
+    column:
+      button "Send" press=send
+      button "Cancel" press=cancel
+      text `${{total}} ${{pending(saved)}} ${{pending(other)}}`
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert!(!plan.conditional_mutations().is_empty());
+        let helper = super::apply_write(&plan, false);
+        assert_eq!(helper.contains("ended.add"), refreshes, "{sent}");
     }
 }

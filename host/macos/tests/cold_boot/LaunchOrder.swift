@@ -4,6 +4,8 @@ import Foundation
 
 // Exercises the launch order in `App.swift`.
 let macAccessory = false
+let macosHasHiddenTitle = false
+let macosHasWindowBackground = false
 let macosUsesOrigin = false
 let macosHasMultiWindow = false
 let macOpensStore = false
@@ -13,7 +15,19 @@ let readsNativeChain = false
 let readsAuxiliary = false
 let macosHasScroll = false
 let macosHasTypography = false
-let macLaunchParts: [ExactLaunchPart.Type] = []
+
+private enum FirstSave: ExactQuitDelay {
+  static func launch() -> () -> Void { {} }
+  static func quitDelay() -> TimeInterval { Double(CommandLine.arguments[2])! }
+}
+
+private enum SecondSave: ExactQuitDelay {
+  static func launch() -> () -> Void { {} }
+  static func quitDelay() -> TimeInterval { Double(CommandLine.arguments[3])! }
+}
+
+let macLaunchParts: [ExactLaunchPart.Type] =
+  CommandLine.arguments.contains("--delays") ? [FirstSave.self, SecondSave.self] : []
 
 struct ExactSafeAreaInsets: Equatable { let top, right, bottom, left: Float }
 struct ExactWindowRect { let x, y, width, height: Float }
@@ -124,6 +138,7 @@ func macBitmapContext(_ width: Int, _ height: Int, _ scale: CGFloat, _ space: CG
 @MainActor func installMacDocumentCommands() {}
 @MainActor func addMacServices(to menu: NSMenu) {}
 @MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
+typealias AppMenuBar = NSMenu
 func macMenuTitle(_ name: String) -> String { name }
 func macAppMenuTitle(_ verb: String) -> String { verb }
 @MainActor func addMacPlainPaste(to menu: NSMenu) {
@@ -133,7 +148,9 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
   paste.keyEquivalentModifierMask = [.command, .option]
 }
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
-@MainActor func reviewMacQuit() -> NSApplication.TerminateReply { .terminateNow }
+@MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
+  -> NSApplication.TerminateReply
+{ .terminateNow }
 @MainActor func clearMacReopen(_ window: ExactWindow) {}
 @MainActor func registerAppWindow(
   _ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1
@@ -202,6 +219,15 @@ final class SessionView: NSView {
 extension ExactMacAppDelegate {
   @MainActor func runLaunchChecks() {
     let args = ProcessInfo.processInfo.arguments
+    if args.contains("--delays") {
+      var parts = MacLaunchParts()
+      precondition(parts.quitDelay == 0)
+      precondition(parts.start())
+      precondition(parts.quitDelay == Double(args[4])!)
+      parts.stop()
+      precondition(parts.quitDelay == 0)
+      exit(0)
+    }
     let waits = args.contains("--waits")
 
     applicationWillFinishLaunching(

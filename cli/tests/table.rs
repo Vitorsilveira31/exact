@@ -10,6 +10,8 @@ mod authored;
 mod examples;
 #[path = "table/ios.rs"]
 mod ios;
+#[path = "table/lengths.rs"]
+mod lengths;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "support/mobile.rs"]
@@ -26,9 +28,13 @@ mod support;
 mod updates;
 #[path = "table/vectors.rs"]
 mod vectors;
+#[path = "table/video.rs"]
+mod video;
 #[cfg(unix)]
 #[path = "table/web_tests.rs"]
 mod web_tests;
+#[path = "table/windows.rs"]
+mod windows;
 
 use exact_cli::table::{BUDGET, OPERATIONS};
 use exact_op::{Envelope, Verdict};
@@ -366,6 +372,42 @@ fn ios_text_and_input_wrap_anywhere() {
     assert_eq!(
         run("exact check ios", &[("app.contract", app)]).0.verdict,
         Verdict::Pass
+    );
+}
+
+#[test]
+fn ios_warns_about_the_styles_its_development_app_refuses() {
+    let app = br#"component App:
+  view:
+    column overflow-wrap="anywhere":
+      text "Unbreakable" overflow-wrap="anywhere"
+      text "Two even lines" text-wrap-style="balance"
+"#;
+    let out = run("exact check ios", &[("app.contract", app)]).0;
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    let warnings: Vec<_> = out
+        .findings
+        .iter()
+        .filter(|f| f.message.contains("The iOS development app cannot present"))
+        .map(|f| {
+            assert!(f.message.contains("build simulator --app"), "{}", f.message);
+            let range = f.range.as_ref().unwrap();
+            (f.id.as_str(), range.line, &app[range.start..range.end])
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            ("check.warning", 3, b"overflow-wrap".as_slice()),
+            ("check.warning", 5, b"text-wrap-style".as_slice()),
+        ]
+    );
+    let out = run("exact check ios --strict", &[("app.contract", app)]).0;
+    assert_eq!(
+        (out.exit_code, out.findings.len()),
+        (0, 0),
+        "{:?}",
+        out.findings
     );
 }
 
@@ -869,47 +911,6 @@ fn mac_host_packs_require_one_pinned_operation() {
             preview.findings
         );
         assert!(preview.result["macos_host_pack"].is_null());
-    }
-}
-
-#[test]
-fn translated_text_guide_distinguishes_launch_from_switching() {
-    let guide = include_str!("../../docs/site/pages/contract.md");
-    let (_, section) = guide.split_once("### Translated text\n").unwrap();
-    let block = |text: &'static str, tag: &str| {
-        let (_, code) = text.split_once(&format!("```{tag}\n")).expect(tag);
-        code.split_once("\n```").unwrap().0.as_bytes()
-    };
-    let app = Scratch::new(&[
-        ("app.json", block(guide, "json app.json")),
-        ("app.contract", block(section, "contract")),
-        ("strings/en.json", block(section, "json strings/en.json")),
-        ("strings/de.json", block(section, "json strings/de.json")),
-    ]);
-    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
-    let hosts = [
-        "ios", "android", "macos", "linux", "windows", "web", "--strict",
-    ];
-    for host in hosts {
-        let out = check(host);
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-    }
-
-    let switch = r#"component App:
-  action change:
-    setLocale("de")
-  view:
-    button("Switch", press=change)
-"#;
-    std::fs::write(app.0.join("app.contract"), switch).unwrap();
-    for host in hosts {
-        let out = check(host);
-        assert_eq!(out.exit_code, 1, "{host}");
-        assert!(
-            out.findings.iter().any(|d| d.message.contains("setLocale")),
-            "{host}: {:?}",
-            out.findings
-        );
     }
 }
 

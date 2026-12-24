@@ -442,6 +442,8 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::RevealInsets(node, values) => fixed(48, node, &values.map(|v| v as u32)),
         HostCommand::ScrollBy(node, deltas) => fixed(54, node, &deltas),
         HostCommand::SetPageZoom(bits) => fixed(74, bits as u32, &[(bits >> 32) as u32]),
+        #[cfg(any(not(exact_core_product), exact_audio_reports))]
+        HostCommand::SeekAudio(node, bits) => fixed(80, node, &[bits as u32, (bits >> 32) as u32]),
         // Start, one word per scalar, then the word that opens it.
         HostCommand::OpenUrl(url) => {
             parts.reserve(url.chars().count() + 1);
@@ -488,6 +490,8 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
             (61, node)
         }
         HostCommand::Blur => (3, 0),
+        #[cfg(any(exact_modal_blur, not(exact_core_product)))]
+        HostCommand::BlurBeforeModal(node) => (3, node),
         // Kind 4 releases a context menu request on the worker.
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),

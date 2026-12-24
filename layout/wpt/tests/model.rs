@@ -33,6 +33,7 @@ mod flow;
 mod grid_labels;
 mod grid_tracks;
 mod inline_spacing;
+mod positioned;
 mod replaced_flow;
 mod subgrid;
 mod tables;
@@ -99,8 +100,8 @@ struct Resolved {
     grid_placement_raw: [[String; 2]; 2],
     track_lists: [Option<String>; 4],
     subgrid: Option<subgrid::SharedTracks>,
-    abspos_align_self: Option<String>,
-    abspos_justify_self: Option<String>,
+    abspos_align_self: Option<GridAlignment>,
+    abspos_justify_self: Option<GridAlignment>,
     replaced: Option<ReplacedInfo>,
     authored_aspect_ratio: Option<String>,
     unboxed: bool,
@@ -411,8 +412,8 @@ fn compute(
             ["auto".to_owned(), "auto".to_owned()],
         ];
         let mut track_lists: [Option<String>; 4] = [None, None, None, None];
-        let mut abspos_align_self: Option<String> = None;
-        let mut abspos_justify_self: Option<String> = None;
+        let mut abspos_align_self = None;
+        let mut abspos_justify_self = None;
         let mut reading_extras = table.reading(display, &rules);
         let mut vertical_align = VerticalAlign::Baseline;
         let viewport =
@@ -566,19 +567,21 @@ fn compute(
                     reading_extras.push_str(&format!("{name}:{canonical};"));
                     continue;
                 }
-                // The flex adapter drops justify-self because it assumes an in-flow item.
-                "align-self" | "justify-self"
-                    if positioned && !grid_parent && (name == "justify-self" || !flex_parent) =>
-                {
-                    let canonical = value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value)
-                        .to_owned();
+                "align-self" | "justify-self" if positioned => {
+                    let canonical = values::alignment_keyword(value);
+                    let alignment = positioned::alignment(canonical)?;
+                    let flex_align = flex_parent
+                        && name == "align-self"
+                        && (matches!(alignment, GridAlignment::Standard(_))
+                            || matches!(canonical, "self-start" | "self-end"));
+                    if grid_parent || flex_align {
+                        emit(name, canonical);
+                        continue;
+                    }
                     if name == "align-self" {
-                        abspos_align_self = Some(canonical.clone());
+                        abspos_align_self = Some(alignment);
                     } else {
-                        abspos_justify_self = Some(canonical.clone());
+                        abspos_justify_self = Some(alignment);
                     }
                     reading_extras.push_str(&format!("{name}:{canonical};"));
                     continue;
@@ -589,7 +592,7 @@ fn compute(
                 continue;
             }
             let grid_alignment = (matches!(name.as_str(), "justify-self" | "align-self")
-                && (grid_parent || block_parent || positioned))
+                && (grid_parent || block_parent))
                 || (matches!(name.as_str(), "justify-items" | "align-items")
                     && (grid(display) || (name == "justify-items" && block_self)));
             let canonical = match name.as_str() {
@@ -607,18 +610,11 @@ fn compute(
                 | "justify-self" | "justify-items"
                     if grid_alignment =>
                 {
-                    value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value)
-                        .to_owned()
+                    values::alignment_keyword(value).to_owned()
                 }
                 "justify-content" | "align-content" | "align-items" | "align-self"
                 | "justify-items" | "justify-self" => {
-                    let value = value
-                        .strip_prefix("first ")
-                        .filter(|v| *v == "baseline")
-                        .unwrap_or(value);
+                    let value = values::alignment_keyword(value);
                     let position = value.strip_prefix("unsafe ").unwrap_or(value);
                     if position.starts_with("safe ") {
                         return Err(format!("value {name}"));
@@ -883,19 +879,7 @@ pub fn convert_with_overrides(
                 style.style.max_size[a] = LengthValue::Keyword(kw);
             }
         }
-        if let Some(ref raw) = styles[index].abspos_align_self {
-            let align = values::parse_grid_alignment(raw)?;
-            style.style.grid_item.align_self = align;
-            if let GridAlignment::Standard(a) | GridAlignment::Safe(a) | GridAlignment::Unsafe(a) =
-                align
-            {
-                style.style.align_self = a;
-            }
-        }
-        if let Some(ref raw) = styles[index].abspos_justify_self {
-            let align = values::parse_grid_alignment(raw)?;
-            style.style.grid_item.justify_self = align;
-        }
+        styles[index].apply_positioned_alignment(&mut style.style, parent)?;
         let font = styles[index].font;
         style.text.font.weight = font.weight;
         style.text.font.font = match (font.family, font.weight, styles[index].writing.mode) {
@@ -1400,15 +1384,24 @@ impl Case {
     }
 
     pub fn run(self) -> Result<LaidOut, LayoutRefusal> {
-        let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
-        registry.register_measured_leaves();
-        exact_layout_columns::register_columns(&mut registry);
-        exact_layout_flex::register_flex(&mut registry);
+        let solvers = || {
+            let mut registry = SolverRegistry::new(exact_layout_block::block_factory);
+            registry.register_measured_leaves();
+            exact_layout_columns::register_columns(&mut registry);
+            registry.flex = exact_layout_flex::balanced_flex_factory;
+            exact_layout_grid::register_grid(&mut registry);
+            registry.table = registry.grid;
+            registry
+        };
+        let root = self.nodes[0];
+        let question = [root_question(&self.tree, root)];
+        let tree = crate::fast_path::check(self.tree, &question, solvers, || {
+            Some(Box::new(self.shaper.clone()))
+        });
+        let mut registry = solvers();
         if self.quirks_percentage_heights {
             registry.flex = exact_layout_flex::quirks_flex_factory;
         }
-        exact_layout_grid::register_grid(&mut registry);
-        registry.table = registry.grid;
         let (flex, grid) = (registry.flex, registry.grid);
         let metrics = self.shaper.clone();
         let registry = registry.with_configured_factory(move |question| match question.solver {
@@ -1422,10 +1415,9 @@ impl Case {
             Solver::Grid => controls::frame(&self.buttons, question, grid),
             _ => None,
         });
-        let root = self.nodes[0];
         let mut shaper = self.shaper;
         let releases = LayoutReleases::default();
-        let mut job = releases.into_job(1, 1, self.tree, registry);
+        let mut job = releases.into_job(1, 1, tree, registry);
         job.set_shaper(Some(Box::new(shaper.clone())));
         let root_frag = relayout_session(&mut job, root, &mut shaper)?;
         Ok(LaidOut {
@@ -1436,12 +1428,9 @@ impl Case {
     }
 }
 
-pub fn relayout_session(
-    job: &mut LayoutSession,
-    root: NodeKey,
-    shaper: &mut Ahem,
-) -> Result<FragmentId, LayoutRefusal> {
-    let writing = job.tree().style(root).writing;
+fn root_question(tree: &SimpleTree, root: NodeKey) -> (NodeKey, ConstraintSpace, Solver) {
+    let style = tree.style(root);
+    let writing = style.writing;
     let vp = if writing.mode.is_vertical() {
         [VIEWPORT[1], VIEWPORT[0]]
     } else {
@@ -1452,11 +1441,20 @@ pub fn relayout_session(
         EnvRevision(1),
     );
     space.writing = writing;
-    let solver = match job.tree().style(root).display {
+    let solver = match style.display {
         Display::Flex => Solver::Flex,
         Display::Grid => Solver::Grid,
         _ => Solver::Block,
     };
+    (root, space, solver)
+}
+
+pub fn relayout_session(
+    job: &mut LayoutSession,
+    root: NodeKey,
+    shaper: &mut Ahem,
+) -> Result<FragmentId, LayoutRefusal> {
+    let (root, space, solver) = root_question(job.tree(), root);
     job.start(root, space, solver)?;
     for _ in 0..100_000 {
         match job.step(&mut Budget::new(4096)) {

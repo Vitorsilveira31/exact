@@ -45,6 +45,8 @@ pub(crate) fn fast_scopes(plan: &Plan) -> bool {
 pub(crate) fn newest_only_no_resources(plan: &Plan, development: bool) -> bool {
     no_resources(plan, development)
         && !plan.mutations.is_empty()
+        && plan.mutation_failures.is_empty()
+        && plan.conditional_mutations().is_empty()
         && plan
             .mutations
             .iter()
@@ -68,18 +70,16 @@ pub(crate) fn no_delivery_routed(plan: &Plan, development: bool, cold: bool) -> 
         && plan.timers.is_empty()
         && !crate::commands::enabled(plan)
         && !plan.facts.drawings.enabled()
-        && !crate::resource::sources::platforms(plan)
         && !crate::window_mode::enabled(plan)
 }
 
 /// True when the cold view of `plan` (under `plan.facts.route_arms`) carries at least one
 /// non-navigation interactive handler (press, input, change, submit, etc.).
 pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
-    plan.view_nodes().any(|(_, node)| {
-        crate::regions::included(plan, node.parent, node.arm)
-            && plan
-                .events(&node)
-                .any(|event| event != exact_plan::EventKind::Navigate)
+    plan.nodes.iter().any(|node| {
+        plan.events(&node)
+            .any(|event| event != exact_plan::EventKind::Navigate)
+            && crate::regions::included(plan, node.parent, node.arm)
     })
 }
 
@@ -234,13 +234,36 @@ pub(crate) fn prune_runtime(
     runtime
 }
 
+/// Whether an action assigns a newest mutation that the page sends and that refreshes a
+/// resource, as cancelling its pending send does.
+fn cancellation_refreshes(plan: &Plan) -> bool {
+    let has = |code: Opcode, row: u32| {
+        plan.actions
+            .iter()
+            .flat_map(|action| exact_plan::bytecode::instructions(plan.code(action.body)).flatten())
+            .any(|op| op.op == code && op.args[0] as u32 == row)
+    };
+    plan.mutations.iter().enumerate().any(|(index, m)| {
+        m.mode == exact_plan::MutationMode::Newest
+            && m.refreshes.len > 0
+            && has(Opcode::StoreSlot, m.slot.0)
+            && has(Opcode::Send, index as u32)
+    })
+}
+
 /// Slot writes invalidate pending work only when the plan declares mutations.
 pub(crate) fn apply_write(plan: &Plan, development: bool) -> &'static str {
     if plan.mutations.is_empty() {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);}"
+    } else if !plan.conditional_mutations().is_empty() && cancellation_refreshes(plan) {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'&&withdraw(m))ended.add(writes[i]);}}"
+    } else if !plan.conditional_mutations().is_empty() {
+        "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')withdraw(m);}}"
     } else if newest_only_no_resources(plan, development) {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;m.active=[];}}"
-    } else if no_resources(plan, development) {
+    } else if no_resources(plan, development)
+        || !plan.mutation_failures.is_empty() && !cancellation_refreshes(plan)
+    {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest')m.active=[];}}"
     } else {
         "function applyWrite(i,v){const a=read();a[i]=v;restore(a);if(writes[i]>=0){const m=mutations[writes[i]];m.failure=null;if(m.mode==='newest'){if(m.active.length)ended.add(writes[i]);m.active=[];}}}"
@@ -253,12 +276,12 @@ fn mutation_row(
     development: bool,
     row: &exact_plan::MutationsRow,
     slot: usize,
-    then_fn: &str,
+    handlers: &str,
     dec: &str,
 ) -> String {
     if newest_only_no_resources(plan, development) {
         format!(
-            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],then:{then_fn},due:Infinity,decode:v=>{dec}}},",
+            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],{handlers},due:Infinity,decode:v=>{dec}}},",
         )
     } else {
         let refresh = &plan.mutation_refreshes
@@ -269,8 +292,12 @@ fn mutation_row(
             _ => "parallel",
         });
         let refs = crate::resource::comma(refresh.iter().map(|r| r.resource.0));
+        let retired = pick(
+            plan.conditional_mutations().contains_key(&row.slot.0),
+            "retired:0,",
+        );
         format!(
-            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},pending:false,failure:null,active:[],waiting:[],then:{then_fn},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
+            "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},mode:{mode},{retired}pending:false,failure:null,active:[],waiting:[],{handlers},due:Infinity,next:Infinity,stalled:null,concluded:0,refresh:[{refs}],decode:v=>{dec}}},",
         )
     }
 }
@@ -474,7 +501,7 @@ fn needs_boot_url_parse(plan: &Plan) -> bool {
     }
     let mut codes = crate::regions::codes(plan);
     codes.extend(plan.derives.iter().map(|d| d.body));
-    active::walk(plan, codes).iter().any(|i| {
+    plan.any_instruction(codes, |i| {
         i.op == Opcode::Call
             && matches!(
                 Stdlib::from_wire(i.args[0] as u8),
@@ -501,6 +528,8 @@ pub(crate) fn defer_nav_eligible(
         && plan.route_guards.is_empty()
         && plan.redirects.is_empty()
         && plan.query_params.is_empty()
+        // A link that changes on the page needs the codec to tell whether a route matches it.
+        && !crate::routes::opens_unmatched(plan)
         // The scroll boxes of the pages it keeps register with the router as they mount.
         && !route_scroll::enabled(plan)
         // A measured band retries restoration before the first navigation.
@@ -664,6 +693,14 @@ pub(crate) fn cold_nav_init(
     Ok(js)
 }
 
+/// Another link can interrupt the first while its page is still visible. Update the
+/// capture only if Back has returned to the source entry. Replacing it or handing
+/// the capture to the router disables this listener’s capture for good.
+pub(crate) fn leave(event: &str) -> String {
+    format!("const key=navigation.currentEntry.key;\
+if(r._left===undefined||r._left.key===key)r._left={event}.navigationType==='push'&&{{key,node:document.activeElement}};")
+}
+
 /// Emit the tiny inline synchronous `intercept()` + `currententrychange` shim for deferred
 /// parallel loading of `regions/nav-<hash>.js` and destination/cold route chunks.
 pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
@@ -675,14 +712,14 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let owner_expr = crate::routes::link_owner(authored);
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
-    let leave = route_scroll::leave(plan, "event");
+    let leave = leave("event");
     let scroll = route_scroll::link_scroll(plan, "url");
     // Only the accepted link owns the turn. A superseded handler can finish while the
     // next link is loading, or after Back has restored the source. When a file is missing, the
     // address is in place already. Assigning it would come back to this listener without end.
     Ok(format!(
         "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;}}}}\
-async function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
+async function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
 try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq===regionNavSeq)await nm.handleLink(event,url,owner,seq);}}\
 catch(error){{if(!event.signal.aborted)location.reload();}}}}\
 function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;\
@@ -690,7 +727,7 @@ const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([load
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
-event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
+{leave}event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
 }});\
 navigation.addEventListener('currententrychange',regionEntryChange);"
     ))
@@ -780,21 +817,52 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "txFrom=current().router??(txRaw===launch.stack.at(-1)[2]&&navigation.entries().find(e=>e.sameDocument)===historyEntry()?launch:void 0),",
     )?;
 
+    // Adoption skips the children of a kept block. Their markup can omit keys
+    // or repeat one site key for several rows. Only the block itself has a row key.
+    tail_part.after(
+        "for(let key of path||[]){",
+        "if(typeof key==='number'){node=node?.children[key];continue;}",
+    )?;
+    tail_part.push_script(
+        "let left=r._left;
+        r._left=false;
+        if(left){
+          left.visit=routeTop()[0];
+          left.focus=[];
+          function trace(node){
+            if(node===r)return;
+            const parent=node.parentElement,kept=trace(parent);
+            left.focus.push(!kept&&node.dataset.k||[].indexOf.call(parent.children,node));
+            return kept||node._row?.keep;
+          }
+          if(r.contains(left.node))trace(left.node);
+          left.node=null;",
+    );
+
     let boxes = route_scroll::scroll_kinds(plan);
+    let mut save_scroll = String::new();
     if !boxes.is_empty() {
-        // The first link loads this module. The browser has left the page's entry by then, and
-        // the page is still there. Read its scroll boxes now, and record them on the return.
-        // Compare keys: a return that writes the address again makes the entry a new object.
-        let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
-        let saved = format!("saved=restore&&(left&&r._left.key===historyEntry().key&&({save}(left),r._left=false),1)&&");
-        tail_part.patch("saved=restore&&", &saved)?;
         // Back can recreate a visit with a new ID. Its frame identifies which key to update.
         let frames = tail_part.contains("routeOwner(n)");
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
         let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
-        tail_part += &format!("const left=r._left&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
+        tail_part +=
+            &format!("left.scroll={{visit:left.visit,window:[scrollX,scrollY],nodes:{nodes}}};");
+        let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
+        save_scroll = format!("{save}({{scroll:left.scroll}});");
     }
+    tail_part.push('}');
+    // The first return consumes the capture even if the visit changed. Any focus
+    // already on this entry belongs to the document before a reload.
+    tail_part.patch(
+        "let node=routeNode(record.focus",
+        &format!(
+            "let node;if(left&&left.key===historyEntry().key){{\
+{save_scroll}if(left.visit===routeTop()[0])node=routeNode(left.focus);\
+left=null;}}else node=routeNode(record.focus"
+        ),
+    )?;
 
     let href_code = crate::routes::href_helper(plan)?.replacen(
         "function routeHref(",
@@ -936,7 +1004,7 @@ fn route_requests(plan: &Plan) -> RouteRequests {
                 reached.fetches.insert(index);
             }
             if reached.mutations.insert(m) {
-                pending.extend(plan.mutations[m].then.map(|id| plan.action(id).body));
+                pending.extend(plan.mutation_arms(m).map(|id| plan.action(id).body));
             }
         }
     });
@@ -948,17 +1016,28 @@ fn request_factory(plan: &Plan, fetch: &exact_plan::FetchesRow) -> Result<String
     Ok(crate::admission::auth::factory(plan, fetch, request))
 }
 
-fn mutation_handler(plan: &Plan, census: &mut crate::census::Census, index: usize) -> String {
-    let Some(id) = plan.mutations[index].then else {
+fn mutation_handler(
+    plan: &Plan,
+    census: &mut crate::census::Census,
+    index: usize,
+    action: Option<exact_plan::ActionsId>,
+) -> String {
+    let Some(id) = action else {
         return "null".into();
     };
-    let body = census.action_expression(
-        plan,
-        id,
-        &crate::expr::Scope::default(),
-        &format!("mutation:{index}"),
-    );
-    format!("({})=>{{{body}}}", crate::window_mode::argument(plan))
+    let owner = plan.slot(plan.mutations[index].slot).owner;
+    let mut scope = crate::expr::Scope::at_arm(plan, owner);
+    scope.instances = owner.is_some();
+    let body = census.action_expression(plan, id, &scope, &format!("mutation:{index}"));
+    let params = match (
+        plan.action(id).params.len,
+        crate::window_mode::argument(plan),
+    ) {
+        (0, mode) => mode,
+        (_, "") => "p0",
+        _ => "p0,mode",
+    };
+    format!("({params})=>{{{body}}}")
 }
 
 pub(crate) const TX_NAV_HANDLER: &str = concat!(
@@ -1044,9 +1123,16 @@ pub(crate) fn emit_source_tables(
             ));
             continue;
         }
-        let then_fn = mutation_handler(plan, census, mutation_id);
+        let mut handlers = format!(
+            "then:{}",
+            mutation_handler(plan, census, mutation_id, row.then)
+        );
+        if let Some(action) = plan.failure_action(mutation_id) {
+            let failed = mutation_handler(plan, census, mutation_id, Some(action));
+            handlers.push_str(&format!(",completed:[],failed:{failed}"));
+        }
         let dec = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
-        js.push_str(&mutation_row(plan, development, row, slot, &then_fn, &dec));
+        js.push_str(&mutation_row(plan, development, row, slot, &handlers, &dec));
     }
     Ok(reply_source)
 }
@@ -1074,7 +1160,7 @@ pub(crate) fn emit_sibling_mutation_registration(
     for m in route.mutations {
         let row = &plan.mutations[m];
         let dec = crate::resource::decode(plan, row.ty, "v", Some(plan.str(row.name)))?;
-        let then_fn = mutation_handler(plan, census, m);
+        let then_fn = mutation_handler(plan, census, m, row.then);
         muts.push(format!("[{m},v=>{dec},{then_fn}]"));
     }
     let mut registration = format!(

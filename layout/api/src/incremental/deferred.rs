@@ -1,5 +1,5 @@
-//! A root's first layout records no observation below it, so a first pixel costs
-//! no bookkeeping. The root settles before an edit: it is laid out again, recording.
+//! An unbounded first layout skips observations below the root. The root settles
+//! before an edit by laying out again in steps that record each answer.
 //! A resize keeps what it would record until the next edit of a box below the root
 //! (LLP 1186.006).
 use super::*;
@@ -80,6 +80,12 @@ impl Deferred {
     #[inline]
     pub(crate) fn over_waiting(&self) -> bool {
         self.collecting.is_some() && !self.waiting.is_empty()
+    }
+
+    /// Whether this pass follows one of its root with no edit between. It starts from the
+    /// last pass's layout, which holds nothing that a boundary replaced.
+    pub(crate) fn follows(&self) -> bool {
+        (self.collecting).is_some_and(|root| self.waiting.iter().any(|r| r.root == root))
     }
 
     /// Drops the resizes of a turn that rolls back.
@@ -319,6 +325,16 @@ impl LayoutJob {
                 unreachable!()
             };
             let old_frag = core::mem::replace(&mut entry.2, new_frag);
+            if cfg!(debug_assertions) {
+                // Where the solvers differ, the host would keep the first layout.
+                let mut diff = ReceiptDiffJob::new(&self.state.arena, Some(old_frag), new_frag);
+                let receipt = core::iter::repeat_with(|| diff.step(&mut Budget::new(u32::MAX)));
+                let differs = receipt.flatten().next().unwrap().ops.into_iter().next();
+                assert_eq!(
+                    differs, None,
+                    "a box of {node:?} has another layout than its host"
+                );
+            }
             if self.state.accepted == Some(old_frag) {
                 self.state.arena.retain(new_frag);
                 self.state.accepted = Some(new_frag);

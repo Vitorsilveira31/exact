@@ -254,6 +254,8 @@ pub(super) fn populate_all_sides_for_node(
     sides.audio_playback.insert(key, (AudioPlayback::new(node, 0.5, 1.5), String::new()));
     #[cfg(exact_hatches)]
     sides.hatches.insert(key, (Hatch::new(node), "marker\0{}".into()));
+    #[cfg(exact_field_decorations)]
+    sides.field_decorations.insert(key, (FieldDecorations::new(node), String::new()));
     #[cfg(exact_native)]
     {
         sides
@@ -305,9 +307,7 @@ pub(super) fn populate_all_sides_for_node(
             .fields
             .insert(key, (FieldHints { node, ..FieldHints::default() }, format!("ph-{node}")));
         sides.dialogs.insert(key, (Dialog { node, ..Dialog::default() }, format!("dlg-{node}")));
-        sides
-            .dialogparts
-            .insert(key, (DialogPart { node, owner: outlet, part: 1, style: 0 }, String::new()));
+        sides.dialogparts.insert(key, (DialogPart::new(node, outlet, 1, 0, 0), String::new()));
         sides
             .invocations
             .insert(key, (Invocation { node, target: outlet, command: 1 }, String::new()));
@@ -779,24 +779,28 @@ fn scroll_edge_effect_outside_range_is_refused() {
 #[cfg(feature = "native_headers")]
 #[test]
 fn scroll_edge_appends_without_shifting_existing_catalogue_discriminants() {
-    let admission = crate::ADMISSION_HEADERS[0].1;
-    assert!(admission.contains("case `documenttitle` = 40"), "DocumentTitle shifted in admission");
-    assert!(admission.contains("case `colourscope` = 41"), "ColourScope shifted in admission");
-    assert!(admission.contains("case `scrolledge` = 51"), "ScrollEdge missing at 51 in admission");
-    let native_tier2 = crate::TIER2_HEADERS[2].1;
-    assert!(native_tier2.contains("case `glyphlines` = 41"), "GlyphLines shifted in native-tier2");
-    assert!(
-        native_tier2.contains("case `scrolledge` = 50"),
-        "ScrollEdge missing at 50 in native-tier2"
-    );
-    let vectors = crate::VECTORS_HEADERS[3].1;
-    assert!(vectors.contains("case `vectorpaint` = 42\n"));
-    assert!(vectors.contains("case `scrolledge` = 52\n"));
-    assert!(vectors.contains("case `keyframeanim` = 55\n"));
-    let vectors_tier2 = crate::TIER2_VECTORS_HEADERS[3].1;
-    assert!(vectors_tier2.contains("case `glyphlines` = 44\n"));
-    assert!(vectors_tier2.contains("case `scrolledge` = 53\n"));
-    assert!(vectors_tier2.contains("case `keyframeanim` = 56\n"));
+    // The images crate declares its image source and image style tables ahead of these.
+    let ahead = if env!("CARGO_PKG_NAME") == "exact-scene-images" { 2 } else { 0 };
+    for (header, tables) in [
+        (
+            crate::BASE_HEADERS[3],
+            &[("documenttitle", 40), ("colourscope", 41), ("scrolledge", 51)][..],
+        ),
+        (crate::TIER2_HEADERS[2], &[("glyphlines", 41), ("scrolledge", 50)]),
+        (
+            crate::VECTORS_HEADERS[3],
+            &[("vectorpaint", 42), ("scrolledge", 52), ("keyframeanim", 55)],
+        ),
+        (
+            crate::TIER2_VECTORS_HEADERS[3],
+            &[("glyphlines", 44), ("scrolledge", 53), ("keyframeanim", 56)],
+        ),
+    ] {
+        for (table, place) in tables {
+            let case = format!("case `{table}` = {}\n", place + ahead);
+            assert!(header.1.contains(&case), "expected {case}");
+        }
+    }
 }
 
 #[cfg(exact_native)]

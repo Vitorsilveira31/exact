@@ -90,18 +90,21 @@ Then check the app for each platform you ship. A check without a host can pass e
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 14 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `maps`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.
+Exact 3 has 16 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `maps`, `media`, `notifications`, `oauth`, `photos`, `sign-in`, `translation` and `webview`.
 
-Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS builds also support audio recording through `@exact/media`. Standalone iOS and macOS apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
+Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS and macOS apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
 
-For an iOS voice meter, publish the peak from the [app-owned module](../../@main/modules/AUTHORING.md#choose-the-public-interface) that records the audio. Declare `stream levels: AudioLevel latest-value` with `type AudioLevel = { audioLevel: number, levels: number[] }`. Bound the history, clear it on each recording and stop publishing when the subscription ends. The stream needs the recorder's samples, which `@exact/media` keeps private.
+On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android apps without collections can use the same calls. On iOS the app must also omit Canvas drawers and `worlds`.
 
-For a dismissible source link on iOS, declare `present openBrowser(url: string) -> BrowserResult` with `type BrowserResult = { dismissed: boolean }`. From a button press, send that operation to a mutation. In Swift, use `self.context.present` to show `SFSafariViewController` from the calling screen. Reply on dismissal and dismiss the controller on cancellation. Use `openURL` when leaving the app is acceptable.
+For a [live voice meter](../../@main/modules/PACKAGES.md#show-a-live-recording-level), import `audioLevel` from `@exact/media` and declare `resource level = audioLevel() as shape number`. The active recorder supplies a peak from 0 to 1 every 60 ms. The level returns to 0 on stop. Keep the history in the view and clear it when starting a new recording.
+
+For a dismissible source link, add [`@exact/in-app-browser`](../../@main/modules/PACKAGES.md#exactin-app-browser) to `packages` in `app.json`. Import `openBrowser` and `BrowserResult` from that package. Send `openBrowser(url=link)` to a mutation from a press. iOS presents Safari, Android presents a Custom Tab and the web opens a new tab. On macOS the default browser takes over and the call returns `dismissed: false`.
 
 ## Move test steps
 
 | Exact 2 step | How to exercise the behavior |
 | --- | --- |
+| `tap "@browser" dismissed` | Put `answer call "openBrowser" with {"dismissed":true}` before the tap that opens the link. |
 | `answer source` | For a declared URL, use [`answer fetch`](testing.md#answer-requests). For a named app source, use [`answer source "load" with "Ready"`](testing.md#answer-a-source-or-module) or run the export in `app.ts`. Use `fail call "load" as unavailable times 1` to exercise a failure. |
 | `scroll` | Trigger the app's `scrollIntoView` action with `tap` and assert `expect layout "row" top == 80`. A wheel or touch gesture needs a host. |
 | `hold fetch` | In `exact test`, omit the reply and check `expect request` to leave a read pending. A later `answer fetch` applies only to future requests. For a late success, use the session commands below. |
@@ -176,18 +179,35 @@ g id="line":
 
 ## Keep custom video controls in full screen on the web
 
-Give the box containing the video and its buttons an `id`, such as `player`. Add `"modules": ["app-sources"]` to `app.json`. Export this function from `modules/web/index.mjs`.
+Give the container holding the video and its controls an `id`. Call `requestFullscreen` directly from the button's press action so the browser can use the gesture. No JavaScript module is needed.
 
-```js
-export async function toggleScreen(id) {
-  const box = document.getElementById(id)
-  if (document.fullscreenElement === box) await document.exitFullscreen()
-  else await box.requestFullscreen()
-  return document.fullscreenElement === box
-}
+```contract
+component App:
+  state full = false
+  action changed(fullscreen: bool):
+    full = fullscreen
+  action toggle:
+    if full:
+      exitFullscreen()
+    else:
+      requestFullscreen("player")
+  view:
+    column id="player" fullscreenchange=changed:
+      video id="clip" src="https://example.com/clip.mp4" width=320 height=180
+      button (full ? "Exit full screen" : "Full screen") press=toggle
 ```
 
-Declare `mutation result as shape bool` and call `send result = toggleScreen("player")` directly from the button's press action. The browser needs the user's activation. Read `document.fullscreenElement` each time because the user can also leave full screen with Escape.
+Let `fullscreenchange` update the label. It sends `true` when the container enters full screen and `false` when it leaves, including when the user presses Escape. If the browser declines the request, the label stays the same.
+
+To show the video alone, use `requestFullscreen("clip")` and move `fullscreenchange=changed` to the `video`. The button is then outside the full-screen element.
+
+If a link inside the player pushes a page onto the [stack](contract.md#routes-and-overlays), the browser stays in full screen. The new page may not respond to clicks, and Back returns to the full-screen player. To leave full screen when following the link, set `navigate=follow` on `main` and call `exitFullscreen()` before `go`.
+
+```contract
+action follow(url: string):
+  exitFullscreen()
+  nav = go(nav, url)
+```
 
 ## Move app logic and data
 
@@ -215,7 +235,7 @@ No host performs an in-place Exact 2 upgrade for you. Test with a copy of the ap
 | `storage.sqlite` | Provide a native reader called `@exact/migrate-v2` and browser export scripts. Neither ships today. The app must define how its tables map to the new records. |
 | Over-the-air updates | Transfer trust through a store binary and retire the old update directory after a successful launch. Keep the two update streams separate today. |
 
-Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS and macOS can bundle `delivery.json`. The prebuilt iOS development host refuses it and the Android hybrid builder omits it. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
+Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), source builds on iOS, macOS and Android can bundle `delivery.json`. The prebuilt iOS development host refuses it, and an installed toolchain leaves it out of an APK. Linux requires `host.linux.updates`. A full web page can stage updates but still runs the embedded build.
 
 ## Read the host kind in TypeScript
 

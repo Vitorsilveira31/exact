@@ -211,6 +211,56 @@ final class AlertChecks {
     }
     DispatchQueue.main.async { self.next() }
   }
+  private func checkRename(_ host: SessionView) {
+    let field = (host.dialogues.owner() as? UIAlertController)?.textFields?.first
+    switch stage {
+    case 0, 3, 8:
+      let saved = stage == 0 ? "Practice" : "Lessons"
+      check(host.views.values.contains { ($0 as? UILabel)?.text == saved }, "saved name \(saved)")
+      press("Rename")
+    case 1, 4, 9:
+      let name = stage == 1 ? "Practice" : "Lessons"
+      guard let field, field.isFirstResponder, field.text == name,
+        let range = field.selectedTextRange
+      else {
+        check(false, "expected focus on \(name)")
+        return finish()
+      }
+      check(field.text(in: range) == name, "expected \(name) selected")
+      if stage == 1 {
+        field.insertText("Lesson")
+        field.insertText("s")
+      } else if stage == 4 {
+        if let caret = field.position(from: field.beginningOfDocument, offset: 3) {
+          field.selectedTextRange = field.textRange(from: caret, to: caret)
+        }
+        field.insertText("!")
+      } else {
+        action("Cancel")
+      }
+    case 2:
+      check(field?.text == "Lessons", "typing did not replace Practice")
+      action("Save")
+    case 5:
+      check(field?.text == "Les!sons", "edit at the caret")
+      check(
+        field?.resignFirstResponder() == true && field?.becomeFirstResponder() == true, "refocus")
+    case 6:
+      check(field?.selectedTextRange?.isEmpty == true, "refocus selected the draft again")
+      field?.insertText("?")
+    case 7:
+      let draft = field?.text ?? ""
+      check(
+        draft.contains("?") && draft.filter { $0 != "?" } == "Les!sons",
+        "edit after refocus replaced the draft")
+      action("Cancel")
+    default:
+      check(field == nil, "rename prompt still open")
+      return finish()
+    }
+    stage += 1
+    DispatchQueue.main.async { self.next() }
+  }
   func next() {
     guard let host = host else { return }
     #if FIELD
@@ -231,6 +281,38 @@ final class AlertChecks {
       return
     }
     ticks = 0
+    if CommandLine.arguments.contains("--alert-default") {
+      if stage == 0 {
+        press("Discard")
+      } else {
+        guard
+          let alert = host.window?.rootViewController?.presentedViewController
+            as? UIAlertController,
+          alert.actions.count == 2
+        else {
+          check(false, "missing discard alert")
+          return finish()
+        }
+        if CommandLine.arguments.contains("--first-button") {
+          alert.preferredAction = alert.actions.first
+        }
+        let keep = alert.actions[1]
+        check(alert.actions[0].style == .destructive && alert.actions[0].isEnabled, "Delete")
+        check(keep.style == .cancel && alert.preferredAction === keep, "preferred cancel")
+        let capturesReturn =
+          alert.keyCommands?.contains {
+            $0.input == "\r" && $0.modifierFlags.isEmpty && $0.wantsPriorityOverSystemBehavior
+          } == true
+        check(keep.isEnabled == (stage != 2), "default enabled state")
+        check(capturesReturn == !keep.isEnabled, "capture Return only while disabled")
+        if stage == 3 { return finish() }
+        update(stage == 1 ? "Disable action" : "Enable action")
+      }
+      stage += 1
+      DispatchQueue.main.async { self.next() }
+      return
+    }
+    if CommandLine.arguments.contains("--rename") { return checkRename(host) }
     if CommandLine.arguments.contains("--nested-sheet") {
       checkPresenter(host)
       return

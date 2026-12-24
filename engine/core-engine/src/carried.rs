@@ -129,15 +129,27 @@ pub(super) fn button_policy_in(set: Option<&dyn Set>) -> bool {
     style.with_str(|word| exact_schema::paint_order::button_policy(word, disabled))
 }
 
-/// An HTML rule is a native separator in an AppKit menu (LLP 1253.001 D1).
+/// An HTML rule separates native menu sections (LLP 1245.000 S4, LLP 1253.001 D1).
 #[cfg(exact_native)]
-pub(super) fn separator_role(kind: exact_scene::Kind, properties: &Properties) -> Option<u32> {
-    (cfg!(exact_host_appkit)
-        && kind == exact_scene::Kind::Box
-        && properties
-            .string(StringProperty::SemanticTag)
-            .is_some_and(|tag| tag == "hr"))
-    .then_some(exact_scene::Role::Separator as u32)
+pub(super) fn separator_role(
+    kind: exact_scene::Kind,
+    row: &exact_core::scene_delta::TextNode,
+    core: &exact_core::CoreSession,
+) -> Option<u32> {
+    use exact_scene::Role;
+    if !(cfg!(exact_host_appkit) || crate::native::UIKIT_BAR_MENUS)
+        || kind != exact_scene::Kind::Box
+        || row.properties.string(StringProperty::SemanticTag)? != "hr"
+    {
+        return None;
+    }
+    if !cfg!(exact_host_appkit) {
+        let parent = core.reader().get(row.layout?.parent?)?;
+        if parent.properties.role() != Some(Role::Menu as u32) {
+            return None;
+        }
+    }
+    Some(Role::Separator as u32)
 }
 
 /// Audio shares the source and transport flags of its VideoMedia row.
@@ -185,14 +197,15 @@ fn levels(set: &dyn Set) -> [f32; 2] {
 }
 
 /// The levels and the second to seek to, or -1 without a usable `currentTime`. An audio's
-/// player reads AudioPlayback, so a new level there leaves its VideoMedia row unchanged.
+/// player reads its levels in AudioPlayback, so a new one leaves the VideoMedia row unchanged.
 #[cfg(any(test, exact_native))]
 fn video_playback(set: &dyn Set, audio: bool) -> [f32; 3] {
-    if audio {
-        return [1., 1., -1.];
-    }
-    let [volume, rate] = levels(set);
-    let time = number(set, PropId::CurrentTime).filter(|n| *n >= 0.);
+    let [volume, rate] = if audio { [1.; 2] } else { levels(set) };
+    let time = if !audio || cfg!(any(not(exact_core_product), exact_audio_reports)) {
+        number(set, PropId::CurrentTime).filter(|n| *n >= 0.)
+    } else {
+        None
+    };
     let position = time.map_or(-1., |n| n.min(f32::MAX.into()) as f32);
     [volume, rate, position]
 }
@@ -209,12 +222,16 @@ fn video_flags(set: &dyn Set, src: &str) -> u32 {
         Some(Value::Bool(v)) => *v,
         _ => !enabled(PropId::Autoplay),
     };
+    let continues = cfg!(any(test, exact_video_policy))
+        && column_text(set, PropId::AudiovisualBackgroundPlaybackPolicy)
+            .is_some_and(|word| word == &"continuesIfPossible");
     u32::from(paused)
         | (u32::from(enabled(PropId::Loop)) << 1)
         | (u32::from(enabled(PropId::Muted)) << 2)
         | (u32::from(enabled(PropId::Playsinline)) << 3)
         | (u32::from(!src.is_empty() && !has_scheme) << 4)
         | (u32::from(enabled(PropId::Controls)) << 5)
+        | (u32::from(continues) << 6)
 }
 
 #[cfg(test)]
@@ -447,6 +464,21 @@ pub(super) fn material_row_in(
             (2, (value as f32).clamp(0.0, 10000.0))
         };
     }
+    // `progressive-blur` (37) reads the authored radius; unset uses 16 pt, and zero or less draws no blur.
+    if row.material == 37 {
+        row.blur_radius = match set.get(PropId::ProgressiveBlurRadius as u16) {
+            Some(Value::Float(bits)) => {
+                let v = f64::from_bits(*bits);
+                if v.is_finite() {
+                    (v as f32).clamp(0.0, 100.0)
+                } else {
+                    16.0
+                }
+            }
+            Some(Value::Int(v)) => (*v as f32).clamp(0.0, 100.0),
+            _ => 16.0,
+        };
+    }
     // Only glass (21) and glass-clear (22) honor tint and interaction.
     if matches!(row.material, 21 | 22) {
         if let Some(Value::Bool(enabled)) = set.get(PropId::GlassInteractive as u16) {
@@ -642,6 +674,9 @@ pub(super) fn form_control_row(
 ) -> Option<exact_scene::FormControl> {
     use exact_scene::{FormControl, Kind};
     match kind {
+        Kind::Select if crate::native::search_control(properties.carried().as_deref()) => {
+            Some(FormControl::new(node, 1 << 8, 0., 0., 0., 0.))
+        }
         Kind::Checkbox | Kind::Switch => {
             let crate::forms::FormState::Toggle { checked, mixed } =
                 crate::forms::FormState::read(kind, properties)?
@@ -899,33 +934,54 @@ pub(super) fn press_feedback_row(
 }
 
 /// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
-/// `Table::KeyframeAnim` via compact `EXKA` v1 base64 wire.
+/// `Table::KeyframeAnim` via the `EXKA` wire format.
 #[cfg(exact_native)]
 pub(super) fn keyframe_anim_row(
     node: u32,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Result<Option<(exact_scene::KeyframeAnim, String)>, String> {
     use exact_core_plan::paint::{AnimEasing, AnimEntry};
-    use exact_scene::motion::{anim_flag, encode_base64_wire, WireAnim, WireEasing, WireStop};
+    use exact_scene::motion::{
+        anim_flag, encode_base64_motion, WireAnim, WireEasing, WireStop, WireTimeline,
+    };
     let Some(paint) = paint else {
         return Ok(None);
     };
-    let [enter, exit] = paint.animations;
-    if enter.is_empty() && exit.is_empty() {
+    let [enter, exit] = &paint.animations;
+    let t = &paint.timeline;
+    let timeline = (t.source != 0 || !t.scope.is_empty() || t.consumer != 0 && !enter.is_empty())
+        .then(|| {
+            let (range, percent_mask) = t.range.unwrap_or(([0., 100.], 3));
+            WireTimeline {
+                source: t.source,
+                horizontal: t.horizontal,
+                scope: t.scope.to_vec(),
+                consumer: t.consumer,
+                range,
+                percent_mask,
+            }
+        });
+    if enter.is_empty() && exit.is_empty() && timeline.is_none() {
         return Ok(None);
     }
-    let map_easing = |e: AnimEasing| match e {
+    let map_easing = |e: &AnimEasing| match e {
         AnimEasing::Linear => WireEasing::Linear,
         AnimEasing::Ease => WireEasing::Ease,
         AnimEasing::EaseIn => WireEasing::EaseIn,
         AnimEasing::EaseOut => WireEasing::EaseOut,
         AnimEasing::EaseInOut => WireEasing::EaseInOut,
         AnimEasing::CubicBezier([x1, y1, x2, y2]) => WireEasing::CubicBezier {
-            x1: f32::from_bits(x1),
-            y1: f32::from_bits(y1),
-            x2: f32::from_bits(x2),
-            y2: f32::from_bits(y2),
+            x1: f32::from_bits(*x1),
+            y1: f32::from_bits(*y1),
+            x2: f32::from_bits(*x2),
+            y2: f32::from_bits(*y2),
         },
+        AnimEasing::PiecewiseLinear(stops) => WireEasing::PiecewiseLinear(
+            stops
+                .iter()
+                .map(|&[i, o]| (f32::from_bits(i), f32::from_bits(o)))
+                .collect(),
+        ),
     };
     let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
         slice
@@ -939,13 +995,13 @@ pub(super) fn keyframe_anim_row(
                 paused: e.paused,
                 direction: e.direction,
                 fill_mode: e.fill_mode,
-                easing: map_easing(e.easing),
+                easing: map_easing(&e.easing),
                 stops: e
                     .stops
                     .iter()
                     .map(|s| WireStop {
                         offset: f32::from_bits(s.offset),
-                        easing: s.easing.map(map_easing),
+                        easing: s.easing.as_ref().map(map_easing),
                         opacity: s.opacity.map(f32::from_bits),
                         translate: s.translate.map(|t| t.map(f32::from_bits)),
                         scale: s.scale.map(f32::from_bits),
@@ -960,7 +1016,7 @@ pub(super) fn keyframe_anim_row(
     let exit_wire = map_entries(exit);
     let flags = u32::from(!enter_wire.is_empty()) * anim_flag::HAS_ENTER
         | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT;
-    let wire = encode_base64_wire(&enter_wire, &exit_wire)
+    let wire = encode_base64_motion(&enter_wire, &exit_wire, timeline.as_ref())
         .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
     Ok(Some((exact_scene::KeyframeAnim::new(node, flags), wire)))
 }
@@ -985,7 +1041,7 @@ pub(super) fn keyboard_hints(
     paste: bool,
     node: u32,
     sides: &mut exact_scene::Sides,
-) {
+) -> Result<(), exact_core::CoreFault> {
     let get = |id: PropId| carried?.get(id as u16);
     let (rank, explicit) = match get(PropId::TabIndex) {
         Some(Value::Int(rank)) => (*rank, 1),
@@ -1000,10 +1056,25 @@ pub(super) fn keyboard_hints(
         }),
         _ => 0,
     };
-    let flags = explicit | (u32::from(retain) << 1) | (activation << 2) | (u32::from(paste) << 4);
-    if flags != 0 {
-        crate::publication::side(sides, exact_scene::KeyboardHints::new(node, flags, rank));
+    let search = crate::native::search_control(carried);
+    let flags = explicit
+        | (u32::from(search) << 5)
+        | (u32::from(retain) << 1)
+        | (activation << 2)
+        | (u32::from(paste) << 4);
+    let hints = exact_scene::KeyboardHints::new(node, flags, rank);
+    #[cfg(exact_mac_type_select)]
+    if let Some(reading) = carried
+        .and_then(|set| column_text(set, PropId::TypeSelect))
+        .filter(|s| !s.with_str(str::is_empty))
+    {
+        crate::publication::insert(sides, hints, reading.try_string()?);
+        return Ok(());
     }
+    if flags != 0 {
+        crate::publication::side(sides, hints);
+    }
+    Ok(())
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -1217,13 +1288,40 @@ pub(crate) fn image_edges(
     Ok(dir.image_edges(&text.try_string()?).unwrap_or_default())
 }
 
-/// Returns `true` when carried `PropId::Loading` is `"lazy"` (case-insensitive).
-#[cfg_attr(not(any(exact_canvas_images, feature = "ssr")), allow(dead_code))]
-pub(crate) fn image_is_lazy(props: &Properties) -> bool {
-    props.carried().is_some_and(|set| {
-        column_text(set.as_ref(), PropId::Loading)
-            .is_some_and(|s| s.with_str(|v| v.eq_ignore_ascii_case("lazy")))
-    })
+#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum ImageLoading {
+    #[default]
+    Normal,
+    Lazy,
+    CacheOnly,
+}
+
+#[cfg(any(exact_canvas_images, not(exact_core_no_std)))]
+impl ImageLoading {
+    pub fn read(set: Option<&dyn Set>) -> Self {
+        let Some(text) = set.and_then(|s| column_text(s, PropId::Loading)) else {
+            return Self::Normal;
+        };
+        text.with_str(|s| {
+            if s.eq_ignore_ascii_case("lazy") {
+                Self::Lazy
+            } else if s.eq_ignore_ascii_case("only-if-cached") {
+                Self::CacheOnly
+            } else {
+                Self::Normal
+            }
+        })
+    }
+
+    // Image events identify a request by generation, kind and unmodified source.
+    pub fn kind(self, kind: u32) -> u32 {
+        if kind == 0 && self == Self::CacheOnly {
+            3
+        } else {
+            kind
+        }
+    }
 }
 
 /// Computes the scaled `fraction * 1e6` state word for `Kind::Progress` nodes.
@@ -1250,14 +1348,13 @@ mod material_tests;
 #[cfg(exact_advisory)]
 pub(super) fn control_hint(
     kind: exact_scene::Kind,
-    role: Option<u32>,
+    role: u32,
     set: Option<&dyn Set>,
 ) -> Result<Option<String>, exact_core::CoreFault> {
     use exact_scene::{Kind, Role};
     let Some(hint) = set.and_then(|s| column_text(s, PropId::AccessibilityHint)) else {
         return Ok(None);
     };
-    let role = role.unwrap_or(kind.role() as u32);
     match kind {
         Kind::Button | Kind::Pressable | Kind::Field | Kind::Switch => {}
         Kind::NativeView => return Ok(None),
@@ -1281,6 +1378,15 @@ pub(super) fn display_fields(
                 any(not(exact_core_product), exact_date_input)
             )) && matches!(kind, Kind::Date | Kind::Time)),
     )?;
+    // An empty bound value can match an option. Only an unbound select defaults
+    // to its first enabled option.
+    #[cfg(any(
+        not(exact_core_product),
+        all(exact_select_control, not(exact_host_appkit))
+    ))]
+    if kind == Kind::Select && fields.text.is_none() {
+        fields.text = row.properties.owned(StringProperty::Value)?;
+    }
     // The heading row carries the weight of a system face. Hosts resolve any other family
     // from the text style row.
     #[cfg(all(exact_typography, exact_family_headings))]

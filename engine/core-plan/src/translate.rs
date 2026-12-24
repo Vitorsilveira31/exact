@@ -1,9 +1,10 @@
 use crate::{
     binding_name, catalog,
     code::{self, Value},
-    inspect,
+    inspect, node_bindings,
     paint::{PaintField, PaintValue},
     support::{Field, Lower},
+    vocab::PropId,
     AdmissionHost, BindingKey, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
 };
 use alloc::{format, string::String, vec, vec::Vec};
@@ -47,19 +48,86 @@ pub fn valid_href_scheme(s: &str) -> bool {
     })
 }
 
-/// A named value that cannot produce the first revision in this catalogue.
+// Restored or fetched strings can differ from the initial value.
+fn may_supply(p: &Plan, b: &BindingsRow, test: impl Fn(&str) -> bool) -> bool {
+    let mut found = false;
+    !code::closed_string_words(p, b, |word| found |= test(word)) || found
+}
+
+/// Whether the position can be `fixed`, also behind a condition that only the page
+/// can compute. Any other open position has a computed-style diagnostic.
+pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
+    const CHOICES: u32 = crate::STATEFUL | crate::POSITION_CHOICES | crate::GUARD_CALLS;
+    if !b.is_style(crate::vocab::StyleId::PositionType) {
+        return false;
+    }
+    if code::result_has(p, b.expr, |word| word == crate::support::WEB_POSITION) {
+        return true;
+    }
+    let mut fixed = false;
+    code::binding_closed_values_with::<CHOICES>(p, b, true, |value| {
+        fixed |= value.as_str() == Some(crate::support::WEB_POSITION);
+        Some(())
+    })
+    .is_some()
+        && fixed
+}
+
+#[cfg(not(exact_core_no_std))]
+impl Links {
+    pub(super) fn measures_fixed(&self, p: &Plan) -> bool {
+        self.native.is_some_and(|t| t.style_snapshot)
+            && p.bindings.iter().any(|b| fixed_position(p, &b))
+    }
+}
+
+/// Only external destinations need the URL launcher.
+pub fn plan_uses_hrefs(p: &Plan) -> bool {
+    let external = |s: &str| !s.is_empty() && (!s.starts_with('/') || s.starts_with("//"));
+    p.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::Href) && may_supply(p, &b, external))
+}
+
+/// An explicit role takes precedence over the role implied by a nonempty href.
+pub fn plan_uses_link_role(p: &Plan) -> bool {
+    let link = |word: &str, implicit| {
+        role_token(word).map_or(implicit, |t| t.eq_ignore_ascii_case("link"))
+    };
+    p.nodes.iter().any(|n| {
+        let property = |id| node_bindings(p, &n).filter(|b| b.is_prop(id)).last();
+        let href = property(PropId::Href);
+        let role = property(PropId::AccessibilityRole);
+        let choices = |b| code::tested_strings::<true>(p, b);
+        // Only pair arms that read the same settled Boolean on this node.
+        if let (Some((Some(x), urls)), Some((Some(y), roles))) = (
+            href.as_ref().and_then(choices),
+            role.as_ref().and_then(choices),
+        ) {
+            if x == y {
+                return (0..2).any(|i| link(roles[i].1, !urls[i].1.is_empty()));
+            }
+        }
+        let implicit = href.is_some_and(|b| may_supply(p, &b, |s| !s.is_empty()));
+        role.map_or(implicit, |b| may_supply(p, &b, |s| link(s, implicit)))
+    })
+}
+
+/// First authored role recognized by the scene catalogue.
+fn role_token(word: &str) -> Option<&str> {
+    word.split_ascii_whitespace().find(|token| {
+        catalog::ROLES
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(token))
+    })
+}
+
+/// Whether this catalogue accepts the named value on the first revision.
 #[inline(never)]
 pub(super) fn first_word(rule: Lower, word: &str) -> bool {
     use exact_core::scene_delta::StringProperty;
     match rule {
-        Lower::Property(Field::Role) => {
-            word.trim().is_empty()
-                || word.split_ascii_whitespace().any(|token| {
-                    catalog::ROLES
-                        .iter()
-                        .any(|(name, _)| name.eq_ignore_ascii_case(token))
-                })
-        }
+        Lower::Property(Field::Role) => word.trim().is_empty() || role_token(word).is_some(),
         Lower::Property(Field::String(StringProperty::NavigationBar)) if cfg!(exact_native) => {
             exact_core::scene_delta::Properties::navigation_mode(word).is_ok()
         }
@@ -128,7 +196,9 @@ fn binding_in<const SELECT: u32>(
             }
         }
         (Lower::PlaceholderColour, Value::Str(s)) if SELECT & STYLE_MASK != 0 => {
-            let decl = styles?(plan, binding, &exact_plan::Value::str(plan.str(s)))?;
+            let raw = exact_plan::Value::str(plan.str(s));
+            let value = resolve_theme_literal(plan, binding, links.theme, raw);
+            let decl = styles?(plan, binding, &value)?;
             matches!(decl, Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
@@ -142,6 +212,7 @@ fn binding_in<const SELECT: u32>(
                 Declaration::Palette(_) => PaintField::SymbolPalette,
                 Declaration::Gradient(_) => PaintField::Gradient,
                 Declaration::Shadows(_) => PaintField::Shadows,
+                Declaration::Timeline(t) => t.field(),
                 Declaration::KeyframeAnims(list) if list.is_exit() => PaintField::ExitAnimation,
                 Declaration::KeyframeAnims(_) => PaintField::Animation,
                 #[cfg(not(exact_core_no_std))]
@@ -178,7 +249,8 @@ fn binding_in<const SELECT: u32>(
                         } else if t.contextual {
                             crate::theme::token(plan, raw, true)
                         } else if id == StylePropId::COLOR {
-                            (t.colour)(plan, raw).map(|text| (0, text))
+                            // Only scalar colours resolve again at mount. Other tokens need a linked declaration.
+                            crate::theme::colour(plan, raw).map(|text| (0, text))
                         } else {
                             crate::theme::fixed_scalar(plan, raw)
                         }
@@ -389,6 +461,8 @@ pub(super) fn scene<const SELECT: u32>(
 ) -> Result<Vec<u8>, String> {
     let mut indices = vec![0; p.nodes.len()];
     let mut program = LayoutProgram::new(space);
+    #[cfg(not(exact_core_no_std))]
+    let fixed = links.measures_fixed(p);
     for (index, &id) in nodes.iter().enumerate() {
         let n = p.node(id);
         let key = super::ordinal("node", catalog::NODES, n.node_type.into());
@@ -403,6 +477,14 @@ pub(super) fn scene<const SELECT: u32>(
         let mut rules = vec![StyleRule::initial_content_box()];
         if SELECT & crate::PROPERTY_WORDS != 0 {
             crate::tags::defaults::<false>(p, &n, &mut rules);
+        }
+        #[cfg(not(exact_core_no_std))]
+        if fixed && crate::tags::contains_fixed(p, &n) {
+            crate::tags::implied(
+                &mut rules,
+                StylePropId::FIXED_CONTAINER,
+                StyleValue::Keyword(1),
+            );
         }
         for binding_id in n.bindings.iter() {
             let b = p.binding(binding_id);

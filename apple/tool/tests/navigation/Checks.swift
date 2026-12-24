@@ -37,7 +37,7 @@ final class NavigationChecks {
     })
   }
   func press(_ name: String) {
-    guard let c = button(name), let w = host?.window else {
+    guard let c = button(name), let w = c.window else {
       check(false, "control \(name)")
       return
     }
@@ -480,6 +480,7 @@ final class NavigationChecks {
       emptyFirstScroll(h)
       return
     }
+    if let mode = argument("--segments") { return searchSwitch(h, mode) }
     if argument("--late-navigation-scroll") != nil {
       lateScroll(h)
       return

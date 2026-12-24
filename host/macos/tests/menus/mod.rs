@@ -371,6 +371,7 @@ fn links_select_window_support_only_when_the_target_can_open_a_window() {
     let plain = app
         .replace(r#" target="_blank""#, "")
         .replace(r#" target="compose""#, "")
+        .replace(r#" target="cover""#, "")
         .replace(r#" target="settings""#, "");
     let local = "/preferences";
     for (href, target, windows) in [
@@ -476,6 +477,51 @@ fn settings_link_opens_and_reuses_its_own_window() {
 }
 
 #[test]
+#[ignore = "reopens named AppKit windows and changes the page under a hidden title"]
+fn hidden_title_survives_reopening_and_toolbar_changes() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("links/app.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        serde_json::json!({
+            "app": {"name": "Hidden", "id": "org.example.hidden"},
+            "host": {"macos": {"workerEngine": false, "window": {
+                "hiddenTitle": true,
+                "background": {"light": "#f8fafc", "dark": "#0f172a"}
+            }}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let home = super::build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-hidden-title"),
+        "Hidden",
+        include_str!("links/HiddenTitle.swift"),
+        super::WindowMode::Offscreen,
+    );
+    let run = |appearance| {
+        super::run_window(
+            &home,
+            "Hidden",
+            ["--exact-background", "--exact-appearance", appearance],
+        )
+    };
+    run("light");
+    assert!(std::process::Command::new("/usr/bin/plutil")
+        .args(["-insert", "ExactWindow.compactToolbar", "-bool", "YES"])
+        .arg(home.path().join("Hidden.app/Contents/Info.plist"))
+        .status()
+        .unwrap()
+        .success());
+    run("dark");
+}
+
+#[test]
 #[ignore = "presents an AppKit status popover on a logged-in Mac"]
 fn status_popover_follows_its_button() {
     status_popover_window(false);
@@ -548,4 +594,53 @@ fn popover_window(worker: bool) {
         &include_str!("PopoverCommandsWindow.swift").replace("expectsWorker", &worker.to_string()),
         false,
     );
+}
+
+#[test]
+#[ignore = "presents tooltip popovers in a release AppKit window"]
+fn interestfor_window() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("interest.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Hints","id":"org.example.hints"},"web_tooltips":{"hover_delay_ms":200}}"#,
+    ).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-interest-window"),
+        "Hints",
+        include_str!("InterestWindow.swift"),
+        true,
+    );
+}
+
+#[test]
+#[ignore = "measures native popover frames in a visible AppKit window"]
+fn popover_position_area() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        include_str!("sides.contract"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Definitions","id":"org.example.definitions"}}"#,
+    )
+    .unwrap();
+    let home = exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-definition"),
+        "Definitions",
+        include_str!("SidesWindow.swift"),
+        true,
+    );
+    let frames = home.path().join("frames.txt");
+    eprintln!("{}", std::fs::read_to_string(&frames).unwrap());
+    super::run_window(&home, "Definitions", ["--exact-background"]);
+    eprintln!("{}", std::fs::read_to_string(frames).unwrap());
 }

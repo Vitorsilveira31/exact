@@ -46,13 +46,13 @@ impl BoxStyle {
             return None;
         }
         let mut low = self.writing.reversed_physical_axes();
-        if self.display == Display::Flex {
+        if matches!(self.display, Display::Flex | Display::InlineFlex) {
             use FlexDirection::{Column, ColumnReverse, RowReverse};
-            let vertical = self.writing.mode != WritingMode::HorizontalTb;
+            let vertical = self.writing.mode.is_vertical();
             let main =
                 usize::from(matches!(self.flex_direction, Column | ColumnReverse) != vertical);
             low[main] ^= matches!(self.flex_direction, RowReverse | ColumnReverse);
-            low[1 - main] ^= self.flex_wrap == FlexWrap::WrapReverse;
+            low[1 - main] ^= self.flex_wrap.is_reverse();
         }
         Some(low)
     }
@@ -318,6 +318,19 @@ impl ScrollContent {
         };
         self.bounds = [left, top, right, bottom];
         self
+    }
+
+    /// [`Self::finish`], and what a box of `size` shows outside itself.
+    pub fn finish_box(
+        self,
+        style: &BoxStyle,
+        size: LayoutSize,
+        reverse: [bool; 2],
+    ) -> (Option<alloc::boxed::Box<ScrollGeometry>>, LayoutRect) {
+        let scroll = self.finish(style, size, reverse);
+        let content = || self.border_overflow(size);
+        let overflow = (scroll.as_deref()).map_or_else(content, |s| s.border_overflow(size));
+        (scroll, overflow)
     }
 
     pub fn finish(

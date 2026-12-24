@@ -8,8 +8,6 @@ fn tab_stop_publications() {
         std::env::var_os("EXACT_TAB_STOPS").expect("Set EXACT_TAB_STOPS to the output directory");
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    let mut manifest: serde_json::Value =
-        serde_json::from_str(include_str!("history-app.json")).unwrap();
     let history = include_str!("history.contract");
     let dialog = history.replace(r#" role="menu""#, "").replace(
         r#"dialog aria-label="Suggestions":"#,
@@ -76,6 +74,9 @@ fn tab_stop_publications() {
         ("routed-wake", wake_popover()),
         ("local-live", LIVE.into()),
         ("routed-toolbar", MENU.into()),
+        ("routed-mounted-toolbar", MENU.into()),
+        ("local-panels", PANELS.into()),
+        ("local-mounted-panels", MOUNTED_PANELS.into()),
         (
             "local-recovery",
             include_str!("focus-recovery.contract").into(),
@@ -98,8 +99,15 @@ fn tab_stop_publications() {
         ("local-fragment-recovery", REMOVABLE.into()),
         ("local-fragment-second", standalone(8)),
     ] {
-        manifest["web_mounted_references"] = (kind == "inline-mounted").into();
-        std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let manifest = if matches!(
+            kind,
+            "inline-mounted" | "local-mounted-panels" | "routed-mounted-toolbar"
+        ) {
+            r#"{"app":{"id":"dev.exact.tabs","name":"Tabs"},"web_mounted_references":true}"#
+        } else {
+            include_str!("history-app.json")
+        };
+        std::fs::write(app.join("app.json"), manifest).unwrap();
         std::fs::write(app.join("app.contract"), source).unwrap();
         for (mode, development) in [("release", false), ("dev", true)] {
             let cold_entries = match kind {
@@ -146,6 +154,47 @@ component App
           text "Two"
       button testId="after"
         text "After"
+"#;
+
+const PANELS: &str = r##"component App:
+  state first = false
+  action choose:
+    first = true
+  view:
+    main:
+      button "Before" testId="before"
+      row role="tablist" aria-label="Views":
+        link "One" href="#one" role="tab" aria-controls="one" aria-selected=first testId="one"
+        button "Two" role="tab" aria-controls="two" aria-selected=(!first) testId="two"
+      column role="tabpanel" id="one" display=(first ? "flex" : "none")
+      column role="tabpanel" id="two" display=(first ? "none" : "flex")
+      button "Choose one" press=choose testId="choose"
+      row role="tablist" aria-label="Other":
+        button "Three" role="tab" testId="three"
+        button "Four" role="tab" testId="four"
+      row role="tablist" aria-label="Hints":
+        button "Five" role="tab" aria-controls="hint" testId="five"
+        button "Six" role="tab" aria-controls="" testId="six"
+      text "Help" role="tooltip" id="hint"
+"##;
+
+const MOUNTED_PANELS: &str = r#"component App:
+  state shown = false
+  state panel = true
+  action toggle:
+    shown = !shown
+  action change:
+    panel = !panel
+  view:
+    main:
+      button "Toggle" press=toggle testId="toggle"
+      button "Change role" press=change testId="change"
+      row role="tablist":
+        button "One" role="tab" aria-controls="pane" testId="one"
+        button "Two" role="tab" aria-selected=true testId="two"
+      if shown:
+        column role=(panel ? "tabpanel" : "region") id="pane"
+      button "After" testId="after"
 "#;
 
 const LIVE: &str = r#"component App
@@ -275,6 +324,17 @@ const MENUS: &str = r#"component App:
     seen = seen + 1
   view:
     main:
+      Tool(name="outside")
+      row role="toolbar" aria-label="Tools" keyup=remember:
+        Tool(name="inside")
+      column role="menu" id="shared" popover="auto":
+        Item(name="First")
+        Item(name="Last")
+      button "Custom" popovertarget="custom" testId="custom-button"
+      column role="menu" id="custom" popover="auto":
+        Custom(name="A", hears=remember)
+        Custom(name="B", hears=remember)
+      text seen.toString() testId="keys"
       row role="tablist" aria-label="Keys":
         Keyed(name="one", hears=remember)
         Keyed(name="two", hears=remember)
@@ -301,6 +361,22 @@ const MENUS: &str = r#"component App:
       column id="own" popover="auto" role="menu" position="absolute" keyup=remember:
         button "Held" testId="held"
       button "After" testId="after"
+component Tool:
+  props:
+    name: string
+  view:
+    button name popovertarget="shared" testId=name
+component Item:
+  props:
+    name: string
+  view:
+    button name testId=name
+component Custom:
+  props:
+    name: string
+    hears: action(value: string)
+  view:
+    button name keyup=hears popovertarget="find" testId=name
 component Keyed:
   props:
     name: string

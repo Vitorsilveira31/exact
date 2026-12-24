@@ -168,7 +168,7 @@ impl GridFrame {
             row_dependent || child.part == Some(BoxPart::TableCell) && has_inline_sizes(child);
         // A replaced item's ratio can come from its host. Measure the
         // leaf again once the rows supply the missing block constraint.
-        let reads_height = child.part != Some(BoxPart::TableCell) || child.has_cell_height(calc);
+        let reads_height = child.part != Some(BoxPart::TableCell);
         let waits_for_rows = reads_height
             && !self.stacks_items()
             && (child.leaf_sizing.is_replaced() || holds_row_dependent(ctx, item));
@@ -223,16 +223,25 @@ impl GridFrame {
         let item = self.item(index);
         let parent = self.geometry.as_ref().unwrap();
         let style = ctx.tree.style(item.node);
+        let caption = style.part == Some(BoxPart::TableCaption);
         let inline_basis = if axis == 0 {
             None
         } else {
-            Some(self.axes[0].as_ref().unwrap().area(self.range(item, 0)).1)
+            let width = self.axes[0].as_ref().unwrap().area(self.range(item, 0)).1;
+            Some(if caption {
+                width + parent.edges[0]
+            } else {
+                width
+            })
         };
         let margin = logical_edges(
             parent.writing,
             resolve_signed_edges(&style.margin, inline_basis, ctx.tree.calc_table())?,
         )[axis];
-        let margins = margin[0] + margin[1];
+        let mut margins = margin[0] + margin[1];
+        if caption {
+            margins = margins - self.caption_extra(item, axis);
+        }
         let calc = ctx.tree.calc_table();
         let orthogonal = parent.writing.mode.is_vertical() != style.writing.mode.is_vertical();
         let axis_edges = box_edges(style, inline_basis, calc)?;
@@ -515,14 +524,17 @@ impl GridFrame {
         reads_row: bool,
         stretches: bool,
     ) {
-        let mut repeats = true;
+        let (mut repeats, mut assumed) = (true, false);
         if reads_row {
             let span = self.range(item, 1);
             let uses_content = self.column_uses_content(item);
             let rows = self.axes[1].as_mut().unwrap();
+            // Browsers size columns first as if rows had their fixed maximum (CSS Grid 2
+            // §12.1), so rows of that size tell them nothing new.
+            assumed = rows.fixed_maximum(&span) == Some(rows.area(span.clone()).1);
             if uses_content {
                 // The column used the row even if its contribution stayed the same.
-                rows.used_by_columns |= stretches;
+                rows.used_by_columns |= stretches && !assumed;
             } else if rows.intrinsic_or_flexible(&span) {
                 // An explicit minimum that helped size the row it now depends on
                 // changes only if another item repeats the columns.
@@ -533,7 +545,7 @@ impl GridFrame {
         if contribution != stored.initial {
             stored.revised = Some((self.intrinsic_min.is_some(), contribution));
             self.repeat_columns |= repeats;
-            self.axes[1].as_mut().unwrap().used_by_columns |= repeats;
+            self.axes[1].as_mut().unwrap().used_by_columns |= repeats && !assumed;
         }
     }
 }

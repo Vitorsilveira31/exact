@@ -20,14 +20,15 @@ pub(crate) fn read(manifest: &serde_json::Value, plan: &Plan) -> Result<Option<P
     Ok(uses.then_some(policy))
 }
 
-pub(crate) fn publish(policy: &Policy, page: &mut Page, modal_keys: bool) {
+pub(crate) fn publish(policy: &Policy, plan: &Plan, page: &mut Page) {
+    let modal_keys = crate::events::modal_keys(plan);
     let flags = crate::sanitize::escape_inline_script(&serde_json::to_string(policy).unwrap());
-    page.html.push_str("<script>{const policy=");
-    page.html.push_str(&flags);
-    page.html.push_str(&crate::routes::select_template(
-        concat!(";", include_str!("shortcuts.js"), "}</script>"),
-        "modal-keys",
-        modal_keys,
-    ));
-    page.has_inline_script = true;
+    let source =
+        crate::routes::select_template(include_str!("shortcuts.js"), "modal-keys", modal_keys);
+    // A split route can mount the first widget after this script.
+    let widgets = plan
+        .view_nodes()
+        .any(|(_, node)| crate::press_keys::widget(plan, &node));
+    let source = crate::routes::select_template(&source, "press-keys", widgets);
+    page.run_once(&format!("{{const policy={flags};{source}}}"));
 }

@@ -417,7 +417,7 @@ component Row
 }
 
 #[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
-fn uikit_list(source: &str, height: i32) -> (Session, SlotId) {
+pub(super) fn uikit_list(source: &str, height: i32) -> (Session, SlotId) {
     let plan = contract::compile(source).unwrap();
     let s = crate::boot_selected(
         &plan,
@@ -560,6 +560,8 @@ fn uikit_keeps_mounted_cards_for_the_return_from_either_edge() {
         "reachend=replace",
         "scrollFollowEnd=true",
     ] {
+        // A taller card would wait for the next one to enter.
+        let source = source.replace("height=72", "height=30");
         let (mut s, id) = uikit_list(
             &source.replace("listStyle", &format!("{option} listStyle")),
             96,
@@ -567,14 +569,14 @@ fn uikit_keeps_mounted_cards_for_the_return_from_either_edge() {
         for at in [0., 36., 0.] {
             settle(&mut s, id, at);
         }
-        assert_eq!(mounted_rows(&s, id), [0, 1, 2], "{option}");
+        assert_eq!(mounted_rows(&s, id), [0, 1, 2, 3, 4, 5, 6], "{option}");
     }
     for (edge, direction, first) in [(0., 1., 0), (768., -1., 8)] {
         let (mut s, id) = uikit_list(source, 96);
         settle(&mut s, id, edge);
         assert_eq!(mounted_rows(&s, id).len(), 3, "no extra cards on opening");
         let quiet = s.window_quiet_interval(id).unwrap();
-        let back = edge + direction * 36.;
+        let back = edge + direction * 30.;
         settle(&mut s, id, back);
         assert_eq!(mounted_rows(&s, id), (first..first + 4).collect::<Vec<_>>());
         let slots = |s: &Session| {
@@ -622,11 +624,8 @@ fn uikit_crossing_a_tall_card_keeps_the_previous_card_for_the_next_report() {
     }
     assert_eq!(mounted_rows(&s, id), [0, 1, 2, 3]);
     let card = s.target("card-2").unwrap();
-    // A series of 80-point steps can stay quiet for more than three viewports.
-    assert!(s.window_quiet_interval(id).unwrap().1 >= 5520.);
-    for i in 1..=43 {
-        assert!(s.move_quiet_window(id, 2080. + f64::from(i * 80)));
-    }
+    // The rest of the last card is no quiet distance.
+    assert_eq!(s.window_quiet_interval(id).unwrap().1, 2360.);
     settle(&mut s, id, 5600.);
     assert_eq!(mounted_rows(&s, id), [2, 3]);
     assert!(s.window_quiet_interval(id).is_none());
@@ -635,4 +634,121 @@ fn uikit_crossing_a_tall_card_keeps_the_previous_card_for_the_next_report() {
     assert_eq!(s.target("card-2"), Some(card));
     settle(&mut s, id, 16000.);
     assert_eq!(mounted_rows(&s, id), [8, 9]);
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_quiet_steps_gradually_reduce_the_fling_buffer() {
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height=800 width=120 estimated-item-height=65 testId="window":
+      for i in range(82) key=i:
+        view height=65
+"#;
+    for (start, direction, step, buffer) in [
+        (0., 1., 800., 1200.),
+        (4530., -1., 800., 1200.),
+        (0., 1., 1440., 1944.),
+        (4530., -1., 1440., 1944.),
+        (0., 1., 1600., 2160.),
+        (4530., -1., 1600., 2160.),
+    ] {
+        let (mut s, id) = uikit_list(source, 800);
+        settle(&mut s, id, start);
+        settle(&mut s, id, start + direction * step);
+        // Count rows from the starting edge so the same bounds apply both ways.
+        let front = |s: &Session| {
+            let rows = mounted_rows(s, id);
+            if direction > 0. {
+                rows.last().unwrap() + 1
+            } else {
+                82 - rows[0]
+            }
+        };
+        let mut edge = front(&s);
+        let mut travel = step;
+        let lead = |edge: usize, travel| (edge * 65) as f64 - travel - 800.;
+        assert!((buffer..buffer + 65.).contains(&lead(edge, travel)));
+
+        // UIKit skips small steps inside the quiet interval.
+        let mut reports = 0;
+        let interval = |s: &Session| {
+            let (lo, hi) = s.window_quiet_interval(id).unwrap();
+            s.window_coast_interval(id)
+                .map_or((lo, hi), |(a, b)| (lo.max(a), hi.min(b)))
+        };
+        let mut quiet = interval(&s);
+        for _ in 0..64 {
+            travel += 32.;
+            let at = start + direction * travel;
+            if !(quiet.0..=quiet.1).contains(&at) {
+                settle(&mut s, id, at);
+                reports += 1;
+                quiet = interval(&s);
+                let next = front(&s);
+                assert!(
+                    (edge..=edge + 6).contains(&next),
+                    "at {at}, edge {edge} to {next}"
+                );
+                edge = next;
+            }
+            assert!(lead(edge, travel) >= 520., "lost the refill guard at {at}");
+        }
+        assert!(lead(edge, travel) < 865., "still carrying the fling buffer");
+        assert!(reports <= 7, "{reports} reports for 64 steps");
+    }
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_only_shortens_quiet_travel_for_small_rows_without_a_scroll_handler() {
+    let source = r#"component App
+  state position = 0
+  action moved(x: number, y: number)
+    position = y
+  view
+    list virtualized=true listStyle="none" height=800 width=120 estimated-item-height=280 testId="window"
+      for i in range(82) key=i
+        view height=280
+"#;
+    // At 280 points a row just fits the ordinary quiet distance.
+    for (height, limit) in [("280", Some(1220.)), ("281", None)] {
+        let (mut s, id) = uikit_list(&source.replace("280", height), 800);
+        settle(&mut s, id, 0.);
+        settle(&mut s, id, 800.);
+        assert_eq!(s.window_coast_interval(id).map(|q| q.1), limit, "{height}");
+    }
+    let source = source
+        .replace("280", "65")
+        .replace("listStyle", "scroll=moved listStyle");
+    let (mut s, id) = uikit_list(&source, 800);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1600.);
+    assert_eq!(s.window_quiet_interval(id), None);
+    assert_eq!(mounted_rows(&s, id).last(), Some(&70));
+    settle(&mut s, id, 1632.);
+    assert_eq!(mounted_rows(&s, id).last(), Some(&49));
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn uikit_does_not_refill_a_retained_end_early() {
+    let source = r#"component App
+  view
+    list virtualized=true listStyle="none" height=800 width=120 estimated-item-height=65 testId="window"
+      for i in range(36) key=i
+        view height=65
+"#;
+    for (start, at, expected) in [
+        (0., 400., (f64::NEG_INFINITY, 825.)),
+        (1540., 1140., (715., f64::INFINITY)),
+    ] {
+        let (mut s, id) = uikit_list(source, 800);
+        for offset in [0., 800., start, at] {
+            settle(&mut s, id, offset);
+        }
+        assert_eq!(mounted_rows(&s, id).len(), 36);
+        assert_eq!(s.window_coast_interval(id), None);
+        assert_eq!(s.window_quiet_interval(id), Some(expected));
+    }
 }

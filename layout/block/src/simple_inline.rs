@@ -312,7 +312,7 @@ fn try_answer_cold_block_inner(
         }
     }
     let inner_w = metrics.inner(0)?;
-    let inner_h = metrics.inner(1).filter(|_| metrics.definite[1]);
+    let inner_h = metrics.child_block_basis(sp);
     let basis = [Some(inner_w), inner_h];
     let separate = tree.parent(node).is_none() || sp.new_formatting_context || super::separate(s);
     let rec_obs = cold.recording_obs();
@@ -335,14 +335,13 @@ fn try_answer_cold_block_inner(
     };
     let mut has_content = false;
     let mut baselines = Baselines::default();
-    let mut overflow = LayoutRect::default();
     let scroll_port = s.is_scroll_container().then(|| {
         s.scrollport(LayoutSize {
             width: metrics.used(0, Z),
             height: metrics.used(1, Z),
         })
     });
-    let mut scroll_content = scroll_port.map(|_| ScrollContent::default());
+    let mut content = ScrollContent::default();
     // Up to four children share no chunk with the previous list, so they are listed anew.
     let kept = prev
         .filter(|_| total_kids > INLINE_LIST_CAP)
@@ -354,6 +353,7 @@ fn try_answer_cold_block_inner(
     let patching_list = kept.is_some();
     let mut placed = kept.unwrap_or_else(|| ChildList::with_hint(total_kids));
     let mut vis_idx = 0usize;
+    let mut static_tops = Vec::new();
 
     for (i, &ch) in kids.iter().enumerate() {
         let other;
@@ -364,7 +364,12 @@ fn try_answer_cold_block_inner(
             &other
         };
         let cs = cinfo.style;
-        if cs.display == Display::None || cs.position == Position::Absolute {
+        if cs.display == Display::None {
+            continue;
+        }
+        if cs.position == Position::Absolute {
+            let strut = if adjoins { Z } else { sum(pending) };
+            static_tops.push(cursor.saturate_to_unit() + strut);
             continue;
         }
         let child_idx = vis_idx;
@@ -446,8 +451,8 @@ fn try_answer_cold_block_inner(
             offset,
         };
         place_child(ctx.arena, &mut placed, patching_list, child_idx, item);
-        if let (Some(sc), Some(port)) = (&mut scroll_content, scroll_port) {
-            sc.include_reachable(child.overflow, offset, port, [false, false]);
+        if let Some(port) = scroll_port {
+            content.include_reachable(child.overflow, offset, port, [false, false]);
             let mut flow_m = m;
             if child.self_collapsing {
                 flow_m.top = Z;
@@ -455,15 +460,15 @@ fn try_answer_cold_block_inner(
             } else {
                 flow_m.bottom = sum(margin(child.end_margin_strut, m.bottom));
             }
-            sc.include_flow(
+            content.include_flow(
                 flow_offset,
                 child.size,
                 flow_m,
                 metrics.padding,
                 [false, false],
             );
-        } else if has_scrollable_area(child.overflow) {
-            extend_overflow(&mut overflow, child.overflow, offset);
+        } else {
+            content.include(child.overflow, offset);
         }
         if baselines.first.is_none() {
             baselines.first = child.baselines.first.map(|n| flow_offset.y + n);
@@ -473,8 +478,8 @@ fn try_answer_cold_block_inner(
         }
         if child.self_collapsing {
             pending = margin(join(strut, child.end_margin_strut), m.bottom);
-            if let Some(sc) = &mut scroll_content {
-                sc.include_block_flow_end(
+            if scroll_port.is_some() {
+                content.include_block_flow_end(
                     cursor
                         .add_unit(sum(pending))
                         .add_unit(metrics.padding.bottom),
@@ -511,11 +516,12 @@ fn try_answer_cold_block_inner(
             size,
             kids,
             visible_kids,
+            (metrics.start.x, &static_tops),
             (my_serial, keeps_run),
             patching_list,
             &mut placed,
-            &mut overflow,
-            scroll_content.as_mut().zip(abs_port),
+            &mut content,
+            abs_port,
             ctx,
             cold,
             budget,
@@ -529,18 +535,11 @@ fn try_answer_cold_block_inner(
     } else {
         MarginStrut::default()
     };
-    let scroll = scroll_content.and_then(|sc| {
-        #[cfg(debug_assertions)]
-        {
-            budget.layout_work.scroll_rectangles += sc.visits();
-        }
-        sc.finish(s, size, [false, false])
-    });
-    if let Some(sc) = scroll.as_deref() {
-        overflow = sc.border_overflow(size);
-    } else {
-        extend_to_box(&mut overflow, size);
+    #[cfg(debug_assertions)]
+    if scroll_port.is_some() {
+        budget.layout_work.scroll_rectangles += content.visits();
     }
+    let (scroll, overflow) = content.finish_box(s, size, [false, false]);
 
     budget.charge((total_kids as u32) * 3 + 3);
     #[cfg(debug_assertions)]
@@ -560,6 +559,7 @@ fn try_answer_cold_block_inner(
         bfc_block_offset: Some(sp.bfc_offset.map_or(resolved_leading, |p| p.y)),
         self_collapsing: collapsing,
         end_margin_strut: end_strut,
+        // An unproved child counts here too: a block's own height stretches none of its children.
         proof: metrics.block_proof(height),
         provisional: ctx.provisional,
         ..Default::default()
@@ -673,9 +673,14 @@ fn solve_simple_child(
             }
             (res?, cold.last_serial())
         }
-        Display::Flex | Display::Grid | Display::GridLanes => {
-            cold.ask_child(ctx, (ch, cinfo), child_space.clone(), child_prev, budget)?
-        }
+        Display::Flex | Display::Grid | Display::GridLanes => cold.ask_child(
+            ctx,
+            (ch, cinfo),
+            child_space.clone(),
+            child_prev,
+            depth,
+            budget,
+        )?,
         _ => return None,
     };
     Some((cid, run, ctx.arena.read_child(cid, cs)?))
@@ -695,7 +700,7 @@ fn solve_childless(
     let mut child = ChildSummary::default();
     let padding;
     if cinfo.has_leaf {
-        padding = sides(cs.padding, space.padding_basis(), calc).ok()?;
+        padding = paddings(cs, space.padding_basis(), calc).ok()?;
         let inset = cs.padding_edge_inset();
         let edges = [
             padding.left + padding.right + inset.left + inset.right,
@@ -704,7 +709,8 @@ fn solve_childless(
         let src = tree.leaf_source(ch).flatten()?;
         let ([width, height], baseline, proof) =
             measure_simple_leaf(tree, ch, src.as_ref(), space, edges, cold.leaf_memos)?;
-        let baseline = baseline.map(|b| b + padding.top + inset.top);
+        let top = padding.top + inset.top;
+        let baseline = baseline.map(|b| leaf_baseline(tree, ch, height, top, b));
         child.size = LayoutSize { width, height };
         child.baselines = Baselines {
             first: baseline,

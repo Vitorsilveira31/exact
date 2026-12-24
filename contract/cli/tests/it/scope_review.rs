@@ -451,6 +451,41 @@ fn computed_easings_times_tabs_and_infinities_are_read_as_motion_reads_them() {
 }
 
 #[test]
+fn keyframes_are_renamed_after_any_white_space_in_an_animation() {
+    let dir = Dir::new("rename-white-space");
+    // Each Contract literal and its decoded value in the plan.
+    let cases = [
+        (r"spin\t2s", "spin__ui\t2s"),
+        (r"3s\nspin", "3s\nspin__ui"),
+        (r"3s\u{d}\nspin", "3s\r\nspin__ui"),
+        (r"spin\u{c}2s", "spin__ui\u{c}2s"),
+        (r"spin 1s,\tfade\t2s", "spin__ui 1s,\tfade__ui\t2s"),
+        (r"1s\t'spin'", "1s\t'spin__ui'"),
+        (r"steps(2,\tend)\u{d}spin 1s", "steps(2,\tend)\rspin__ui 1s"),
+    ];
+    let views: String = cases
+        .iter()
+        .map(|(value, _)| format!("      view animation=\"{value}\"\n"))
+        .collect();
+    dir.write(
+        "ui.contract",
+        &format!("keyframes spin\n  to opacity=0\nkeyframes fade\n  to opacity=0\ncomponent Card\n  view\n    column\n{views}"),
+    );
+    let root = dir.write(
+        "app.contract",
+        "use Card from \"./ui.contract\"\nkeyframes spin\n  to opacity=1\nkeyframes fade\n  to opacity=1\ncomponent App\n  view\n    Card()\n",
+    );
+    let plan = contract::compile_path(&root).unwrap();
+    for (value, renamed) in cases {
+        assert!(
+            plan.strings.iter().any(|s| s == renamed),
+            "{value} should become {renamed:?} in {:?}",
+            plan.strings
+        );
+    }
+}
+
+#[test]
 fn a_fn_t_in_scope_is_called_as_the_checker_calls_it() {
     // The checker calls a program's `fn t` before the strings intrinsic
     // (types/src/lib.rs); a `fn t` this file names is that `fn`, renamed or not.
@@ -1224,6 +1259,25 @@ fn a_fn_t_stays_a_fn_beside_any_import() {
 }
 
 #[test]
+fn field_defaults_leave_a_handler_named_like_an_imported_shape() {
+    let dir = Dir::new("alias-handler");
+    dir.write("shape.contract", "type Item = { n: number = 7 }\n");
+    let root = dir.write(
+        "app.contract",
+        r#"use Item as Pick from "./shape.contract"
+component App:
+  state n = 0
+  action Pick:
+    n = n + 1
+  view:
+    button press=Pick() testId="pick":
+      text n.toString() testId="result"
+"#,
+    );
+    contract::compile_path(&root).unwrap();
+}
+
+#[test]
 fn an_aliased_shape_spelled_path_is_still_its_constructor() {
     let dir = Dir::new("alias-path");
     dir.write("ui.contract", "type path = {\n  n: number,\n}\n");
@@ -1315,4 +1369,30 @@ fn resource_gate_respects_file_scope_aliases_and_isolation() {
     );
     let e = contract::compile_path(&root).unwrap_err();
     assert_eq!(e.id, "contract-use-missing", "{e}");
+}
+
+#[test]
+fn narrow_weekdays_extend_only_the_plans_that_use_them() {
+    let dir = Dir::new("weekday-data");
+    dir.write("strings/en.json", r#"{"hello":"Hello"}"#);
+    dir.write("strings/ja.json", r#"{"hello":"こんにちは"}"#);
+    let data = |style| {
+        let root = dir.write(
+            "app.contract",
+            &format!(
+                r#"component App:
+  view:
+    text formatDate("2026-09-03", 0, "{style}")
+"#
+            ),
+        );
+        let plan = contract::compile_path(&root).unwrap();
+        plan.format_data("ja").unwrap().0.to_owned()
+    };
+    let medium = data("medium");
+    assert_eq!(data("weekday"), medium);
+    assert_eq!(
+        data("weekday-narrow"),
+        format!("{medium}\u{1e}日\u{1f}月\u{1f}火\u{1f}水\u{1f}木\u{1f}金\u{1f}土")
+    );
 }

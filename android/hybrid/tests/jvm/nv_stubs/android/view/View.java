@@ -49,6 +49,7 @@ public class View {
     }
 
     private final Context context;
+    private Object tag;
     private ViewParent parent;
     private ViewGroup.LayoutParams layoutParams;
     private int width;
@@ -80,9 +81,13 @@ public class View {
 
     public View(Context context) { this.context = context; }
 
+    public Object getTag() { return tag; }
+    public void setTag(Object value) { tag = value; }
     public Context getContext() { return context; }
     public android.content.res.Resources getResources() { return context != null ? context.getResources() : null; }
     public ViewParent getParent() { return parent; }
+    public WindowInsetsController getWindowInsetsController() { return null; }
+    public android.graphics.drawable.Drawable getBackground() { return null; }
     void setParentInternal(ViewParent p) { this.parent = p; }
     public ViewGroup.LayoutParams getLayoutParams() { return layoutParams; }
     public void setLayoutParams(ViewGroup.LayoutParams lp) {
@@ -98,6 +103,9 @@ public class View {
         left = x;
         top = y;
     }
+    public float getX() { return left; }
+    public float getY() { return top; }
+    public long getDrawingTime() { return 0; }
     public int getLeft() { return left; }
     public int getTop() { return top; }
     public Matrix getMatrix() { return matrix; }
@@ -166,6 +174,7 @@ public class View {
     public boolean isHardwareAccelerated() { return hardwareForTest; }
     public void postOnAnimation(Runnable task) { frameForTest = task; }
     public void invalidate() { invalidateCount++; }
+    public void requestLayout() {}
     public void clearFocus() { clearFocusCount++; }
     public boolean post(Runnable r) {
         if (r != null) r.run();

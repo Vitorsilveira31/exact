@@ -1,5 +1,6 @@
 use super::{lower_checked, Entry, Scope};
 use crate::plan::Plan;
+use crate::visit_writes::finite_writes;
 use exact_plan::{ArmsId, Code, Opcode, RegionKind, RegionsId, Value};
 use std::{
     cell::RefCell,
@@ -10,12 +11,13 @@ use std::{
 // so delay them when a later read (including an inlined let) can see the edit.
 pub(super) fn defer_writes(
     plan: &Plan,
+    code: Code,
     ops: &[exact_plan::bytecode::Instruction],
     ordered: bool,
     transactional: bool,
 ) -> bool {
     let mut reads = false;
-    let mut numeric = false;
+    let mut checked = false;
     for i in ops.iter().rev() {
         match i.op {
             Opcode::LoadSlot | Opcode::LoadDerive | Opcode::LoadLocal => reads = true,
@@ -28,15 +30,13 @@ pub(super) fn defer_writes(
                 {
                     return true;
                 }
-                numeric |= crate::active::numeric(plan, slot.ty);
+                let site = finite_writes::Site::Store(code, i.pc);
+                checked |= finite_writes::store_checked(plan, slot.ty, site);
             }
             _ => {}
         }
     }
-    ordered
-        && numeric
-        && super::guarded(plan, None)
-        && ops.iter().any(|i| super::printer::can_refuse(plan, i))
+    ordered && checked && ops.iter().any(|i| super::printer::can_refuse(plan, i))
 }
 
 pub(crate) fn capture_thunk(plan: &Plan, derive: &exact_plan::DerivesRow) -> bool {
@@ -56,9 +56,7 @@ pub(crate) fn indexed(plan: &Plan) -> bool {
             .flat_map(|h| crate::active::handler_codes(plan, &h));
         let args = crate::active::component_args(plan);
         let codes = bindings.chain(regions).chain(handlers).chain(args);
-        crate::active::walk(plan, codes.collect())
-            .iter()
-            .any(|i| i.op == Opcode::LoadIndex)
+        plan.any_instruction(codes.collect(), |i| i.op == Opcode::LoadIndex)
     })
 }
 
@@ -269,6 +267,48 @@ impl Scope {
 
     pub(crate) fn in_arms(self, plan: &Plan, arm: Option<ArmsId>) -> Self {
         self.with_arms(plan, plan.lexical_arms(arm))
+    }
+
+    // Only component carriers can lead back to unconditional calls. A loop or
+    // branch on any path leaves the declaration to the ordinary row checks.
+    pub(crate) fn id_calls<'a>(plan: &'a Plan) -> impl Fn(ArmsId) -> Option<Vec<Self>> + 'a {
+        fn calls(plan: &Plan, arm: Option<ArmsId>, root: &Scope) -> Option<Vec<Scope>> {
+            let Some(arm) = arm else {
+                return Some(vec![root.clone()]);
+            };
+            root.spend(plan.component_uses.len()).ok()?;
+            let mut scopes = Vec::new();
+            for call in &plan.component_uses {
+                let def = plan.component_def(call.def);
+                if def.arm != arm {
+                    continue;
+                }
+                for caller in calls(plan, plan.caller_arm(call), root)? {
+                    root.spend(
+                        std::mem::size_of::<Scope>()
+                            + def.props.len as usize * std::mem::size_of::<Proof>(),
+                    )
+                    .ok()?;
+                    let mut body = Scope::at_arm(plan, arm);
+                    body.budget.clone_from(&root.budget);
+                    let mut proofs = ProofCache::default();
+                    // Prop text can complete an ID template without making the
+                    // prop a general constant for string operations.
+                    for (prop, arg) in def.props.iter().zip(call.args.iter()) {
+                        let text = id_text(plan, plan.arg(arg).expr, &caller);
+                        proofs
+                            .derives
+                            .get_mut()
+                            .insert((prop.0, ProofKind::IdText), (None, text.map(Box::new)));
+                    }
+                    body.proofs = Some(proofs.into());
+                    scopes.push(body);
+                }
+            }
+            (!scopes.is_empty()).then_some(scopes)
+        }
+        let root = Self::proof_scan().probe();
+        move |arm| calls(plan, Some(arm), &root)
     }
 
     pub(crate) fn at_use(plan: &Plan, caller: &exact_plan::ComponentUsesRow) -> Self {

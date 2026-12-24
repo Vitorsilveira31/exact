@@ -144,14 +144,6 @@ pub fn reads_page(plan: &Plan) -> bool {
     plan.sources.iter().any(|s| plan.str(s.name) == "exactPage")
 }
 
-fn viewport_only(plan: &Plan) -> bool {
-    plan.fetches.is_empty()
-        && plan
-            .sources
-            .iter()
-            .all(|s| plan.str(s.name) == "exactViewport")
-}
-
 #[derive(Default, PartialEq)]
 struct Interactions {
     motion: bool,
@@ -167,6 +159,7 @@ fn command_control(name: &str) -> bool {
 }
 
 fn interactions(plan: &Plan, drawing: bool) -> Interactions {
+    use exact_core_plan::BindingKey;
     use PropId::*;
     let mut motion = false;
     let commands = presenter::commands(plan);
@@ -178,14 +171,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(ReorderFor | ReorderGroup | HeightDragFor) => motion = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
-            Some(Type) => {
-                if let Some(id) =
-                    exact_core_plan::direct(plan.code(b.expr), exact_plan::Opcode::Str)
-                {
-                    let name = plan.str(exact_plan::StrId(id));
-                    collection_commands |= command_control(name);
-                }
-            }
+            Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
+            Some(Type) => collection_commands |= b.direct_text(plan).is_some_and(command_control),
             _ => {}
         }
     }
@@ -203,8 +190,8 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-use presenter::package_protocol;
-pub use presenter::{field_groups, DataWindow, MotionWindow};
+pub use presenter::{field_groups, DataWindow, MotionWindow, VIDEO_REFUSAL};
+use presenter::{package_protocol, viewport_only};
 mod presenter;
 
 pub fn describe(root: &Path, plan: &Plan, dev: bool) -> Result<App, String> {
@@ -361,7 +348,7 @@ fn window_sources(
             return Err("duplicate Linux data source".into());
         }
         if matches!(name, "exactPage" | "exactViewport") {
-            if !provider.data_commands() {
+            if !provider.data_commands() && !plan.split_source(source.name) {
                 return Err("Linux window facts require a window presenter".into());
             }
             ids.insert(id);
@@ -432,7 +419,7 @@ fn network(app: &App, plan: &Plan) -> Result<(), String> {
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
         native: Some(&exact_core_plan::native_tables::NativeTables::GTK),
-        ..exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Neutral)
+        ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
     }
 }
 
@@ -629,15 +616,12 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         }
     }
     if let Some(world) = app.world {
+        let images = &app.images.files;
         if app.payload.is_some()
             || app.binding.is_some()
             || motion
             || app.images.remote()
-            || app
-                .images
-                .files
-                .keys()
-                .any(|key| !key.starts_with("symbol:"))
+            || images.keys().any(|key| !key.starts_with("symbol:"))
             || !app.vectors.is_empty()
             || p.sources.len() != 1
             || p.str(p.sources[0].name) != "exactSurface"
@@ -674,11 +658,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         _ => desktop_links(),
     };
     let missing = links.admit(p)?.missing;
-    if missing.contains_key("handlers.event.compositionend") {
-        return Err("Linux cannot report compositionend. Use submit instead.".into());
-    }
     if !missing.is_empty() {
-        return Err(format!("Linux engine does not admit {missing:?}"));
+        return Err(presenter::unsupported(p, missing));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -881,6 +862,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         ) && !(linked && kind == NodeType::NativeView)
             && !((app.world.is_some() || drawing) && kind == NodeType::Canvas)
         {
+            if kind == NodeType::Video && !exact_core_plan::native_tables::is_audio(p, &n) {
+                return Err(VIDEO_REFUSAL.into());
+            }
             return Err(format!("Linux alpha does not support {}", kind.name()));
         }
     }
@@ -1077,6 +1061,13 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 }
                 #[cfg(feature = "wall-clock")]
                 if timed && matches!(prop, Datetime | TimeFormat) {
+                    continue;
+                }
+                if prop == NavigationSplit
+                    && !p.route_splits.is_empty()
+                    && exact_core_plan::literal_value(p, &b)
+                        .is_some_and(|v| v.as_str() == Some("placeholder"))
+                {
                     continue;
                 }
                 if linked && matches!(prop, NativeViewModuleName | NativeViewProps) {

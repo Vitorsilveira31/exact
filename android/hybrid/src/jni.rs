@@ -522,6 +522,19 @@ unsafe fn window_font(env: JNIEnv, words: JWindowFont) -> Option<exact_core::sty
     font
 }
 
+#[cfg(exact_android_haptics)]
+session_jni!(Java_exact_android_HapticNative_take(
+    env, session: &mut Session
+) -> JByteArray, fallback(ptr::null_mut()) {
+    let mut kinds = Vec::new();
+    session.engine.take_haptics(|kind| kinds.push(kind));
+    if kinds.is_empty() {
+        ptr::null_mut()
+    } else {
+        new_byte_array(env, &kinds)
+    }
+});
+
 session_jni!(Java_exact_android_Native_takeKept(
     env, session: &mut Session
 ) -> JByteArray, fallback(ptr::null_mut()) {
@@ -559,21 +572,25 @@ macro_rules! create_jni {
             inset_right: JFloat,
             inset_bottom: JFloat,
             inset_left: JFloat,
+            dark: JBoolean,
             measurer: JObject,
             $($wake: JObject,)?
         ) -> JLong {
             $create(
                 env,
                 $($input,)+
-                kept_bytes,
-                create_jni!(@ibc $($ibc)?),
-                #[cfg(exact_wall_clock)]
-                None,
-                width,
-                height,
-                font,
-                safe_area(inset_top, inset_right, inset_bottom, inset_left),
-                measurer,
+                WindowArgs {
+                    kept: kept_bytes,
+                    ibc: create_jni!(@ibc $($ibc)?),
+                    #[cfg(exact_wall_clock)]
+                    wall_clock: None,
+                    width,
+                    height,
+                    font,
+                    insets: safe_area(inset_top, inset_right, inset_bottom, inset_left),
+                    dark,
+                    measurer,
+                },
                 $($wake,)?
             )
         }
@@ -600,76 +617,83 @@ fn safe_area(top: f32, right: f32, bottom: f32, left: f32) -> SafeAreaInsets {
     }
 }
 
-unsafe fn boot_inputs(
-    env: JNIEnv,
-    kept: &[u8],
+struct WindowArgs {
+    kept: JByteArray,
     ibc: Option<JByteArray>,
-    font: JWindowFont,
-    measurer: JObject,
-) -> Option<(crate::BootInputs<'_>, JFloat, JniMeasure)> {
-    let code = read_byte_array(env, ibc.unwrap_or(ptr::null_mut()))?;
-    if ibc.is_some() && code.is_empty() {
-        throw_refusal(env, "empty app.ibc bytecode");
-        return None;
-    }
-    #[cfg(exact_material_type)]
-    let material = window_font(env, font)?;
-    #[cfg(exact_material_type)]
-    let font = material.points();
-    let inputs = crate::BootInputs {
-        kept: (!kept.is_empty()).then_some(kept),
-        ibc: ibc.map(|_| code),
-        #[cfg(exact_material_type)]
-        material: Some(material),
-        #[cfg(exact_reduced_motion)]
-        reduced_motion: raw::reduced_motion(env),
-        ..Default::default()
-    };
-    Some((inputs, font, JniMeasure::new(env, measurer)?))
-}
-
-#[allow(clippy::too_many_arguments)]
-unsafe fn create_with_kept_and_ibc_inner(
-    env: JNIEnv,
-    plan_bytes: JByteArray,
-    kept_bytes: JByteArray,
-    ibc_bytes: Option<JByteArray>,
-    #[cfg(exact_wall_clock)] wall_clock: Option<crate::WallClockSample>,
+    #[cfg(exact_wall_clock)]
+    wall_clock: Option<crate::WallClockSample>,
     width: JFloat,
     height: JFloat,
     font: JWindowFont,
     insets: SafeAreaInsets,
+    dark: JBoolean,
     measurer: JObject,
+}
+
+impl WindowArgs {
+    unsafe fn read(
+        self,
+        env: JNIEnv,
+        kept: &[u8],
+    ) -> Option<(crate::BootInputs<'_>, Viewport, JniMeasure)> {
+        let ibc = self.ibc;
+        let code = read_byte_array(env, ibc.unwrap_or(ptr::null_mut()))?;
+        if ibc.is_some() && code.is_empty() {
+            throw_refusal(env, "empty app.ibc bytecode");
+            return None;
+        }
+        #[cfg(exact_material_type)]
+        let material = window_font(env, self.font)?;
+        #[cfg(exact_material_type)]
+        let font = material.points();
+        #[cfg(not(exact_material_type))]
+        let font = self.font;
+        let inputs = crate::BootInputs {
+            dark: self.dark != 0,
+            #[cfg(exact_wall_clock)]
+            wall_clock: self.wall_clock,
+            kept: (!kept.is_empty()).then_some(kept),
+            ibc: ibc.map(|_| code),
+            #[cfg(exact_material_type)]
+            material: Some(material),
+            #[cfg(exact_reduced_motion)]
+            reduced_motion: raw::reduced_motion(env),
+            ..Default::default()
+        };
+        let viewport = Viewport {
+            width: self.width,
+            height: self.height,
+            font,
+        };
+        Some((inputs, viewport, JniMeasure::new(env, self.measurer)?))
+    }
+}
+
+unsafe fn create_with_kept_and_ibc_inner(
+    env: JNIEnv,
+    plan_bytes: JByteArray,
+    window: WindowArgs,
 ) -> JLong {
     let Some(plan) = read_byte_array(env, plan_bytes) else {
         return 0;
     };
-    let Some(kept) = read_byte_array(env, kept_bytes) else {
+    let Some(kept) = read_byte_array(env, window.kept) else {
         return 0;
     };
-    let Some((inputs, font, measure)) = boot_inputs(env, &kept, ibc_bytes, font, measurer) else {
+    let insets = window.insets;
+    let Some((inputs, viewport, measure)) = window.read(env, &kept) else {
         return 0;
-    };
-    #[cfg(exact_wall_clock)]
-    let inputs = crate::BootInputs {
-        wall_clock,
-        ..inputs
-    };
-    let viewport = Viewport {
-        width,
-        height,
-        font,
     };
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     let booted = {
-        let vm = measure.vm;
+        let (vm, measurer) = (measure.vm, measure.measurer);
         let platform = Box::new(crate::CachedMeasure::new(measure));
         crate::core_engine::boot_with_plan(&plan, 1, platform, viewport).and_then(
             |(mut engine, decoded)| {
                 if !crate::tier2_text::install_jni(&mut engine, Some(&decoded), vm, env, measurer) {
                     return Err("failed to initialize Android Tier-2 JNI shaper bridge".into());
                 }
-                Session::finish_boot(engine, viewport, insets, inputs)
+                Session::open_window(engine, viewport, insets, inputs, "/", None)
             },
         )
     };
@@ -862,12 +886,13 @@ session_jni!(Java_exact_android_HrefNative_pressOrExternalHref(
     node: JInt,
     generation: JInt,
     now_ms: JLong,
+    mouse: JString,
 ) -> JString, fallback(ptr::null_mut()) {
-    match session.press_or_external_href(
-        revision as u64,
-        node as u32,
-        generation as u32,
+    let mouse = if cfg!(exact_press_detail) { read_jstring(env, mouse) } else { String::new() };
+    match session.press_or_href(
+        exact_scene::Target::new(revision as u64, node as u32, generation as u32),
         now_ms.max(0) as u64,
+        mouse,
     ) {
         Some(url) => new_jstring(env, &url),
         None => ptr::null_mut(),
@@ -921,6 +946,31 @@ session_jni!(Java_exact_android_NativeMeasurement_report(
         session.engine.set_native_intrinsic(target, (width, height))
             == exact_engine_api::Verdict::Accepted,
     )
+});
+
+#[cfg(all(exact_native, exact_composition))]
+session_jni!(Java_exact_android_CompositionNative_finish(
+    env, session: &mut Session,
+    revision: JLong,
+    node: JInt,
+    generation: JInt,
+    value: JString,
+    data: JString,
+    secure: JBoolean,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    let Some(mut segment) = try_read_jstring_utf16(env, data) else { return 0 };
+    let Some(text) = try_read_jstring_utf16(env, value) else { return 0 };
+    let target = exact_scene::Target::new(revision as u64, node as u32, generation as u32);
+    let request = (segment.len() as u64) << 1 | u64::from(secure != 0);
+    segment.push_str(&text);
+    let event = exact_engine_api::Event::Native {
+        target,
+        kind: exact_scene::NativeEvent::CompositionEnd,
+        request,
+        value: segment,
+    };
+    u8::from(session.run_displayed(revision as u64, generation as u32, event.into(), now_ms.max(0) as u64, false))
 });
 
 session_jni!(Java_exact_android_Native_nativeEvent(
@@ -1039,10 +1089,30 @@ session_jni!(Java_exact_android_Native_setDark(
     u8::from(session.set_dark(dark != 0))
 });
 
+#[cfg(exact_app_scheme)]
+session_jni!(Java_exact_android_SchemeNative_take(
+    _env, session: &mut Session
+) -> JInt, fallback(-1) {
+    session.take_scheme().map_or(-1, JInt::from)
+});
+
+#[cfg(all(target_os = "android", not(exact_core_product)))]
+#[no_mangle]
+pub static EXACT_RELOADABLE: u8 = 1;
+
+#[cfg(any(exact_viewport_scheme, not(exact_core_product)))]
+session_jni!(Java_exact_android_WindowScheme_setDark(
+    _env, session: &mut Session,
+    dark: JBoolean,
+    now_ms: JLong,
+) -> JBoolean, fallback(0) {
+    u8::from(session.set_dark_at(dark != 0, now_ms.max(0) as u64))
+});
+
 session_jni!(Java_exact_android_Native_lastError(
-    env, session: &Session
+    env, session: &mut Session
 ) -> JString, fallback(new_jstring(env, "")) {
-    new_jstring(env, session.last_error())
+    new_jstring(env, &session.take_error())
 });
 
 session_jni!(Java_exact_android_Native_setSurfaceRecord(
@@ -1200,11 +1270,15 @@ session_jni!(Java_exact_android_LocalCalls_sample(
     sequence: JLong,
     bytes: JByteArray,
     now: JLong,
-) -> JBoolean, fallback(0) {
+) -> JInt, fallback(0) {
     let Some(bytes) = read_byte_array(env, bytes) else {
         return 0;
     };
-    session.publish_local_sample(ticket as u64, sequence as u64, &bytes, now as u64) as JBoolean
+    match session.publish_local_sample(ticket as u64, sequence as u64, &bytes, now as u64) {
+        Some(exact_engine_api::Verdict::Accepted) => 1,
+        Some(_) => -1,
+        None => 0,
+    }
 });
 
 #[cfg(exact_android_open_url)]
@@ -1218,9 +1292,10 @@ pub unsafe extern "system" fn Java_exact_android_OpenUrlNative_take(
     let Some(session) = (handle as *mut Session).as_mut() else {
         return ptr::null_mut();
     };
-    let (issued, urls) = &mut session.open_urls;
+    let current = session.engine.seen_auth_epoch() == epoch as u64;
+    let urls = session.engine.android_launches();
     let mut result = ptr::null_mut();
-    if *issued == epoch as u64 && !urls.is_empty() {
+    if current && !urls.is_empty() {
         result = new_string_array(env, urls);
     }
     urls.clear();

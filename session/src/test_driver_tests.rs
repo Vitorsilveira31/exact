@@ -17,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/burst_tests.rs"]
+mod burst_tests;
 #[path = "test_driver_tests/clock_budget_tests.rs"]
 mod clock_budget_tests;
 #[path = "test_driver_tests/clock_real_tests.rs"]
@@ -25,10 +27,16 @@ mod clock_real_tests;
 mod clock_until_tests;
 #[path = "test_driver_tests/controls_tests.rs"]
 mod controls_tests;
+#[path = "test_driver_tests/defer_send_tests.rs"]
+mod defer_send_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
 mod expect_no_failures_tests;
+#[path = "test_driver_tests/live_read_tests.rs"]
+mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
 mod menu_tests;
+#[path = "test_driver_tests/off_screen_tests.rs"]
+mod off_screen_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
@@ -50,6 +58,8 @@ mod authored_scroll_tests;
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
 mod select_text_tests;
+#[path = "test_driver_tests/setting_address_tests.rs"]
+mod setting_address_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
 mod toggle_tap_tests;
 
@@ -196,40 +206,6 @@ fn text_assertions_keep_only_authored_spaces_between_runs() {
         failures(&outcome)[0].1,
         [r#"expected text "dose" to be "Protein  42 g ", got Some("Protein 42g")"#]
     );
-}
-
-#[test]
-fn collection_tests_mount_selectable_text() {
-    let dir = Dir::fresh().unwrap();
-    std::fs::write(
-        dir.0.join("app.json"),
-        r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.contract"),
-        r#"type Note = { id: string, title: string }
-collection notes: Note key id origin:
-  order (id)
-component Notes:
-  view:
-    column:
-      text "Notes" user-select="text" testId="heading"
-      list virtualized=true height=200 estimated-item-height=40:
-        for n in notes:
-          text n.title
-"#,
-    )
-    .unwrap();
-    std::fs::write(
-        dir.0.join("app.test.contract"),
-        r#"test "read the heading":
-  expect text "heading" == "Notes"
-"#,
-    )
-    .unwrap();
-    let outcome = exact_test(&dir.0, "app.test.contract");
-    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
 }
 
 #[test]
@@ -383,7 +359,7 @@ test "ordinary release"
   expect tree missing "failure"
 "#;
     let tests = parse(&dir.0, script, CompileMode::Development).unwrap();
-    let plan = crate::startup::ordinary(&dir.0, CompileMode::Development).unwrap();
+    let plan = crate::startup::suite_source(&dir.0, CompileMode::Development).unwrap();
     let suite = SuitePlan::new(plan, true, None);
     let carrier = crate::built_carrier();
     let app = TestApp {
@@ -429,7 +405,7 @@ fn a_foreign_capability_leaves_the_session_and_the_armed_failure_unchanged() {
             let faults = Faults::default();
             let mut table = faults.lock();
             assert!(table.arm(&Failure::Fetch(FailureKind::Timeout).step(work.url.clone())));
-            assert!(table.deliver(Release::Fetch(&work), |reply| {
+            assert!(table.deliver(Release::Fetch(&work), |reply, _| {
                 let mut foreign = work.capability.clone();
                 foreign.session += 1;
                 let verdict = call(
@@ -850,7 +826,7 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "4 tests, 0 failed");
+    assert_eq!(outcome.text, "5 tests, 0 failed");
 }
 
 #[test]
@@ -1217,7 +1193,7 @@ test "second"
         rust: |_, _| Ok(None),
     };
     let mode = CompileMode::Authored;
-    let plan = crate::startup::ordinary(&dir.0, mode).unwrap();
+    let plan = crate::startup::suite_source(&dir.0, mode).unwrap();
     let suite = SuitePlan::new(plan, true, Some(build));
     let tests = parse(&dir.0, source, mode).unwrap();
     assert_eq!(tests.len(), 2);

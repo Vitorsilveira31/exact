@@ -14,13 +14,13 @@ use crate::paint::{field_value, paint_with, scroll_limit, Control, Effect, Paint
 use crate::remote::{nearest, Direction};
 use exact_core_engine::{Capability, CoreEngine, DataPath, HostInputs, TerminalCompanion};
 pub use exact_core_engine::{ExactApp, TerminalNodeMeta};
-use exact_core_plan::{Links, StyleColumn};
+use exact_core_plan::{Admitted, IntoPlan, Links, StyleColumn};
 use exact_engine_api::{
     Acknowledgement, CallFailureKind, Deadlines, Engine, Event, FailureKind, Reply, ScrollMotion,
     ScrollPosition, Verdict, Viewport,
 };
 use exact_plan::{Plan, Value};
-use exact_scene::{flag, ClipRect, Kind, Snapshot};
+use exact_scene::{flag, text::StyledPlatform, ClipRect, Kind, Snapshot};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -33,6 +33,8 @@ mod dialogs;
 #[cfg(feature = "native-fields")]
 mod fields;
 mod follow;
+#[cfg(feature = "headless")]
+pub mod headless;
 pub mod height;
 mod mount;
 #[cfg(feature = "pointing")]
@@ -92,6 +94,9 @@ pub trait Calls {
     fn view_command(&self, _name: &str, _args: &[Value]) -> Option<crate::providers::ViewCommand> {
         None
     }
+
+    #[cfg(feature = "notifications")]
+    fn flush_reminders(&mut self) {}
 
     #[cfg(feature = "clipboard")]
     fn write_text(&self, _text: &str) {}
@@ -420,7 +425,7 @@ impl<C: Calls, H: Http> Host<C, H> {
         http: H,
         size: (u32, u32),
     ) -> Result<Self, String> {
-        let links = exact_core_link::dynamic_images(StyleColumn::Neutral);
+        let links = exact_core_link::dynamic_window(StyleColumn::Neutral, true);
         Self::boot_product(plan, url, calls, http, size, links)
     }
 }
@@ -456,7 +461,7 @@ where
         http: H,
         size: (u32, u32),
         links: Links,
-        platform: Box<dyn exact_scene::text::StyledPlatform>,
+        platform: Box<dyn StyledPlatform>,
     ) -> Result<Self, String> {
         let mut host =
             Self::start_measured(plan, (1, url, |_| {}), calls, http, size, links, platform)?;
@@ -596,7 +601,7 @@ where
             self.drain_input();
             // This display never replays old turns. Each can hold a whole field.
             self.engine.forget_turns(self.engine.next_turn_index());
-            let calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
+            let mut calls: Vec<exact_engine_api::Call<Capability>> = self.engine.released_calls();
             #[cfg(not(feature = "loopback-stream"))]
             let work = self.engine.take_work();
             #[cfg(feature = "loopback-stream")]
@@ -606,6 +611,8 @@ where
             };
             if C::cancellable() {
                 for retired in self.engine.take_cancelled() {
+                    // An action can cancel the call that it has just sent.
+                    calls.retain(|call| call.capability.ticket() != retired);
                     self.asked.retain(|key, capability| {
                         if capability.ticket() != retired {
                             return true;
@@ -631,6 +638,8 @@ where
                 // A completion in the next turn cannot reuse the initiating press.
                 self.ask(call, press && turn == 0);
             }
+            #[cfg(feature = "notifications")]
+            self.calls.flush_reminders();
             // What a function answered at once is here already; the rest arrives later.
             let mail = self.take_mail();
             self.deliveries += mail.len() as u64;
@@ -696,12 +705,7 @@ where
             self.take()?;
             if quiet && !std::mem::take(&mut self.posted) {
                 if self.unshown.is_none() && !self.awaiting_display {
-                    let open = self.engine.open_modals();
-                    if self.companion.open_modals != open {
-                        self.companion.open_modals = open;
-                        self.project_panes();
-                        self.stale = true;
-                    }
+                    self.show_dialogs();
                 }
                 #[cfg(feature = "dialogs")]
                 {
@@ -807,7 +811,7 @@ where
         self.calls_asked += 1;
         self.asked.insert(self.calls_asked, call.capability.clone());
         let answer = Answer::to(self.calls_asked, self.mailbox.clone());
-        #[cfg(any(test, feature = "providers"))]
+        #[cfg(any(test, feature = "services"))]
         let answer = {
             let mut answer = answer;
             answer.activated = _activated;
@@ -964,7 +968,9 @@ where
     pub fn submit(&mut self, node: u32) -> Result<(), String> {
         if self.enabled(node) && !self.inert(node) {
             self.engine.terminal_submit(node)?;
-            self.settle_from(true)?;
+            // Enter sends a form as a press on its button does.
+            let press = cfg!(any(feature = "native-fields", feature = "loopback"));
+            self.settle_from(press)?;
         }
         Ok(())
     }
@@ -1014,7 +1020,10 @@ where
             let (event, args): (_, &[exact_plan::Value]) = match kind {
                 SwipeLeft => (Event::Swipeleft, &[]),
                 SwipeRight => (Event::Swiperight, &[]),
-                DoubleTap => (Event::Dblclick, &[]),
+                DoubleTap { x, y } => (
+                    Event::Dblclick,
+                    &[exact_plan::Value::record(vec![Number(x), Number(y)])],
+                ),
                 TransformRelease {
                     x,
                     y,

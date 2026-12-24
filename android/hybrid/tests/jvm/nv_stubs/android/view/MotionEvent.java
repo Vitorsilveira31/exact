@@ -30,6 +30,7 @@ public final class MotionEvent {
     private float rawY;
     private int source = InputDevice.SOURCE_TOUCHSCREEN;
     public boolean recycled = false;
+    public float wheelForTest;
 
     private MotionEvent(long downTime, long eventTime, int action, float x, float y, float rawX, float rawY, int source) {
         this.downTime = downTime;
@@ -64,6 +65,7 @@ public final class MotionEvent {
     }
     public void setAction(int action) { this.action = action; }
     public int getMetaState() { return 0; }
+    public float getAxisValue(int axis) { return axis == 9 /* AXIS_VSCROLL */ ? wheelForTest : 0; }
     public int getAction() { return action; }
     public int getFlags() { return flags; }
     public void setFlagsForTest(int flags) { this.flags = flags; }
@@ -82,6 +84,8 @@ public final class MotionEvent {
     public int getHistorySize() { return 0; }
     public int getPointerCount() { return secondId < 0 ? 1 : 2; }
     public int getActionMasked() { return action & 0xff; }
+    public float getX(int index) { return x + (getRawX(index) - rawX); }
+    public float getY(int index) { return y + (getRawY(index) - rawY); }
     public float getX() { return x; }
     public float getY() { return y; }
     public float getRawX() { return rawX; }
@@ -112,6 +116,8 @@ public final class MotionEvent {
     }
     public long getDownTime() { return downTime; }
     public long getEventTime() { return eventTime; }
+    public int getDeviceId() { return 1; }
+    public int getToolType(int index) { return 1; }
     public int getSource() { return source; }
     public void setSource(int src) { this.source = src; }
     public boolean isFromSource(int sourceClass) { return (source & sourceClass) == sourceClass; }

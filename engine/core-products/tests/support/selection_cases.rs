@@ -5,6 +5,32 @@ use std::{fs, path::Path};
 // The first source includes the fragment, the second omits or replaces it.
 pub const UIKIT: &[(&str, &str, &str, &str)] = &[
     (
+        "scroll-padding",
+        r#"component App:
+  state n = 7
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      scroll testId="port" height=200 padding-top=`calc(env(safe-area-inset-top) + ${n}px)`:
+        column height=800
+"#,
+        "${n}",
+        "7",
+    ),
+    (
+        "tested-size",
+        r#"component App:
+  state size = "space.sm"
+  action grow:
+    size = "44px"
+  view:
+    column:
+      button "Grow" press=grow testId="go"
+      text "A" testId="letter" font-size=15 height=(size == "space.sm" ? "20px" : size)
+"#,
+        r#"(size == "space.sm" ? "20px" : size)"#,
+        "20",
+    ),
+    (
         "selection-group",
         r#"component App:
   state active = true
@@ -110,6 +136,38 @@ component Panel(label: string, query: string):
 ];
 
 pub const CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "web-size",
+        r#"type Page = {
+  platform: string,
+}
+component App:
+  state n = 20
+  resource page = exactPage() as shape Page
+  action grow:
+    n = 44
+  view:
+    column:
+      button "Grow" press=grow testId="go"
+      text "A" testId="letter" font-size=15 height=(page.platform == "web" ? "calc(env(viewport-segment-width 1 0, 17px) + 1px)" : `${n}px`)
+"#,
+        r#""calc(env(viewport-segment-width 1 0, 17px) + 1px)""#,
+        r#""24px""#,
+    ),
+    (
+        "called-size",
+        r#"component App:
+  state name = "Al"
+  action rename:
+    name = name == "Al" ? "Alexandria" : "Al"
+  view:
+    column:
+      button "Rename" press=rename testId="go"
+      text name testId="letter" font-size=(name.length > 8 ? "min(1rem, 15px)" : "min(2rem, 30px)") line-height=(name.length > 8 ? "min(2rem, 20px)" : "min(3rem, 44px)")
+"#,
+        "name.length > 8",
+        r#"name == "Alexandria""#,
+    ),
     (
         "outline",
         r#"component App:
@@ -230,8 +288,8 @@ component App:
         view testId="notice" position="absolute" top=(pane ? tablet(gap) : phone(gap)) left=`calc(env(safe-area-inset-left) - ${gap}px)` width=`calc(50% - 8px - ${gap}px)` height=`calc(0% - 4px + ${gap}px)`
         view testId="end" position="absolute" right=(pane ? `calc(50% - ${gap}px)` : `min(${gap}px, 8px)`) bottom=`calc(10.3px + ${gap}px)` width=`calc(-4px + ${gap}px)` height=10
 "#,
-        "${gap}",
-        "10",
+        "(pane ? tablet(gap) : phone(gap))",
+        "16",
     ),
     (
         "route-colour",
@@ -365,6 +423,72 @@ component App:
 "#,
         "line-height=`${size}px`",
         "width=`${size}px`",
+    ),
+    (
+        "helper-write-leading",
+        r#"fn leading(s: string, small: bool) -> string = small ? `space.${s}` : "calc(2rem + 4px)"
+component App:
+  state height = "26px" persist
+  state shown = false
+  action change:
+    let size = height == "26px" ? "md" : "sm"
+    shown = true
+    height = leading(size, height == "26px" || height == "space.md")
+  view:
+    column font-size=20:
+      button "Go" testId="go" press=change
+      text "A" testId="direct" line-height=height
+      if shown:
+        text "B" testId="mounted" line-height=height
+        text "C" testId="choice" line-height=(height == "space.md" ? "space.lg" : "28px")
+"#,
+        r#"? "md" : "sm""#,
+        r#"? "lg" : "sm""#,
+    ),
+    (
+        "open-write-leading",
+        r#"component App:
+  state height = "33554432px" persist
+  state n = 6
+  action known:
+    height = "1.5"
+  action live:
+    height = `1.${n}`
+  view:
+    column:
+      text "A" testId="letter" line-height=height font-size=20
+      button "Known" testId="known" press=known
+      button "Live" testId="live" press=live
+"#,
+        "33554432px",
+        "20px",
+    ),
+    (
+        "fragment-leading",
+        r#"fn leading(prefix: string, tall: bool) -> string = prefix + (tall ? "md" : "lg")
+component App:
+  state part: string? = none
+  state tall = false
+  state extra: number? = none
+  state height = "20px"
+  action change:
+    let next = match extra { case some(n) => `calc(2rem + ${n}px)`, case none => "calc(2rem + space.md)" }
+    part = some("space.")
+    extra = some(2)
+    height = next
+    tall = !tall
+  derive label = match part { case some(p) => leading(p, tall), case none => "20px" }
+  view:
+    column font-size=20:
+      button "Go" testId="go" press=change
+      text "A" testId="direct" line-height=label
+      text "B" testId="calculated" line-height=height
+      if true:
+        text "C" testId="mounted" line-height=label
+        text "D" testId="row" line-height=height
+"#,
+        "space.",
+        "radius.",
     ),
     (
         "metric-leading",
@@ -708,6 +832,27 @@ component App:
         r#"overflow-x="auto""#,
     ),
     ("columns", "component App\n  view\n    text \"A\" testId=\"a\" disabled=true\n", " disabled=true", ""),
+    (
+        "editor",
+        r#"component App:
+  state editing = true
+  view:
+    column:
+      if editing:
+        text "Title"
+      if editing:
+        Editor()
+component Editor:
+  mutation saved as shape number
+  action save:
+    send saved = store()
+  view:
+    button press=save testId="apply":
+      text `Save ${pending(saved)}`
+"#,
+        "if editing:\n        Editor()",
+        "Editor()",
+    ),
     ("schedule", "component App\n  mutation answer as shape number queue\n  action ask\n    send answer = read(7)\n  view\n    button \"Ask\" press=ask testId=\"apply\"\n", " queue", ""),
     ("state", "component App\n  state a = \"A\"\n  view\n    text a\n", "  state a = \"A\"\n  view\n    text a", "  view\n    text \"A\""),
     ("styles", "component App\n  view\n    text \"A\" width=80\n", " width=80", ""),

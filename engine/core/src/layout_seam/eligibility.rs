@@ -208,11 +208,10 @@ const DIRECTED: u16 = 1 << 7;
 const BLOCK_OFFSET: u16 = 1 << 8;
 const RELATIVE: u16 = 1 << 9;
 const AUTO_HEIGHT: u16 = 1 << 10;
-const SELF_ALIGNED: u16 = 1 << 11;
-const CONSTRAINED: u16 = 1 << 12;
-const FILLS_VIEWPORT: u16 = 1 << 13;
-const ZERO_MINIMA: u16 = 1 << 14;
-const CURRENT_BORDER: u16 = 1 << 15;
+const CONSTRAINED: u16 = 1 << 11;
+const FILLS_VIEWPORT: u16 = 1 << 12;
+const ZERO_MINIMA: u16 = 1 << 13;
+const CURRENT_BORDER: u16 = 1 << 14;
 
 impl BoxStyle {
     #[inline]
@@ -244,7 +243,6 @@ impl BoxStyle {
             (BLOCK_OFFSET, self.computed_block_offset),
             (RELATIVE, s.relative),
             (AUTO_HEIGHT, s.height == V::Auto),
-            (SELF_ALIGNED, !matches!(s.align_self, 0 | 1 | 7)),
             (CONSTRAINED, constrained),
             (FILLS_VIEWPORT, self.fills_viewport()),
             (ZERO_MINIMA, zero_minima && self.viewport_with_zero_minima()),
@@ -269,6 +267,9 @@ impl BoxSummary {
     }
     fn has(&self, flag: u16) -> bool {
         self.flags & flag != 0
+    }
+    pub fn is_leaf(&self) -> bool {
+        self.has(LEAF)
     }
     pub fn button(&self) -> bool {
         self.has(BUTTON)
@@ -386,9 +387,8 @@ fn viewport_containing_block(
 
 /// The boxes a solver refuses, where the plan states them, under the key the
 /// solver's refusal carries across the seam: a grid whose auto-placement exceeds an
-/// axis's track limit, and an absolutely positioned box with its own
-/// block-axis alignment in a block, which no block frame aligns. Children a region
-/// repeats are counted when they are made, by the solver.
+/// axis's track limit. Children a region repeats are counted when they are made, by
+/// the solver.
 pub fn solver_gaps(
     boxes: &[BoxSummary],
     layout_parent: impl Fn(usize) -> Option<usize>,
@@ -404,7 +404,6 @@ pub fn solver_gaps(
     for (node, b) in boxes.iter().enumerate() {
         let parent = layout_parent(node);
         let choices = positions(node);
-        let absolute = choices.map_or(b.position == 2, |mask| mask & 4 != 0);
         if choices.map_or(b.position == 1, |mask| mask & 2 != 0)
             && b.has(BLOCK_OFFSET)
             && parent.is_some_and(|p| boxes[p].has(AUTO_HEIGHT))
@@ -412,17 +411,11 @@ pub fn solver_gaps(
             gap("layout.positioned-percent-block-offset");
         }
         if has_grid {
-            let may_flow = choices.map_or(!absolute, |mask| mask != 4);
+            // Absolute and fixed boxes take no grid track.
+            let may_flow = choices.unwrap_or(1 << b.position) & !(4 | 16) != 0;
             if let Some(p) = parent.filter(|_| may_flow && b.display != Display::None) {
                 in_flow[p] += 1;
             }
-        }
-        // Automatic, normal and stretch ask for no alignment.
-        if absolute
-            && b.has(SELF_ALIGNED)
-            && parent.is_none_or(|p| boxes[p].display == Display::Block)
-        {
-            gap(Key::PositionedBlockAlignment.key());
         }
     }
     if has_grid {
@@ -449,23 +442,17 @@ fn grid_track_limit(children: usize, mut tracks: [usize; 2], minor: usize) -> bo
         .any(|count| count > super::GRID_TRACK_LIMIT)
 }
 
-/// Check a validated acyclic tree, including parents with repeated children.
+/// Check the direct children of a validated acyclic tree.
 pub fn tree_gaps(
     boxes: &[BoxSummary],
     parent: impl Fn(usize) -> Option<usize>,
-    repeated_parents: impl Iterator<Item = usize>,
     role_paint: bool,
     mut gap: impl FnMut(&str),
 ) {
     use alloc::vec::Vec;
-    for id in repeated_parents {
-        if boxes[id].has(LEAF) {
-            gap("regions.container");
-        }
-    }
     for (node, b) in boxes.iter().enumerate() {
         if let Some(i) = parent(node) {
-            if boxes[i].has(LEAF) && !(boxes[i].has(PLAIN_TEXT) && b.has(PLAIN_TEXT)) {
+            if boxes[i].is_leaf() && !(boxes[i].has(PLAIN_TEXT) && b.has(PLAIN_TEXT)) {
                 gap("nodes.parent.non-container");
             }
         }
@@ -569,29 +556,34 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_child_that_is_always_out_of_flow_takes_no_track() {
+        use crate::style_ir::Display;
+        let limit = crate::layout_seam::GRID_TRACK_LIMIT;
+        let mut boxes = vec![boxed(&[(P::DISPLAY, V::Display(Display::Grid))])];
+        boxes.extend((0..=limit).map(|_| boxed(&[])));
+        let keys = |choices: u8| {
+            let mut keys = Vec::new();
+            solver_gaps(
+                &boxes,
+                |node| (node != 0).then_some(0),
+                |_| None,
+                |node| (node == 1).then_some(choices),
+                |key| keys.push(key),
+            );
+            keys
+        };
+        let [relative, absolute, fixed] = [2, 4, 16];
+        assert!(keys(absolute | fixed).is_empty());
+        assert_eq!(keys(relative | fixed), ["layout.grid-track-limit"]);
+    }
+
+    #[test]
     fn auto_placement_wraps_on_the_explicit_tracks_of_the_minor_axis() {
         let limit = super::super::GRID_TRACK_LIMIT;
         for (tracks, minor) in [([2, 0], 0), ([0, 2], 1)] {
             assert!(!grid_track_limit(limit * 2, tracks, minor));
             assert!(grid_track_limit(limit * 2 + 1, tracks, minor));
         }
-    }
-
-    #[test]
-    fn a_positioned_boxs_own_alignment_in_a_block_is_refused_at_admission() {
-        use crate::style_ir::Display;
-        let end = [(P::POSITION, V::Keyword(2)), (P::ALIGN_SELF, V::Keyword(3))];
-        let within = |parent: &[(P, V)], child: &[(P, V)]| {
-            let boxes = [boxed(parent), boxed(child)];
-            solver_keys(&boxes, |node| (node != 0).then_some(0))
-        };
-        assert_eq!(within(&[], &end), ["layout.positioned-block-alignment"]);
-        // A flex container aligns its positioned children itself.
-        let flex = [(P::DISPLAY, V::Display(Display::Flex))];
-        assert!(within(&flex, &end).is_empty());
-        // In flow, or with no alignment of its own, a box asks a block for nothing.
-        assert!(within(&[], &[(P::ALIGN_SELF, V::Keyword(3))]).is_empty());
-        assert!(within(&[], &[(P::POSITION, V::Keyword(2))]).is_empty());
     }
 
     #[test]

@@ -47,7 +47,7 @@ pub struct Node {
     pub reports_scroll_x: bool,
     pub requested_scroll: [Option<f32>; 2],
     pub snap_port: Option<(u8, u8, [f32; 4])>,
-    pub snap_area: Option<(u32, u8, u8, [f32; 4])>,
+    pub snap_area: Option<(u32, [u8; 2], u8, [f32; 4])>,
     pub ax_value: u32,
     pub clip: Option<[f32; 4]>,
     pub content_width: f32,
@@ -55,6 +55,7 @@ pub struct Node {
     pub background: u32,
     pub light_icons: Option<bool>,
     pub shadow: Option<([f32; 4], u32)>,
+    pub hit_slop: Option<[f32; 4]>,
     pub backdrop: f32,
     pub solid: u32,
     pub radii: [f32; 4],
@@ -76,9 +77,13 @@ pub struct Node {
     pub image_url: String,
     pub placeholder: String,
     pub picker: Option<(u8, i32, i32)>,
+    /// A select's chosen index, then the title, value and state of each option.
+    pub choices: Option<(i32, Vec<(String, String, bool)>)>,
     pub field_insets: [f32; 4],
     pub field_margins: [f32; 2],
+    pub field_dark: bool,
     pub caret_color: Option<u32>,
+    pub max_length: Option<u32>,
     pub field_hints: Option<exact_android::fields::DecodedFieldHints>,
 }
 
@@ -123,7 +128,10 @@ pub struct Mirror {
 }
 
 pub(super) fn field_hints_len(bytes: &[u8]) -> usize {
-    let len = match bytes[0] {
+    let limit = matches!(bytes[0], 9 | 11 | 13 | 14);
+    let tag = if limit { bytes[0] - 8 } else { bytes[0] };
+    let words = &bytes[if limit { 5 } else { 1 }..];
+    let len = match tag {
         0 => 0,
         1 | 2 => 8,
         3 | 7 => 24,
@@ -131,9 +139,9 @@ pub(super) fn field_hints_len(bytes: &[u8]) -> usize {
         6 => 32,
         tag => panic!("unexpected field_hints tag {tag}"),
     };
-    let caret = matches!(bytes[0], 1 | 3 | 5 | 6)
-        && u32::from_le_bytes(bytes[1..5].try_into().unwrap()) & CARET_COLOURED_BIT != 0;
-    1 + len + if caret { 4 } else { 0 }
+    let caret = matches!(tag, 1 | 3 | 5 | 6)
+        && u32::from_le_bytes(words[..4].try_into().unwrap()) & CARET_COLOURED_BIT != 0;
+    bytes.len() - words.len() + len + if caret { 4 } else { 0 }
 }
 
 struct Reader<'a> {
@@ -276,8 +284,12 @@ impl Mirror {
                 node.requested_scroll = [4, 8].map(|bit| (geometry & bit != 0).then(|| r.f32()));
                 node.snap_port = (geometry & 32 != 0)
                     .then(|| (r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
-                node.snap_area = (geometry & 64 != 0)
-                    .then(|| (r.u32(), r.u8(), r.u8(), std::array::from_fn(|_| r.f32())));
+                node.snap_area = (geometry & 64 != 0).then(|| {
+                    let owner = r.u32();
+                    let align = [r.u8(), r.u8()];
+                    let stop = r.u8();
+                    (owner, align, stop, std::array::from_fn(|_| r.f32()))
+                });
                 if node.flags & exact_android::FLAG_AX_VALUED != 0 {
                     expected_valued.insert(id);
                 } else {
@@ -353,18 +365,39 @@ impl Mirror {
                     has_hints = r.u8();
                     shadow
                 });
+                node.hit_slop = (has_hints == 0x20).then(|| {
+                    let edges = std::array::from_fn(|_| r.f32());
+                    has_hints = r.u8();
+                    edges
+                });
+                let has_limit = matches!(has_hints, 9 | 11 | 13 | 14);
+                node.max_length = has_limit.then(|| r.u32());
+                if has_limit {
+                    has_hints -= 8;
+                }
                 node.picker = None;
+                node.choices = None;
+                node.field_dark = false;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
                     0 | 4 => None,
                     1 | 3 | 5 | 6 => {
                         let traits = r.u32();
                         let hints = exact_android::fields::unpack_traits(traits, r.u32());
+                        node.field_dark = traits & (1 << 21) != 0;
                         node.caret_color = (traits & CARET_COLOURED_BIT != 0).then(|| r.u32());
                         Some(hints)
                     }
                     2 => {
                         node.picker = Some((has_hints, r.u32() as i32, r.u32() as i32));
+                        None
+                    }
+                    8 => {
+                        let chosen = r.u32() as i32;
+                        let options = (0..r.u32())
+                            .map(|_| (r.string(), r.string(), r.u8() != 0))
+                            .collect();
+                        node.choices = Some((chosen, options));
                         None
                     }
                     7 => {
@@ -391,9 +424,12 @@ impl Mirror {
             for _ in 0..count {
                 r.take(28);
                 let timing = r.u32();
-                for _ in 0..(1 + (timing >> 1)) {
+                for _ in 0..(1 + (timing & 14).count_ones()) {
                     let curve = r.u32();
                     r.take(if curve == 6 { 24 } else { 20 });
+                }
+                if timing & (8 | 32) != 0 {
+                    r.take(8);
                 }
             }
         }

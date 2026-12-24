@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "agent/mcp",
+    "android/delivery",
     "android/hello",
     "android/hybrid",
     "android/session",
@@ -126,6 +127,7 @@ members = [
     "modules/packages/background",
     "modules/packages/clipboard",
     "modules/packages/device",
+    "modules/packages/in-app-browser",
     "modules/packages/keyboard",
     "modules/packages/local-auth",
     "modules/packages/local-server",
@@ -170,6 +172,7 @@ members = [
     "engine/partition-writer",
     "engine/origin-start",
     "engine/origin-state",
+    "engine/list-index",
     "engine/scroll-placement",
     "store/collection-host",
     "store/conformance",
@@ -209,6 +212,7 @@ members = [
     "trust",
     "vector",
     "web",
+    "web/sdui",
     "web/tests/routes",
     "sdui/wire",
     "sdui/host",
