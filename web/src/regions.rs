@@ -18,7 +18,7 @@ mod press;
 mod scalar;
 use press::PressRows;
 mod data_arms;
-pub(crate) use data_arms::RouteTargets;
+pub(crate) use data_arms::{reads_route, RouteTargets};
 mod data_library;
 pub(crate) mod data_split;
 mod eligibility;
@@ -28,13 +28,14 @@ mod name_guards;
 pub(crate) use eligibility::REPEATED_MANIFEST;
 use eligibility::*;
 pub(crate) use eligibility::{
-    admit_stack_entry, can_defer, changes_router, data_eligible, eligible, guarded_frames,
-    own_selection, share_url, stack_views,
+    admit_stack_entry, can_defer, changes_router, data_blockers, data_eligible, eligible,
+    guarded_frames, guarded_page, opening_guards, own_selection, share_url, stack_views,
 };
 use loader::*;
 use name_guards::*;
 pub(crate) use name_guards::{
-    every_page_lists, one_page, route_candidates, selection, unmatched_name_guard, NameGuards,
+    beside_documents, every_page_lists, has_live_view, one_page, route_candidates, selection,
+    unmatched_name_guard, NameGuards,
 };
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -480,7 +481,8 @@ pub(crate) fn continues(plan: &Plan, runner: &DevStyleSnapshot) -> Result<bool, 
     selected.facts.route_arms = Some(selection(plan, runner));
     let timers = cold_timers(&selected, runner, false);
     let stack_views = stack_views(&selected);
-    Ok(!stack_views.is_empty()
+    Ok(guarded_page(plan, runner)
+        || !stack_views.is_empty()
         || needs_router(&selected, &timers, &stack_views)
         || !scalar::script(&selected, runner, !timers.is_empty(), None, false, false)?
             .is_some_and(|js| js.is_empty()))

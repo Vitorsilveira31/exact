@@ -26,6 +26,10 @@ import AppKit
       reader.setSelectedRange(range)
     }
   }
+  // Only a paragraph with runs has other subviews.
+  @inline(__always) static func isReader(_ view: NSView) -> Bool {
+    MacInlineRuns.enabled && view is MacParagraph
+  }
   static func reader(_ view: SceneTextView) -> MacParagraph? {
     view.subviews.first as? MacParagraph
   }
@@ -48,10 +52,14 @@ import AppKit
       text.enabledTextCheckingTypes = 0
       text.drawsBackground = false
       text.isVerticallyResizable = false
+      // The enclosing view has no constraints of its own. In a window that uses any, AppKit would
+      // shrink it to nothing to satisfy those of the reader. layout() sets the reader's frame.
+      text.translatesAutoresizingMaskIntoConstraints = false
       text.autoresizingMask = [.width, .height]
       text.textContainer?.lineFragmentPadding = 0
       text.textContainer?.heightTracksTextView = true
-      view.addSubview(text)
+      // The links among the runs are views too. The reader stays behind them.
+      view.addSubview(text, positioned: .below, relativeTo: nil)
       view.needsDisplay = true
     }
     text.acceptsPointer = !pointerNone

@@ -939,9 +939,13 @@ fn video_at_the_site_depth_limit_mounts_and_emits_exvd() {
         "{leaf_indent}video \"assets/videos/deep.mp4\" muted=true loop=true width=120 height=60 testId=\"deep-video\"\n"
     ));
 
-    let plan = contract::compile(&src)
-        .expect("compile deep video")
-        .encode();
+    // The compiler has a stack of 8 MiB in `contract`, and a test thread has 2 MiB.
+    let plan = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || contract::compile(&src).unwrap().encode())
+        .unwrap()
+        .join()
+        .unwrap();
     let mut session = Session::boot(
         &plan,
         1,
