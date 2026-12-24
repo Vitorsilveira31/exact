@@ -300,9 +300,10 @@ fn inherits(value: &Toml) -> bool {
 /// Whether a walk leaves out `path`, which is `depth` folders below its start.
 type Skip = fn(path: &Path, name: &str, depth: u8) -> bool;
 
-/// What is not the provider's in its own folder, where it can also keep crates.
+/// What is not the provider's in its own folder, where it can also keep crates. Cargo compares
+/// every file of a vendored crate, hidden ones too, with the checksums beside its manifest.
 fn foreign(_: &Path, name: &str, depth: u8) -> bool {
-    (name.starts_with('.') && name != ".cargo")
+    (name.starts_with('.') && !matches!(name, ".cargo" | ".cargo-checksum.json"))
         || matches!((depth, name), (0, "target" | "Cargo.lock"))
 }
 

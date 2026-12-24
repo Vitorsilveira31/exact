@@ -895,8 +895,8 @@ computer applies too, but [an update](#check-an-update) does not notice a
 change to it.
 
 A dependency’s build script can generate code from the files of its crate.
-Keep what it reads there, because an update does not notice a change to a
-file elsewhere. The build refuses one that the script names in
+Keep what it reads or links there, because an update does not notice a
+change to a file elsewhere. The build refuses one that the script names in
 `rerun-if-changed`, and cannot see one that it does not name. The provider
 compiles only inside the app, where `super::api` exists. Put logic that you
 want to test with `cargo test` in a crate of its own.
