@@ -9,6 +9,7 @@ pub(crate) struct Selection {
     pub(crate) script: Option<Script>,
     pub(crate) authored: BTreeSet<u32>,
     guarded_openers: BTreeSet<u32>,
+    keyed_openers: BTreeSet<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,11 +49,14 @@ impl Selection {
         crate::control_emission::pick(self.menus(), "if(e._exactArrow)e._exactArrow();else ")
     }
 
-    pub(crate) fn marker(&self, site: u32) -> Option<&'static str> {
+    pub(crate) fn marker(&self, site: u32) -> Option<(&'static str, &'static str)> {
         if self.authored.contains(&site) {
-            Some("data-exact-key")
+            Some(("data-exact-key", ""))
         } else if self.menus() && self.guarded_openers.contains(&site) {
-            Some("data-exact-keyup")
+            Some(("data-exact-keyup", ""))
+        } else if self.menus() && self.keyed_openers.contains(&site) {
+            // The menu around it leaves it the arrows. They still enter the menu that it opens.
+            Some(("data-exact-key", "open"))
         } else {
             None
         }
@@ -156,6 +160,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let mut guarded_openers = BTreeSet::new();
     let mut held = BTreeSet::new();
     let mut lone = BTreeSet::new();
+    let mut keyed_openers = BTreeSet::new();
+    // A shared component can hold the items of any menu.
+    let shared = !plan.component_uses.is_empty();
     // A single fixed menu item has no arrow destination.
     let mut seen_menus = BTreeSet::new();
     for (id, roles, handles_keys, button) in members {
@@ -165,8 +172,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let indexed = has(PropId::TabIndex);
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         let site = exact_plan::NodesId(id as u32);
-        // A toolbar can hear keyup through a nested group. Only the nearest group owns the stop.
         let opener = opens(plan, id).is_some();
+        // A toolbar can hear keyup through a nested group. Only the nearest group owns the stop.
         if !keyup_sites.is_empty()
             && opener
             && crate::mode::ancestry(plan, Some(site)).any(|p| keyup_sites.contains(&p.0))
@@ -201,9 +208,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
             owned = groups.len() == 1;
         }
-        // The keydown action of a button that opens a menu can cancel the key itself.
-        if handles_keys && !owned && (!opener || keyup_sites.contains(&site.0)) {
-            lone.insert(site.0);
+        if shared && handles_keys && !owned {
+            // The keydown action of a button that opens a menu can cancel the key itself.
+            if opener && !keyup_sites.contains(&site.0) {
+                keyed_openers.insert(site.0);
+            } else {
+                lone.insert(site.0);
+            }
         }
     }
     let automatic = |&id: &u32| {
@@ -216,8 +227,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             can_open || !complete
         })
     };
-    // A shared component can hold the items of any menu.
-    let shared = !plan.component_uses.is_empty();
     let mut automatic_menus: BTreeSet<_> = lists
         .iter()
         .filter_map(|(id, roles)| {
@@ -256,6 +265,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         script,
         authored,
         guarded_openers,
+        keyed_openers,
     }
 }
 

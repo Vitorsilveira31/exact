@@ -255,7 +255,7 @@ component Tool:
     let selection = select(&plan);
     let marked = |id: &u32| {
         let role = props::direct(&plan, *id as usize, PropId::AccessibilityRole);
-        role == Some("toolbar") && selection.marker(*id) == Some("data-exact-keyup")
+        role == Some("toolbar") && selection.marker(*id) == Some(("data-exact-keyup", ""))
     };
     assert!(selection.guarded_openers.iter().any(marked));
 }
@@ -285,12 +285,20 @@ component Item:
 
 #[test]
 fn a_menu_leaves_its_arrows_to_a_shared_item_that_hears_them() {
-    // A button that only hides a menu is an item, not a menu's opener.
-    for keys in [
-        "keydown=hears",
-        "keyup=hears",
-        r#"keydown=hears popovertarget="menu" popovertargetaction="hide""#,
-        r#"keydown=hears commandfor="menu" command="hide-popover""#,
+    // The arrows on an item that also opens a popover can still enter that popover.
+    for (keys, value) in [
+        ("keydown=hears", ""),
+        ("keyup=hears", ""),
+        (
+            r#"keydown=hears popovertarget="menu" popovertargetaction="hide""#,
+            "",
+        ),
+        (
+            r#"keydown=hears commandfor="menu" command="hide-popover""#,
+            "",
+        ),
+        (r#"keydown=hears popovertarget="details""#, "open"),
+        (r#"keyup=hears popovertarget="details""#, ""),
     ] {
         let source = format!(
             r#"component App:
@@ -302,7 +310,8 @@ fn a_menu_leaves_its_arrows_to_a_shared_item_that_hears_them() {
       column role="menu" id="menu" popover="auto":
         Item(name="Cut", hears=remember)
         Item(name="Copy", hears=remember)
-      text key
+      column id="details" popover="auto":
+        text key
 component Item:
   props:
     name: string
@@ -320,7 +329,9 @@ component Item:
             .filter(|(_, node)| !node.handlers.is_empty())
             .map(|(id, _)| selection.marker(id as u32))
             .collect();
-        assert_eq!(marks, [Some("data-exact-key")], "{keys}");
-        assert!(install(selection.script.unwrap(), false).contains("members(p).some("));
+        assert_eq!(marks, [Some(("data-exact-key", value))], "{keys}");
+        let script = install(selection.script.unwrap(), false);
+        assert!(script.contains("members(p).some(n=>n.hasAttribute('data-exact-key'))"));
+        assert!(script.contains(r#"n.closest('[data-exact-key=""],"#));
     }
 }

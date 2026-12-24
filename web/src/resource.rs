@@ -540,8 +540,8 @@ impl<'a> NodeContext<'a> {
                 crate::bindings::keep(plan, scope, &format!("'p{id}'"), inputs, &body, census);
             format!(",pins:{value}")
         };
-        if let Some(name) = plan.facts.tab_keys.marker(id as u32) {
-            attrs.push(format!("'{name}':''"));
+        if let Some((name, value)) = plan.facts.tab_keys.marker(id as u32) {
+            attrs.push(format!("'{name}':'{value}'"));
         }
         if scope.instances && plan.router.is_some() && crate::routes::entry_frame(plan, &node) {
             attrs.push("'data-route-frame':k".into());

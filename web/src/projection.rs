@@ -941,8 +941,8 @@ fn open(
     if let Some(name) = census.pointer.marker(site.0) {
         attrs.push_str(&format!(" {name}=\"{}\"", site.0));
     }
-    if let Some(name) = plan.facts.tab_keys.marker(site.0) {
-        attrs.push_str(&format!(" {name}=\"\""));
+    if let Some((name, value)) = plan.facts.tab_keys.marker(site.0) {
+        attrs.push_str(&format!(" {name}=\"{value}\""));
     }
     let mask = node.style.mask.union(node.style.written);
     if let Some(m) = census
