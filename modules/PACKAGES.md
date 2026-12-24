@@ -2,7 +2,7 @@
 
 # Standard packages
 
-Exact includes 14 standard packages, named `@exact/<name>`. Their
+Exact includes 15 standard packages, named `@exact/<name>`. Their
 declarations ship with the toolchain. Check which operations your hosts can run
 before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
@@ -12,6 +12,9 @@ before adding a package to
 On **iOS, Android, macOS and Linux**, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement.
 
+- Standalone iOS, Android and macOS apps without collections can call
+  [`openBrowser`](#exactin-app-browser) from a button press. On iOS,
+  the app must also omit Canvas drawers and `worlds`.
 - Standalone iOS apps without collections, Canvas drawers or `worlds`
   can also call `startAudioRecording` and `stopAudioRecording` from
   [`@exact/media`](#exactmedia) and `scheduleLocal`, `subscribePush` and
@@ -39,6 +42,7 @@ Check each package's entry for browser requirements.
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `writeText`, `writeHtml` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork` |
+| [`@exact/in-app-browser`](#exactin-app-browser) | Read a link in the system browser | `openBrowser` |
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
@@ -216,6 +220,53 @@ the web, `os` is `"web"`. `NetworkState` is `{ connection: string,
 isInternetReachable: bool?, saveData: bool }`, where `connection` is
 `"unknown"`, `"none"`, `"wifi"`, `"cellular"` or `"ethernet"`.
 
+### `@exact/in-app-browser`
+
+Add `"@exact/in-app-browser"` to `packages` in `app.json`. Call
+`openBrowser` directly from a press with an absolute `http` or `https`
+URL of up to 4096 UTF-8 bytes.
+
+| Operation | Options | Result | Grants |
+|---|---|---|---|
+| `openBrowser` | `url: string` | `BrowserResult` | none |
+
+`BrowserResult` is `{ dismissed: bool }`. On iOS, a Safari sheet opens
+over the calling screen. Android uses the default browser if it supports
+Custom Tabs, or another installed Custom Tabs provider. Closing the sheet
+or tab returns `dismissed: true`.
+Cancelling the call closes the presentation without a reply.
+
+On the web, the call opens a new tab and returns `dismissed: true` when
+the tab closes. A site's opener policy can cut the connection earlier.
+The app then sees the tab as closed. Cancelling stops the wait and asks
+the browser to close the tab. The browser may keep a cross-origin tab open.
+On macOS the default browser takes over. The call returns
+`dismissed: false` as soon as the browser accepts the URL.
+
+An invalid URL, missing browser or blocked popup fails the mutation.
+
+```contract
+use openBrowser, BrowserResult from "@exact/in-app-browser"
+component App:
+  mutation reader as shape BrowserResult
+  derive done = match reader { case some(r) => r.dismissed, case none => false }
+  action read:
+    send reader = openBrowser(url="https://example.org/")
+  view:
+    column:
+      button "Source" press=read testId="source"
+      text (failed(reader) ? "Failed" : done ? "Dismissed" : "Ready") testId="status"
+```
+
+In `app.test.contract`, supply the reply before the press.
+
+```contract
+test "Dismiss":
+  answer call "openBrowser" with {"dismissed":true}
+  tap "source"
+  expect text "status" == "Dismissed"
+```
+
 ### `@exact/keyboard`
 
 Web only. Removes focus from a text field in the app.
@@ -307,8 +358,13 @@ grant `"fs.write app:/tmp"`. Each read returns a fresh copy. The session
 deletes any remaining clips when it ends.
 
 - On iOS, add `apple.permissions.NSMicrophoneUsageDescription` to
-  `app.json` and start recording from a foreground user action. In the
-  Swift provider, use `try await self.context.readFile(path, for: call)`
+  `app.json` and start recording from a foreground user action. Capture
+  stops after ten minutes or when iOS interrupts it. Call
+  `stopAudioRecording()` to finish early or collect the finished clip
+  before starting another. Its duration comes from the audio frames.
+  An interruption can leave a shorter clip. If the encoder fails or
+  the file has no frames, the call fails.
+  In the Swift provider, use `try await self.context.readFile(path, for: call)`
   for the bytes and `try await self.context.removeFile(path, for: call)`
   to discard them. Pass the operation's `CallContext` as `call`.
 - On the web, use `await storage.fs.readFile(path)` and
