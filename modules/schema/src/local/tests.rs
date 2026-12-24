@@ -1383,11 +1383,12 @@ fn seeded_ios_speech_capture_cannot_take_over_call_audio() {
 }
 
 #[test]
-fn web_speech_ranges_follow_the_active_utterance() {
+fn installed_web_players_follow_the_active_take_or_utterance() {
     let output = std::process::Command::new("bun")
         .args([
             "test",
             "./src/local/install/speech-synthesis/range.test.mjs",
+            "./src/local/install/audio/transport.test.mjs",
         ])
         .output()
         .unwrap();

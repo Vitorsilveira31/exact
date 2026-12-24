@@ -100,6 +100,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 
 | Name | Hosts | Grants | Apple purpose keys |
 | --- | --- | --- | --- |
+| [`audio`](#schedule-short-sounds) | Standalone iOS, Android, web | None | None |
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
@@ -130,6 +131,44 @@ call fails or the user declines.
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
 you plan to use.
+
+### Schedule short sounds
+
+Run `exact module install audio` for standalone iOS, Android or web.
+Start from a button press. Put your short samples in `samples.json`,
+an array of base64 strings. Encode each sample as signed little-endian
+16-bit mono PCM at 48 kHz, without a file header. Use standard padded
+base64 without line breaks. To try the clock silently, use `["AAA="]`.
+
+The [practice example](schema/src/local/install/audio/practice.contract)
+reads the bank with `data samples: string[] from "./samples.json"`. It
+places the first sample at 250 and 750 milliseconds in a two-second take.
+
+```text
+send take = scheduleSounds(durationMs=2000, samples=samples, cues=[
+  SoundCue(sample=0, atMs=250, gain=1),
+  SoundCue(sample=0, atMs=750, gain=0.5)
+])
+```
+
+Use 1 to 16 samples totaling at most 128,000 encoded characters and
+1 to 128 cues. Each cue names a zero-based sample index, a nonnegative
+offset in milliseconds and a gain from 0 to 1. Overlapping cues mix.
+The whole take lasts 1 to 10,000 whole milliseconds. Every sample must
+finish within it after rounding the start to the nearest frame at 48 kHz.
+An invalid batch leaves a pending or playing take alone.
+
+A successful call replaces the take and returns its number. Take numbers
+increase within a session and may skip values. Read `transportTime()` for
+the take number and its playback position in milliseconds. The clock
+holds at the end. `stopTransport()` clears both values to zero. The
+position measures progress through the audio buffer. Output latency
+varies by device and route.
+
+On iOS, playback uses the app's current audio session. The default
+[`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
+respects Silent mode. If the engine stops before playback finishes,
+the clock resets to zero.
 
 ### Draw routes and areas on the web
 
@@ -2226,10 +2265,11 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
 
 Use `device.photos-add` alone to save photos without requesting library
-read access. For HealthKit, the builder writes the selected descriptions
-to `Info.plist`. The app also needs the
-[HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit),
-which the builder does not generate.
+read access. When a selected iOS provider requires either health grant,
+the builder writes the corresponding purpose to `Info.plist` and requests
+the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
+Enable HealthKit for the App ID and regenerate the provisioning profile
+before signing. Background delivery requires a separate capability.
 
 Changing a selected purpose requires a new native release.
 

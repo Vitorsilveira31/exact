@@ -926,6 +926,19 @@ where
                 let Some(id) = self.live_native_slot(target, true) else {
                     return Verdict::Dropped;
                 };
+                // A picker can send an edit before the host learns that its input is read-only.
+                if publication::helpers::PICKERS && kind != NativeEvent::Contextmenu {
+                    if let Some((control @ (Kind::Date | Kind::Time), _)) =
+                        self.view.sites.site(session.core(), id)
+                    {
+                        let row = session.reader().get(id);
+                        if row.is_some_and(|r| {
+                            publication::helpers::read_only_picker(control, &r.properties)
+                        }) {
+                            return Verdict::Dropped;
+                        }
+                    }
+                }
                 if session.handler(id, event_kind).is_none() {
                     return Verdict::Accepted;
                 }
