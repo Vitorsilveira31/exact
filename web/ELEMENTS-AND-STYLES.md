@@ -49,11 +49,15 @@ To show a local date, bind epoch milliseconds with `time datetime=event.at`. Add
 
 Describe each file image and standalone symbol with `alt="A train approaching the station"` or `alt=caption`. Use `alt=""` for decoration. A named control already hides its unlabelled symbols. Local PNG, JPEG, WebP and GIF assets supply intrinsic dimensions and scale proportionally when you set one axis. Use `loading="eager"` for a hero image above the fold.
 
+For a local image that changes, give the publisher each complete path. For example, `image(name == "red" ? "assets/red.png" : "assets/blue.png", alt="Swatch")` publishes both files. The publisher cannot discover files from the parts of a template such as `` `assets/${name}.png` ``. It checks the `assets/` paths of `image` elements in the initial HTML. A path first computed after a press can still be missing.
+
 The web publisher writes `content-visibility` (`visible` or `auto`) and `contain-intrinsic-height` (`none` or `auto <n>px`) as authored. Other hosts ignore them. A native list lays out only the rows it shows. While the browser skips a row, it uses the declared height and clips the row to its box. Check rows that paint outside their boxes or differ from the declared height, since they can look different on the web.
 
 ## Form controls
 
 To label a field, give the adjacent `text` an `id` and set `aria-labelledby` on the field to that ID.
+
+For saved logins, put a single-line input with `autocomplete="username"` or `autocomplete="email"` before an `input type="password" autocomplete="current-password" submit=signIn`. Keep the two fields consecutive among text inputs in the same branch and autofill section. Labels and separate columns are fine. The browser sees one form, and Enter runs only the focused field’s `submit` action.
 
 Bind a string to `input type="date"` or `input type="time"`. Use `YYYY-MM-DD` for a date and `HH:mm` for a time in minutes. The browser’s native picker sends its local value through `input` and `change`.
 

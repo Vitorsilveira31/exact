@@ -39,6 +39,7 @@ impl ColdControls {
         *self = Self {
             routed: self.routed,
             discrete: self.discrete,
+            login: self.login,
             mounted_reader: self.mounted_reader,
             mounted: self.mounted,
             persisted_text: self.persisted_text,

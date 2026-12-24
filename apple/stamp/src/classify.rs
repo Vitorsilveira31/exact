@@ -364,7 +364,14 @@ pub(crate) fn classify_and_compile(
             flavor,
             sdk: req.sdk,
             stampable,
-            module_link: module_link(&plan, &reasons, needs_link, local, &packages),
+            module_link: module_link(
+                &plan,
+                &reasons,
+                needs_link,
+                local,
+                &packages,
+                &manifest.json,
+            ),
             build_mode,
             plan_digest,
             host,
@@ -635,6 +642,7 @@ fn module_link(
     needs_link: bool,
     local: bool,
     packages: &BTreeMap<&str, &str>,
+    manifest: &serde_json::Value,
 ) -> bool {
     if !needs_link
         || packages.values().any(|id| {
@@ -653,6 +661,9 @@ fn module_link(
         "manifest_native_binary" => match r.key.as_deref() {
             Some("/grants" | "/protocol_handlers") => true,
             Some("/apple" | "/packages") => local,
+            Some("/host/ios/backgroundModes") => {
+                local::ios_background_audio(manifest, packages.values().copied()) == Ok(true)
+            }
             _ => false,
         },
         "native_views_unsupported" => local,

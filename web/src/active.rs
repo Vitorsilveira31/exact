@@ -558,7 +558,12 @@ impl Active {
             }
         }
         let mut helpers = crate::expr::Helpers::default();
-        let mut js = "const r=document.currentScript.parentElement;".to_string();
+        let mut js = match &census.fragment {
+            Some(id) if crate::control::submit::needed(plan) => {
+                format!("const r={};", crate::embed_build::fragment_root(id))
+            }
+            _ => "const r=document.currentScript.parentElement;".to_string(),
+        };
         let mut buttons = self
             .handlers
             .iter()

@@ -1,4 +1,5 @@
 use crate::{
+    control::submit,
     control_emission::optional,
     css_sheet::Hoist,
     diagnostic::{refusal, STATIC},
@@ -80,6 +81,9 @@ pub(crate) struct Page {
     pub split_style: String,
     pub grouped_style: String,
     pub part_style: String,
+    pub tooltip: bool,
+    dialog_popover: bool,
+    popover_display: bool,
     pub animation_style: String,
     pub paired_paint: bool,
     pub destructive_ink: props::destructive::Ink,
@@ -462,29 +466,40 @@ pub(crate) fn project_plan<'p>(
             .map_err(unsupported)?;
     }
     let before = page.html.len();
+    let active = !page.activation.is_empty() || page.inline_press;
+    if active && live {
+        submit::document(plan, &mut page, context.census, runner);
+    }
     crate::control::cold_doors(
         &mut page.html,
         page.cold,
         &page.media,
         &page.cold_unread,
-        !page.activation.is_empty() || page.inline_press,
+        active,
         page.activation_module,
         crate::control::retain_focus(plan),
+        context.census.fragment.as_deref(),
     );
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
     let tail = page.html.len();
-    if plan
-        .facts
-        .part_rules
-        .borrow()
-        .iter()
-        .any(|rule| rule.starts_with("input[data-exact-slider-fill="))
-    {
+    let slider = |rule: &String| rule.starts_with("input[data-exact-slider-fill=");
+    if plan.facts.part_rules.borrow().iter().any(slider) {
         page.html.push_str("<script>");
         page.html.push_str(include_str!("slider.js"));
         page.html.push_str("</script>");
         page.has_inline_script = true;
+    }
+    // Route templates reuse the opening document's styles and tooltip handler.
+    if live {
+        let shared = plan.facts.tx_split || context.census.shared_region_url;
+        for (site, node) in plan.view_nodes() {
+            if props::has_prop(plan, site, PropId::Popover)
+                && (shared || crate::regions::emitted_node(plan, &node))
+            {
+                page.note_popover(plan, site);
+            }
+        }
     }
     crate::tooltip::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
@@ -507,9 +522,12 @@ pub(crate) fn project_plan<'p>(
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     page.part_style
         .extend(plan.facts.materials.borrow().iter().cloned());
-    if crate::commands::popovers(plan, false) {
+    if page.popover_display {
+        page.part_style.push_str("[popover]:not(");
         page.part_style
-            .push_str("[popover]:not(:popover-open):not(dialog[open]){display:none!important}");
+            .push_if(page.dialog_popover, "dialog[open],");
+        page.part_style
+            .push_str(":popover-open){display:none!important}");
     }
     context.census.local_insets |= plan.facts.local_insets.get();
     if split {
@@ -627,6 +645,9 @@ fn open(
         return Ok(None);
     }
     let authored = plan.node(site);
+    if !*live && node.props.contains(PropId::Popover) {
+        page.note_popover(plan, site.0 as usize);
+    }
     if census.native {
         for key in authored
             .bindings
@@ -640,12 +661,16 @@ fn open(
         }
     }
     let occurrences = || runner.view_occurrences(node.id);
-    let suffix = if plan.facts.variable_address {
+    // Form IDs are document-wide even where patch keys only distinguish siblings.
+    let qualified = || {
         // Match the qualified paths from component factories and keyed loops.
         let path = crate::resource::comma(
             occurrences().filter_map(|step| crate::component_factories::qualified_step(plan, step)),
         );
-        optional(!path.is_empty(), || escape(&format!("[{path}]")))
+        optional(!path.is_empty(), || format!("[{path}]"))
+    };
+    let suffix = if plan.facts.variable_address {
+        escape(&qualified())
     } else if *resource_keys {
         escape(&crate::resource::row_suffix(
             plan,
@@ -1118,6 +1143,11 @@ fn open(
                     }
                     if tag == "img" && id == PropId::ImageSource {
                         img_src_at = Some(attrs.len());
+                        if let Some(path) =
+                            crate::assets::image_paths::unmapped(plan, value.as_str())
+                        {
+                            census.unmapped_images.insert((path, site.0 as usize));
+                        }
                     }
                     if id == PropId::TestId && label.is_some_and(|l| l.fixed) {
                         row_id = attr;
@@ -1188,17 +1218,15 @@ fn open(
             live_key('g')
         ));
     }
+    let login = submit::cold(plan, site, census, qualified, &mut attrs);
+    page.cold.login |= !*live && login.is_some() && census.embed.is_none();
     if form {
         if enabled && !crate::control::admission::outside(plan) {
             crate::control::admission::writer();
             page.cold.submit = true;
             attrs.push_str(" data-submit");
         }
-        let wrapper = form_attrs
-            .filter(|a| !a.is_empty())
-            .unwrap_or_else(|| format!(" style=\"{SUBMIT_FORM_STYLE}\""));
-        page.html
-            .push_str(&format!("<form novalidate{wrapper}{}>", live_key('f')));
+        submit::open(&mut page.html, form_attrs, login.as_deref(), live_key('f'));
     }
     if census.development {
         page.elements
@@ -1250,6 +1278,7 @@ fn open(
     }
     let void = nodes::is_void(tag);
     let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
+    close.push_if(login.is_some(), submit::BUTTON);
     close.push_if(form, "</form>");
     close.push_if(part.wrapper.is_some(), "</div>");
     if void || cold_mount && window.is_none() {
