@@ -4,7 +4,7 @@ pub(crate) use crate::control_emission::select_template;
 use crate::events::Template;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
-    active::{events::replace_once, reached, visit_row},
+    active::{events::replace_once, pane_row, reached, visit_row},
     census::Census,
     diagnostic::{invalid, unsupported},
     plan::Plan,
@@ -1103,7 +1103,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .nodes
         .iter()
         .enumerate()
-        .filter(|(_, node)| visit_row(plan, node).is_some())
+        .filter(|(_, node)| pane_row(plan, node).is_some())
         .map(|(site, _)| format!("[data-k^='n{site}[']"))
         .collect::<Vec<_>>();
     let pane = match frames.as_slice() {
@@ -1301,8 +1301,7 @@ pub(crate) fn wrap_direct_handlers(plan: &Plan, development: bool) -> bool {
 pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     // The last pair in the frame key must belong to the visit itself.
     joined(plan)
-        && visit_row(plan, node)
-            .is_some_and(|row| plan.repeat_regions(node.arm).next() == Some(row))
+        && pane_row(plan, node).is_some_and(|row| plan.repeat_regions(node.arm).next() == Some(row))
 }
 
 pub(crate) fn commit_body(plan: &Plan, routed: bool) -> &'static str {

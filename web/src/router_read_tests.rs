@@ -142,6 +142,26 @@ component Home:
 }
 
 #[test]
+fn a_loop_over_the_top_visit_keeps_its_frame_without_a_covering_rule() {
+    let app = r#"routes nav:
+  home "/"
+  about "/about"
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      for visit in [top(nav)] key=visit.id:
+        column navigationKey=`${visit.id}`:
+          text visit.name
+          input value="" aria-label="Name"
+"#;
+    let js = script(app, "/", false);
+    assert!(js.contains("'data-route-frame':k"));
+    assert!(!js.contains("data-route-pane"));
+}
+
+#[test]
 fn a_list_beside_a_stack_read_is_not_a_visit_stack() {
     let app = r#"routes nav:
   home "/":

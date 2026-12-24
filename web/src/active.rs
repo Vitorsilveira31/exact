@@ -967,6 +967,24 @@ pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<Regi
     None
 }
 
+// The row whose key names the visit of a pane. A loop over `[top(nav)]` draws one visit, which
+// no other visit can cover. Its row key still has the visit's number, and Back can give the
+// visit another one, so its state needs the frame too.
+pub(crate) fn pane_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<RegionsId> {
+    visit_row(plan, node).or_else(|| {
+        let row = plan.repeat_regions(node.arm).next()?;
+        let arms = plan.lexical_arms(node.arm);
+        let key = crate::plan::first_prop(plan, node, PropId::NavigationKey)?;
+        let named = plan.any_instruction(vec![key.expr], |op| {
+            op.op == Opcode::LoadItem && arms.get(op.args[0] as usize).is_some_and(|a| a.1 == row)
+        });
+        let single = plan.any_instruction(vec![list_source(plan, row)?.0], |op| {
+            op.op == Opcode::Call && op.args[0] == Stdlib::Top as u64
+        });
+        (named && single).then_some(row)
+    })
+}
+
 pub(crate) fn handler_codes<'a>(
     plan: &'a Plan,
     handler: &exact_plan::HandlersRow,
