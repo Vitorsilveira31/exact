@@ -199,8 +199,12 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
     })
 }
 
-/// Select only subscriptions that change when a live window goes into the background.
+/// Select only what changes when a live window goes into the background: a subscription,
+/// or `live` sources, which stop asking there.
 pub fn reads_window_visibility(plan: &Plan) -> bool {
+    if plan.has_live_sources() {
+        return true;
+    }
     let visible = Page::default();
     let hidden = Page {
         hidden: true,

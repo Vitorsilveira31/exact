@@ -747,6 +747,7 @@ pub(crate) fn script(
     runtime = crate::number_rows::wire(plan, runtime, true)?;
     if delivery {
         runtime = sources::wire(plan, runtime, &instance_slots, late, development)?;
+        runtime = crate::live_reads::wire(plan, runtime)?;
         if has_kept {
             runtime = crate::web_keep::template(plan, runtime)?;
         }
@@ -994,6 +995,7 @@ pub(crate) fn script(
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));
+    row_hooks.focus_path = plan.shared_focus_path();
     row_hooks.client_shell = plan.facts.route_options.client_shell;
     row_hooks.menu_pointer = plan.view_handlers().any(|h| events::menu_record(plan, &h));
     row_hooks.route_blur = route_blur;

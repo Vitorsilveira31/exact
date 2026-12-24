@@ -468,6 +468,8 @@ grow = [
   [29, "An app can place a scroll box itself on Back and Forward, so a carousel with a bound offset does not jump to an earlier card."],
   [25, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [25, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
+  [144, "A resource over a `live` source shows other people's changes by asking again from the browser, unseen until an answer differs, and a page without one keeps its bytes."],
+  [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
 ]
 
 [[piece]]
@@ -1664,6 +1666,7 @@ grow = [
   [414, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [203, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
 ]
 
 [[piece]]
@@ -2591,6 +2594,8 @@ grow = [
   [43, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [58, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
+  [5, "Say what app.ts returned when its reply is not the declared type. A function in `app.ts` that returned a wrong type failed with \"Truncated { needed: 1, available: 0 }\", whatever the mistake was."],
+  [493, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
 ]
 
 [[piece]]
@@ -3982,6 +3987,7 @@ grow = [
   [2, "Apps can share a repeated arithmetic function across Contract calls while native builds include the reader only when needed and small web rows avoid a per-row cache."],
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [533, "Android apps can approve SDK components, keep their entry points through shrinking and verify the signed package and manifest against those approvals."],
+  [4, "An app with a `live` source links the decoder that reads it."],
 ]
 
 [[piece]]
@@ -4758,6 +4764,7 @@ grow = [
   [65, "Scroll bars, keys and the wheel move the scroller on top and rest on the next snap position when the scroller holds all of them, and a button's symbol stands where the page puts it."],
   [3, "A hidden run inside a paragraph is neither measured, drawn nor spoken on any native host."],
   [8, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [1, "An app with a `live` source is admitted with the decoder that reads it."],
 ]
 
 [[piece]]

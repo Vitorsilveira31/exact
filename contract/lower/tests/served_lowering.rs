@@ -344,6 +344,16 @@ fn a_paged_source_is_refused_at_each_single_reply_use() {
 }
 
 #[test]
+fn a_collection_reads_its_source_once() {
+    let url = "  url \"https://products.example/items\"\n";
+    for lines in ["  live\n", "  live\n  next link\n"] {
+        let (id, _, message) = refusal(&edited(&[(url, &format!("{url}{lines}"))])).unwrap();
+        assert_eq!(id, "source-live-use", "{message}");
+        assert!(message.contains("collection `items` reads its source once"));
+    }
+}
+
+#[test]
 fn a_json_source_cannot_request_only_event_streams() {
     let with_header = |value| {
         PRODUCTS.replace(

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct SessionArchive {
     pub field_defaults: bool,
     pub functions: bool,
+    pub live_reads: bool,
     pub gestures: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
@@ -58,6 +59,7 @@ impl SessionArchive {
             }),
             field_defaults: !plan.declared_defaults().is_empty(),
             functions: !plan.functions.is_empty(),
+            live_reads: plan.has_live_sources(),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
@@ -99,7 +101,8 @@ impl SessionArchive {
             features.push(format!("{prefix}ibex-carrier"));
         }
 
-        let mut flags = super::session_readers(self.field_defaults, self.functions);
+        let mut flags =
+            super::session_readers(self.field_defaults, self.functions, self.live_reads);
         if self.functions {
             dir.push_str("-functions");
         }
@@ -108,6 +111,9 @@ impl SessionArchive {
         }
         if self.field_defaults || self.functions {
             flags.extend_from_slice(super::release_size_flags(target, self.development));
+        }
+        if self.live_reads {
+            dir.push_str("-live");
         }
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");

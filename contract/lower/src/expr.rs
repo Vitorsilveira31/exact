@@ -387,10 +387,8 @@ fn compile_member(
         return Ok(Ty::String);
     }
     let t = compile(l, asm, obj, scope, locals)?;
-    if field == "detail" && matches!(&t, Ty::Record(shape) if shape == "MouseEvent") {
-        if let Some(sites) = &mut l.sites {
-            sites.mouse_detail.get_or_insert(span);
-        }
+    if let (Ty::Record(shape), Some(sites)) = (&t, &mut l.sites) {
+        sites.read_event_field(shape, field, span, Some((obj, scope)));
     }
     let Some((index, ty)) = l.types.shapes.member(&t, field) else {
         let Ty::Record(shape) = t else {
@@ -935,6 +933,11 @@ fn compile_binary(
                 asm.call(Stdlib::ToString);
             }
             let tb = compile_value(l, asm, b, scope, locals, motion && op == BinOp::Add)?;
+            if matches!(op, BinOp::Eq | BinOp::Ne) {
+                if let Some(sites) = &mut l.sites {
+                    sites.compare_events(&ta, &tb, &l.types.shapes, a.span());
+                }
+            }
             if matches!(op, BinOp::Eq | BinOp::Ne)
                 && matches!(ta, Ty::Id(_, contract_syntax::IdCarrier::String))
                 && matches!(tb, Ty::Id(_, contract_syntax::IdCarrier::Number))

@@ -101,6 +101,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
             field_defaults: mask & 2048 != 0,
+            live_reads: mask & 8192 != 0,
             app_http: mask & 1024 != 0,
             bundle_version: mask & 128 != 0,
             development: mask & 256 != 0,
@@ -149,6 +150,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             flags.contains("exact_no_field_defaults"),
             !selected.field_defaults
         );
+        assert_eq!(flags.contains("exact_no_live_reads"), !selected.live_reads);
         for flag in [
             "exact_vectors",
             "exact_typography",

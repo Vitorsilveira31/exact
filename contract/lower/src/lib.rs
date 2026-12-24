@@ -153,7 +153,9 @@ pub use lint::{lint, lint_unused, lint_unused_with_views, lint_with_views};
 pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
-pub use sites::{ButtonSite, CaptureSites, Declared, NodeSite, Origin, Sites, Written};
+pub use sites::{
+    ButtonSite, CaptureSites, Declared, EventFields, NodeSite, Origin, Sites, Written,
+};
 pub use states::PRESS_OPACITY_TO;
 pub use stmts::merge_updates;
 pub use swipe_rows::expand_row_deletes;

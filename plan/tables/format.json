@@ -1345,6 +1345,13 @@
         {"name": "route", "codec": "idx:routes"},
         {"name": "width", "codec": "f64"}
       ]
+    },
+    {
+      "name": "lives", "format_extension": true, "live_extension": true,
+      "_comment": "LLP 1016.004. The HTTP sources declared `live`, in source order.",
+      "fields": [
+        {"name": "source", "codec": "idx:sources"}
+      ]
     }
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
