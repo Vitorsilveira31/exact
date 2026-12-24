@@ -703,7 +703,11 @@ fn a_dialog_that_signs_out_as_it_closes_retires_the_launch_before_it() {
             expected.extend(LAUNCHED);
             expected.push("\0\0Stay");
         }
-        assert_eq!(*session.engine.android_launches(), expected, "{cancel}, {attached}");
+        assert_eq!(
+            *session.engine.android_launches(),
+            expected,
+            "{cancel}, {attached}"
+        );
     }
 }
 
