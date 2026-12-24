@@ -230,7 +230,7 @@ impl Library {
         let messages = self.run(&mut cargo, target)?;
         let archive = core_product::artifact_archive(&messages, &name)
             .ok_or("Cargo did not report the provider's library")?;
-        self.check_inputs(&archive.with_extension("d"), &messages, &stage)?;
+        self.check_inputs(&archive.with_extension("d"), &messages, &stage, &variables)?;
         let libraries = fs::read_to_string(&libraries)
             .map_err(|e| format!("{}: {e}", libraries.display()))?
             .split_whitespace()
@@ -282,13 +282,23 @@ impl Library {
     }
 
     /// The app's release records what the provider builds from, so Cargo may read nothing else.
-    fn check_inputs(&self, record: &Path, messages: &str, stage: &Path) -> Result<(), String> {
+    fn check_inputs(
+        &self,
+        record: &Path,
+        messages: &str,
+        stage: &Path,
+        variables: &BTreeMap<OsString, OsString>,
+    ) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
         let known = present(&self.inputs);
-        // The record leaves out a local crate that only a downloaded one uses.
-        let crates = core_product::artifacts(messages, "path+").filter_map(|row| {
-            let local = row["package_id"].as_str()?.starts_with("path+");
-            local.then(|| row["target"]["src_path"].as_str().map(PathBuf::from))?
+        // The lock pins the crates in these folders. Cargo's record leaves out others that it takes
+        // for downloads, such as vendored ones, and those that only a download uses.
+        let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
+        let downloads = ["registry/src", "git/checkouts"].map(|folder| cargo.join(folder));
+        let crates = core_product::artifacts(messages, "").filter_map(|row| {
+            let source = PathBuf::from(row["target"]["src_path"].as_str()?);
+            let pinned = downloads.iter().any(|folder| source.starts_with(folder));
+            (!pinned).then_some(source)
         });
         let read = recorded(&text).chain(crates);
         let read = read.filter(|path| path.is_absolute() && !path.starts_with(stage));
@@ -296,7 +306,7 @@ impl Library {
             let files = present(&local::rust::named(&path)?);
             if let Some(file) = files.difference(&known).next() {
                 return Err(format!(
-                    "{} reads {}, which the release does not cover. Keep the file in the crate that reads it, and name each local crate in Cargo.toml",
+                    "{} reads {}, which the release does not cover. Keep the file in the crate that reads it, name each local crate in Cargo.toml, and keep vendored crates in the provider's folder",
                     self.directory.display(),
                     file.display()
                 ));

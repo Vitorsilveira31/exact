@@ -426,12 +426,16 @@ fn write(app: &Path, files: &[(&str, &str)]) {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn a_manifest_names_each_local_crate() {
+fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
     let app = tempfile::tempdir().unwrap();
     let app = app.path();
     // Cargo treats `outer` as a crate that it downloaded.
-    let source = "[source.crates-io]\nreplace-with = \"folder\"\n\
-                  [source.folder]\ndirectory = \"crates\"\n";
+    let source = |folder: &str| {
+        format!(
+            "[source.crates-io]\nreplace-with = \"folder\"\n\
+             [source.folder]\ndirectory = {folder:?}\n"
+        )
+    };
     let patch = |path: &str| format!("[patch.crates-io]\ninner = {{ path = {path:?} }}\n");
     let lock = format!(
         "version = 4\n{}{}dependencies = [\"outer\"]\n{}\
@@ -442,26 +446,31 @@ fn a_manifest_names_each_local_crate() {
         locked("outer")
     );
     let uses = |name: &str| format!("[dependencies]\n{name} = \"1\"\n");
+    let outer = package("outer") + &uses("inner");
+    for folder in ["", "modules/notes/rust"] {
+        write(
+            &app.join(folder),
+            &[
+                ("crates/outer/Cargo.toml", &outer),
+                ("crates/outer/.cargo-checksum.json", "{\"files\":{}}"),
+                ("crates/outer/src/lib.rs", "pub use inner::WORD;"),
+            ],
+        );
+    }
     write(
         app,
         &[
             ("modules/notes/rust/Cargo.lock", &lock),
-            (
-                "crates/outer/Cargo.toml",
-                &(package("outer") + &uses("inner")),
-            ),
-            ("crates/outer/.cargo-checksum.json", "{\"files\":{}}"),
-            ("crates/outer/src/lib.rs", "pub use inner::WORD;"),
             ("inner/Cargo.toml", &package("inner")),
             ("inner/src/lib.rs", "pub const WORD: &str = \"a\";"),
         ],
     );
-    let build = |config: &str, manifest: &str| {
+    let build = |config: String, manifest: &str| {
         let manifest = package("notes") + &uses("outer") + manifest;
         write(
             app,
             &[
-                (".cargo/config.toml", config),
+                (".cargo/config.toml", &config),
                 ("modules/notes/rust/Cargo.toml", &manifest),
             ],
         );
@@ -469,12 +478,21 @@ fn a_manifest_names_each_local_crate() {
         let library = library(app, "notes", &provider);
         library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
     };
-    let error = build(&(source.to_owned() + &patch("inner")), "").unwrap_err();
-    assert!(
-        error.contains("inner/src/lib.rs, which the release does not cover"),
-        "{error}"
-    );
-    build(source, &patch("../../../inner")).unwrap();
+    let inside = source("modules/notes/rust/crates");
+    let local = patch("../../../inner");
+    for (file, config, manifest) in [
+        ("inner", inside.clone() + &patch("inner"), ""),
+        ("crates/outer", source("crates"), local.as_str()),
+    ] {
+        let error = build(config, manifest).unwrap_err();
+        assert!(
+            error.contains(&format!(
+                "{file}/src/lib.rs, which the release does not cover"
+            )),
+            "{error}"
+        );
+    }
+    build(inside, &local).unwrap();
 }
 
 #[cfg(target_os = "macos")]
