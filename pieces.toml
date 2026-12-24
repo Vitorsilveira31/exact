@@ -492,6 +492,7 @@ grow = [
   [7, "params(nav, name) lists a path parameter over the navigation stack on the web, as on the native hosts."],
   [65, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [181, "A form keeps its own properties beside a field whose id is one of them: the publisher follows each field's id through the source, publishes a clashing one with an ending, and gives the app the authored id."],
+  [123, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
 ]
 
 [[piece]]
@@ -1729,6 +1730,7 @@ grow = [
   [21, "UIKit charts use the original series for accessibility and the displayed positions for scrubbing while leaving vertical drags to the scroll view."],
   [2, "The AppKit window report passes on whether a screen reader runs."],
   [46, "A label in a list measured off the main thread wraps at the longest piece of text that cannot break, as on the main thread, with the break hints that UIKit draws in pre-wrapped text."],
+  [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
 ]
 
 [[piece]]
@@ -2680,6 +2682,7 @@ grow = [
   [1, "Read a popover's side only in builds that can hold it. `PaintOp::popover_side` exists only when an app selects the side of a popover, but the row reader in `core-link` always called it."],
   [4, "The viewport keeps the last report of a screen reader."],
   [21, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
+  [78, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
 ]
 
 [[piece]]
@@ -5391,6 +5394,7 @@ grow = [
   [168, "Follows the texts of live regions through dialogs and covered pages, asks VoiceOver to speak what changed, and reports whether VoiceOver runs."],
   [13, "The web names the character of a text under the pointer from the clusters beside the browser's caret, and a macOS context menu gives its action the event."],
   [9, "A label on macOS wraps between words when its column gives it the narrowest width, instead of breaking inside them."],
+  [99, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
 ]
 
 [[piece]]
