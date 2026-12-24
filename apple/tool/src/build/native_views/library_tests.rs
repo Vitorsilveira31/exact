@@ -177,6 +177,24 @@ module:
     Library::new(&schema, dir.join("rust"), inputs).unwrap()
 }
 
+#[test]
+fn an_unsupported_declaration_points_to_the_ios_provider() {
+    let app = tempfile::tempdir().unwrap();
+    let module = library(app.path(), "meter", "");
+    fs::write(
+        app.path().join("modules/meter/module.contract"),
+        "module:\n  stream readings: string latest-value\n",
+    )
+    .unwrap();
+    let schema = local::interface(app.path(), "local/meter").unwrap();
+    let Err(error) = Library::new(&schema, module.directory, module.inputs) else {
+        panic!("a Rust provider accepted a stream");
+    };
+    for part in ["streams", "local/meter", "rust/lib.rs", "Swift", "ios/"] {
+        assert!(error.contains(part), "{error}");
+    }
+}
+
 const PROVIDER: &str = r#"
 use super::api::{Context, Default, Operations, Page, PageArgs, ReadArgs};
 

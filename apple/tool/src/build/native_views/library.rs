@@ -100,7 +100,9 @@ impl Library {
     ) -> Result<Self, String> {
         Ok(Self {
             directory,
-            api: codegen::generate_ios_rust(schema)?,
+            api: codegen::generate_ios_rust(schema).map_err(|error| {
+                format!("{error}. To keep the declaration, replace rust/lib.rs with a Swift provider in ios/")
+            })?,
             inputs,
         })
     }
