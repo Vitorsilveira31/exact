@@ -73,6 +73,33 @@ component App:
 }
 
 #[test]
+
+fn a_page_opens_with_what_its_view_takes_from_the_address() {
+    for (state, view, opens) in [
+        ("first = top(nav).url", "text first", true),
+        ("first = \"\"", "text searchParam(top(nav), \"q\")", true),
+        ("first = \"\"", "text top(nav).name", false),
+        // The label is the field with the index that `url` has in a visit.
+        (
+            "first = \"\"",
+            "for row in [1, 2].map(n => Row(id=n, sort=n, label=`${n}`)) key=row.id:\n        text row.label",
+            false,
+        ),
+        (
+            "first = \"\"",
+            "if top(nav).name == \"thing\":\n        text top(nav).params.id",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "type Row = {{\n  id: number,\n  sort: number,\n  label: string,\n}}\nroutes nav:\n  home \"/\"\n  thing \"/things/:id\"\n\ncomponent App:\n  state {state}\n  view:\n    column:\n      {view}\n"
+        );
+        let raw = contract::compile(&source).unwrap();
+        assert_eq!(crate::url_inputs::opens(&Plan::new(&raw)), opens, "{view}");
+    }
+}
+
+#[test]
 fn routed_arm_is_emitted_once_per_document_regardless_of_local_slot_count() {
     for count in [2, 16] {
         let mut source = String::from(
