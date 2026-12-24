@@ -252,8 +252,10 @@ fn an_inspector_leaves_the_sound_under_it_playing() {
       info "/detail/info"
 
 component App
+  action follow(url: string)
+    nav = push(nav, url)
   view
-    main width="100%" height="100%"
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"
       for e in stack(nav) key=e.id
         if e.name == "home"
           column navigationKey=`${e.id}` navigationSplit="split" position="absolute" inset=0
@@ -282,12 +284,13 @@ component App
     assert!(session.open_url_at("/detail", 20));
     assert_eq!(list(&mut session).expect("the sound mounts").len(), 1);
     assert!(session.open_url_at("/detail/info", 30));
+    assert_eq!(list(&mut session), None, "nothing changed for the sound");
     let entries = session.snapshot().entries();
     let inspector = exact_scene::Presentation::Inspector as u32;
-    assert!(entries
-        .iter()
-        .any(|(entry, _)| entry.presentation == inspector));
-    assert_eq!(list(&mut session), None, "nothing changed for the sound");
+    assert!(
+        entries.iter().any(|(e, _)| e.presentation == inspector),
+        "{entries:?}"
+    );
 }
 
 #[cfg(all(exact_native, exact_audio, exact_dialogs))]
@@ -319,7 +322,7 @@ fn a_sound_in_a_dialog_plays_while_the_dialog_is_open() {
         (20, "close", true),
         (30, "open", false),
     ] {
-        let button = mirror.by_test_id(id).unwrap();
+        let button = mirror.any_by_test_id(id)[0];
         let generation = mirror.nodes[&button].generation;
         assert!(session.press(mirror.revision, button, generation, time));
         let delta = session.take_and_acknowledge_delta().unwrap();
