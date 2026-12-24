@@ -49,6 +49,9 @@ impl Service for Meter {
             let fields = [("process".into(), 7.into()), ("label".into(), label)];
             return Ok(Json::Object(fields.into_iter().collect()));
         }
+        if name == "unit" {
+            return Ok(format!("{} m", args["count"].as_f64().unwrap()).into());
+        }
         let folder = context.data_dir()?;
         fs::create_dir_all(folder).unwrap();
         fs::write(folder.join("held"), "").unwrap();
@@ -110,6 +113,15 @@ fn seeded_a_press_calls_the_provider_and_its_reply_reaches_the_page() {
     page.says("Nothing read");
     click(&mut page.display, "read");
     page.says("Process 7");
+}
+
+#[test]
+fn seeded_a_resource_reads_from_the_provider_again_when_its_argument_changes() {
+    let data = tempfile::tempdir().unwrap();
+    let mut page = open(data.path());
+    page.says("1 m");
+    click(&mut page.display, "more");
+    page.says("2 m");
 }
 
 /// No window of a test is in front, so a call that did not ask again would say "In front".

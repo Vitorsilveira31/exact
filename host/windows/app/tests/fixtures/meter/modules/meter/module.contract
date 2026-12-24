@@ -7,3 +7,4 @@ module:
   requires device.meter
   async read(label: string) -> Reading
   async hold() -> bool
+  read unit(count: number) -> string

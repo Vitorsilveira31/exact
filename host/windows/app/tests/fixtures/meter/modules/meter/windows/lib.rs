@@ -1,5 +1,5 @@
 use super::api::windows_sys::Win32::System::Threading::GetCurrentProcessId;
-use super::api::{Context, HoldArgs, Operations, ReadArgs, Reading};
+use super::api::{Context, HoldArgs, Operations, ReadArgs, Reading, UnitArgs};
 
 #[derive(Default)]
 pub struct Provider;
@@ -18,5 +18,9 @@ impl Operations for Provider {
             std::thread::park_timeout(std::time::Duration::from_millis(10));
         }
         Ok(true)
+    }
+
+    fn unit(&mut self, _: &Context, args: UnitArgs) -> Result<String, String> {
+        Ok(format!("{} m", args.count))
     }
 }

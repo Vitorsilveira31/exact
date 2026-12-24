@@ -969,7 +969,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
         .find(|op| op.affinity != ExecutionAffinity::Pool)
     {
         return Err(format!(
-            "Windows runs `async` operations. Change `present {}` of {id}",
+            "Windows runs `async` and `read` operations. Change `present {}` of {id}",
             op.name
         ));
     }
