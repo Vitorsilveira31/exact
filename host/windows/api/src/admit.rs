@@ -321,10 +321,14 @@ const GRANTS: &[(&str, &str)] = &[
     ("saveFile", "fs.write doc:/"),
 ];
 
+/// Each rule for the standard program that no list above holds. A program built
+/// before the rule then has another digest.
+const STANDARD: &[&str] = &["translated"];
+
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
     let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}");
+        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
     Sha256::digest(lists)[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -747,7 +751,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let page = !plan.fetches.is_empty() || fields || art || controls;
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
-    let plain = !page && !saved && !outside;
+    let translated = plan.locales.len() > 1 && (!plan.texts.is_empty() || plan.format.is_some());
+    let plain = !page && !saved && !outside && !translated;
     if plain && supported(bare.admit_selected::<false>(plan)).is_ok() {
         return Ok(Runner::Plain);
     }
