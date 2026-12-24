@@ -476,6 +476,7 @@ grow = [
   [64, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
   [24, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
   [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
+  [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
 ]
 
 [[piece]]
@@ -3189,6 +3190,7 @@ grow = [
   [14, "When a game refuses an old save, the engine compares the shape in the save with the shape in the build to name the type and the field, so that a developer adds the field in the place that keeps players' saved values."],
   [124, "Games can query static level boxes in array order without creating entities or storing overlapping pairs."],
   [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
+    [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
 ]
 
 [[piece]]
@@ -3231,6 +3233,7 @@ grow = [
   [29, "Report each producer’s resource pool use, lifetime peak and refusals independently."],
   [88, "Validate immutable RGBA8 mip chains, upload them once per device generation and check frame range overflow (LLP 1183.007 L7)."],
   [42, "Describe pending pipeline handles in priority order without removing them from the renderer."],
+  [27, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
 ]
 
 [[piece]]
