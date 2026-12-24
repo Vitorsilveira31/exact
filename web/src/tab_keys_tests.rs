@@ -292,10 +292,11 @@ fn a_menu_leaves_its_arrows_to_a_shared_item_that_hears_them() {
   action remember(value: string):
     key = value
   view:
-    column role="menu" id="menu" popover="auto":
-      Item(name="Cut", hears=remember)
-      Item(name="Copy", hears=remember)
-    text key
+    column:
+      column role="menu" id="menu" popover="auto":
+        Item(name="Cut", hears=remember)
+        Item(name="Copy", hears=remember)
+      text key
 component Item:
   props:
     name: string
