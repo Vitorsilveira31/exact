@@ -22,6 +22,8 @@ pub fn run(module: &str, provider: &str) {
     );
     if name == "audio" {
         sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
+    }
+    if name != "speech" {
         sources.push(hybrid.join("tests/jvm/speech/Looper.kt"));
     }
     let jar = stage.0.join("provider.jar");

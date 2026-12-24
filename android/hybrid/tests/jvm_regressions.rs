@@ -1455,3 +1455,9 @@ fn speech_ranges_belong_to_the_current_utterance() {
 fn audio_mixes_before_replacement_and_retires_pending_starts() {
     provider::run("audio", "Audio");
 }
+
+#[test]
+#[ignore = "compiles the installed MIDI provider against controllable Android devices"]
+fn midi_notes_keep_their_time_across_split_and_running_messages() {
+    provider::run("midi", "Midi");
+}

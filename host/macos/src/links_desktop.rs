@@ -638,11 +638,25 @@ fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut Str
             "(host.menuHostStorage as? MacMenuHost)?.requestMenu(for: id, at: point, event) ?? false", "false";
     }
     hooks! { swift, selected.collects_menu_rows();
+        "macSubmenu(_ snapshot: Snapshot, _ id: UInt32) -> UInt32?" => [r#"{
+  guard let inv: ExactSceneInvocation = snapshot.row(id, .invocation),
+    inv.command == 4 || inv.command == 6, snapshot.role(inv.target) == .menu
+  else { return nil }
+  return inv.target
+}"#], "nil";
         r#"collectAppContextMenuItems(
-  _ snapshot: Snapshot, _ menuId: UInt32
+  _ snapshot: Snapshot, _ menuId: UInt32, submenus: Bool = false
 ) -> [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)]"# => [r#"{
   var items: [(title: String, nodeId: UInt32, enabled: Bool, destructive: Bool, checked: Bool)] = []
-  for sub in snapshot.subtree([menuId]) where sub != menuId {
+  let nodes = snapshot.subtree([menuId])
+  // A submenu can be authored inside the menu that opens it.
+  var nested = submenus ? Set(nodes.compactMap { macSubmenu(snapshot, $0) }) : []
+  for sub in nodes where sub != menuId {
+    let parent = UInt32(exactly: snapshot.parent(sub))
+    if nested.contains(sub) || parent.map({ $0 != menuId && nested.contains($0) }) == true {
+      nested.insert(sub)
+      continue
+    }
     guard let sn = snapshot.node(sub) else { continue }
     let role = snapshot.role(sub)
     let part: ExactSceneDialogPart? = snapshot.row(sub, .dialogpart)
@@ -1137,6 +1151,8 @@ extension SessionView {
   @inline(__always) func leaveHover(where leaves: (UInt32) -> Bool) {}
 }
 "#);
+    swift_sources!(swift; selected.hover || selected.pointer => [include_str!("../swift/LeafPad.swift")]
+        else "@inline(__always) func syncMacLeafPad(_ view: NSView, _ snapshot: Snapshot, _ id: UInt32, _ node: ExactSceneNode) {}\n");
     swift_sources!(swift; selected.pointer => [
         &include_str!("../swift/Pointer.swift").replace("/* $final */", optional(!reorder, "final"))
     ]
