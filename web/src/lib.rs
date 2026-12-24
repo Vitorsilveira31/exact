@@ -717,6 +717,8 @@ fn prepare_inner(
             external_inputs.insert(format!("modules/web/{path}"), bytes.clone());
         }
     }
+    census.modules.address(&mut assets);
+    plan.facts.modules = census.modules.clone();
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;

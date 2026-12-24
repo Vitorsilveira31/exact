@@ -259,6 +259,15 @@ Contract's grouped sheet supplies the section and action layout. Publication
 reads its neutral metrics for `inset-grouped`, `grouped` and `plain`. Authored
 styles take precedence.
 
+To get a trailing forward chevron automatically, give a `link` row an
+`href` and a single `text` child for its title. You can put a `symbol:`
+image before the title, even inside an `if`. A leading checkmark or
+forward chevron suppresses the automatic chevron.
+
+Exact checks the row at build time. It ignores children with a literal
+`display="none"`. An extra child, such as a subtitle or your own trailing
+chevron, prevents the automatic chevron even when an `if` hides it.
+
 On an `inset-grouped` list, set `cardInset` to a nonnegative number literal
 to fix both side margins of each card. Header and footer padding defaults
 to the row inset plus the card margin on each side. With `cardInset=8`,

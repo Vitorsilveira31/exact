@@ -64,7 +64,10 @@ pub(crate) struct TxDoc {
     pub url: String,
     pub file: String,
     pub route_name: String,
+    /// A key script stands beside the session.
     pub has_inline_tabs: bool,
+    /// The key script moves focus or closes menus, which a sleeping page cannot do.
+    pub moves_focus: bool,
     pub has_reactive_each: bool,
     pub has_cold_handlers: bool,
 }
