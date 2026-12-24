@@ -511,6 +511,9 @@ grow = [
   [12, "Fetch the session on demand on a page whose widgets take presses. A page with a box that takes presses carries the key script for it."],
   [16, "A page loads the location adapter, lets its permission prompt wait outside the module call queue and keeps an installed package of the same name on its own provider."],
   [6, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
+  [121, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
+  [74, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
+  [80, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
 ]
 
 [[piece]]
@@ -1762,6 +1765,10 @@ grow = [
   [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
   [10, "Link the location provider and name it when an iOS app cannot host a standard provider."],
   [377, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
+  [40, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
+  [133, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
+  [37, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
+  [7, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [852, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
@@ -1847,6 +1854,7 @@ grow = [
   [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
   [288, "Apple: these lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [10, "Hostless tests can set ranges, checkboxes, switches, radios and selects to values the controls can report, distinguish repeats from missing handlers and check both actions when an edit commits."],
+  [125, "Scripts can wait for an app's verification verdict, collect it after an interrupt and stop obsolete walks."],
 ]
 
 [[piece]]
@@ -2725,6 +2733,12 @@ grow = [
   [42, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [67, "Select a macOS paragraph with links, loops and conditions among its runs. `user-select=\"text\"` was refused on a paragraph with nested text, a link, an `if` or a `for` among its runs, so an app that renders rich text could not make a paragraph selectable as a whole."],
   [4, "Starts the timers of a state that arrives from another device at the current time."],
+  [5, "Files chosen on iOS before an input turned single all reach the app, and a Linux app still refuses several files for a single input."],
+  [3, "Draw per-corner glass radii on iOS and accept open glass tints. Liquid Glass ignores a layer mask, so a glass box with different corner radii drew square corners on iOS 26 and later."],
+  [93, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
+  [37, "Apps can group imported timestamps by the reader’s local day across clock changes and ship zone rules only when they use the lookup."],
+  [42, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
+  [72, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
 ]
 
 [[piece]]
@@ -5469,6 +5483,8 @@ grow = [
   [69, "Paints the box of shaped labels and reports their character bounds to accessibility."],
   [20, "Hands keys that a popover declines to the session that owns it."],
   [7, "Sets the requested weight of Mac system text between regular and bold."],
+  [245, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
+  [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
 ]
 
 [[piece]]
