@@ -529,6 +529,10 @@ grow = [
   [55, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
   [2, "A page passes a cancelled TypeScript call to the package it waits for, and drops one that is still queued."],
   [52, "A date, time or number field keeps what a person is typing while the app ignores an unfinished value or corrects a finished one."],
+  [21, "These lines share the facts that read the plan alone between the routes of a site, hand each document the input verdict of its plan, and classify the viewport reads of all declarations together."],
+  [117, "A page that adopts its published markup without comparing it has to know from its history entry and its address that the markup is what the view would draw."],
+  [37, "Keep keyboard focus on a replacement tab for the same panel. Remember the current Tab stop's unique panel before an edit."],
+  [201, "Contract functions can compute distances and angles with matching square roots, sines and cosines on every host, and only pages that use trigonometry include its code."],
 ]
 
 [[piece]]
@@ -1793,6 +1797,8 @@ grow = [
   [41, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [14, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [1, "Send a picked date with the displayed scene revision. The date picker kept the revision of the moment when its calendar opened."],
+  [128, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
+  [164, "An app with a self-contained Swift library can reuse its simulator executable after a Contract edit, relink when the library changes and report errors at the original source paths."],
   [890, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
@@ -2772,6 +2778,7 @@ grow = [
   [132, "A chat can display the reply already in flight and fetch the latest state once when live events change its `with` arguments, while fixed builds without these reads omit the extra work and storage."],
   [48, "Open a published page without \"loading\" for reads that state holds back. A published page treated every resource without an answer as pending."],
   [20, "A forest settles once, when it is built, which loops and conditions can pass on their children, so that a loop of plain rows does not look for a reuse it cannot have at every render."],
+  [8, "Open the system menu from bare buttons on iOS. The iOS build refused a role=\"menu\" popover whose button has its own face: a background, border, radius, glass or appearance=\"none\"."],
 ]
 
 [[piece]]
@@ -4677,6 +4684,7 @@ grow = [
   [10, "The Windows host passes an app's calls to native modules, and cancels one that the page no longer waits for."],
   [132, "Koma takes one consented still of every display from a global shortcut or a button, keeps the picture in its session, and checks its own question on a private desktop."],
   [22, "A photo that cannot be read because COM did not start says so, and a global shortcut needs a button that a person can reach."],
+  [164, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
 ]
 
 [[piece]]
@@ -4983,6 +4991,7 @@ grow = [
   [29, "Linux and Windows run an app's native modules with the same code, and a call that its own action cancels never starts."],
   [2, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
   [457, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
+  [91, "Desktop apps can keep Windows caption buttons visible and clickable through resizes and colour changes and show smooth circular photos without a placeholder halo."],
 ]
 
 [[piece]]
@@ -5524,12 +5533,14 @@ grow = [
   [7, "Sets the requested weight of Mac system text between regular and bold."],
   [245, "A reader can resize a bounded library beside an article on iPad and Mac, and each named Mac workspace remembers its divider positions and table columns."],
   [10, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
+  [6, "A text dropped on a single-line Mac field posts the value the field shows: AppKit turns each line break into a space, so the posted text does the same."],
   [3, "Keep selectable text visible beside glass and video controls on macOS. A text with `user-select=\"text\"` could shrink to nothing on macOS: it showed no words and took no press."],
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
   [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
+  [44, "Keep a row hovered as the pointer crosses nested AppKit controls and deliver each enter and leave in order, even when a sheet covers the row."],
 ]
 
 [[piece]]

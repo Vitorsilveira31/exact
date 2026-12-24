@@ -97,7 +97,8 @@ impl Intrinsic {
             .enumerate()
         {
             let value = match pref_kw {
-                Some(IntrinsicSizeKeyword::MinContent) => sizes.min_content,
+                Some(IntrinsicSizeKeyword::MinContent) if !shrinks => sizes.min_content,
+                Some(IntrinsicSizeKeyword::MinContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::MaxContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::FitContent) => contribution,
                 None => item.metrics.size[child_inline_axis].unwrap_or(contribution),
@@ -311,29 +312,6 @@ fn empty_grid_ok(s: &BoxStyle) -> bool {
         && s.grid_container.auto_repeat[0].is_none()
         && !s.grid_container.projected_subgrid
         && s.gap[0].is_zero_px()
-}
-
-/// The intrinsic widths of a child in a cold run. Nothing is recorded: the container that
-/// sizes an item by them records that it reads more of the item than its layout.
-pub(crate) fn cold_child_intrinsic(
-    ctx: &StepContext<'_>,
-    node: NodeKey,
-    display: Display,
-    input: IntrinsicInput,
-    cold: &mut ColdContext<'_>,
-    budget: &mut Budget,
-) -> Option<MinMaxSizes> {
-    let solver = display.child_solver();
-    if !cold.has_builtin(solver) {
-        return None;
-    }
-    let q = QuestionKind::Intrinsic(input);
-    let child = ctx.cold_child(node);
-    let answer = cold.unrecorded(|cold| cold.try_answer(solver, &q, &child, None, 0, budget))?;
-    let Ok(FrameAnswer::Intrinsic(sz)) = answer else {
-        return None;
-    };
-    Some(sz)
 }
 
 /// Synchronous stack-local fast path for `QuestionKind::Intrinsic` on unrecorded flex
