@@ -421,6 +421,15 @@ fn bake_refuses_a_scroll_that_only_a_row_could_have_bounded_and_did_not() {
         }
         other => panic!("{other:?}"),
     }
+    let src = src.replace("scroll testId", "scroll max-height=\"max-content\" testId");
+    let plan = contract::compile(&src).unwrap();
+    assert!(matches!(
+        contract::bake(plan, NoData),
+        Err(BakeError::Lint {
+            id: "bake-scroll-unbounded",
+            ..
+        })
+    ));
     // Bounded by the row: fine.
     let src = "component A\n  view\n    row height=40 testId=\"root\"\n      scroll testId=\"rows\"\n        column\n          text \"one\"\n          text \"two\"\n          text \"three\"\n";
     let plan = contract::compile(src).unwrap();

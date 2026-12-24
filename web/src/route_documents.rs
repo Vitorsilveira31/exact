@@ -367,8 +367,8 @@ pub(crate) fn project(
                         })
                 };
                 let own_selection = arms.is_some();
+                control::admission::hand(plan, &projection_plan);
                 if own_selection {
-                    control::admission::hand(plan, &projection_plan);
                     projection_plan.facts.route_arms = arms;
                     projection_plan.facts.name_guards = plan.facts.name_guards.clone();
                 }

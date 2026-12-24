@@ -529,6 +529,19 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     guard.span,
                 );
             }
+            // The redirect puts the refused address into the target's `next` query.
+            let next = (target.query_params.iter())
+                .find(|q| q.name == "next" && q.kind != RouteParamKindAst::Text);
+            if let Some(next) = next {
+                return err(
+                    "route-guard-next-type",
+                    format!(
+                        "guard on route `{}` redirects to `{}` and passes the refused address in its query `next`, so `next` must be a `string` and not `{}`. Rename the query if it means something else",
+                        row.name, target.name, next.kind
+                    ),
+                    guard.span,
+                );
+            }
         }
     }
     // Propagate parent guards onto nested descendants, verify acyclicity (DAG),

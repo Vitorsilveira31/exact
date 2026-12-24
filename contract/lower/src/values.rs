@@ -770,12 +770,6 @@ fn style_value(
                             span,
                         );
                     }
-                    if matches!(*row, StyleId::Width | StyleId::Height)
-                        && matches!(&v, StyleValue::Text(t) if ["min-content", "max-content", "fit-content"]
-                            .iter().any(|name| t.trim().eq_ignore_ascii_case(name)))
-                    {
-                        continue;
-                    }
                     if let Err(e) = cache.check(*row, &v) {
                         let span = match a.name.as_str() {
                             "border-width" | "z-index" => value.span(),

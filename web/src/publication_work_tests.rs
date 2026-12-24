@@ -32,6 +32,47 @@ component App:
 }
 
 #[test]
+fn a_routes_projection_shares_the_facts_that_read_the_plan_alone() {
+    let compiled = contract::compile("component App\n  view\n    text \"Shared\"\n").unwrap();
+    let plan = Plan::new(&compiled);
+    let route = Plan::for_projection(&plan, &compiled);
+    let (shared, own) = (&plan.facts, &route.facts);
+    assert!(std::rc::Rc::ptr_eq(&shared.effects, &own.effects));
+    assert!(std::rc::Rc::ptr_eq(&shared.indexed, &own.indexed));
+    assert!(std::rc::Rc::ptr_eq(&shared.url_input, &own.url_input));
+    assert!(std::ptr::eq(plan.viewport_reads(), route.viewport_reads()));
+}
+
+#[test]
+fn a_site_classifies_its_viewport_reads_and_its_input_once() {
+    let source = r#"type Size = { width: number }
+routes nav:
+  home "/"
+  mail "/mail"
+  news "/news"
+component App:
+  resource wide = exactViewport() as shape Size
+  resource narrow = exactViewport() as shape Size
+  state name = ""
+  action edit(value: string):
+    name = value
+  view:
+    column:
+      text (wide.width >= 800 ? "Wide" : "Not wide")
+      text (narrow.width >= 400 ? "Not narrow" : "Narrow")
+      input value=name input=edit aria-label="Name"
+      text top(nav).name
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let mut census = Census::default();
+    let site = crate::prepare_recorded(&request, &mut census).unwrap();
+    assert!(site.files.contains_key("news/index.html"));
+    let work = &census.publication_work;
+    assert_eq!(work.viewport_analyses.get(), 1);
+    assert_eq!(work.input_verdicts.get(), 1);
+}
+
+#[test]
 fn routed_arm_is_emitted_once_per_document_regardless_of_local_slot_count() {
     for count in [2, 16] {
         let mut source = String::from(

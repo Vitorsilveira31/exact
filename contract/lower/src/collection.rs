@@ -782,7 +782,8 @@ impl Lowerer<'_> {
         // Merely spelling `auto` or a non-growing flex is not a bound.
         if !row
             && !attrs.iter().any(|a| match a.name.as_str() {
-                "height" | "max-height" => !matches!(&a.value, Expr::Str(s, _) if s == "auto"),
+                "height" => !matches!(&a.value, Expr::Str(s, _) if s == "auto"),
+                "max-height" => super::scroll_bounds::max_height_bounds(a),
                 "flex" => super::values::flex_bounds(&a.value),
                 _ => false,
             })

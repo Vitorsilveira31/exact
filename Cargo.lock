@@ -761,6 +761,7 @@ dependencies = [
  "exact-forma",
  "exact-grants",
  "exact-js-admit",
+ "exact-js-api",
  "exact-kernel-style",
  "exact-layout",
  "exact-layout-block",
@@ -2773,6 +2774,7 @@ dependencies = [
  "exact-engine-api",
  "exact-js-value",
  "exact-plan",
+ "sha2 0.10.9",
 ]
 
 [[package]]
