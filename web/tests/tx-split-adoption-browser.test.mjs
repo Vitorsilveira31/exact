@@ -512,7 +512,8 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
             window.__REMOVED_MARKDOWN = [];
             new MutationObserver((records) => {
               for (const {removedNodes} of records) for (const node of removedNodes) {
-                if (node.dataset?.k?.startsWith('m')) window.__REMOVED_MARKDOWN.push(node.dataset.k);
+                const markdown = '[data-k^="m"]';
+                if (node.matches?.(markdown) || node.querySelector?.(markdown)) window.__REMOVED_MARKDOWN.push(node.dataset.k);
               }
             }).observe(document, {childList: true, subtree: true});
             const orig = window.fetch.bind(window);
@@ -745,7 +746,8 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // 1C. A product without its own document loads the shared one, which keeps the Markdown of each row.
+    // 1C. A product without its own document loads the shared one, which keeps the Markdown of each row,
+    // also where a component shows its children in rows.
     {
       const {targetId, evaluate} = await openPage('/products/item-12', true);
       try {
@@ -753,7 +755,10 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         expect(await evaluate(`({
           text: [...document.querySelectorAll('[data-k^="m"]')].map((node) => node.textContent),
           removed: window.__REMOVED_MARKDOWN,
-        })`)).toEqual({text: ['Free', ' for members', 'Free', ' for members'], removed: []});
+        })`)).toEqual({
+          text: ['Free', ' for members', 'Free', ' for members', ...Array(4).fill(['Ask', ' us']).flat()],
+          removed: [],
+        });
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
