@@ -1,6 +1,6 @@
 //! Builds an app's Rust provider and connects it to the module's Swift (LLP 1172.008.003 D3).
 use super::local::Build;
-use crate::build::{catalogue, core_product, world};
+use crate::build::{core_product, world};
 use crate::tool_command;
 use exact_module_schema::{codegen, local, ModuleSchema};
 use sha2::{Digest, Sha256};
@@ -181,10 +181,21 @@ impl Library {
         keep(&stage.join("api.rs"), &self.api)?;
         keep(&stage.join("worker.rs"), WORKER)?;
         let mut cargo = tool_command("cargo");
-        // The release records the files that a provider builds from, but no variable.
-        for (name, _) in std::env::vars_os() {
-            if catalogue::build_environment(&name) || name == "RUSTUP_TOOLCHAIN" {
-                cargo.env_remove(name);
+        // Pass only tool locations and build limits. An ambient app setting read by
+        // env! or a build script would change the library without changing the release.
+        cargo.env_clear();
+        for key in [
+            "HOME",
+            "PATH",
+            "TMPDIR",
+            "DEVELOPER_DIR",
+            "CARGO_HOME",
+            "RUSTUP_HOME",
+            "CARGO_BUILD_JOBS",
+            "CARGO_NET_OFFLINE",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                cargo.env(key, value);
             }
         }
         let target_dir = stage.with_file_name("target");
@@ -344,6 +355,7 @@ fn yield_unwinder(object: &mut [u8]) -> Option<()> {
         let bytes = object.get(at..at + 4)?.try_into().ok()?;
         Some(u32::from_le_bytes(bytes) as usize)
     };
+    let unwinder = format!("{UNWINDER}\0");
     let mut command = 32;
     for _ in 0..word(object, 16)? {
         if word(object, command)? != SYMBOLS {
@@ -355,8 +367,7 @@ fn yield_unwinder(object: &mut [u8]) -> Option<()> {
         for symbol in (0..count?).map(|index| symbols + index * 16) {
             let name = names + word(object, symbol)?;
             let debugging = object.get(symbol + 4)? & 0xe0 != 0;
-            let end = name + UNWINDER.len();
-            if !debugging && object.get(name..=end)? == [UNWINDER.as_bytes(), b"\0"].concat() {
+            if !debugging && object.get(name..)?.starts_with(unwinder.as_bytes()) {
                 object[symbol + 6] |= 0x80;
                 return Some(());
             }

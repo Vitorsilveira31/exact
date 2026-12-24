@@ -185,6 +185,7 @@ pub struct Provider;
 
 impl Operations for Provider {
     fn read(&mut self, _: &Context, args: ReadArgs) -> Result<String, String> {
+        assert!(option_env!("EXACT_PROVIDER_VALUE").is_none());
         assert_ne!(args.label, "panic");
         Ok(format!("NAME: {}", args.label))
     }
@@ -244,6 +245,7 @@ fn rust_providers_join_an_app_with_other_unwinders() {
             .arg("rust_providers_join_an_app_with_other_unwinders")
             .env(CHILD, "1")
             .env("RUSTC_WRAPPER", "false")
+            .env("EXACT_PROVIDER_VALUE", "17")
             .output()
             .unwrap();
         let log = String::from_utf8_lossy(&output.stdout);
