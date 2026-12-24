@@ -1407,9 +1407,13 @@ fn location_asks_for_the_approximate_permission_it_explains() {
     let copy = dir.path().join("unexplained");
     std::fs::create_dir(&copy).unwrap();
     let config = std::fs::read_to_string(app.join("app.json")).unwrap();
-    std::fs::write(copy.join("app.json"), config.replace("Shows what is near you.", " ")).unwrap();
-    let error =
-        stage_android_native_views(&android_plan(&app), &copy, &dir.path().join("bad")).unwrap_err();
+    std::fs::write(
+        copy.join("app.json"),
+        config.replace("Shows what is near you.", " "),
+    )
+    .unwrap();
+    let error = stage_android_native_views(&android_plan(&app), &copy, &dir.path().join("bad"))
+        .unwrap_err();
     assert!(
         error.contains("Explain android.permission.ACCESS_COARSE_LOCATION"),
         "{error}"
@@ -1431,7 +1435,10 @@ fn location_through_generated_calls() {
 fn run_generated_calls(package: &str, app: &str, main: &str) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let fixtures = root.join("../../modules/packages").join(package).join("tests");
+    let fixtures = root
+        .join("../../modules/packages")
+        .join(package)
+        .join("tests");
     let host = root.join("../hybrid/app/src/main/java/exact/android");
     let staged = dir.path().join(app);
     stage_package(&fixtures.join(app), &staged);

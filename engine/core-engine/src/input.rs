@@ -1126,11 +1126,8 @@ where
                 return Verdict::Dropped;
             }
         }
-        // A sign-out in a `cancel` handler retires the launches before it.
         #[cfg(not(exact_core_no_std))]
-        if exact_core_plan::ANDROID_URL_BRIDGE && event == EventKind::Cancel {
-            self.collect_host_commands(None);
-        }
+        self.collect_before_cancel(event);
         let session = self.session.as_mut().expect("displayed document");
         let has = session.handler(id, event).is_some();
         let (payload, prior_commands, dialog_cmds_before) = match event {
