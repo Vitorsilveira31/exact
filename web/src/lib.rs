@@ -708,6 +708,7 @@ fn prepare_inner(
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
+    let motion_warning = motion::check(&plan, map, census);
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
@@ -1162,7 +1163,7 @@ fn prepare_inner(
     }
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
-        warnings.extend(motion::check_ignored(&plan, map, census));
+        warnings.extend(motion_warning);
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

@@ -217,6 +217,7 @@ selection_flags! {
         bundle_version: false from exact_core_plan::host_facts::reads_bundle_version(plan),
         button_metrics: false,
         sheet_return: false,
+        modal_blur: false,
         root_settings: false from plan.root_settings_required(),
         shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),
         timer_delays: true from plan.has_timer_delays(),
