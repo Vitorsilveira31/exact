@@ -392,21 +392,25 @@ test('Waves 0-2 & Cold-Dormant Wake-Up, fast /order hydration, zero SSR destruct
       }
     }
 
-    // 4. Offline Back traversal (LLP 1177.022 I2): /order -> / -> OFFLINE -> history.back() -> /order!
+    // Let navigation wake /order without a pointer or key event. Back must
+    // restore the link even when the network is offline (LLP 1177.022 I2).
     {
       regionRequests = [];
       const {targetId, evaluate} = await openPage('/order');
       try {
-        await evaluate(`window.__SAME_DOC='live';document.querySelector('[data-testid="nav-home"]').click()`);
-        await new Promise((res) => setTimeout(res, 300));
+        const home = `document.querySelector('[data-testid="nav-home"]')`;
+        await evaluate(`window.__SAME_DOC='live'; ${home}.focus()`);
+        expect(await evaluate('window.__TX.viewCalls')).toBe(0);
+        await evaluate(`${home}.click(); ${home}.blur()`);
+        await fixtureReady({evaluate}, 'Home', 'document.querySelector("[data-testid=home-page]")');
         expect(await evaluate('location.pathname')).toBe('/');
         expect(await evaluate('document.querySelectorAll("[data-testid=featured-card]").length')).toBe(3);
 
-        // Sever network completely before pressing Back!
         offline = true;
         regionRequests = [];
         await evaluate('history.back()');
-        await new Promise((res) => setTimeout(res, 200));
+        await fixtureReady({evaluate}, 'Return to Order', 'document.querySelector("[data-testid=order-page]")');
+        expect(await evaluate(`document.activeElement === ${home}`)).toBe(true);
         const backRes = await evaluate(`(() => {
           const header = !!document.querySelector('[data-testid="site-header"]');
           const banner = !!document.querySelector('[data-testid="order-banner"]');
