@@ -2266,10 +2266,11 @@ and `app.json`. Put the purpose text in `apple.permissions`.
 | `device.health-write` | `NSHealthUpdateUsageDescription` |
 
 Use `device.photos-add` alone to save photos without requesting library
-read access. For HealthKit, the builder writes the selected descriptions
-to `Info.plist`. The app also needs the
-[HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit),
-which the builder does not generate.
+read access. When a selected iOS provider requires either health grant,
+the builder writes the corresponding purpose to `Info.plist` and requests
+the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
+Enable HealthKit for the App ID and regenerate the provisioning profile
+before signing. Background delivery requires a separate capability.
 
 Changing a selected purpose requires a new native release.
 
