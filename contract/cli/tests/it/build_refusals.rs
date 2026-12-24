@@ -585,7 +585,7 @@ component App:
         [("@exact/maps".into(), "core".into())]
     );
     contract::check_plan_target(&plan, "ios", None, &file).unwrap();
-    for target in ["android", "linux", "windows", "tvos", "web"] {
+    for target in ["android", "linux", "windows", "tvos"] {
         let saved = contract::check_plan_target(&plan, target, None, &file).unwrap_err();
         assert_eq!(saved[0].id, "contract-module-target-unsupported");
         let errors = diagnostics(&build(target), 1);
@@ -599,10 +599,52 @@ component App:
             "{errors:?}"
         );
     }
+    let layers = source.replace(
+        "onregionchange=moved",
+        r#"onregionchange=moved:
+        map-marker id="a" coordinate=MapCenter(latitude=10, longitude=20) label="$249"
+        if north > 0:
+          map-marker id="b" coordinate=MapCenter(latitude=10, longitude=21) label="$250""#,
+    );
+    app.write("app.contract", &layers);
+    assert!(String::from_utf8_lossy(&build("web").stdout).contains("styleUrl"));
+    app.write("app.json", r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"],"config":{"@exact/maps":{"styleUrl":"/style.json"}}}"#);
+    for target in ["ios", "macos", "web"] {
+        diagnostics(&build(target), 0);
+    }
+    let placed = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(placed.views.len(), 1);
+    use exact_module_schema::{local, Target};
+    let inspect = |plan, target| local::inspect(&app.0, plan, target).unwrap();
+    let web = inspect(&placed, Target::Web);
+    assert_eq!(web.surface.entries.first().unwrap().provider, "maplibre");
+    let camera = inspect(&plan, Target::Ios);
+    let full = inspect(&placed, Target::Ios);
+    assert_eq!(full.surface.entries.first().unwrap().provider, "mapkit");
+    assert!(camera.check(&full).is_err());
+    full.check(&camera).unwrap();
+    let bare_web = inspect(&plan, Target::Web);
+    let preview = layers.replace("component App:", "component Preview:");
+    let with_preview = |body| {
+        app.write("app.contract", &format!("{source}{body}\n{preview}"));
+        diagnostics(&build("web"), 0);
+        exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap()
+    };
+    let unused = with_preview("      if false:\n        Preview()\n");
+    assert_eq!(inspect(&unused, Target::Ios), camera);
+    assert_eq!(inspect(&unused, Target::Web), bare_web);
+    assert_ne!(bare_web.surface, web.surface);
+    assert_ne!(bare_web.implementations, web.implementations);
+    let used = with_preview("      Preview()\n");
+    assert_eq!(inspect(&used, Target::Web), web);
     plan.views[0].extension = plan.views[0].tag;
     let stale = contract::check_plan_target(&plan, "ios", None, &file).unwrap_err();
     assert_eq!(stale[0].id, "contract-use-standard-unavailable");
     for invalid in [
+        layers.replace("map-marker", "map-circle"),
+        layers.replace("zoom=12", "zoom=12 markers=[]"),
+        layers.replace("coordinate=", "typo="),
+        layers.replace("label=\"$249\"", "label=249"),
         source.replace("zoom=12", ""),
         source.replace("zoom=12", "zoom=\"near\""),
         source
@@ -612,4 +654,40 @@ component App:
         app.write("app.contract", &invalid);
         diagnostics(&build("ios"), 1);
     }
+}
+
+fn conditional_markers(name: &str, declarations: &str, members: &str) {
+    let app = App::new(name);
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"example.places","name":"Places"},"packages":["@exact/maps"]}"#,
+    );
+    app.write(
+        "app.contract",
+        &format!(
+            r#"use Map, MapCenter from "@exact/maps"
+{declarations}
+component App:
+  state show = true
+  derive point = MapCenter(latitude=10, longitude=20)
+  {members}
+  view:
+    map center=point zoom=12 width=300 height=320:
+      map-marker id="a" coordinate=point label="$249"
+      if show:
+        map-marker id="b" coordinate=point label="$250"
+"#
+        ),
+    );
+    contract::compile_path(&app.0.join("app.contract")).unwrap();
+}
+
+#[test]
+fn conditional_markers_with_fn_flat() {
+    conditional_markers("markers-fn", "fn flat(n: number) -> number = n", "");
+}
+
+#[test]
+fn conditional_markers_with_action_flat() {
+    conditional_markers("markers-action", "", "action flat:\n    show = false");
 }

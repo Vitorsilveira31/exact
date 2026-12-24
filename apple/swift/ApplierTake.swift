@@ -1,5 +1,6 @@
 import UIKit
 
+private func finishSelectPicks(_: some UIView) {}
 private func consumeSheetLayout(_: some UIView) -> Bool { false }
 private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
@@ -112,6 +113,7 @@ extension SessionView {
     drainImmediateCommands()
     syncScreenRequests(self)
     guard let raw = taken else {
+      if error.isEmpty, sequence == publication.sequence { finishSelectPicks(self) }
       if sequence == publication.sequence { settleSheetReturn(self, error.isEmpty) }
       if sequence == publication.sequence { completeModuleCommands(self, error.isEmpty) }
       guard hatchSessionAlive(self, session) else { return }

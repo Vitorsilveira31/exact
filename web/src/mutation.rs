@@ -635,7 +635,9 @@ pub(crate) fn script(
     } else {
         // Document metadata has no cold child in the keyed pane.
         let head = pick(crate::head::enabled(plan), "if(parent.children.length!==rows.length)rows=rows.filter(row=>!row.attrs?.['data-head']);");
-        let rows = crate::viewport_list::adopt_rows(plan, development, startup);
+        // The fragment's stylesheet and scripts are siblings of its rows.
+        let filter_root = startup || census.fragment.is_some();
+        let rows = crate::viewport_list::adopt_rows(plan, development, filter_root);
         format!("function adopt(parent,rows){{{head}{rows}node.dataset.k=row.key;{adopt_site}if(row.children{descend})adopt(node,row.children);}});}}")
     };
     if f.replies.atoms {

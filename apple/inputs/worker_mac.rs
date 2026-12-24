@@ -345,7 +345,12 @@ pub(super) struct WindowRequests {
     projected_shortcut: Option<u64>,
     pub(super) probe_press: bool,
     in_flight: bool,
-    #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
+    #[cfg(any(
+        exact_mac_selection,
+        exact_mac_replacements,
+        exact_composition,
+        exact_select_control
+    ))]
     pub(super) input_through: Option<u64>,
 }
 
@@ -441,13 +446,19 @@ impl WorkerCore {
         }
         // Command-only turns can wake AppKit before the mailbox is drained.
         // Cover only inputs consumed by this projection, never newer queued edits.
-        #[cfg(any(exact_mac_selection, exact_mac_replacements, exact_composition))]
+        #[cfg(any(
+            exact_mac_selection,
+            exact_mac_replacements,
+            exact_composition,
+            exact_select_control
+        ))]
         if let Some(through) = self.requests.input_through.take() {
             let mut meta = self.meta.0.lock().unwrap();
             let pending = meta.appkit.edits.len();
             meta.appkit.settle_edits(through);
             // A handler can leave the binding unchanged. AppKit still owes the held write.
-            if cfg!(exact_composition) && meta.appkit.edits.len() < pending {
+            let held = cfg!(any(exact_composition, exact_select_control));
+            if held && meta.appkit.edits.len() < pending {
                 let wake = meta.wake.clone();
                 drop(meta);
                 if let Some(wake) = wake {

@@ -1,103 +1,13 @@
-import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
-import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {documentFor} from './routes-publication.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {expect, test} from 'bun:test';
+import {join} from 'node:path';
+import {doubled, heading, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
-const root = resolve(import.meta.dir, '../..');
-let browser, dir;
+const {newPage, publish, published} = publishedPages();
 
-beforeAll(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'exact-published-pages-'));
-  browser = await suiteBrowser();
-});
-afterAll(async () => {
-  await browser?.close();
-  if (dir) rmSync(dir, {recursive: true, force: true});
-});
-
-function publish(name, source, ...flags) {
-  const app = join(dir, name), out = join(app, flags.join('') || 'release');
-  mkdirSync(app, {recursive: true});
-  copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
-  writeFileSync(join(app, 'app.contract'), source);
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
-    '--out', out, '--json', ...flags], {cwd: root});
-  expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
-  return out;
-}
-
-// Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
-// an error.
-function published(title, name, source, path, check) {
-  test(title, async () => {
-    for (const dev of [false, true]) {
-      const site = publish(name, source, ...(dev ? ['--dev'] : []));
-      const routes = Bun.file(join(site, 'routes.json'));
-      const table = await routes.exists() ? await routes.json() : [{pattern: '/', document: 'index.html'}];
-      const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
-        const {pathname} = new URL(request.url);
-        const file = Bun.file(join(site, /\.\w+$/.test(pathname) ? pathname : documentFor(table, pathname).document));
-        return await file.exists() ? new Response(file) : new Response(null, {status: 404});
-      }});
-      const context = await browser.newContext(), page = await context.newPage(), errors = [];
-      page.setDefaultTimeout(5000);
-      page.on('pageerror', error => errors.push(error.message));
-      try {
-        await page.goto(new URL(path, server.url).href);
-        await check(page, dev ? 'development' : 'release');
-        expect(errors).toEqual([]);
-      } finally {
-        await context.close();
-        server.stop(true);
-      }
-    }
-  }, 120000);
-}
-
-const heading = (page, name) => page.getByRole('heading', {name, exact: true}).waitFor();
-const rows = page => page.getByTestId('row').allTextContents();
-
-// A release gives a route its own file only when that saves enough.
-const prose = Array.from({length: 45}, (_, i) =>
-  `        text "Paragraph ${i}, long enough for a route to get a file of its own."`).join('\n');
-const sections = (shared, second) => `
-component App:
-  state count = 0
-  action next:
-    count = count + 1
-  action follow(url: string):
-    nav = go(nav, url)
-  view:
-    column navigationKey=\`\${top(nav).id}\` navigate=follow:
-${shared}
-      if top(nav).name == "home":
-        h1 "Home"
-        link "Second" href="/second"
-        button "Next" press=next
-        text \`\${count}\` testId="count"
-${prose}
-      if top(nav).name == "second":
-        h1 "Second"
-        link "Home" href="/"
-        button "Next" press=next
-${second}
-${prose}
-`;
-const requested = `routes nav:
-  home "/"
-  second "/second" render=request
-  notfound render=build
-`;
 const depth = '      text `Depth ${depth(nav)}`';
 const repeated = `        for i in range(3) key=i:
           text \`\${count}\` testId="row"`;
-
 const boxed = `        column:\n${repeated.replaceAll(/^/gm, '  ')}`;
-const tabbed = routes => routes.replace('home', 'tab home').replace('second', 'tab second');
-const doubled = source => source.replace('  action next', '  derive double = count * 2\n  action next');
 const mark = `component Mark(words: string):
   view:
     text words testId="row"
@@ -1285,7 +1195,7 @@ for (const [what, history, guard, initial, from, shown, to] of [
   ['reads the fragment of its address in the hash', 'hash', 'fragment(top(nav)) != ""', '/', '/around#/private#part', 'private', '/around#/private#part'],
   ['changes the address it owns', 'document', '"no" == "yes"', '/private', '/private#part', 'login', '/login?next=%2Fprivate%23part'],
 ]) test(`a guard of an embedded app ${what}`, async () => {
-  const site = publish('guard-embed', `routes nav:
+  const {site} = publish('guard-embed', `routes nav:
   home "/"
   private "/private"
     when ${guard} else redirect login
@@ -1302,7 +1212,7 @@ component App:
       new Response(`<div id="host"></div><script type="module">import {mount} from '/index.js';
 mount(document.getElementById('host'), {initialUrl: '${initial}'});</script>`, {headers: {'content-type': 'text/html'}});
   }});
-  const page = await browser.newPage();
+  const page = await newPage();
   try {
     await page.goto(new URL(from, server.url).href);
     await heading(page, shown);

@@ -26,16 +26,21 @@ On **iOS, Android, macOS and Linux**, Contract can call
   can also record video with sound through [`@exact/media`](#exactmedia)
   and call `scheduleLocal`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- Standalone macOS and Linux apps without collections can call
-  `scheduleLocal`. On Linux, omit the app worker, `host.linux.updates`
+- Standalone macOS apps without collections can call `scheduleLocal`.
+- On Linux, ordinary apps and device-local collections can call
+  `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
 
 Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit and [translate text](#exacttranslation) on the device. On iOS,
 the app must also omit Canvas drawers and `worlds`.
 
+On **Windows**, Contract cannot call any standard package.
+
 For other device features, check the [built-ins](BUILTINS.md) or supply
-an [app-owned module](AUTHORING.md) for each target.
+an [app-owned module](AUTHORING.md) for each target. The built-ins table
+omits Windows. Run `exact check windows` to find unsupported built-ins
+in your app.
 
 When `exact check ios` reports `modules.send`, it names each operation
 the host cannot run, even if you imported it under an alias. Adding a
@@ -58,9 +63,9 @@ Check each package's entry for browser requirements.
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
-| [`@exact/maps`](#exactmaps) | Pan and zoom a map and read its bounds | Refused |
+| [`@exact/maps`](#exactmaps) | Draw routes, areas and markers and read the visible bounds | `Map` with MapLibre GL JS |
 | [`@exact/media`](#exactmedia) | Record audio or video and take photos | `startAudioRecording`, `stopAudioRecording`, `audioLevel`, `takePhoto` |
-| [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
+| [`@exact/notifications`](#exactnotifications) | Local reminders and push notifications | `scheduleLocal`, `cancelLocal`, `subscribePush`, `unsubscribePush`, `pushEvents` |
 | [`@exact/oauth`](#exactoauth) | OAuth 2.0 and OpenID Connect | Refused |
 | [`@exact/photos`](#exactphotos) | Pick photos and videos | `pickMedia` |
 | [`@exact/sign-in`](#exactsign-in) | Sign in with Apple or Google | `signInWithApple` and `signInWithGoogle` with the provider's SDK, plus `getAppleCredentialState` |
@@ -111,9 +116,9 @@ data guide](../web/DATA.md).
 
 For `app.contract`, `exact check` compares the operations the app calls
 with the grants, settings and permissions in `app.json`. It checks each
-of `web`, `ios`, `macos`, `android` and `linux` listed under `host`, even
-if the host's settings are empty. Run `exact check web`, for example,
-to check only the web.
+of `web`, `ios`, `macos`, `android`, `linux` and `windows` listed under
+`host`, even if the host's settings are empty. Run `exact check web`, for
+example, to check only the web.
 
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
@@ -182,7 +187,7 @@ fails with `GrantDenied`.
 
 ### `@exact/background`
 
-All five targets refuse these Contract calls. Separately, a standalone
+All six targets refuse these Contract calls. Separately, a standalone
 iOS build can register [background tasks](../contract/reference/APP-JSON.md#system-integration)
 from `background_tasks` in `app.json`. Registration does not make
 `registerSync` or `requestSync` callable.
@@ -199,18 +204,21 @@ from `background_tasks` in `app.json`. Registration does not make
 `{ supported: bool, lifetime: "system-relaunch" | "while-running" | "none", minRecurringIntervalMs?: number, reason?: string }`.
 `TransferReceipt` is `{ transferId: string, bytesTransferred: number }`.
 Android and the web exclude `enqueueTransfer` with
-`contract-module-target-unsupported`. On iOS, macOS and Linux the check
-reports `manifest-grant-scope-owed` because the manifest cannot scope a
-standard package grant to an origin.
+`contract-module-target-unsupported`. On iOS, macOS, Linux and Windows
+the check reports `manifest-grant-scope-owed` because the manifest cannot
+scope a standard package grant to an origin.
 
 ### `@exact/clipboard`
 
-All five targets accept `writeText` as a statement. Only the web also
-supports `readText` and `writeHtml`. The latter sanitizes the HTML,
-writes it with a plain-text copy and returns the sanitized HTML. The HTML
-keeps `ruby`, `rt` and `rp` without their attributes. The plain text omits
-the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes as
-`日` into a plain-text field.
+The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
+Windows refuses it. Use the [`copyText` built-in](BUILTINS.md#copy-text)
+with the `clipboard.write` grant on Windows.
+
+Only the web supports `readText` and `writeHtml`.
+`writeHtml` sanitizes the HTML, writes it with a plain-text copy and
+returns the sanitized HTML. The HTML keeps `ruby`, `rt` and `rp` without
+their attributes. The plain text omits the contents of `rt` and `rp`, so
+`<ruby>日<rt>ひ</rt></ruby>` pastes as `日` into a plain-text field.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -221,7 +229,7 @@ the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes as
 
 `ClipboardText` is `{ text: string? }`, with no text when the clipboard
 is empty. Call `readText` from an action that a person starts, such as a
-button press. All five targets refuse the `writePng` import with
+button press. All six targets refuse the `writePng` import with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 
 ### `@exact/device`
@@ -305,7 +313,7 @@ Web only. Removes focus from a text field in the app.
 
 ### `@exact/local-auth`
 
-All five targets refuse the biometric and device passcode operations.
+All six targets refuse the biometric and device passcode operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -317,7 +325,7 @@ where `biometry` is `"none"`, `"weak-class2"` or `"strong-class3"`.
 
 ### `@exact/local-server`
 
-All five targets refuse the listener operations.
+All six targets refuse the listener operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -411,20 +419,32 @@ from a clone of Exact. The
 [simulator build plan](AUTHORING.md#build-for-a-phone) lists other features
 that prevent linking.
 
-Other targets refuse any import from `@exact/maps`, including a type alone.
-To draw routes and areas under tappable markers on the web,
-[install the app-owned maps view](AUTHORING.md#draw-routes-and-areas-on-the-web).
+On the web, run `npm install maplibre-gl@5.24.2` in the app and set
+`"config": { "@exact/maps": { "styleUrl": "/style.json" } }` in `app.json`.
+Serve your [style](https://maplibre.org/maplibre-style-spec/) and its tile sources.
+The browser needs WebGL 2 and permission to run blob workers.
+Other targets refuse the package by name.
 
 ```contract
 use Map, MapCenter, MapRegion from "@exact/maps"
 
 component App:
   state north = 0
+  state selected = "Choose a price"
+  derive a = MapCenter(latitude=37.78, longitude=-122.42)
+  derive b = MapCenter(latitude=37.78, longitude=-122.40)
+  derive c = MapCenter(latitude=37.80, longitude=-122.42)
+  action select(id: string):
+    selected = id
   action moved(region: MapRegion):
     north = region.bounds.north
   view:
     column:
-      map center=MapCenter(latitude=37.78, longitude=-122.42) zoom=12 width="100%" height=320 onregionchange=moved
+      map center=a zoom=12 width="100%" height=320 onregionchange=moved markerpress=select unavailable=select:
+        map-polygon id="area" coordinates=[a, b, c] color="#164985" fillColor="#64b5f680" width=2 zIndex=0
+        map-polyline id="metro" coordinates=[a, b] color="#d42e12" width=4 zIndex=1
+        map-marker id="flat" coordinate=a label="$249"
+      text selected
       text `North: ${north}`
 ```
 
@@ -449,6 +469,19 @@ antimeridian, `east` is less than `west`.
 Filtering places or changing the padding preserves a pan. The bounds
 describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
+
+Keep each `id` unique within its kind. Keep it stable to edit a child in
+place. Put an `if` around one child to hide or show it. For a list from
+data, bind `polylines`, `polygons` or `markers` to a list of `MapPolyline`,
+`MapPolygon` or `MapMarker` records with the same fields.
+
+Use two distinct points for a line and three for a polygon. The map closes
+the polygon. Use positive widths in logical pixels and `#rrggbb` or
+`#rrggbbaa` colors. Higher `zIndex` draws later. Ties follow list order,
+polygons first. Markers sit above both and send their ID to `markerpress`.
+Invalid data on first use prevents the map from opening. Once the map is
+open, an invalid center or child sends a message to `unavailable` and
+leaves the last valid map in place.
 
 ### `@exact/media`
 
@@ -577,16 +610,21 @@ component App:
 
 ### `@exact/notifications`
 
-The web supports local reminders and Web Push. Standalone macOS and Linux
-apps without collections support `scheduleLocal`. On Linux, keep the app
-logic in Contract. Omit `app.ts`, `app.ibc`, the Rust worker,
-`host.linux.updates` and `host.linux.drawing`. Standalone iOS apps without
+The web supports local reminders and Web Push. Standalone macOS apps
+without collections support `scheduleLocal`. Linux also supports device-local
+collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
+`host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
+calls such as `startActivity`. Linux reminder windows also exclude command
+controls such as checkboxes and shortcuts, clipboard writes, `exactPage`,
+network requests, remote images and other native modules or views.
+Standalone iOS apps without
 collections, Canvas drawers or `worlds` support both `scheduleLocal` and
 registration with Apple Push Notification service (APNs).
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
-| `scheduleLocal` | `id: string`, `title: string`, optional `body: string` and `requestPermission: bool` | none | `notifications.deliver` |
+| `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool` and `tapUrl: string` (Linux) | none | `notifications.deliver` |
+| `cancelLocal` | `id: string` (Linux) | none | `notifications.deliver` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 
@@ -610,8 +648,8 @@ without asking. The person can change a prior denial in system or site
 settings. On the web, use a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static)
 with support for page notifications. Apple uses the app's
 [notification authorization](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter/requestauthorization%28options%3Acompletionhandler%3A%29).
-The notification belongs to the current session. Closing it removes
-the notifications it posted.
+The notification belongs to the current session. On Linux, installed apps
+can leave reminders with a destination on screen after the session ends.
 
 On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
 takes the title and optional body. The desktop controls whether to
@@ -621,10 +659,23 @@ portal fails the call with `Unavailable` and an explicit denial with
 
 Use an id with at least one non-whitespace character. The id, title and
 body must be free of null characters. Reuse the exact id to replace a
-reminder. If an action posts the same id several times, only the last
-valid post goes to the portal. Each session can post up to 128 distinct
-ids and requests their removal on exit. Linux does not deliver clicks or
-support push registration.
+reminder. For each id in an action, only the last valid post or
+cancellation goes to the portal. Each session can post up to 128 distinct
+ids. Linux does not support push registration.
+
+On Linux, pass `tapUrl=path("note", note.id)` to open a declared route
+when the user clicks the reminder. A running app presents its window
+and handles the path as an external navigation. Install the Debian
+package for launch after exit. Its desktop entry and D-Bus service
+open the app directly at the path. This requires xdg-desktop-portal
+1.20 or later. Each click target works once. If an upgrade removed the
+destination, the app launches at its start page. On exit, the app withdraws
+reminders without a destination and all reminders from uninstalled builds.
+
+To dismiss a Linux reminder, import `cancelLocal` from the same package
+and call `cancelLocal(id="review")`. It uses the same grant and withdraws
+only the current session's post. An unknown or already withdrawn id has
+no effect. The app can reuse the id to post again.
 
 In `exact test`, put `prefer permission.notifications granted` or
 `prefer permission.notifications denied` before the step that calls
@@ -709,7 +760,7 @@ The other fields are strings. Read `title`, `body`, `tag`, `action`,
 
 ### `@exact/oauth`
 
-All five targets refuse the OAuth sign-in and refresh operations.
+All six targets refuse the OAuth sign-in and refresh operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -726,7 +777,7 @@ to an origin. For an app that signs in to its own backend, see the
 
 On the web, use `pickMedia` to let the user choose photos and videos.
 The browser picker returns only the selected files. `exact check web`
-refuses `queryLibrary` even with the `photos.library` grant. The four
+refuses `queryLibrary` even with the `photos.library` grant. The five
 native targets refuse both calls.
 
 | Operation | Options | Result | Grants |
@@ -839,7 +890,7 @@ and display a reply only if its ID matches the current visit.
 
 ### `@exact/webview`
 
-All five targets refuse the storage partition operations.
+All six targets refuse the storage partition operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|

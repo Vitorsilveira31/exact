@@ -104,12 +104,15 @@ pub(super) fn name_guards<'a>(plan: &'a Plan<'_>) -> &'a NameGuards {
     })
 }
 
-/// Whether only one route shows an arm. Any other arm counts as shown by several.
-pub(crate) fn one_page(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> bool {
+/// The only route that can show this arm, if a guard identifies one.
+pub(crate) fn one_page<'a>(plan: &'a Plan, arm: Option<exact_plan::ArmsId>) -> Option<&'a str> {
     let guards = &name_guards(plan).one_page;
-    plan.lexical_arms(arm).into_iter().any(|(arm, region)| {
-        guards.contains_key(&region.0) && plan.region(region).arms.iter().next() == Some(arm)
-    })
+    plan.lexical_arms(arm)
+        .into_iter()
+        .find_map(|(arm, region)| {
+            let name = guards.get(&region.0)?;
+            (plan.region(region).arms.iter().next() == Some(arm)).then_some(name.as_str())
+        })
 }
 
 /// Whether every route shows a list. A guard on the route that `one_page` does not know counts
