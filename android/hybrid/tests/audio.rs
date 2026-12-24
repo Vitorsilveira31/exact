@@ -242,6 +242,54 @@ component App
     }
 }
 
+#[cfg(all(exact_native, exact_audio))]
+#[test]
+fn an_inspector_leaves_the_sound_under_it_playing() {
+    let mut session = boot(
+        r#"routes nav
+  home "/"
+    detail "/detail"
+      info "/detail/info"
+
+component App
+  view
+    main width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` navigationSplit="split" position="absolute" inset=0
+            text "Library"
+        if e.name == "detail"
+          column navigationKey=`${e.id}` position="absolute" inset=0
+            audio "assets/song.mp3" autoplay=true
+        if e.name == "info"
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true position="absolute" inset=0
+            text "Information"
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    let mut list = |session: &mut Session| {
+        let delta = session.take_and_acknowledge_delta().unwrap();
+        mirror.apply(&delta).audio
+    };
+    list(&mut session);
+    let wide = Viewport {
+        width: 1024.0,
+        height: 810.0,
+        font: 16.0,
+    };
+    assert!(session.resize(wide, SafeAreaInsets::default(), 10));
+    assert!(session.open_url_at("/detail", 20));
+    assert_eq!(list(&mut session).expect("the sound mounts").len(), 1);
+    assert!(session.open_url_at("/detail/info", 30));
+    let entries = session.snapshot().entries();
+    let inspector = exact_scene::Presentation::Inspector as u32;
+    assert!(entries
+        .iter()
+        .any(|(entry, _)| entry.presentation == inspector));
+    assert_eq!(list(&mut session), None, "nothing changed for the sound");
+}
+
 #[cfg(all(exact_native, exact_audio, exact_dialogs))]
 #[test]
 fn a_sound_in_a_dialog_plays_while_the_dialog_is_open() {

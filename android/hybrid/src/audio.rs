@@ -19,9 +19,11 @@ fn page_covered(snapshot: &Snapshot, node: u32) -> bool {
     let above = || std::iter::successors(Some(node), |&id| snapshot.parent(id));
     let page = above().find_map(|id| entries.iter().find(|entry| entry.node == id));
     let group = page.map_or(0, |page| page.modal_group);
+    // An inspector that no column holds is a sheet.
+    let sheets = [Presentation::Sheet as u32, Presentation::Inspector as u32];
     let sheet = |of: u32| {
         let mut own = entries.iter().filter(|entry| entry.modal_group == of);
-        own.any(|entry| entry.presentation == Presentation::Sheet as u32)
+        own.any(|entry| sheets.contains(&entry.presentation))
     };
     let pages = entries
         .iter()
