@@ -291,6 +291,22 @@ component App:
 
 From the default to the largest text size on iOS 27.3, the `1em` badge grows from 17 to 53 points with `-exact-headline` and from 12 to 43 with `-exact-caption1`.
 
+## Spacing that follows text direction
+
+Use `padding-inline` and `margin-inline` to give both sides one value or to set the start and end separately. Start is left in `ltr` and right in `rtl`. Each element inherits `direction` unless it sets its own.
+
+```contract
+component App:
+  view:
+    column direction="rtl":
+      column padding-inline="12px 4px" margin-inline-start=8:
+        text "Account"
+```
+
+The inner column has 12px of padding and 8px of margin on the right, with 4px of padding on the left. Changing the outer column to `direction="ltr"` swaps the sides.
+
+To set one side, use `padding-inline-start`, `padding-inline-end`, `margin-inline-start` or `margin-inline-end`. For a positioned element, use `inset-inline-start` or `inset-inline-end`. Keep each pair in one coordinate system. For example, `margin-inline-start` can share an element with `margin-top`, but either `margin-left` or `margin-right` could address the same edge.
+
 ## Calculated sizes, padding and offsets
 
 On iOS, macOS and Android, use one changing number followed by `px` in a `calc()`, `min()` or `max()` template. This works for width, height, their minimum and maximum values, padding and the four offsets. You can pass the result through a component prop or return it from a helper.

@@ -5,6 +5,13 @@ use contract_lower::style_names::STYLE_NAMES;
 use exact_core_plan::native_tables::NativeTables;
 use exact_kernel_style::StyleCodec;
 
+/// A host whose presenter draws vertical paragraphs.
+static VERTICAL_TEXT: NativeTables = {
+    let mut tables = NativeTables::UIKIT_TEST;
+    tables.vertical_text = true;
+    tables
+};
+
 fn authored(property: &str) -> String {
     match property {
         "::placeholder color" => "input aria-label=\"Field\" placeholder=\"Example\" testId=id\n      ::placeholder\n        color=value".into(),
@@ -255,18 +262,19 @@ fn generated_prop_fed_styles_have_inline_plan_and_scene_semantics() {
             if let (Outcome::Accepted(compiled), Outcome::Accepted(inline)) = &pair {
                 let settled = |plan: &exact_plan::Plan| -> Result<_, String> {
                     let plan = plan.redecode().unwrap();
-                    let runner =
-                        if matches!(property, "transform-origin" | "rotate" | "user-select") {
-                            Runner::boot_native(
-                                plan,
-                                StubData,
-                                Default::default(),
-                                "/",
-                                &NativeTables::UIKIT_TEST,
-                            )?
-                        } else {
-                            boot(plan)?
-                        };
+                    let native: Option<&'static NativeTables> = match property {
+                        "transform-origin" | "rotate" | "user-select" => {
+                            Some(&NativeTables::UIKIT_TEST)
+                        }
+                        "writing-mode" => Some(&VERTICAL_TEXT),
+                        _ => None,
+                    };
+                    let runner = match native {
+                        Some(native) => {
+                            Runner::boot_native(plan, StubData, Default::default(), "/", native)?
+                        }
+                        None => boot(plan)?,
+                    };
                     let rows = ["a", "b"]
                         .map(|id| {
                             let view = find_by_test_id(&runner, id)?;
