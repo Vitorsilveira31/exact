@@ -681,6 +681,7 @@ fn moving_stack(plan: &Plan) -> bool {
 
 pub(crate) fn stateful(plan: &Plan) -> bool {
     session_state(plan)
+        || crate::page_scroll::offset(plan)
         || enabled(plan) && {
             let reads = reached(plan);
             reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)
@@ -943,6 +944,13 @@ pub(crate) fn call(
         Fragment => format!("{}[5]", pop(stack)?),
         _ => return Err(format!("route {f:?} standard function")),
     })
+}
+
+/// Whether the stack can hold two visits. A direct load can include a parent visit even when no
+/// action moves the stack.
+pub(crate) fn layered(plan: &Plan) -> bool {
+    let parent = stack_parent(plan);
+    reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some())
 }
 
 // A direct load can include a parent or another tab even without a navigation action.

@@ -446,16 +446,9 @@ fn a_routed_local_read_is_keyed_only_without_a_route_session() {
     let session = publish("session", &source);
     assert!(session.contains("function routeGates(){for"));
     assert!(!session.contains("familyRows"));
-    // Any action beside a second page needs the session for the page below. Without actions,
-    // the read's argument comes from the other read.
-    let (state, view) = source.split_once("  action pick").unwrap();
-    let (_, view) = view.split_once("  view:\n").unwrap();
-    let still = format!("{state}  view:\n{view}")
-        .replace("  state query = \"red\"\n", "")
-        .replace("query=query", "query=(session ? \"red\" : \"blue\")")
-        .replace("      button \"Blue\" press=pick(\"blue\")\n", "")
-        .replace("      button \"Green\" press=pick(\"green\")\n", "")
-        .replace("      button \"Refresh\" press=again\n", "")
+    // Without a guard or a link, a second address still opens above the first, so its page has
+    // a session that covers the one below.
+    let two = source
         .replace(" pending=Waiting", "")
         .replace("    when session else redirect home\n", "")
         .replace("      link \"Cards\" href=\"/cards\"\n", "")
@@ -467,7 +460,20 @@ fn a_routed_local_read_is_keyed_only_without_a_route_session() {
             "",
         )
         .replace("text url", "text \"Missing\"");
-    let still = publish("still", &still);
+    let covers = publish("two", &two);
+    assert!(covers.contains("function routeGates(){for"));
+    assert!(!covers.contains("familyRows"));
+    // A page that shows the top visit alone covers none and has no session, so the read compares
+    // its own arguments.
+    let top = two
+        .split_once("component Home:")
+        .unwrap()
+        .0
+        .replace(" Home render", " render")
+        .replace(" Cards render", " render")
+        .replace(" Missing render", " render")
+        .replace("outlet", "text top(nav).name testId=\"screen\"");
+    let still = publish("top", &top);
     assert!(!still.contains("routeGates"));
     assert!(still.contains("function familyRows("));
 }
