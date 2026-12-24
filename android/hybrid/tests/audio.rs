@@ -158,6 +158,10 @@ component NotFound
     let (revision, node, generation) = remove.unwrap();
     assert!(session.press(revision, node, generation, 60));
     assert_eq!(next(&mut session).0, Some(vec![wind.clone()]));
+
+    // A whole frame repeats the list although no sound changed.
+    assert!(session.set_dark(true));
+    assert_eq!(next(&mut session).0, Some(vec![wind.clone()]));
 }
 
 /// A frame that only moves nodes has a short form without the list.
