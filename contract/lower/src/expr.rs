@@ -316,14 +316,14 @@ fn emit(
         Expr::Hole(span) => {
             return err(
                 "lower-typed-hole",
-                "typed hole `?` cannot be lowered into a plan (`P13`)",
+                "typed hole `?` cannot be lowered into a plan",
                 *span,
             )
         }
         Expr::OutcomeIs { span, .. } => {
             return err(
                 "lower-unexpanded-outcome",
-                "`is` outcome test survived into lowering (`P13`)",
+                "`is` outcome test survived into lowering",
                 *span,
             )
         }

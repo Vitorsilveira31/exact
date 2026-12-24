@@ -460,7 +460,9 @@ than the beta still needs that reason answered.
   vertical writing modes (`vertical-rl`/`vertical-lr`), orthogonal items, native `min-content`/
   `max-content`/`fit-content`/`stretch`, `LastBaseline`, clearing `<br>`, `display: flow-root`,
   multi-occurrence/unknown named grid lines, and abspos self-alignment (`49 -> 345 / 1,056` WPT
-  matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`).
+  matches, `0` differs against pinned `HeadlessChrome/156.0.8078.4`). The owner waiver of
+  2026-12-23 admits `min-content`, `max-content` and `fit-content` as Contract bounds
+  on width and height on every host. Contract still refuses `stretch` as a size.
 - **Option B `exact2` parity recovery, session `LayoutEnv`/foldable posture, multiline `textarea`, and `apps/duo-lab` / `apps/caltrain` parity**
   ([LLP 1245](../llp/1245-exact2-regression-recovery-and-defect-verification.rfc.md),
   [LLP 1245.000](../llp/1245.000-content-owners-local-safe-areas-and-duo-posture.rfc.md) `S1`–`S4`;
