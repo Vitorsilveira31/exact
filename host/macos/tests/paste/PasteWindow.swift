@@ -184,25 +184,27 @@ extension ExactMacAppDelegate {
       settle("\(label) text") { editor.string == typed && text("\(label)State") == typed }
 
       if find("html") != nil {
-        func put(_ text: String, _ html: String) {
-          board.clearContents()
-          board.setString(text, forType: .string)
-          board.setString(html, forType: .html)
+        func putPage(_ words: String, _ html: String) {
+          put {
+            board.setString(words, forType: .string)
+            board.setString(html, forType: .html)
+          }
         }
-        func heard(_ html: String, _ text: String, _ action: Selector = #selector(NSText.paste(_:)))
-        {
-          _ = paste(editor, text, files: 0, with: action)
+        func heard(
+          _ html: String, _ words: String, _ action: Selector = #selector(NSText.paste(_:))
+        ) {
+          _ = paste(editor, words, files: 0, with: action)
           settle("\(label) insert") { text("\(label)State") == editor.string }
           guard text("html") == html else {
             fatalError("\(label) expected \(html), heard \(text("html"))")
           }
         }
-        put("日本", "<b>日本</b>")
+        putPage("日本", "<b>日本</b>")
         heard("<b>日本</b>", "日本")
         heard("none", "日本", #selector(NSTextView.pasteAsPlainText(_:)))
-        put("largest page", String(repeating: "a", count: 1 << 20))
+        putPage("largest page", String(repeating: "a", count: 1 << 20))
         heard("1048576", "largest page")
-        put("larger page", String(repeating: "a", count: (1 << 20) + 1))
+        putPage("larger page", String(repeating: "a", count: (1 << 20) + 1))
         heard("none", "larger page")
         put { board.setString("words", forType: .string) }
         heard("none", "words")
