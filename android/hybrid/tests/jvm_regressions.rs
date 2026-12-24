@@ -1436,6 +1436,12 @@ fn audio_mixes_before_replacement_and_retires_pending_starts() {
     run_provider("audio", "Audio");
 }
 
+#[test]
+#[ignore = "compiles the installed MIDI provider against controllable Android devices"]
+fn midi_notes_keep_their_time_across_split_and_running_messages() {
+    run_provider("midi", "Midi");
+}
+
 fn run_provider(module: &str, provider: &str) {
     let name = provider.to_ascii_lowercase();
     let package = module.replace('-', "_");
@@ -1456,6 +1462,8 @@ fn run_provider(module: &str, provider: &str) {
     );
     if name == "audio" {
         sources.push(hybrid.join("tests/jvm/speech/Context.kt"));
+    }
+    if name != "speech" {
         sources.push(hybrid.join("tests/jvm/speech/Looper.kt"));
     }
     let jar = stage.0.join("provider.jar");

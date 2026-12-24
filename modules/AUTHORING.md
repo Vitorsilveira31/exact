@@ -114,6 +114,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | `camera` | iOS, macOS, web | `media.camera` | `NSCameraUsageDescription` |
 | `contacts` | iOS, macOS | `contacts.read` | `NSContactsUsageDescription` |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
+| [`midi`](#read-notes-from-a-midi-keyboard) | Standalone iOS, Android, web | `device.midi` | None |
 | `reminders` | iOS 17+, macOS 14+ | `reminders.write` | `NSRemindersFullAccessUsageDescription` |
 | `scanner` | iOS, macOS | None for image bytes | None |
 | `speech` | iOS, macOS | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription` |
@@ -173,12 +174,73 @@ increase within a session and may skip values. Read `transportTime()` for
 the take number and its playback position in milliseconds. The clock
 holds at the end. `stopTransport()` clears both values to zero. The
 position measures progress through the audio buffer. Output latency
-varies by device and route.
+varies by device and route. `startClockMs` tells when the first frame
+of the take reached the output, on the device's steady clock and as the
+platform reports it. It is `none` until the platform has a reading, a
+few frames into the take, and stays after the end. A very short take,
+or one during which the app was too busy to look, can end without one.
+If playback stalls, the value moves along with the sounds that follow.
 
 On iOS, playback uses the app's current audio session. The default
 [`soloAmbient` category](https://developer.apple.com/documentation/avfaudio/avaudiosession/category-swift.struct/soloambient)
 respects Silent mode. If the engine stops before playback finishes,
 the clock resets to zero.
+
+### Read notes from a MIDI keyboard
+
+Run `exact module install midi` for standalone iOS, Android or web and
+add `device.midi` to `grants` in `app.json`. The app decides which
+keyboards to hear and reads the notes at its own pace. Each note carries
+the time that the MIDI driver gave it, so the pace does not change the
+score.
+
+The [play-along example](schema/src/local/install/midi/play-along.contract)
+starts a take of the [audio module](#schedule-short-sounds) and shows how
+far into the take each note was played.
+
+```text
+task listen when open:
+  every(50, read)
+action read:
+  if !pending(heard):
+    send clock = transportTime()
+    send heard = readMidi()
+```
+
+Keep the `pending(heard)` test. A read takes the waiting notes with it, and
+a second `send` drops the answer to the first.
+
+- `openMidi()` answers `granted`, `denied` or `unavailable`. Call it from
+  a button press, since a browser asks the user. A browser without
+  [Web MIDI](https://developer.mozilla.org/en-US/docs/Web/API/Web_MIDI_API),
+  such as Safari, and a device without MIDI answer `unavailable`. On the
+  web use HTTPS or localhost.
+- `connectInput(id=…)` starts listening to an input and answers whether it
+  could. It stays connected until `disconnectInput(id=…)`. Connect as many
+  as you like. Declare the mutation `queue`, or a second `send` cancels a
+  connection that is still opening.
+- `readMidi()` returns the inputs that are present now and the notes since
+  the last read. A note has its `input`, a `channel` from 1 to 16, a `note`
+  from 0 to 127, where 60 is middle C, a `velocity`, `down` and `clockMs`.
+- `closeMidi()` stops all of it.
+
+`clockMs` and the `startClockMs` of `transportTime()` read the same clock.
+Subtract them to place a note in the take. For example, a note at 1012 with
+a start of 500 was played 512 milliseconds into the take. A note from
+before the take is negative, and one after its end is later than the
+duration. Compare against `startClockMs` and not `timeMs`, which moves on
+while you read. An audio module installed before this field was added
+needs the new files. Take `local/audio` out of `packages`, move
+`modules/audio` away and install it again.
+
+Up to 512 notes wait for a read. Later ones are left out and counted in
+`missed`. Treat every held note as released when `missed` is not zero.
+When a keyboard is unplugged or disconnected during a held note, the read
+returns one release for each key still down, with a velocity of zero.
+
+The module lists USB keyboards, and Bluetooth keyboards that the system
+is already connected to. It does not pair a Bluetooth keyboard, send MIDI or
+report pedals and other controllers.
 
 ### Draw routes and areas on the web
 
