@@ -46,8 +46,10 @@ fn window_flags_are_independent_and_opt_in() {
     };
     for window in [
         json!({}),
-        json!({"keepRunning":false, "compactToolbar":false}),
+        json!({"keepRunning":false, "compactToolbar":false, "hiddenTitle":false}),
         json!({"keepRunning":true}),
+        json!({"hiddenTitle":true}),
+        json!({"background":{"light":"#ff0011","dark":"#02040a"}}),
         json!({"compactToolbar":true}),
         json!({"keepRunning":true, "compactToolbar":true}),
     ] {
@@ -55,15 +57,53 @@ fn window_flags_are_independent_and_opt_in() {
         let keep = window["keepRunning"] == true;
         assert_eq!(config.window.keep_running, keep);
         let xml = render_info_plist(&config).unwrap();
-        for key in ["keepRunning", "compactToolbar"] {
+        for key in ["keepRunning", "compactToolbar", "hiddenTitle"] {
             let tag = format!("<key>{key}</key>");
             assert_eq!(xml.contains(&tag), window[key] == true);
         }
+        assert_eq!(
+            xml.contains("<key>background</key>"),
+            config.window.background.is_some()
+        );
         let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
         assert_eq!(links.contains("applicationShouldHandleReopen"), keep);
+        for (flag, enabled) in [
+            ("macosHasHiddenTitle", window["hiddenTitle"] == true),
+            (
+                "macosHasWindowBackground",
+                window.get("background").is_some(),
+            ),
+        ] {
+            assert!(
+                links.contains(&format!("let {flag}: Bool = {enabled}")),
+                "{flag} for {window}"
+            );
+        }
         assert!(!links.contains("unifiedCompact"));
     }
-    for key in ["keepRunning", "compactToolbar"] {
+    let shared = exact_macos::select::dynamic_dev_selection(exact_macos::DEFAULT_MIN_OS);
+    assert!(shared.hidden_title && shared.window_background);
+    let colors = |dark: &str| parse(&json!({"background": {"light":"#ffffff", "dark":dark}}));
+    let xml = render_info_plist(&colors("#00000A").unwrap()).unwrap();
+    assert!(xml.contains("<array><integer>16777215</integer><integer>10</integer></array>"));
+    for invalid in [json!(null), json!("#fff")] {
+        assert!(parse(&json!({"background":invalid}))
+            .unwrap_err()
+            .contains("window.background must be an object"));
+    }
+    assert!(parse(&json!({"background":{"dark":"#000000"}}))
+        .unwrap_err()
+        .contains("window.background.light"));
+    let extra = json!({"light":"#ffffff", "dark":"#000000", "typo":"#111111"});
+    assert!(parse(&json!({"background":extra}))
+        .unwrap_err()
+        .contains("window.background.typo"));
+    for invalid in ["blue", "#000", "#+12345", "#ff0011ff"] {
+        assert!(colors(invalid)
+            .unwrap_err()
+            .contains("window.background.dark"));
+    }
+    for key in ["keepRunning", "compactToolbar", "hiddenTitle"] {
         for bad in [json!(null), json!(1), json!("true")] {
             assert!(parse(&json!({(key):bad}))
                 .unwrap_err()

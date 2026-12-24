@@ -101,6 +101,8 @@ struct FocusScene {
   var flags = 0
   var blocked = false
   func node(_ id: UInt32) -> FocusScene? { id == 7 ? self : nil }
+  func displayNone(_ id: UInt32) -> Bool { false }
+  func parent(_ id: UInt32) -> Int64 { -1 }
   func fieldInert(_ id: UInt32) -> Bool { blocked }
 }
 @MainActor protocol TextInputView: UIView, UITextInput {
