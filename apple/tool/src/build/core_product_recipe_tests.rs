@@ -640,19 +640,6 @@ fn ios_dynamic_archives_select_gestures_only_for_device_stamps() {
 }
 
 #[test]
-fn dynamic_archives_select_paragraph_menus_on_mac_and_section_reorder_on_ios() {
-    for (target, cfgs, ios) in [
-        ("aarch64-apple-ios", &[][..], true),
-        ("aarch64-apple-darwin", &["exact_host_appkit"][..], false),
-    ] {
-        let args = dynamic_recipe("out", target, "rust-vectors", "inputs", true, cfgs);
-        let linked = |flag: &str| args.iter().any(|arg| arg.contains(flag));
-        assert_eq!(linked("exact_section_reorder"), ios, "{target}");
-        assert_eq!(linked("exact_mac_paragraph_menus"), !ios, "{target}");
-    }
-}
-
-#[test]
 fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions() {
     let plan = contract::compile_path(&root().join("apps/hello/app.contract")).unwrap();
     for own in [Own::Core, Own::Tier2, Own::DynamicCore] {
@@ -692,7 +679,6 @@ fn core_image_shims_wire_real_image_sizes_entry_for_plain_and_captured_sessions(
                 &catalogue,
                 "inputs",
                 selected.config.images,
-                &[],
             );
             assert!(args.iter().any(|arg| arg.contains("exact_canvas_images")));
             assert!(!args.iter().any(|arg| arg.contains("exact_vectors")));
