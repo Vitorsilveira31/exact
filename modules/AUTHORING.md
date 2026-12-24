@@ -890,13 +890,14 @@ impl Operations for Provider {
 ```
 
 To use other crates, add a `Cargo.toml` and its `Cargo.lock` to `rust/`.
-A dependency can name one of the app’s own crates by `path`. The build
-takes the dependencies, features, patches and `[profile.release]` settings
-from that manifest, and compiles the provider as a static library. It
-ignores the `rustflags`, the compiler and the wrappers of a Cargo
-configuration. It refuses a build script in the provider’s own package,
-vendored crates, and a local crate that only a Cargo configuration names or
-only a downloaded crate uses.
+A dependency can name one of the app’s own crates by `path`. Keep that
+crate in a folder of its own, because a change to a file there requires a
+new [native release](#check-an-update). The build compiles the provider as a
+static library, with the dependencies, features, patches and
+`[profile.release]` settings of its manifest. It ignores the `rustflags`,
+the compiler and the wrappers of a Cargo configuration. It refuses a build
+script in the provider’s own package, vendored crates, and a local crate
+that only a Cargo configuration names or only a downloaded crate uses.
 
 The provider and its crates compile without your environment variables, such
 as `RUSTFLAGS` or one that `env!` names. Put a value that they need in the

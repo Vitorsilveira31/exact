@@ -320,9 +320,9 @@ fn unread(path: &Path, name: &str, depth: u8) -> bool {
     generated(path, name, depth) || path.join("Cargo.toml").exists()
 }
 
-/// What Git, Finder and Cargo keep in a folder.
+/// What Git, Finder, Cargo and Exact keep in a folder.
 fn generated(path: &Path, name: &str, _: u8) -> bool {
-    matches!(name, ".git" | ".DS_Store")
+    matches!(name, ".git" | ".DS_Store" | ".exact" | ".exact3")
         || (name == "target" && path.with_file_name("Cargo.toml").exists())
 }
 

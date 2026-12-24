@@ -166,6 +166,7 @@ fn a_release_covers_what_a_build_script_can_read() {
         ("macros/Cargo.toml", false, true),
         ("target/debug/out", false, false),
         (".git/HEAD", false, false),
+        (".exact/ios-cache/words.d", false, false),
     ] {
         let before = record(&repository.0);
         repository.file(&format!("crates/reader/{file}"), "");
