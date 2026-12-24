@@ -894,9 +894,9 @@ A dependency can name one of the app’s own crates by `path`. The build
 takes the dependencies, features, patches and `[profile.release]` settings
 from that manifest, and compiles the provider as a static library. It
 ignores the `rustflags`, the compiler and the wrappers of a Cargo
-configuration. It refuses a build script in the provider’s own package, a
-local crate that only a Cargo configuration names, and vendored crates
-outside `rust/`.
+configuration. It refuses a build script in the provider’s own package,
+vendored crates, and a local crate that only a Cargo configuration names or
+only a downloaded crate uses.
 
 The provider and its crates compile without your environment variables, such
 as `RUSTFLAGS` or one that `env!` names. Put a value that they need in the

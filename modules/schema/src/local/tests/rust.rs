@@ -18,7 +18,6 @@ fn repository() -> App {
         ("modules/barcode/rust/digits.rs", ""),
         ("modules/barcode/rust/vendor/bars/Cargo.toml", ""),
         ("modules/barcode/rust/vendor/bars/src/lib.rs", ""),
-        ("modules/barcode/rust/vendor/bars/.cargo-checksum.json", ""),
         (
             ".cargo/config.toml",
             "include = [\"../../../settings/ios.toml\"]",
@@ -113,7 +112,6 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
         "apps/shop/modules/barcode/rust/digits.rs",
         "apps/shop/modules/barcode/rust/Cargo.lock",
         "apps/shop/modules/barcode/rust/vendor/bars/src/lib.rs",
-        "apps/shop/modules/barcode/rust/vendor/bars/.cargo-checksum.json",
         "apps/shop/.cargo/config.toml",
         "apps/shop/rust-toolchain.toml",
         ".cargo/config.toml",

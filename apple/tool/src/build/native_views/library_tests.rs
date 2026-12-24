@@ -429,70 +429,83 @@ fn write(app: &Path, files: &[(&str, &str)]) {
 fn the_build_refuses_a_crate_that_the_release_does_not_cover() {
     let app = tempfile::tempdir().unwrap();
     let app = app.path();
-    // Cargo treats `outer` as a crate that it downloaded.
-    let source = |folder: &str| {
-        format!(
-            "[source.crates-io]\nreplace-with = \"folder\"\n\
-             [source.folder]\ndirectory = {folder:?}\n"
-        )
+    let uses = |names: &[&str]| {
+        let rows = names.iter().map(|name| format!("{name} = \"1\"\n"));
+        format!("[dependencies]\n{}", rows.collect::<String>())
     };
-    let patch = |path: &str| format!("[patch.crates-io]\ninner = {{ path = {path:?} }}\n");
-    let lock = format!(
-        "version = 4\n{}{}dependencies = [\"outer\"]\n{}\
-         source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
-         dependencies = [\"inner\"]\n",
-        locked("inner"),
-        locked("notes"),
-        locked("outer")
-    );
-    let uses = |name: &str| format!("[dependencies]\n{name} = \"1\"\n");
-    let outer = package("outer") + &uses("inner");
-    for folder in ["", "modules/notes/rust"] {
-        write(
-            &app.join(folder),
-            &[
-                ("crates/outer/Cargo.toml", &outer),
-                ("crates/outer/.cargo-checksum.json", "{\"files\":{}}"),
-                ("crates/outer/src/lib.rs", "pub use inner::WORD;"),
-            ],
-        );
-    }
     write(
         app,
         &[
-            ("modules/notes/rust/Cargo.lock", &lock),
             ("inner/Cargo.toml", &package("inner")),
             ("inner/src/lib.rs", "pub const WORD: &str = \"a\";"),
+            // Cargo treats a crate in a folder that replaces the registry as a download.
+            (
+                "modules/notes/rust/crates/outer/Cargo.toml",
+                &(package("outer") + &uses(&["inner"])),
+            ),
+            (
+                "modules/notes/rust/crates/outer/.cargo-checksum.json",
+                "{\"files\":{}}",
+            ),
+            (
+                "modules/notes/rust/crates/outer/src/lib.rs",
+                "pub use inner::WORD;",
+            ),
         ],
     );
-    let build = |config: String, manifest: &str| {
-        let manifest = package("notes") + &uses("outer") + manifest;
+    let patch = |path: &str| format!("[patch.crates-io]\ninner = {{ path = {path:?} }}\n");
+    let build = |names: &[&str], config: &str, manifest: &str| {
+        let manifest = package("notes") + &uses(names) + manifest;
+        let lock = format!(
+            "version = 4\n{}{}dependencies = {names:?}\n",
+            locked("inner"),
+            locked("notes")
+        );
+        let outer = locked("outer")
+            + "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+               dependencies = [\"inner\"]\n";
+        let lock = lock + if names.contains(&"outer") { &outer } else { "" };
+        let config = "[source.crates-io]\nreplace-with = \"folder\"\n\
+                      [source.folder]\ndirectory = \"modules/notes/rust/crates\"\n"
+            .to_owned()
+            + config;
         write(
             app,
             &[
                 (".cargo/config.toml", &config),
+                ("modules/notes/rust/Cargo.lock", &lock),
                 ("modules/notes/rust/Cargo.toml", &manifest),
             ],
         );
-        let provider = PROVIDER.replace("args.label)", "args.label + outer::WORD)");
-        let library = library(app, "notes", &provider);
+        let word = format!("args.label + {}::WORD)", names[0]);
+        let library = library(app, "notes", &PROVIDER.replace("args.label)", &word));
         library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
     };
-    let inside = source("modules/notes/rust/crates");
     let local = patch("../../../inner");
-    for (file, config, manifest) in [
-        ("inner", inside.clone() + &patch("inner"), ""),
-        ("crates/outer", source("crates"), local.as_str()),
+    for (names, config, manifest, expected) in [
+        (
+            &["inner"][..],
+            patch("inner").as_str(),
+            "",
+            "inner/src/lib.rs, which the release does not cover",
+        ),
+        (
+            &["outer"],
+            "",
+            &local,
+            "inner/src/lib.rs, because Cargo does not report",
+        ),
+        (
+            &["inner", "outer"],
+            "",
+            &local,
+            "outer/src/lib.rs, because Cargo does not report",
+        ),
     ] {
-        let error = build(config, manifest).unwrap_err();
-        assert!(
-            error.contains(&format!(
-                "{file}/src/lib.rs, which the release does not cover"
-            )),
-            "{error}"
-        );
+        let error = build(names, config, manifest).unwrap_err();
+        assert!(error.contains(expected), "{error}");
     }
-    build(inside, &local).unwrap();
+    build(&["inner"], "", &local).unwrap();
 }
 
 #[cfg(target_os = "macos")]
@@ -571,6 +584,25 @@ fn the_app_names_no_folder_of_the_developer() {
     ]
     .map(|folder| format!("--remap-path-prefix={folder}"));
     assert_eq!(flags.unwrap(), expected.join("\u{1f}"));
+}
+
+#[test]
+fn the_lock_covers_a_crate_that_cargo_downloads() {
+    let app = tempfile::tempdir().unwrap();
+    let library = library(app.path(), "notes", PROVIDER);
+    let record = app.path().join("notes.d");
+    fs::write(&record, "").unwrap();
+    let variables = [("CARGO_HOME".into(), "/cache".into())].into();
+    let check = |source: &str| {
+        let row = serde_json::json!({
+            "reason": "compiler-artifact",
+            "target": { "src_path": source },
+        });
+        library.check_inputs(&record, &row.to_string(), "/stage".as_ref(), &variables)
+    };
+    check("/cache/registry/src/index/words/lib.rs").unwrap();
+    check("/cache/git/checkouts/words/lib.rs").unwrap();
+    assert!(check("/cache/words/lib.rs").is_err());
 }
 
 #[test]

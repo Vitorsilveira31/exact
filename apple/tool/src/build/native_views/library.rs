@@ -290,29 +290,42 @@ impl Library {
         variables: &BTreeMap<OsString, OsString>,
     ) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
-        let known: BTreeSet<_> = self.inputs.iter().flat_map(|p| p.canonicalize()).collect();
+        let read = recorded(&text).filter(|path| path.is_absolute() && !path.starts_with(stage));
+        let read: BTreeSet<_> = read.collect();
+        let places = |paths: &BTreeSet<PathBuf>| -> BTreeSet<_> {
+            paths.iter().flat_map(|path| path.canonicalize()).collect()
+        };
+        let (known, reported) = (places(&self.inputs), places(&read));
+        // The lock pins the crates in Cargo's own folders. Cargo reports what the others read, but
+        // not for a vendored crate or a local one that only downloads use.
+        let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
+        let downloads = ["registry/src", "git/checkouts"].map(|folder| cargo.join(folder));
+        let sources = core_product::artifacts(messages, "")
+            .filter_map(|row| row["target"]["src_path"].as_str().map(PathBuf::from));
+        for source in sources.collect::<BTreeSet<_>>() {
+            let pinned = downloads.iter().any(|folder| source.starts_with(folder));
+            let listed = source
+                .canonicalize()
+                .is_ok_and(|path| reported.contains(&path));
+            if !(pinned || listed || source.starts_with(stage)) {
+                return Err(format!(
+                    "{}: the release cannot cover {}, because Cargo does not report what it reads. Take the crate from its registry, or name it by path in the dependencies of Cargo.toml",
+                    self.directory.display(),
+                    source.display()
+                ));
+            }
+        }
         // A script can also name a missing file, so the release has to cover the folder where that
         // one would appear.
         let covered = |path: &Path| {
             let place = path.ancestors().find_map(|p| p.canonicalize().ok());
             place.is_some_and(|place| known.contains(&place))
         };
-        // The lock pins the crates in these folders. Cargo's record leaves out others that it takes
-        // for downloads, such as vendored ones, and those that only a download uses.
-        let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
-        let downloads = ["registry/src", "git/checkouts"].map(|folder| cargo.join(folder));
-        let crates = core_product::artifacts(messages, "").filter_map(|row| {
-            let source = PathBuf::from(row["target"]["src_path"].as_str()?);
-            let pinned = downloads.iter().any(|folder| source.starts_with(folder));
-            (!pinned).then_some(source)
-        });
-        let read = recorded(&text).chain(crates);
-        let read = read.filter(|path| path.is_absolute() && !path.starts_with(stage));
-        for path in read.collect::<BTreeSet<_>>() {
+        for path in read {
             let named = local::rust::named(&path)?;
             if let Some(file) = named.iter().find(|file| !covered(file)) {
                 return Err(format!(
-                    "{} reads {}, which the release does not cover. Keep the file in the crate that reads it, name each local crate in Cargo.toml, and keep vendored crates in the provider's folder",
+                    "{} reads {}, which the release does not cover. Keep the file in the crate that reads it, and name each local crate in Cargo.toml",
                     self.directory.display(),
                     file.display()
                 ));
