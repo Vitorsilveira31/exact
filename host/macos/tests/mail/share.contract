@@ -1,11 +1,15 @@
 component App:
   state rows = range(80)
   state wide = false
+  state quote = "日本"
   action sendPicture(name: string):
     share(title="山", text="Look 🏔", url="https://example.org/", files=[name])
   action resize:
     wide = true
     share(title="Wide", files=["#hero"])
+  action excerpt:
+    share(title="Article", text=quote, html=`<b>${quote}</b>`)
+    quote = "次"
   action invalid(name: string, file: string):
     share(text="Partial", files=["#hero", name])
     share(text="Partial", files=["#repeated"])
@@ -24,6 +28,8 @@ component App:
         button height=40 flex-shrink=0 press=invalid("#missing", "app:/absent.png") testId="invalid":
           text "Refuse"
         column height=120 flex-shrink=0
+      button height=40 flex-shrink=0 press=excerpt testId="excerpt":
+        text `Quote ${quote}` testId="quote"
       list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

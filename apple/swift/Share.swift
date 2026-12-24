@@ -11,6 +11,10 @@ extension SessionView {
   )? { nil }
 }
 
+extension ShareExcerpt {
+  @inline(__always) fileprivate func sheet<T>(_: T, _: String) -> UIActivityViewController? { nil }
+}
+
 @MainActor private final class ActivityItem: NSObject, UIActivityItemSource {
   let value: Any
   let title: String
@@ -95,8 +99,10 @@ extension AppleShareDecoder.Request {
     for view in views {
       items.append(renderSharePicture(view))
     }
-    let sheet = UIActivityViewController(
-      activityItems: items.map { ActivityItem($0, title) }, applicationActivities: nil)
+    let sheet =
+      excerpt.sheet(items, title)
+      ?? UIActivityViewController(
+        activityItems: items.map { ActivityItem($0, title) }, applicationActivities: nil)
     if let popover = sheet.popoverPresentationController {
       anchor(popover, in: container, source: source, button: bar?.1)
     }

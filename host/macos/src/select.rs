@@ -224,6 +224,7 @@ selection_flags! {
         button_metrics: false,
         sheet_return: false,
         modal_blur: false,
+        share_html: true from exact_core_plan::share_html_required(plan),
         root_settings: false from plan.root_settings_required(),
         watch_state: false,
         shared_settings: false derived(base.multi_window && base.archive_plan.root_settings),

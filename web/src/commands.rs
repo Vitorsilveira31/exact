@@ -542,12 +542,15 @@ pub(crate) fn lower(
                 "browserCommands.push([outbound,['openURL',null,null,{url}]]);"
             ))
         }
-        ("share", [title, text, url, files]) if files == "null" => {
+        // The Web Share API has no HTML. Its receivers get the text.
+        ("share", [title, text, url, files] | [title, text, url, files, _]) if files == "null" => {
             return Ok(format!(
                 "browserCommands.push([outbound,['share',{title},{text},{url}]]);"
             ))
         }
-        ("share", _) => return Err("Web share accepts title, text and url. Remove files.".into()),
+        ("share", _) => {
+            return Err("Web share accepts title, text, html and url. Remove files.".into())
+        }
         ("copyText", _) => {
             return Err("`copyText(value)` needs the `clipboard.write` grant in app.json.".into())
         }

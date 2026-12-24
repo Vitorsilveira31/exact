@@ -168,14 +168,14 @@ fn compile_swift(files: &[&Path], out_bin: &Path) {
         "-swift-version".to_owned(),
         "5".to_owned(),
     ];
-    for file in ["FieldCommands.swift", "ShareRequest.swift", "Share.swift"] {
-        args.push(
-            repo_root()
-                .join("apple/swift")
-                .join(file)
-                .display()
-                .to_string(),
-        );
+    for file in [
+        "swift/FieldCommands.swift",
+        "swift/ShareRequest.swift",
+        "swift/Share.swift",
+        "excerpt/Excerpt.swift",
+        "excerpt/Sheet.swift",
+    ] {
+        args.push(repo_root().join("apple").join(file).display().to_string());
     }
     for f in files {
         args.push(f.to_str().unwrap().to_owned());
@@ -415,6 +415,28 @@ struct DialogPopoverAnchorMain {
       hero.isHidden = false
       host.applyFieldCommands(owner, ExactSceneAcknowledgement(revision: 3))
       check(child.shares.count == 2, "no partial request or stale delivery")
+      var decoder = AppleShareDecoder()
+      let words = [(12, "日本"), (83, "<b>日本</b>"), (13, "https://example.org/")]
+      _ = decoder.read(53, 0)
+      for (kind, text) in words {
+        for scalar in text.unicodeScalars { _ = decoder.read(UInt32(kind), scalar.value) }
+      }
+      let quote = decoder.read(15, 1)!
+      check(quote.activity(in: host) != nil, "present an excerpt")
+      let shared = quote.excerpt.configuration(quote.initialItems()!, "Article")
+      let providers = shared.itemProvidersForActivityItemsConfiguration
+      check(providers.count == 2 && shared.metadataProvider?(.title) as? String == "Article",
+        "one excerpt, its link and their title")
+      for (type, text) in [("public.html", "<meta charset=\"utf-8\"><b>日本</b>"), ("public.utf8-plain-text", "日本")] {
+        var version: String?
+        providers[0].loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+          let read = data.flatMap { String(data: $0, encoding: .utf8) } ?? "unreadable"
+          DispatchQueue.main.async { version = read }
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while version == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        check(version == text, "\(type) read \(version ?? "nothing")")
+      }
       host.views[77] = nil
       host.views[78] = nil
       host.session = nil

@@ -673,14 +673,15 @@ fn save_file_args(
     Ok(())
 }
 
-/// `share(title=, text=, url=, files=)` (LLP 1069.003 D1; LLP 1125 D12):
+/// `share(title=, text=, html=, url=, files=)` (LLP 1069.003 D1; LLP 1125 D12):
 /// the Web Share API's member names, named only, at least one of `text`,
-/// `url` and `files`; each a string but `files`, a list of strings. A
+/// `url` and `files`; each a string but `files`, a list of strings. `html` is
+/// a second version of `text`, which a receiver of plain text gets. A
 /// literal file is an `app:/` path or an element's `"#id"`. Whether `url`
 /// is absolute and whether the grants cover a path are the host's to
 /// refuse: a value is not known here.
 fn share_args(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(), TypeError> {
-    const NAMES: [&str; 4] = ["title", "text", "url", "files"];
+    const NAMES: [&str; 5] = ["title", "text", "html", "url", "files"];
     let mut seen = BTreeSet::new();
     for arg in args {
         let Expr::NamedArg(name, value, at) = arg else {
@@ -694,7 +695,7 @@ fn share_args(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resu
             return err(
                 "type-share-argument",
                 format!(
-                    "`share` has no argument `{name}`; it takes title=, text=, url= and files="
+                    "`share` has no argument `{name}`; it takes title=, text=, html=, url= and files="
                 ),
                 *at,
             );
@@ -718,6 +719,13 @@ fn share_args(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resu
                 value.span(),
             );
         }
+    }
+    if seen.contains("html") && !seen.contains("text") {
+        return err(
+            "type-share-argument",
+            "`html=` needs `text=` beside it, for a receiver of plain text",
+            span,
+        );
     }
     if !seen.contains("text") && !seen.contains("url") && !seen.contains("files") {
         return err(

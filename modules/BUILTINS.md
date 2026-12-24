@@ -254,10 +254,17 @@ On Android, use the one-argument form in a standalone hybrid app.
 collection, uses a `canvas` element or has a nonempty `worlds` object in
 `app.json`. Use `openURL("app-settings:")` to open the app's settings.
 
-`share(title=, text=, url=, files=)` opens the system share sheet. Use
+`share(title=, text=, html=, url=, files=)` opens the system share sheet. Use
 `text=` for a message or `url=` for a link. On iOS and macOS, you can
 also share a picture of a visible element. Give it `id="card"` and pass
 `files=["#card"]`. The web rejects any `files=` argument.
+
+To keep the links and emphasis of a text, pass an HTML version of it beside
+`text=`, as in `share(text="Read this", html="Read <b>this</b>")`. On iOS and
+macOS, both are one item: Mail and Notes can take the HTML, and a plain text
+field takes `text=`. The web shares `text=` only. Exact sends your HTML as
+written, in UTF-8, and removes nothing from it. Escape any text that you did
+not write, such as a reader's name.
 
 On iOS and macOS, `exactPage().canShareFiles` is false even with an
 `fs.read` grant. The host check rejects a literal `app:/` path in

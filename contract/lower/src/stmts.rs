@@ -499,7 +499,7 @@ impl Lowerer<'_> {
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
                 let args = expr::command_args(name, args);
-                if let ("share", [_, _, _, Some(Expr::List(files, _))]) =
+                if let ("share", [_, _, _, Some(Expr::List(files, _)), ..]) =
                     (name.as_str(), args.as_slice())
                 {
                     share_files(&self.root.view, files, self.sites.as_mut())?;

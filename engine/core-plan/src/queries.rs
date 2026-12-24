@@ -17,6 +17,11 @@ pub fn uses_range_frame(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action writes `html=` for `share`, the only call with a fifth argument.
+pub fn share_html_required(plan: &Plan) -> bool {
+    any_command(plan, |name, n| name == "share" && n == 5)
+}
+
 pub fn open_url_required(plan: &Plan) -> bool {
     any_command(plan, |name, n| name == "openURL" && n == 1)
 }

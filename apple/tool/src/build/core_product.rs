@@ -854,6 +854,7 @@ fn dynamic_recipe(
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
         (ios, "exact_modal_blur"),
+        (true, "exact_share_html"),
         (ios, "exact_key_routes"),
         (ios, "exact_press_detail"),
         (ios, "exact_advisory"),
@@ -1004,6 +1005,8 @@ pub struct CoreArchivePlan {
     pub button_metrics: bool,
     pub sheet_return: bool,
     pub modal_blur: bool,
+    /// A `share` with an HTML version of its text.
+    pub share_html: bool,
     pub root_settings: bool,
     pub watch_state: bool,
     /// An AppKit plan that opens a second window and persists root state: its
@@ -1131,6 +1134,7 @@ fn host_cfgs(
         (mac && plan.interest, "exact_interest"),
         (mac && plan.geometry_observers, "exact_geometry_observers"),
         (plan.markdown_runs, "exact_apple_markdown"),
+        (plan.share_html, "exact_share_html"),
         (plan.selection_events, "exact_selection_events"),
         (plan.composition, "exact_composition"),
         (mac && plan.selection_events, "exact_mac_selection"),

@@ -1127,6 +1127,7 @@ fn image_load_host_dispatches_once_with_stale_fences_and_zero_bytes_when_unused(
                 app_files.to_str().unwrap(),
                 image_pixels.to_str().unwrap(),
                 root.join("apple/swift/Share.swift").to_str().unwrap(),
+                root.join("apple/excerpt/Plain.swift").to_str().unwrap(),
                 root.join("apple/swift/ShareRequest.swift")
                     .to_str()
                     .unwrap(),
