@@ -1602,6 +1602,26 @@ In `cold_boot::shared_windows_open_with_their_own_safe_area`, open the primary w
 
 Select this observer for a local or window read of the safe area or any of its five layout regions (LLP 1263.000 D2). A region can depend on the safe area even when the style has no explicit safe-area read. Select the observer for any safe edge of `exactViewport()` even without a fit or style declaration. Check fixed-size changes with `mail::viewport_edges_without_fit_or_style_reads`. A window can have additional insets at a fixed size with its ordinary title bar. Leave the window style alone unless the fit requests cover. Inspect the style expression’s string operands, including conditional branches. Text labels and keyboard-only reads do not select the observer. A name supplied entirely at runtime requires an explicit fit to select reporting. Check selection in `inset_reads_select_appkit_samples_without_changing_window_style` and vary the insets in both `header_search` window tests.
 
+A read of `exactViewport().screenReader` selects the window preference report,
+so an account collection refuses it like any other viewport read.
+Sample `NSWorkspace.isVoiceOverEnabled` before opening and observe changes at
+a fixed size. Geometry reports preserve the last known value.
+
+When VoiceOver runs, compare visible text in live regions after each accepted
+revision. A new region establishes a baseline, except that an alert inserted
+after the first sample speaks immediately. Use high priority for alerts and
+medium priority for a status. Explicit `aria-live` takes precedence.
+Speak an alert or a status as a whole and, in any other region, only the
+texts that are new or changed, as on Linux. Removed text is silent. So is
+text in a closed dialog; it counts as new when the dialog opens, which need
+not publish a revision. A region that a route covers or its author hides starts
+again from a baseline when it shows. Changes behind a modal dialog speak when
+it closes, so a form in a dialog can report its result on the page.
+Keep each window's history separate and discard it when VoiceOver is off.
+The live region checks cover text inside a group, reading order, hidden
+content, lines added to a region, closed and modal dialogs and reuse of a node
+number.
+
 A read of `exactViewport().prefersColorScheme` alone selects viewport reports. Observe
 `NSApp.effectiveAppearance` before opening and on changes, even at a fixed size
 (LLP 1069.000 D1). Window and view overrides affect painting only. While
@@ -2707,6 +2727,13 @@ for orientation. A 40 by 20 source covering 10 by 10 pixels needs a
 needs 20 by 10. Keep the original pixels for unscaled images. AppKit
 can fall back to the original frame if ImageIO cannot make a thumbnail.
 Only hosts with images include this code.
+
+For remote SVG images, use AppKit’s SVG decoder on the same decode
+queue. Keep the intrinsic size for layout. Rasterize for the requested
+fit and backing scale, with a limit of 4,096 pixels on the longer edge.
+At its natural size a drawing takes two pixels a point.
+The image extension test checks one response at three sizes and samples
+the opaque and transparent parts of the drawing.
 
 Configure a recycled image with the incoming frame before AppKit places
 the view. Recheck the required pixels on placement, fit changes and
