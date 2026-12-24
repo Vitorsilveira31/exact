@@ -424,6 +424,7 @@ grow = [
   [16, "Move blocks out of six contract and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [34, "Allocate web scope collections on first use. Start each retained scope empty."],
   [205, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
+  [634, "Deliver early image, frame and player events in order with presses and edits while preserving the user's playback choices."],
 ]
 
 [[piece]]
