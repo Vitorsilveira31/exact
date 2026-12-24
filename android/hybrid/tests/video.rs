@@ -48,9 +48,23 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
                 "MediaSource.kt",
                 "AppFiles.kt",
                 "AppImages.kt",
+                "ImageDiskCache.kt",
+                "ImageResultsStub.kt",
+                "ImageStore.kt",
             ],
         ),
-        ("0", "0", "1", &["AppFiles.kt", "AppImages.kt"]),
+        (
+            "0",
+            "0",
+            "1",
+            &[
+                "AppFiles.kt",
+                "AppImages.kt",
+                "ImageDiskCache.kt",
+                "ImageResultsStub.kt",
+                "ImageStore.kt",
+            ],
+        ),
         ("0", "0", "0", &[]),
     ] {
         let run = std::process::Command::new("sh")
@@ -65,7 +79,10 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             .lines()
             .filter_map(|path| path.rsplit('/').next())
             .filter(|name| {
-                name.starts_with("App") || name.ends_with("Host.kt") || *name == "MediaSource.kt"
+                ["App", "Image", "Media"]
+                    .iter()
+                    .any(|start| name.starts_with(start))
+                    || name.ends_with("Host.kt")
             })
             .collect();
         assert_eq!(

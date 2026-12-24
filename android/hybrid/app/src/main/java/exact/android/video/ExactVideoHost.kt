@@ -874,7 +874,7 @@ internal class ExactVideoHost(
                     .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                     .build(),
             )
-            if (!mp.open(context, spec.src, spec.bundled, TYPES, address)) {
+            if (!mp.open(context, spec.src, spec.bundled, ".mp4 .m4v", address)) {
                 mp.release()
                 return
             }
@@ -1151,7 +1151,6 @@ internal class ExactVideoHost(
     internal companion object {
         const val VIDEO_TAIL_MAGIC: Int = 0x45585644
         const val FLAG_CONTROLS: Int = 1 shl 5
-        private val TYPES = arrayOf(".mp4", ".m4v")
 
         fun isControlsInteractive(node: SceneNode): Boolean =
             !node.inert && !node.isDisabled && !node.isPointerNone

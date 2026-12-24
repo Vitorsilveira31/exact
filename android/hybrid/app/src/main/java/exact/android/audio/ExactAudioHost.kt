@@ -200,6 +200,6 @@ internal class ExactAudioHost(private val context: Context, private val address:
         const val MUTED = 1 shl 2
         const val BUNDLED = 1 shl 4
         const val COVERED = 1 shl 6
-        val TYPES = arrayOf(".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg")
+        const val TYPES = ".mp3 .m4a .aac .wav .flac .ogg"
     }
 }

@@ -192,6 +192,52 @@ fn a_move_never_hides_a_change_of_the_sound() {
     }
 }
 
+#[cfg(all(exact_native, exact_audio))]
+#[test]
+fn a_sound_in_another_tab_is_covered() {
+    use exact_android::audio::AUDIO_COVERED;
+
+    let mut session = boot(
+        r#"routes nav
+  tab home "/"
+  tab other "/other"
+  tab compose "/compose" modal
+
+component App
+  view
+    main width="100%" height="100%"
+      for t in nav.tabs key=t.name
+        column position="absolute" inset=0
+          for e in t.stack key=e.id
+            column navigationKey=`${e.id}` position="absolute" inset=0
+              if e.name == "home"
+                audio "assets/song.mp3" autoplay=true
+              else
+                text e.name
+"#,
+    )
+    .unwrap();
+    let mut mirror = wire::Mirror::default();
+    let mut covered = |session: &mut Session| {
+        let delta = session.take_and_acknowledge_delta().unwrap();
+        let list = mirror
+            .apply(&delta)
+            .audio
+            .expect("the tab changes the list");
+        list[0].flags & AUDIO_COVERED != 0
+    };
+    assert!(!covered(&mut session), "the first tab");
+    for (time, tab, hidden) in [
+        (10, "/other", true),
+        (20, "/", false),
+        (30, "/compose", true),
+        (40, "/", false),
+    ] {
+        assert!(session.open_url_at(tab, time));
+        assert_eq!(covered(&mut session), hidden, "{tab}");
+    }
+}
+
 #[cfg(all(exact_native, exact_audio, exact_dialogs))]
 #[test]
 fn a_sound_in_a_dialog_plays_while_the_dialog_is_open() {

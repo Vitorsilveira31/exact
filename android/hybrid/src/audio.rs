@@ -26,6 +26,12 @@ fn page_covered(snapshot: &Snapshot, node: u32) -> bool {
     let pages = entries
         .iter()
         .filter(|entry| entry.modal_group <= group || !sheet(entry.modal_group));
+    // A tab that opens as a sheet leaves no page of its stack under it.
+    if entries.iter().any(|entry| entry.stack().is_some())
+        && !pages.clone().any(|entry| entry.stack().is_some())
+    {
+        return true;
+    }
     let covered = Snapshot::covered_entry_roots(pages.copied());
     above().any(|id| covered.contains(&id))
 }
