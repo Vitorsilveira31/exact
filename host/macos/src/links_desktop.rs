@@ -140,6 +140,7 @@ struct NativeGradient {
         include_str!("../swift/Share.swift")
     ] else r#"
 struct MacShare {
+  @inline(__always) static var anchorsItems: Bool { false }
   @inline(__always) func apply(_: SessionView, _: UInt32, _: UInt32) {}
 }
 "#);

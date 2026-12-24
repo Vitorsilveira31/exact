@@ -130,11 +130,18 @@ final class MacToolbarHost: NSObject, NSToolbarDelegate, NSToolbarItemValidation
     let icon = spec.symbolName.flatMap {
       macTemplateIcon($0, 17) ?? NSImage(systemSymbolName: $0, accessibilityDescription: spec.title)
     }
-    if let icon, spec.searchFlags == 0 {
+    if let icon, spec.searchFlags == 0, !MacShare.anchorsItems {
       item.image = icon
     } else {
       let btn = NSButton(title: spec.title, target: self, action: #selector(handleItem(_:)))
       btn.bezelStyle = .texturedRounded
+      if let icon, spec.searchFlags == 0 {
+        // The button that AppKit makes for an image item has these values.
+        btn.image = icon
+        btn.imagePosition = .imageOnly
+        btn.imageScaling = .scaleNone
+        btn.setAccessibilityLabel(spec.title)
+      }
       if spec.searchFlags != 0 {
         if let icon {
           btn.image = icon

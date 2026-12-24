@@ -2,6 +2,9 @@ import AppKit
 
 /// Assemble a single acknowledged command before entering the system picker.
 @MainActor final class MacShare: NSObject, @MainActor NSSharingServicePickerDelegate {
+  /// Whether a toolbar item needs a view of its own, so that the picker can open beside it.
+  static let anchorsItems = true
+
   private var decoder = AppleShareDecoder()
   private var subject = ""
   private(set) var picker: NSSharingServicePicker?
@@ -41,7 +44,10 @@ import AppKit
       let rect = view.visibleContentBounds
       return rect.isEmpty ? nil : (view, rect)
     }
-    let source = request.origin.flatMap(anchor) ?? request.pictures.lazy.compactMap(anchor).first
+    let toolbar = owner.toolbar?.delegate as? MacToolbarHost
+    let source =
+      request.origin.flatMap { anchor($0) ?? toolbar?.anchor($0, over: content) }
+      ?? request.pictures.lazy.compactMap(anchor).first
     let (view, rect) =
       source ?? (
         content, NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1)
@@ -61,5 +67,21 @@ import AppKit
     if !subject.isEmpty { service?.subject = subject }
     picker = nil
     subject = ""
+  }
+}
+
+extension MacToolbarHost {
+  /// The button of a projected control. An item in the overflow menu has no view in the window, so
+  /// its picker opens under the trailing end of the toolbar.
+  fileprivate func anchor(_ id: UInt32, over content: NSView) -> (NSView, NSRect)? {
+    guard let item = toolbar.items.first(where: { $0.tag == Int(id) }) else { return nil }
+    if item.isVisible, let view = item.view, view.window != nil, !view.bounds.isEmpty {
+      return (view, view.bounds)
+    }
+    guard let window = content.window else { return nil }
+    let page = content.convert(window.contentLayoutRect, from: nil)
+    let trailing = NSApp.userInterfaceLayoutDirection == .rightToLeft ? page.minX : page.maxX - 1
+    let top = content.isFlipped ? page.minY : page.maxY - 1
+    return (content, NSRect(x: trailing, y: top, width: 1, height: 1))
   }
 }
