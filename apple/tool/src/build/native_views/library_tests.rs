@@ -124,7 +124,8 @@ fn cancelled_calls_stop_and_a_dropped_worker_finishes_the_rest() {
     started.recv().unwrap();
     let waiting: Vec<_> = (2..=31).map(|n| send(&worker, n, "count", "{}")).collect();
     let last = send(&worker, 32, "count", "{}");
-    let refused = send(&worker, 33, "count", "{}").recv().unwrap();
+    // This refusal comes before `call` returns.
+    let refused = send(&worker, 33, "count", "{}").try_recv().unwrap();
     assert_eq!(refused.0, worker::BUSY);
     (1..=31).for_each(|ticket| worker.cancel(ticket));
     drop(worker);
@@ -278,11 +279,6 @@ rustflags = [\"-Cpanic=abort\"]
         // The app's own Rust core brings a third standard library.
         let core = ["-u", UNWINDER, "-exported_symbol", UNWINDER];
         world::prelink(&archive, target, Some("13.0"), &core, &app.join("core.o")).unwrap();
-        let contents = fs::read(&object).unwrap();
-        let contains = |text: &str| contents.windows(text.len()).any(|w| w == text.as_bytes());
-        assert!(contains(&format!("modules/{name}/rust/lib.rs")));
-        assert!(!contains(&app.file_name().unwrap().to_string_lossy()));
-        assert!(!contains(&std::env::var("HOME").unwrap()));
         let exports = crate::run(
             "xcrun",
             &strings(&["nm", "-gUj", &path(&format!("{name}.o"))]),
@@ -336,6 +332,14 @@ int objc(void) {
 1 provider panicked
 5 6"#
     );
+    // An app is stripped too, which removes the names of the linked files.
+    crate::run("xcrun", &strings(&["strip", &path("host")])).unwrap();
+    let host = fs::read(app.join("host")).unwrap();
+    let contains = |text: &str| host.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(contains("modules/first/rust/lib.rs"));
+    assert!(contains("modules/second/rust/lib.rs"));
+    assert!(!contains(&app.file_name().unwrap().to_string_lossy()));
+    assert!(!contains(&std::env::var("HOME").unwrap()));
 }
 
 #[cfg(target_os = "macos")]
