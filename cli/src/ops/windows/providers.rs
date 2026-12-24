@@ -77,7 +77,7 @@ pub(super) fn collect(
 
 /// Cargo, once everything that compiles a program of this kind is here.
 pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
-    let cargo = crate::ops::release::cargo_path();
+    let cargo = crate::ops::release::windows::cargo_path();
     let mut missing = Vec::new();
     if cargo.is_none() {
         missing.push("Rust from https://rustup.rs");

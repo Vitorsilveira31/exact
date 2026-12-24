@@ -87,7 +87,7 @@ pub(super) fn collection(
         if !contract::kept_secret_names(root).is_empty() {
             return Err("Use app.ts without secrets in a Linux device collection.".into());
         }
-        let module = compile_script(map, plan.plan(), &[], release)?;
+        let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
         return api::origin::describe_script(root, bytes, dev, module);
     }
     let auth = contract::Manifest::read(root)?
@@ -110,7 +110,7 @@ pub(super) fn collection(
         access_secret: auth.secret,
     };
     let module = script
-        .then(|| compile_script(map, plan.plan(), &[], release))
+        .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
     api::account::prepare(root, bytes, config, dev, module)
 }
@@ -208,20 +208,11 @@ fn ordinary(
     }
     let store = api::documents::read(root, plan)?;
     let native = store.as_ref().map_or(&[][..], |s| s.sources.as_slice());
-    let bytes = compile_script(map, plan, native, release.is_some())?;
+    let bytes = compile_script(calls::compile, map, plan, native, release.is_some())?;
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
 }
 
 pub(super) fn compile_script(
-    map: &contract::SourceMap,
-    plan: &exact_plan::Plan,
-    native: &[String],
-    release: bool,
-) -> Result<Vec<u8>, String> {
-    compile_script_with(calls::compile, map, plan, native, release)
-}
-
-pub(super) fn compile_script_with(
     compile: impl Fn(&Path, &str, &[String], bool, &PublicEnv) -> Result<Vec<u8>, String>,
     map: &contract::SourceMap,
     plan: &exact_plan::Plan,

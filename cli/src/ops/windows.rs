@@ -74,7 +74,7 @@ pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: 
 
 /// The bytecode of app.ts.
 fn functions(map: &contract::SourceMap, plan: &Plan, release: bool) -> Result<Vec<u8>, String> {
-    super::linux::compile_script_with(calls::compile_windows, map, plan, &[], release)
+    super::linux::compile_script(calls::compile_windows, map, plan, &[], release)
 }
 
 /// What the runner would decline, in the order of the plan.
