@@ -425,7 +425,7 @@ component App:
 "#;
     let pages: String = ["home", "a", "b"]
         .map(|name| {
-            format!("      if top(nav).name == \"{name}\":\n        text#{name} \"{name}\"\n{pad}")
+            format!("      if top(nav).name == \"{name}\":\n        h1#{name} \"{name}\"\n{pad}")
         })
         .concat();
     std::fs::write(visits.join("app.contract"), source.to_owned() + &pages).unwrap();
@@ -453,8 +453,10 @@ component App:
     nav = go(nav, url)
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
-      link "Second" href="/second"
-      link "End" href="/second#end"
+      column:
+        column:
+          link "Second" href="/second"
+          link "End" href="/second#end"
       column testId="shared":
         text "One"
         text "Two"

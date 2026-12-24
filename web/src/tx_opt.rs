@@ -664,6 +664,14 @@ pub(crate) fn cold_nav_init(
     Ok(js)
 }
 
+/// Another link can interrupt the first while its page is still visible. Update the
+/// capture only if Back has returned to the source entry. Replacing it or handing
+/// the capture to the router disables this listener’s capture for good.
+pub(crate) fn leave(event: &str) -> String {
+    format!("const key=navigation.currentEntry.key;\
+if(r._left===undefined||r._left.key===key)r._left={event}.navigationType==='push'&&{{key,node:document.activeElement}};")
+}
+
 /// Emit the tiny inline synchronous `intercept()` + `currententrychange` shim for deferred
 /// parallel loading of `regions/nav-<hash>.js` and destination/cold route chunks.
 pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
@@ -675,14 +683,14 @@ pub(crate) fn cold_nav_intercept(plan: &Plan) -> Result<String, String> {
     let owner_expr = crate::routes::link_owner(authored);
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
-    let leave = route_scroll::leave(plan, "event");
+    let leave = leave("event");
     let scroll = route_scroll::link_scroll(plan, "url");
     // Only the accepted link owns the turn. A superseded handler can finish while the
     // next link is loading, or after Back has restored the source. When a file is missing, the
     // address is in place already. Assigning it would come back to this listener without end.
     Ok(format!(
         "function routeInput(raw,owner){{traversing='link';try{{{action}turn(()=>{{nav=routeMove('go',nav,raw)}});}}finally{{traversing=false;}}}}\
-async function regionRunLink(event,url,a){{{leave}{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
+async function regionRunLink(event,url,a){{{owner_expr}const guess=regionUrlMap[url.pathname],seq=++regionNavSeq;\
 try{{const [nm]=await Promise.all([loadNav(),guess?regionLoad(guess):null]);event.signal.throwIfAborted();if(seq===regionNavSeq)await nm.handleLink(event,url,owner,seq);}}\
 catch(error){{if(!event.signal.aborted)location.reload();}}}}\
 function regionEntryChange(e){{if(navMod)return navMod.onEntryChange(e);if(writing){{writing=false;return;}}record=null;if(e.navigationType!=='traverse')return;\
@@ -690,7 +698,7 @@ const seq=++regionNavSeq,guess=regionUrlMap[location.pathname];Promise.all([load
 navigation.addEventListener('navigate',event=>{{if(publishing||!r.isConnected||!event.canIntercept||event.hashChange||event.downloadRequest!==null||!['push','replace'].includes(event.navigationType))return;\
 const a=event.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const url=new URL(event.destination.url);if(url.origin!==location.origin)return;{external}\
-event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
+{leave}event.intercept({{focusReset:'manual',scroll:{scroll},handler:()=>regionRunLink(event,url,a)}});\
 }});\
 navigation.addEventListener('currententrychange',regionEntryChange);"
     ))
@@ -780,35 +788,48 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
         "txFrom=current().router??(txRaw===launch.stack.at(-1)[2]&&navigation.entries().find(e=>e.sameDocument)===historyEntry()?launch:void 0),",
     )?;
 
-    // The first link loads this module, and nobody has saved the focus of the page yet. Parts of
-    // that page can be without row keys. Remember the way to the focused control by the key of
-    // each node, or else by its place among its siblings. A focus that the page's entry already
-    // has comes from before a reload.
-    tail_part.patch(
-        "let node=routeNode(record.focus",
-        "let node=(!record.focus||leftKey===historyEntry().key)&&leftFocus()||routeNode(record.focus",
+    // Adoption leaves some static blocks without row keys. Only the in-memory path
+    // uses child indices. Later captures still require keys for every step.
+    tail_part.after(
+        "for(let key of path||[]){",
+        "if(typeof key==='number'){node=node?.children[key];continue;}",
     )?;
-    tail_part += "let leftKey=navigation.transition?.from?.key;\
-const leftFocus=((node,visit,path)=>{\
-for(;node&&node!==r;node=node.parentElement)path.unshift(node.dataset.k??[...node.parentElement.children].indexOf(node));\
-return ()=>visit===routeTop()[0]&&(leftKey=0,path.length)&&path.reduce((at,key)=>at&&(key>=0?at.children[key]:[...at.children].find(n=>n.dataset.k===key)),r);\
-})(r.contains(document.activeElement)&&document.activeElement,routeTop()[0],[]);";
+    tail_part.push_script(
+        "let left=r._left;
+        r._left=false;
+        if(left){
+          let node=left.node;
+          left.node=null;
+          left.visit=routeTop()[0];
+          left.focus=[];
+          if(r.contains(node))for(;node!==r;node=node.parentElement)
+            left.focus.unshift(node.dataset.k??[].indexOf.call(node.parentElement.children,node));",
+    );
 
     let boxes = route_scroll::scroll_kinds(plan);
+    let mut save_scroll = String::new();
     if !boxes.is_empty() {
-        // The first link loads this module. The browser has left the page's entry by then, and
-        // the page is still there. Read its scroll boxes now, and record them on the return.
-        // Compare keys: a return that writes the address again makes the entry a new object.
-        let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
-        let saved = format!("saved=restore&&(left&&r._left.key===historyEntry().key&&({save}(left),r._left=false),1)&&");
-        tail_part.patch("saved=restore&&", &saved)?;
         // Back can recreate a visit with a new ID. Its frame identifies which key to update.
         let frames = tail_part.contains("routeOwner(n)");
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
         let nodes = route_scroll::capture_nodes(plan, &boxes, "routeScrollers()", &node, false);
-        tail_part += &format!("const left=r._left&&{{scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}}};");
+        tail_part +=
+            &format!("left.scroll={{visit:left.visit,window:[scrollX,scrollY],nodes:{nodes}}};");
+        let save = choose(tail_part.contains("savePaths("), "savePaths", "writeRecord");
+        save_scroll = format!("{save}({{scroll:left.scroll}});");
     }
+    tail_part.push('}');
+    // The first return consumes the capture even if the visit changed. Any focus
+    // already on this entry belongs to the document before a reload.
+    tail_part.patch(
+        "let node=routeNode(record.focus",
+        &format!(
+            "let node;if(left&&left.key===historyEntry().key){{\
+{save_scroll}if(left.visit===routeTop()[0])node=routeNode(left.focus);\
+left=null;}}else node=routeNode(record.focus"
+        ),
+    )?;
 
     let href_code = crate::routes::href_helper(plan)?.replacen(
         "function routeHref(",

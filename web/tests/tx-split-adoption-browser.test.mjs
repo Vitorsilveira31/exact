@@ -836,7 +836,8 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
         for (const top of [600, 477]) {
           await evaluate(`window.sameDocument = true; ${box}.scrollTop = ${top}`);
           const key = await evaluate(`${box}.dataset.k`);
-          await evaluate(`document.querySelector('a[href="/"]').click()`);
+          await evaluate(`document.querySelector('a[href="/"]').focus({preventScroll: true});
+            document.querySelector('a[href="/"]').click()`);
           await fixtureReady({evaluate}, 'Home', "document.getElementById('home')");
           await evaluate(`document.querySelector('a[href="/b"]').click()`);
           await fixtureReady({evaluate}, 'B', "document.getElementById('b')");
@@ -844,6 +845,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           await fixtureReady({evaluate}, 'Return to A', `location.pathname === '/a' && ${box}?.scrollTop === ${top}`);
           expect(await evaluate('!!window.sameDocument')).toBe(true);
           expect(await evaluate(`${box}.dataset.k`)).not.toBe(key);
+          expect(await evaluate('document.activeElement.id')).toBe('a');
           if (top === 600) {
             await evaluate('location.reload()');
             await fixtureReady({evaluate}, 'Reload A', "!window.sameDocument && document.readyState === 'complete'");
@@ -980,7 +982,11 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
             // The table of published pages does not list the escaped address.
             const other = document.querySelector('a[href="/other"]');
             if (location.pathname === '/secret') other.href = '/%6fther';
-            if (${links} === 2) other.click();
+            if (${links} === 2) {
+              other.focus({preventScroll: true});
+              other.click();
+              document.querySelector('a').focus({preventScroll: true});
+            }
             document.querySelector('a').click()`);
           await fixtureReady({evaluate}, `${from} to ${to}`, `location.pathname === '${to}' && !${node}`);
           expect(await evaluate('navigation.currentEntry.index'), from).toBe(index + links);
@@ -991,6 +997,7 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           await evaluate('history.back()');
           const restored = `location.pathname === '${from}' && ${node}?.scrollTop === ${top}`;
           await fixtureReady({evaluate}, `Back to ${from}`, restored);
+          if (links === 2) expect(await evaluate('document.activeElement.getAttribute("href")')).toBe('/other');
           if (from === '/secret') expect(await evaluate(`${first}.scrollTop`)).toBe(top - 100);
           expect(await evaluate('!!window.sameDocument')).toBe(true);
           expect(await evaluate('navigation.currentEntry.getState().scroll.nodes.length')).toBe(from === '/' ? 3 : 0);
@@ -1008,27 +1015,35 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
       }
     }
 
-    // Back focuses the link that left the page. The first link loads the router, and a page
-    // without a scroll box has no row keys until then.
-    for (const [app, first, shown] of [['pages', '/second', "document.getElementById('second')"], ['boxes', '/secret', "document.querySelector('input')"]]) {
-      currentRoot = join(dir, app);
+    // The first departure after reload takes precedence over the previous document's focus.
+    {
       const {targetId, evaluate} = await openPage('/');
       try {
-        const follow = async (href, ready) => {
+        const follow = async (href) => {
           const link = `document.querySelector('a[href="${href}"]')`;
           await evaluate(`${link}.focus(); ${link}.click()`);
-          await fixtureReady({evaluate}, `${app} to ${href}`, `location.pathname === '${href}' && ${ready}`);
-          return `${link} && document.activeElement === ${link}`;
+          const shown = href === '/secret' ? "document.querySelector('input')" : "document.getElementById('other')";
+          await fixtureReady({evaluate}, `Follow ${href}`, `location.pathname === '${href}' && ${shown}`);
         };
-        const focused = await follow(first, shown);
-        await evaluate('history.back()');
-        await fixtureReady({evaluate}, `${app}: the first link`, focused);
-        if (app === 'boxes') {
-          await follow(first, shown);
-          const other = await follow('/other', "document.getElementById('other')");
+        const back = async (path, href) => {
           await evaluate('history.back()');
-          await fixtureReady({evaluate}, 'The link of the form', other);
-        }
+          await fixtureReady({evaluate}, `Back to ${path}`, `location.pathname === '${path}' && document.querySelector('a[href="${href}"]')`);
+          expect(await evaluate('document.activeElement.getAttribute("href")')).toBe(href);
+        };
+        await follow('/secret');
+        await follow('/other');
+        await back('/secret', '/other');
+        await back('/', '/secret');
+        expect(await evaluate('navigation.currentEntry.getState().focus')).toBeUndefined();
+        await follow('/other');
+        await back('/', '/other');
+        expect(await evaluate('navigation.currentEntry.getState().focus.length')).toBeGreaterThan(0);
+        await evaluate('window.sameDocument = true; location.reload()');
+        await fixtureReady({evaluate}, 'Reload Home', "!window.sameDocument && document.readyState === 'complete'");
+        await follow('/secret');
+        await back('/', '/secret');
+        await follow('/other');
+        await back('/', '/other');
       } finally {
         await browser.cdp.send('Target.closeTarget', {targetId});
       }
@@ -1100,11 +1115,17 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
     for (const [href, target] of [['/second', 'document.documentElement'], ['/second#end', "document.getElementById('end')"]]) {
       const {targetId, evaluate} = await openPage('/?campaign=mail');
       try {
-        await evaluate(`scrollTo(0, 328); document.querySelector('a[href="${href}"]').click()`);
+        // Focus can move while the router loads. Back belongs to the link that started the load.
+        await evaluate(`scrollTo(0, 328);
+          const link = document.querySelector('a[href="${href}"]');
+          link.focus({preventScroll: true});
+          link.click();
+          document.querySelector('a:not([href="${href}"])').focus({preventScroll: true})`);
         await fixtureReady({evaluate}, href, `document.getElementById('second') && Math.abs(${target}.getBoundingClientRect().top) < 1`);
         expect(await evaluate(`document.querySelector('[data-testid="shared"]').innerText`)).toBe('One\nTwo');
         await evaluate('history.back()');
         await fixtureReady({evaluate}, `Back from ${href}`, "location.pathname === '/' && document.getElementById('home')");
+        expect(await evaluate('document.activeElement.getAttribute("href")')).toBe(href);
         // Back shows the first visit again, and adds none.
         expect(await evaluate('JSON.stringify(navigation.currentEntry.getState().router.stack.map((visit) => visit[2]))')).toBe('["/?campaign=mail"]');
         expect(await evaluate('location.search')).toBe('?campaign=mail');
