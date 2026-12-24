@@ -523,6 +523,8 @@ grow = [
   [152, "Web pages retire hidden component state, refresh copied rows and returning labels, preserve shared drafts and fragment focus, replay early input and close menus when Tab leaves them."],
   [65, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
   [18, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
+  [86, "Give a covered web page no room beside the page on top. An `outlet` draws the pages of a stack one after another."],
+  [4, "The reserved data- words have a file of their own, with its header and imports."],
 ]
 
 [[piece]]
@@ -714,6 +716,7 @@ grow = [
   [10, "A standalone iOS share extension can run a typed text handler to show a result, refuse invalid input or save one draft, and other hosts explain how to omit the handler."],
   [3, "Android checks warn at each animation the host accepts and does not play."],
   [138, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
+  [46, "`exact dev web` keeps open pages, and what is typed in them, after a change to a file the site does not use."],
 ]
 
 [[piece]]
@@ -2754,7 +2757,8 @@ grow = [
   [72, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [13, "Accept hover and focus looks on hosts that show the resting style, and still name a resting row that such a host refuses (LLP 1258.003)."],
   [85, "Paged lists count matching rows by indexing the selected IDs once per evaluation on native and web hosts."],
-  [16, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
+  [54, "`exact test` runs an app that uses styles only a host paints, and names the ones that change the layout."],
+  [63, "The plan queries stand one a line, so two features that add one do not conflict."],
 ]
 
 [[piece]]
@@ -4130,7 +4134,6 @@ grow = [
   [11, "Android panels and cards play layout transitions with their children inside."],
   [9, "Reads the hit slop of a control and widens its box by it in the canvas hit test."],
   [2, "Only an app that names a button's titles links their layout."],
-  [30, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
 ]
 
 [[piece]]
@@ -4177,7 +4180,6 @@ grow = [
   [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
   [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [14, "Stage the location provider with its permission, and generate enum values for local calls."],
-  [9, "An app's share(text=, url=, title=) opens the system share sheet on Android, in the order of the action beside opened links, through a flag and a class that only an app with a share carries."],
 ]
 
 [[piece]]
@@ -5510,6 +5512,7 @@ grow = [
   [57, "Growing Mac editors preserve fractional line spacing after Markdown formatting and keep the last line reachable under a height limit at any page zoom."],
   [120, "Keeps the line a person is reading in place when a list changes width."],
   [31, "Apple select controls keep accepted choices visible while the app responds and restore the title and checkmark when it declines a pick."],
+  [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
 ]
 
 [[piece]]

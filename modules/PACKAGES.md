@@ -35,8 +35,12 @@ Standalone macOS apps without collections can display a [map](#exactmaps)
 with MapKit and [translate text](#exacttranslation) on the device. On iOS,
 the app must also omit Canvas drawers and `worlds`.
 
+On **Windows**, Contract cannot call any standard package.
+
 For other device features, check the [built-ins](BUILTINS.md) or supply
-an [app-owned module](AUTHORING.md) for each target.
+an [app-owned module](AUTHORING.md) for each target. The built-ins table
+omits Windows. Run `exact check windows` to find unsupported built-ins
+in your app.
 
 When `exact check ios` reports `modules.send`, it names each operation
 the host cannot run, even if you imported it under an alias. Adding a
@@ -112,9 +116,9 @@ data guide](../web/DATA.md).
 
 For `app.contract`, `exact check` compares the operations the app calls
 with the grants, settings and permissions in `app.json`. It checks each
-of `web`, `ios`, `macos`, `android` and `linux` listed under `host`, even
-if the host's settings are empty. Run `exact check web`, for example,
-to check only the web.
+of `web`, `ios`, `macos`, `android`, `linux` and `windows` listed under
+`host`, even if the host's settings are empty. Run `exact check web`, for
+example, to check only the web.
 
 If the entry file has another name or none of those hosts is configured,
 plain `exact check` can miss a required grant. Name the target you plan
@@ -183,7 +187,7 @@ fails with `GrantDenied`.
 
 ### `@exact/background`
 
-All five targets refuse these Contract calls. Separately, a standalone
+All six targets refuse these Contract calls. Separately, a standalone
 iOS build can register [background tasks](../contract/reference/APP-JSON.md#system-integration)
 from `background_tasks` in `app.json`. Registration does not make
 `registerSync` or `requestSync` callable.
@@ -200,18 +204,21 @@ from `background_tasks` in `app.json`. Registration does not make
 `{ supported: bool, lifetime: "system-relaunch" | "while-running" | "none", minRecurringIntervalMs?: number, reason?: string }`.
 `TransferReceipt` is `{ transferId: string, bytesTransferred: number }`.
 Android and the web exclude `enqueueTransfer` with
-`contract-module-target-unsupported`. On iOS, macOS and Linux the check
-reports `manifest-grant-scope-owed` because the manifest cannot scope a
-standard package grant to an origin.
+`contract-module-target-unsupported`. On iOS, macOS, Linux and Windows
+the check reports `manifest-grant-scope-owed` because the manifest cannot
+scope a standard package grant to an origin.
 
 ### `@exact/clipboard`
 
-All five targets accept `writeText` as a statement. Only the web also
-supports `readText` and `writeHtml`. The latter sanitizes the HTML,
-writes it with a plain-text copy and returns the sanitized HTML. The HTML
-keeps `ruby`, `rt` and `rp` without their attributes. The plain text omits
-the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes as
-`日` into a plain-text field.
+The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
+Windows refuses it. Use the [`copyText` built-in](BUILTINS.md#copy-text)
+with the `clipboard.write` grant on Windows.
+
+Only the web supports `readText` and `writeHtml`.
+`writeHtml` sanitizes the HTML, writes it with a plain-text copy and
+returns the sanitized HTML. The HTML keeps `ruby`, `rt` and `rp` without
+their attributes. The plain text omits the contents of `rt` and `rp`, so
+`<ruby>日<rt>ひ</rt></ruby>` pastes as `日` into a plain-text field.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -222,7 +229,7 @@ the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes as
 
 `ClipboardText` is `{ text: string? }`, with no text when the clipboard
 is empty. Call `readText` from an action that a person starts, such as a
-button press. All five targets refuse the `writePng` import with
+button press. All six targets refuse the `writePng` import with
 `contract-module-bytes` because Contract cannot pass its `bytes` argument.
 
 ### `@exact/device`
@@ -306,7 +313,7 @@ Web only. Removes focus from a text field in the app.
 
 ### `@exact/local-auth`
 
-All five targets refuse the biometric and device passcode operations.
+All six targets refuse the biometric and device passcode operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -318,7 +325,7 @@ where `biometry` is `"none"`, `"weak-class2"` or `"strong-class3"`.
 
 ### `@exact/local-server`
 
-All five targets refuse the listener operations.
+All six targets refuse the listener operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -753,7 +760,7 @@ The other fields are strings. Read `title`, `body`, `tag`, `action`,
 
 ### `@exact/oauth`
 
-All five targets refuse the OAuth sign-in and refresh operations.
+All six targets refuse the OAuth sign-in and refresh operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -770,7 +777,7 @@ to an origin. For an app that signs in to its own backend, see the
 
 On the web, use `pickMedia` to let the user choose photos and videos.
 The browser picker returns only the selected files. `exact check web`
-refuses `queryLibrary` even with the `photos.library` grant. The four
+refuses `queryLibrary` even with the `photos.library` grant. The five
 native targets refuse both calls.
 
 | Operation | Options | Result | Grants |
@@ -883,7 +890,7 @@ and display a reply only if its ID matches the current visit.
 
 ### `@exact/webview`
 
-All five targets refuse the storage partition operations.
+All six targets refuse the storage partition operations.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
