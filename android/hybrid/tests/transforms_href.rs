@@ -128,11 +128,14 @@ component Login
         let plan = contract::compile(
             r#"component App:
   state open = false
+  state distance = 0
   action toggle:
+    distance = open ? 0 : -2.5
     open = !open
   view:
     button press=toggle:
       text "Turn" rotate=(open ? "180deg" : "0deg")
+      text "Photo" rotate=(distance * 5) translate=`${distance * 40}px 0px`
       text "Shift" translate="8px 0px" rotate=(open ? "0 0 -1 45deg" : "none")
 "#,
         )
@@ -150,7 +153,7 @@ component Login
         let initial = delta(&mut session);
         let (button, generation) = find_button(&session, "Turn");
         let children = &session.snapshot().item(button).unwrap().children;
-        let (turn, shift) = (children[0], children[1]);
+        let (turn, photo, shift) = (children[0], children[1], children[2]);
         let shifted = |angle| (shift, [8., 0., 0., 0., 0., angle]);
         assert_eq!(initial.upserts, [shifted(0.)]);
         let mut toggle = |time| {
@@ -163,10 +166,14 @@ component Login
         let open = toggle(16);
         assert_eq!(
             open.upserts,
-            [(turn, [0., 0., 0., 0., 0., 180.]), shifted(-45.)]
+            [
+                (turn, [0., 0., 0., 0., 0., 180.]),
+                (photo, [-100., 0., 0., 0., 0., -12.5]),
+                shifted(-45.)
+            ]
         );
         let closed = toggle(32);
-        assert_eq!(closed.removals, [turn]);
+        assert_eq!(closed.removals, [turn, photo]);
         assert_eq!(closed.upserts, [shifted(0.)]);
     }
 
