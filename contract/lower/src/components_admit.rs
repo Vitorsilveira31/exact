@@ -109,10 +109,13 @@ fn display_only(c: &Component, classes: bool) -> bool {
     })
 }
 
-/// Each candidate's style attribute: its component, its rows, and whether it is a shorthand,
-/// whose only admission check is a colour chosen by the system's scheme.
-type StyleRows<'a> =
-    BTreeMap<contract_syntax::Span, (&'a str, &'static [exact_kernel_style::StyleId], bool)>;
+/// Each candidate's style attribute, by its place and name: its component, its rows, and whether
+/// it is a shorthand, whose only admission check is a colour chosen by the system's scheme.
+/// The sizes that calls give an element share the place of its `style`.
+type StyleRows<'a> = BTreeMap<
+    (contract_syntax::Span, &'a str),
+    (&'a str, &'static [exact_kernel_style::StyleId], bool),
+>;
 
 /// The design's family tokens, folded only when a shared component's font needs them.
 type FamilyTokens<'f> = dyn Fn() -> &'f BTreeMap<String, Vec<String>> + 'f;
@@ -303,14 +306,18 @@ fn shared_inputs<'a>(
                 {
                     return None;
                 }
-                inputs.styles.insert(a.span, (&c.name, rows, false));
+                inputs
+                    .styles
+                    .insert((a.span, a.name.as_str()), (&c.name, rows, false));
             }
             // Inline lowering checks each part of a shorthand chosen by a branch; a branch on
             // the system's scheme is refused there as it is for a longhand colour.
             if let (AttrTarget::Shorthand, Expr::Ternary(..)) = (target, &a.value) {
                 let rows = crate::shorthands::rows(name);
                 if values::scheme_colours(rows) {
-                    inputs.styles.insert(a.span, (&c.name, rows, true));
+                    inputs
+                        .styles
+                        .insert((a.span, a.name.as_str()), (&c.name, rows, true));
                 }
             }
         }
@@ -433,7 +440,7 @@ fn expanded_style_refusals<'a>(
         (*first_ty == ty).then_some(first.as_str())
     };
     let mut leaves = HashSet::new();
-    let mut expressions: HashMap<(Span, u64), Vec<Expr>> = HashMap::new();
+    let mut expressions: HashMap<(Span, &str, u64), Vec<Expr>> = HashMap::new();
     for node in Node::walk(&root.view) {
         #[cfg(test)]
         {
@@ -443,7 +450,8 @@ fn expanded_style_refusals<'a>(
             continue;
         };
         for a in attrs {
-            let Some(&(name, rows, shorthand)) = candidates.get(&a.span) else {
+            let attr = a.name.as_str();
+            let Some(&(name, rows, shorthand)) = candidates.get(&(a.span, attr)) else {
                 continue;
             };
             if refused.contains(name) {
@@ -457,7 +465,7 @@ fn expanded_style_refusals<'a>(
                 _ => None,
             };
             if let Some(leaf) = leaf {
-                if !leaves.insert((a.span, leaf)) {
+                if !leaves.insert((a.span, attr, leaf)) {
                     continue;
                 }
             } else {
@@ -467,7 +475,7 @@ fn expanded_style_refusals<'a>(
                     normalize_lifted_idents(&mut value, &mut lifted);
                 }
                 let seen = expressions
-                    .entry((a.span, style_bucket(&value)))
+                    .entry((a.span, attr, style_bucket(&value)))
                     .or_default();
                 #[cfg(test)]
                 {

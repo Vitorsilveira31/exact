@@ -554,6 +554,7 @@ component Choice(label: string, chosen: action(string)):
 
 - Give a prop a default of its declared type to make it optional. A default can use file-level `data`, functions and enum cases. Pass values that depend on other props or state at the use site. An `action` prop takes no default. A use that leaves out a required prop is refused (`syntax-missing-prop`).
 - `in label: string` and `event chosen(name: string)` declare one prop each, on their own lines. An `event` is a prop that takes an action.
+- `style: sizing?` lets a use set the component's size with `style=[Name]`. The component writes `style=[style]` once, on its one outer element. See [Size a component where it is used](styles.md#size-a-component-where-it-is-used).
 - `slot` accepts the unnamed nodes indented under a use, and `children` draws them.
 - `@footer: view` requires a fill at every use (`type-missing-slot`). Write `@footer?: view` or put `slot footer` on its own line to allow omission. A route cannot fill a named slot.
 - Draw each declared slot in the component’s view with a placeholder such as `@footer` (`type-undrawn-slot`).
@@ -1493,7 +1494,7 @@ The fields of each record, in order. A field is a `number` unless the table says
 | `DragEvent` | `offsetX`, `offsetY`, `files` (`string[]`, on `drop` only), `shiftKey`, `ctrlKey`, `altKey`, `metaKey` (bool), `clientX`, `clientY`, `types` (`string[]`), `items` (`DragDataItem[]`) |
 | `DragDataItem` | `index`, `type`, `data` (string) |
 | `ReorderEvent` | `from`, `to` (string) |
-| `ClipboardEvent` | `text` (string), `files` (`string[]`) |
+| `ClipboardEvent` | `text` (string), `files` (`string[]`), `html` (`string?`) |
 | `ToggleEvent` | `oldState`, `newState` (string) |
 | `HistorySwipeEvent` | `phase`, `direction` (string), `amount`, `clientX`, `clientY` |
 | `MediaSessionActionDetails` | `action` (string), `seekOffset`, `seekTime`, `fastSeek` (bool) |
@@ -1586,7 +1587,7 @@ and returns immediately.
 | --- | --- | --- |
 | `openURL(url)` | Opens an address in the browser or another app. | Web, iOS, macOS, Android |
 | `openURL(url, id)` | The same, with an ID for the reply. | None yet |
-| `share(title=, text=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. | Web, iOS, macOS. The web refuses `files`. |
+| `share(title=, text=, html=, url=, files=)` | Opens the share sheet. It needs `text`, `url` or `files`. `html` is a formatted version of `text` and needs it. | Web, iOS, macOS. The web shares `text` without `html` and refuses `files`. |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs an `fs.write` grant. | macOS |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app with [a module that picks files](../../@main/web/DATA.md) |
 | `showPicker(id)` | Opens a file input's picker. | Web, in an app with a module that picks files |

@@ -206,6 +206,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
                 ("document.pictureInPictureEnabled===true", "false")
             }
             ("canShare", TypeKind::Bool) => ("typeof navigator.share==='function'", "false"),
+            ("canSharePictures", TypeKind::Bool) => ("false", "false"),
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
             _ => return Err(format!("Unsupported exactPage() field or type: {name}")),
