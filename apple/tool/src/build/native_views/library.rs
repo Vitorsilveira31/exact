@@ -167,7 +167,6 @@ impl Library {
         fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
         // Cargo runs in the provider's folder, where its toolchain file and configuration are.
         let stage = stage.canonicalize().map_err(|e| e.to_string())?;
-        let target_dir = stage.with_file_name("target");
         let source = self.source().canonicalize().map_err(|e| e.to_string())?;
         let quoted = format!("{:?}", source.display().to_string());
         keep(
@@ -189,17 +188,18 @@ impl Library {
                 cargo.env_remove(name);
             }
         }
+        // Cargo's record then has a relative path for what the build makes in this folder, and
+        // an absolute one for each input, whatever a configuration file says.
+        let target_dir = stage.with_file_name("target");
+        for key in ["build-dir", "dep-info-basedir"] {
+            let folder = toml::Value::String(target_dir.display().to_string());
+            cargo.arg("--config").arg(format!("build.{key}={folder}"));
+        }
         cargo
             .current_dir(&self.directory)
             .args(["rustc", "--lib", "--release", "--target", target])
             .args(["--message-format=json-render-diagnostics", "--config"])
             .arg("profile.release.panic=\"unwind\"")
-            // A configuration file can send what a build script generates to another folder.
-            .arg("--config")
-            .arg(format!(
-                "build.build-dir={}",
-                toml::Value::String(target_dir.display().to_string())
-            ))
             .arg("--manifest-path")
             .arg(stage.join("Cargo.toml"))
             .arg("--target-dir")
@@ -234,7 +234,7 @@ impl Library {
         let messages = String::from_utf8_lossy(&output.stdout);
         let archive = core_product::artifact_archive(&messages, &name)
             .ok_or("Cargo did not report the provider's library")?;
-        self.check_inputs(&archive.with_extension("d"), [&stage, &target_dir])?;
+        self.check_inputs(&archive.with_extension("d"), &stage)?;
         let libraries = fs::read_to_string(&libraries)
             .map_err(|e| format!("{}: {e}", libraries.display()))?
             .split_whitespace()
@@ -255,15 +255,12 @@ impl Library {
         Ok(flags.join("\u{1f}"))
     }
 
-    /// The app's release records what the provider builds from, so Cargo may read nothing else
-    /// but what this build `made`.
-    fn check_inputs(&self, record: &Path, made: [&Path; 2]) -> Result<(), String> {
+    /// The app's release records what the provider builds from, so Cargo may read nothing else.
+    fn check_inputs(&self, record: &Path, stage: &Path) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
         let known = present(&self.inputs);
-        for path in present(&recorded(&text).collect()) {
-            if made.iter().any(|folder| path.starts_with(folder)) {
-                continue;
-            }
+        let read = recorded(&text).filter(|path| path.is_absolute() && !path.starts_with(stage));
+        for path in present(&read.collect()) {
             let files = present(&local::rust::named(&path)?);
             if let Some(file) = files.difference(&known).next() {
                 return Err(format!(

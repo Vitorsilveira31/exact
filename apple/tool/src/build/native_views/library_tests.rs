@@ -390,8 +390,11 @@ fn a_provider_reads_only_files_that_the_release_covers() {
 fn a_dependency_generates_code_from_its_own_files() {
     let app = tempfile::tempdir().unwrap();
     let app = app.path();
-    // The build keeps what a script generates, wherever a configuration sends it.
-    let elsewhere = format!("[build]\nbuild-dir = {:?}\n", app.join("elsewhere"));
+    // Neither setting may hide a file that the build reads.
+    let config = format!(
+        "[build]\nbuild-dir = {:?}\ndep-info-basedir = {app:?}\n",
+        app.join("elsewhere")
+    );
     let package = |name: &str| {
         format!("[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2021\"\n")
     };
@@ -403,7 +406,7 @@ fn a_dependency_generates_code_from_its_own_files() {
         locked("words")
     );
     for (path, text) in [
-        (".cargo/config.toml", elsewhere.as_str()),
+        (".cargo/config.toml", config.as_str()),
         ("modules/notes/rust/Cargo.toml", &provider),
         ("modules/notes/rust/Cargo.lock", &lock),
         ("words/Cargo.toml", &package("words")),
