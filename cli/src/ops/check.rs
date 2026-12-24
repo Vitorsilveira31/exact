@@ -798,11 +798,14 @@ fn unsupported_bursts(text: &str, target: &str, host: &str) -> Vec<contract_synt
 }
 
 fn check_stdin() -> Result<String, Outcome> {
+    // Input that is not UTF-8 or is over the bound is the caller's, as for
+    // `--overlays-stdin`: a usage refusal, never `cli.internal`.
     read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {
         Outcome::refused(vec![Diagnostic::new(
-            ids::CLI_INTERNAL,
+            ids::CLI_ARGUMENT_MALFORMED,
             format!("cannot read stdin: {e}"),
-        )])
+        )
+        .expected("UTF-8 text of at most 16 MiB")])
     })
 }
 
