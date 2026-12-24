@@ -572,6 +572,8 @@ const second = {
 // Tab enters an open menu from its button. The browser picks the destination of each Tab, and
 // then every menu that lost the focus closes.
 async function menus(p) {
+  await focus(p, 'one');
+  assert.equal(await canceled(p, 'ArrowRight', 'one'), false, 'a shared tab that hears its keys keeps its arrows');
   const open = () => p.evaluate("[...document.querySelectorAll(':popover-open')].map(n=>n.id)");
   // The opened menu gets its Tab stop in the toggle event, which the browser queues.
   const show = id => p.evaluate(`new Promise(done=>{

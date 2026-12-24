@@ -16,7 +16,7 @@ function members(p){
         (direct?n.parentNode:group(n))===p&&n.matches(selector));
 }
 const authored=p=>p.hasAttribute('data-exact-key')/*menus{*/||
-    p.role==='menu'&&members(p).some(n=>n.hasAttribute('data-exact-key'))/*}else{*//*}menus*/;
+    rules[p.role].axis&&members(p).some(n=>n.hasAttribute('data-exact-key'))/*}else{*//*}menus*/;
 const eligible=n=>!n.closest(':disabled,[inert],[aria-disabled=true],dialog:not([open])')&&
     n.checkVisibility({visibilityProperty:1})&&[...n.getClientRects()].some(r=>r.width*r.height);
 const state=new WeakMap();

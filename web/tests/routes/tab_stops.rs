@@ -275,6 +275,9 @@ const MENUS: &str = r#"component App:
     seen = seen + 1
   view:
     main:
+      row role="tablist" aria-label="Keys":
+        Keyed(name="one", hears=remember)
+        Keyed(name="two", hears=remember)
       button "Menu" popovertarget="menu" testId="menu-button"
       column id="menu" popover="auto" role="menu" position="absolute":
         button "Cut" testId="cut"
@@ -298,6 +301,19 @@ const MENUS: &str = r#"component App:
       column id="own" popover="auto" role="menu" position="absolute" keyup=remember:
         button "Held" testId="held"
       button "After" testId="after"
+component Keyed:
+  props:
+    name: string
+    hears: action(value: string)
+  view:
+    column:
+      KeyedTab(name=name, hears=hears)
+component KeyedTab:
+  props:
+    name: string
+    hears: action(value: string)
+  view:
+    button name role="tab" keyup=hears testId=name
 "#;
 
 const PLAIN: &str = r#"component App
