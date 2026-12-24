@@ -788,11 +788,13 @@ module:
   async lookup(id: string) -> WordReply
 ```
 
-If your provider can import `Lexicon` from the platform's `SDK/Lexicon/`
-directory, put the conversion in `modules/words/apple/Words.swift` for
-both hosts. If the package needs its own build, use the
-[static framework](#keep-sqlitedata-dependencies-inside-a-static-framework)
-below.
+Put the `Lexicon` package in `modules/words/ios/SDK/Lexicon/` for iOS
+and `modules/words/macos/SDK/Lexicon/` for macOS. [Pin its dependencies](#pin-swift-dependencies)
+in `modules/Package.resolved`. For C imports such as `GRDBSQLite`, select
+an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
+`--build-system`. Exact reads the module maps and header paths from
+Swift Build’s `manifest.pif` and passes them to Swift.
+Use the same provider in `modules/words/apple/Words.swift` on both hosts.
 
 ```swift
 import ExactAppModules
@@ -885,11 +887,11 @@ with a nullable value. Pass `tag: nil` explicitly there.
 
 ### Keep SQLiteData dependencies inside a static framework
 
-If the provider build reports `missing required module 'GRDBSQLite'`,
-build the query and conversion together outside the app. This also lets
-you build the dependencies for an earlier OS than the app. For example,
-with SQLiteData 1.13.0 and Swift 6.4, building for macOS 13 avoids an
-availability error in `PerceptionCore` while the app targets macOS 14.
+If a dependency needs an earlier deployment target than the app,
+build the query and conversion together in a static framework. For
+example, with SQLiteData 1.13.0 and Swift 6.4, building for macOS 13
+avoids an availability error in `PerceptionCore` while the app targets
+macOS 14.
 
 Create `WordReader/` next to `Lexicon/`. In `WordReader/Package.swift`,
 enable library evolution so the public interface can omit the internal

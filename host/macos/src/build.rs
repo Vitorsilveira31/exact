@@ -911,15 +911,9 @@ fn build_compiled(
         swift_args.extend(path_args(swift_sources));
     }
     if options.release {
-        // The separate object build must resolve each provider's imported SDKs.
-        for pair in package_links.windows(2) {
-            if matches!(pair[0].as_str(), "-I" | "-F") {
-                swift_args.extend_from_slice(pair);
-            }
-        }
         let link = apple_tool!("compile macOS Swift release object" =>
             compile_macos_release(packages, !config.launch.is_empty(), options.unsigned,
-                work_dir, swift_args));
+                work_dir, swift_args, &package_links));
         swift_args = driver;
         swift_args.extend(clipboard_args);
         swift_args.extend(link);
