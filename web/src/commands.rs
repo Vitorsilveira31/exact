@@ -40,6 +40,8 @@ pub(crate) struct Selection {
     exit_fullscreen: bool,
     reveal: bool,
     seek: bool,
+    /// A command can scroll. The browser scrolls to a field that takes the focus.
+    scrolls: bool,
     geometry: bool,
     range: bool,
     popover: bool,
@@ -213,6 +215,12 @@ pub(crate) fn reaches_command(plan: &Plan, name: &str) -> bool {
     reached(plan, command_roots(plan)).any(|op| op == name)
 }
 
+/// A command can scroll before the frame that places a new page. The turn then marks what the
+/// command moved, and the frame leaves it there.
+pub(crate) fn scrolls_placed(plan: &Plan) -> bool {
+    selected(plan).scrolls && !crate::route_scroll::scroll_kinds(plan).is_empty()
+}
+
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
     plan.facts.commands.get_or_init(|| {
         let roots = command_roots(plan);
@@ -276,6 +284,8 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                     seen.request_fullscreen |= name == "requestFullscreen";
                     seen.exit_fullscreen |= name == "exitFullscreen";
                     seen.reveal |= name == "scrollIntoView";
+                    seen.scrolls |=
+                        matches!(name, "scrollIntoView" | "scrollBy" | "focus" | "selectText");
                     seen.select_text |= name == "selectText";
                     seen.focus |= name == "focus"
                         || seen.select_text
@@ -871,11 +881,17 @@ pub(crate) fn wire(
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
-            let popover = crate::routes::select_template(
-                include_str!("popover.js"),
-                "context",
-                selection.context,
-            );
+            use crate::plan::{first_prop, first_style, literal_string};
+            use exact_kernel_style::{PropId, StyleId};
+            let selectable = selection.context
+                && plan.view_nodes().any(|(_, node)| {
+                    first_prop(plan, &node, PropId::ContextPopover).is_some()
+                        && first_style(plan, &node, StyleId::UserSelect)
+                            .is_some_and(|b| literal_string(plan, b.expr) == Some("text"))
+                });
+            let popover =
+                crate::routes::select_template(include_str!("popover.js"), "selection", selectable);
+            let popover = crate::routes::select_template(&popover, "context", selection.context);
             script.push_str(&if selection.context {
                 crate::events::compact_script(&popover)
             } else {
@@ -926,6 +942,8 @@ pub(crate) fn wire(
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
+        let kept = crate::routes::activated(plan, development) && scrolls_placed(plan);
+        let turn = crate::routes::select_template(&turn, "kept", kept);
         script.push_str(&crate::routes::select_template(
             &turn,
             "commit-blur",
