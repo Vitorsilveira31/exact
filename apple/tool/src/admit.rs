@@ -80,6 +80,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.event.intersect", "Build a standalone UIKit app for visibility events. For paging, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. To read offsets, put `scroll=` on the scroller."),
         ("handlers.event.transformgeometry", r#"If you only need the release, remove `transformDragFor` and `transformgeometry`. Put `gesture="photo-transform()"` and `transformrelease=` on the moving element."#),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
+        ("handlers.player-target", "On iOS, only `audio` reports its playback. Remove this handler from the `video`."),
         ("handlers.refresh-target", "attach `refresh=` only on `<scroll>` or `<list>` nodes"),
         ("value.prop.navigationDetent", "use ascending space-separated sheet heights such as `medium large`, `45% large`, `300 large` or `fit-content large` in every branch"),
         ("value.prop.navigationGrabber", "choose `visible`, `hidden` or `auto` in every branch"),
@@ -267,6 +268,9 @@ pub(crate) fn fresh_entry(
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Playback {
     pub audio: bool,
+    /// The app follows or moves the player, which then watches its item.
+    pub audio_reports: bool,
+    pub audio_ticks: bool,
     pub video_policy: bool,
     pub background: bool,
     pub exclusive: bool,
@@ -286,16 +290,18 @@ pub(crate) fn playback(
         ));
     }
     let audio = unlinked_audio(plan);
+    let is_audio = |n: &_| exact_core_plan::native_tables::is_audio(plan, n);
+    let players = || plan.nodes.iter().filter(is_audio);
+    let seeks = exact_core_plan::any_command(plan, |name, _| name == "fastSeek");
+    reject_if!(seeks && (audio.is_none() || seeks_video(plan)) => (
+        "command.fastSeek",
+        "Give fastSeek the id of an audio. Bind currentTime to move a video.",
+    ));
     let policy = unlinked_video_policy(plan);
     let_or_return!(Some(reason) = policy.or(audio) => Ok(Playback::default()));
     reject_if!(!standalone => reason);
-    if audio.is_some()
-        && plan.nodes.iter().any(|n| {
-            exact_core_plan::native_tables::is_audio(plan, &n)
-                && !exact_core_plan::native_tables::foreground_audio(plan, &n)
-        })
-    {
-        return Err(("node.Audio", "Use audio without controls or handlers. Bind src, paused, autoplay, loop, muted, volume or playbackRate."));
+    if players().any(|n| !exact_core_plan::native_tables::foreground_audio(plan, &n)) {
+        return Err(("node.Audio", "Use audio without controls. Bind src, paused, autoplay, loop, muted, volume, playbackRate or currentTime, and handle play, pause, ended, error, timeupdate or durationchange."));
     }
     let continues = policy.is_some()
         && plan.nodes.iter().enumerate().any(|(i, node)| {
@@ -311,9 +317,62 @@ pub(crate) fn playback(
     }
     Ok(Playback {
         audio: audio.is_some(),
+        audio_reports: seeks
+            || players().any(|n| {
+                !n.handlers.is_empty() || last_prop(plan, &n, PropId::CurrentTime).is_some()
+            }),
+        audio_ticks: players()
+            .any(|n| exact_core_plan::handles(plan, &n, exact_plan::EventKind::Timeupdate)),
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),
+    })
+}
+
+/// Whether a `fastSeek` starts with the literal `id` of a video. Only an audio takes it here.
+fn seeks_video(plan: &Plan) -> bool {
+    use exact_plan::{bytecode::instructions_of, bytecode::Instruction, Opcode as O, StrId};
+    let names_video = |id: &str| {
+        plan.nodes.iter().any(|n| {
+            n.node_type == NodeType::Video as u8
+                && !exact_core_plan::native_tables::is_audio(plan, &n)
+                && exact_core_plan::literal_text(plan, &n, PropId::Id) == Some(id)
+        })
+    };
+    // `a && b` and `a || b` bind `a`, and drop it again where it is the answer.
+    let joined = |ops: &[Instruction]| {
+        let branch = ops.iter().skip(2).find(|op| op.op != O::Not)?;
+        let kept = ops.iter().position(|op| op.pc as u64 == branch.args[0])?;
+        let drops = ops.get(kept + 1)?.op == O::DropLocal;
+        (branch.op == O::JumpIfFalse && ops[kept].op == O::LoadLocal && drops)
+            .then_some(ops[kept + 1].pc)
+    };
+    plan.actions.iter().any(|action| {
+        let ops: Vec<_> = instructions_of(plan.code_at(action.body))
+            .flatten()
+            .collect();
+        // The text that the running statement, or its last branch, starts with.
+        let (mut first, mut starts, mut answer) = (None, true, None);
+        ops.iter().enumerate().any(|(at, ins)| {
+            if ins.op == O::BindLocal && answer.is_none() {
+                answer = joined(&ops[at..]);
+            }
+            if let Some(pc) = answer {
+                answer = Some(pc).filter(|pc| ins.pc < *pc);
+                return false;
+            }
+            let word = || plan.str(StrId(ins.args[0] as u32));
+            if ins.op == O::Str && starts {
+                first = Some(word());
+            }
+            let ends = matches!(
+                ins.op,
+                O::Command | O::Send | O::StoreSlot | O::Pop | O::BindLocal | O::DropLocal
+            );
+            starts = ends || matches!(ins.op, O::Jump | O::JumpIfFalse);
+            let target = if ends { first.take() } else { None };
+            ins.op == O::Command && word() == "fastSeek" && target.is_some_and(names_video)
+        })
     })
 }
 

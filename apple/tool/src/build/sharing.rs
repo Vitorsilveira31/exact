@@ -85,6 +85,7 @@ pub(super) fn select(
         share,
         share_html: captured || exact_core_plan::share_html_required(plan),
         open_url,
+        seek: exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
         ..Default::default()
     })
 }
@@ -157,6 +158,7 @@ pub(super) struct Commands {
     pub reveal: bool,
     pub scheme: bool,
     pub open_url: bool,
+    pub seek: bool,
 }
 
 impl Commands {
@@ -183,7 +185,11 @@ pub(super) fn emit(
     {
         emit_with_prefix(prefix, prefix, sources, header, swift);
     } else if !commands.field_drain
-        && (commands.share || commands.reveal || commands.scheme || commands.open_url)
+        && (commands.share
+            || commands.reveal
+            || commands.scheme
+            || commands.open_url
+            || commands.seek)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
     }

@@ -292,7 +292,9 @@ than the beta still needs that reason answered.
   pending the owner's ratification. An app-owned provider on iOS or the web may read,
   retry and discard a finished `@exact/media` recording through the
   session's temporary app files. Speech recognition and persistent storage
-  remain outside this waiver.
+  remain outside this waiver. The owner waiver of 2026-12-23 also covers
+  iOS providers that read or remove a file input’s temporary copy, including
+  read-only access for the duration of one async operation.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
@@ -481,7 +483,9 @@ than the beta still needs that reason answered.
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple
   (`ExactModule` / `ExactNativeInstance` / `NativeViewHost`), plus pay-for-use Web `<video>` /
   `<audio>` playback, media events, local asset hashing, and gallery/route transition pause/cleanup,
-  preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`).
+  preserving `+0 B` on `apps/hello` (`P9`) and session-scoped isolation (`P12`). Standalone iOS
+  `audio` reports `play`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`, and moves with
+  `currentTime` and `fastSeek` (owner waiver 2026-12-23).
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)

@@ -7,6 +7,8 @@ pub(crate) mod fields;
 mod host_commands;
 #[cfg(exact_native)]
 mod kinds;
+#[cfg(all(exact_native, any(not(exact_core_product), exact_audio_reports)))]
+mod media;
 #[cfg(exact_geometry_observers)]
 pub(crate) mod observations;
 #[cfg(exact_native)]
@@ -320,6 +322,11 @@ where
         let finish = match kind {
             E::DragEnd => Some(EventKind::Dragend),
             E::LocalLeave => Some(EventKind::Dragleave),
+            // Sound goes on behind a modal.
+            #[cfg(any(not(exact_core_product), exact_audio_reports))]
+            E::Play | E::Pause | E::Ended | E::MediaError | E::TimeUpdate | E::DurationChange => {
+                native_kind(kind)
+            }
             _ => None,
         };
         let id = self.displayed(target, |scene, t| {
@@ -851,6 +858,15 @@ where
                     _ => None,
                 };
                 self.deliver_action(id, event_kind, payload, writes)
+            }
+            #[cfg(any(not(exact_core_product), exact_audio_reports))]
+            NativeEvent::Play
+            | NativeEvent::Pause
+            | NativeEvent::Ended
+            | NativeEvent::MediaError
+            | NativeEvent::TimeUpdate
+            | NativeEvent::DurationChange => {
+                self.dispatch_media(target, event_kind, request, value, writes)
             }
             #[cfg(exact_selection_events)]
             NativeEvent::SelectionChange | NativeEvent::RangeReplacement => {

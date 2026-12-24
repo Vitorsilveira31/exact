@@ -852,6 +852,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.field_decorations, "exact_field_decorations"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.playback.audio, "exact_audio"),
+            (plan.playback.audio_reports, "exact_audio_reports"),
             (plan.playback.video_policy, "exact_video_policy"),
             (plan.wakelock, "exact_wakelock"),
             (plan.uses_no_std(), NO_STD),

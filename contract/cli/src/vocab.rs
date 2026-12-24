@@ -982,7 +982,7 @@ fn attr_detail(name: &str, a: &AttrTarget) -> Vec<String> {
                 return vec![line, KEEP_MOUNTED.into()];
             }
             if name == "accept" {
-                return vec![line, "on input type=file: omit, leave empty, or use */* for any file; specific types are media or app file_handlers types".into()];
+                return vec![line, contract_lower::controls::PICKER_ADMISSION.into()];
             }
             vec![line]
         }
