@@ -116,6 +116,8 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "node.Image requires --cfg exact_canvas_images on Android"
     } else if cfg!(exact_canvas_images) && !native && link::plan_uses_image_events(plan) {
         "Android image handlers require --cfg exact_native"
+    } else if !(native && cfg!(exact_android_frames)) && link::reader::selected(plan) {
+        "Rebuild the Android host with --cfg exact_android_frames for iframe"
     } else if !cfg!(exact_video) && link::plan_uses_video(plan) {
         "Android node.Video requires --cfg exact_video"
     } else if !cfg!(exact_audio) && native_tables::uses_audio(plan) {
