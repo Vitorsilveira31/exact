@@ -112,6 +112,7 @@ grow = [
   [400, "LLP 1210.000 auto-emitting SDUI web publisher, strict CSP style hoisting/CSSOM, and live chart/remote DOM projection"],
   [100, "LLP 1210.000 opt-in exact-sdui/surface-host auto-hydrating Web runtime"],
   [60, "Reconcile web ceiling after merging main and extracting surface attribute helper from resource.rs (LLP 1210.000)."],
+  [-1519, "web/sdui owns the browser host for server-driven screens, its JavaScript emitter and the stream and webview tests."],
   [882, "Add @container + ResizeObserver Web splits with zero-CLS cold SSR and opt-in minPane/maxPane resizing, link target/window rel=noopener parity, and first-class --embed ES-module builder (LLP 1212.002 D2-D4)."],
   [1, "Add EventKind::Longpress disposition arm in web/src/events.rs (LLP 1215.003)."],
   [1146, "Split routed apps that send data, or read data their route addresses, into content-addressed route modules behind an inline boot and import-map integrity: the runtime module publishes the code every route repeats once, each route's module carries every branch of the view only it selects by name, a deferred visit yields to a later one, and held presses keep their order with edits (LLP 1191 D2.3)."],
@@ -472,12 +473,27 @@ grow = [
   [106, "Web popups can stay open when focus moves between their controls, even when those controls have no IDs."],
   [189, "Responsive pages paint the matching layout and colors before activation and share static styles across live links, theme changes and parallel route publications."],
   [20, "The frame that places a routed page leaves the boxes that a command has scrolled since the page opened."],
+  [64, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [24, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [92, "A conditional editor can close while accepted saves finish and refresh their resources without changing a reopened editor."],
+  [29, "A route file brings the style rules of the slider and swatch parts in its view, and the code that keeps a slider's fill at its value."],
+  [92, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [159, "Apps keep first-legend controls and links usable in disabled fieldsets during click replay, route slides, keyboard navigation and gestures, including in shared components and slots."],
+  [62, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [5, "The web publisher gives each row of a repeated slot its own state and declares the kept state of every embed that reads it."],
 ]
 
 [[piece]]
 path = "web/motion"
 exception = "copied"
 reason = "Relocated from host/web-js/motion (LLP 1241 D4); held to its ABI and parity checks in copied/web.toml."
+
+[[piece]]
+path = "web/sdui"
+check = "cargo test -p exact-web-sdui"
+seeded = "cargo test -p exact-web-sdui --lib seeded_"
+interface = "web/sdui/src/lib.rs"
+ceiling = 1519
 
 [[piece]]
 path = "cli"
@@ -639,6 +655,12 @@ grow = [
   [1, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [17, "The iOS check compiles named TypeScript sources as the standalone build does and warns when the tools are missing."],
   [42, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
+  [11, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [5, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [7, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
+  [21, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
+  [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
 ]
 
 [[piece]]
@@ -778,6 +800,8 @@ grow = [
   [22, "Check that an iOS app selects one approved call transport and keeps the recorder and video player from taking over its audio session."],
   [7, "Standalone UIKit apps can request icons as rows enter a scroll view or sheet, discard readings from recycled rows and retry busy workers while shared hosts explain which build supports the handler."],
   [7, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
+  [25, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
+  [11, "The iOS development host accepts `overflow-wrap=\"anywhere\"` on the text that owns a paragraph and refuses it where a run would need its own wrapping."],
 ]
 
 [[piece]]
@@ -1672,6 +1696,17 @@ grow = [
   [92, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [13, "An app with a `live` source gets its own Core archive, and other apps keep theirs."],
   [166, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
+  [17, "Apps catch custom links their router cannot open before installation and reserve Apple authentication callbacks for selected providers."],
+  [92, "The iOS builder admits an app's plan in one function that names what it reads and what it decides."],
+  [286, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
+  [13, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [90, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
+  [43, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
+  [204, "A reader shares a Safari page or a link into an iOS app, which gets the page's canonical address and title, and the address alone for a link that was held down."],
+  [26, "Hold a bare macOS field's text still while it is edited. A field with `outline: none` and no bezel moved its text by 3 points while it was edited."],
+  [297, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
+  [1, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [19, "The iOS development host names the line, value and remedy for each style it refuses, and an origin app's check refuses the text styles its build cannot link."],
 ]
 
 [[piece]]
@@ -1753,6 +1788,7 @@ grow = [
   [24, "Authored tests for apps with origin collections share one compilation across cases and reloads while each case opens its own store."],
   [187, "Browser tests can compare a visible region before and after an interaction at a fixed scale, and native development hosts direct authors to the browser for pixel checks."],
   [1, "Compile state waits inside the root component. Place the temporary derives for `exact wait --state` at the start of the root body, using the indentation of its first member."],
+  [20, "`exact verify` walks with the settings of the command that asks and finds the app in the folder it is given, and a test says when its target is in the source but not on screen."],
 ]
 
 [[piece]]
@@ -1760,7 +1796,7 @@ path = "engine"
 check = "cargo test -p exact-core-engine -p exact-engine-slice -p exact-core-route"
 seeded = "cargo test -p exact-core-route seeded_"
 interface = "engine/api/src/lib.rs"
-ceiling = 63500
+ceiling = 62600
 grow = [
   [41, "Keep compact input on the live sidebar search source while preserving the selected route (LLP 1263.002 D1)."],
   [11, "Retain shown-target checks on primary press replay in the integrated engine (LLP 1231 D11, LLP 1197 D1)."],
@@ -2527,6 +2563,7 @@ grow = [
   [64, "Let a desktop host opt in to checkbox state, symbol colours and sizes, dialog facts, web links and scroll spacing (LLP 1271.000 D1)."],
   [87, "A scrolling grid reuses unchanged thumbnail paths between replies while HTTP-only lists omit the array writer."],
   [35, "A header can blur the content that scrolls beneath it, strongest at its top edge and fading to nothing at its bottom; neither UIKit, Android's canvas nor CSS offers a public blur of varying radius, so each host builds one, and only for an app that names the material."],
+  [39, "A read-only date or time input keeps its value on iOS and macOS."],
   [57, "The engine decides from the changed rows whether a native navigation, tool or tab bar reads any of them, so that changing one text in an app with bars does not compare the whole scene."],
   [24, "Native paragraphs wrap and clamp conditional and repeated links together, and admission identifies invalid mount parents and non-text runs at their declarations."],
   [32, "Apps can update a label beside a snap pager without rebuilding unrelated snap targets."],
@@ -2597,12 +2634,22 @@ grow = [
   [218, "Standalone iOS apps can colour ranges in a native textarea while preserving the typing style and hiding decorations during composition."],
   [109, "Native apps resolve fixed Forma colours in both appearances, update text and paint together and preserve sharp transitions in gradients with wide-colour stops."],
   [43, "Move blocks out of six engine and web files near the line limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
+  [2, "The core's plan admission names the two new kinds of field default, none and the empty list."],
   [58, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
   [35, "Reading charts count calendar days across clock changes, show full or narrow weekday labels and display percentages at the requested precision on native and web hosts."],
   [5, "Say what app.ts returned when its reply is not the declared type. A function in `app.ts` that returned a wrong type failed with \"Truncated { needed: 1, available: 0 }\", whatever the mistake was."],
   [493, "A resource over a `live` source shows other people's changes on every native host by asking again, unseen until an answer differs, and an app without one links none of it."],
   [39, "Apple apps can show cached remote images offline, report misses after a resize and fetch the same URL when ordinary loading resumes."],
   [69, "Hostless tests send Back to the active dialog before navigation and respect its dismissal policy even in a recycled list row."],
+  [158, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [201, "An iOS app can drive keyframes from a named scroll offset with point or percentage ranges and piecewise linear easing without sending scroll events to app code."],
+  [67, "Readers can save a sentence while keeping a word selected for Copy, and AppKit can decide whether to offer the system menu before a worker runs the action."],
+  [3, "Let apps with a game world build for release again. A release product leaves out the workspace table's code unless the app has such a table."],
+  [183, "Apps can inspect ordinary form changes while engine screen reads, turn records and CLI receipts keep password edits and transformed copies private."],
+  [139, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
+  [13, "An Apple alert can assign Return to one action independently of its title, order and style and stay open when a pending edit disables that action."],
+  [1, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
+  [105, "An iOS app's audio player reports its position and its stops to the app, moves to a time the app gives, and stays silent after the system has stopped it."],
 ]
 
 [[piece]]
@@ -3168,6 +3215,7 @@ grow = [
   [14, "When a game refuses an old save, the engine compares the shape in the save with the shape in the build to name the type and the field, so that a developer adds the field in the place that keeps players' saved values."],
   [124, "Games can query static level boxes in array order without creating entities or storing overlapping pairs."],
   [49, "A web game can reload a batch of edits on command and keep serving the last working page if the build fails."],
+    [236, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
 ]
 
 [[piece]]
@@ -3210,6 +3258,7 @@ grow = [
   [29, "Report each producer’s resource pool use, lifetime peak and refusals independently."],
   [88, "Validate immutable RGBA8 mip chains, upload them once per device generation and check frame range overflow (LLP 1183.007 L7)."],
   [42, "Describe pending pipeline handles in priority order without removing them from the renderer."],
+  [27, "Report the GPU time of each pass in held native runs, matching late replies by generation, submission and pass."],
 ]
 
 [[piece]]
@@ -3720,6 +3769,8 @@ grow = [
   [3, "Move blocks out of four engine and Android files near the limit. A source file holds at most 1,500 lines, and these are close enough that the next changes to them cannot land."],
   [14, "An editor can close while the session finishes its save without sending results or handlers to a reopened editor, and static web directs authors to a root mutation when that lifetime is unavailable."],
   [3, "Standalone iOS builds locate invalid calculated lengths alongside other admission errors while Origin views retain their dynamic style reader."],
+  [10, "Keyed lists keep timers with each mounted child, run simultaneous callbacks in mount order and present the results in one frame."],
+  [24, "Web apps can pin headers and buttons while the document scrolls and measure them consistently inside transformed containers, dialogs, popovers and sheets."],
 ]
 
 [[piece]]
@@ -3805,6 +3856,10 @@ grow = [
   [72, "Apply local AppKit safe areas to WebKit viewport limits and retire heights measured at obsolete widths (LLP 1253.002 D6)."],
   [77, "Keep fixed WebKit content inside the local iOS safe area and preserve full-bleed pages (LLP 1263.000 D2)."],
   [59, "Refresh the iOS embed height on WebKit reflow and discard superseded document readings (LLP 1263.000 D2)."],
+  [109, "Maps keep the camera, credits and controls above a bottom card as the map scrolls, resizes or crosses a safe edge."],
+  [118, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
+  [116, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
+  [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
 ]
 
 [[piece]]
@@ -3851,6 +3906,7 @@ grow = [
   [27, "Validate gestureTakeCommits array lengths with checked_mul/jint::try_from and delete per-commit JNI local references in android/session."],
   [13, "Make ExactDelivery.close() atomic via AtomicLong and preserve primary stageBlobStream IOExceptions via try-with-resources."],
   [3, "Discard the retired node’s native gesture feedback and motion values."],
+  [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
 ]
 
 [[piece]]
@@ -3952,6 +4008,7 @@ grow = [
   [28, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [227, "Modal routes with declared heights open as Material bottom sheets on Android."],
   [30, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [82, "Android apps draw in the light or dark scheme they choose with setScheme, in every window."],
 ]
 
 [[piece]]
@@ -3995,6 +4052,8 @@ grow = [
   [1, "Mobile apps can distinguish taps from keyboard and assistive presses while using declarative dialogs and popovers on the same screen."],
   [533, "Android apps can approve SDK components, keep their entry points through shrinking and verify the signed package and manifest against those approvals."],
   [4, "An app with a `live` source links the decoder that reads it."],
+  [343, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [2, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
 ]
 
 [[piece]]
@@ -4030,6 +4089,7 @@ grow = [
   [74, "Bind selection to the observed activation and admit verified staged data before publication (LLP 1172.014 E3 and E5)."],
   [49, "Verify the content addressed Linux packages before invoking the presenter check (LLP 1209.002.000 D3)."],
   [100, "Check caller input against the pinned selection before recording a boot attempt (LLP 1172.014 E3)."],
+  [120, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
 ]
 
 [[piece]]
@@ -4290,7 +4350,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1063
+ceiling = 1065
 
 [[piece]]
 path = "host/windows/app"
@@ -5286,6 +5346,7 @@ grow = [
   [183, "Vocabulary rows on iOS and macOS can run the first action on a full swipe or wait for a tap on each edge, keep enabled actions accessible across updates and dismiss the previous row when another opens."],
   [140, "A word lookup can run as soon as the user confirms a candidate, even when the text stays the same and the field keeps focus."],
   [1, "Keyed iOS stacks can return to the selected Back menu visit with its scroll position intact while respecting shared Back controls and leaving the UIKit handler out of Mac apps."],
+  [6, "Keep thin AppKit box borders visible on small boxes and across display and zoom changes while avoiding redraws when the painted width stays the same."],
 ]
 
 [[piece]]
@@ -5386,6 +5447,13 @@ check = "cargo test --manifest-path game/Cargo.toml -p chronobounce"
 seeded = "cargo test --manifest-path game/Cargo.toml -p chronobounce seeded_"
 interface = "game/fixtures/chronobounce/src/lib.rs"
 ceiling = 2000
+
+[[piece]]
+path = "engine/list-index"
+check = "cargo test -p exact-list-index"
+seeded = "cargo test -p exact-list-index seeded_measurement_for_a_replaced_row_is_refused"
+interface = "engine/list-index/src/lib.rs"
+ceiling = 900
 
 [[piece]]
 path = "engine/scroll-placement"

@@ -16,7 +16,9 @@ mod android_url;
 mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
-pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_workspace_refusal};
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+pub use appkit::appkit_workspace_refusal;
+pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes};
 mod decorations;
 pub use decorations::check_uikit_decorations;
 mod development;
@@ -295,6 +297,9 @@ fn link_product<const EMIT: bool>(
     if has_components {
         rows |= COMPONENTS;
     }
+    if !p.component_def_timers.is_empty() {
+        rows |= exact_core_plan::TIMERS;
+    }
     // The decoder and row matcher must agree on which fetched lists can report
     // changed positions. Select each eligible keyed region with its resource.
     let delivered = exact_core_plan::delivered_regions(p);
@@ -451,7 +456,7 @@ fn link_product<const EMIT: bool>(
         ),
     };
     let selection = has("style.user_select");
-    let paragraphs = selection && exact_core_plan::uses_selectable_paragraph(p);
+    let paragraphs = selection && exact_core_plan::uses_selectable_paragraph(p, host);
     let groups = selection && exact_core_plan::uses_selection_group(p);
     let native = if native_mask == 0 && !paragraphs && !groups && !sheet_headers {
         "None".to_owned()
@@ -515,6 +520,7 @@ fn link_product<const EMIT: bool>(
         plan::HOST_COMMANDS,
         plan_uses_host_commands(p)
             || (android || apple) && (plan_uses_element_scroll(p) || leaves_app)
+            || host == AdmissionHost::UIKit && has("command.fastSeek")
             || host == AdmissionHost::AppKit && has("command.saveFile.text"),
     );
     select(plan::ROOT_FONT, plan::sets_root_font(used));
@@ -793,6 +799,13 @@ fn style_entries<const EMIT: bool>(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),
                 Declaration::EmptyShadow => "EmptyShadow".into(),
+                Declaration::Timeline(t) => {
+                    let expr = match t {
+                        paint::Timeline::Scope(ids) => format!("Scope(Box::new({ids:?}))"),
+                        t => format!("{t:?}"),
+                    };
+                    format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
+                }
                 Declaration::KeyframeAnims(a) if host == AdmissionHost::AndroidCanvas => {
                     format!("EmptyAnim({})", a.is_exit())
                 }

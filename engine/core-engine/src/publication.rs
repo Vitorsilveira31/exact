@@ -60,8 +60,6 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub submit: bool,
     #[cfg(exact_native)]
-    pub passwords: Vec<crate::input::fields::Password>,
-    #[cfg(exact_native)]
     pub native_views: bool,
     #[cfg(exact_native)]
     pub field_policy: bool,
@@ -226,11 +224,6 @@ impl<const SELECT: u32> Sites<SELECT> {
                 && crate::native::needs_dialogs(plan),
             #[cfg(exact_native)]
             submit: false,
-            #[cfg(exact_native)]
-            passwords: match has("prop.type") {
-                true => crate::input::fields::declared::<SELECT>(plan),
-                false => Vec::new(),
-            },
             #[cfg(exact_native)]
             native_views: has("node.NativeView"),
             #[cfg(exact_native)]
@@ -1461,7 +1454,7 @@ impl<const SELECT: u32> Sites<SELECT> {
 }
 
 #[path = "publication_helpers.rs"]
-mod helpers;
+pub(crate) mod helpers;
 use helpers::fault;
 pub(super) use helpers::{is_split_placeholder, navigates, Keyed, Projection, Staged};
 

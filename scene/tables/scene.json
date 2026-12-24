@@ -1,5 +1,5 @@
 {
-  "version": 312,
+  "version": 321,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -1583,8 +1583,9 @@
           "u32",
           [
             0,
-            1
-          ]
+            2
+          ],
+          "Zero for a label, one for a selectable paragraph, two when its AppKit contextmenu handler also cancels the system text menu."
         ]
       ],
       "presented": true,
@@ -2582,6 +2583,15 @@
             0,
             2
           ]
+        ],
+        [
+          "preferred",
+          "u32",
+          [
+            0,
+            1
+          ],
+          "Return activates this alert button when enabled, independently of style"
         ]
       ]
     },
@@ -4289,7 +4299,7 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_enter, bit 1 has_exit; wire is base64-encoded EXKA v1 enter+exit keyframe payload"
+        "flags": "bit 0 has_enter, bit 1 has_exit. Base64 EXKA carries keyframes in v1 and adds a timeline in v2."
       }
     },
     {
@@ -5765,8 +5775,8 @@
   "advisory_version_bit": 524288,
   "field_decorations_version_bit": 2097152,
   "markdown_labels_version_bit": 1048576,
-  "native_version": 317,
-  "admission_version": 318,
+  "native_version": 322,
+  "admission_version": 323,
   "field_traits": {
     "content": [
       [
@@ -6262,6 +6272,30 @@
     [
       "composition-end",
       51
+    ],
+    [
+      "play",
+      52
+    ],
+    [
+      "pause",
+      53
+    ],
+    [
+      "ended",
+      54
+    ],
+    [
+      "media-error",
+      55
+    ],
+    [
+      "time-update",
+      56
+    ],
+    [
+      "duration-change",
+      57
     ]
   ],
   "geometry_events": [
@@ -6279,6 +6313,8 @@
   },
   "alert_sources": [
     "https://developer.apple.com/documentation/uikit/uialertcontroller",
+    "https://developer.apple.com/documentation/uikit/uialertcontroller/preferredaction",
+    "https://developer.apple.com/documentation/appkit/nswindow/defaultbuttoncell",
     "https://developer.apple.com/documentation/uikit/uialertaction/style-swift.enum",
     "https://developer.apple.com/documentation/uikit/uisheetpresentationcontroller"
   ],
@@ -6326,6 +6362,11 @@
     "press_opacity_to": "press_feedback",
     "press_scale": "press_feedback",
     "press_background_color": "press_feedback",
+    "timeline_scope": "keyframe_anim",
+    "scroll_timeline_name": "keyframe_anim",
+    "scroll_timeline_axis": "keyframe_anim",
+    "animation_timeline": "keyframe_anim",
+    "animation_range": "keyframe_anim",
     "animation": "keyframe_anim",
     "exit_animation": "keyframe_anim"
   },
@@ -6447,8 +6488,8 @@
   },
   "vector_version": 307,
   "typography_vector_version": 308,
-  "native_vector_version": 319,
-  "admission_vector_version": 320,
+  "native_vector_version": 324,
+  "admission_vector_version": 325,
   "vector_kinds": [
     {
       "name": "Svg",

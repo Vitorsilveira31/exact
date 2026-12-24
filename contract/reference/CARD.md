@@ -3,7 +3,7 @@
 `contract vocab` prints this card: the functions, tags, parts, test steps, session commands and short how-tos of Contract. Run `contract vocab <name>` for one entry and `contract vocab --all` for every table. Generated from the compiler's tables; do not edit.
 
 ````text
-Look up: `contract vocab <name> …`; list: `--all`.
+`contract vocab <name> … | --all`
 
 functions: call -> result
 xs.at(i) -> T?  (-1 is last)
@@ -121,7 +121,7 @@ ops: exact <verb> [web|ios] (target = test ID)
   no host: record · checkpoint · verify [--depth <n>] [--states <n>]
 
 how (snippets compile)
-a second screen, a sheet: Use routes. Sheets use `navigationPresentation="modal"`. Match Cancel to `navigationBack` (`pattern list-detail`).
+a second screen, a sheet: Set `navigationPresentation="modal"`. Bind Cancel to `navigationBack` (`pattern list-detail`).
   routes nav:
     home "/":
       edit "/edit"
