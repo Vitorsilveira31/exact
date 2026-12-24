@@ -175,7 +175,7 @@ selection_flags! {
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         selection_events: true,
         mac_paste: true [shown] derived(base.field && handles(plan, &[Paste])),
-        mac_paste_html: true [shown] derived(base.archive_plan.mac_paste
+        mac_paste_html: true [shown] derived(base.field && handles(plan, &[Paste])
             && exact_core_plan::paste_html_required(plan)),
         composition: false,
         field_length: false,
