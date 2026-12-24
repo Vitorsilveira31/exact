@@ -196,6 +196,7 @@ const MAX_FN_STEPS: u32 = 32_768;
 
 #[path = "functions.rs"]
 mod functions;
+pub(crate) use functions::reads_paste_html;
 
 // A shared read can compile its own body. Reserve the emitter's frame only
 // once the expression will be emitted here.

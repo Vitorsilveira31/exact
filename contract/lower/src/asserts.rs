@@ -47,6 +47,7 @@ pub fn compile_assert_plan(
         .collect();
 
     let mut l = Lowerer {
+        file,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),
@@ -228,6 +229,7 @@ pub fn compile_route_pages_plan(
         .collect();
 
     let mut l = Lowerer {
+        file,
         authored_choices: None,
         b: PlanBuilder::new(exact_kernel_style::SCHEMA_DIGEST, compiler_identity()),
         window_margin_themes: std::cell::OnceCell::new(),

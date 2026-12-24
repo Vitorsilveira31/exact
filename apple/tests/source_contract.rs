@@ -163,6 +163,7 @@ fn swift_files_are_formatted() {
     let entries = [
         "swift",
         "share",
+        "excerpt",
         "controls",
         "auth/swift",
         "account-origin/swift",

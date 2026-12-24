@@ -954,7 +954,7 @@ impl<'a> Lowerer<'a> {
                     return Ok(*id);
                 }
                 let mut fields = self.types.shapes.map.get(name).cloned().unwrap_or_default();
-                if name == "ClipboardEvent" && !functions::reads_paste_html(self.file, self.types) {
+                if name == "ClipboardEvent" && !expr::reads_paste_html(self.file, self.types) {
                     fields.retain(|(field, _)| field != "html");
                 }
                 let mut resolved = Vec::new();
