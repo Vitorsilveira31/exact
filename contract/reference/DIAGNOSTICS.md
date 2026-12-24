@@ -10156,6 +10156,7 @@ Rebuild the plan for … to read exactPage().platform
 ### `share-file-target`
 
 ```text
+`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
 `…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
