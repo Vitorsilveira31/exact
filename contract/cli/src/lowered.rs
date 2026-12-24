@@ -440,7 +440,7 @@ fn compile_loaded_lowered_with_holes(
             }
         }
     }
-    let android_target = host == Some("android");
+    let targets = (host == Some("android"), sources.allow_web_options);
     // A target without the port refuses a collection: what it reports first is the
     // types' refusals, then the port's.
     if !port && !file.collections().is_empty() {
@@ -457,7 +457,7 @@ fn compile_loaded_lowered_with_holes(
             None,
             None,
             None,
-            android_target,
+            targets,
             BTreeMap::new(),
         )
         .map(ordinary)
@@ -678,7 +678,7 @@ fn compile_loaded_lowered_with_holes(
                 Some(&mut own),
                 Some(&mut finish_account),
                 holes_out,
-                android_target,
+                targets,
                 declared_views,
             );
             warned.extend(own.into_iter().map(|e| sources.resolve(e)));
@@ -693,7 +693,7 @@ fn compile_loaded_lowered_with_holes(
             None,
             Some(&mut finish_account),
             holes_out,
-            android_target,
+            targets,
             declared_views,
         ),
     };
@@ -858,7 +858,7 @@ pub(crate) fn compile_file_lowered<'a>(
         warned,
         finalize_account,
         None,
-        false,
+        (false, false),
         BTreeMap::new(),
     )
 }
@@ -873,7 +873,7 @@ fn compile_file_lowered_with_holes<'a>(
     mut warned: Option<&mut Vec<CompileError>>,
     mut finalize_account: Option<&'a mut FinalizeAccount<'a>>,
     mut holes_out: Option<&mut TypedHoles>,
-    android_target: bool,
+    targets: (bool, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     // The second try starts from what the build held before the first.
@@ -909,7 +909,7 @@ fn compile_file_lowered_with_holes<'a>(
             warned.as_deref_mut(),
             finalize_account.as_mut().map(|f| &mut **f as _),
             holes_out.as_deref_mut(),
-            android_target,
+            targets,
             declared_views.clone(),
         );
         // No errors means that the build stopped where the design server asked.
@@ -931,7 +931,7 @@ fn compile_file_as_shared<'a>(
     warned: Option<&mut Vec<CompileError>>,
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
     holes_out: Option<&mut TypedHoles>,
-    android_target: bool,
+    (android_target, web_target): (bool, bool),
     declared_views: BTreeMap<String, DeclaredView>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let reserve_literals = (holes_out.is_some()
@@ -981,6 +981,7 @@ fn compile_file_as_shared<'a>(
         profile,
         tier,
         android_target,
+        web_target,
         declared_views: declared_views.clone(),
     });
     if let Some(key) = &cache_key {
@@ -1055,6 +1056,7 @@ fn compile_file_as_shared<'a>(
     let mut lower_warnings = Vec::new();
     let lower_options = LowerOptions {
         android_target,
+        web_target,
         reserve_literals,
         declared_views: declared_views.clone(),
         stop: cx.retention.as_ref().map(|r| r.stop),
