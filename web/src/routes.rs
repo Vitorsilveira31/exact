@@ -4,13 +4,14 @@ pub(crate) use crate::control_emission::select_template;
 use crate::events::Template;
 use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, scroll_session};
 use crate::{
-    active::{events::replace_once, reached},
+    active::{access, events::replace_once, reached},
     census::Census,
     diagnostic::{invalid, unsupported},
     plan::Plan,
     projection::{nodes, props, Page},
 };
-use exact_plan::{Plan as RawPlan, RenderPolicy, RoutesRow, TypeKind};
+use exact_kernel_style::PropId;
+use exact_plan::{Opcode, Plan as RawPlan, RenderPolicy, RoutesRow, TypeKind};
 use serde_json::json;
 use std::collections::BTreeSet;
 #[path = "route_codec.rs"]
@@ -952,7 +953,11 @@ fn keyed_stack(plan: &Plan) -> bool {
             && crate::resource::outlet_key(plan).is_some()
             && (reached(plan).stack || reached(plan).record)
             && (reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some()))
-            && plan.nodes.iter().any(|node| keyed_by_row(plan, &node))
+            // The key can sit under a route-name test, or come through a component's prop.
+            && plan.nodes.iter().any(|node| {
+                let key = crate::plan::first_prop(plan, &node, PropId::NavigationKey);
+                key.is_some_and(|key| !access(plan, key.expr, Opcode::LoadItem).is_empty())
+            })
     })
 }
 
@@ -1092,8 +1097,6 @@ pub(crate) fn tab_contexts(plan: &Plan) -> bool {
 }
 
 pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
-    use exact_kernel_style::PropId;
-    use exact_plan::Opcode;
     let (root, _) = plan
         .nodes_at(None, None)
         .next()
@@ -1105,7 +1108,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
         .enumerate()
         .filter_map(|(id, node)| {
             let binding = crate::plan::first_prop(plan, &node, PropId::NavigationKey)?;
-            let item = !crate::active::access(plan, binding.expr, Opcode::LoadItem).is_empty();
+            let item = !access(plan, binding.expr, Opcode::LoadItem).is_empty();
             item.then(|| format!("[data-k^='n{id}[']"))
         })
         .collect::<Vec<_>>();
@@ -1305,25 +1308,12 @@ pub(crate) fn wrap_direct_handlers(plan: &Plan, development: bool) -> bool {
 }
 
 pub(crate) fn entry_frame(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    pane_key(plan, node).is_some_and(|code| {
-        exact_plan::bytecode::instructions(plan.code(code))
-            .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::LoadItem && i.args[0] == 0))
+    crate::plan::bindings(plan, node).any(|b| {
+        b.kind == exact_plan::BindingKind::Prop
+            && b.id == exact_kernel_style::PropId::NavigationKey as u16
+            && exact_plan::bytecode::instructions(plan.code(b.expr))
+                .any(|i| i.is_ok_and(|i| i.op == exact_plan::Opcode::LoadItem && i.args[0] == 0))
     })
-}
-
-// A route-name test can sit between the loop and the pane, and the key can be a component's
-// prop. Both still read the row.
-fn keyed_by_row(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    pane_key(plan, node).is_some_and(|code| {
-        crate::active::walk(plan, vec![code])
-            .iter()
-            .any(|i| i.op == exact_plan::Opcode::LoadItem)
-    })
-}
-
-fn pane_key(plan: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Code> {
-    let key = exact_kernel_style::PropId::NavigationKey;
-    crate::plan::first_prop(plan, node, key).map(|b| b.expr)
 }
 
 pub(crate) fn commit_body(plan: &Plan, routed: bool) -> &'static str {
