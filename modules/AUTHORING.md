@@ -1056,10 +1056,10 @@ catalog = { path = "../../../catalog" }
 Run `cargo generate-lockfile` in `rust/` and check in `Cargo.lock`.
 Exact builds a static library with the dependencies, features, patches and
 release settings from the manifest. It requires unwinding to contain
-panics and ignores both `RUSTFLAGS` and Cargo’s `rustflags` settings.
-Put build settings in files in the provider’s folder. Cargo inherits only
-tool paths, the home and temporary directories, the job limit and offline
-mode from the shell.
+panics and ignores `RUSTFLAGS` and any compiler, wrappers or `rustflags`
+in Cargo configuration. Put values needed by `env!` in the `[env]` table
+of `rust/.cargo/config.toml` so the release records them. The build
+clears app settings inherited from the shell.
 
 Only dependencies can run build scripts. Keep each script’s inputs in its
 crate so [an update](#check-an-update) detects changes. The build refuses

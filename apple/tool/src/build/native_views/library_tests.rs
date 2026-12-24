@@ -187,7 +187,8 @@ impl Operations for Provider {
     fn read(&mut self, _: &Context, args: ReadArgs) -> Result<String, String> {
         assert!(option_env!("EXACT_PROVIDER_VALUE").is_none());
         assert_ne!(args.label, "panic");
-        Ok(format!("NAME: {}", args.label))
+        let setting = option_env!("EXACT_TEST_RUST_PROVIDERS").unwrap_or_default();
+        Ok(format!("NAME: {}{setting}", args.label))
     }
 
     fn page(&mut self, _: &Context, args: PageArgs) -> Result<Page, String> {
@@ -240,11 +241,10 @@ int main(void) {
 fn rust_providers_join_an_app_with_other_unwinders() {
     const CHILD: &str = "EXACT_TEST_RUST_PROVIDERS";
     if std::env::var_os(CHILD).is_none() {
-        // The developer's own compiler must not reach a provider.
+        // A provider sees settings from the app’s configuration and no shell override.
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .arg("rust_providers_join_an_app_with_other_unwinders")
-            .env(CHILD, "1")
-            .env("RUSTC_WRAPPER", "false")
+            .env(CHILD, " from the developer")
             .env("EXACT_PROVIDER_VALUE", "17")
             .output()
             .unwrap();
@@ -256,10 +256,21 @@ fn rust_providers_join_an_app_with_other_unwinders() {
     let app = app.path();
     let path = |name: &str| app.join(name).display().to_string();
     let target = "aarch64-apple-darwin";
-    // Such a flag would end the app at a panic and lose the short paths.
-    let flags = format!("[target.{target}]\nrustflags = [\"-Cpanic=abort\"]\n");
+    // Such a compiler or wrapper compiles nothing. Such a flag would end the app at a panic and
+    // lose the short paths.
+    let settings = format!(
+        "[build]
+rustc = \"false\"
+rustc-wrapper = \"false\"
+rustc-workspace-wrapper = \"false\"
+[target.{target}]
+rustflags = [\"-Cpanic=abort\"]
+[env]
+{CHILD} = \" from a file\"
+"
+    );
     fs::create_dir(app.join(".cargo")).unwrap();
-    fs::write(app.join(".cargo/config.toml"), flags).unwrap();
+    fs::write(app.join(".cargo/config.toml"), settings).unwrap();
     let mut header = String::new();
     let mut args = vec!["clang".to_owned(), "-O1".into(), "-lc++".into()];
     for (name, module) in [("first", "LocalFirst"), ("second", "LocalSecond")] {
@@ -321,8 +332,8 @@ int objc(void) {
     crate::run("xcrun", &args).unwrap();
     assert_eq!(
         crate::run(&path("host"), &[]).unwrap().trim_end(),
-        r#"0 "first: a"
-0 "second: b"
+        r#"0 "first: a from a file"
+0 "second: b from a file"
 1 provider panicked
 0 {"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"c"}
 1 provider panicked
