@@ -285,7 +285,13 @@ component Item:
 
 #[test]
 fn a_menu_leaves_its_arrows_to_a_shared_item_that_hears_them() {
-    for event in ["keydown", "keyup"] {
+    // A button that only hides a menu is an item, not a menu's opener.
+    for keys in [
+        "keydown=hears",
+        "keyup=hears",
+        r#"keydown=hears popovertarget="menu" popovertargetaction="hide""#,
+        r#"keydown=hears commandfor="menu" command="hide-popover""#,
+    ] {
         let source = format!(
             r#"component App:
   state key = ""
@@ -302,7 +308,7 @@ component Item:
     name: string
     hears: action(value: string)
   view:
-    button name {event}=hears
+    button name {keys}
 "#
         );
         let compiled = contract::compile(&source).unwrap();
@@ -314,7 +320,7 @@ component Item:
             .filter(|(_, node)| !node.handlers.is_empty())
             .map(|(id, _)| selection.marker(id as u32))
             .collect();
-        assert_eq!(marks, [Some("data-exact-key")], "{event}");
+        assert_eq!(marks, [Some("data-exact-key")], "{keys}");
         assert!(install(selection.script.unwrap(), false).contains("members(p).some("));
     }
 }

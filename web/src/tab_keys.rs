@@ -64,28 +64,28 @@ pub(crate) fn select(plan: &Plan) -> Selection {
     all.for_script(all.script)
 }
 
-// Match opens() in tab-recovery.js. A bound action or target may change on a later turn.
+// The property that names what the button opens. Match opens() in tab-recovery.js. A bound
+// action may change on a later turn.
+fn opens(plan: &Plan, site: usize) -> Option<PropId> {
+    if props::has_prop(plan, site, PropId::Commandfor) {
+        let command = props::binding(plan, site, PropId::Command)?;
+        let shows = crate::plan::literal_string(plan, command.expr).is_none_or(|c| {
+            c.eq_ignore_ascii_case("show-popover") || c.eq_ignore_ascii_case("toggle-popover")
+        });
+        return shows.then_some(PropId::Commandfor);
+    }
+    let action = props::direct(plan, site, PropId::Popovertargetaction);
+    let hides = action.is_some_and(|a| a.eq_ignore_ascii_case("hide"));
+    (!hides && props::has_prop(plan, site, PropId::Popovertarget)).then_some(PropId::Popovertarget)
+}
+
+// A bound target may change on a later turn too.
 fn opens_menu(plan: &Plan, site: usize, menus: &BTreeSet<u32>) -> bool {
-    let value = |prop| props::direct(plan, site, prop);
-    let target = if props::has_prop(plan, site, PropId::Commandfor) {
-        let Some(command) = props::binding(plan, site, PropId::Command) else {
-            return false;
-        };
-        if crate::plan::literal_string(plan, command.expr).is_some_and(|c| {
-            !c.eq_ignore_ascii_case("show-popover") && !c.eq_ignore_ascii_case("toggle-popover")
-        }) {
-            return false;
-        }
-        PropId::Commandfor
-    } else {
-        if value(PropId::Popovertargetaction).is_some_and(|a| a.eq_ignore_ascii_case("hide")) {
-            return false;
-        }
-        PropId::Popovertarget
-    };
-    value(target)
-        .and_then(|name| props::idref::target_site(plan, Some(site), name).ok())
-        .is_none_or(|id| menus.contains(&(id as u32)))
+    opens(plan, site).is_some_and(|target| {
+        props::direct(plan, site, target)
+            .and_then(|name| props::idref::target_site(plan, Some(site), name).ok())
+            .is_none_or(|id| menus.contains(&(id as u32)))
+    })
 }
 
 pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Selection {
@@ -166,8 +166,9 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
         let mut changing = indexed || has(PropId::Disabled) || has(PropId::AccessibilityDisabled);
         let site = exact_plan::NodesId(id as u32);
         // A toolbar can hear keyup through a nested group. Only the nearest group owns the stop.
+        let opener = opens(plan, id).is_some();
         if !keyup_sites.is_empty()
-            && (has(PropId::Popovertarget) || has(PropId::Commandfor))
+            && opener
             && crate::mode::ancestry(plan, Some(site)).any(|p| keyup_sites.contains(&p.0))
         {
             guarded_openers.insert(site.0);
@@ -201,7 +202,6 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             owned = groups.len() == 1;
         }
         // The keydown action of a button that opens a menu can cancel the key itself.
-        let opener = has(PropId::Popovertarget) || has(PropId::Commandfor);
         if handles_keys && !owned && (!opener || keyup_sites.contains(&site.0)) {
             lone.insert(site.0);
         }
