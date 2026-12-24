@@ -246,12 +246,15 @@ impl Library {
     /// source beside each check that can panic.
     fn shorter_paths(&self) -> Result<String, String> {
         let sources = local::rust::home(&self.directory, &self.inputs)?;
-        let flag = |from: &Path, to| format!("--remap-path-prefix={}={to}", from.display());
         // The crates that Cargo downloads and Rust's own sources are under the home folder.
-        let home = std::env::var_os("HOME").map(|home| flag(Path::new(&home), "~"));
-        // The last flag that fits wins.
-        let flags: Vec<_> = home.into_iter().chain([flag(&sources, "")]).collect();
-        Ok(flags.join("\u{1f}"))
+        let home = std::env::var_os("HOME").map(|home| (PathBuf::from(home), "~"));
+        let mut folders: Vec<_> = home.into_iter().chain([(sources, "")]).collect();
+        // The last flag that fits wins, so put a folder after the one that holds it.
+        folders.sort();
+        let flags = folders
+            .iter()
+            .map(|(from, to)| format!("--remap-path-prefix={}={to}", from.display()));
+        Ok(flags.collect::<Vec<_>>().join("\u{1f}"))
     }
 
     /// The app's release records what the provider builds from, so Cargo may read nothing else.

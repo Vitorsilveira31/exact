@@ -42,7 +42,7 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         if !seen.insert(dir.clone()) {
             continue;
         }
-        let mut manifest = read(&dir)?;
+        let mut manifest = read(&dir.join("Cargo.toml"))?;
         let skip = if scripted(&dir, &manifest) {
             unread
         } else {
@@ -54,20 +54,38 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     }
     // Cargo runs in the provider's folder, where these files of each folder above it apply too.
     let home = home(&dir, &files)?;
-    for folder in dir.ancestors().skip(1) {
-        let above = [
-            ".cargo/config.toml",
-            ".cargo/config",
-            "rust-toolchain.toml",
-            "rust-toolchain",
-        ]
-        .map(|name| folder.join(name));
-        files.extend(above.into_iter().filter(|file| file.is_file()));
+    let mut settings = BTreeSet::new();
+    for folder in dir.ancestors() {
+        for name in [".cargo/config.toml", ".cargo/config"] {
+            configuration(&folder.join(name), &mut settings)?;
+        }
+        let toolchain = ["rust-toolchain.toml", "rust-toolchain"].map(|name| folder.join(name));
+        files.extend(toolchain.into_iter().filter(|file| file.is_file()));
         if folder == home {
             break;
         }
     }
+    files.extend(settings);
     Ok(files)
+}
+
+/// Add Cargo's configuration `file` and each file that it includes. Cargo reports a missing one.
+fn configuration(file: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    let (Some(folder), Some(name), true) = (file.parent(), file.file_name(), file.is_file()) else {
+        return Ok(());
+    };
+    let folder = absolute(folder)?;
+    let settings = read(&folder.join(name))?;
+    if !files.insert(folder.join(name)) {
+        return Ok(());
+    }
+    let includes = settings.get("include").and_then(Toml::as_array);
+    for include in includes.into_iter().flatten() {
+        if let Some(path) = include.get("path").unwrap_or(include).as_str() {
+            configuration(&folder.join(path), files)?;
+        }
+    }
+    Ok(())
 }
 
 /// The files that a build script reads when it names `path`, which can be a folder.
@@ -81,13 +99,16 @@ pub fn named(path: &Path) -> Result<BTreeSet<PathBuf>, String> {
     Ok(files)
 }
 
-/// The nearest folder that holds the app and all the `inputs` of its provider in `dir`.
+/// The nearest folder that holds the app and the crates in the `inputs` of its provider in `dir`.
 /// What is above it belongs to the computer.
 pub fn home(dir: &Path, inputs: &BTreeSet<PathBuf>) -> Result<PathBuf, String> {
     absolute(dir)?
         .ancestors()
         .skip(3)
-        .find(|folder| inputs.iter().all(|file| file.starts_with(folder)))
+        .find(|folder| {
+            let mut manifests = inputs.iter().filter(|file| file.ends_with("Cargo.toml"));
+            manifests.all(|file| file.starts_with(folder))
+        })
         .map(Path::to_owned)
         .ok_or_else(|| format!("{} and its crates share no folder", dir.display()))
 }
@@ -132,9 +153,8 @@ pub fn staged_manifest(dir: &Path, name: &str) -> Result<String, String> {
     toml::to_string(&manifest).map_err(|e| e.to_string())
 }
 
-fn read(dir: &Path) -> Result<Table, String> {
-    let file = dir.join("Cargo.toml");
-    fs::read_to_string(&file)
+fn read(file: &Path) -> Result<Table, String> {
+    fs::read_to_string(file)
         .map_err(|e| e.to_string())
         .and_then(|text| toml::from_str(&text).map_err(|e| e.to_string()))
         .map_err(|e| format!("{}: {e}", file.display()))
@@ -145,8 +165,7 @@ fn provider_manifest(dir: &Path) -> Result<Option<Table>, String> {
     if !dir.join("Cargo.toml").exists() {
         return Ok(None);
     }
-    child(dir, "Cargo.toml")?;
-    let manifest = read(dir)?;
+    let manifest = read(&child(dir, "Cargo.toml")?)?;
     let package = manifest.get("package").and_then(Toml::as_table);
     let refusal = if package.is_none() {
         "needs a [package]"
@@ -255,8 +274,9 @@ fn workspace(dir: &Path, manifest: &Table) -> Result<(PathBuf, Table), String> {
         .map(|path| dir.join(path));
     let above = dir.ancestors().skip(1).map(Path::to_owned);
     for root in named.into_iter().chain(above) {
-        if root.join("Cargo.toml").exists() {
-            if let Some(table) = shared(&read(&root)?) {
+        let manifest = root.join("Cargo.toml");
+        if manifest.exists() {
+            if let Some(table) = shared(&read(&manifest)?) {
                 return Ok((absolute(&root)?, table));
             }
         }

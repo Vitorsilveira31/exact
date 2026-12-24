@@ -448,6 +448,16 @@ fn a_dependency_generates_code_from_its_own_files() {
 }
 
 #[test]
+fn a_crate_outside_the_home_folder_keeps_that_folder_out_of_the_app() {
+    let app = tempfile::tempdir().unwrap();
+    let mut library = library(app.path(), "notes", PROVIDER);
+    library.inputs.insert("/crates/words/Cargo.toml".into());
+    let home = std::env::var("HOME").unwrap();
+    let flags = format!("--remap-path-prefix=/=\u{1f}--remap-path-prefix={home}=~");
+    assert_eq!(library.shorter_paths().unwrap(), flags);
+}
+
+#[test]
 fn a_build_record_names_each_file_it_read() {
     let record = "/out/lib.a: /app/my\\ module/lib.rs /app/data.json\n\n/app/data.json:\n";
     let files: Vec<_> = recorded(record).collect();

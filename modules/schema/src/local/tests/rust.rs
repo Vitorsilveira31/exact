@@ -18,7 +18,10 @@ fn repository() -> App {
         ("modules/barcode/rust/digits.rs", ""),
         ("modules/barcode/rust/vendor/bars/Cargo.toml", ""),
         ("modules/barcode/rust/vendor/bars/src/lib.rs", ""),
-        (".cargo/config.toml", ""),
+        (
+            ".cargo/config.toml",
+            "include = [\"../../../settings/ios.toml\"]",
+        ),
         ("rust-toolchain.toml", ""),
         ("modules/barcode/rust/Cargo.lock", "version = 4\n"),
         (
@@ -51,6 +54,11 @@ opt-level = "s"
         ),
         (".cargo/config.toml", ""),
         ("rust-toolchain.toml", ""),
+        (
+            "settings/ios.toml",
+            "include = [{ path = \"size.toml\" }, { path = \"absent.toml\", optional = true }]",
+        ),
+        ("settings/size.toml", ""),
         ("crates/lines/Cargo.toml", "[package]\nname = \"lines\"\n"),
         ("crates/lines/src/lib.rs", ""),
         ("crates/reader/src/lib.rs", ""),
@@ -108,6 +116,8 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
         "apps/shop/rust-toolchain.toml",
         ".cargo/config.toml",
         "rust-toolchain.toml",
+        "settings/ios.toml",
+        "settings/size.toml",
         "crates/lines/src/lib.rs",
         "crates/reader/src/lib.rs",
         "crates/words/src/words.txt",
