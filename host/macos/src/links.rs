@@ -694,8 +694,14 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   var edges = NSEdgeInsets()
   var pendingAlignment: NSTextAlignment?
   var placeholderCache: MacPlaceholderCache?
+  var linePadding: CGFloat?
+
+  override func drawInterior(withFrame rect: NSRect, in view: NSView) {
+    super.drawInterior(withFrame: stillFrame(rect, in: view), in: view)
+  }
 
   override func endEditing(_ textObj: NSText) {
+    restoreLinePadding(of: textObj)
     super.endEditing(textObj)
     finishAlignment()
   }
@@ -723,6 +729,13 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   }
 }
 "#;
+    const EDITOR: &str = r#"
+  override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
+    let editor = super.setUpFieldEditorAttributes(textObj)
+    removeLinePadding(of: editor)
+    return editor
+  }
+"#;
     const ACCESSIBILITY: &str = r#"
   override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
     if selector == #selector(setAccessibilityValue(_:)) { return isEnabled && isEditable }
@@ -743,10 +756,11 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
     if let field = controlView as? SceneTextField, let view = editor as? NSTextView {
       MacWritingSettings(field.fieldHints).apply(to: view)
     }
+    removeLinePadding(of: editor)
     return editor
   }
 "#, ACCESSIBILITY, GEOMETRY,
-            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", ACCESSIBILITY, GEOMETRY
+            "final class SceneSecureTextFieldCell: NSSecureTextFieldCell, MacInsetCell {", EDITOR, ACCESSIBILITY, GEOMETRY
         ];
     }
     if selected.field {
@@ -767,7 +781,7 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
         }
     }
     swift_sources! { swift;
-        selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", GEOMETRY];
+        selected.recipient_fields => ["final class SceneRecipientCell: NSTokenFieldCell, MacInsetCell {", EDITOR, GEOMETRY];
     }
 }
 

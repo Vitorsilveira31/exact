@@ -484,6 +484,20 @@ where
     }
 
     pub(super) fn dispatch(&mut self, event: &mut Event, writes: &mut Vec<Write>) -> Verdict {
+        self.dispatch_event(
+            event,
+            writes,
+            #[cfg(exact_engine_development)]
+            None,
+        )
+    }
+
+    pub(super) fn dispatch_event(
+        &mut self,
+        event: &mut Event,
+        writes: &mut Vec<Write>,
+        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
+    ) -> Verdict {
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
                 Verdict::Dropped
@@ -563,6 +577,18 @@ where
                     if let Some((k @ (Kind::Date | Kind::Time), _)) = site {
                         return self.dispatch_date_or_time_text(id, k, text, writes);
                     }
+                    #[cfg(not(exact_core_product))]
+                    if let Some((control, _)) = site.filter(|(kind, _)| *kind != Kind::Field) {
+                        if let Some(verdict) = self.dispatch_hostless_control(
+                            id,
+                            Some((control, text)),
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        ) {
+                            return verdict;
+                        }
+                    }
                     let control = site.and_then(|(_, site)| self.view.sites.control(site));
                     let value = if carried::control_is(Some(props), control, "range") {
                         match text.trim().parse::<f64>() {
@@ -611,7 +637,13 @@ where
                             }
                         }
                         #[cfg(not(exact_core_product))]
-                        if let Some(verdict) = self.dispatch_toggle_press(id, writes) {
+                        if let Some(verdict) = self.dispatch_hostless_control(
+                            id,
+                            None,
+                            writes,
+                            #[cfg(exact_engine_development)]
+                            detail,
+                        ) {
                             return verdict;
                         }
                         // Hosts report a refused turn as an error and ignore a dropped press.
