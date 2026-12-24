@@ -5,9 +5,9 @@ use crate::projection::escape;
 use crate::resource::quote;
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
 use exact_kernel_style::NodeType;
-use exact_plan::{Code, EventKind, NodesId, NodesRow};
+use exact_plan::{ArmsId, Code, EventKind, NodesId, NodesRow};
 use exact_scene::Role;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) enum SymbolControl {
     Outside,
@@ -394,14 +394,67 @@ fn changing(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
-/// SVG elements have no `click()`. The routed recorder holds the control, while
-/// a page with shared modules holds the element that received the press.
+/// SVG elements have no `click()`. Shared modules may also replace artwork
+/// during activation, so the recorder needs its control before the modules load.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Pressed {
     pub any: bool,
     pub target: bool,
     pub in_control: bool,
     pub redrawn: bool,
+    pub fallback: bool,
+}
+
+fn under_control(plan: &Plan, parent: Option<NodesId>, arm: Option<ArmsId>) -> bool {
+    crate::mode::ancestry(plan, crate::mode::dom_parent(plan, parent, arm)).any(|id| {
+        let node = plan.node(id);
+        let button = matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::Pressable | NodeType::Control)
+        );
+        (button || plan.events(&node).any(|event| event == EventKind::Press))
+            && !has_prop(plan, id.0 as usize, PropId::Href)
+    })
+}
+
+// A shared body can have callers both inside and outside controls. Follow each
+// body and slot fill once, even when a component repeats another component.
+fn control_arms(plan: &Plan) -> BTreeSet<ArmsId> {
+    let slots: BTreeSet<_> = plan
+        .component_slots
+        .iter()
+        .filter(|slot| under_control(plan, slot.parent, slot.arm))
+        .map(|slot| slot.def)
+        .collect();
+    let bodies = plan
+        .component_uses
+        .iter()
+        .map(|site| (plan.component_def(site.def).arm, site, false));
+    let fills = plan.component_use_frames.iter().filter_map(|frame| {
+        let site = plan.component_use(frame.use_id);
+        Some((frame.slot_arm?, site, slots.contains(&site.def)))
+    });
+    let mut nested = BTreeMap::<_, Vec<_>>::new();
+    let mut pending = Vec::new();
+    for (arm, site, in_slot) in bodies.chain(fills) {
+        let caller = plan.caller_arm(site);
+        if !plan.baked_path(caller) {
+            continue;
+        }
+        if in_slot || under_control(plan, site.parent, caller) {
+            pending.push(arm);
+        } else if let Some((owner, _)) = plan.arm_path(caller).last() {
+            nested.entry(owner).or_default().push(arm);
+        }
+    }
+    let mut reached = BTreeSet::new();
+    while let Some(arm) = pending.pop() {
+        reached.insert(arm);
+        if let Some(children) = nested.remove(&arm) {
+            pending.extend(children);
+        }
+    }
+    reached
 }
 
 pub(crate) fn pressed(plan: &Plan) -> Pressed {
@@ -416,12 +469,7 @@ pub(crate) fn pressed(plan: &Plan) -> Pressed {
         scope.finite_items = true;
         plan_element_in(&probe, node, Some(&scope)).is_ok_and(|(_, space)| space == SVG)
     };
-    let control = |id: NodesId| {
-        let node = plan.node(id);
-        let takes = node.node_type == NodeType::Pressable as u8
-            || plan.events(&node).any(|event| event == EventKind::Press);
-        takes && !has_prop(plan, id.0 as usize, PropId::Href)
-    };
+    let shared = std::cell::LazyCell::new(|| control_arms(plan));
     let mut drawings = Pressed::default();
     for (_, node) in plan.view_nodes() {
         let redrawn = changing(plan, &node);
@@ -430,10 +478,15 @@ pub(crate) fn pressed(plan: &Plan) -> Pressed {
         }
         drawings.any = true;
         // A role can match the recorder even when the press bubbles to a parent.
-        let target = !node.handlers.is_empty()
+        let target = plan.events(&node).any(|event| event == EventKind::Press)
             || crate::plan::first_prop(plan, &node, PropId::AccessibilityRole)
                 .is_some_and(|role| fixed_kind(plan, role.expr, widget) != Some(false));
-        if target || crate::mode::ancestry(plan, crate::mode::parent(plan, &node)).any(control) {
+        let in_component = plan
+            .arm_path(node.arm)
+            .last()
+            .is_some_and(|(arm, _)| shared.contains(&arm));
+        if target || in_component || under_control(plan, node.parent, node.arm) {
+            drawings.fallback |= redrawn || in_component;
             drawings.target |= target;
             drawings.in_control = true;
             drawings.redrawn |= redrawn;

@@ -1193,6 +1193,8 @@ fn only_a_changing_icon_in_a_control_needs_its_parent_for_replay() {
     let button = r#"button aria-label="Add" press=add"#;
     let icon = r#"image "symbol:close" alt="Close""#;
     let changing = r#"image source alt="""#;
+    let native = r#"button appearance="auto" aria-label="Close" popovertarget="info""#;
+    let path = r#"path d="M0 0h9v9H0z""#;
     let event = "n.dispatchEvent(new MouseEvent('click',e))";
     for (control, child, redrawn, click) in [
         (button, r#"text "Add""#, false, "n.click()"),
@@ -1200,6 +1202,8 @@ fn only_a_changing_icon_in_a_control_needs_its_parent_for_replay() {
         ("column", icon, false, "n.click?.()"),
         (r#"link href="/items/two""#, icon, false, "n.click?.()"),
         (button, icon, false, event),
+        (native, r#"image "symbol:close""#, false, event),
+        ("svg hover=over", path, false, "n.click?.()"),
         (button, changing, true, event),
         (
             r#"column role="button" aria-label="Add" press=add"#,
@@ -1215,7 +1219,7 @@ fn only_a_changing_icon_in_a_control_needs_its_parent_for_replay() {
         ),
         (
             r#"svg role="button" aria-label="Add" press=add"#,
-            r#"path d="M0 0h9v9H0z""#,
+            path,
             false,
             event,
         ),
@@ -1229,6 +1233,8 @@ fn only_a_changing_icon_in_a_control_needs_its_parent_for_replay() {
 component App:
   state count = 0
   state source = "symbol:icon.add"
+  action over(inside: bool):
+    count = inside ? 1 : 0
   action add:
     count = count + 1
     source = ""
@@ -1237,6 +1243,8 @@ component App:
       {control}:
         {child}
       button "Plain" press=add
+      column id="info" popover="auto":
+        text "Info"
       link "One" href="/items/one"
       text `${{count}}`
 "#
@@ -1254,6 +1262,45 @@ component App:
             "{control}: {child}"
         );
         assert!(cold.contains(&format!("{click};")), "{control}: {child}");
+    }
+}
+
+#[test]
+fn shared_artwork_needs_click_events_only_when_a_caller_is_a_control() {
+    for child in [
+        "Icon(size=24)",
+        "Frame():\n          image \"symbol:close\" alt=\"\"",
+    ] {
+        for (parent, clickable) in [
+            ("column", false),
+            (r#"button appearance="none" aria-label="Add""#, true),
+        ] {
+            let source = format!(
+                r#"component App:
+  view:
+    column:
+      Icon(size=20)
+      Frame():
+        text "Caption"
+      {parent}:
+        {child}
+component Icon(size: number):
+  view:
+    svg width=size height=size:
+      path d="M0 0h9v9H0z"
+component Frame:
+  slot
+  view:
+    column:
+      children
+"#
+            );
+            let compiled = contract::compile(&source).unwrap();
+            assert!(compiled.component_uses.len() >= 2, "{source}");
+            let drawings = super::pressed(&crate::plan::Plan::new(&compiled));
+            assert_eq!(drawings.in_control, clickable, "{source}");
+            assert_eq!(drawings.fallback, clickable, "{source}");
+        }
     }
 }
 

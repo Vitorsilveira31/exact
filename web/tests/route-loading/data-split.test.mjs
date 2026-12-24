@@ -658,29 +658,32 @@ for (const engine of Object.keys(engines)) {
     await clickCounts(await suiteBrowser(engine, engines[engine]));
   }, 120000);
 
-  // Activation and the first press draw the icons that change again, and an SVG element has
-  // no `click()`. The checkbox in the card keeps its press from the card.
+  // Activation mounts the badge and the first press changes both image types.
+  // The checkbox in the card and the button inside the drawing keep their own presses.
   test(`${engine} a press held on an icon or in a card reaches its own control and lets the next presses through`, async () => {
     const browser = await suiteBrowser(engine, engines[engine]);
     await withPublicationHost(sites.icons.out, async origin => {
       const {page, errors} = await openPage(browser);
       const held = Promise.withResolvers();
       try {
+        await page.route('**/photo.svg', route => route.fulfill({path: join(import.meta.dir, 'icon-routes/assets/icons/plus.svg')}));
         await page.route('**/regions/**', async route => { await held.promise; await route.fallback(); });
         await page.goto(origin, {waitUntil:'domcontentloaded'});
-        const icon = id => page.getByTestId(id).locator('svg').click();
-        await icon('add');
-        await icon('add');
+        const icon = id => page.getByTestId(id).locator('svg,img').click();
+        for (const id of ['photo', 'photo', 'symbol', 'symbol', 'add', 'add']) await icon(id);
         for (const id of ['star', 'note', 'own', 'inner']) await page.getByTestId(id).click();
         await icon('card');
         await icon('later');
         await page.getByTestId('later').evaluate(button => button.inert = true);
-        for (const id of ['plain', 'swap', 'swap', 'extra']) await page.getByTestId(id).click();
+        await icon('disabled');
+        await page.getByTestId('disabled').evaluate(button => button.disabled = true);
+        await icon('badge');
+        for (const id of ['plain', 'swap', 'swap', 'extra', 'more']) await page.getByTestId(id).click();
         const presses = page.getByTestId('presses');
         assert.equal(await presses.textContent(), '', 'the presses wait for the modules');
         held.resolve();
         await page.waitForFunction(() => typeof document.querySelector('[data-testid=plain]').onclick === 'function');
-        assert.equal(await presses.textContent(), 'aasnoicpww', 'inert and removed buttons lose their held presses');
+        assert.equal(await presses.textContent(), 'ffyyaasnoicbpww', 'only inert, disabled and removed buttons lose their held presses');
         assert.deepEqual(errors, []);
       } finally {
         held.resolve();

@@ -158,10 +158,10 @@ pub(crate) fn tab_panel_active_expr(
 /// The inline boot, around the runtime's address and the document's routes, each with its
 /// module, the document's own first. It fetches them all at once. A press on a link navigates
 /// natively; any other press is held for the activation with the values its fields held when
-/// it was pressed, and a failed fetch refuses the presses held until then. For changing icons,
-/// keep the parent to find the replacement after activation. Only SVG shapes lack `click()`,
-/// so HTML inside a drawing keeps its own target.
-fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, redrawn: bool) -> String {
+/// it was pressed, and a failed fetch refuses the presses held until then. Artwork can be
+/// replaced when a shared component mounts or an earlier press changes an image source.
+/// Keep its original control. An HTML element inside a drawing keeps its own press.
+fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, drawings: Pressed) -> String {
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -180,11 +180,11 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, redrawn: bool) -> S
             "</script>"
         ),
         icon = pick(
-            redrawn,
-            "const t=e.target,n=!t.click&&t.closest('svg[data-k]')||t;"
+            drawings.fallback,
+            "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
         ),
-        pressed = if redrawn { "n" } else { "e.target" },
-        event = match (redrawn, mouse) {
+        pressed = if drawings.fallback { "n" } else { "e.target" },
+        event = match (drawings.redrawn, mouse) {
             (true, _) => ",e,n.parentNode",
             (_, true) => ",e",
             _ => "",
@@ -441,7 +441,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let boot = boot(&runtime, &routes, mouse, drawings.redrawn);
+        let boot = boot(&runtime, &routes, mouse, drawings);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
         entries.insert(
