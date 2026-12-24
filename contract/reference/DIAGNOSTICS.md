@@ -9206,6 +9206,7 @@ Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 Remove alternate_icons for … or build for iOS.
 Remove controls for …. Recording controls require a standalone iOS development build.
+Remove tapUrl from scheduleLocal on …. Only Linux opens reminder paths.
 Remove … for `…` or choose a supported target. …
 Use openBrowser from … on … in a standalone app without ….
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
@@ -9524,7 +9525,9 @@ No `…` has id `…`
 ### `contract-view-prop`
 
 ```text
+Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
+Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
 ```
@@ -10137,6 +10140,7 @@ Rebuild the plan for … to read exactPage().platform
 ### `share-file-target`
 
 ```text
+`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
 `…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 ```
 
