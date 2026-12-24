@@ -424,6 +424,78 @@ fn a_provider_reads_only_files_that_the_release_covers() {
 }
 
 #[cfg(target_os = "macos")]
+fn package(name: &str) -> String {
+    format!("[package]\nname = {name:?}\nversion = \"1.0.0\"\nedition = \"2021\"\n")
+}
+
+#[cfg(target_os = "macos")]
+fn locked(name: &str) -> String {
+    format!("[[package]]\nname = {name:?}\nversion = \"1.0.0\"\n")
+}
+
+#[cfg(target_os = "macos")]
+fn write(app: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = app.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_manifest_names_each_local_crate() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    // Cargo treats `outer` as a crate that it downloaded.
+    let source = "[source.crates-io]\nreplace-with = \"folder\"\n\
+                  [source.folder]\ndirectory = \"crates\"\n";
+    let patch = |path: &str| format!("[patch.crates-io]\ninner = {{ path = {path:?} }}\n");
+    let lock = format!(
+        "version = 4\n{}{}dependencies = [\"outer\"]\n{}\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+         dependencies = [\"inner\"]\n",
+        locked("inner"),
+        locked("notes"),
+        locked("outer")
+    );
+    let uses = |name: &str| format!("[dependencies]\n{name} = \"1\"\n");
+    write(
+        app,
+        &[
+            ("modules/notes/rust/Cargo.lock", &lock),
+            (
+                "crates/outer/Cargo.toml",
+                &(package("outer") + &uses("inner")),
+            ),
+            ("crates/outer/.cargo-checksum.json", "{\"files\":{}}"),
+            ("crates/outer/src/lib.rs", "pub use inner::WORD;"),
+            ("inner/Cargo.toml", &package("inner")),
+            ("inner/src/lib.rs", "pub const WORD: &str = \"a\";"),
+        ],
+    );
+    let build = |config: &str, manifest: &str| {
+        let manifest = package("notes") + &uses("outer") + manifest;
+        write(
+            app,
+            &[
+                (".cargo/config.toml", config),
+                ("modules/notes/rust/Cargo.toml", &manifest),
+            ],
+        );
+        let provider = PROVIDER.replace("args.label)", "args.label + outer::WORD)");
+        let library = library(app, "notes", &provider);
+        library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
+    };
+    let error = build(&(source.to_owned() + &patch("inner")), "").unwrap_err();
+    assert!(
+        error.contains("inner/src/lib.rs, which the release does not cover"),
+        "{error}"
+    );
+    build(source, &patch("../../../inner")).unwrap();
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn a_dependency_generates_code_from_its_own_files() {
     let app = tempfile::tempdir().unwrap();
@@ -433,31 +505,30 @@ fn a_dependency_generates_code_from_its_own_files() {
         "[build]\nbuild-dir = {:?}\ndep-info-basedir = {app:?}\n",
         app.join("elsewhere")
     );
-    let package = |name: &str| format!("[package]\nname = {name:?}\nversion = \"0.0.0\"\n");
+    let package = |name: &str| format!("[package]\nname = {name:?}\nversion = \"1.0.0\"\n");
     // A manifest without an edition uses Rust 2015, including for the generated API.
     let provider = package("notes") + "[dependencies]\nwords = { path = \"../../../words\" }\n";
-    let locked = |name: &str| format!("[[package]]\nname = {name:?}\nversion = \"0.0.0\"\n");
     let lock = format!(
         "version = 4\n{}dependencies = [\"words\"]\n{}",
         locked("notes"),
         locked("words")
     );
-    for (path, text) in [
-        (".cargo/config.toml", config.as_str()),
-        ("modules/notes/rust/Cargo.toml", &provider),
-        ("modules/notes/rust/Cargo.lock", &lock),
-        ("words/Cargo.toml", &package("words")),
-        (
-            "words/src/lib.rs",
-            "include!(concat!(env!(\"OUT_DIR\"), \"/words.rs\"));",
-        ),
-        ("words/list/a.txt", "a"),
-        ("words/tests/a.txt", "a"),
-        ("shared/b.txt", "b"),
-    ] {
-        fs::create_dir_all(app.join(path).parent().unwrap()).unwrap();
-        fs::write(app.join(path), text).unwrap();
-    }
+    write(
+        app,
+        &[
+            (".cargo/config.toml", &config),
+            ("modules/notes/rust/Cargo.toml", &provider),
+            ("modules/notes/rust/Cargo.lock", &lock),
+            ("words/Cargo.toml", &package("words")),
+            (
+                "words/src/lib.rs",
+                "include!(concat!(env!(\"OUT_DIR\"), \"/words.rs\"));",
+            ),
+            ("words/list/a.txt", "a"),
+            ("words/tests/a.txt", "a"),
+            ("shared/b.txt", "b"),
+        ],
+    );
     let build = |folder: &str| {
         let script = r#"fn main() {
     println!("cargo::rerun-if-changed=FOLDER");

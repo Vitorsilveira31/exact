@@ -1059,7 +1059,10 @@ release settings from the manifest. It requires unwinding to contain
 panics and ignores `RUSTFLAGS` and any compiler, wrappers or `rustflags`
 in Cargo configuration. Put values needed by `env!` in the `[env]` table
 of `rust/.cargo/config.toml` so the release records them. The build
-clears app settings inherited from the shell.
+clears app settings inherited from the shell. Your computer’s Cargo
+configuration still applies. An update cannot detect changes to it.
+Name each local crate in a Cargo manifest. The build refuses a local crate
+named only in a Cargo configuration file.
 
 Only dependencies can run build scripts. Keep each script’s inputs in its
 crate so [an update](#check-an-update) detects changes. The build refuses

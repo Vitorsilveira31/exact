@@ -1776,7 +1776,7 @@ grow = [
   [37, "A chart in a scrolling view can locate a press inside its padding edge even when the chart is rotated or scaled and the user taps a child label."],
   [7, "Windowed grouped lists preserve section spacing, card edges, separators and accessible row roles as sections enter and leave the screen."],
   [176, "A live iOS session can measure an app’s display intervals against refresh targets and isolate dragging and deceleration during an XCTest scroll."],
-  [852, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
+  [857, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
 [[piece]]
@@ -3968,7 +3968,7 @@ grow = [
   [43, "A deck view can key a local stream by its typed filters and keep the last rows visible when the subscription fails."],
   [18, "A list of displays that Windows does not finish is an error, and the question before a screen picture can belong to the window that asks."],
   [389, "An app can read one foreground position on iOS, Android and the web without its own native modules, and a request ends with its caller, its deadline or its screen."],
-  [394, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
+  [399, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
 [[piece]]

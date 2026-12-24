@@ -52,8 +52,13 @@ pub(super) fn result(host: &str, deep: bool, op: &OperationDecl) -> Result<Strin
     let supported =
         matches!(op.result, TypeRef::Unit | TypeRef::Named { .. }) || carries(&op.result, deep);
     if !supported {
+        let allowed = if deep {
+            "a scalar or a record, also optional or in a list"
+        } else {
+            "a scalar or a record of required scalar fields"
+        };
         return Err(format!(
-            "unsupported {host} operation {}. Return a scalar or a record of required scalar fields",
+            "unsupported {host} operation {}. Return {allowed}",
             op.name
         ));
     }
