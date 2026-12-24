@@ -443,7 +443,7 @@ pub(crate) fn project_plan<'p>(
     crate::tooltip::publish(plan, &mut page);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
-        crate::press_haptic::publish(&mut page);
+        crate::press_haptic::publish(&mut page, plan.session_fieldset(context.census));
     }
     if let Some(policy) = &plan.facts.shortcuts {
         crate::shortcuts::publish(policy, plan, &mut page);
@@ -468,6 +468,10 @@ pub(crate) fn project_plan<'p>(
         page.part_style
             .push_str(":popover-open){display:none!important}");
     }
+    page.part_style.push_if(
+        crate::css_sheet::fixed_in_presented(plan),
+        "[navigationpresentation=modal],[navigationpresentation=sheet]{will-change:transform}",
+    );
     context.census.local_insets |= plan.facts.local_insets.get();
     if split {
         page.split_style = crate::routes::split::style_for(plan, context.census.embed.is_some());
@@ -759,7 +763,8 @@ fn open(
     let default_css =
         nodes::default_css(node.node_type, tag, node.style.mask.has(StyleId::OverflowY));
     let img_auto = crate::img_dims::auto_css(plan, site.0 as usize, tag);
-    let prefix = format!("{reset}{default_css}{img_auto}");
+    let fixed = crate::css_sheet::fixed_context(plan, site);
+    let prefix = format!("{fixed}{reset}{default_css}{img_auto}");
     let (excluded, hoist) = if census.development {
         (std::collections::BTreeSet::new(), Hoist::None)
     } else {
