@@ -122,6 +122,8 @@ pub struct Sites {
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// Explicit iframe sizing declarations, including the default `auto`.
     pub frame_sizing: std::collections::BTreeSet<Span>,
+    /// First tooltip invoker for host admission.
+    pub interest: Option<Span>,
     /// Authored translation calls that contribute keys to the locale tables.
     pub translations: Option<std::collections::BTreeSet<Span>>,
     /// Authored commands and sends keyed by action and instruction offset.
@@ -439,6 +441,7 @@ impl Sites {
             backdrop: None,
             svg_filters: Default::default(),
             frame_sizing: Default::default(),
+            interest: None,
             translations: (capture == CaptureSites::Admission).then(Default::default),
             commands: matches!(
                 capture,
