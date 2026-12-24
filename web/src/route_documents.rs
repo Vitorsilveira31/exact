@@ -666,9 +666,7 @@ pub(crate) fn project_again(
             if agree(&out.files, &out.activations) == logged {
                 files.extend(out.files);
                 activations.extend(out.activations);
-                if !logged {
-                    census.cold_documents.extend(out.colds);
-                }
+                census.cold_documents.extend(out.colds);
             }
         }
     }

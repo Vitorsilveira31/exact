@@ -1,6 +1,6 @@
 /*control.sources{*/
 const renew=list=>{for(const {target} of list)target._load={};};
-const sources=new MutationObserver(list=>{renew(list);r./*control.log*/||sources.disconnect();});
+const sources=r._sources=new MutationObserver(renew);
 sources.observe(r,{subtree:true,attributeFilter:['src']});
 /*}else{*//*}control.sources*/
 for(const type of /*control.types*/)r.addEventListener(type,e=>{

@@ -479,8 +479,8 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
         ),
         (
             &format!("{video} paused=true canplay=hear"),
-            r#""canplay""#,
-            false,
+            r#""canplay", "pause", "play""#,
+            true,
             false,
         ),
         (&format!("{video} play=hear"), r#""play""#, false, false),
@@ -522,7 +522,7 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             false,
         ),
         (&moves, r#""seeking", "timeupdate""#, true, false),
-        // A player without an action counts beside one that has one and gets commands.
+        // An action can also control a player beside the element that reported the event.
         (
             &beside(&plays, &automatic),
             r#""pause", "play""#,
@@ -536,8 +536,18 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
             true,
             true,
         ),
-        (&beside(image, &automatic), r#""load""#, false, false),
-        (&beside(image, &replaced), r#""load""#, false, false),
+        (
+            &beside(image, &automatic),
+            r#""load", "pause", "play""#,
+            true,
+            false,
+        ),
+        (
+            &beside(image, &replaced),
+            r#""load", "pause", "play""#,
+            true,
+            true,
+        ),
         // A row keeps its source when its list does, also behind a component's prop.
         (
             &row(r#"["https://example.com/a.svg"]"#),
@@ -599,7 +609,12 @@ component Still(start: string, loaded: action()):
         );
         assert_eq!(html.contains("_early"), commands, "{element}");
         assert_eq!(html.contains("_load"), commands || sources, "{element}");
-        assert_eq!(html.contains("renew(list)"), sources, "{element}");
+        assert_eq!(
+            html.contains("new MutationObserver(renew)"),
+            sources,
+            "{element}"
+        );
+        assert_eq!(html.contains("r._sources=null;"), sources, "{element}");
         let starts = ["autoplay=true", "heard == 0"].map(|start| element.contains(start));
         let starts = commands && starts.contains(&true) && !element.contains("paused=false");
         for part in ["userActivation", "stopImmediatePropagation"] {

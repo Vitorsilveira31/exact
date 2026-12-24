@@ -121,6 +121,9 @@ const sent = `component App:
       image "/late.svg" alt="" error=missing
       text heard testId="heard"
 `;
+// A photo fills the field before a held press reads it.
+const filled = sent.replace('  action missing', '    draft = "image"\n  action missing')
+  .replace('press;', 'press ${draft};');
 // A draft takes the image away.
 const taken = `component App:
   state heard = ""
@@ -234,6 +237,20 @@ const chosen = `component App:
       button "Stop" press=press testId="press"
       button "Cover" press=cover testId="cover"
       text (paused ? "stopped" : "plays") testId="heard"
+`;
+// Only metadata reaches an action. Its commands precede the person's pause and seek.
+const onMetadata = `component App:
+  state paused = true
+  state at = 0
+  state ready = false
+  action start:
+    paused = false
+    at = 0.4
+    ready = true
+  view:
+    column:
+      video src="/sound.wav" loop=true muted=true paused=paused currentTime=at loadedmetadata=start testId="player"
+      text (ready ? "ready" : "waiting") testId="heard"
 `;
 // A press gives three players another source, and the next one starts two and moves the third.
 const several = `component App:
@@ -595,7 +612,9 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     // The press is lost with the first fetch of the modules.
     ...mode==='release'?[['split retry',share(sent),async page=>{await press(page);await type('k')(page);},
       async (page,fail)=>{await fail();await click(page);},'photo ;error k;press;']]:[],
+    ...mode==='release'?[['split filled',share(filled),press,null,'photo ;press image;error image;']]:[],
     ['split source',share(taken),click,type('k'),'press;error;'],
+    ['split unchanged source',share(taken),click,null,'press;error;'],
     ['edit',edited,type('a'),type('b'),'a;'],
     ['split edit',share(edited),type('a'),type('b'),'a;'],
     ['restored',edited,restore,type('b'),'a;'],
@@ -610,6 +629,20 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     let modules=Promise.withResolvers(),requested=false;
     try {
       await page.addInitScript(report);
+      if(doc==='split unchanged source')await page.addInitScript(()=>{
+        window.watching=new Set();
+        window.targets=[];
+        window.MutationObserver=class extends MutationObserver {
+          observe(n,options){
+            if(options.attributeFilter?.includes('src'))watching.add(this);
+            super.observe(n,options);
+          }
+          disconnect(){watching.delete(this);super.disconnect();}
+        };
+        document.addEventListener('error',e=>{
+          if(!e.isTrusted)targets.push(e.target===e.composedPath()[0]);
+        },true);
+      });
       await page.route('**/late.svg',route=>image.promise.then(()=>route.abort()));
       await page.route('**/regions/*',route=>{requested=true;return modules.promise.then(()=>route.continue(),()=>route.abort());});
       await page.goto(origin.url,{waitUntil:'commit'});
@@ -629,6 +662,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       await heard.waitFor();
       expect(await heard.textContent()).toBe(expected);
       expect(requested).toBe(split);
+      if(doc==='split unchanged source')expect(await page.evaluate(()=>[watching.size,targets])).toEqual([0,[true]]);
       if(engine==='chromium'){
         // The page keeps no event that it has delivered.
         const session=await page.context().newCDPSession(page);
@@ -813,6 +847,25 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         return n.currentTime;
       });
       expect([position,await page.getByTestId('place').textContent()]).toEqual([.5,'0.5']);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
+  test([engine,mode,'a metadata action keeps a later pause and seek'].join('/'),async()=>{
+    const origin=site(publication('media','metadata',mode,onMetadata),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const video=page.getByTestId('player');
+      await video.evaluate(async n=>{
+        await n.play();
+        await new Promise(done=>{n.addEventListener('pause',done,{once:true});n.pause();});
+        await new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.1;});
+      });
+      origin.release();
+      await page.getByTestId('heard').filter({hasText:'ready'}).waitFor();
+      expect(await video.evaluate(n=>[n.paused,n.currentTime])).toEqual([true,.1]);
     } finally {origin.close();await browser.close();}
   },15000);
 

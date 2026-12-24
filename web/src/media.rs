@@ -81,21 +81,18 @@ pub(crate) struct Early {
     pub(crate) needs: Needs,
     /// A managed frame has an action, whose event only a script in a module can miss.
     frames: bool,
-    /// A player without an action can take another source, and it has `paused` or `currentTime`.
-    silent: [bool; 2],
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Needs {
-    /// An element with `paused` tells in an event that it plays or stopped.
-    /// `mediaSyncPlayback` then gives no command for what the element already does.
+    /// A command can undo a later play or pause.
     playback: bool,
     /// Such an element can start without anyone's choice, and the page can stop it.
     autoplay: bool,
-    /// An action that hears where an element is can also move it.
+    /// A command can undo a later seek.
     times: bool,
     /// An element can take another source.
-    sources: bool,
+    pub(crate) sources: bool,
 }
 
 impl Needs {
@@ -132,26 +129,12 @@ impl Early {
         let needs = &mut self.needs;
         needs.autoplay |= props.bool(PropId::Autoplay) == Some(true)
             && (props.bool(PropId::Paused) == Some(true) || changes(PropId::Paused));
-        if silent {
-            self.silent[0] |= sources && paused;
-            self.silent[1] |= sources && changes(PropId::CurrentTime);
-            return;
-        }
-        needs.sources |= sources;
-        needs.times |= heard.contains(&"timeupdate") && changes(PropId::CurrentTime);
-        needs.playback |= paused
-            && ["play", "playing", "pause", "ended"]
-                .iter()
-                .any(|kind| heard.contains(kind));
+        // A metadata or image action can control a player with no actions of its own.
+        let times = changes(PropId::CurrentTime);
+        needs.sources |= sources && (!silent || paused || times);
+        needs.times |= times;
+        needs.playback |= paused;
         self.kinds.extend(heard);
-    }
-
-    /// The recorder hears every player of the document. One without an action needs a part of it
-    /// only beside one that has an action.
-    fn settle(&mut self) {
-        let needs = &mut self.needs;
-        needs.autoplay &= needs.playback;
-        needs.sources |= self.silent[0] && needs.playback || self.silent[1] && needs.times;
     }
 }
 
@@ -166,8 +149,12 @@ const SEND: &str = "if(r._media&&!r._media.due){r._media.due=1;queueMicrotask(()
 
 /// Whether to keep each marked part of a script, whose documents can record media events. The
 /// runtime module of a data split sends what no log delivers; an `inline` script does it itself.
-pub(crate) fn parts(records: bool, inline: bool) -> [(&'static str, bool); 2] {
-    [("media.log", records), ("media.send", records && inline)]
+pub(crate) fn parts(records: bool, inline: bool, sources: bool) -> [(&'static str, bool); 3] {
+    [
+        ("media.log", records),
+        ("media.send", records && inline),
+        ("media.sources", sources),
+    ]
 }
 
 impl ColdControls {
@@ -178,17 +165,15 @@ impl ColdControls {
         if census.embed.is_some() {
             *early = Early::default();
         }
-        early.settle();
+
         let hears = |node: &NodesRow| !crate::active::events::media(plan, node).is_empty();
         self.shared = census.data_regions
             && plan.facts.cold_region.is_none()
             && plan.view_nodes().any(|(_, node)| hears(&node));
         self.media = !early.kinds.is_empty();
-        if let Some(choices) = census.shared_log {
-            self.media = true;
-            self.choice_reader |= choices;
-        }
-        self.early = pick(!self.shared, early.needs);
+        self.media_log = self.media || census.shared_log.is_some();
+        self.choice_reader |= census.shared_log.unwrap_or_default();
+        self.early = pick(self.media, early.needs);
         self.frames = early.frames;
     }
 
@@ -205,9 +190,14 @@ impl ColdControls {
         self.part("media.log", text)
     }
 
-    /// The delivery of a page that records its media events and has no log.
+    /// Finish recording after the listeners attach. A page without an input log also replays here.
     pub(crate) fn sent(self) -> String {
-        optional(!self.actions(), || self.part("media.send", SEND))
+        let mut send = optional(!self.actions(), || self.part("media.send", SEND));
+        // Source changes still matter during replay, including the last held press.
+        if self.shared || self.early.sources {
+            send += &self.part("media.sources", "if(r._sources){const observer=r._sources;r._sources=null;queueMicrotask(()=>observer.disconnect());}");
+        }
+        send
     }
 
     /// The listeners that keep the document's media events, in `early`, for the script.
@@ -227,8 +217,10 @@ impl ColdControls {
         let (read, values) = if values.is_empty() {
             Default::default()
         } else {
-            let target = format!("Object.defineProperty(e,'target',{{value:{{{values}}}}});");
-            (format!(",{{{values}}}=n"), target)
+            (
+                format!(",{{{values}}}=n"),
+                format!("e._media={{{values}}};"),
+            )
         };
         // A command from before a choice that a person made would undo it, so the choices that
         // wait in the log are counted. A first `play` can come from `autoplay`, unless a person
@@ -258,16 +250,15 @@ impl ColdControls {
             );
             chosen = "if(choice)load[choice]--;";
         }
-        // A stop of the page takes back each start before it, up to the next choice of a person.
-        // Where the page has just moved an element, that element still seeks, and the updates
-        // from before tell a place that it has left.
+        // A seek can supersede an earlier command even without a timeupdate action.
+        let time_event = early.times && kinds.contains("timeupdate");
         let undone = pick(
             early.playback,
             "&&(halted!==false||load.stop!==(load.plays|0))",
         )
         .to_owned()
             + pick(
-                early.times,
+                time_event,
                 "&&(type!=='timeupdate'||load.moves||!n.seeking)",
             );
         let load = match (early.commands(), early.sources) {
@@ -275,7 +266,7 @@ impl ColdControls {
             (true, false) => ",load=n._load??={}",
             (false, sources) => pick(sources, ",load=n._load"),
         };
-        let hold = match (early.playback, early.times) {
+        let hold = match (early.playback, time_event) {
             (true, true) => "n._early=halted??currentTime;",
             (true, false) => "n._early=halted;",
             (false, times) => pick(times, "n._early=currentTime;"),

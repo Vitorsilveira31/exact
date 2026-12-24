@@ -64,9 +64,11 @@ const TRANSFORM_RELEASE_ARGS: &[&str] = &[
 const TRANSFORM_GEOMETRY_ARGS: &[&str] =
     &["e.detail[0]", "e.detail[1]", "e.detail[2]", "e.detail[3]"];
 const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]"];
-const MEDIA_TIME_ARGS: &[&str] = &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"];
-const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.target.duration:0"];
-const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
+const MEDIA_TIME_ARGS: &[&str] =
+    &["(v=>Number.isFinite(v)?v:0)((e._media??e.target)?.currentTime)"];
+const MEDIA_DURATION_ARGS: &[&str] =
+    &["(v=>Number.isFinite(v)?v:0)((e._media??e.target)?.duration)"];
+const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e._media??e.target)"];
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
 const FOCUS_ARGS: &[&str] = &["[e.target.id??'',e.relatedTarget?.id||null]"];

@@ -113,7 +113,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{early}",
-            "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         opens = opens,
@@ -125,6 +125,8 @@ fn runtime(
         ),
         event = pick(mouse || media, ",e"),
         send = pick(media, "if(e?.call)e();else "),
+        // The first snapshot was restored before activation. Keep any writes its actions made.
+        initial = pick(media, "=first"),
         rewind = rewind,
         unclicked = pick(!media, unclicked),
         closed = pick(
@@ -191,7 +193,7 @@ fn boot(
     cold: crate::control::ColdControls,
 ) -> String {
     let media = cold.media;
-    let logged = media && cold.edits();
+    let logged = cold.media_log && cold.edits();
     let imports: String = routes
         .iter()
         .map(|(_, path)| format!(",import({})", resource::quote(path)))
@@ -385,10 +387,17 @@ pub(crate) fn split(
         None => None,
     };
     let moved = !views.is_empty();
-    let media = placed.iter().any(|(file, index, _)| {
-        modules.contains_key(plan.str(plan.routes[*index].name)) && census.records_media(file)
-    });
-    let early = crate::media::parts(media, false);
+    let mut media = false;
+    let mut sources = false;
+    for (file, index, _) in &placed {
+        if modules.contains_key(plan.str(plan.routes[*index].name)) {
+            if let Some(cold) = census.cold_documents.get(file) {
+                media |= cold.media;
+                sources |= cold.early.sources;
+            }
+        }
+    }
+    let early = crate::media::parts(media, false, sources);
     let library = library
         .as_deref()
         .map(|text| select_parts(text, moved, &early))
@@ -458,18 +467,23 @@ pub(crate) fn split(
     for (file, index, range) in placed {
         let html = files.get_mut(&file).ok_or("Missing data split document")?;
         let route = plan.str(plan.routes[index].name);
+        let cold = census
+            .cold_documents
+            .get(&file)
+            .copied()
+            .unwrap_or_default();
         let Some(template) = templates.get(route) else {
             // Its own script stands in for the boot the activation names.
-            let own = census.records_media(&file);
+            let parts = crate::media::parts(cold.media, true, cold.early.sources);
             let body = activation_body(html, range.clone(), &file)?;
             let inline = format!(
                 "{}const regionScript=document.currentScript;{}{}",
                 crate::expr::SCRIPT_START,
-                select_parts(body, false, &crate::media::parts(own, true))?,
+                select_parts(body, false, &parts)?,
                 SCRIPT_END
             );
             html.splice(range, inline.bytes());
-            if own {
+            if cold.media {
                 // The rest of the document can quote the hooks that go with the boot.
                 let text = std::str::from_utf8(html).map_err(|error| error.to_string())?;
                 let (before, rest) = text
@@ -500,8 +514,7 @@ pub(crate) fn split(
                 }
             }
         }
-        let cold = census.cold_documents.get(&file).copied();
-        let boot = boot(&runtime, &routes, mouse, cold.unwrap_or_default());
+        let boot = boot(&runtime, &routes, mouse, cold);
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
         entries.insert(

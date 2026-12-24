@@ -503,6 +503,7 @@ fn media_events_are_held_for_the_documents_that_record_them() {
             "404.html index.html",
             2,
         ),
+        (image, pages, "", edits, PAGES, ROUTE, 5),
         (frame, pages, "", edits, PAGES, ROUTE, 5),
         (frame, "heard > 0", "", edits, "", "", 5),
         // A frame's event is never too early for an inline script.
@@ -572,7 +573,14 @@ component App:
             ("log.push([n,send]);", recording),
             (crate::media::HELD, holding),
             (crate::media::HELD_SUBMIT, holds("submit")),
-            ("{end:r._log.length}", holds("input")),
+            (
+                "{end:r._log.length}",
+                if logging == ROUTE {
+                    ROUTE
+                } else {
+                    holds("input")
+                },
+            ),
             ("r._boot=", holding),
             ("early=r._media;", sender),
             ("/*media.", ""),

@@ -91,6 +91,8 @@ pub(crate) struct ColdControls {
     pub no_textarea: bool,
     /// The document has an action for a media event, which can happen before the script runs.
     pub media: bool,
+    /// This page or another page sharing its script needs edits ordered with media events.
+    pub media_log: bool,
     pub early: crate::media::Needs,
     /// Documents that record different media events share the script (`crate::media::parts`).
     pub shared: bool,
@@ -101,7 +103,7 @@ pub(crate) struct ColdControls {
 impl ColdControls {
     /// The document logs its presses and submits, or keeps its edits in order with its media events.
     pub fn actions(self) -> bool {
-        self.gestures() || self.media && (self.reader || self.choice_reader)
+        self.gestures() || self.media_log && (self.reader || self.choice_reader)
     }
 
     /// The document has a choice whose edits go in that log.

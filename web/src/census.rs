@@ -206,12 +206,6 @@ impl Census {
         }
     }
 
-    /// Whether a document of a data split records early media events.
-    pub(crate) fn records_media(&self, file: &str) -> bool {
-        let cold = self.cold_documents.get(file);
-        cold.is_some_and(|cold| cold.media)
-    }
-
     pub(crate) fn defer_activation(&self) -> bool {
         self.inspector_documents > 1 && self.inspector.is_some()
     }
