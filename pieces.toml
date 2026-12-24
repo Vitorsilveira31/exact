@@ -2785,6 +2785,7 @@ grow = [
   [9, "Give the engine's window projection a file of its own. The file for engine input had 1,496 lines of the 1,500 allowed, so the next change to it would not fit."],
   [103, "Android apps can display and reload sandboxed HTTPS and inline HTML pages, receive load events and keep controls above the page while apps without frames omit the presenter."],
   [32, "A snap pager can select a page synchronously and publish its changed content without copying unchanged pages."],
+  [245, "Hostless tests can read a local view’s current label and deliver taps and timed drags to the typed event handlers of the selected instance."],
 ]
 
 [[piece]]
@@ -4011,6 +4012,7 @@ grow = [
   [74, "Linux apps with device collections and TypeScript can post and dismiss reminders and open each reminder’s destination once, including after relaunch."],
   [349, "Apps can edit routes and areas beneath tappable prices on MapKit and MapLibre GL JS while retaining the camera and omitting overlay code from maps that only use the camera."],
   [5, "A declaration marks the operations that need a press, and a cancelled reminder is not posted after its permission prompt."],
+  [12, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
 ]
 
 [[piece]]
@@ -5552,6 +5554,7 @@ grow = [
   [171, "Gives a mouse wheel on macOS the distance and ease people know from a browser."],
   [125, "End a field's edit on a press of blank space on macOS. A press on blank space left the field's editor running in a scroll area, a route sheet, a dialog and a glass panel."],
   [44, "Keep a row hovered as the pointer crosses nested AppKit controls and deliver each enter and leave in order, even when a sheet covers the row."],
+  [172, "Opens a macOS menu whose rows load after the click and lets an app's module draw menus."],
 ]
 
 [[piece]]
