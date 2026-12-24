@@ -501,6 +501,7 @@ grow = [
   [12, "Keep the records that `each` joins into a list. A page that caches its lists keeps an equal record of a new answer, so that the caches find the same objects."],
   [123, "Web pages resolve the reader’s command key for buttons, links and shortcut hints and apply the same chords in text editors and on held keys."],
   [13, "Apps can use inline padding, margins and offsets that follow the element’s direction and preserve the default inset on each unstyled list cell edge."],
+  [52, "The web publisher follows pane keys through conditions and component props so covered pages stay inert and browser history restores focus inside the active page."],
 ]
 
 [[piece]]
