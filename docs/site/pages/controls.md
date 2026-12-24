@@ -239,7 +239,10 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 
 1. A non-empty `aria-labelledby`.
 2. A non-empty `aria-label`.
-3. For a button, a link, an option or a role named from its content: the text inside it, or an image inside it with an `alt`.
+3. For an `input`, `textarea` or `select`, the nonempty `text` title in a `label` that wraps the title and that one control.
+4. For a button, link, option or role named from its content, the text inside it or an image with nonempty `alt`.
+
+On Android, use a wrapping `label` for text fields only. For a checkbox, switch or `select`, put `aria-label` directly on the control.
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 

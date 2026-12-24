@@ -270,6 +270,7 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
         ),
         ("  async decode(image: bytes) -> string\n", "decode"),
         ("  read image() -> Image\n", "field Image.data for image"),
+        ("  read image() -> bytes\n", "also optional or in a list"),
     ] {
         let error = generate(declaration).unwrap_err();
         assert!(error.contains(expected), "{error}");

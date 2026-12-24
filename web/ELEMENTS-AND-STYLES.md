@@ -55,7 +55,20 @@ The web publisher writes `content-visibility` (`visible` or `auto`) and `contain
 
 ## Form controls
 
-To label a field, give the adjacent `text` an `id` and set `aria-labelledby` on the field to that ID.
+To label a field, wrap a nonempty `text` title and one `input`, `textarea` or `select` in a `label`. The title gives the control its accessible name. Clicking the title focuses a text field or toggles a checkbox.
+
+```contract
+component App:
+  state email = ""
+  view:
+    label:
+      text "Email"
+      input bind=email border="1px solid -exact-separator" padding=8
+```
+
+Keep links, buttons and other labels outside the `label`. Put conditions, loops, `let` and `with style` outside it too. A `select` can still use them for its options.
+
+If the title sits elsewhere, give that `text` an `id` and set `aria-labelledby` on the field to that ID. The browser uses `aria-labelledby` first, then a nonempty `aria-label`, then the wrapping label’s title.
 
 To disable a group of controls while saving, put them in a `fieldset disabled=saving` block. When `saving` is true, the fieldset disables every `button`, `input`, `textarea` and `select` inside it except those in its first `legend`. Links stay available. A control’s own `disabled` condition and any outer fieldset’s rules still apply.
 
