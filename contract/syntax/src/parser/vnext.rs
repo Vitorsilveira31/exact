@@ -858,10 +858,10 @@ impl Parser<'_> {
                 "braced `{ ... }` sections were retired in Contract Slate v1 (LLP 1248): use a trailing `:` and an indented body",
             );
         } else {
-            self.eat_block_colon_newline()?;
+            let colon = self.eat_block_colon();
+            self.newline()?;
             let body = self.view_block()?;
-            if body.is_empty() && attrs.is_empty() && when.is_none() {
-                // Slot placeholder `@header` inside a component definition!
+            if !colon && body.is_empty() && attrs.is_empty() && when.is_none() {
                 out.push(Node::Slot {
                     name: Some(sec_name),
                     span,

@@ -92,19 +92,34 @@ fn check_nodes(
             }
             Node::Hole(_) => hole = true,
             Node::Section {
-                name, body, span, ..
-            } => match parent {
-                Some(Node::Use { .. }) => {}
-                // List sections have already been lowered except in previews.
-                Some(Node::Element { tag, .. }) if tag == "list" => {}
-                _ => {
-                    let conditional = matches!(parent, Some(Node::When { .. }));
-                    check_misplaced(name, *span, body.is_empty(), conditional, sink);
-                    if body.is_empty() {
+                name,
+                attrs,
+                when,
+                body,
+                span,
+            } => {
+                match parent {
+                    Some(Node::Use { .. }) => {}
+                    // List sections have already been lowered except in previews.
+                    Some(Node::Element { tag, .. }) if tag == "list" => {}
+                    _ if body.is_empty() && when.is_none() => {
+                        let message = if attrs.is_empty() && slots.iter().any(|s| s.name == *name) {
+                            format!("Remove the colon after `@{name}` to draw this component's own slot")
+                        } else {
+                            format!("Indent content under `@{name}:` directly inside the component use or `list` it fills")
+                        };
+                        sink.push(TypeError::new("type-misplaced-slot", message, *span));
                         drawn.push(name.as_str());
                     }
+                    _ => {
+                        let conditional = matches!(parent, Some(Node::When { .. }));
+                        check_misplaced(name, *span, body.is_empty(), conditional, sink);
+                        if body.is_empty() {
+                            drawn.push(name.as_str());
+                        }
+                    }
                 }
-            },
+            }
             _ => {}
         }
         for child in node.child_lists().flatten().rev() {

@@ -578,14 +578,19 @@ source save(text: string) -> Saved:
 
 component App:
   state draft = ""
+  state problem = ""
   resource feed = notes()
   mutation saved as shape Saved
     refreshes feed
     then clear
+    on failed(e):
+      problem = e.message
+      saved = none
   action edit(text: string):
     draft = text
   action clear:
     draft = ""
+    problem = ""
   action send:
     if !(saved is Pending):
       send saved = save(draft)
@@ -593,6 +598,8 @@ component App:
     column(gap=8):
       input(value=draft, input=edit, aria-label="Note")
       button("Save", press=send, disabled=pending(saved))
+      if problem != "":
+        text(problem)
       match feed:
         Ok(all):
           for note in all key=note.id:
@@ -615,7 +622,7 @@ component App:
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either, a new `send` replaces the one in flight. |
 | `refreshes a, b` | Asks these resources again after a reply. |
 | `then act` | Calls the action after a success. `parallel` excludes it. |
-| `on failed(e):` | Runs these statements after a failure. The web refuses it: read `failure(saved)` in the view instead. |
+| `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 
 ### Tasks
 

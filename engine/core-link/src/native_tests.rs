@@ -565,3 +565,28 @@ component Inbox:
     }
     assert!(missing.is_empty(), "{missing:?}");
 }
+
+#[test]
+fn grouped_header_records_its_named_font_reader() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        header:
+          text "Card"
+        row:
+          text "Amount"
+"#,
+    )
+    .unwrap();
+    let mut named = false;
+    each_uikit_style(&plan, &mut |id, key| {
+        if key == "named font" {
+            let value = exact_core_plan::literal_value(&plan, &plan.binding(id)).unwrap();
+            named |= value.as_str() == Some("-exact-grouped-header-font");
+        }
+    })
+    .unwrap();
+    assert!(named);
+}

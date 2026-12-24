@@ -1339,9 +1339,9 @@ pub fn push(request: &Request) -> Outcome {
     };
     match expressions::Build::load(&request.cwd, selected) {
         Ok(build) => build.receipt(compare(request, Some(&build))),
-        Err(error) => {
-            expressions::unchecked(refuse(format!("iOS expressions not checked. {error}")))
-        }
+        Err(error) => expressions::unchecked(refuse(format!(
+            "iOS expressions and styles not checked. {error}"
+        ))),
     }
 }
 
