@@ -90,7 +90,7 @@ Then check the app for each platform you ship. A check without a host can pass e
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 13 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.
+Exact 3 has 14 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `keyboard`, `local-auth`, `local-server`, `maps`, `media`, `notifications`, `oauth`, `photos`, `sign-in` and `webview`.
 
 Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS builds also support audio recording through `@exact/media`. Standalone iOS and macOS apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
 
@@ -176,18 +176,27 @@ g id="line":
 
 ## Keep custom video controls in full screen on the web
 
-Give the box containing the video and its buttons an `id`, such as `player`. Add `"modules": ["app-sources"]` to `app.json`. Export this function from `modules/web/index.mjs`.
+Give the container holding the video and its controls an `id`. Call `requestFullscreen` directly from the button's press action so the browser can use the gesture. No JavaScript module is needed.
 
-```js
-export async function toggleScreen(id) {
-  const box = document.getElementById(id)
-  if (document.fullscreenElement === box) await document.exitFullscreen()
-  else await box.requestFullscreen()
-  return document.fullscreenElement === box
-}
+```contract
+component App:
+  state full = false
+  action changed(fullscreen: bool):
+    full = fullscreen
+  action toggle:
+    if full:
+      exitFullscreen()
+    else:
+      requestFullscreen("player")
+  view:
+    column id="player" fullscreenchange=changed:
+      video id="clip" src="https://example.com/clip.mp4" width=320 height=180
+      button (full ? "Exit full screen" : "Full screen") press=toggle
 ```
 
-Declare `mutation result as shape bool` and call `send result = toggleScreen("player")` directly from the button's press action. The browser needs the user's activation. Read `document.fullscreenElement` each time because the user can also leave full screen with Escape.
+Let `fullscreenchange` update the label. It sends `true` when the container enters full screen and `false` when it leaves, including when the user presses Escape. If the browser declines the request, the label stays the same.
+
+To show the video alone, use `requestFullscreen("clip")` and move `fullscreenchange=changed` to the `video`. The button is then outside the full-screen element.
 
 ## Move app logic and data
 
@@ -226,7 +235,7 @@ Exact 3 has no `exactHost()` global in `app.ts`. In `app.contract`, declare `typ
   resource host = readHost(page.platform) as shape string
 ```
 
-`page.platform` is `"web"` in a browser. Native hosts report names such as `"ios"`, `"android"` and `"macos"`. To keep the two values that `exactHost()` returned, add this function to `app.ts`.
+`page.platform` is `"web"` in a browser. Native hosts report names such as `"ios"`, `"android"`, `"macos"` and `"windows"`. To keep the two values that `exactHost()` returned, add this function to `app.ts`.
 
 ```ts
 export function readHost(platform: string): string {

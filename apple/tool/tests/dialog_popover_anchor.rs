@@ -228,7 +228,7 @@ func exact_session_native_decision(_ s: UnsafeMutableRawPointer?, _ o: UnsafeMut
 "##;
 
 const ALERT_ANCHOR_HARNESS: &str = r##"
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "Options" }
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "medium large" }
 
 final class Snapshot {
   let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
@@ -488,6 +488,23 @@ struct DialogPopoverAnchorMain {
       "popover centered fallback must clear permittedArrowDirections"
     )
 
+    check(popVC.preferredContentSize == CGSize(width: 200, height: 160), "initial fixed size")
+    snap.dialogs[6] = ExactSceneDialog(node: 6, kind: 3, has_detents: 1, grabber: 1)
+    guard let adaptive = dialogs.make(6),
+      let sheet = adaptive.popoverPresentationController?.adaptiveSheetPresentationController
+    else {
+      check(false, "missing adaptive sheet")
+      return
+    }
+    check(
+      sheet.detents.map(\.identifier) == [.medium, .large] && sheet.prefersGrabberVisible,
+      "adaptive popover must install the requested sheet heights and grabber"
+    )
+    check(
+      adaptive.preferredContentSize != CGSize(width: 200, height: 160),
+      "adaptive popover must leave sizing to UIKit"
+    )
+
     // 4. PageSheet (kind == 1) keeps systemBackground and must not configure popover sourceView.
     guard let pageVC = dialogs.make(4) else {
       check(false, "expected UIViewController for kind 1")
@@ -501,6 +518,8 @@ struct DialogPopoverAnchorMain {
       pageVC.popoverPresentationController?.sourceView == nil,
       "kind 1 (.pageSheet) must not set popoverPresentationController.sourceView"
     )
+
+    check(pageVC.preferredContentSize == CGSize(width: 200, height: 160), "initial page size")
 
     // 5. Showing popover (kind == 3) with visible invoker 99 binds sourceItem and syncs preferredContentSize.
     dialogs.refresh(replaced: [])
@@ -687,7 +706,7 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         "Dialogs.swift must never anchor popovers to full host.bounds"
     );
 
-    let seeds: [(&str, String, &str); 8] = [
+    let seeds: [(&str, String, &str); 9] = [
         (
             "sheet",
             dialogs_src.replacen(
@@ -716,10 +735,15 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
             "popover must leave container backgroundColor nil",
         ),
         (
+            "adaptive",
+            dialogs_src.replacen("if row.kind == 3 && row.has_detents == 0 {", "if row.kind == 3 {", 1),
+            "adaptive popover must install the requested sheet heights and grabber",
+        ),
+        (
             "refresh-size",
             dialogs_src.replacen(
-                "\n        updatePreferredSize(controller, id, in: s)\n",
-                "\n",
+                "configure(panel, r, resized: reframed.contains(id))",
+                "configure(panel, r, resized: false)",
                 1,
             ),
             "refresh(reframed:) must update popover preferredContentSize",
@@ -727,8 +751,8 @@ fn dialog_alert_skips_popover_and_action_sheet_uses_safe_anchor_with_w1_seed() {
         (
             "show-size",
             dialogs_src.replacen(
-                "\n      updatePreferredSize(controller, id, in: s)\n",
-                "\n",
+                "configure(panel, dialog, resized: dialog.kind == 3)",
+                "configure(panel, dialog, resized: false)",
                 1,
             ),
             "show() must sync popover preferredContentSize",
@@ -1140,7 +1164,7 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
         1,
     );
     // Move the same delegate installation past UIKit's adaptation decision.
-    let delegate = "    if !(controller is UIAlertController), controller.modalPresentationStyle != .overFullScreen {\n      controller.presentationController?.delegate = self\n    }\n";
+    let delegate = "        panel.presentationController?.delegate = self\n";
     let after_present = "      presented[id] = (nextSeq, presentedTarget)\n";
     let without_delegate = dialogs_src.replacen(delegate, "", 1);
     assert_ne!(
@@ -1148,7 +1172,7 @@ fn alert_animation_and_popover_lifecycle_with_w1_seeds() -> exact_apple_tool::Re
         "W1 pre-present delegate seed missed"
     );
     let delegate_seed =
-        without_delegate.replacen(after_present, &format!("{after_present}{delegate}"), 1);
+        without_delegate.replacen(after_present, &format!("{after_present}      if let panel = controller as? ContentController, panel.modalPresentationStyle != .overFullScreen {{\n{delegate}      }}\n"), 1);
     assert_ne!(
         delegate_seed, without_delegate,
         "W1 post-present delegate seed missed"

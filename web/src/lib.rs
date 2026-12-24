@@ -399,10 +399,6 @@ fn lower_plan(
     manifest: &contract::Manifest,
     production: bool,
 ) -> Result<(), Box<Diagnostic>> {
-    if !plan.theme.is_empty() {
-        // A new plan can reuse the buffer addresses that key the bridge's theme tables.
-        exact_plan_kernel_helpers::bridge::role_overrides(plan);
-    }
     admission::auth::lower(plan, &manifest.json);
     app_data::delivery(plan, manifest, production)?;
     admission::authored_data(&manifest.json)?;
@@ -609,6 +605,7 @@ fn prepare_inner(
     let location_params = routes::location_params(&compiled);
     let location_rows = routes::location_rows(&compiled, &location_params);
     let locations = routes::CheckedLocations::new(&location_rows);
+    let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
@@ -718,7 +715,6 @@ fn prepare_inner(
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
     let style_candidate = resource::has_live_style(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
-    let preview_head = previews.document_head(&mut assets);
     let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
     admission::admit(
         &plan,
@@ -729,6 +725,7 @@ fn prepare_inner(
         style_candidate || drag,
         census,
     )?;
+    let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;

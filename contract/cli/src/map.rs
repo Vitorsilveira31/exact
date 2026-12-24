@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 
+#[path = "admission_sites.rs"]
+mod admission_sites;
 #[path = "component_costs.rs"]
 mod component_costs;
 #[path = "component_locations.rs"]
@@ -21,6 +23,7 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
+pub use admission_sites::binding_declarations;
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -186,33 +189,46 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 impl SourceMap {
     pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
         let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let refusal = |id, span, message| {
-            self.sources
-                .resolve(contract_lower::LowerError { id, message, span }.into())
-        };
-        if matches!(target, "ios" | "macos") && !sites.share_paths.is_empty() {
-            let message = format!(
-                "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
-                 Share text with `text=` or a picture with `files=[\"#id\"]`."
-            );
-            return Err(sites
-                .share_paths
-                .iter()
-                .map(|&span| refusal("share-file-target", span, message.clone()))
-                .collect());
+        if target == "web" {
+            return Ok(());
         }
-        let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
-            (Some(span), _) if target != "web" => (
-                "lower-attr-tag", span,
-                format!("`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."),
-            ),
-            (_, Some(span)) if !matches!(target, "web" | "macos") => (
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ),
-            _ => return Ok(()),
+        let mut errors = Vec::new();
+        let mut refuse = |id, span, message| {
+            errors.push(
+                self.sources
+                    .resolve(contract_lower::LowerError { id, message, span }.into()),
+            );
         };
-        Err(vec![refusal(id, span, message)])
+        if matches!(target, "ios" | "macos") {
+            for &span in &sites.share_paths {
+                refuse("share-file-target", span, format!(
+                    "`{target}` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. \
+                     Share text with `text=` or a picture with `files=[\"#id\"]`."
+                ));
+            }
+        }
+        for &span in &sites.frame_sizing {
+            refuse("lower-attr-tag", span,
+                format!("`{target}` does not support `frame-sizing`. Omit `frame-sizing` or target web."));
+        }
+        if let Some(span) = sites.backdrop {
+            refuse(
+                "lower-attr-tag",
+                span,
+                format!(
+                    "`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."
+                ),
+            );
+        }
+        if let Some(span) = sites.mouse_detail.filter(|_| target != "macos") {
+            refuse("mouse-detail-target", span,
+                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."));
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors)
+        }
     }
 
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
@@ -722,6 +738,33 @@ impl SourceMap {
             .events
             .get(&(node as u32, event as u32))?;
         Some((self.sources.path(span), span))
+    }
+
+    /// Resolve one admission site, falling back to the declaring node when
+    /// the attribute span is absent. Callers expand shared bindings and calls.
+    fn admission_source(
+        &self,
+        plan: &exact_plan::Plan,
+        site: exact_core_plan::AdmissionSite,
+    ) -> Option<(&Path, Span)> {
+        use exact_core_plan::AdmissionSite::*;
+        let (node, source) = match site {
+            NodeBinding(node, id) => {
+                let b = plan.binding(id);
+                (node, self.binding_source(node.0 as usize, b.kind, b.id))
+            }
+            Handler(node, id) => (
+                node,
+                self.handler_source(node.0 as usize, plan.handler(id).event),
+            ),
+            Node(node) => (node, None),
+            Resource(id) => return self.resource_source(id),
+            Binding(_) | ModuleSource(_) | Send(_) => return None,
+        };
+        source.or_else(|| {
+            self.node(node.0 as usize)
+                .map(|(file, (start, _))| (file, start))
+        })
     }
 
     /// Calls of a node's enclosing components, including uses of a shared body.
