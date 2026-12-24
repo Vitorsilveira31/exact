@@ -283,6 +283,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((pending, failure.is_some(), current, value, failure))
     }
 
+    /// The committed option record for a view that reads `failure(resource)`.
+    pub fn resource_failure(&self, index: usize) -> Value {
+        self.state
+            .as_ref()
+            .and_then(|s| {
+                s.failure_cell(index)
+                    .map(|cell| s.graph.slots[cell].value.clone())
+            })
+            .unwrap_or(Value::NONE)
+    }
+
     /// The projection reads (pending, placeholder, current, value, failure).
     /// A released value stays in the plan until the projection reads it.
     pub fn resource_snapshot_at(
@@ -599,6 +610,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                 } else if matches!(rule.style(), Some(P::GRID_COLUMNS | P::DISPLAY))
                     || crate::presentation::rotates(&b)
+                    || b.is_style(crate::vocab::StyleId::Filter)
                 {
                     // Design edits preserve the mounted choices and their operands.
                     // Replaying a guard here would lose its caller or item scope.

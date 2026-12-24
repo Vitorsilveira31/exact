@@ -212,10 +212,9 @@ refuse lost matches by name, and the ordinary replay names new matches.
   Only the named logical box properties map to physical properties. The root
   must have zero margin and retain normal placement in the initial containing
   block. [CSS Values 4 §10](https://www.w3.org/TR/css-values-4/#calc-notation)
-- **[Flex basis](flex-columns.md#flex-basis).** Keep the flex factors
-  together. On in-flow items, `content` measures the content even when
-  `auto` would use a preferred size. With `stretch`, fit the margin box
-  to the container's inner main size.
+- **[Flex items and lines](flex-columns.md).** Keep the grow and shrink
+  factors together. Resolve the flex basis before balancing lines.
+  Distribute free space separately on each line.
 - **Size containment.** A horizontal inline block directly under an
   unstyled body can use `contain: size`. Its generated contents can still
   overflow. With `content-visibility: hidden` the box skips those contents.
@@ -398,8 +397,7 @@ refuse lost matches by name, and the ordinary replay names new matches.
   insets and checks unaffected by the harness log. A table needs four
   automatic margins so overflow alignment cannot move it. For other
   absolute boxes without four automatic margins, require `auto`, `normal`
-  or an explicit `safe` or `unsafe` alignment on each axis. The solver
-  cannot yet distinguish `center` from `unsafe center` on overflow.
+  or an explicit `safe` or `unsafe` alignment on each axis.
   [CSS Position 3 §4.2](https://www.w3.org/TR/css-position-3/#abspos-margins)
   An HTML `table` can contain unstyled `tbody` groups and `tr` rows with
   equal counts of unspanned, automatically sized `td` cells. It defaults
@@ -1005,6 +1003,16 @@ refuse lost matches by name, and the ordinary replay names new matches.
   first line starts 30 px from the fieldset's block-start edge.
   [HTML §15.3.12](https://html.spec.whatwg.org/multipage/rendering.html#the-fieldset-and-legend-elements) ·
   [CSS Align 3 §9](https://www.w3.org/TR/css-align-3/#baseline-rules)
+- **Flex fieldsets.** A legendless flex fieldset can sit directly under
+  the unstyled block body. Use horizontal left-to-right flow, zero padding,
+  static or relative positioning and automatic or pixel sizes. Check only
+  border-box sizes and offsets in one static call. An unstyled paragraph
+  can contain one plain break if the checks are independent of its text.
+
+  The [anonymous content box](https://html.spec.whatwg.org/multipage/rendering.html#anonymous-fieldset-content-box)
+  takes the flex properties and 100% height. A 200 px minimum height
+  leaves the column itself sized to its items. With a definite 200 px
+  height, the column has room to center a 100 px item at y = 50 px.
 - **Vertical baseline alignment.** The inherited `text-orientation: sideways`
   uses the alphabetic baseline without changing the writing mode or direction.
   Verify Ahem before measuring the ascent. In a vertical grid, a missing
@@ -1270,7 +1278,7 @@ a nonnumeric attribute fails against a finite CSSOM observation.
 | Order | Attribute or step | Pinned expression | Observation |
 | --- | --- | --- | --- |
 | Before checks | Selector | `document.querySelectorAll(selectorList)` | Snapshot at the call, in document order |
-| Per selected node | Visit | `checkExpectedValues(t, node.parentNode, prefix)`, then `checkSubtreeExpectedValues(t, node, prefix)` | Parent, then the selected node and descendants in preorder. Require an expectation per target except for the isolated flex progress log and grids awaiting their first track edit. Limit all calls together to 65,536 visits. |
+| Per selected node | Visit | `checkExpectedValues(t, node.parentNode, prefix)`, then `checkSubtreeExpectedValues(t, node, prefix)` | Parent, then the selected node and descendants in preorder. Require an expectation per target except for a [complete group of flex items](flex-columns.md#balanced-wrapping), the isolated flex progress log and grids awaiting their first track edit. Limit all calls together to 65,536 visits. |
 | Per visited node | Keys and presence | `assert_true(validData.has(name), name + " is a valid data attribute")`, then `output.checked \|= !!result` | Recognized keys, with the checker's `data-test*` exception |
 | 1 | `data-expected-width` | `assert_tolerance(node.offsetWidth, expectedWidth, ...)` | Snapped border-box width |
 | 2 | `data-expected-height` | `assert_tolerance(node.offsetHeight, expectedHeight, ...)` | Snapped border-box height |
@@ -1391,12 +1399,10 @@ origins remain unsupported.
 [CSS Overflow 3 §2.2](https://www.w3.org/TR/css-overflow-3/#scrollable) ·
 [§3.3](https://www.w3.org/TR/css-overflow-3/#overflow-propagation)
 
-The pinned profile reserves no space for scrollbars. On macOS the launcher
-selects `OverlayScrollbar:mode/overlay` in Chrome so neither the system
-preference nor the pointing device changes the gutter. Hiding classic
-scrollbars on macOS still leaves a 30 px deduction for a stable root
-gutter on both edges. On Linux the launcher passes `--hide-scrollbars`
-to recover the 15 px that Chrome reserves on each scrolling axis.
+The pinned profile reserves no space for scrollbars. On macOS and Linux
+the launcher selects `OverlayScrollbar:mode/overlay` in Chrome. Hiding
+classic scrollbars still reserves 15 px per edge when the root requests
+a stable gutter on both sides.
 
 The live replay checks forced scrollbars on the root and the body. Even with
 `scrollbar-gutter: stable both-edges` on the root, `100vw` by `100vh` remains

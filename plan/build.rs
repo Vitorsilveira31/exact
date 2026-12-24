@@ -62,6 +62,8 @@ struct Table {
     refusal_extension: bool,
     #[serde(default)]
     timer_extension: bool,
+    #[serde(default)]
+    default_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -94,6 +96,47 @@ struct StdlibEntry {
     #[serde(default)]
     locale: bool,
     returns: String,
+}
+
+// The schema check limits a literal parameter to strings, a numeric range,
+// or strings followed by a numeric range. The stack only needs their kinds.
+fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
+    let result = match f.returns.as_str() {
+        "bool" => "(Bool, Plain)",
+        "number" => "(Number, Plain)",
+        "string" => "(String, Plain)",
+        "Router" => "(Record, router(plan)?)",
+        "Entry" => "(Record, entry(plan)?)",
+        "list<Entry>" => "(List, entry(plan)?)",
+        "list<number>" => "(List, Scalar(Number))",
+        "list<string>" => "(List, Scalar(String))",
+        "option<number>" => "(Optional, Scalar(Number))",
+        "option<string>" => "(Optional, Scalar(String))",
+        _ => return None,
+    };
+    let mut guard = String::new();
+    let params = f
+        .params
+        .iter()
+        .map(String::as_str)
+        .chain(f.locale.then_some("string"));
+    for param in params.rev() {
+        let pattern = match param {
+            "bool" => "(Bool, _)",
+            "number | string" => "(Number | String, _)",
+            "Router" => "(Record, ty) if ty == router(plan)?",
+            "Entry" => "(Record, ty) if ty == entry(plan)?",
+            "list<number>" => "(List, Scalar(Number) | Empty)",
+            "list<string>" => "(List, Scalar(String) | Empty)",
+            _ if param == "string" || param.ends_with('"') => "(String, _)",
+            _ if param.starts_with('"') => "(Number | String, _)",
+            _ if param == "number" || param.contains("..=") => "(Number, _)",
+            _ => return None,
+        };
+        guard.push_str(if guard.is_empty() { " if " } else { " && " });
+        let _ = write!(guard, "matches!(pop()?, {pattern})");
+    }
+    Some((guard, result))
 }
 
 #[derive(Clone)]
@@ -296,7 +339,8 @@ fn validate(schema: &Schema) {
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
-                + usize::from(t.timer_extension),
+                + usize::from(t.timer_extension)
+                + usize::from(t.default_extension),
             usize::from(i > base_len),
             "list_maxima is the only extension in the base decoder"
         );
@@ -450,41 +494,14 @@ fn validate(schema: &Schema) {
     assert!(schema.stdlib.len() <= 255, "format: stdlib exceeds u8");
 }
 
-#[path = "src/code_links.rs"]
-#[allow(dead_code)] // The engine reads the rest.
-mod code_links;
-
-fn code_selection() -> (bool, bool) {
-    println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
-    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
-    println!("cargo:rerun-if-changed=src/code_links.rs");
-    if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        return (
-            match storage.as_str() {
-                "flat" => true,
-                "paged" => false,
-                _ => panic!("regenerate the origin archive with flat or paged code"),
-            },
-            true,
-        );
-    }
-    let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        return (false, true);
-    };
-    let path = Path::new(&path);
-    println!("cargo:rerun-if-changed={}", path.display());
-    let links = std::fs::read_to_string(path).expect("read the generated core links");
-    (
-        links.starts_with(code_links::header(false)),
-        !links.ends_with(code_links::NO_URL),
-    )
-}
+#[path = "build/product.rs"]
+mod product;
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    let (flat, url) = code_selection();
+    let (flat, url, field_defaults) = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -503,6 +520,17 @@ fn main() {
     if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         schema.tables.retain(|t| !t.timer_extension);
     }
+    // Leave the row type available to shared callers even in a product with no reader.
+    let unlinked = if field_defaults {
+        None
+    } else {
+        let index = schema
+            .tables
+            .iter()
+            .position(|t| t.default_extension)
+            .unwrap();
+        Some(schema.tables.remove(index))
+    };
     validate(&schema);
     collection::generate(&schema);
     // Only format declarations define compatibility: discard keys beginning
@@ -512,6 +540,7 @@ fn main() {
         .as_array()
         .expect("format declares tables")
         .iter()
+        .take(schema.tables.last().unwrap().wire_id + 1)
         .map(|t| format_digest::table_digest(t, &value["opcodes"]))
         .collect();
 
@@ -588,6 +617,20 @@ fn main() {
         let _ = writeln!(w, "    /// From the declared name.");
         let _ = writeln!(w, "    pub fn from_name(s: &str) -> Option<Self> {{ Self::ALL.into_iter().find(|v| v.name() == s) }}");
         if name == "Stdlib" {
+            let _ = writeln!(
+                w,
+                "    pub(crate) fn fixed_result(self, plan: &Plan, mut pop: impl FnMut() -> Option<crate::bytecode::stack::Operand>) -> Option<crate::bytecode::stack::Operand> {{
+        use crate::bytecode::stack::{{entry, router, Detail::{{Empty, Plain, Scalar}}}};
+        use TypeKind::{{Bool, List, Number, Option as Optional, Record, String}};
+        match self {{"
+            );
+            for f in &schema.stdlib {
+                if let Some((guard, result)) = fixed_signature(f) {
+                    let name = pascal(&f.name);
+                    let _ = writeln!(w, "            Self::{name}{guard} => Some({result}),");
+                }
+            }
+            let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
                 "    /// The plan's argument count: the declared parameters, then the\n    /// format locale of a [`Stdlib::localized`] entry."
@@ -791,7 +834,7 @@ fn main() {
     rows(&mut w);
 
     // ---- ids, ranges, rows ------------------------------------------------
-    for t in &schema.tables {
+    for t in schema.tables.iter().chain(&unlinked) {
         let p = pascal(&t.name);
         let _ = writeln!(w, "/// Validated row index into `{}`.", t.name);
         let _ = writeln!(

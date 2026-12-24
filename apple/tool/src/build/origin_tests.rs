@@ -178,6 +178,7 @@ fn frame_health_requires_the_app_window_delegate() {
         health_app("account-health", &account, manifest),
     ] {
         let result = origin::compile_for_build(
+            None,
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             true,
@@ -207,6 +208,7 @@ fn the_origin_registry_selects_geometry_used_only_by_a_write_argument() -> Resul
     );
     let source = app.source();
     let ((plan, _), selected) = origin::compile_for_build(
+        None,
         &source,
         origin::Target::Standalone(&app.0, false),
         true,
@@ -239,6 +241,7 @@ fn the_origin_registry_selects_a_clock_used_only_by_a_write_argument() -> Result
     ] {
         let app = App::new(name, source);
         let (_, selected) = origin::compile_for_build(
+            None,
             &app.source(),
             origin::Target::Standalone(&app.0, false),
             true,
@@ -530,6 +533,28 @@ fn ordered(name: &str, order: &str) -> (App, contract::CompiledCollection) {
     let app = App::new(name, &ORIGIN.replacen("  order (id)\n", order, 1));
     let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
     (app, compiled)
+}
+
+#[test]
+fn field_defaults_select_the_origin_reader_only_for_a_populated_table() -> Result<()> {
+    for (text, expected) in [
+        (ORIGIN.to_owned(), "flat"),
+        (
+            ORIGIN.replace("title: string,", r#"title: string = "New","#),
+            "flat+defaults",
+        ),
+    ] {
+        let app = App::new("field-default", &text);
+        let compiled = contract::compile_path_collection_mapped(&app.source()).unwrap();
+        let selected = crate::selection::OriginArchive::for_envelope(&compiled.envelope)?;
+        let mut cargo = std::process::Command::new("cargo");
+        super::origin_product::select_code(&mut cargo, selected);
+        assert!(cargo
+            .get_envs()
+            .any(|(key, value)| key == "EXACT_ORIGIN_CODE"
+                && value == Some(std::ffi::OsStr::new(expected))));
+    }
+    Ok(())
 }
 
 #[test]

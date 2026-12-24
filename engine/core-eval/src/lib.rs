@@ -426,6 +426,11 @@ pub trait Scope {
             capability: "geometry",
         })
     }
+    /// Enter one visit before its gate and arguments run. A local edit can skip
+    /// unchanged members. Only the selected visit reader admits this operation.
+    fn enter_visit(&mut self, _entry: &Value) -> Result<bool, Trap> {
+        Err(Trap::Malformed { pc: 0 })
+    }
     fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap>;
     fn slot_changes(&self) -> Option<SlotChanges<'_>> {
         None
@@ -730,8 +735,10 @@ pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, 
     run_at_depth(steps, plan, scope, 0)
 }
 
-/// Evaluate `steps` at an explicit call depth (used by compiled-once component prop
-/// thunks so nested derive/prop chains preserve the 64-level call-depth bound).
+/// Maximum number of nested derive and component argument evaluations.
+pub const MAX_CALL_DEPTH: usize = 64;
+
+/// Evaluate an argument at its caller's depth plus one.
 pub fn run_at_depth(
     steps: &[Step],
     plan: &Plan,
@@ -894,7 +901,7 @@ pub mod op {
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
                 .ok_or(Trap::BadScope { pc, depth: 0 })?;
-            if f.depth >= 64 {
+            if f.depth >= super::MAX_CALL_DEPTH {
                 return Err(Trap::CallDepth { pc });
             }
             f.fuel.calls += 1;

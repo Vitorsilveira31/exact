@@ -32,7 +32,7 @@ pub(crate) fn try_answer_simple_flex(
         return None;
     }
     let id = solve_simple_flex(
-        ctx.node,
+        (ctx.node, &ctx.tree.node_info(ctx.node)),
         space,
         ctx.key,
         ctx,
@@ -47,7 +47,7 @@ pub(crate) fn try_answer_simple_flex(
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_simple_flex(
-    node: NodeKey,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     space: &ConstraintSpace,
     key: Option<(SpaceId, Epoch)>,
     ctx: &StepContext<'_>,
@@ -57,9 +57,8 @@ pub(super) fn solve_simple_flex(
     validated: bool,
 ) -> Option<FragmentId> {
     let tree = ctx.tree;
-    let info = tree.node_info(node);
     let s = info.style;
-    if !root_container_is_simple(tree, node, s)
+    if !root_container_is_simple(info)
         || space.block_measurement_target().is_some()
         || space.fragmentainer.is_some()
         || space.exclusions.is_some()
@@ -74,7 +73,7 @@ pub(super) fn solve_simple_flex(
         if kids.len() >= 16 && s.aspect_ratio.is_none() {
             let mark = cold.obs_mark();
             let patched =
-                try_patch_prev_flex(node, s, space, key, &info, pf, ctx, cold, budget, depth);
+                try_patch_prev_flex(node, s, space, key, info, pf, ctx, cold, budget, depth);
             if patched.is_some() {
                 return patched;
             }
@@ -115,7 +114,14 @@ pub(super) fn solve_simple_flex(
     if visible_kids == 0 {
         let obs_mark = cold.obs_mark();
         let res = solve_abs_only_flex(
-            node, s, space, key, kids, abs_count, ctx, cold, budget, depth,
+            (node, info),
+            space,
+            key,
+            abs_count,
+            ctx,
+            cold,
+            budget,
+            depth,
         );
         if res.is_none() {
             cold.truncate_obs(obs_mark);
@@ -127,59 +133,15 @@ pub(super) fn solve_simple_flex(
     }
 
     let calc = tree.calc_table();
-    let c_pad = if all_zero_edges(&s.padding) {
-        [ZERO; 4]
-    } else {
-        resolve_nonneg_edges(&s.padding, space.padding_basis(), calc).ok()?
-    };
-    let c_border = s.border;
-    let c_edges = [
-        c_pad[3] + c_pad[1] + c_border.left + c_border.right,
-        c_pad[0] + c_pad[2] + c_border.top + c_border.bottom,
-    ];
-    let mut c_min = c_edges;
-    let mut c_max = [None; 2];
-    let mut c_size = [None; 2];
-    for axis in 0..2 {
-        if !space.ignore_own_bounds[axis] {
-            if s.min_size[axis] != LengthValue::Auto && !s.min_size[axis].is_zero_px() {
-                c_min[axis] = resolve_border_axis(
-                    s.min_size[axis],
-                    space.percent_basis[axis].or(Some(ZERO)),
-                    s.box_sizing,
-                    c_edges[axis],
-                    calc,
-                )?
-                .unwrap_or(c_edges[axis]);
-            }
-            if s.max_size[axis] != LengthValue::Auto {
-                cold_path();
-                c_max[axis] = resolve_border_axis(
-                    s.max_size[axis],
-                    space.percent_basis[axis],
-                    s.box_sizing,
-                    c_edges[axis],
-                    calc,
-                )?;
-            }
-        }
-        if s.size[axis] != LengthValue::Auto {
-            c_size[axis] = resolve_border_axis(
-                s.size[axis],
-                space.percent_basis[axis],
-                s.box_sizing,
-                c_edges[axis],
-                calc,
-            )?;
-        }
-    }
-    let c_clamp = |axis: usize, v: U| v.min(c_max[axis].unwrap_or(U::MAX)).max(c_min[axis]);
+    let mut bounds = SimpleBox::default();
+    bounds.resolve_container(s, space, calc)?;
+    let c_edges = bounds.edges;
     let mut c_definite = [false; 2];
     let mut c_inner = [0, 1].map(|axis| {
-        let specified = c_size[axis].filter(|_| !space.ignore_own_size[axis]);
+        let specified = bounds.size[axis].filter(|_| !space.ignore_own_size[axis]);
         let used = space.fixed[axis]
             .map(|p| p.0)
-            .or_else(|| specified.map(|n| c_clamp(axis, n)))?;
+            .or_else(|| specified.map(|n| bounds.clamp(axis, n)))?;
         c_definite[axis] = space.fixed[axis].is_none_or(|p| p.1 .0);
         Some((used - c_edges[axis]).max(ZERO))
     });
@@ -189,7 +151,7 @@ pub(super) fn solve_simple_flex(
             if space.ignore_own_size[0] {
                 fit_offer = Some(offer);
             } else {
-                c_inner[0] = Some(c_clamp(0, offer) - c_edges[0]);
+                c_inner[0] = Some(bounds.clamp(0, offer) - c_edges[0]);
                 c_definite[0] = true;
             }
         }
@@ -197,7 +159,7 @@ pub(super) fn solve_simple_flex(
     let height = c_inner[1].map(|_| Definite(c_definite[1]));
     if s.flex_wrap == FlexWrap::Wrap
         && a == 1
-        && !(c_definite[0] && height_sets_lines(tree, &info, c_size[1], height))
+        && !(c_definite[0] && height_sets_lines(tree, info, bounds.size[1], height))
     {
         return None;
     }
@@ -224,13 +186,8 @@ pub(super) fn solve_simple_flex(
             return None;
         }
     }
-    let c_gap = if s.gap[0].is_zero_px() && s.gap[1].is_zero_px() {
-        [ZERO; 2]
-    } else {
-        let gap = |i: usize| used_gap(s.gap[i], c_inner[i].filter(|_| c_definite[i]), calc).ok();
-        [gap(0)?, gap(1)?]
-    };
     let item_basis = [c_inner[0], c_inner[1].filter(|_| c_definite[1])];
+    let c_gap = gaps(s, item_basis, calc).ok()?;
     if !(c_inner[a].is_some() && c_definite[a] && s.flex_wrap == FlexWrap::Nowrap) {
         sole_flex = None;
     }
@@ -239,11 +196,11 @@ pub(super) fn solve_simple_flex(
         node,
         a,
         b,
-        c_pad,
-        c_border,
+        c_pad: bounds.padding,
+        c_border: s.border,
         c_edges,
-        c_min,
-        c_max,
+        c_min: bounds.min,
+        c_max: bounds.max,
         c_inner,
         c_definite,
         fit_offer,
@@ -260,7 +217,7 @@ pub(super) fn solve_simple_flex(
                 || $item,
                 || $id,
                 node,
-                &info,
+                info,
                 space,
                 key,
                 ctx,
@@ -344,12 +301,12 @@ fn height_sets_lines(
         Some(Definite(true)) => true,
         // At its content's height it keeps the lines it had, though a negative margin can
         // make them overflow it on the way.
-        Some(_) => !crate::intrinsic::has_negative_margin(tree, info.children),
+        Some(_) => !has_negative_margin(tree, info.children),
         // Without a maximum there is a single line, but the height it finds can break it.
         None => {
             own.is_none()
                 && info.style.max_size[1] == LengthValue::Auto
-                && !crate::intrinsic::has_percentage_minimum(tree, info.children)
+                && !has_percentage_minimum(tree, info.children)
         }
     }
 }

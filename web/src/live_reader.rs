@@ -160,3 +160,33 @@ pub extern "C" fn tables() -> *const u8 {
         })
     })
 }
+
+#[cfg(moves)]
+#[no_mangle]
+pub extern "C" fn move_block(start: u32, end: u32, down: bool) -> *const u8 {
+    use exact_markdown::{BlockMove, Range};
+    let direction = if down { BlockMove::Down } else { BlockMove::Up };
+    INPUT.with_borrow(|bytes| {
+        let Some(edit) = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|source| direction.edit(source, Range { start, end }))
+        else {
+            return std::ptr::null();
+        };
+        let [(span, text)] = edit.replacements.as_slice() else {
+            return std::ptr::null();
+        };
+        OUTPUT.with_borrow_mut(|out| {
+            let positions = [
+                span.start,
+                span.end,
+                edit.selection.start,
+                edit.selection.end,
+            ];
+            out.clear();
+            out.extend(positions.into_iter().flat_map(u32::to_le_bytes));
+            out.extend_from_slice(text.as_bytes());
+            out.as_ptr()
+        })
+    })
+}

@@ -47,7 +47,7 @@ pub(super) struct Selected {
     /// The manifest declares `background_tasks`: the app links `ExactBackgroundAdapter` and
     /// `apple/background/BackgroundHost.swift` (`LLP 1266.003`).
     pub(super) background_tasks: bool,
-    links: Option<String>,
+    pub(super) links: Option<String>,
     pub(super) bodies: Option<Vec<Vec<u8>>>,
 }
 
@@ -452,7 +452,7 @@ impl Selected {
             self.config.bundle_version = exact_core_plan::host_facts::reads_bundle_version(plan);
             self.config.wall_clock = exact_origin_state::time::reads_wall_clock(plan);
             self.config.root_settings = plan.root_settings_required();
-            let mut gaps = Vec::new();
+            let mut gaps = exact_core_link::ProductGaps::default();
             let development = self.development && self.packages.can_reuse_host();
             let links = self.config.emit_links(
                 plan,
@@ -462,15 +462,10 @@ impl Selected {
                 &mut gaps,
             );
             self.links = Some(links.map_err(|reason| {
-                if let Some(failure) =
-                    map.and_then(|map| crate::admit::paint_failure(plan, map, &gaps, &reason))
-                {
-                    return failure;
-                }
-                Failure::finding(
-                    format!("the incremental core does not admit this plan whole: {reason}"),
-                    &build_fix("device"),
-                )
+                let failure = map.and_then(|map| crate::admit::paint_failure(plan, map, &gaps));
+                let message =
+                    format!("the incremental core does not admit this plan whole: {reason}");
+                failure.unwrap_or_else(|| Failure::finding(message, &build_fix("device")))
             })?);
             if !self.development && !self.config.worlds {
                 self.bodies = Some(delivery::linked_bodies(plan, images)?);
@@ -739,6 +734,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
         (plan.grouped_rows, "exact_grouped_rows"),
         (plan.button_hints, "exact_advisory"),
         (plan.root_settings, "exact_root_settings"),
+        (plan.localized, "exact_localized"),
         (plan.wall_clock, "exact_wall_clock"),
         (plan.bundle_version, "exact_bundle_version"),
     ]));
@@ -775,6 +771,7 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
             (plan.slider_text, "exact_slider_text"),
             (plan.bound_path, "exact_bound_path"),
             (plan.date_picker, "exact_date_input"),
+            (plan.field_length, "exact_field_length"),
             (plan.orientationlock, "exact_orientationlock"),
             (plan.audio, "exact_audio"),
             (plan.wakelock, "exact_wakelock"),
@@ -812,6 +809,7 @@ fn dynamic_recipe(
         (true, "exact_bar_menus"),
         (true, "exact_arrangement"),
         (true, "exact_date_input"),
+        (true, "exact_field_length"),
         (true, "exact_wall_clock"),
         (catalogue.starts_with("rust-vectors"), "exact_bound_path"),
         (ios, IOS_DEVELOPMENT),
@@ -904,9 +902,11 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
+    pub reader_links: bool,
     pub mac_table: bool,
     pub selection_events: bool,
     pub composition: bool,
+    pub field_length: bool,
     pub mac_replacements: bool,
     pub mac_text_export: bool,
     pub mac_export_check: bool,
@@ -945,6 +945,7 @@ pub struct CoreArchivePlan {
     pub select_control: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
+    pub localized: bool,
     pub wall_clock: bool,
     pub bundle_version: bool,
     pub button_metrics: bool,
@@ -995,7 +996,7 @@ impl CoreArchivePlan {
         tier2: bool,
         scene_admission: Option<bool>,
         development: bool,
-        gaps: &mut Vec<exact_core_plan::AdmissionSite>,
+        gaps: &mut exact_core_link::ProductGaps,
     ) -> std::result::Result<String, String> {
         use exact_core_plan::AdmissionHost::{AppKit, UIKit};
         let (links, mask) = exact_core_link::emit_apple_with_sites(
@@ -1081,6 +1082,7 @@ fn host_cfgs(
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
         (mac && plan.mac_reader, "exact_mac_reader"),
+        (mac && plan.reader_links, "exact_reader_links"),
         (mac && plan.mac_table, "exact_mac_table"),
         (mac && inputs && plan.app_modules, "exact_mac_modules"),
         (mac && calls && plan.data_actor.is_none(), "exact_mac_calls"),

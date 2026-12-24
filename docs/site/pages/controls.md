@@ -1,25 +1,25 @@
 # Controls on each host
 
-Write a control in Contract with its HTML name, such as `button`, `select` or `input type="range"`. Add an ARIA role where needed, such as `role="tablist"`. A host can accept a control before it can draw it. The table shows both results for the five hosts that `exact check <host>` supports. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
+Write a control in Contract with its HTML name, such as `button`, `select` or `input type="range"`. Add an ARIA role where needed, such as `role="tablist"`. A host can accept a control before it can draw it. The table shows both results for the six hosts that `exact check <host>` supports. [Web elements and styles](../../@main/web/ELEMENTS-AND-STYLES.md) covers the HTML and CSS that the web host writes for each element.
 
 ## Which control each host draws
 
-| Control | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| Button (`button`) | Yes | Yes | Yes | Yes | Yes |
-| Text field (`input`) | Yes | Yes | Yes | Yes | Yes |
-| Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes |
-| Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Not yet | Yes |
-| Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes |
-| Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused |
-| Picker (`select`) | Yes | Yes | Yes | Not yet | Yes |
-| Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes |
-| Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes |
-| Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused |
-| Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet |
-| File (`input type="file"`) | Refused | Yes | Refused | Refused | Yes |
-| Progress bar (`progress value=…`) | Yes | Yes | Yes | Not yet | Yes |
-| Spinner (`progress`) | Yes | Yes | Yes | Not yet | Yes |
+| Control | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| Button (`button`) | Yes | Yes | Yes | Yes | Yes | Yes |
+| Text field (`input`) | Yes | Yes | Yes | Yes | Yes | Yes |
+| Text area (`textarea`) | Yes | Yes | Yes | Yes | Yes | Refused |
+| Switch (`input type="checkbox" switch`) | Yes | Yes | Yes | Not yet | Yes | Yes |
+| Checkbox (`input type="checkbox"`) | Yes | Refused | Yes | Not yet | Yes | Yes |
+| Radio button (`input type="radio"`) | Refused | Refused | Refused | Not yet | Refused | Refused |
+| Picker (`select`) | Yes | Yes | Yes | Not yet | Yes | Yes |
+| Slider (`input type="range"`) | Yes | Yes | Yes | Refused | Yes | Yes |
+| Date or time (`input type="date"`, `type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
+| Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
+| Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet | Refused |
+| File (`input type="file"`) | Refused | Yes | Refused | Refused | Yes | Refused |
+| Progress bar (`progress value=…`) | Yes | Yes | Yes | Not yet | Yes | Yes |
+| Spinner (`progress`) | Yes | Yes | Yes | Not yet | Yes | Yes |
 
 "Refused" means `exact check` refuses the control, and "Not yet" means `exact check` accepts it without drawing a native widget yet. Each host draws these controls where the table says "Yes":
 
@@ -28,6 +28,7 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 - **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
 - **Android:** `EditText` for text fields and text areas, and canvas-drawn buttons. On controls marked "Not yet", TalkBack still reads the control's role and state.
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
+- **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
 ## Buttons
 
@@ -81,7 +82,9 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. A `sele
 
 ### State-bound attributes on the web
 
-From state, the web host updates text, a control's `value` or `checked`, an image's source and `aria-invalid`. `exact check web` refuses `disabled`, `aria-selected`, `aria-checked` or `aria-pressed` bound to state, such as `disabled=(count >= 3)` (`web.static-required`). iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
+From state, the web host updates text, a control's `value` or `checked`, an image's source, `aria-invalid` and `aria-pressed`. On a page without routes, data or an `if` on state, whose actions take at most one value and only assign text, numbers or booleans, `exact check web` refuses `disabled`, `aria-selected` or `aria-checked` bound to state, such as `disabled=(count >= 3)` (`web.static-required`). iOS, Android, macOS and Linux accept them, and every host accepts a literal, such as `disabled=true`.
+
+For [routed tabs](navigation.md#tabs), the web accepts `aria-selected=(nav.tab == "mail")` directly.
 
 To pass on every host, write the control twice with literal values and pick one with `if`. The tab bar in the next section does this.
 
@@ -120,7 +123,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 - On the web, the arrow keys move focus between the tabs of a `tablist`: left and right, or up and down with `aria-orientation="vertical"`.
 - On Linux, the arrow keys move to the next or previous `tab` or `radio` button in its group and press it.
-- On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role, and neither the group nor its buttons have a background or border of their own or a key or hover action.
+- On macOS, a `tablist` or `radiogroup` is an `NSSegmentedControl` when it holds two or more native buttons with the matching role and only text inside, and neither the group nor its buttons have a background or border of their own or a key or hover action.
 
 Exact supplies no arrow keys for other group roles, such as `listbox` and `toolbar`. `exact check` warns `lower-role-keys` unless the group or its members have a `keydown` action.
 
@@ -154,14 +157,16 @@ This app passes `exact check` on the web, iOS, macOS and Linux. Android refuses 
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
-Linux refuses `aria-labelledby`, so name a control with `aria-label` in an app that ships on Linux. Linux also refuses `aria-valuetext` and `aria-activedescendant`.
+Linux refuses `aria-labelledby`, so name a control with `aria-label` in an app that ships on Linux. Linux also refuses `aria-description`, `aria-describedby`, `aria-current`, `aria-required`, `aria-disabled`, `aria-valuetext` and `aria-activedescendant`. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
 
 A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `role="buton"` (`lower-unknown-role`). iOS and macOS refuse some roles:
 
 | Roles | Refused on |
 | --- | --- |
-| `article`, `combobox`, `figure`, `img`, `meter`, `navigation`, `note`, `region`, `search`, `toolbar`, `tooltip`, and `slider` on a button | iOS and macOS |
-| `listbox`, and `menuitem` or `option` on a button | iOS |
+| `banner`, `combobox`, `contentinfo`, `figure`, `form`, `log`, `region`, `timer`, and `slider` or `spinbutton` on a button | iOS and macOS |
+| `article`, `complementary`, `dialog`, `grid`, `listbox`, `main`, `meter`, `navigation`, `note`, `search`, `table`, `toolbar`, `tooltip`, `tree`, and `option` or `treeitem` on a button | iOS |
+| `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
+| `img` | macOS |
 
 These roles pass on every host: `alert`, `group`, `heading`, `list`, `listitem`, `progressbar`, `radiogroup`, `separator`, `status`, `tablist` and `tabpanel`, and on a button, `button`, `checkbox`, `link`, `radio`, `switch` and `tab`.
 

@@ -483,3 +483,234 @@ fn a_padding_edit_that_changes_a_base_size_reaches_the_row() {
         }
     }
 }
+
+/// A text of one word of the size given.
+struct Word([f32; 2]);
+
+impl MeasureLeaf for Word {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let word = self.0.map(px);
+        let mut m = LeafMetrics::fixed([0, 1].map(|a| known[a].unwrap_or(word[a])));
+        m.contributions = word.map(MinMaxSizes::fixed);
+        Ok(m)
+    }
+}
+
+/// An item that its automatic minimum held at its own size follows its content when that
+/// gets smaller.
+#[test]
+fn an_item_held_at_its_size_by_its_minimum_follows_its_content_after_an_edit() {
+    let px = LengthValue::Px;
+    let auto = LengthValue::Auto;
+    // The container's size, the item's basis and own size, and whether the item grows to 100px
+    // on a line that has no room for the box of 60px after it.
+    for ((container, basis, own, wraps), a) in [
+        (50., px(30.), px(50.), false),
+        (50., px(30.), LengthValue::Percent(1.), false),
+        (30., auto, px(50.), false),
+        (60., px(30.), px(50.), false),
+        (100., px(30.), px(50.), true),
+    ]
+    .into_iter()
+    .flat_map(|case| [(case, 0), (case, 1)])
+    {
+        let mut flex = BoxStyle {
+            display: Display::Flex,
+            flex_direction: [FlexDirection::Row, FlexDirection::Column][a],
+            size: [px(100.); 2],
+            ..Default::default()
+        };
+        flex.size[a] = px(container);
+        let mut item = BoxStyle {
+            display: Display::Block,
+            leaf_sizing: LeafSizing::BlockText,
+            flex_basis: basis,
+            ..Default::default()
+        };
+        item.size[a] = own;
+        let empty = BoxStyle {
+            display: Display::Block,
+            ..Default::default()
+        };
+        let mut items = vec![empty.clone(), item];
+        if wraps {
+            flex.flex_wrap = FlexWrap::Wrap;
+            flex.align_items = AlignItems::FlexStart;
+            items[1].flex_grow = 1.;
+            let mut last = empty;
+            last.size[a] = px(60.);
+            items.push(last);
+        }
+        let held = if wraps { 100. } else { 50. };
+        let (mut tree, root) = flat(flex, &items);
+        let [empty, text] = [0, 1].map(|i| tree.children(root)[i]);
+        let word = |size| {
+            let mut word = [16.; 2];
+            word[a] = size;
+            Some(std::rc::Rc::new(Word(word)) as std::rc::Rc<dyn MeasureLeaf>)
+        };
+        let epoch = tree.epoch(text);
+        tree.set_measured_leaf(text, epoch, word(50.)).unwrap();
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        exact_layout_flex::register_flex(&mut registry);
+        registry.register_measured_leaves();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        for (turn, expected) in [held, held, 40.].into_iter().enumerate() {
+            job.begin_txn();
+            if turn == 1 {
+                let hidden = BoxStyle {
+                    display: Display::None,
+                    ..Default::default()
+                };
+                job.txn_set_style(empty, hidden);
+            }
+            if turn == 2 {
+                job.txn_set_leaf(text, word(40.));
+            }
+            flush(&mut job, root, true);
+            let size = job.arena().with(job.accepted_fragment(text).unwrap(), |f| {
+                [f.size.width, f.size.height][a]
+            });
+            let case = (container, basis, own, wraps, a);
+            assert_eq!(size.to_f64(), expected, "{case:?}, turn {turn}");
+        }
+    }
+}
+
+/// Lays out and settles `tree`, gives `leaf` its new style and lays out again: that turn's
+/// result and its charges.
+fn edited(
+    tree: SimpleTree,
+    root: NodeKey,
+    (leaf, style): (NodeKey, BoxStyle),
+) -> (RevalidationResult, u32) {
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = flex_factory;
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    flush(&mut job, root, true);
+    job.settle();
+    job.begin_txn();
+    job.txn_set_style(leaf, style);
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+    let mut budget = Budget::new(u32::MAX);
+    let mut task = job.txn_revalidate_roots(&roots, &slices);
+    let out = slices
+        .run_to_completion(task.as_mut(), &mut budget)
+        .unwrap();
+    drop(task);
+    (out, u32::MAX - budget.remaining)
+}
+
+/// An edit that lays out every box above it finds out for each whether it can be laid out
+/// alone, and how deep it is, without a walk to the root.
+#[test]
+fn an_edit_climbs_a_deep_tree_in_steps_that_follow_its_depth() {
+    let charges = |depth: u32| {
+        let (mut tree, root) = flat(container(), &[item(0.)]);
+        // A row with another item may keep its height, so an edit has to lay it out.
+        let within = (1..depth).fold(root, |at, _| {
+            let row = tree.insert(Some(at), container());
+            tree.insert(Some(row), item(0.));
+            row
+        });
+        let leaf = tree.insert(Some(within), sized(20.));
+        let (out, charges) = edited(tree, root, (leaf, sized(30.)));
+        assert_eq!((out.nodes_revalidated, out.full_roots), (depth, 1));
+        charges
+    };
+    let [near, middle, far] = [256, 384, 512].map(charges);
+    assert!(far - middle <= middle - near + 16, "{near} {middle} {far}");
+}
+
+/// A box of the height given.
+fn sized(height: f32) -> BoxStyle {
+    BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Px(height)],
+        ..container()
+    }
+}
+
+/// How many boxes below the root an edit lays out alone. The leaf is in `depth` boxes like
+/// `between`, those in the box `keeps` with others `beside` them, and that one in a block.
+fn laid_out_alone(keeps: BoxStyle, beside: &[BoxStyle], between: BoxStyle, depth: u32) -> u32 {
+    let (mut tree, root) = flat(column(), &[]);
+    let around = tree.insert(Some(root), block());
+    let keeps = tree.insert(Some(around), keeps);
+    let within = (0..depth).fold(keeps, |at, _| tree.insert(Some(at), between.clone()));
+    for style in beside {
+        tree.insert(Some(keeps), style.clone());
+    }
+    let leaf = tree.insert(Some(within), sized(20.));
+    let (out, _) = edited(tree, root, (leaf, sized(30.)));
+    out.nodes_revalidated - out.full_roots
+}
+
+fn column() -> BoxStyle {
+    BoxStyle {
+        flex_direction: FlexDirection::Column,
+        ..container()
+    }
+}
+
+fn block() -> BoxStyle {
+    BoxStyle {
+        display: Display::Block,
+        ..container()
+    }
+}
+
+/// An edit goes past the boxes that add up the heights of their children, and lays out alone
+/// only the leaf's parent.
+#[test]
+fn an_edit_goes_past_the_boxes_that_grow_with_it() {
+    for between in [column(), container(), block()] {
+        for depth in [1, 12] {
+            let alone = laid_out_alone(column(), &[], between.clone(), depth);
+            assert_eq!(alone, 1, "{:?} {depth}", between.display);
+        }
+    }
+}
+
+/// An edit lays out alone each box that may keep its height, too.
+#[test]
+fn an_edit_does_not_go_past_a_box_that_may_keep_its_height() {
+    let px = LengthValue::Px;
+    let with = |set: &dyn Fn(&mut BoxStyle)| {
+        let mut style = column();
+        set(&mut style);
+        style
+    };
+    let row = with(&|s| {
+        s.flex_direction = FlexDirection::Row;
+        s.align_items = AlignItems::FlexStart;
+    });
+    let ratio = AspectRatio::new(100., 60.);
+    let positioned = with(&|s| s.position = Position::Absolute);
+    let higher = [sized(60.)];
+    for (what, keeps, beside, between) in [
+        ("height", with(&|s| s.size[1] = px(60.)), &[][..], column()),
+        ("minimum", with(&|s| s.min_size[1] = px(60.)), &[], column()),
+        ("maximum", with(&|s| s.max_size[1] = px(15.)), &[], column()),
+        (
+            "ratio",
+            with(&|s| s.aspect_ratio = Some(ratio)),
+            &[],
+            column(),
+        ),
+        ("row", row, &higher, column()),
+        (
+            "positioned",
+            with(&|s| s.position = Position::Relative),
+            &[],
+            positioned,
+        ),
+    ] {
+        let alone = laid_out_alone(keeps, beside, between, 1);
+        assert!(alone > 1, "{what}");
+    }
+}

@@ -29,6 +29,9 @@ struct HeightReaders {
     /// The box, or one inside it, may read the height of a box above it. Hidden and absolute
     /// boxes inside it count too.
     inside: bool,
+    /// The same, but not where the box has a height in pixels that its flex basis replaces:
+    /// that box may have been taken for one that ends the reading.
+    counted: bool,
     /// It is a growing item of a column: beside it, no other is excused.
     grows: bool,
 }
@@ -422,10 +425,12 @@ impl SimpleTree {
         } else {
             Excuse::None
         };
+        let inside = !self.has_given_height(k) && may_read_basis(self, k, 1);
         HeightReaders {
             own,
             excuse,
-            inside: !self.has_given_height(k) && may_read_basis(self, k, 1),
+            inside,
+            counted: inside && !s.size[1].is_nonneg_finite_px(),
             grows: column.is_some() && s.flex_grow > 0.,
         }
     }
@@ -453,7 +458,12 @@ impl SimpleTree {
 
     /// Whether `k`'s percentage heights inside resolve without the boxes above it.
     fn has_given_height(&self, k: NodeKey) -> bool {
-        self.style(k).size[1].is_nonneg_finite_px()
+        let s = self.style(k);
+        s.size[1].is_nonneg_finite_px()
+            && (s.flex_basis == LengthValue::Auto
+                || !self
+                    .parent(k)
+                    .is_some_and(|p| is_flex_column(self.style(p))))
     }
 
     /// Tells the boxes above `k`, up to the first with a given height, that a length in its
@@ -471,7 +481,7 @@ impl SimpleTree {
         let now = self.height_readers(k);
         let began = now.own
             && (!before.own || before.excuse != Excuse::None && now.excuse != before.excuse)
-            || now.inside && !before.inside
+            || now.inside && !before.counted
             || now.grows && !before.grows && self.may_be_beside_excused(k);
         if !began {
             return;
@@ -689,6 +699,24 @@ impl SimpleTree {
     ) -> StyleChangeKind {
         self.set_shared_style_inner(k, style, prev_frag_size, Some(&mut |a| crossed.push(a)))
     }
+    /// What the tree holds of `k`'s own style must not depend on the pixels of its size.
+    #[cfg(debug_assertions)]
+    fn assert_same_summary(&self, k: NodeKey, next: &BoxStyle) {
+        let node = self.node(k);
+        let summary = |s: &BoxStyle| {
+            let deps = s.dependencies(&self.calc);
+            let mut hints = Self::style_hints(s, &self.calc, &deps);
+            hints.node_flags = Self::compute_node_flags(s, &node.text_style, &self.calc, &deps);
+            let refusal = s.admission(&node.text_style, node.text_class());
+            (deps, hints, refusal, excuses(s), s.has_flex_item_keywords())
+        };
+        #[cfg(test)]
+        let scans = self.calc.box_scans.get();
+        assert_eq!(summary(&node.style), summary(next));
+        #[cfg(test)]
+        self.calc.box_scans.set(scans);
+    }
+
     pub(crate) fn set_shared_style_inner(
         &mut self,
         k: NodeKey,
@@ -698,6 +726,23 @@ impl SimpleTree {
     ) -> StyleChangeKind {
         let style = computed(style);
         let local = crossed.is_some();
+        let resized = self.style(k).same_but_for_pixels(&style);
+        // Where a flex basis stands in for a pixel height, `notify_block_reader` has more to do.
+        if resized
+            && (style.flex_basis == LengthValue::Auto || !style.size[1].is_nonneg_finite_px())
+        {
+            #[cfg(debug_assertions)]
+            self.assert_same_summary(k, &style);
+            let turn = self.turn;
+            let node = self.node_mut(k);
+            node.style = style;
+            node.style_epoch = turn;
+            self.touch_mode(k, local);
+            if let Some(p) = self.parent(k).filter(|_| local) {
+                self.touch_local(p);
+            }
+            return StyleChangeKind::AffectsParent;
+        }
         let readers = self.height_readers(k);
         let excused = excuses(self.style(k));
         let kept = local && (0..2).any(|i| excused[i] && !excuses(&style)[i]);
@@ -723,7 +768,6 @@ impl SimpleTree {
                 }
             }
         }
-        let resized = old == new && self.style(k).same_but_for_pixels(&style);
         let old_h = Self::style_hints(self.style(k), &self.calc, &old);
         let new_h =
             cached_meta.map_or_else(|| Self::style_hints(&style, &self.calc, &new), |m| m.1);
@@ -1148,6 +1192,7 @@ impl SimpleTree {
             | (u8::from(fixed_px_inline) * SubtreeHints::NODE_FIXED_PX_INLINE)
             | (u8::from(no_own_block_basis) * SubtreeHints::NODE_NO_OWN_BLOCK_BASIS)
             | (u8::from(only_width_reads_basis) * SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS)
+            | s.cold_flex_flags()
     }
 
     /// Read before a style edit, while the subtree totals still describe the old box.
@@ -1165,7 +1210,7 @@ impl SimpleTree {
     pub(crate) fn refresh_node_flags(&mut self, k: NodeKey, known: Option<SubtreeDeps>) {
         let n = self.node(k);
         let flags = if n.has_leaf {
-            0
+            n.style.cold_flex_flags() & SubtreeHints::NODE_PLAIN_ITEM
         } else {
             let deps = known.unwrap_or_else(|| n.style.dependencies(&self.calc));
             Self::compute_node_flags(&n.style, &n.text_style, &self.calc, &deps)

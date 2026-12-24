@@ -36,7 +36,7 @@ keywords! {
     BoxSizing { ContentBox, BorderBox };
     Position { Static, Relative, Absolute, Fixed, Sticky };
     FlexDirection { Row, RowReverse, Column, ColumnReverse };
-    FlexWrap { Nowrap, Wrap, WrapReverse };
+    FlexWrap { Nowrap, Wrap, WrapReverse, Balance, BalanceReverse };
     JustifyContent { Normal, FlexStart, FlexEnd, Start, End, Center, SpaceBetween, SpaceAround, SpaceEvenly, Stretch };
     AlignItems { Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline };
     AlignSelf { Auto, Normal, Stretch, Start, End, FlexStart, FlexEnd, Center, Baseline, LastBaseline };
@@ -63,6 +63,17 @@ impl FlexDirection {
         matches!(self, Self::RowReverse | Self::ColumnReverse)
     }
 }
+
+impl FlexWrap {
+    pub fn is_balanced(self) -> bool {
+        matches!(self, Self::Balance | Self::BalanceReverse)
+    }
+
+    pub fn is_reverse(self) -> bool {
+        matches!(self, Self::WrapReverse | Self::BalanceReverse)
+    }
+}
+
 impl Display {
     /// Route a child after its parent has checked eligibility for the layout path.
     #[inline]
@@ -653,6 +664,13 @@ impl BoxStyle {
     }
 }
 impl BoxStyle {
+    /// Whether this is a table cell with a definite height. Those of its row and row group are
+    /// not its own.
+    pub fn has_cell_height(&self, calc: &CalcTable) -> bool {
+        self.part == Some(BoxPart::TableCell)
+            && self.min_size[1] != LengthValue::Auto
+            && !self.min_size[1].reads_basis(calc)
+    }
     pub fn ratio_box_sizing(&self) -> BoxSizing {
         if self.aspect_ratio_content_box {
             BoxSizing::ContentBox
@@ -855,6 +873,36 @@ pub struct NodeInfo<'a> {
     pub style_epoch: Epoch,
     pub has_text: bool,
     pub has_leaf: bool,
+}
+
+/// The tree may keep a yes in `SubtreeHints::node_flags`. Without one, the style is read.
+impl NodeInfo<'_> {
+    /// `BoxStyle::is_simple_flex`.
+    #[inline(always)]
+    pub fn is_simple_flex(&self) -> bool {
+        let kept = self.hints.node_flags & SubtreeHints::NODE_SIMPLE_FLEX != 0;
+        debug_assert!(!kept || self.style.is_simple_flex(), "a stale style flag");
+        kept || self.style.is_simple_flex()
+    }
+
+    #[inline(always)]
+    fn keeps_plain_item(&self) -> bool {
+        let kept = self.hints.node_flags & SubtreeHints::NODE_PLAIN_ITEM != 0;
+        debug_assert!(!kept || self.style.is_plain_item(), "a stale style flag");
+        kept
+    }
+
+    /// `BoxStyle::is_plain_item`.
+    #[inline(always)]
+    pub fn is_plain_item(&self) -> bool {
+        self.keeps_plain_item() || self.style.is_plain_item()
+    }
+
+    /// `BoxStyle::needs_general_sizing`, which no plain item does.
+    #[inline(always)]
+    pub fn needs_general_sizing(&self) -> bool {
+        !self.keeps_plain_item() && self.style.needs_general_sizing()
+    }
 }
 
 pub trait LayoutTree {
@@ -1188,7 +1236,10 @@ impl SimpleTree {
     }
     #[inline]
     pub(crate) fn set_node_has_leaf(&mut self, key: NodeKey, has_leaf: bool) {
-        self.node_mut(key).has_leaf = has_leaf;
+        let node = self.node_mut(key);
+        node.has_leaf = has_leaf;
+        // The other flags do not hold of a measured box.
+        node.hints.node_flags &= SubtreeHints::NODE_PLAIN_ITEM;
     }
     fn replace_text(&mut self, key: NodeKey, bytes: String) {
         let text = (!bytes.is_empty()).then(|| {

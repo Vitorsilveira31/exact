@@ -593,7 +593,12 @@ for(const [dev,styled] of [[false,false],[true,false],[false,true]])test('Markdo
   const app=mkdtempSync(join(tmpdir(),'exact-editor-')),out=join(app,'site');
   let browser;
   try{
-    writeFileSync(join(app,'app.json'),JSON.stringify({name:'Editor',web_styled_markdown:styled,app:{name:'Editor',id:'dev.exact.editor'},data:['markdown-source-selection','markdown-paragraphs','markdown-links','markdown-preview','markdown-tables'],web_live_markdown:true}));
+    writeFileSync(join(app,'app.json'),JSON.stringify({
+      name:'Editor',app:{name:'Editor',id:'dev.exact.editor'},
+      web_styled_markdown:styled,web_live_markdown:true,
+      web_shortcuts:{in_editors:['Control+Shift+ArrowUp','Control+Shift+ArrowDown']},
+      data:['markdown-source-selection','markdown-paragraphs','markdown-links','markdown-preview','markdown-tables']
+    }));
     writeFileSync(join(app,'app.contract'),`
 routes nav:
   tab home "/":
@@ -625,6 +630,23 @@ component App:
     openURL(body)
   action sendLink:
     share(title="Draft", url=body)
+  action up:
+    format("draft", "moveBlockUp")
+  action down:
+    format("draft", "moveBlockDown")
+  action lift:
+    format("notes", "moveBlockUp")
+  action reorder(key: string, e: KeyboardEvent):
+    if !e.isComposing && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey:
+      if key == "ArrowUp":
+        preventDefault()
+        format("notes", "moveBlockUp")
+      elif key == "ArrowDown":
+        preventDefault()
+        format("notes", "moveBlockDown")
+  action stale:
+    setSelectionRange("draft", 10, 10)
+    format("draft", "moveBlockUp")
   action bold:
     format("draft", "bold")
   view:
@@ -634,7 +656,12 @@ component App:
         button "Edit" press=openEditor
       else:
         textarea id="draft" aria-label="Draft" value=body markup="markdown" data-markdown-paragraphs="true" input=edit select=inspect selectionchange=move
+        textarea id="notes" aria-label="Notes" markup="markdown" keydown=reorder
+      button "Lift" press=lift
       button "Bold" press=bold
+      button "Move block up" press=up aria-keyshortcuts="Control+Shift+ArrowUp"
+      button "Move block down" press=down aria-keyshortcuts="Control+Shift+ArrowDown"
+      button "Change selection" press=stale
       button "Open" press=follow
       button "Share" press=sendLink
       for name in ["reader"] key=name:
@@ -692,6 +719,16 @@ component LinkTool:
     await page.evaluate(()=>window.releaseEditor());
     await reader.locator('span').first().waitFor();
     await show('range','1/3');
+    if(styled){
+      const state=await field.evaluate(n=>{
+        const data=new DataTransfer();
+        data.items.add(new File(['x'],'image.png',{type:'image/png'}));
+        n.querySelector('span').dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+        return [n.value,n.selectionStart,n.selectionEnd];
+      });
+      expect(state).toEqual(['(🐱)',1,3]);
+      expect(await page.getByTestId('edits').textContent()).toBe('0');
+    }
     await page.getByRole('button',{name:'Bold'}).click();
     expect(await value()).toBe('(**🐱**)');
     await show('offset','5');
@@ -707,6 +744,85 @@ component LinkTool:
     await field.press('ControlOrMeta+Shift+z');
     expect(await value()).toBe('(**🐱**)');
     const edits=async()=>Number(await page.getByTestId('edits').textContent());
+    const draft='# 🐱\n\nTwo runs\n\n- first\n- second';
+    await field.fill(draft);
+    const move=direction=>page.keyboard.press('Control+Shift+Arrow'+direction);
+    const selection=()=>field.evaluate(n=>[n.selectionStart,n.selectionEnd,document.activeElement===n]);
+    await field.evaluate(n=>n.setSelectionRange(8,8));
+    const prior=await edits();
+    await move('Up');
+    expect(await value()).toBe('Two runs\n\n# 🐱\n\n- first\n- second');
+    expect(await selection()).toEqual([2,2,true]);
+    expect(await edits()).toBe(prior+1);
+    await move('Up');
+    expect(await edits()).toBe(prior+1);
+    await field.press('ControlOrMeta+z');
+    expect(await value()).toBe(draft);
+    await field.evaluate(n=>n.setSelectionRange(6,14));
+    await move('Down');
+    expect(await value()).toBe('# 🐱\n\n- first\n- second\n\nTwo runs');
+    expect(await selection()).toEqual([24,32,true]);
+    expect(await edits()).toBe(prior+3);
+    await field.press('ControlOrMeta+z');
+    expect(await value()).toBe(draft);
+    await field.evaluate(n=>n.setSelectionRange(0,14));
+    await move('Down');
+    expect(await edits()).toBe(prior+4);
+    await field.evaluate(n=>n.setSelectionRange(8,8));
+    const button=page.getByRole('button',{name:'Move block up'});
+    await field.evaluate(n=>n.dispatchEvent(new CompositionEvent('compositionstart')));
+    await button.evaluate(n=>n.click());
+    expect(await value()).toBe(draft);
+    expect(await edits()).toBe(prior+4);
+    await field.evaluate(n=>n.dispatchEvent(new CompositionEvent('compositionend')));
+    const settled=await edits();
+    expect(await value()).toBe(draft);
+    await page.getByRole('button',{name:'Change selection'}).evaluate(n=>n.click());
+    expect(await selection()).toEqual([10,10,true]);
+    expect(await edits()).toBe(settled);
+    await button.focus();
+    await button.press('Enter');
+    expect(await edits()).toBe(settled);
+    expect(await selection()).toEqual([10,10,false]);
+    // An editor without a binding or input action still owns its composition.
+    const notes=page.getByRole('textbox',{name:'Notes'});
+    const lift=page.getByRole('button',{name:'Lift'});
+    const readNotes=()=>notes.evaluate(n=>n.value);
+    await notes.focus();
+    await notes.evaluate(n=>{n.value='top\n\nbottom';n.setSelectionRange(6,6)});
+    await move('Up');
+    expect(await readNotes()).toBe('bottom\n\ntop');
+    await move('Down');
+    expect(await readNotes()).toBe('top\n\nbottom');
+    for(const attr of ['readonly','disabled']){
+      // A styled editor can stay focused when disabled. Refuse before reading the draft.
+      const reads=await lift.evaluate((button,attr)=>{
+        const n=document.querySelector('[aria-label="Notes"]');
+        const encode=TextEncoder.prototype.encode;
+        let count=0;
+        n.setAttribute(attr,'');
+        TextEncoder.prototype.encode=function(text){
+          if(text===n.value)count++;
+          return encode.call(this,text);
+        };
+        try{button.click()}
+        finally{TextEncoder.prototype.encode=encode;n.removeAttribute(attr)}
+        return count;
+      },attr);
+      expect(reads).toBe(0);
+      expect(await readNotes()).toBe('top\n\nbottom');
+    }
+    await notes.focus();
+    await notes.evaluate(n=>n.setSelectionRange(6,6));
+    const composition=await page.context().newCDPSession(page);
+    await composition.send('Input.imeSetComposition',{text:'に',selectionStart:1,selectionEnd:1});
+    await lift.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('top\n\nbにottom');
+    await composition.send('Input.insertText',{text:'日本'});
+    await composition.detach();
+    expect(await readNotes()).toBe('top\n\nb日本ottom');
+    await lift.evaluate(n=>n.click());
+    expect(await readNotes()).toBe('b日本ottom\n\ntop');
     const rows=Array(32).fill('🐱 &lt; <em>café</em>');
     const source='('+rows.join('\n')+')',bold='('+rows.map(s=>'**'+s+'**').join('\n')+')';
     await field.fill(source);

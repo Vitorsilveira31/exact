@@ -44,8 +44,8 @@ use crate::{
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::Ref;
 
-/// Maximum layout depth accepted by admission.
-pub const MAX_LAYOUT_DEPTH: u16 = 128;
+/// Maximum depth of one flat layout chain, matching the format's site depth.
+pub const MAX_LAYOUT_DEPTH: u16 = 256;
 /// The grid solver's limit on the tracks of one axis (LLP 1186): a bare grid takes a
 /// row for each in-flow child.
 pub const GRID_TRACK_LIMIT: usize = 4096;
@@ -996,18 +996,21 @@ impl LayoutSeam {
             }
         }
         if let Some(d) = driver.as_mut() {
-            let mut next = before;
-            while let Some(r) = next
-                .and_then(|b| self.rows.get(b))
-                .filter(|r| r.kind.is_top_layer() || r.kind == LayoutKind::Metadata)
-            {
-                next = r.next;
-            }
-            d.place_before(id, parent, next)?;
+            d.place_before(id, parent, self.in_flow(before))?;
         }
         self.sync_paragraph_runs(id, Some(parent), driver)?;
         self.needs_flush = true;
         Ok(())
+    }
+    /// `next`, or the first sibling after it that the solver has among the parent's children.
+    fn in_flow(&self, mut next: Option<SlotId>) -> Option<SlotId> {
+        while let Some(r) = next
+            .and_then(|b| self.rows.get(b))
+            .filter(|r| r.kind.is_top_layer() || r.kind == LayoutKind::Metadata)
+        {
+            next = r.next;
+        }
+        next
     }
     fn detach_from_parent(
         &mut self,

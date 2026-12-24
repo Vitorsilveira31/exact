@@ -133,12 +133,10 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn build_roots(&mut self) {
+        let _theme_tables = bridge::hold_theme_tables(self.plan);
         let prev_tuple = bridge::set_tuple(0);
-        let theme_table =
-            (!self.plan.theme.is_empty()).then(|| bridge::theme_table_at(self.plan, 0));
-        let _theme_scope = theme_table
-            .as_ref()
-            .map(exact_kernel_style::style::theme::bind);
+        let _theme_scope = (!self.plan.theme.is_empty())
+            .then(|| exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, 0)));
         let mut roots = Vec::new();
         self.collect_children_into(None, None, 0, None, &mut roots);
         self.ops
@@ -157,6 +155,11 @@ impl<'a> Builder<'a> {
         let items = self.index.children(parent, arm);
         out.reserve(items.len());
         for &item in items {
+            let scope = self
+                .eval
+                .failure_reads
+                .as_ref()
+                .map(|r| (r, r.begin(), out.len()));
             match item.unpack() {
                 Site::Node(id) => out.push(self.emit_node(NodesId(id), tuple, use_id)),
                 Site::Branch(id) => self.emit_region(RegionsId(id), tuple, use_id, out),
@@ -203,6 +206,9 @@ impl<'a> Builder<'a> {
                     self.frames_cached = saved_cached;
                     self.slot_links.extend(tail);
                 }
+            }
+            if let Some((reads, start, first)) = scope {
+                reads.finish(start, &out[first..]);
             }
         }
     }
