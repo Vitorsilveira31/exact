@@ -29,7 +29,7 @@ fn a_library_without_the_player_refuses_audio() {
 fn the_player_takes_no_handler_and_no_position() {
     let app = |rest: &str| {
         boot(&format!(
-            "component App\n  state at = 0\n  action moved(t: number)\n    at = t\n  action failed\n    at = 1\n  view\n    audio \"assets/song.mp3\" {rest}\n"
+            "component App\n  state at = 0\n  action moved(t: number)\n    at = t\n  action failed(message: string)\n    at = 1\n  view\n    audio \"assets/song.mp3\" {rest}\n"
         ))
         .map(|_| ())
     };
