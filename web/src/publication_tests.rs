@@ -561,3 +561,61 @@ fn each_string_of_a_match_case_takes_one_test() {
         assert_eq!(jumps, tests, "{case}");
     }
 }
+
+pub(crate) const COMPARED: &str = r#"component App:
+  state picked = 1
+  state same = [picked] == [1]
+  state seen = false
+  action run:
+    picked = 5
+    seen = true
+  view:
+    column:
+      button "Run" press=run testId="run"
+      text same.toString() testId="same"
+      text picked.toString() testId="picked"
+      if seen:
+        text "Seen" testId="seen"
+"#;
+
+#[test]
+fn a_comparison_at_the_start_of_a_page_finds_its_helper() {
+    let later = COMPARED
+        .replace("same = [picked] == [1]", "same = true")
+        .replace(
+            "picked = 5\n    seen = true",
+            "seen = [picked] == [1]\n    picked = 5",
+        );
+    let guarded = r#"routes nav:
+  home "/"
+  private "/private":
+    when [draft] == [saved] else redirect home
+  notfound render=build
+component App:
+  state draft = 1
+  state saved = 1
+  action edit:
+    draft = 2
+  view:
+    column:
+      for tab in nav.tabs key=tab.name:
+        for entry in tab.stack key=entry.id:
+          column navigationKey=`${entry.id}`:
+            button "Edit" press=edit
+"#;
+    for (app, first, early) in [
+        (COMPARED, "let s0=", true),
+        (&later, "let s0=", false),
+        (guarded, "routeGuardEnforce();", true),
+    ] {
+        for development in [false, true] {
+            let (_dir, mut request) = crate::regressions_tests::fixture(app);
+            request.development = development;
+            let site = crate::prepare(&request).unwrap();
+            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            assert_eq!(html.matches("const equal=").count(), 1);
+            let helper = html.find("const equal=").unwrap();
+            assert_eq!(helper < html.find(first).unwrap(), early, "{app}");
+        }
+    }
+}
