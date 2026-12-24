@@ -15,12 +15,24 @@ function mediaInactive(el) {
 }
 
 function mediaEmitError(el, code) {
-  const fn = el._mediaError;
-  if (typeof fn === 'function') fn({ target: el, mediaError: code, stopPropagation() {} });
+  el._mediaError?.({ target: el, mediaError: code, stopPropagation() {} });
+}
+
+// A turn found the value. Its error waits for the end of that turn, which would find it again,
+// and lapses when the element has another value by then.
+function mediaInvalid(el, name, value) {
+  queueMicrotask(() => {
+    if (el.isConnected && mediaSame(mediaStates.get(el)?.applied[name], value)) mediaEmitError(el, 'invalid-value');
+  });
+}
+
+// A value that is not a number equals itself here, and 0 equals -0.
+function mediaSame(a, b) {
+  return a === b || (a !== a && b !== b);
 }
 
 function mediaSet(el, name, value) {
-  if (el[name] !== value) try { el[name] = value; } catch { mediaEmitError(el, 'invalid-value'); }
+  if (el[name] !== value) try { el[name] = value; } catch { mediaInvalid(el, name, mediaStates.get(el).props[name]); }
 }
 
 function mediaState(el) {
@@ -163,7 +175,7 @@ function mediaSync(el, props = {}) {
     el._early = undefined;
   }
   /*}else{*//*}media.loads*/
-  const changed = name => name in props && (prev === mediaInitial ? props[name] ?? prev[name] : props[name]) !== prev[name];
+  const changed = name => name in props && !mediaSame(prev === mediaInitial ? props[name] ?? prev[name] : props[name], prev[name]);
   if ('muted' in props) mediaSet(el, 'muted', !!props.muted);
   if ('disablepictureinpicture' in props || 'allowsPictureInPicturePlayback' in props) {
     el.disablePictureInPicture = !!props.disablepictureinpicture || props.allowsPictureInPicturePlayback === false;
@@ -172,16 +184,19 @@ function mediaSync(el, props = {}) {
     if (!changed(name)) continue;
     const v = Number(props[name] ?? 1);
     if (v >= least && v <= most) mediaSet(el, name, v);
-    else mediaEmitError(el, 'invalid-value');
+    else mediaInvalid(el, name, props[name]);
   }
   if ('preservesPitch' in props && 'preservesPitch' in el) mediaSet(el, 'preservesPitch', props.preservesPitch !== false);
-  // An early event tells where its element was, not where it should go, unless its action takes
-  // another source. A command leaves an element where a person moved it later.
-  if ((changed('currentTime') || srcChanged && props.currentTime != null)/*media.times{*/ && (srcChanged || !el._load?.moves && props.currentTime !== el._early)/*}else{*//*}media.times*/) {
+  const timeChanged = changed('currentTime');
+  if (timeChanged || srcChanged && props.currentTime != null) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
-    if (!Number.isFinite(v) || v < 0) mediaEmitError(el, 'invalid-value');
-    else if (!el.readyState) st.seek = v;
-    else mediaSet(el, 'currentTime', v);
+    if (!Number.isFinite(v) || v < 0) { if (timeChanged) mediaInvalid(el, 'currentTime', props.currentTime); }
+    // A replayed update can describe an old position. Only a new source or a later command
+    // should move a player again.
+    else /*media.times{*/if (srcChanged || !el._load?.moves && props.currentTime !== el._early) /*}else{*//*}media.times*/{
+      if (!el.readyState) st.seek = v;
+      else mediaSet(el, 'currentTime', v);
+    }
   }
   /*media.early{*/
   // A start whose event is still on its way counts like one in the log. Where `autoplay` can
