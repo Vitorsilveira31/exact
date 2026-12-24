@@ -795,15 +795,11 @@ fn build_at(
             return Err(message.into());
         }
         multiple_scenes = publication::supports_multiple_scenes(&plan);
-        let appearance = canvas
-            || own.config.hatches
-            || dynamic_core
-            || hooks.colour_scopes
-            || hooks.hover
-            || hooks.material
-            || main_thread_paint
-            || hooks.transform
-            || selection::appearance(&plan);
+        let appearance = hooks.select_appearance(
+            &plan,
+            canvas || own.config.hatches || dynamic_core || main_thread_paint,
+            &mut sources,
+        );
         let plan_paints = selection::emits_paint(&plan);
         flags.box_paint = plan_paints || reloadable || hooks.notes_acceptance;
         flags.routed_paint = navigation && (reloadable || plan_paints);
@@ -894,7 +890,6 @@ fn build_at(
             ibex_carrier,
             app_http,
             account_view: account,
-            tier2_text: own.is_tier2(),
             ..hooks
         };
         hooks.configure_window_hosts(
@@ -1173,7 +1168,6 @@ fn build_at(
         sources.swift(hooks.fields_acceptance, "tool/tests/fields/Checks");
         sources.swift(hooks.scroll_touch, "swift/ScrollTouch");
         sources.swift(hooks.scroll_touch && hooks.button, "swift/ScrollButton");
-        sources.swift(appearance, "swift/Style");
         hooks.group_opacity = is_resident || selection::group_opacity(&plan);
         sources.swift(hooks.group_opacity, "swift/GroupOpacity");
         sources.swift(hooks.group_opacity && hooks.motion, "motion/GroupedMotion");

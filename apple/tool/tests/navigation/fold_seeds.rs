@@ -299,7 +299,7 @@ pub fn viewport_seeds(
         ),
         (
             "reset_strip",
-            "strip.rememberStripReader(.init(strip))",
+            "strip.rememberStripReader(.init(strip, destination: destination))",
             "_ = strip",
             "sidebar resize expected 0.0 at 40.0 points of travel, got 21.0",
         ),
