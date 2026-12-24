@@ -175,6 +175,12 @@ fn a_release_covers_what_a_build_script_can_read() {
         let named = named(&reader).unwrap();
         assert_eq!(named.contains(&reader.join(file)), checked, "{file}");
     }
+    // Any new file counts in the folders of this crate, and only there.
+    let reader = reader.canonicalize().unwrap();
+    let inputs = inputs(repository.0.join(PROVIDER).parent().unwrap()).unwrap();
+    let mut folders = inputs.iter().filter(|path| path.is_dir()).peekable();
+    assert!(folders.peek().is_some());
+    assert!(folders.all(|folder| folder.starts_with(&reader)));
 }
 
 #[test]

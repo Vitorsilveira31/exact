@@ -297,7 +297,7 @@ fn source_files(
                 ));
             }
             if !library.is_empty() {
-                consulted.extend(library);
+                consulted.extend(library.into_iter().filter(|path| path.is_file()));
                 paths.push(rust::ENTRY.into());
             }
         }

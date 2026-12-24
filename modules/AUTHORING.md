@@ -907,9 +907,10 @@ change to it.
 A dependency’s build script can generate code from the files of its crate.
 Keep what it reads or links there, because an update does not notice a
 change to a file elsewhere. The build refuses one that the script names in
-`rerun-if-changed`, and cannot see one that it does not name. The provider
-compiles only inside the app, where `super::api` exists. Put logic that you
-want to test with `cargo test` in a crate of its own.
+`rerun-if-changed`, even if it does not exist yet, and cannot see one that
+the script does not name. The provider compiles only inside the app, where
+`super::api` exists. Put logic that you want to test with `cargo test` in a
+crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
 its own thread and answers one call at a time. Stop long work when
