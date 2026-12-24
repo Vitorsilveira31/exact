@@ -616,7 +616,8 @@ impl Packages {
             return Ok(None);
         }
         for provider in &self.providers {
-            // Decide for the whole graph before redirecting any source to the snapshot.
+            // Decide for the whole graph before redirecting any source to the snapshot. Only the
+            // complete build checks what Cargo reads for a Rust provider.
             if provider.library.is_some()
                 || !provider.directory.starts_with(app)
                 || provider.sources.iter().any(|path| !path.starts_with(app))

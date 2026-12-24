@@ -501,10 +501,10 @@ fn a_read_only_sibling_keeps_the_initial_value_in_markup() {
 
 #[test]
 fn an_unsupported_local_action_identifies_its_button() {
-    let app = MIXED.replacen("count + 1", "sin(count)", 1);
+    let app = MIXED.replacen("count + 1", "formatDecimal(count, 0).length", 1);
     let (_temp, mut request) = fixture(&app);
     request.development = false;
-    let error = crate::regressions_tests::refused(&request, "Sin");
+    let error = crate::regressions_tests::refused(&request, "FormatDecimal");
     let range = error.range.unwrap();
     assert_eq!(&app[range.start..range.end], r#"button "Run" press=run"#);
 }

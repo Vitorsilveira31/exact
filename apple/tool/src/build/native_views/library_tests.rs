@@ -791,11 +791,11 @@ fn a_dependency_generates_code_from_its_own_files() {
     for folder in ["list", "."] {
         build(folder).unwrap();
     }
-    let error = build("../shared").unwrap_err();
-    assert!(
-        error.contains("shared/b.txt, which the release does not cover"),
-        "{error}"
-    );
+    for outside in ["../shared", "../absent.txt"] {
+        let error = build(outside).unwrap_err();
+        let expected = format!("{outside}, which the release does not cover");
+        assert!(error.contains(&expected), "{error}");
+    }
 }
 
 #[test]

@@ -66,8 +66,8 @@ when the provider and `modules/Package.resolved` stay the same.
 Exact links on every save for packages with dependencies, custom target
 paths, exclusions, build settings or resources. It builds a library that
 uses `#filePath` or another source location directive in place so it sees
-the original paths. Toolchain providers, frameworks, resource bundles
-and inputs Exact cannot verify also require a new link.
+the original paths. Toolchain and Rust providers, frameworks, resource
+bundles and inputs Exact cannot verify also require a new link.
 Check the [simulator build plan](#build-for-a-phone) if a feature
 prevents linking.
 
@@ -1075,10 +1075,11 @@ Name each local crate in a Cargo manifest. The build refuses a local crate
 named only in a Cargo configuration file. Keep vendored crates under
 `rust/` so the release covers their files.
 
-Only dependencies can run build scripts. Keep each script’s inputs in its
-crate so [an update](#check-an-update) detects changes. The build refuses
-unrecorded files named in `rerun-if-changed`. Cargo cannot report files
-that a script or macro reads without naming them.
+Only dependencies can run build scripts. Keep each script’s inputs and
+the libraries it links in its crate so [an update](#check-an-update)
+detects changes. The build refuses unrecorded paths named in
+`rerun-if-changed`, even when the file does not exist yet. Cargo cannot
+report files that a script or macro reads without naming them.
 
 The provider compiles inside the app, where `super::api` exists. Put
 logic you want to test with `cargo test` in a separate crate.

@@ -1633,4 +1633,5 @@
 {"command":"cargo test -p exact-linux --lib --features notifications -- providers::portal_tests desktop::reminders","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"prepare: bun install --frozen-lockfile\ncheck: bun test web/tests/typed-fields-browser.test.mjs","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-apple-tool --lib -- --include-ignored seeded_provider_imports_transitive_system_headers seeded_swift_imports_exclude_build_tools_and_other_destinations seeded_simulator_reuse_tracks_the_swift_package","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-static-web --lib -- regressions_tests:: expr_tests::math:: expr_tests::helper_tests::","seconds":2.843,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-apple-tool --lib -- --include-ignored seeded_provider_imports_transitive_system_headers seeded_swift_imports_exclude_build_tools_and_other_destinations seeded_simulator_reuse_tracks_the_swift_package a_rust_provider_","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}

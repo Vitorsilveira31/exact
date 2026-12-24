@@ -73,6 +73,19 @@ helpers! {
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
     Parsed => include_str!("number-rows.js"),
+    Trig => include_str!("trig.js"),
+    Sin => concat!(
+        "function $sin(x){const {H,kS,kC,red}=$trig,h=H(x);",
+        "if(h<=0x3fe921fb)return h<0x3e500000?x:kS(x,0,0);",
+        "if(h>=0x7ff00000)return NaN;",
+        "const[n,a,b]=red(x,h),v=n&1?kC(a,b):kS(a,b,1);return n&2?-v:v}"
+    ),
+    Cos => concat!(
+        "function $cos(x){const {H,kS,kC,red}=$trig,h=H(x);",
+        "if(h<=0x3fe921fb)return h<0x3e46a09e?1:kC(x,0);",
+        "if(h>=0x7ff00000)return NaN;",
+        "const[n,a,b]=red(x,h),v=n&1?-kS(a,b,1):kC(a,b);return n&2?-v:v}"
+    ),
     Fixed => "const $fixed=(n,d)=>isFinite(n)?n.toFixed(d):'';",
     Decimal => concat!(
         "const $group=Intl.NumberFormat('en-US').format;",
@@ -191,6 +204,8 @@ pub(crate) fn call_form(
         }
     }
     let helper = match f {
+        Stdlib::Sin => Some(Sin),
+        Stdlib::Cos => Some(Cos),
         Stdlib::Slice => Some(Slice),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
@@ -220,6 +235,7 @@ impl Helpers {
         use Helper::*;
         self.bits |= 1 << helper as u8;
         match helper {
+            Sin | Cos => self.with(Trig),
             Parsed => self.with(Number),
             CheckedConcat | CheckedText => self.with(StringExtent),
             Day => self.with(Date).with(Time),
@@ -253,6 +269,7 @@ impl Helpers {
                 continue;
             }
             match helper {
+                Trig => definitions.push_str(&crate::events::compact_script(Trig.source())),
                 ZoneNames => {
                     let names = contract_lower::formats::TZ_NAMES
                         .join(" ")

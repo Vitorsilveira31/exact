@@ -304,7 +304,13 @@ impl Library {
         variables: &BTreeMap<OsString, OsString>,
     ) -> Result<(), String> {
         let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
-        let known = present(&self.inputs);
+        let known: BTreeSet<_> = self.inputs.iter().flat_map(|p| p.canonicalize()).collect();
+        // A script can also name a missing file, so the release has to cover the folder where that
+        // one would appear.
+        let covered = |path: &Path| {
+            let place = path.ancestors().find_map(|p| p.canonicalize().ok());
+            place.is_some_and(|place| known.contains(&place))
+        };
         // The lock pins the crates in these folders. Cargo's record leaves out others that it takes
         // for downloads, such as vendored ones, and those that only a download uses.
         let cargo = cargo_home(&self.directory, variables).unwrap_or_default();
@@ -316,9 +322,9 @@ impl Library {
         });
         let read = recorded(&text).chain(crates);
         let read = read.filter(|path| path.is_absolute() && !path.starts_with(stage));
-        for path in present(&read.collect()) {
-            let files = present(&local::rust::named(&path)?);
-            if let Some(file) = files.difference(&known).next() {
+        for path in read.collect::<BTreeSet<_>>() {
+            let named = local::rust::named(&path)?;
+            if let Some(file) = named.iter().find(|file| !covered(file)) {
                 return Err(format!(
                     "{} reads {}, which the release does not cover. Keep the file in the crate that reads it, name each local crate in Cargo.toml, and keep vendored crates in the provider's folder",
                     self.directory.display(),
@@ -364,12 +370,6 @@ fn passes(name: &str) -> bool {
                 name.to_ascii_lowercase().as_str(),
                 "http_proxy" | "https_proxy" | "all_proxy" | "no_proxy"
             ))
-}
-
-/// Where each file is. A build script can also name one that does not exist.
-fn present(paths: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
-    let files = paths.iter().filter_map(|path| path.canonicalize().ok());
-    files.collect()
 }
 
 /// The paths after the first colon of Cargo's record, which escapes a space.
