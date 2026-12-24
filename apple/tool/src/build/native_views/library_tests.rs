@@ -532,13 +532,27 @@ fn a_dependency_generates_code_from_its_own_files() {
 }
 
 #[test]
-fn a_crate_outside_the_home_folder_keeps_that_folder_out_of_the_app() {
+fn the_app_names_no_folder_of_the_developer() {
     let app = tempfile::tempdir().unwrap();
     let mut library = library(app.path(), "notes", PROVIDER);
     library.inputs.insert("/crates/words/Cargo.toml".into());
-    let home = std::env::var("HOME").unwrap();
-    let flags = format!("--remap-path-prefix=/=\u{1f}--remap-path-prefix={home}=~");
-    assert_eq!(library.shorter_paths().unwrap(), flags);
+    let variables = [("HOME", "/developer"), ("CARGO_HOME", "/cache")];
+    let flags = library.shorter_paths(
+        "/developer/target".as_ref(),
+        "/toolchains/stable",
+        &variables
+            .map(|(name, value)| (name.into(), value.into()))
+            .into(),
+    );
+    let expected = [
+        "/=",
+        "/cache=cargo",
+        "/developer=~",
+        "/developer/target=target",
+        "/toolchains/stable=rust",
+    ]
+    .map(|folder| format!("--remap-path-prefix={folder}"));
+    assert_eq!(flags.unwrap(), expected.join("\u{1f}"));
 }
 
 #[test]
