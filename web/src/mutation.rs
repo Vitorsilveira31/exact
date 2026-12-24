@@ -148,7 +148,7 @@ pub(crate) fn script(
     let mut js = String::with_capacity(4096);
     js.push_str(crate::expr::SCRIPT_START);
     const ROOT: &str = "const r=document.currentScript.parentElement;";
-    // A data split activation runs as a module, which has no current script.
+    // The shared data runtime removes its script and passes the root to the activation.
     let data_module = census.data_regions && !cold;
     let module_url = data_module
         || plan
@@ -156,25 +156,23 @@ pub(crate) fn script(
             .cold_region
             .as_ref()
             .is_some_and(|cold| cold.module_url);
-    let remove = if module_url {
-        "regionScript.remove();"
-    } else if census.fragment.is_some() {
-        "document.currentScript?.remove();"
-    } else {
-        "document.currentScript.remove();"
-    };
     if census.split_regions {
         page.region_edits
             .push(Edit::at(js.len(), ROOT, String::new()));
     }
-    if module_url {
+    let remove = if data_module {
+        ""
+    } else if module_url {
         js.push_str("const r=regionScript.parentElement;");
+        "regionScript.remove();"
     } else if let Some(id) = &census.fragment {
         let host = quote(id);
         js.push_str(&format!("const r=document.currentScript?.parentElement??document.getElementById({host}).shadowRoot;"));
+        "document.currentScript?.remove();"
     } else {
         js.push_str(ROOT);
-    }
+        "document.currentScript.remove();"
+    };
     if let Some(drag) = crate::height_drag::selected(plan) {
         page.drag_style = drag.style()?;
         drag.script(&mut js);

@@ -1525,6 +1525,7 @@ grow = [
   [184, "Apps can select wrapping text, reserve hidden space beside navigation items, animate scroll offsets and blur solid indicators on UIKit."],
   [41, "Shows the text after a page's heading as the subtitle of the Mac window or sheet, where the title bar covers the header, and links that code only for an app that may have such a text."],
   [6, "AppKit opens the hint belonging to a control in a component, row or sheet while preserving its press action and window commands."],
+  [38, "An iOS editor can pull the keyboard down from inside a short or scrolling textarea and reverse the drag without losing the caret."],
 ]
 
 [[piece]]
