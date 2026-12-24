@@ -16,7 +16,7 @@
 use super::{chunk, cold, data_arms::GROUP, Files};
 use crate::control_emission::{optional, pick};
 use crate::{census::Census, plan::Plan, resource};
-use exact_kernel_style::PropId;
+use exact_kernel_style::{NodeType, PropId};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -43,6 +43,7 @@ fn runtime(
     media: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
+    deferred: bool,
 ) -> String {
     let restore = if groups.is_empty() {
         String::new()
@@ -55,11 +56,29 @@ fn runtime(
     let argument = library.map_or("", |_| ",regionLibrary");
     let remove = "if(map?.type==='importmap')map.remove();r.exactLaunchScript?.remove();";
     let open = format!("m.default(regionScript{argument})");
-    let (before, after) = if cooperative {
-        let start = format!(";{YIELD_BOOT}{remove}const [match,resume]={open}??[];if(background&&match)await pause();const ");
-        (start, "if(resume?.()===false)return;".to_owned())
+    let prepare = format!("const [match,resume]={open}??[];if(background&&match)await pause();");
+    // A large route can attach its listeners in a later task. Keep the door open until
+    // then and take the final snapshot in the same task as the first turn.
+    let (before, after, finish) = if deferred {
+        let pause = pick(cooperative, YIELD_BOOT);
+        let start = format!(";{pause}{remove}const deliver=activate=>{{const ");
+        let immediate = if cooperative {
+            format!("{{{prepare}deliver(resume);}}")
+        } else {
+            format!("deliver(()=>{open});")
+        };
+        let end = format!("}};if(door.defer){{r._boot.start=deliver;{open};}}else {immediate}");
+        let resume = "r._boot=null;if(activate?.()===false)return;";
+        (start, resume.to_owned(), end)
+    } else if cooperative {
+        let start = format!(";{YIELD_BOOT}{remove}{prepare}const ");
+        (
+            start,
+            "if(resume?.()===false)return;".to_owned(),
+            String::new(),
+        )
     } else {
-        (",".to_owned(), format!("{remove}{open};"))
+        (",".to_owned(), format!("{remove}{open};"), String::new())
     };
     let write = crate::control::restore_held();
     let unclicked = pick(
@@ -114,8 +133,9 @@ fn runtime(
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{early}",
             "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
-            "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
+            "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
+        finish = finish,
         opens = opens,
         present = pick(!media, "n.isConnected&&"),
         change = change,
@@ -208,7 +228,7 @@ fn boot(
             "e.preventDefault();e.stopImmediatePropagation();d.held.push([e.target,d.values(){event}]);open();}};",
             "d.values=()=>{snapshot}Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),",
             "n=>[n,n.value,n.checked]){end};",
-            "{take}d.held=[];r.addEventListener('click',d,true);open();}}",
+            "{take}{defer}d.held=[];r.addEventListener('click',d,true);open();}}",
             "</script>"
         ),
         refuse = if media {
@@ -218,6 +238,7 @@ fn boot(
         },
         snapshot = pick(logged, "Object.assign("),
         end = pick(logged, ",{end:r._log.length})"),
+        defer = pick(cold.deferred_media, "d.defer=true;"),
         take = pick(media, "r._boot=send=>d.held?.[0]&&d.held.push([r,d.values(),send]);"),
         event = pick(mouse, ",e"),
         runtime = resource::quote(runtime),
@@ -389,10 +410,12 @@ pub(crate) fn split(
     let moved = !views.is_empty();
     let mut media = false;
     let mut sources = false;
+    let mut deferred = false;
     for (file, index, _) in &placed {
         if modules.contains_key(plan.str(plan.routes[*index].name)) {
             if let Some(cold) = census.cold_documents.get(file) {
                 media |= cold.media;
+                deferred |= cold.deferred_media;
                 sources |= cold.early.sources;
             }
         }
@@ -433,7 +456,13 @@ pub(crate) fn split(
         }
     }
     let manifest = serde_json::to_string(&templates).unwrap();
-    let mouse = plan.takes_mouse_record();
+    // SVG descendants have no click() method. Dispatch the original mouse data so
+    // the click can bubble through a button before the next held event.
+    let mouse = plan.takes_mouse_record()
+        || media
+            && plan
+                .view_nodes()
+                .any(|(_, node)| node.node_type == NodeType::Svg as u8);
     let checkbox = plan.view_nodes().any(|(site, _)| {
         let kind = crate::projection::props::literal(plan, site, PropId::Type);
         matches!(kind.as_deref(), Some("checkbox" | "switch"))
@@ -449,7 +478,8 @@ pub(crate) fn split(
                 checkbox,
                 media,
                 &groups,
-                cooperative
+                cooperative,
+                deferred
             )
         ),
     );

@@ -98,6 +98,8 @@ pub(crate) struct ColdControls {
     pub shared: bool,
     /// The document has an action for a frame, which a module fills.
     pub frames: bool,
+    /// The module schedules activation in a later task while the boot holds input.
+    pub deferred_media: bool,
 }
 
 impl ColdControls {
@@ -228,11 +230,12 @@ impl ColdControls {
             let send = self.logged("if(e.call){e();continue;}");
             format!("function drain(refused){{const log=r._log||[];{clear}{refuse}if(!refused)for(const {item} of log){{{send}{choice}if(e instanceof Event&&e.isTrusted){{const action=acts.get(n);action?.call(n,e);}}}}acts=null;}}")
         };
-        // Only a routed document's recorder installs the sample.
-        let handoff = pick(
-            self.routed && (self.reader || self.choice_reader),
-            "if(r._log?.length||performance.getEntriesByType('navigation')[0]?.type==='back_forward')r._sample?.();",
-        );
+        // Restoration can change a field without firing input after the last recorded event.
+        let handoff = if self.routed && (self.reader || self.choice_reader) {
+            "if(r._log?.length||performance.getEntriesByType('navigation')[0]?.type==='back_forward')r._sample?.();"
+        } else {
+            pick(self.media && self.edits(), "r._log?.sample();")
+        };
         format!("{handoff}let acts=new Map();{choices}")
             + &drain.lines().map(str::trim).collect::<String>()
     }

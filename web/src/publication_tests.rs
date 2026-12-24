@@ -486,6 +486,12 @@ fn a_document_records_early_media_events_and_an_embed_does_not() {
         (&format!("{video} play=hear"), r#""play""#, false, false),
         (&plays, r#""pause", "play""#, true, false),
         (
+            &format!("{video} error=fail timeupdate=move durationchange=move"),
+            r#""durationchange", "error", "timeupdate""#,
+            false,
+            false,
+        ),
+        (
             &format!("{video} autoplay=true paused=true play=hear"),
             r#""pause", "play""#,
             true,
@@ -579,6 +585,8 @@ component App:
   state heard = 0
   state at = 0
   state same = "https://example.com/a.svg"
+  action fail(message: string):
+    heard = heard + 1
   action hear:
     heard = heard + 1
   action move(currentTime: number):
@@ -623,7 +631,7 @@ component Still(start: string, loaded: action()):
         let built = crate::build_embed(&request, &Default::default());
         assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
-        for recorder in ["r._media", "_early", "_load"] {
+        for recorder in ["r._media", "e._media", "_early", "_load"] {
             assert!(!js.contains(recorder), "{element}: {recorder}");
         }
     }

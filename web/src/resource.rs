@@ -941,6 +941,9 @@ impl<'a> NodeContext<'a> {
                     event.carried = crate::active::events::Carried::ImageError;
                     event
                 }
+                Ok(event) if node.node_type == NodeType::Video as u8 => {
+                    census.media.recorded.player_event(event)
+                }
                 Ok(event) if node.node_type == NodeType::Control as u8 => {
                     let kind = props::literal(plan, node_site.0 as usize, PropId::Type)
                         .unwrap_or_default();

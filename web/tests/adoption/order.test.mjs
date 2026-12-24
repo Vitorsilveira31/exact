@@ -141,6 +141,13 @@ const taken = `component App:
       image (draft == "" ? "/late.svg" : "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7") alt="" error=missing
       text heard testId="heard"
 `;
+const icon = share(taken.replace('button "Press" press=press testId="press"', `button aria-label="Press" press=press testId="press":
+        svg width=40 height=24:
+          path d="M0 0H40V24H0Z" fill="currentColor"`));
+// An initial read on a large page defers activation until a later task.
+const deferred = share(pressed.replace(/      image "data:.*\n      button .*\n/, ''))
+  .replace('lines(top(nav).params.id) when top(nav).name == "page"', 'lines(top(nav).name)') +
+  '      text "."\n'.repeat(1200);
 const click = page => page.getByTestId('press').click();
 const press = async page => {
   await page.waitForFunction(has, 'img load');
@@ -178,6 +185,8 @@ const automatic = player.replace('loop=true', 'loop=true autoplay=true').replace
   .replace('      text heard', '      button "Play" press=press testId="press"\n      text heard');
 const automatics = {
   both: automatic,
+  typing: automatic.replace('  view:', '  state draft = ""\n  action edit(value: string):\n    draft = value\n  view:')
+    .replace('      text heard','      input value=draft input=edit aria-label="Draft" testId="draft"\n      text heard'),
   starts: automatic.replace(' pause=stopped', ''),
   covered: automatic.replace('      video', '      column inert=true:\n        video'),
   // It hears of each start and of no stop.
@@ -613,10 +622,16 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ...mode==='release'?[['split retry',share(sent),async page=>{await press(page);await type('k')(page);},
       async (page,fail)=>{await fail();await click(page);},'photo ;error k;press;']]:[],
     ...mode==='release'?[['split filled',share(filled),press,null,'photo ;press image;error image;']]:[],
+    ...mode==='release'?[
+      ['split deferred',deferred,null,null,'error'],
+      ['split icon',icon,page=>page.locator('path').click(),type('k'),'press;error;'],
+    ]:[],
     ['split source',share(taken),click,type('k'),'press;error;'],
     ['split unchanged source',share(taken),click,null,'press;error;'],
     ['edit',edited,type('a'),type('b'),'a;'],
     ['split edit',share(edited),type('a'),type('b'),'a;'],
+    ['late restoration',edited+'      text draft testId="saved"\n',type('a'),
+      page=>page.getByTestId('draft').evaluate(n=>{n.blur();n.value='ab';}),'a;'],
     ['restored',edited,restore,type('b'),'a;'],
     ['locked',locked,null,checks('First','Second'),'true true'],
     ['beside',beside,null,checks('First','Second'),'true true'],
@@ -643,6 +658,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
           if(!e.isTrusted)targets.push(e.target===e.composedPath()[0]);
         },true);
       });
+      if(doc==='split deferred')await page.route('**/lines/*',route=>route.fulfill({json:['arrived'],headers:{'access-control-allow-origin':'*'}}));
       await page.route('**/late.svg',route=>image.promise.then(()=>route.abort()));
       await page.route('**/regions/*',route=>{requested=true;return modules.promise.then(()=>route.continue(),()=>route.abort());});
       await page.goto(origin.url,{waitUntil:'commit'});
@@ -658,8 +674,12 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         modules=Promise.withResolvers();
       });
       origin.release();modules.resolve();
-      const heard=page.getByTestId('heard').filter({hasText:/./});
-      await heard.waitFor();
+      const heard=page.getByTestId('heard');
+      if(doc==='split deferred')await page.getByText('arrived',{exact:true}).waitFor();
+      else if(doc==='split icon')await page.waitForFunction(()=>document.querySelector('img')._eventAttached);
+      else await heard.filter({hasText:/./}).waitFor();
+      if(doc==='late restoration')expect([await page.getByTestId('draft').inputValue(),await page.getByTestId('saved').textContent()]).toEqual(['ab','ab']);
+      if(doc==='split icon')expect(await page.getByTestId('draft').inputValue()).toBe('k');
       expect(await heard.textContent()).toBe(expected);
       expect(requested).toBe(split);
       if(doc==='split unchanged source')expect(await page.evaluate(()=>[watching.size,targets])).toEqual([0,[true]]);
@@ -708,6 +728,7 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     ['both','nothing','',true],
     ['covered','nothing','',true],
     ['both','a click beside it','',true],
+    ['typing','typing beside it','',true],
     ['both','Play','play;',false],
     ['both','Play first','play;',false],
     ['both','Play twice','',true],
@@ -731,6 +752,11 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
         const {x,y,height}=await video.boundingBox();
         await page.mouse.click(x+8,y+height+200);
       }
+      if(app==='typing'){
+        await page.getByTestId('draft').focus();
+        await video.hover();
+        await page.keyboard.press('a');
+      }
       if(app==='touched')await video.evaluate(n=>{n.play();});
       if(act==='Play first')await click(page);
       loaded.resolve();
@@ -738,9 +764,10 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
       if(app==='sources')for(let turns=0;turns<2;turns++)await page.getByTestId('next').click();
       for(let presses=act==='Play twice'?2:act==='Play'?1:0;presses;presses--)await click(page);
       // Another source drops the report of the stop.
-      const paused=app==='sources'||said('pause');
+      const paused=app==='sources'||app==='typing'||said('pause');
       origin.release();
       await paused;
+      if(app==='typing')await page.waitForLoadState();
       if(!stops){
         await heard.filter({hasText:'play;'}).waitFor();
         // Another command would report before the next time does.
@@ -850,21 +877,27 @@ for (const engine of ['chromium','firefox']) for (const mode of ['release','deve
     } finally {origin.close();await browser.close();}
   },15000);
 
-  test([engine,mode,'a metadata action keeps a later pause and seek'].join('/'),async()=>{
-    const origin=site(publication('media','metadata',mode,onMetadata),'script');
+  for(const seek of ['settled','pending'])test([engine,mode,'a metadata action keeps a later pause and seek',seek].join('/'),async()=>{
+    const origin=site(publication('media','metadata',mode,onMetadata),'script',html=>{
+      if(seek==='settled')return html;
+      // Seek in the activation task, before the browser can deliver the seeking event.
+      const {bodyStart}=activationScript(html);
+      return html.slice(0,bodyStart)+"document.querySelector('video').currentTime=.1;"+html.slice(bodyStart);
+    });
     const browser=await observedBrowser(engine),page=await browser.newPage();
     try {
       await page.route('**/sound.wav',play);
       await page.goto(origin.url,{waitUntil:'commit'});
       await origin.requested;
       const video=page.getByTestId('player');
-      await video.evaluate(async n=>{
+      await video.evaluate(async (n,pending)=>{
         await n.play();
         await new Promise(done=>{n.addEventListener('pause',done,{once:true});n.pause();});
-        await new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.1;});
-      });
+        if(!pending)await new Promise(done=>{n.addEventListener('seeked',done,{once:true});n.currentTime=.1;});
+      },seek==='pending');
       origin.release();
       await page.getByTestId('heard').filter({hasText:'ready'}).waitFor();
+      await page.waitForFunction(()=>!document.querySelector('video').seeking);
       expect(await video.evaluate(n=>[n.paused,n.currentTime])).toEqual([true,.1]);
     } finally {origin.close();await browser.close();}
   },15000);

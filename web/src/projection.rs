@@ -412,6 +412,7 @@ pub(crate) fn project_plan<'p>(
         page.cold.cut(plan, &facts);
     }
     page.cold.hear(plan, &mut page.media, context.census);
+    context.census.media.recorded = page.cold.early.recorded;
     // A page with web sign-in is refused live or baked, so no page settled at build publishes
     // an account value without the account runtime.
     let auth = crate::admission::auth::refusal(plan, context.census, live);

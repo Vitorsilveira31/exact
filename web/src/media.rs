@@ -1,7 +1,7 @@
 //! Pay-for-use HTML `<video>` / `<audio>` playback and gallery/route transition support.
 //! Emits zero bytes on plans with no `NodeType::Video` nodes (`P9`, `P12`).
 use crate::control_emission::{choose, optional, pick};
-use crate::events::Template;
+use crate::events::{Carried, Lowered, Template};
 use crate::{
     census::Census,
     control::ColdControls,
@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 #[derive(Clone, Default)]
 pub(crate) struct Media {
     pub(crate) enabled: bool,
+    pub(crate) recorded: Recorded,
 }
 
 impl Media {
@@ -93,6 +94,32 @@ pub(crate) struct Needs {
     times: bool,
     /// An element can take another source.
     pub(crate) sources: bool,
+    pub(crate) recorded: Recorded,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Recorded {
+    time: bool,
+    duration: bool,
+    error: bool,
+}
+
+impl Recorded {
+    pub(crate) fn player_event(self, mut row: Lowered) -> Lowered {
+        row.carried = match row.dom {
+            "timeupdate" if self.time => {
+                Carried::Fixed(&["(v=>Number.isFinite(v)?v:0)((e._media??e.target)?.currentTime)"])
+            }
+            "durationchange" if self.duration => {
+                Carried::Fixed(&["(v=>Number.isFinite(v)?v:0)((e._media??e.target)?.duration)"])
+            }
+            "error" if self.error => {
+                Carried::Fixed(&["e.message??e.mediaError??mediaErrorCode(e._media??e.target)"])
+            }
+            _ => row.carried,
+        };
+        row
+    }
 }
 
 impl Needs {
@@ -132,6 +159,11 @@ impl Early {
         // A metadata or image action can control a player with no actions of its own.
         let times = changes(PropId::CurrentTime);
         needs.sources |= sources && (!silent || paused || times);
+        if node.node_type == NodeType::Video as u8 {
+            needs.recorded.time |= heard.contains(&"timeupdate");
+            needs.recorded.duration |= heard.contains(&"durationchange");
+            needs.recorded.error |= heard.contains(&"error");
+        }
         needs.times |= times;
         needs.playback |= paused;
         self.kinds.extend(heard);
@@ -155,6 +187,12 @@ pub(crate) fn parts(records: bool, inline: bool, sources: bool) -> [(&'static st
         ("media.send", records && inline),
         ("media.sources", sources),
     ]
+}
+
+// Native controls can hide the pointer event. A key sent to another field also
+// activates the document, even while the pointer rests over the player.
+fn user_start(element: &str) -> String {
+    format!("navigator.userActivation?.isActive&&({element}.matches(':focus-within')||document.activeElement===document.body&&{element}.matches(':hover'))")
 }
 
 impl ColdControls {
@@ -224,18 +262,16 @@ impl ColdControls {
         };
         // A command from before a choice that a person made would undo it, so the choices that
         // wait in the log are counted. A first `play` can come from `autoplay`, unless a person
-        // just used the player: a browser that blocks it leaves the start to them. The player's
-        // own buttons send the page no event, so the pointer or the focus on it tells that.
+        // just used the player after the browser blocked the automatic start.
         // Before the script, `_early` tells whether the element stopped. While an event is sent,
         // it is what that event tells.
         let mut types = kinds.clone();
         let (mut choice, mut chosen) = Default::default();
         if early.commands() {
-            let plays = choose(
-                early.autoplay,
-                "halted||type==='play'&&(!n.autoplay||n._early!==undefined||navigator.userActivation?.isActive&&n.matches(':hover,:focus-within'))?'plays':",
-                "halted||type==='play'?'plays':",
-            );
+            let manual = optional(early.autoplay, || {
+                format!("&&(!n.autoplay||n._early!==undefined||{})", user_start("n"))
+            });
+            let plays = format!("halted||type==='play'{manual}?'plays':");
             types.extend(["pause", "play"].into_iter().filter(|_| early.playback));
             types.extend(early.times.then_some("seeking"));
             choice = format!(
@@ -245,7 +281,7 @@ impl ColdControls {
                     "const halted={play:false,playing:false,pause:true,ended:true}[type];"
                 ),
                 pick(early.times, "type==='seeking'?'moves':"),
-                pick(early.playback, plays),
+                pick(early.playback, plays.as_str()),
                 pick(early.playback, "if(halted!==undefined)n._early=halted;"),
             );
             chosen = "if(choice)load[choice]--;";
@@ -302,7 +338,8 @@ pub(crate) fn runtime(plan: &Plan, cold: ColdControls) -> String {
     let early = cold.early;
     let source = include_str!("media.js");
     // A part for `autoplay` is inside one for early events, so its choice comes first.
-    let source = crate::routes::select_template(source, "media.auto", early.autoplay);
+    let source = crate::routes::select_template(source, "media.auto", early.autoplay)
+        .replace("/*media.user-start*/", &user_start("el"));
     let source = crate::routes::select_template(&source, "media.early", early.playback);
     let source = crate::routes::select_template(&source, "media.times", early.times);
     let source = crate::routes::select_template(&source, "media.loads", early.loads());

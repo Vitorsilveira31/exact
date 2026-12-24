@@ -187,6 +187,15 @@ function mediaSync(el, props = {}) {
     else mediaInvalid(el, name, props[name]);
   }
   if ('preservesPitch' in props && 'preservesPitch' in el) mediaSet(el, 'preservesPitch', props.preservesPitch !== false);
+  /*media.times{*/
+  // The browser moves the playhead before it queues seeking. Protect that choice
+  // through replay, without blocking a later command from the live page.
+  if (prev === mediaInitial && !srcChanged && el.seeking && !el._load?.moves) {
+    const load = el._load ??= {};
+    load.moves = 1;
+    el.addEventListener('seeking', () => load.moves = 0, { once: true });
+  }
+  /*}else{*//*}media.times*/
   const timeChanged = changed('currentTime');
   if (timeChanged || srcChanged && props.currentTime != null) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
@@ -201,7 +210,7 @@ function mediaSync(el, props = {}) {
   /*media.early{*/
   // A start whose event is still on its way counts like one in the log. Where `autoplay` can
   // start the element, the pointer or the focus on it tells that a person did.
-  const begun = prev === mediaInitial && !srcChanged && !el.paused && el._early === undefined/*media.auto{*/ && (!el.autoplay || navigator.userActivation?.isActive && el.matches(':hover,:focus-within'))/*}else{*//*}media.auto*/;
+  const begun = prev === mediaInitial && !srcChanged && !el.paused && el._early === undefined/*media.auto{*/ && (!el.autoplay || /*media.user-start*/)/*}else{*//*}media.auto*/;
   if (begun) (el._load ??= {}).plays = 1;
   /*}else{*//*}media.early*/
   mediaSyncVisibility(el, st);
