@@ -261,8 +261,10 @@ fn recording(plan: &exact_plan::Plan, id: &str, root: &Path) -> Result<(ModuleSc
 pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Result<()> {
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let packages = local::native_packages(plan)?;
+    let routes = local::protocol_routes(&root)?;
+    contract::native::check_protocol_routes(plan, &routes)?;
     let mut libraries = if packages.values().any(|id| local::app_owned(id)) {
-        libraries::Libraries::for_app(&root, &local::protocol_routes(app)?)?
+        libraries::Libraries::for_app(&root, &routes)?
     } else {
         Default::default()
     };
@@ -276,6 +278,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
         }
         let module = root.join("modules").join(local::slug(id)?);
         let mut schema = local::load(&root, id, Target::Android)?;
+        local::check_operation_modes(plan, &schema)?;
         if let Err(error) = libraries.inspect(&root, &module, None, &mut schema, min_sdk) {
             libraries.refusals.push(error);
         }
@@ -402,6 +405,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
                 bail!("invalid local Android binding for {id}");
             }
             let mut schema = local::load(&root, id, Target::Android)?;
+            local::check_operation_modes(plan, &schema)?;
             let slug = local::slug(id)?;
             let module = root.join("modules").join(slug);
             let pkg = local::kotlin_package(slug);

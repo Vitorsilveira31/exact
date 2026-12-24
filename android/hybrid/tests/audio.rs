@@ -26,6 +26,22 @@ fn a_library_without_the_player_refuses_audio() {
 
 #[cfg(all(exact_native, exact_audio))]
 #[test]
+fn the_player_takes_no_handler_and_no_position() {
+    let app = |rest: &str| {
+        boot(&format!(
+            "component App\n  state at = 0\n  action moved(t: number)\n    at = t\n  view\n    audio \"assets/song.mp3\" {rest}\n"
+        ))
+        .map(|_| ())
+    };
+    assert_eq!(app("playbackRate=1.5"), Ok(()));
+    for rest in ["timeupdate=moved", "currentTime=at"] {
+        let error = app(rest).unwrap_err();
+        assert!(error.contains("node.Audio"), "{rest}: {error}");
+    }
+}
+
+#[cfg(all(exact_native, exact_audio))]
+#[test]
 fn the_list_follows_each_sound_and_its_page() {
     use exact_android::audio::AUDIO_COVERED;
     use wire::{Audio, Mirror};

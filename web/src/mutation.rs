@@ -355,7 +355,8 @@ pub(crate) fn script(
         js.push(']');
     }
     js.push(';');
-    let preparation_failures = !plan.mutation_failures.is_empty()
+    let handlers = !plan.mutation_failures.is_empty();
+    let preparation_failures = (handlers || sources::queued(plan))
         && plan.fetches.iter().any(|f| {
             !f.headers.is_empty() || plan.str(f.origin) == exact_plan::Plan::SERVING_ORIGIN
         });
@@ -489,12 +490,12 @@ pub(crate) fn script(
         include_str!("region-turn.js").to_owned()
     } else {
         let mut template = host::page_request_template(plan, writes, development || routed);
-        if delivery && !plan.mutation_failures.is_empty() {
-            host::failure_actions(
-                &mut template,
-                preparation_failures,
-                !plan.resources.is_empty(),
-            )?;
+        if delivery && (handlers || preparation_failures) {
+            let refresh = !plan.resources.is_empty();
+            host::failure_actions(&mut template, handlers, preparation_failures, refresh)?;
+        }
+        if !plan.conditional_mutations().is_empty() {
+            host::mutation_owners(&mut template, preparation_failures)?;
         }
         if development && !crate::admission::auth::declared(plan) {
             template.patch("crypto.randomUUID()", PREVIEW_ID)?;
@@ -992,6 +993,7 @@ pub(crate) fn script(
     row_hooks.settle_cancelled_input = !routed;
     row_hooks.artwork = crate::projection::nodes::split_artwork(plan);
     row_hooks.layout_pan = events::layout_pan(plan);
+    row_hooks.fieldset = plan.session_fieldset(census);
     row_hooks.source_selection = events::selects_source(plan);
     row_hooks.root_capture = events::root_capture(plan);
     row_hooks.modal_keys = events::modal_keys(authored.unwrap_or(plan));

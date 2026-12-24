@@ -123,10 +123,14 @@ exist only in an app with a `routes` declaration. In an app with a `split`
 route, `splitCollapsed(router, "split")` returns whether that split shows one
 column (for example, `splitCollapsed(nav, "home")` is `true` when the panes
 share one column). The second argument is the literal name of a declared
-`split` route. It works on macOS, Linux, standalone iOS builds and apps with
-their own Windows host; `exact check windows` and `exact build windows` refuse
-it, as do Android, tvOS and the web. Root state initializers and route guards
-cannot read it, even through a function or a `derive`.
+`split` route. Root state initializers and route guards cannot read it, even
+through a function or a `derive`.
+
+On the web, each document or embedded app (`--embed`) measures its own split
+outlet. A `--fragment` build has no split outlet and rejects `splitCollapsed`.
+The function also works on macOS, Linux, standalone iOS builds and apps with
+their own Windows host. Android, tvOS, `exact check windows` and
+`exact build windows` refuse it.
 
 `<`, `<=`, `>` and `>=` take two numbers or two strings. Two strings compare as
 JavaScript's do, by UTF-16 code units in order with a proper prefix first, no
@@ -303,12 +307,21 @@ Exact 3 runtimes do not yet execute all of them:
 
 ### Formatting by locale
 
-`exactTime().resolvedLocale` names the strings table that `t` reads. On macOS
-and live standalone web pages, `setLocale("de-AT")` chooses the first available
-table among `de-AT`, `de` and the base table. On macOS the switch takes effect
-when the action commits and lasts for the session. A web page saves the tag
-when local storage is available and switches when the table is ready.
-Use `setLocale("")` to follow the system or browser language again.
+`exactTime().resolvedLocale` names the strings table that `t` reads. iOS, macOS,
+Android, Linux, Windows and live web pages choose the table from the person's
+preferred languages, in order. Android tries its display language first. For
+each language, Exact tries the full tag and then shorter prefixes, so someone who
+prefers `de-AT` and then `fr` reads a `de` table before an `fr` one. The first
+match ends the search, even when it is the base table. If no language matches,
+Exact uses the base table. Some apps do not read this list yet: terminal apps,
+iOS apps with a collection, macOS and Linux apps with an account collection, and
+Linux apps with `app.ts`, HTTP data, native modules or signed updates.
+
+On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
+available table among `de-AT`, `de` and the base table. On macOS the switch
+takes effect when the action commits and lasts for the session. A web page
+saves the tag when local storage is available and switches when the table is
+ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDay` and

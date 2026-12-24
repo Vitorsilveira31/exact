@@ -29,6 +29,7 @@ open class ExactActivity : AudioActivity() {
 
     private val splashExit = SplashExit(presentations::postDelayed, presentations::removeCallbacks) {
         if (!activityDestroyed) window.setBackgroundDrawable(null)
+        releaseShown()
     }
 
     private val results = OwnerResults { presentations.post(it) }
@@ -200,7 +201,7 @@ open class ExactActivity : AudioActivity() {
             override fun onAuthFenceWake() {
                 owner.execute {
                     val h = sessionHandle
-                    if (h != 0L && Native.syncAuthFence(h)) {
+                    if (h != 0L && (Native.syncAuthFence(h) || APP_SCHEME)) {
                         drainOwner()
                     }
                 }
@@ -228,15 +229,16 @@ open class ExactActivity : AudioActivity() {
         )
 
         postBoot {
-            val plan = assets.open("app.plan").use { it.readBytes() }
-            if (owner.isClosed()) return@postBoot false
-            val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
-            appHandle = sharedApp
-            val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
-            val h = ExactIbexBoot.createSessionHandle(
-                this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
-                plan, keptBytes, initialWindow, bootDark, measurer, waker,
-            )
+            val h = openRelease { plan, start ->
+                if (owner.isClosed()) return@postBoot false
+                val sharedApp = urlApp(plan, appHost?.sharedAppHandle(plan))
+                appHandle = sharedApp
+                val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
+                ExactIbexBoot.createSessionHandle(
+                    this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, start ?: initialUrl, savedNav,
+                    plan, keptBytes, initialWindow, bootDark, measurer, waker,
+                )
+            }
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
             if (h != 0L) {
                 if (owner.isClosed()) {
@@ -244,7 +246,8 @@ open class ExactActivity : AudioActivity() {
                     return@postBoot false
                 }
                 if (LIST_PLACEMENT) PlacementNative.scale(h, windowInsets.density)
-                sized = initialWindow
+                // `run` keeps the captures in the order of their first use, which R8 packs best.
+                run { sized = initialWindow }
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
                 themeState.applyToSession(h)
@@ -271,7 +274,7 @@ open class ExactActivity : AudioActivity() {
                     }
                 }
                 sessionHandle = h
-                reserved.join()
+                run { reserved.join() }
                 drainOwner()
                 preloadCache.finishLaunch()
             }
@@ -283,7 +286,7 @@ open class ExactActivity : AudioActivity() {
         }
         if (IMAGE_SIZES) images.bindImageSizes(scene, owner, { sessionHandle }, ::drainOwnerAndNotifyUi)
         if (IMAGE_EVENTS) images.bindImageEvents(scene, owner, { sessionHandle }, ::nowMs, ::drainOwnerAndNotifyUi)
-        val vectors = ExactVectorRenderer(assets).also { it.attach(scene) }
+        val vectors = ExactVectorRenderer(releaseFiles()).also { it.attach(scene) }
 
         rootLayout = if (EXACT_VIDEO_CONTROLS_ENABLED) {
             object : FieldScrollLayout(this) {
@@ -712,7 +715,7 @@ open class ExactActivity : AudioActivity() {
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
         val paletteChanged = themeState.updateFrom(this)
         if (VIEWPORT_SCHEME || paletteChanged) {
-            requestTheme(if (VIEWPORT_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
+            requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
         }
         syncAuthFenceAsync()
     }
@@ -911,7 +914,7 @@ open class ExactActivity : AudioActivity() {
 
     private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
         val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
-        if (!VIEWPORT_SCHEME) {
+        if (!VIEWPORT_SCHEME && !APP_SCHEME) {
             if (!darkChanged && !paletteChanged) return
             showTheme(nextDark, syncingDialogs = false)
         }
@@ -921,7 +924,7 @@ open class ExactActivity : AudioActivity() {
                 if (h == 0L) return@execute
                 val palette = paletteChanged && themeState.applyToSession(h)
                 val changed = if (VIEWPORT_SCHEME) themeState.requestScheme(dark, palette)
-                    else (darkChanged && Native.setDark(h, dark)) || palette
+                    else ((APP_SCHEME || darkChanged) && Native.setDark(h, dark)) || palette
                 if (changed) drainOwner()
             }
         }
@@ -1142,7 +1145,7 @@ open class ExactActivity : AudioActivity() {
             val frameKind = if (delta.size >= 13) headerBuf.get().toInt() and 0xFF else 1
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
-            val scheme = if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
+            val scheme = if (APP_SCHEME) takeScheme(h) else if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
             val layoutWindow = sized
             postOwnerResult {
                 if (activityDestroyed) return@postOwnerResult
@@ -1299,7 +1302,7 @@ open class ExactActivity : AudioActivity() {
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
-        if (VIEWPORT_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
+        if (VIEWPORT_SCHEME && !APP_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
             postOwnerResult { if (!activityDestroyed) showTheme(scheme, syncingDialogs = false) }
         }
         if (!withheld && settledFlightSeq > 0L) {
@@ -1382,10 +1385,7 @@ open class ExactActivity : AudioActivity() {
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.syncNativeViewHost()
     }
 
-    /**
-     * Synchronize only live editable nodes (`O(#editable * depth)`) via `ExactFieldHost`
-     * (`LLP 1246.000` D4).
-     */
+    /** Synchronize only live editable nodes, in `O(#editable * depth)` (`LLP 1246.000` D4). */
     private fun syncNativeFields() {
         if (::fieldHost.isInitialized) {
             fieldHost.sync(darkMode)

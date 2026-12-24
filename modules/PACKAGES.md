@@ -203,7 +203,10 @@ standard package grant to an origin.
 
 All five targets accept `writeText` as a statement. Only the web also
 supports `readText` and `writeHtml`. The latter sanitizes the HTML,
-writes it and returns the sanitized HTML.
+writes it with a plain-text copy and returns the sanitized HTML. The HTML
+keeps `ruby`, `rt` and `rp` without their attributes. The plain text omits
+the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes as
+`日` into a plain-text field.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -356,13 +359,22 @@ Give the map a width and height. The center uses degrees. Each increase
 of one in `zoom` doubles the scale. Both the requested and reported zoom
 are clamped to the range 0 to 22. MapKit may limit the scale further.
 
+If a card covers the bottom of the map, bind
+`cameraPaddingBottom=(card ? 88 : 0)` for an 88 px card. This lifts the
+logo, legal link and bottom controls and centers the camera in the
+remaining area. Use a nonnegative height in CSS pixels. If the bottom
+34 px of the screen are unsafe, a map that reaches the screen edge
+reserves 122 px. A map ending at the safe edge reserves 88 px. Omit the
+prop or set it to zero to keep only MapKit’s safe insets. See the
+[places example](packages/maps/tests/places/app.contract).
+
 After a pan, pinch or camera update settles, `onregionchange` receives
 the visible `center` and `bounds` along with `zoom`. The bounds have `north`,
 `south`, `east` and `west` in degrees. When the map crosses the
 antimeridian, `east` is less than `west`.
 
-The camera moves only when you change `center` or `zoom`, so filtering
-places preserves a pan. To recenter, bind both values to state, update
+Filtering places or changing the padding preserves a pan. The bounds
+describe the area above the card. To recenter, bind both values to state, update
 them from each settled region, then set them to the starting values.
 
 ### `@exact/media`
