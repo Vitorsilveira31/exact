@@ -54,7 +54,7 @@ pub use grants::kept_names as kept_secret_names;
 /// The Lean backend: a program as a term of `semantics/` (LLP-free; see
 /// `semantics/README.md`).
 pub mod lean;
-pub use exact_module_schema::local::test_permission;
+pub use exact_module_schema::local::{app_owned as app_owned_module, test_permission};
 pub use lowered::{compile_native, compile_path_for_authored_test};
 mod lowered;
 use lowered::{
@@ -141,7 +141,7 @@ pub use manifest::{
 pub use map::{
     binding_declarations, cache_only_image, compile_path_mapped_inline,
     compile_path_mapped_with_omissions, compile_path_mapped_with_omissions_and_warnings,
-    contract_revision, contract_revision_label, paint_row, plan_digest, resting_animations,
+    contract_revision, contract_revision_label, paint_row, plan_digest, unheeded_uses,
     ComponentLocations, DevelopmentLocation, DevelopmentTable, SourceMap,
 };
 pub use module_rust::module_rust;

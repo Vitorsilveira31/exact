@@ -136,6 +136,7 @@ helpers! {
     Finite => include_str!("finite.js"),
     FiniteParts => include_str!("finite-parts.js"),
     Data => include_str!("dataset.js"),
+    Custom => include_str!("custom-properties.js"),
     UtcOffsetAt => include_str!("utc-offset-at.js"),
     ZoneNames => r"function $namedOffset(ms,z){return /^[a-z0-9_+\/-]+$/i.test(z)&&$zones.has(z.toLowerCase())?$utcOffsetAt(ms,z):null}",
     PressRole => concat!(
@@ -277,7 +278,14 @@ impl Helpers {
                     definitions.push_str(&format!("const $zones=new Set('{names}'.split(' '));"));
                     definitions.push_str(helper.source());
                 }
-                Data => definitions.push_str(&super::dataset::definitions()),
+                Data => {
+                    let mut data = super::dataset::definitions();
+                    if self.has(Custom) {
+                        use crate::events::Template;
+                        data.before("name.length-5", "name.startsWith('--')?name.length:")?;
+                    }
+                    definitions.push_str(&data);
+                }
                 PressRole => definitions.push_str(&crate::press_keys::live_role()),
                 Range => {
                     let limited = self.has(RangeLimit);

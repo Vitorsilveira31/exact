@@ -597,6 +597,47 @@ assert.deepEqual(walk(root), ['Show', 'Ready', 'Ready']);
 }
 
 #[test]
+fn cold_split_only_sizes_the_last_visit_in_the_first_column() {
+    use super::{split::append_cold_split_attrs, Plan};
+    use exact_core_engine::project_static_snapshot_at;
+
+    let source = r#"routes nav:
+  folders "/" ?folder: uint = 1 split width=240 minWidth=600:
+    note "/note"
+component App:
+  view:
+    text top(nav).url
+"#;
+    let raw = contract::compile(source).unwrap();
+    let routes = exact_core_route::Routes::new(&raw).unwrap();
+    let table = &routes.table;
+    let (mut router, _) = table.launch("/", false);
+    for url in ["/?folder=2", "/note"] {
+        let (next, refusal) = exact_route::push(table, router, url);
+        assert!(refusal.is_none());
+        router = next;
+    }
+    let slots = [("nav", routes.value(&router))];
+    let snapshot = project_static_snapshot_at(&raw, "/note", None, &slots).unwrap();
+    let plan = Plan::new(&raw);
+    for (visit, col, list) in [("0", 0, false), ("1", 0, true), ("2", 1, false)] {
+        let mut attrs = String::new();
+        append_cold_split_attrs(
+            &plan,
+            &snapshot,
+            Some(visit),
+            false,
+            col == 0,
+            None,
+            &mut attrs,
+        );
+        let column = format!(r#"data-route-col="{col}""#);
+        assert!(attrs.contains(&column), "{attrs}");
+        assert_eq!(attrs.contains("data-route-list"), list, "{attrs}");
+    }
+}
+
+#[test]
 fn shared_buttons_read_their_arguments_only_on_the_selected_route() {
     let source = r#"routes nav:
   home "/" render=build
