@@ -183,14 +183,18 @@ fn implementation(
     id: &str,
     target: Target,
     files: Vec<PathBuf>,
+    library: &BTreeSet<PathBuf>,
 ) -> Result<String, String> {
     let mut digest = Sha256::new();
     let root = Path::new("modules").join(slug(id)?);
     let provider = root.join(target.as_str());
     let shared = root.join("apple");
     for file in files {
-        let path = file.strip_prefix(app).map_err(|e| e.to_string())?;
-        if !path.starts_with(&provider) && !(target.is_apple() && path.starts_with(&shared)) {
+        let path = relative(app, &file);
+        if !path.starts_with(&provider)
+            && !(target.is_apple() && path.starts_with(&shared))
+            && !library.contains(&file)
+        {
             continue;
         }
         let name = path
@@ -209,6 +213,21 @@ fn implementation(
         }
     }
     Ok(format!("{:x}", digest.finalize()))
+}
+
+/// Name a file by its place beside the app, which two checkouts share.
+fn relative(app: &Path, file: &Path) -> PathBuf {
+    let common = app
+        .components()
+        .zip(file.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = app.components().skip(common).map(|_| Path::new(".."));
+    let down = file
+        .components()
+        .skip(common)
+        .map(|c| Path::new(c.as_os_str()));
+    up.chain(down).collect()
 }
 
 // SwiftPM locks the combined graph once. Dropping a library may remove
@@ -316,7 +335,12 @@ fn selected_release(
             uses_swift_sdk |= files.iter().any(|file| file.starts_with(&sdk));
         }
         let pkg = id.to_string();
-        let mut implementation = implementation(&app, id, target, files)?;
+        let library = if rust::selected(&unit.schema, target) {
+            rust::inputs(&app.join("modules").join(slug(id)?))?
+        } else {
+            BTreeSet::new()
+        };
+        let mut implementation = implementation(&app, id, target, files, &library)?;
         if let Some(xml) = &approvals {
             implementation = crate::digest::sha256_hex(&[implementation.as_bytes(), xml].concat());
         }

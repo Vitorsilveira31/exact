@@ -1,0 +1,301 @@
+//! A provider written in Rust beside the platform folders (LLP 1172.008.003 D3).
+use super::*;
+use toml::{Table, Value as Toml};
+
+const FOLDER: &str = "rust";
+/// The file that a host selects when the package has none in the host's own folder.
+pub const ENTRY: &str = "rust/lib.rs";
+
+/// Whether `schema` selected the Rust provider for `target`.
+pub fn selected(schema: &ModuleSchema, target: Target) -> bool {
+    schema
+        .slices
+        .iter()
+        .filter_map(|slice| slice.adapter_sources(target))
+        .flatten()
+        .any(|path| path == ENTRY)
+}
+
+/// Every file that decides what the provider under `root` compiles to: its folder, each crate
+/// that it reaches by `path`, Cargo's configuration and the toolchain file. `Cargo.lock` pins the
+/// other crates.
+pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    let mut files = BTreeSet::new();
+    if !root.join(ENTRY).try_exists().map_err(|e| e.to_string())? {
+        return Ok(files);
+    }
+    let dir = absolute(&child(root, FOLDER)?)?;
+    tree(&dir, &mut files, 0, true)?;
+    let mut crates = Vec::new();
+    if let Some(mut manifest) = provider_manifest(&dir)? {
+        files.insert(child(&dir, "Cargo.lock").map_err(|_| {
+            format!(
+                "{0}/Cargo.toml needs a lock. Run cargo generate-lockfile --manifest-path {0}/Cargo.toml",
+                dir.display()
+            )
+        })?);
+        crates = local_crates(&dir, &mut manifest, &mut files)?;
+    }
+    let mut seen = BTreeSet::from([dir.clone()]);
+    while let Some(next) = crates.pop() {
+        let dir = absolute(&next)?;
+        if !seen.insert(dir.clone()) {
+            continue;
+        }
+        tree(&dir, &mut files, 0, false)?;
+        let mut manifest = read(&dir)?;
+        manifest.remove("patch");
+        crates.extend(local_crates(&dir, &mut manifest, &mut files)?);
+    }
+    // Cargo runs in the provider's folder, where these files of each folder above it apply too.
+    let home = home(&dir, &files)?;
+    for folder in dir.ancestors().skip(1) {
+        let above = [
+            ".cargo/config.toml",
+            ".cargo/config",
+            "rust-toolchain.toml",
+            "rust-toolchain",
+        ]
+        .map(|name| folder.join(name));
+        files.extend(above.into_iter().filter(|file| file.is_file()));
+        if folder == home {
+            break;
+        }
+    }
+    Ok(files)
+}
+
+/// The nearest folder that holds the app and all the `inputs` of its provider in `dir`.
+/// What is above it belongs to the computer.
+pub fn home(dir: &Path, inputs: &BTreeSet<PathBuf>) -> Result<PathBuf, String> {
+    absolute(dir)?
+        .ancestors()
+        .skip(3)
+        .find(|folder| inputs.iter().all(|file| file.starts_with(folder)))
+        .map(Path::to_owned)
+        .ok_or_else(|| format!("{} and its crates share no folder", dir.display()))
+}
+
+/// The manifest that builds the provider in `dir` from another folder, as the static library
+/// `name` whose root is `entry.rs`. The package and its dependencies keep the names in the lock.
+pub fn staged_manifest(dir: &Path, name: &str) -> Result<String, String> {
+    let mut manifest = provider_manifest(dir)?.unwrap_or_else(|| {
+        toml::toml! {
+            [package]
+            name = "provider"
+            version = "0.0.0"
+            edition = "2021"
+        }
+    });
+    for targets in ["bin", "bench", "example", "test"] {
+        manifest.remove(targets);
+    }
+    dependencies(&mut manifest, &mut |_, _, entry| {
+        if let Some(path) = entry.get_mut("path") {
+            let absolute = dir.join(path.as_str().ok_or("a dependency's path is a string")?);
+            *path = Toml::String(utf8(&absolute)?.into());
+        }
+        Ok(())
+    })?;
+    manifest.insert(
+        "lib".into(),
+        Toml::Table(toml::toml! {
+            name = name
+            path = "entry.rs"
+            crate-type = ["staticlib"]
+        }),
+    );
+    let workspace = manifest
+        .entry("workspace")
+        .or_insert_with(|| Toml::Table(Table::new()));
+    if let Some(table) = workspace.as_table_mut() {
+        for packages in ["members", "default-members", "exclude"] {
+            table.remove(packages);
+        }
+    }
+    toml::to_string(&manifest).map_err(|e| e.to_string())
+}
+
+fn read(dir: &Path) -> Result<Table, String> {
+    let file = dir.join("Cargo.toml");
+    fs::read_to_string(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|text| toml::from_str(&text).map_err(|e| e.to_string()))
+        .map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// The provider's own manifest. The build moves it, so it cannot depend on where it was.
+fn provider_manifest(dir: &Path) -> Result<Option<Table>, String> {
+    if !dir.join("Cargo.toml").exists() {
+        return Ok(None);
+    }
+    child(dir, "Cargo.toml")?;
+    let manifest = read(dir)?;
+    let package = manifest.get("package").and_then(Toml::as_table);
+    let refusal = if package.is_none() {
+        "needs a [package]"
+    } else if package.is_some_and(|p| p.contains_key("workspace"))
+        || (!manifest.contains_key("workspace") && inherits(&Toml::Table(manifest.clone())))
+    {
+        "cannot inherit from a workspace. Write the value here"
+    } else if match package.and_then(|p| p.get("build")) {
+        Some(script) => script.as_bool() != Some(false),
+        None => dir.join("build.rs").exists(),
+    } {
+        "cannot run a build script. Move it to a crate that this one depends on"
+    } else {
+        return Ok(Some(manifest));
+    };
+    Err(format!("{}/Cargo.toml {refusal}", dir.display()))
+}
+
+/// Call `visit` with the table, name and value of each dependency that can be a local crate.
+fn dependencies(
+    manifest: &mut Table,
+    visit: &mut dyn FnMut(&str, &str, &mut Toml) -> Result<(), String>,
+) -> Result<(), String> {
+    const KINDS: [&str; 3] = ["dependencies", "build-dependencies", "dev-dependencies"];
+    let mut tables = Vec::new();
+    for (key, value) in manifest.iter_mut() {
+        let Some(table) = value.as_table_mut() else {
+            continue;
+        };
+        match key.as_str() {
+            "target" => {
+                for value in table.iter_mut().filter_map(|(_, v)| v.as_table_mut()) {
+                    tables.extend(
+                        value
+                            .iter_mut()
+                            .filter(|(kind, _)| KINDS.contains(&kind.as_str())),
+                    );
+                }
+            }
+            "workspace" => tables.extend(table.iter_mut().filter(|(kind, _)| *kind == KINDS[0])),
+            "patch" => tables.extend(table.iter_mut()),
+            kind if KINDS.contains(&kind) => {
+                for (name, entry) in table.iter_mut() {
+                    visit(kind, name, entry)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    for (kind, table) in tables {
+        for (name, entry) in table.as_table_mut().into_iter().flatten() {
+            visit(kind, name, entry)?;
+        }
+    }
+    Ok(())
+}
+
+/// The folders of the crates that the crate in `dir` builds with.
+fn local_crates(
+    dir: &Path,
+    manifest: &mut Table,
+    files: &mut BTreeSet<PathBuf>,
+) -> Result<Vec<PathBuf>, String> {
+    let (root, shared) = if inherits(&Toml::Table(manifest.clone())) {
+        let (root, shared) = workspace(dir, manifest)?;
+        files.insert(root.join("Cargo.toml"));
+        (root, shared)
+    } else {
+        (dir.to_owned(), Table::new())
+    };
+    let mut found = Vec::new();
+    dependencies(manifest, &mut |kind, name, entry| {
+        let (base, entry) = match entry.get("workspace") {
+            Some(_) => match shared.get("dependencies").and_then(|d| d.get(name)) {
+                Some(entry) => (root.as_path(), entry),
+                None => return Ok(()),
+            },
+            None => (dir, &*entry),
+        };
+        if let (false, Some(path)) = (
+            kind == "dev-dependencies",
+            entry.get("path").and_then(Toml::as_str),
+        ) {
+            found.push(base.join(path));
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// The folder and `[workspace]` table that the crate in `dir` inherits from.
+fn workspace(dir: &Path, manifest: &Table) -> Result<(PathBuf, Table), String> {
+    let shared = |manifest: &Table| manifest.get("workspace").and_then(Toml::as_table).cloned();
+    if let Some(table) = shared(manifest) {
+        return Ok((dir.to_owned(), table));
+    }
+    let named = manifest
+        .get("package")
+        .and_then(|p| p.get("workspace"))
+        .and_then(Toml::as_str)
+        .map(|path| dir.join(path));
+    let above = dir.ancestors().skip(1).map(Path::to_owned);
+    for root in named.into_iter().chain(above) {
+        if root.join("Cargo.toml").exists() {
+            if let Some(table) = shared(&read(&root)?) {
+                return Ok((absolute(&root)?, table));
+            }
+        }
+    }
+    Err(format!(
+        "{}/Cargo.toml inherits from a workspace that is not above it",
+        dir.display()
+    ))
+}
+
+fn inherits(value: &Toml) -> bool {
+    match value {
+        Toml::Table(table) => {
+            table.get("workspace").and_then(Toml::as_bool) == Some(true)
+                || table.values().any(inherits)
+        }
+        _ => false,
+    }
+}
+
+/// The files of one crate. Another package inside its folder is not part of it, and neither
+/// are the targets that only its own tests build. Take a `whole` folder with those as well,
+/// because a provider can keep vendored crates in its own.
+fn tree(dir: &Path, files: &mut BTreeSet<PathBuf>, depth: u8, whole: bool) -> Result<(), String> {
+    if depth >= 64 {
+        return Err(format!("{} is too deep", dir.display()));
+    }
+    for entry in dir
+        .read_dir()
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+    {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let name = utf8(&path)?.rsplit(['/', '\\']).next().unwrap_or_default();
+        if (name.starts_with('.') && name != ".cargo")
+            || matches!((depth, name), (0, "target" | "Cargo.lock"))
+        {
+            continue;
+        }
+        // The build names a file that Cargo read and this list lacks, such as a broken link.
+        let Ok(info) = fs::metadata(&path) else {
+            continue;
+        };
+        if info.is_file() {
+            files.insert(path);
+        } else if whole
+            || !path.join("Cargo.toml").exists()
+                && !matches!((depth, name), (0, "tests" | "benches" | "examples"))
+        {
+            tree(&path, files, depth + 1, whole)?;
+        }
+    }
+    Ok(())
+}
+
+fn absolute(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn utf8(path: &Path) -> Result<&str, String> {
+    path.to_str()
+        .ok_or_else(|| format!("{} is not UTF-8", path.display()))
+}

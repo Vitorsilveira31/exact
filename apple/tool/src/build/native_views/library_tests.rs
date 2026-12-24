@@ -1,0 +1,360 @@
+use super::*;
+use crate::strings;
+use std::{
+    ffi::c_void,
+    sync::{
+        mpsc::{channel, Receiver, Sender},
+        Mutex,
+    },
+};
+use worker::{Context, Fields, Json, Reply, Service};
+
+#[allow(dead_code)]
+#[path = "../../../../native-views/module_worker.rs"]
+mod worker;
+
+type Answered = (u32, String);
+
+unsafe extern "C" fn answer(owner: *mut c_void, status: u32, bytes: *const u8, length: usize) {
+    let sender = unsafe { Box::from_raw(owner.cast::<Sender<Answered>>()) };
+    let text = unsafe { std::slice::from_raw_parts(bytes, length) };
+    let _ = sender.send((status, String::from_utf8(text.to_vec()).unwrap()));
+}
+
+fn send(worker: u64, ticket: u64, operation: &str, fields: &str) -> Receiver<Answered> {
+    let (sender, receiver) = channel();
+    let owner = Box::into_raw(Box::new(sender)).cast();
+    let reply = unsafe { Reply::new(owner, answer) };
+    worker::call(worker, ticket, operation.into(), fields.into(), reply);
+    receiver
+}
+
+/// Tells the test that a call began, then waits until the test cancels it.
+static STARTED: Mutex<Option<Sender<()>>> = Mutex::new(None);
+
+#[derive(Default)]
+struct Provider {
+    calls: u32,
+}
+
+impl Service for Provider {
+    fn invoke(
+        &mut self,
+        context: &Context,
+        operation: &str,
+        fields: &Fields,
+    ) -> Result<Json, String> {
+        self.calls += 1;
+        match operation {
+            "count" => Ok(f64::from(self.calls).into()),
+            "echo" => {
+                let fields = Json::Object(fields.clone());
+                let mut record = Json::Object(Default::default());
+                record["label"] = fields["label"].clone();
+                record["folder"] = context.data_dir()?.display().to_string().into();
+                Ok(record)
+            }
+            "wait" => {
+                STARTED.lock().unwrap().take().unwrap().send(()).unwrap();
+                while !context.cancelled() {
+                    std::thread::yield_now();
+                }
+                Err("stopped".into())
+            }
+            "infinite" => Ok(f64::INFINITY.into()),
+            "panic" => panic!("a provider's bug"),
+            other => Err(format!("no {other}")),
+        }
+    }
+}
+
+#[test]
+fn a_provider_keeps_its_state_and_answers_in_order() {
+    let worker = worker::open::<Provider>("/data/modules/meter".into());
+    let other = worker::open::<Provider>("/data/modules/meter".into());
+    let calls: Vec<_> = (1..=3).map(|n| send(worker, n, "count", "{}")).collect();
+    let answers: Vec<_> = calls.iter().map(|call| call.recv().unwrap().1).collect();
+    assert_eq!(answers, ["1", "2", "3"]);
+    assert_eq!(send(other, 1, "count", "{}").recv().unwrap().1, "1");
+    let echo = send(
+        worker,
+        4,
+        "echo",
+        r#" { "label" : "a\"\\\n\u00e9\ud83d\ude00é" , "n":-1.5e3, "b":true } "#,
+    );
+    assert_eq!(
+        echo.recv().unwrap(),
+        (
+            worker::ANSWERED,
+            r#"{"folder":"/data/modules/meter","label":"a\"\\\u000aé😀é"}"#.into()
+        )
+    );
+    assert_eq!(
+        send(worker, 5, "erase", "{}").recv().unwrap(),
+        (worker::REFUSED, "no erase".into())
+    );
+    for (operation, fields, reason) in [
+        ("count", "{", "invalid module arguments"),
+        (
+            "echo",
+            r#"{"label":"\ud83d\ue000"}"#,
+            "invalid module arguments",
+        ),
+        ("infinite", "{}", "invalid number in the result"),
+    ] {
+        let refused = send(worker, 6, operation, fields).recv().unwrap();
+        assert_eq!(refused, (worker::REFUSED, reason.into()));
+    }
+    let absent = send(worker, 7, "echo", "{}").recv().unwrap().1;
+    assert!(absent.ends_with(r#""label":null}"#), "{absent}");
+    worker::close(worker);
+    worker::close(other);
+}
+
+#[test]
+fn closing_cancels_the_running_call_and_refuses_the_rest() {
+    let worker = worker::open::<Provider>(PathBuf::new());
+    let (sender, started) = channel();
+    *STARTED.lock().unwrap() = Some(sender);
+    let running = send(worker, 1, "wait", "{}");
+    started.recv().unwrap();
+    let waiting: Vec<_> = (2..=32).map(|n| send(worker, n, "count", "{}")).collect();
+    assert_eq!(
+        send(worker, 33, "count", "{}").recv().unwrap().0,
+        worker::BUSY
+    );
+    worker::close(worker);
+    assert_eq!(running.recv().unwrap(), (worker::REFUSED, "stopped".into()));
+    for call in waiting {
+        assert_eq!(
+            call.recv().unwrap(),
+            (worker::REFUSED, "provider retired".into())
+        );
+    }
+    assert_eq!(
+        send(worker, 34, "count", "{}").recv().unwrap().0,
+        worker::REFUSED
+    );
+}
+
+#[test]
+fn a_panic_fails_its_call_and_every_later_one() {
+    let worker = worker::open::<Provider>(PathBuf::new());
+    let panicked = send(worker, 1, "panic", "{}").recv().unwrap();
+    assert_eq!(panicked, (worker::REFUSED, "provider panicked".into()));
+    let later = send(worker, 2, "count", "{}").recv().unwrap();
+    assert_eq!(later, (worker::REFUSED, "provider retired".into()));
+    worker::close(worker);
+}
+
+/// An app with one Rust module, `local/<name>`, whose only operation reads a label.
+fn library(app: &Path, name: &str, provider: &str) -> Library {
+    let dir = app.join("modules").join(name);
+    let declaration = "module:\n  async read(label: string) -> string\n";
+    let manifest = format!(
+        r#"{{"app":{{"name":"Meter","id":"org.example.meter"}},"packages":["local/{name}"]}}"#
+    );
+    fs::create_dir_all(dir.join("rust")).unwrap();
+    fs::write(app.join("app.json"), manifest).unwrap();
+    fs::copy(
+        crate::root().join("rust-toolchain.toml"),
+        app.join("rust-toolchain.toml"),
+    )
+    .unwrap();
+    fs::write(dir.join("module.contract"), declaration).unwrap();
+    fs::write(dir.join("rust/lib.rs"), provider).unwrap();
+    let schema = local::interface(app, &format!("local/{name}")).unwrap();
+    let inputs = local::rust::inputs(&dir).unwrap();
+    Library::new(&schema, dir.join("rust"), inputs).unwrap()
+}
+
+const PROVIDER: &str = r#"
+use super::api::{Context, Operations, ReadArgs};
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn read(&mut self, _: &Context, args: ReadArgs) -> Result<String, String> {
+        assert_ne!(args.label, "panic");
+        Ok(format!("NAME: {}", args.label))
+    }
+}
+"#;
+
+#[cfg(target_os = "macos")]
+const HOST: &str = r#"
+#include "calls.h"
+#include <dispatch/dispatch.h>
+#include <stdio.h>
+#include <string.h>
+int cpp(void);
+int objc(void);
+static void reply(void *done, uint32_t status, const uint8_t *text, size_t length) {
+  printf("%u %.*s\n", status, (int)length, text);
+  dispatch_semaphore_signal(done);
+}
+static void call(void (*call)(uint64_t, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t,
+                              void *, void (*)(void *, uint32_t, const uint8_t *, size_t)),
+                 uint64_t worker, const char *fields) {
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  call(worker, 1, (const uint8_t *)"read", 4, (const uint8_t *)fields, strlen(fields), done, reply);
+  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+}
+int main(void) {
+  uint64_t first = exact_module_LocalFirst_open(NULL, 0);
+  uint64_t second = exact_module_LocalSecond_open(NULL, 0);
+  call(exact_module_LocalFirst_call, first, "{\"label\":\"a\"}");
+  call(exact_module_LocalSecond_call, second, "{\"label\":\"b\"}");
+  call(exact_module_LocalSecond_call, second, "{\"label\":\"panic\"}");
+  call(exact_module_LocalFirst_call, first, "{\"label\":\"c\"}");
+  call(exact_module_LocalFirst_call, first, "{\"label\":\"panic\"}");
+  exact_module_LocalFirst_close(first);
+  exact_module_LocalSecond_close(second);
+  printf("%d %d\n", cpp(), objc());
+}
+"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn rust_providers_join_an_app_with_other_unwinders() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    let path = |name: &str| app.join(name).display().to_string();
+    let target = "aarch64-apple-darwin";
+    let mut header = String::new();
+    let mut args = vec!["clang".to_owned(), "-O1".into(), "-lc++".into()];
+    for (name, module) in [("first", "LocalFirst"), ("second", "LocalSecond")] {
+        let library = library(app, name, &PROVIDER.replace("NAME", name));
+        let (archive, libraries) = library.archive(module, app, target, "13.0").unwrap();
+        let object = app.join(name).with_extension("o");
+        isolate(&archive, target, "13.0", module, &object).unwrap();
+        // The app's own Rust core brings a third standard library.
+        let core = ["-u", UNWINDER, "-exported_symbol", UNWINDER];
+        world::prelink(&archive, target, Some("13.0"), &core, &app.join("core.o")).unwrap();
+        let contents = fs::read(&object).unwrap();
+        let contains = |text: &str| contents.windows(text.len()).any(|w| w == text.as_bytes());
+        assert!(contains(&format!("modules/{name}/rust/lib.rs")));
+        assert!(!contains(&app.file_name().unwrap().to_string_lossy()));
+        assert!(!contains(&std::env::var("HOME").unwrap()));
+        let exports = crate::run(
+            "xcrun",
+            &strings(&["nm", "-gUj", &path(&format!("{name}.o"))]),
+        );
+        let mut expected = ["call", "cancel", "close", "open"]
+            .map(|call| format!("_exact_module_{module}_{call}"))
+            .to_vec();
+        expected.push(UNWINDER.into());
+        expected.sort();
+        assert_eq!(exports.unwrap().lines().collect::<Vec<_>>(), expected);
+        header.push_str(&HEADER.replace("ModuleName", module));
+        args.push(object.display().to_string());
+        args.extend(libraries);
+    }
+    for (name, source) in [
+        ("calls.h", header.as_str()),
+        ("host.c", HOST),
+        (
+            "cpp.cc",
+            "#include <stdexcept>
+struct Count { int *n; ~Count() { *n += 1; } };
+extern \"C\" int cpp(void) {
+  int n = 4;
+  try { Count count{&n}; throw std::runtime_error(\"\"); } catch (const std::exception &) {}
+  return n;
+}",
+        ),
+        (
+            "objc.m",
+            "#import <Foundation/Foundation.h>
+int objc(void) {
+  @try { [NSException raise:@\"a\" format:@\"b\"]; } @catch (NSException *error) { return 6; }
+  return 0;
+}",
+        ),
+    ] {
+        fs::write(app.join(name), source).unwrap();
+        if !name.ends_with(".h") {
+            args.push(path(name));
+        }
+    }
+    args.push(path("core.o"));
+    args.extend(strings(&["-framework", "Foundation", "-o", &path("host")]));
+    crate::run("xcrun", &args).unwrap();
+    assert_eq!(
+        crate::run(&path("host"), &[]).unwrap().trim_end(),
+        "0 \"first: a\"\n0 \"second: b\"\n1 provider panicked\n0 \"first: c\"\n1 provider panicked\n5 6"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: compiles a Rust provider and its Swift with Xcode"]
+fn a_rust_provider_compiles_with_its_swift_for_the_simulator() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    library(app, "first", PROVIDER);
+    let entry = app.join("app.contract");
+    fs::write(
+        &entry,
+        r#"use read from "local/first"
+component App:
+  mutation answer as shape string
+  action start:
+    send answer = read(label="a")
+  view:
+    button "Read" press=start
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let packages = super::super::local::ios(&plan, app).unwrap();
+    let sdk_name = "iphonesimulator";
+    let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let ctx = Build {
+        out: out.path(),
+        cache: out.path(),
+        resources: out.path(),
+        sdk: sdk.trim(),
+        sdk_name,
+        triple: "arm64-apple-ios17.0-simulator",
+        has_exact_modules: false,
+    };
+    let link = packages.attach(&ctx, &mut Vec::new()).unwrap();
+    assert!(link.iter().any(|arg| arg.ends_with("LocalFirstRust.o")));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_provider_reads_only_files_that_the_release_covers() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    fs::write(app.join("notes.txt"), "outside").unwrap();
+    let reads = |path: &str| {
+        let text = format!("&(args.label + include_str!({path:?}))");
+        let library = library(
+            app,
+            "notes",
+            &PROVIDER.replace("args.label)", &format!("{text})")),
+        );
+        library.archive("LocalNotes", app, "aarch64-apple-darwin", "13.0")
+    };
+    let error = reads("../../../notes.txt").unwrap_err();
+    assert!(
+        error.contains("notes.txt, which its crates do not contain"),
+        "{error}"
+    );
+    fs::write(app.join("modules/notes/rust/notes.txt"), "inside").unwrap();
+    reads("notes.txt").unwrap();
+}
+
+#[test]
+fn a_build_record_names_each_file_it_read() {
+    let record = "/out/lib.a: /app/my\\ module/lib.rs /app/data.json\n\n/app/data.json:\n";
+    let files: Vec<_> = recorded(record).collect();
+    assert_eq!(
+        files,
+        ["/app/my module/lib.rs", "/app/data.json"].map(PathBuf::from)
+    );
+}

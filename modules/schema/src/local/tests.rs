@@ -1,3 +1,4 @@
+mod rust;
 use super::*;
 use std::fs;
 

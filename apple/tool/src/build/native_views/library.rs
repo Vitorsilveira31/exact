@@ -1,0 +1,368 @@
+//! Builds an app's Rust provider and connects it to the module's Swift (LLP 1172.008.003 D3).
+use super::local::Build;
+use crate::build::{core_product, world};
+use crate::tool_command;
+use exact_module_schema::{codegen, local, ModuleSchema};
+use sha2::{Digest, Sha256};
+use std::{
+    borrow::Cow,
+    collections::BTreeSet,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    process::Stdio,
+};
+
+const SWIFT: &str = include_str!("../../../../native-views/ModuleWorker.swift");
+const WORKER: &str = include_str!("../../../../native-views/module_worker.rs");
+
+const HEADER: &str = "\
+#include <stddef.h>
+#include <stdint.h>
+uint64_t exact_module_ModuleName_open(const uint8_t *folder, size_t length);
+void exact_module_ModuleName_call(uint64_t worker, uint64_t ticket, const uint8_t *operation, size_t operation_length, const uint8_t *fields, size_t fields_length, void *owner, void (*reply)(void *owner, uint32_t status, const uint8_t *bytes, size_t length));
+void exact_module_ModuleName_cancel(uint64_t worker, uint64_t ticket);
+void exact_module_ModuleName_close(uint64_t worker);
+";
+
+/// The root of the crate that Cargo builds. The provider keeps its own path in diagnostics.
+const ENTRY: &str = r#"#[allow(dead_code)]
+mod api;
+#[path = "ModuleSource"]
+mod implementation;
+#[allow(dead_code)]
+mod worker;
+
+use std::{ffi::c_void, slice};
+
+unsafe fn text(bytes: *const u8, length: usize) -> String {
+    if bytes.is_null() {
+        return String::new();
+    }
+    String::from_utf8_lossy(unsafe { slice::from_raw_parts(bytes, length) }).into_owned()
+}
+
+#[unsafe(export_name = "exact_module_ModuleName_open")]
+unsafe extern "C" fn open(folder: *const u8, length: usize) -> u64 {
+    worker::open::<api::Provider>(unsafe { text(folder, length) }.into())
+}
+
+#[unsafe(export_name = "exact_module_ModuleName_call")]
+unsafe extern "C" fn call(
+    worker: u64,
+    ticket: u64,
+    operation: *const u8,
+    operation_length: usize,
+    fields: *const u8,
+    fields_length: usize,
+    owner: *mut c_void,
+    reply: worker::Answer,
+) {
+    unsafe {
+        worker::call(
+            worker,
+            ticket,
+            text(operation, operation_length),
+            text(fields, fields_length),
+            worker::Reply::new(owner, reply),
+        )
+    }
+}
+
+#[unsafe(export_name = "exact_module_ModuleName_cancel")]
+extern "C" fn cancel(worker: u64, ticket: u64) {
+    worker::cancel(worker, ticket)
+}
+
+#[unsafe(export_name = "exact_module_ModuleName_close")]
+extern "C" fn close(worker: u64) {
+    worker::close(worker)
+}
+"#;
+
+pub(super) struct Library {
+    /// The folder of `lib.rs`.
+    directory: PathBuf,
+    api: String,
+    inputs: BTreeSet<PathBuf>,
+}
+
+/// What the app's link and the module's Swift need from a built library.
+pub(super) struct Built {
+    pub(super) link: Vec<String>,
+    pub(super) interface: PathBuf,
+}
+
+impl Library {
+    pub(super) fn new(
+        schema: &ModuleSchema,
+        directory: PathBuf,
+        inputs: BTreeSet<PathBuf>,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            directory,
+            api: codegen::generate_ios_rust(schema)?,
+            inputs,
+        })
+    }
+
+    pub(super) fn source(&self) -> PathBuf {
+        self.directory.join("lib.rs")
+    }
+
+    fn package(&self) -> Cow<'_, str> {
+        let folder = self.directory.parent().and_then(Path::file_name);
+        folder.unwrap_or_default().to_string_lossy()
+    }
+
+    pub(super) fn swift(&self, module: &str, class: &str) -> String {
+        SWIFT
+            .replace("ModuleName", module)
+            .replace("ModuleClass", class)
+            .replace("module-folder", &self.package())
+    }
+
+    pub(super) fn build(&self, module: &str, ctx: &Build<'_>) -> Result<Built, String> {
+        let target = match ctx.sdk_name {
+            "iphoneos" => "aarch64-apple-ios",
+            "iphonesimulator" => "aarch64-apple-ios-sim",
+            other => return Err(format!("no Rust target for the {other} SDK")),
+        };
+        let minimum = ctx
+            .triple
+            .trim_start_matches("arm64-apple-ios")
+            .trim_end_matches("-simulator");
+        let interface = ctx.out.join(format!("{module}Rust"));
+        fs::create_dir_all(&interface).map_err(|e| e.to_string())?;
+        keep(
+            &interface.join("module.modulemap"),
+            &format!("module {module}Rust {{ header \"calls.h\" }}\n"),
+        )?;
+        keep(
+            &interface.join("calls.h"),
+            &HEADER.replace("ModuleName", module),
+        )?;
+        // Another app that shares this cache can have a module of the same name.
+        let app = self.directory.ancestors().nth(3).unwrap_or(&self.directory);
+        let key = Sha256::digest(app.as_os_str().as_encoded_bytes()).into();
+        let (cache, _lease) = exact_native_cache::workspace(&ctx.cache.join("rust"), key, 4)
+            .map_err(|e| format!("{}: {e}", ctx.cache.display()))?;
+        let (archive, libraries) = self.archive(module, &cache, target, minimum)?;
+        let object = ctx.out.join(format!("{module}Rust.o"));
+        isolate(&archive, target, minimum, module, &object)?;
+        let mut link = vec![object.display().to_string()];
+        link.extend(libraries);
+        Ok(Built { link, interface })
+    }
+
+    /// Build in a folder that outlives this app's staging, so Cargo repeats only what changed.
+    fn archive(
+        &self,
+        module: &str,
+        cache: &Path,
+        target: &str,
+        minimum: &str,
+    ) -> Result<(PathBuf, Vec<String>), String> {
+        let name = format!("exact_{}", self.package().replace('-', "_"));
+        let stage = cache.join(module);
+        fs::create_dir_all(&stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+        // Cargo runs in the provider's folder, where its toolchain file and configuration are.
+        let stage = stage.canonicalize().map_err(|e| e.to_string())?;
+        let source = self.source().canonicalize().map_err(|e| e.to_string())?;
+        let quoted = format!("{:?}", source.display().to_string());
+        keep(
+            &stage.join("Cargo.toml"),
+            &local::rust::staged_manifest(&self.directory, &name)?,
+        )?;
+        keep(
+            &stage.join("entry.rs"),
+            &ENTRY
+                .replace("ModuleName", module)
+                .replace("\"ModuleSource\"", &quoted),
+        )?;
+        keep(&stage.join("api.rs"), &self.api)?;
+        keep(&stage.join("worker.rs"), WORKER)?;
+        let mut cargo = tool_command("cargo");
+        for name in [
+            "RUSTFLAGS",
+            "CARGO_ENCODED_RUSTFLAGS",
+            "RUSTC_WRAPPER",
+            "RUSTC_WORKSPACE_WRAPPER",
+            "RUSTUP_TOOLCHAIN",
+        ] {
+            cargo.env_remove(name);
+        }
+        cargo
+            .current_dir(&self.directory)
+            .args(["rustc", "--lib", "--release", "--target", target])
+            .args(["--message-format=json-render-diagnostics", "--config"])
+            .arg("profile.release.panic=\"unwind\"")
+            .arg("--config")
+            .arg(format!("build.rustflags={}", self.shorter_paths()?))
+            .arg("--manifest-path")
+            .arg(stage.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(stage.with_file_name("target"))
+            .env("IPHONEOS_DEPLOYMENT_TARGET", minimum)
+            .stderr(Stdio::inherit());
+        if self.directory.join("Cargo.toml").exists() {
+            let lock = fs::read_to_string(self.directory.join("Cargo.lock"));
+            keep(&stage.join("Cargo.lock"), &lock.map_err(|e| e.to_string())?)?;
+            cargo.arg("--locked");
+        }
+        let libraries = stage.join("libraries.txt");
+        cargo.arg("--").arg(format!(
+            "--print=native-static-libs={}",
+            libraries.display()
+        ));
+        let output = cargo.output().map_err(|e| match e.kind() {
+            ErrorKind::NotFound => format!(
+                "{} needs Rust. Install it from https://rustup.rs and run rustup target add {target}",
+                self.directory.display()
+            ),
+            _ => format!("cannot run cargo: {e}"),
+        })?;
+        if !output.status.success() {
+            return Err(format!(
+                "{} did not build for {target} (Cargo's output is above)",
+                self.directory.display()
+            ));
+        }
+        let messages = String::from_utf8_lossy(&output.stdout);
+        let archive = core_product::artifact_archive(&messages, &name)
+            .ok_or("Cargo did not report the provider's library")?;
+        self.check_inputs(&archive.with_extension("d"), &stage)?;
+        let libraries = fs::read_to_string(&libraries)
+            .map_err(|e| format!("{}: {e}", libraries.display()))?
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        Ok((archive, libraries))
+    }
+
+    /// The flags that keep the developer's folders out of the app. Rust writes the path of a
+    /// source beside each check that can panic.
+    fn shorter_paths(&self) -> Result<serde_json::Value, String> {
+        let sources = local::rust::home(&self.directory, &self.inputs)?;
+        let flag = |from: &Path, to| format!("--remap-path-prefix={}={to}", from.display());
+        // The crates that Cargo downloads and Rust's own sources are under the home folder.
+        let home = std::env::var_os("HOME").map(|home| flag(Path::new(&home), "~"));
+        // The last flag that fits wins.
+        Ok(home.into_iter().chain([flag(&sources, "")]).collect())
+    }
+
+    /// The app's release records what the provider builds from, so Cargo may read nothing else.
+    fn check_inputs(&self, record: &Path, stage: &Path) -> Result<(), String> {
+        let text = fs::read_to_string(record).map_err(|e| format!("{}: {e}", record.display()))?;
+        let known: BTreeSet<_> = self
+            .inputs
+            .iter()
+            .filter_map(|path| path.canonicalize().ok())
+            .collect();
+        for path in recorded(&text) {
+            let path = path.canonicalize().unwrap_or(path);
+            if !path.starts_with(stage) && !known.contains(&path) {
+                return Err(format!(
+                    "{} reads {}, which its crates do not contain. Move the file into the crate that reads it",
+                    self.directory.display(),
+                    path.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The paths after the first colon of Cargo's record, which escapes a space.
+fn recorded(text: &str) -> impl Iterator<Item = PathBuf> + '_ {
+    text.lines()
+        .filter_map(|line| line.split_once(": "))
+        .flat_map(|(_, paths)| {
+            let mut found = vec![String::new()];
+            let mut chars = paths.chars().peekable();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' if chars.peek() == Some(&' ') => {
+                        chars.next();
+                        found.last_mut().unwrap().push(' ');
+                    }
+                    ' ' => found.push(String::new()),
+                    c => found.last_mut().unwrap().push(c),
+                }
+            }
+            found
+        })
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Cargo compares times, so leave a file alone while its text is the same.
+fn keep(path: &Path, text: &str) -> Result<(), String> {
+    if fs::read(path).is_ok_and(|old| old == text.as_bytes()) {
+        return Ok(());
+    }
+    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The app and each library have their own Rust standard library. Take the members that the four
+/// calls need, and hide every other name.
+#[cfg(target_os = "macos")]
+fn isolate(
+    archive: &Path,
+    target: &str,
+    minimum: &str,
+    module: &str,
+    object: &Path,
+) -> Result<(), String> {
+    let calls = ["call", "cancel", "close", "open"].map(|n| format!("_exact_module_{module}_{n}"));
+    let mut select = vec!["-exported_symbol", UNWINDER];
+    for call in &calls {
+        select.extend(["-u", call, "-exported_symbol", call]);
+    }
+    world::prelink(archive, target, Some(minimum), &select, object).map_err(|e| e.to_string())?;
+    let mut bytes = fs::read(object).map_err(|e| format!("{}: {e}", object.display()))?;
+    yield_unwinder(&mut bytes).ok_or_else(|| format!("{}: no {UNWINDER}", object.display()))?;
+    fs::write(object, bytes).map_err(|e| format!("{}: {e}", object.display()))
+}
+
+const UNWINDER: &str = "_rust_eh_personality";
+
+/// Apple's linker accepts three unwinders in one app, and C++ and Objective-C may need two. Make
+/// the one in this object weak, so the app keeps only the one in its own Rust core.
+fn yield_unwinder(object: &mut [u8]) -> Option<()> {
+    const SYMBOLS: usize = 2;
+    let word = |object: &[u8], at: usize| {
+        let bytes = object.get(at..at + 4)?.try_into().ok()?;
+        Some(u32::from_le_bytes(bytes) as usize)
+    };
+    let mut command = 32;
+    for _ in 0..word(object, 16)? {
+        if word(object, command)? != SYMBOLS {
+            command += word(object, command + 4)?;
+            continue;
+        }
+        let [symbols, count, names] = [8, 12, 16].map(|field| word(object, command + field));
+        let (symbols, names) = (symbols?, names?);
+        for symbol in (0..count?).map(|index| symbols + index * 16) {
+            let name = names + word(object, symbol)?;
+            let debugging = object.get(symbol + 4)? & 0xe0 != 0;
+            let end = name + UNWINDER.len();
+            if !debugging && object.get(name..=end)? == [UNWINDER.as_bytes(), b"\0"].concat() {
+                object[symbol + 6] |= 0x80;
+                return Some(());
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+fn isolate(_: &Path, _: &str, _: &str, module: &str, _: &Path) -> Result<(), String> {
+    Err(format!(
+        "{module} is written in Rust. Build it for iOS on a Mac"
+    ))
+}
+
+#[cfg(test)]
+#[path = "library_tests.rs"]
+mod tests;
