@@ -883,14 +883,18 @@ To use other crates, add a `Cargo.toml` and its `Cargo.lock` to `rust/`.
 A dependency can name one of the app’s own crates by `path`. The build
 takes the dependencies, features, patches and `[profile.release]` settings
 from that manifest, and compiles the provider as a static library. It
-ignores `RUSTFLAGS` and the `rustflags` of a Cargo configuration, and
-refuses a build script in the provider’s own package. A dependency’s build
-script can generate code from the files of its crate. Keep what it reads
-there, because [an update](#check-an-update) does not notice a change to a
-file elsewhere. The build refuses one that the script names in
-`rerun-if-changed`, and cannot see one that it does not name. The provider
-compiles only inside the app, where `super::api` exists. Put logic that you
-want to test with `cargo test` in a crate of its own.
+ignores the `rustflags`, the compiler and the wrappers of a Cargo
+configuration, and refuses a build script in the provider’s own package.
+
+The provider and its crates compile without your environment variables, such
+as `RUSTFLAGS` or one that `env!` names. Put a value that they need in the
+`[env]` table of `rust/.cargo/config.toml`. A dependency’s build script can
+generate code from the files of its crate. Keep what it reads there, because
+[an update](#check-an-update) does not notice a change to a file elsewhere.
+The build refuses one that the script names in `rerun-if-changed`, and
+cannot see one that it does not name. The provider compiles only inside the
+app, where `super::api` exists. Put logic that you want to test with
+`cargo test` in a crate of its own.
 
 Each session has its own provider, which opens on the first call, runs on
 its own thread and answers one call at a time. Stop long work when

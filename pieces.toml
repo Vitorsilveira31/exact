@@ -1751,7 +1751,7 @@ grow = [
   [132, "These lines tell a development session when an app on live time releases a Rust-backed call, and answer a live read at the revision it saw. session: these lines collect those calls without a command, refuse a value read after the bound of a wait, and stop a live host whose navigation or first open failed."],
   [73, "An app shares a text with an HTML version from the toolbar button that was clicked, learns whether the host can share a picture, and reads the HTML of a paste on the Mac."],
   [55, "Gives a watch app's timers a clock that counts the time asleep, and gives its session the device's time before each turn."],
-  [823, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
+  [852, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
 [[piece]]

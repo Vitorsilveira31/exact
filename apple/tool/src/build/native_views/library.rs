@@ -1,6 +1,6 @@
 //! Builds an app's Rust provider and connects it to the module's Swift (LLP 1172.008.003 D3).
 use super::local::Build;
-use crate::build::{catalogue, core_product, world};
+use crate::build::{core_product, world};
 use crate::tool_command;
 use exact_module_schema::{codegen, local, ModuleSchema};
 use sha2::{Digest, Sha256};
@@ -182,15 +182,12 @@ impl Library {
         keep(&stage.join("api.rs"), &self.api)?;
         keep(&stage.join("worker.rs"), WORKER)?;
         let mut cargo = tool_command("cargo");
-        // The release records the files that a provider builds from, but no variable.
-        for (name, _) in std::env::vars_os() {
-            if catalogue::build_environment(&name) || name == "RUSTUP_TOOLCHAIN" {
-                cargo.env_remove(name);
-            }
-        }
+        let variables = std::env::vars_os();
         let target_dir = stage.with_file_name("target");
         let folder = toml::Value::String(target_dir.display().to_string());
         cargo
+            .env_clear()
+            .envs(variables.filter(|(name, _)| name.to_str().is_some_and(passes)))
             .current_dir(&self.directory)
             .args(["rustc", "--lib", "--release", "--target", target])
             .args(["--message-format=json-render-diagnostics", "--config"])
@@ -203,8 +200,11 @@ impl Library {
             .arg(stage.join("Cargo.toml"))
             .arg("--target-dir")
             .arg(&target_dir)
-            // Cargo then takes no flag from a configuration file.
+            // Cargo then takes no flag, compiler or wrapper from a configuration file.
             .env("CARGO_ENCODED_RUSTFLAGS", self.shorter_paths()?)
+            .env("RUSTC", "rustc")
+            .env("RUSTC_WRAPPER", "")
+            .env("RUSTC_WORKSPACE_WRAPPER", "")
             .env("IPHONEOS_DEPLOYMENT_TARGET", minimum)
             .stderr(Stdio::inherit());
         if self.directory.join("Cargo.toml").exists() {
@@ -274,6 +274,39 @@ impl Library {
         }
         Ok(())
     }
+}
+
+/// Whether Cargo gets the developer's variable `name`: one that finds its programs, its caches or
+/// the network, or that styles its output. The release covers files alone, so the provider and
+/// its crates see no other.
+fn passes(name: &str) -> bool {
+    let names = [
+        "CARGO_BUILD_JOBS",
+        "CARGO_HOME",
+        "DEVELOPER_DIR",
+        "GIT_ASKPASS",
+        "HOME",
+        "NO_COLOR",
+        "PATH",
+        "SSH_AUTH_SOCK",
+        "TERM",
+        "TMPDIR",
+    ];
+    let groups = [
+        "CARGO_HTTP_",
+        "CARGO_NET_",
+        "CARGO_REGISTR",
+        "CARGO_TERM_",
+        "GIT_CONFIG",
+        "GIT_SSH",
+        "RUSTUP_",
+        "SSL_CERT_",
+    ];
+    // This one would replace the toolchain file, which the release covers.
+    name != "RUSTUP_TOOLCHAIN"
+        && (names.contains(&name)
+            || groups.iter().any(|group| name.starts_with(group))
+            || name.to_ascii_lowercase().ends_with("_proxy"))
 }
 
 /// Where each file is. A build script can also name one that does not exist.
