@@ -1,0 +1,244 @@
+--- axes
+component App:
+  state active = true
+  view:
+    column height=80 overflow=(active ? "hidden auto" : "auto hidden") testId="flip":
+      view width=420 height=120 flex-shrink=0 testId="panel"
+--- bound
+component App:
+  state mode = "auto"
+  view:
+    column width=160 height=100 overflow-y=mode testId="bound":
+      view height=200 flex-shrink=0 testId="bound-child"
+--- caption
+component App:
+  view:
+    column width=200 height=160 overflow-y="auto" testId="port":
+      head title="Scrolling"
+      text "First" height=160 flex-shrink=0
+      text "Last" height=160 flex-shrink=0
+--- clip
+component App:
+  view:
+    column width=160 height=600:
+      column height=100 overflow="hidden" testId="hidden":
+        view height=200 flex-shrink=0 testId="hidden-child"
+      column height=100 overflow="visible" testId="visible":
+        view height=200 flex-shrink=0 testId="visible-child"
+      column height=100 overflow-x="hidden" testId="indirect":
+        view height=200 flex-shrink=0 testId="indirect-child"
+--- field
+component App:
+  view:
+    column width=200 height=160 overflow-y="auto" testId="port":
+      view height=140 flex-shrink=0 testId="spacer"
+      input type="text" height=48 flex-shrink=0 aria-label="Name" testId="field"
+      view height=100 flex-shrink=0 testId="tail"
+--- flex
+component App:
+  view:
+    column width=240 height=480:
+      column height=120 overflow-y="auto" padding=10 gap=8 align-items="center" justify-content="space-between" testId="fixed":
+        view width=42 height=30 flex-shrink=0 testId="f1"
+        view width=30 height=30 flex-shrink=0 testId="f2"
+      row height=90 flex-wrap="wrap" gap=8 padding=10 align-items="center" justify-content="space-between" overflow="hidden auto" testId="wrap":
+        view width=96 height=40 testId="w1"
+        view width=96 height=52 testId="w2"
+        view width=96 height=70 testId="w3"
+      column flex=1 min-height=0 padding=12 gap=10 align-items="flex-end" overflow-y="auto" testId="sized":
+        view width=72 height=150 flex-shrink=0 testId="s1"
+        view width=42 height=170 flex-shrink=0 testId="s2"
+--- gradient
+component App:
+  view:
+    column height=100 overflow-y="auto" background-image="linear-gradient(#ff0000, #0000ff)":
+      view height=200 flex-shrink=0
+--- hreverse
+component App:
+  view:
+    row width=120 height=100 overflow-x="auto" flex-direction="row-reverse":
+      view width=240 flex-shrink=0
+--- keyed
+component App:
+  view:
+    column width=200 height=160 overflow-y="auto" testId="port":
+      for i in range(5) key=i:
+        view height=50 flex-shrink=0 testId=`item-${i}`
+--- list
+component App:
+  view:
+    column width=200 height=160 overflow-y="auto" testId="port":
+      list height=250 flex-shrink=0 listStyle="none" testId="list":
+        for i in range(5) key=i:
+          view height=50 flex-shrink=0 testId=`item-${i}`
+--- minimal
+component App:
+  view:
+    column height="100%" padding=20 gap=16:
+      column testId="vertical" height=100 overflow-y="auto":
+        text "First" height=100 flex-shrink=0
+        text "Last" height=100 flex-shrink=0
+--- mixed
+component App:
+  state open = true
+  view:
+    column width=160 height=600:
+      column height=100 overflow-y=(open ? "auto" : "hidden") testId="mixed":
+        view height=200 flex-shrink=0 testId="mixed-child"
+      column height=100 overflow-y=(open ? "scroll" : "auto") testId="always":
+        view height=200 flex-shrink=0 testId="always-child"
+--- mixedonly
+component App:
+  state open = true
+  view:
+    column width=160 height=600:
+      column height=100 overflow-y=(open ? "auto" : "hidden") testId="mixed":
+        view height=200 flex-shrink=0 testId="mixed-child"
+--- nested
+component App:
+  view:
+    scroll width=200 height=180 testId="outer":
+      column width=200 height=400 flex-shrink=0 testId="long":
+        row height=70 width=160 overflow-x="auto" overflow-y="hidden" testId="inner":
+          view width=120 height=130 flex-shrink=0 testId="first"
+          view width=120 height=130 flex-shrink=0 testId="second"
+        column height=100 overflow-y="auto" testId="inner-y":
+          view height=210 flex-shrink=0 testId="down"
+--- nonscroll
+component App:
+  view:
+    Panel(policy="hidden")
+
+component Panel(policy: enum<"visible", "hidden">):
+  view:
+    column height=100 glassGroup=8 overflow-x=policy:
+      view height=200 flex-shrink=0
+--- override
+style Pane:
+  overflow="hidden scroll"
+
+component App:
+  view:
+    column width=120:
+      column class=Pane overflow-y="hidden" height=100 testId="over":
+        view height=180 flex-shrink=0
+      column class=Pane height=100 testId="pane":
+        view height=180 flex-shrink=0
+--- repro
+component App:
+  view:
+    column height="100%" padding=20 gap=16:
+      column testId="vertical" height=100 overflow-y="auto" background-color="#cccccc":
+        text "First" height=100 flex-shrink=0
+        text "Last" height=100 flex-shrink=0
+      row testId="horizontal" width=120 height=100 overflow-x="auto" background-color="#cccccc":
+        text "Left" width=120 flex-shrink=0
+        text "Right" width=120 flex-shrink=0
+      scroll testId="control" height=100 background-color="#cccccc":
+        column height=200:
+          text "Control first" height=100
+          text "Control last" height=100
+--- reverse
+component App:
+  view:
+    column height=100 overflow-y="auto" flex-direction="column-reverse":
+      view height=200 flex-shrink=0
+--- sticky-child
+component App:
+  view:
+    column width=200 height=160 overflow-y="auto" testId="port":
+      view height=36 position="sticky" top=0 flex-shrink=0 testId="sticky"
+      view height=320 flex-shrink=0 testId="body"
+--- classimage
+style Sky:
+  background-image="linear-gradient(#77aaff, #ffffff)"
+
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" class=Sky:
+      view height=240 flex-shrink=0
+--- radius
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" border-radius=12 overflow-x="clip":
+      view height=240 flex-shrink=0
+--- ratio
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" aspect-ratio="3 / 2":
+      view height=240 flex-shrink=0
+--- role
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" role="group":
+      view height=240 flex-shrink=0
+--- role-keyed
+component App:
+  view:
+    row:
+      list listStyle="none" height=40:
+        for i in range(3) key=i:
+          view role="group" min-width=120 height=24 overflow-y="auto":
+            view height=48
+--- role-offset
+component App:
+  state tall = false
+  view:
+    view role="group" height=(tall ? 80 : 40) overflow-y="auto":
+      view position="relative" top=(tall ? "50%" : "25%") height=90
+--- role-root
+component App:
+  view:
+    row width=120 role="group" overflow-y="auto" height=40:
+      list listStyle="none" flex=1 min-width=0 height=40:
+        view height=80
+      view width=80 height=80
+--- role-sibling
+component App:
+  view:
+    row width=120:
+      list listStyle="none" flex=1 min-width=0 height=40:
+        view height=80
+      view role="group" width=80 height=40 overflow-y="auto":
+        view height=80
+--- role-viewport
+component App:
+  view:
+    view role="group" width="100%" height="100%" min-width=0 overflow-y="auto":
+      view position="absolute" right=0 bottom=0 width=20 height=20
+--- safe
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" -exact-safe-area-ignore="top":
+      view height=240 flex-shrink=0
+--- shadow
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" box-shadow="0px 2px 4px #112233":
+      view height=240 flex-shrink=0
+--- sticky
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" position="sticky" top=0:
+      view height=240 flex-shrink=0
+--- title
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" :
+      Caption()
+      view height=240 flex-shrink=0
+
+component Caption:
+  view:
+    head title="Gallery"
+--- transform
+component App:
+  view:
+    column width=180 height=120 overflow-y="auto" scale=0.95 translate="3px 2px":
+      view height=240 flex-shrink=0
+--- wrap
+component App:
+  view:
+    row width=180 height=120 overflow-y="auto" flex-wrap="wrap-reverse":
+      view width=140 height=100
+      view width=140 height=100

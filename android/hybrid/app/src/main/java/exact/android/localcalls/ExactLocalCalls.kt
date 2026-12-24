@@ -53,7 +53,7 @@ internal class LocalCalls(context: Activity) {
     private external fun take(handle: Long): ByteArray?
     private external fun complete(handle: Long, id: Long, reply: ByteArray?, now: Long): Boolean
 
-    private external fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray): Boolean
+    private external fun sample(handle: Long, id: Long, sequence: Long, bytes: ByteArray, now: Long): Boolean
 
     fun restoreRequests(state: Bundle?) {
         presentation.restore(state?.getInt("exact.modules.nextCode") ?: 0)
@@ -86,14 +86,16 @@ internal class LocalCalls(context: Activity) {
         return true
     }
 
-    private fun releasePresentation(id: Long) {
-        if (!presentation.release(id)) return
+    private fun releasePresentation(id: Long, activity: Activity) {
+        if (!presentation.release(id) { code ->
+            runCatching { activity.finishActivity(code) }
+        }) return
         val permission = permissionReply
-        val activity = activityReply
+        val request = activityReply
         permissionReply = null
         activityReply = null
         permission?.resumeWith(Result.failure(IllegalStateException("Permission request retired")))
-        activity?.resumeWith(Result.failure(IllegalStateException("Activity request retired")))
+        request?.resumeWith(Result.failure(IllegalStateException("Activity request retired")))
     }
 
     private fun authorize(
@@ -102,7 +104,7 @@ internal class LocalCalls(context: Activity) {
         val activity = lease.requireAndroidContext() as Activity
         check(leases[id] === lease && !activity.isFinishing && !activity.isDestroyed)
         check(presentation.acquire(id, activation, observed)) { "Cannot present without a foreground activation" }
-        lease.onStop { releasePresentation(id) }
+        lease.onStop { releasePresentation(id, activity) }
         lease.permission = { name ->
             check(name in permissions) { "Undeclared Android permission" }
             suspendCoroutine { callback ->
@@ -113,7 +115,7 @@ internal class LocalCalls(context: Activity) {
                         permissionReply = callback
                         activity.requestPermissions(arrayOf(name), code)
                     }.onFailure {
-                        if (permissionReply === callback) releasePresentation(id)
+                        if (permissionReply === callback) releasePresentation(id, activity)
                         else callback.resumeWith(Result.failure(it))
                     }
                 }
@@ -128,7 +130,7 @@ internal class LocalCalls(context: Activity) {
                         activityReply = callback
                         activity.startActivityForResult(intent, code)
                     }.onFailure {
-                        if (activityReply === callback) releasePresentation(id)
+                        if (activityReply === callback) releasePresentation(id, activity)
                         else callback.resumeWith(Result.failure(it))
                     }
                 }
@@ -212,7 +214,8 @@ internal class LocalCalls(context: Activity) {
                 publish = { bytes ->
                     suspendCoroutine { continuation ->
                         val posted = owner.post {
-                            val ok = handle() == h && leases.containsKey(id) && sample(h, id, sequence + 1, bytes)
+                            val ok = handle() == h && leases.containsKey(id) &&
+                                sample(h, id, sequence + 1, bytes, now())
                             if (ok) {
                                 sequence++
                                 drain()

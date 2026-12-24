@@ -43,9 +43,7 @@ fn project(
     v: &str,
     depth: usize,
 ) -> Result<String, String> {
-    if depth > 64 {
-        return Err("payload nests deeper than 64".into());
-    }
+    crate::diagnostic::reject_if(depth > 64, "payload nests deeper than 64")?;
     let row = plan
         .types
         .get(ty.0 as usize)

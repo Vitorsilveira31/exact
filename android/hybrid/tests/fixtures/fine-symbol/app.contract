@@ -1,0 +1,3 @@
+component App:
+  view:
+    image "symbol:icon.triangle" width=24 height=24

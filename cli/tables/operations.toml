@@ -25,6 +25,7 @@
 #                 prints it ("builds for the web")
 #   target        optional: name, required, help
 #   flags         its own flags (each a boolean switch): name, help
+#   omit_if_absent on an argument preserves earlier receipts when omitted.
 #   args          its named arguments, each taking a value as `--name <value>`
 #                 or `--name=<value>`: name, type (string | path, a file that
 #                 exists | integer), required, help; refused by id when
@@ -83,7 +84,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 55 # Includes offline keys and sign (LLP 1172.014 E5).
+verbs = 56 # Inspect and prune native build products (LLP 1172.008.002).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -115,7 +116,8 @@ verbs = 55 # Includes offline keys and sign (LLP 1172.014 E5).
 # +351 covers the Linux desktop CLI and Debian package options (LLP 1231.000).
 # +1657 documents offline key generation and signing (LLP 1172.014 E5).
 # +19 lists the module inspection refusal (LLP 1172.008.003 D6).
-help_bytes = 50079
+# Native cache management and build tracing guidance (LLP 1172.008.002).
+help_bytes = 50779
 
 [[flag]]
 name = "json"
@@ -169,7 +171,7 @@ verbs = ["test", "verify"]
 
 [[section]]
 title = "Build and release"
-verbs = ["build", "release", "keys", "sign", "push", "symbolicate"]
+verbs = ["build", "cache", "release", "keys", "sign", "push", "symbolicate"]
 
 [[operation]]
 verb = "help"
@@ -456,6 +458,34 @@ output = '''
         }
       ]
     }
+  }
+}
+'''
+
+[[operation]]
+verb = "cache"
+summary = "Inspect and prune native development products."
+description = """
+Stats reports stored products and bytes. Verify checks each digest. Prune
+removes all stored products. Compiler workspaces and app bundles remain.
+Set EXACT_CACHE_TRACE=1 when building. Why shows the most recent traced lookup."""
+handler = "crate::ops::cache::run"
+hosts = []
+target = { name = "action", required = false, help = "stats (default), why, verify or prune." }
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = []
+output = '''
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["products", "bytes", "invalid"],
+  "properties": {
+    "products": {"type":"integer"},
+    "bytes": {"type":"integer"},
+    "last_trace": {"type":["string","null"]},
+    "invalid": {"type":["integer","null"]}
   }
 }
 '''
@@ -1124,15 +1154,16 @@ output = '''
 
 [[operation]]
 verb = "inspect"
-summary = "Print where a node was declared and the tokens its style read."
+summary = "Inspect a node's source, styles and layout."
 description = """
-The declaring component, its inlined calls from inner to outer, the use site
-of a shared instance, and the style tokens the node reads. The text_color and row_gap observations include the
-presented value and origin. Omit the target to inspect the held selection."""
+Show the declaring component, inlined calls from inner to outer, shared use
+site, style tokens and the presented value and origin of text_color and
+row_gap. Omit the test id to inspect the held selection. iOS requires a test id."""
 handler = "exact_session::cli::inspect"
 hosts = ["web", "ios"]
 engine = true
 target = { name = "test-id", required = false, help = "The node's test id." }
+flags = [{ name = "text-lines", help = "Add web subtree boxes and line advances in viewport CSS pixels. Engine and iOS targets report unsupported." }]
 side_effects = []
 progress = "none"
 cancellation = "instant"
@@ -1154,6 +1185,79 @@ output = '''
     "styles"
   ],
   "properties": {
+    "geometry": {
+      "description": "With --text-lines only. Physical viewport CSS pixels after scrolling, before clipping. Pending means the presentation or fonts are unsettled. Inspecting a target on the engine or iOS reports unsupported.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "reason"],
+          "properties": {
+            "status": {"enum": ["pending", "unsupported"]},
+            "reason": {"type": "string"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["status", "presented", "nodes"],
+          "properties": {
+            "status": {"const": "ready"},
+            "presented": {"type": "integer"},
+            "nodes": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["node", "test_id"],
+                "properties": {
+                  "node": {"type": "integer", "description": "Mounted node number in this presentation."},
+                  "test_id": {"type": ["string", "null"]},
+                  "box": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["left", "top", "right", "bottom"],
+                    "properties": {
+                      "left": {"type": "number"}, "top": {"type": "number"},
+                      "right": {"type": "number"}, "bottom": {"type": "number"}
+                    }
+                  },
+                  "text": {
+                    "description": "Direct text only. Advances include preserved spaces and exclude ink overhangs. Equal edges mark a blank line.",
+                    "oneOf": [
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind", "lines"],
+                        "properties": {
+                          "kind": {"const": "advance"},
+                          "lines": {
+                            "type": "array",
+                            "items": {
+                              "type": "object", "additionalProperties": false,
+                              "required": ["left", "right", "baseline", "ascent", "descent"],
+                              "properties": {
+                                "left": {"type": "number"}, "right": {"type": "number"},
+                                "baseline": {"type": "number", "description": "Alphabetic baseline y."},
+                                "ascent": {"type": "number"}, "descent": {"type": "number"}
+                              }
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind"], "properties": {"kind": {"const": "protected"}}
+                      },
+                      {
+                        "type": "object", "additionalProperties": false,
+                        "required": ["kind", "reason"],
+                        "properties": {"kind": {"const": "unsupported"}, "reason": {"type": "string"}}
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
     "component": {"type": "string", "description": "The component that declares the node."},
     "chain": {
       "type": "array",
@@ -1926,6 +2030,8 @@ output = """
     "properties":{"name":{"type":"string"},"failures":{"type":"array","items":{"type":"string"}},
       "unknown":{"type":"string","description":"Why the test could not run."},
       "injected":{"type":"array","items":{"type":"object"}},"carrier_asks":{"type":"integer"},
+      "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",
+        "additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}},
       "inputs":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":["string","null"]}}
   }}
 }}"""
@@ -2137,15 +2243,15 @@ Watches the app in the current directory and reloads it on edits. The web
 preview uses loopback HTTP by default. In a terminal, press w for web, i
 for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
 l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux restarts the native window on valid edits and keeps
-development data separate."""
+you press w. Linux and Windows restart the native window on valid edits
+and keep development data separate."""
 handler = "crate::ops::dev::run"
-hosts = ["web", "ios", "macos", "linux"]
+hosts = ["web", "ios", "macos", "linux", "windows"]
 without_host = "serves the app interactively"
 flags = [
   { name = "pick", help = "Open an interactive iOS Simulator picker before launching iOS." },
   { name = "no-interactive", help = "Disable TTY single-key controls and interactive pickers." },
-  { name = "once", help = "Build, resolve the simulator for iOS, and exit." },
+  { name = "once", help = "Build for the selected host (default web) and exit without launching." },
   { name = "lan", help = "Share the web preview on a trusted private IPv4 network." },
 ]
 args = [
@@ -2163,8 +2269,8 @@ output = '''
   "required": ["url", "host", "rebuilds", "simulator", "interactive"],
   "properties": {
     "url": { "type": ["string", "null"], "description": "Loopback URL served by `exact dev`, or null under `--once`." },
-    "host": { "enum": ["web", "ios", "macos", "linux", null], "description": "Requested immediate launch host, or null." },
-    "product_path": { "type": ["string", "null"], "description": "Movable Linux executable under --once." },
+    "host": { "enum": ["web", "ios", "macos", "linux", "windows", null], "description": "Requested immediate launch host, or null." },
+    "product_path": { "type": ["string", "null"], "description": "Movable Linux or Windows executable under --once." },
     "rebuilds": { "type": "integer", "minimum": 0, "description": "Number of builds completed." },
     "simulator": {
       "anyOf": [
@@ -2191,10 +2297,9 @@ verb = "fmt"
 summary = "Format a Contract source file without changing literal spelling."
 description = """
 Formats a Contract source file (default `app.contract`) using the compiler's
-source-preserving formatter (LLP 1209.009 D3, LLP 1223.003 D2). Pass `--canonical`
-to normalize into canonical Contract Slate v1 syntax, `--check` to exit nonzero
-with `fmt.unformatted` if formatting would change the file, or `--stdout` to
-return formatted text."""
+source-preserving formatter. Pass `--canonical` to normalize into canonical
+Contract Slate v1 syntax, `--check` to exit nonzero with `fmt.unformatted` if
+formatting would change the file, or `--stdout` to return formatted text."""
 handler = "crate::ops::fmt::run"
 hosts = []
 target = { name = "path", required = false, help = "Contract file to format (default app.contract)." }
@@ -2227,7 +2332,7 @@ description = """
 Checks the entry and imports. Omit the host to check configured hosts and
 add --strict for preview. Use --stdin with --stdin-as for editor buffers."""
 handler = "crate::ops::check::run"
-hosts = ["web", "ios", "macos", "android", "linux"]
+hosts = ["web", "ios", "macos", "android", "linux", "windows"]
 without_host = "checks Contract and configured hosts"
 target = { name = "path", required = false, help = "Contract file to check (default app.contract)." }
 flags = [
@@ -2267,7 +2372,7 @@ output = '''
 verb = "setup"
 summary = "Check host prerequisites."
 description = """
-Checks SDKs and installed hosts, including Linux presenters. Signing is unprobed."""
+Checks SDKs and installed hosts, including Linux and Windows presenters. Signing is unprobed."""
 handler = "crate::ops::release::setup"
 hosts = []
 flags = [{ name = "check", help = "Verify readiness without installing packs." }]
@@ -2335,32 +2440,33 @@ output = '''
 
 [[operation]]
 verb = "build"
-summary = "Build Web, Mac or Linux, stamp iOS, or export mobile packages."
+summary = "Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages."
 description = """
-Use --release with play or app-store, --store-input, --expect and a fresh
---out. --plan checks inputs offline without signing. A blocked plan exits zero.
-Linux stamps a portable GTK 4 app. --release adds an unsigned x86-64
-Debian package. Set its version with --version.
-Xcode links Swift modules. Use --profile app-drop for an IPA or APK."""
+For play or app-store use --release, --store-input, --expect and a fresh --out.
+--plan checks offline without signing and exits zero even if blocked.
+Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
+with --version. Windows emits an x64 folder. --release adds a zip of it.
+Xcode links Swift modules. For IPA or APK use --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux"]
 without_host = "builds for the web"
 flags = [
-  { name = "release", help = "Request release packaging." },
+  { name = "release", help = "Package a release." },
   { name = "plan", help = "List host and blockers offline." },
-  { name = "unsigned", help = "Emit an unsigned .app." },
+  { name = "unsigned", help = "Unsigned .app." },
+  { name = "link-resources", help = "Relink Android --host-pack labels and images on Windows." },
   { name = "allow-unpinned-host-pack", help = "Allow another iOS host commit. ABI and digest checks still apply." },
   { name = "export-host-pack", help = "Save this macOS Core archive and manifest in MacHostPack." },
   { name = "dmg", help = "Package a macOS release as a UDZO image." },
 ]
 args = [
-  { name = "store-input", type = "string", required = false, help = "Prepared Play module or App Store archive directory." },
+  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive directory." },
   { name = "expect", type = "string", required = false, help = "Independently approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
   { name = "sdk", type = "string", required = false, help = "iOS device or simulator (default for dataActor)." },
   { name = "out", type = "string", required = false, help = "Output directory." },
-  { name = "host-pack", type = "string", required = false, help = "Trusted iOS pack or macOS MacHostPack directory." },
-  { name = "bundle-id", type = "string", required = false, help = "Override CFBundleIdentifier." },
+  { name = "host-pack", type = "string", required = false, help = "Trusted iOS, macOS or Windows Android stage." },
+  { name = "bundle-id", type = "string", required = false, help = "Set CFBundleIdentifier." },
   { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
   { name = "build-number", type = "string", required = false, help = "Linux build number or CFBundleVersion." },
   { name = "notary-profile", type = "string", required = false, help = "Notarize a direct macOS release with this Keychain profile and verify the stapled ticket." },
@@ -2374,6 +2480,7 @@ cancellation = "per-file"
 refusals = [
   "build.release-requires-catalogue-link",
   "build.android-refused",
+  "build.entitlements-conflict",
   "build.producer-unavailable",
   "build.signing-unavailable",
   "build.host-unavailable",
@@ -2421,6 +2528,7 @@ output = '''
     "bundle": { "type": ["string", "null"] },
     "entitlements_path": { "type": ["string", "null"] },
     "cohort_path": { "type": ["string", "null"] },
+    "archive": { "type": "string" },
     "debian_package": { "type": ["string", "null"] },
     "product_path": { "type": ["string", "null"] },
     "build_record_path": { "type": ["string", "null"] },
@@ -2469,7 +2577,7 @@ output = '''{"type":"object","required":["update","sequence"],"properties":{"upd
 verb = "push"
 summary = "Check, stage or publish local updates."
 description = """
-Check before signing. Verify plan decoding separately for mobile pairs and release sets."""
+Check before signing. Mobile decoding stays pending."""
 handler = "crate::ops::release::push"
 hosts = []
 flags = [
@@ -2478,19 +2586,21 @@ flags = [
   { name = "stage", help = "Verify and stage a signed candidate." },
 ]
 args = [
-  { name = "set", type = "path", required = false, help = "Release set JSON for --check or --publish." },
-  { name = "fleet-sha256", type = "string", required = false, help = "Require this inventory digest and no exclusions." },
-  { name = "profile", type = "string", required = false, help = "Policy-only distribution profile." },
+  { name = "set", type = "path", required = false, help = "Release set JSON." },
+  { name = "ios-build", type = "string", required = false, omit_if_absent = true, help = "Check expressions for RECORD_SHA256:EXECUTABLE." },
+  { name = "fleet-sha256", type = "string", required = false, help = "Pin this digest and require all routes." },
+  { name = "profile", type = "string", required = false, help = "Policy check only." },
   { name = "bootstrap", type = "path", required = false, help = "Binary delivery.json." },
-  { name = "recovery", type = "path", required = false, help = "Prior state, ExactModules.json or signed update.json." },
-  { name = "candidate", type = "path", required = false, help = "Next evolution, module receipt, manifest or signed update.json." },
+  { name = "recovery", type = "path", required = false, help = "Prior state, modules or signed update.json." },
+  { name = "candidate", type = "path", required = false, help = "Next state, modules, manifest or signed update.json." },
   { name = "expect", type = "string", required = false, help = "Comparison digest from --check." },
-  { name = "out", type = "string", required = false, help = "Staging directory or local origin." },
+  { name = "out", type = "string", required = false, help = "Stage or local origin." },
 ]
 side_effects = ["writes-files"]
 progress = "none"
 cancellation = "per-file"
 refusals = ["push.update-refused", "push.unavailable", "push.evolution-refused"]
+refused = '{ "type":"object","required":["ios_expressions"],"properties":{"ios_expressions":{"type":"object","required":["status"],"properties":{"status":{"enum":["not checked","refused"]}}}} }'
 output = '''
 {
   "type": "object",
@@ -2508,6 +2618,7 @@ output = '''
     "bootstrap_sha256": { "type": "string" },
     "bootstrap_provenance": { "enum": ["unverified"] },
     "plan_decoding": { "enum": ["pending", "passed"] },
+    "ios_expressions": { "type": "object", "required":["status"], "properties":{"status":{"enum":["checked","not checked"]}} },
     "recovery": { "type": "object" },
     "release": { "type": ["object", "null"] },
     "manifest_sha256": { "type": "string" },
@@ -2522,7 +2633,7 @@ verb = "symbolicate"
 summary = "Resolve a release fault record offline against a sidecar symbol archive."
 description = """
 Symbolicates a release FaultRecord JSON file offline against a digest-matched
-SymbolArchive JSON file (LLP 1209.004 D1, recorded Beta waiver)."""
+SymbolArchive JSON file."""
 handler = "crate::ops::release::symbolicate"
 hosts = []
 target = { name = "fault", required = true, help = "Path to the release FaultRecord JSON file." }
@@ -2582,7 +2693,7 @@ output = '''
 verb = "feedback"
 summary = "Capture, audit, stage, and submit Authoring Diaries v2 feedback."
 description = """
-Record feedback locally and preview it before sending (LLP 1172.025 A10).
+Record feedback locally and preview it before sending.
 Actions: status, begin, note, need, checkpoint, ack, audit, preview, stage,
 send, delete, ask, local, always, never, allow-source-disclosure,
 disallow-source-disclosure, cohort, reset-id, clear.

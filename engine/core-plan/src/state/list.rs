@@ -84,14 +84,14 @@ pub(crate) struct List {
     /// measured heights were measured under.
     port: Option<(f64, f64, exact_core::style_ir::BodyFont)>,
     offset: f64,
+    /// Row offset at the last measurement while the reader moves within its buffer.
+    quiet_origin: Option<f64>,
     /// Last accepted position in host coordinates, including leading padding.
     /// Preparing a new anchor or padding must not move this reading.
     observed_offset: f64,
     /// Cumulative displacement of the reading row across keyed edits and measurements. The
     /// presenter may skip intermediate edits or place the same frame twice.
     anchor_shift: f64,
-    /// Displacement of the reading row since the planner's last turn.
-    displacement: f64,
     placement: placement::Placement,
     start_armed: bool,
     edge_armed: bool,
@@ -109,6 +109,7 @@ pub(crate) struct List {
     /// driven by recent scroll delta so steady high-speed flings (48k–96k pt/s) stay ahead
     /// of the leading edge without enlarging trailing overscan (`LLP 1250.001`).
     lead_mult: [f64; 2],
+    nearby_images: core::cell::OnceCell<bool>,
     /// A clipped buffer or a jump may keep adjacent mounted rows.
     retain_rows: bool,
     #[cfg(test)]
@@ -358,21 +359,14 @@ pub(super) fn select(
 ) -> crate::RegionLinks {
     if crate::lists::enabled(p, parent) {
         if let Some(k) = link.kept.as_mut() {
-            k.fns = FNS
+            k.fns = &FNS;
         }
     }
     link
 }
 const FNS: rows::Fns = rows::Fns {
     whole: |program, p, region, scope, previous, writes, live| {
-        let site = SoleSite {
-            region,
-            path: "/0".into(),
-            node: String::new(),
-            frames: Vec::new(),
-            context: Context::default(),
-            call: None,
-        };
+        let site = SoleSite::root(region);
         let (nodes, list) = List::new(
             Rc::new(site),
             program,
@@ -387,9 +381,8 @@ const FNS: rows::Fns = rows::Fns {
     },
     placed: |stored, turn, parent| list_mut(stored).prime(turn, parent),
     turn: |stored, program, p, turn, parent, scope, changed, previous, writes| {
-        let patch = list(stored).stage(
-            None, program, p, turn, parent, scope, changed, previous, writes,
-        )?;
+        let patch =
+            list(stored).stage(program, p, turn, parent, scope, changed, previous, writes)?;
         Ok(Some(Box::new(patch)))
     },
     install: |stored, patch, live| {
@@ -397,7 +390,6 @@ const FNS: rows::Fns = rows::Fns {
     },
     staged: |patch| patch.downcast_ref::<Patch>().map(|p| &p.live),
     reads_any: |stored, cells| list(stored).reads_any(cells),
-    reads_index: rows::reads_index,
     #[cfg(test)]
     rendered: |patch| {
         patch
@@ -526,9 +518,9 @@ impl List {
             mounted: Default::default(),
             port: None,
             offset: 0.,
+            quiet_origin: None,
             observed_offset: 0.,
             anchor_shift: 0.,
-            displacement: 0.,
             placement,
             start_armed: true,
             edge_armed: true,
@@ -538,6 +530,7 @@ impl List {
             opening_reserve: None,
             jump_buffer: None,
             lead_mult: [1.0, 1.0],
+            nearby_images: Default::default(),
             retain_rows: false,
             #[cfg(test)]
             whole_invalidations: 0,
@@ -632,6 +625,7 @@ impl List {
             || !writes.is_empty() && next.enclosing_reads(self.subject.iter().copied(), writes);
         // Mounted indices name the previous rows until the slot exchange.
         if subject_changed || body_changed {
+            next.quiet_origin = None;
             next.retain_rows = false;
         }
         let index_turn = (subject_changed || body_changed).then(|| IndexTurn::arm(self));
@@ -662,7 +656,6 @@ impl List {
 
     fn stage(
         &self,
-        site: Option<SoleSite>,
         program: &rows::Program<'_>,
         p: &Plan,
         turn: &mut Turn<'_>,
@@ -672,10 +665,8 @@ impl List {
         previous: &Instances<Value>,
         writes: &LocalWrites<Value>,
     ) -> Result<Patch, rows::Failure> {
-        let site = site.map(Rc::new);
-        let active = site.as_ref().unwrap_or(&self.site);
-        within(&active.frames, scope, |scope| {
-            let p_list = self.prepare(site.clone(), program, p, scope, changed, writes)?;
+        within(&self.site.frames, scope, |scope| {
+            let p_list = self.prepare(None, program, p, scope, changed, writes)?;
             let (win, ec) = (p_list.next.children()?, p_list.enclosing_changed);
             let realized = p_list.next.realize(
                 win, self, program, p, scope, changed, previous, writes, ec, MAX_STRING,
@@ -688,7 +679,7 @@ impl List {
         self.offset = offset;
         self.anchor_shift += shift;
         if const { PLACES } {
-            self.displacement += shift;
+            self.placement.displace(shift);
         }
     }
 
@@ -935,24 +926,13 @@ impl List {
             visits += kept.len() as u64;
             items.extend(kept.map(|i| self.row(i).clone()));
         }
-        let survived = index
+        let summary = index
             .replace_key_strs(items.iter().map(|r| r.identity.as_str()), anchor.as_mut())
             .map_err(corrupt)?;
+        let survived = summary.survived;
         let position = |i| index.position(&self.row(i).identity);
-        let new_between = |range: Range<usize>| {
-            !(0..old_len)
-                .filter_map(position)
-                .any(|i| range.contains(&i))
-        };
-        // A new page precedes the first row or follows a header that stays first.
-        let start_paged = survived > 0
-            && position(0).is_some_and(|first| match first {
-                0 if old_len == 1 => items.len() > 1,
-                0 => position(1).is_some_and(|s| s > 1 && new_between(1..s)),
-                _ => new_between(0..first),
-            });
         let old_last = old_len.checked_sub(1).and_then(position);
-        self.start_armed |= items.is_empty() || start_paged;
+        self.start_armed |= items.is_empty() || summary.start_paged;
         self.edge_armed |= items.is_empty()
             || old_last.is_some_and(|i| i + 1 < items.len() || items.len() > old_len);
         let prefix_same =
@@ -961,21 +941,14 @@ impl List {
             self.invalidate(&mut index).map_err(corrupt)?;
         } else if survived == 0 {
             self.zeroes.borrow_mut().take();
-        } else {
-            for i in 0..old_len {
-                let old = self.row(i);
-                let new_idx = if prefix_same {
-                    Some(i)
-                } else {
-                    index.position(&old.identity)
-                };
-                if let Some(new_idx) = new_idx {
-                    if !exact_core_eval::equivalent(&old.item, &items[new_idx].item) {
-                        self.invalidate_row(&mut index, &old.identity)
-                            .map_err(corrupt)?;
-                        if prefix_same {
-                            self.measured_reads.forget(i);
-                        }
+        } else if !summary.survived_measured.is_empty() {
+            for (old_idx, new_idx) in summary.survived_measured {
+                let old = self.row(old_idx);
+                if !exact_core_eval::equivalent(&old.item, &items[new_idx].item) {
+                    self.invalidate_row(&mut index, &old.identity)
+                        .map_err(corrupt)?;
+                    if prefix_same {
+                        self.measured_reads.forget(old_idx);
                     }
                 }
             }
@@ -1029,7 +1002,7 @@ impl List {
     fn children(&self) -> Result<Vec<Child>, Trap> {
         self.window_children().map(|(children, _)| children)
     }
-    fn window_children(&self) -> Result<(Vec<Child>, Range<usize>), Trap> {
+    fn window_children(&self) -> Result<(Vec<Child>, [Range<usize>; 2]), Trap> {
         let index = self.index.borrow();
         if index.total_height() * 64. > f64::from(i32::MAX) {
             return Err(
@@ -1041,10 +1014,15 @@ impl List {
         #[cfg(not(exact_core_product))]
         let port = port.filter(|_| !self.keep_initial_page || index.len() > self.options.initial);
         let initial = 0..self.options.initial.min(index.len());
+        let mut host = 0..0;
         let (ranges, overscan) = match port {
             None => (vec![initial.clone()], initial),
             Some((port, ..)) => {
-                let window = self.row_window(&index, port).map_err(corrupt)?;
+                let mut window = self.row_window(&index, port).map_err(corrupt)?;
+                if let Some(at) = self.deferred_offset() {
+                    let band = index.host_band(at, port).map_err(corrupt)?;
+                    host = index.cover(&mut window, band);
+                }
                 (window.segments, window.overscan)
             }
         };
@@ -1062,7 +1040,7 @@ impl List {
             children.extend((start..end).map(Child::Row));
             cursor = end;
         }
-        Ok((children, overscan))
+        Ok((children, [overscan, host]))
     }
     fn placed(&mut self, turn: &Turn<'_>, parent: SlotId) {
         let slots = turn.collection(parent).expect("list collection").iter();
@@ -1172,6 +1150,9 @@ impl List {
         let mut item_comparisons = 0;
         let mut children = Vec::with_capacity(window.len());
         let mut scratch = exact_core_eval::Scratch::default();
+        let selected = (!self.duplicates && self.subject.is_disjoint(changed))
+            .then(|| program.forest()?.selected_keys(p, self.site.region, scope))
+            .flatten();
         for child in window {
             let prior = prior_mount(child);
             let held = prior.map(|at| &old.mounted[at]);
@@ -1202,6 +1183,9 @@ impl List {
                         || enclosing_changed
                         || self.row_written(b, writes)
                         || (!changed.is_empty()
+                            && selected
+                                .as_ref()
+                                .is_none_or(|keys| keys.contains(&self.row(b).identity))
                             && held.is_some_and(|m| {
                                 m.facts.changed(self, b, p, scope, &mut scratch, changed)
                             }))
@@ -1375,7 +1359,7 @@ impl List {
             crate::held,
             program.publish,
             None::<fn(&str, SlotId) -> bool>,
-            Some(crate::baked::scalar),
+            program.literals,
         )?;
         if !inserted.is_empty() || !dropped.is_empty() || !updated.is_empty() {
             let mounts = Rc::make_mut(&mut self.mounts);

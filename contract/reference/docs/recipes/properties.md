@@ -3,38 +3,41 @@
 In `app.test.contract`, state what should hold across the app's interactions:
 
 ```contract-test
-always "the phone is on one of its five screens"
+always "the phone is on one of its five screens":
   expect state screen in "lock" "home" "settings" "display" "messages"
 
-always "the counter is a whole number of at least one"
+always "the counter is a whole number of at least one":
   expect state counter whole
   expect state counter >= 1
 
-always "a probe's result is absent or an answer"
+always "a probe's result is absent or an answer":
   expect state tsResult in none some
 
-always "once the photo has loaded it stays loaded"
+always "once the photo has loaded it stays loaded":
   expect state ready stays true
 
-after "increment" "increment adds one"
+after "increment" "increment adds one":
   expect state counter == old + 1
 
-after "rotate" "rotating touches nothing but the turns"
+after "rotate" "rotating touches nothing but the turns":
   only writes turns
 
-after "done" "done writes nothing and focuses the button"
+after "done" "done writes nothing and focuses the button":
   writes none
   command focus "done"
 
 never refuses "reset"
 ```
 
-Choose the blocks your app means. Names read root states or derives; no fields,
-indices or expressions. A derive must depend only on state and pure functions:
-resources, mutation status, the clock and geometry are refused with the dependency
-chain. `stays true` means that a true value cannot become false at the next observed
-step. `after` checks an eligible commit and its landed continuations; extra commits
-can make a line counted only. The [grammar](../contract-grammar.md#authored-tests)
+Choose the blocks your app means. `expect state` names a root state or derive, with no
+fields or indices. `expect <expression>` takes a Contract expression.
+A derive used by `expect state` must depend only on state and pure functions.
+If it reads resources, mutation status, the clock or geometry, `contract verify`
+reports the dependency chain.
+
+`stays true` means that a true value cannot become false at the next observed
+step. `after` checks an eligible commit and its landed continuations. Extra commits
+can make a line counted only. The [property reference](../contract-grammar.md#properties)
 defines each form.
 
 Run `contract verify app.contract`. It delivers test prefixes, explores
@@ -58,6 +61,12 @@ clock. Reloads, late answers and host inputs are outside that world. A property
 about a mutation result is therefore about the seeded answer, and a successful
 search establishes only what those scripts observed.
 
-`exact test` runs authored tests in fresh hostless sessions and checks `always`
-properties; `exact verify` runs bounded hostless walks over reachable states, controls,
-URLs, and reply orders and prints a verification receipt (`--depth`, `--states`, `--merge`).
+`exact test` checks no properties. `exact verify` checks properties in this file
+only when they have at least one line and every line is `only writes`, `writes none`
+or `expect <expression>`. Of the examples above, it checks only the property about
+`rotate`. It skips the whole `done` property because it contains a `command` line.
+Use `contract verify` to check them all.
+
+The `exact verify` receipt also covers bounded hostless walks over screens,
+controls, URLs and reply orders. Set `--depth`, `--states` and `--merge` to
+configure the walk.

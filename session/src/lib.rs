@@ -595,6 +595,14 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
         ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        if let Some(faults) = faults {
+            if let Some(command) = self.state.engine.read_engine().unpresented_command() {
+                faults
+                    .lock()
+                    .unpresented_command
+                    .get_or_insert_with(|| command.to_owned());
+            }
+        }
         !self.state.waiting_for_calls()
     }
     fn close_board(&mut self) {
@@ -1209,7 +1217,9 @@ fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
                         return false;
                     }
                 }
-                if w.asked && !moved && w.by > now {
+                // A deferred reply can finish the last call without committing a turn.
+                let data_ready = quiet && matches!(w.until, api::Until::TestData);
+                if w.asked && !moved && !data_ready && w.by > now {
                     return true;
                 }
                 w.asked = true;
@@ -1327,6 +1337,9 @@ fn ask<E: Carries + Resolved + Provenance>(
                     if table.deliver(Release::Call(&asked.source), |reply| {
                         state.test_delivery(asked.ticket, reply)
                     }) {
+                        return vec![];
+                    }
+                    if table.hold_browser && asked.source == "openBrowser" && state.hold_browser(asked.ticket) {
                         return vec![];
                     }
                     table.carrier_asks += usize::from(carried.is_some());

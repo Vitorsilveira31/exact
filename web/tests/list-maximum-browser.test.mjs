@@ -12,8 +12,10 @@ import { once } from './support/differential.mjs';
 
 import { intrinsicWidths, tooltipContent, tooltipFixture } from './support/tooltip-content.mjs';
 import { dialogHints, followingHints, pointerHints, pointerPolicies, shortcutHints } from './support/shortcut-hints.mjs';
-import { componentPercent, functionIcons } from './support/component-values.mjs';
+import { componentPercent, functionIcons, imageAlternatives, symbolTests } from './support/component-values.mjs';
 import { registerPublications } from './support/publications.mjs';
+import { registerSiblingPaths } from './support/sibling-paths.mjs';
+import { unmatchedLinks } from './support/unmatched-links.mjs';
 import { appShortcuts } from './support/app-shortcuts.mjs';
 
 for (const engine of ['chromium','firefox']) for (const dev of [false,true]) {
@@ -215,6 +217,8 @@ component App:
 const read = (page, id) => page.getByTestId(id).textContent();
 
 registerPublications(build, visit, read, cli);
+registerSiblingPaths(build, visit, cli);
+unmatchedLinks(build, visit, read);
 for (const engine of ['chromium', 'firefox']) {
   test(`a native color well fills its cell and keeps keyboard focus in ${engine}`, async () => {
     const html = publish(`color-well-${engine}`, `component App:
@@ -366,7 +370,7 @@ theme
     const host = await suiteBrowser(engine);
     const server = Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response(html,{headers:{'content-type':'text/html'}})});
     try {
-      const page = await host.newPage({ deviceScaleFactor: 1, hasTouch: true });
+      const page = await host.newPage({ deviceScaleFactor: 1 });
       await page.goto(server.url.href);
       const range = page.getByLabel('Gain');
       const amount = page.getByLabel('Amount');
@@ -424,6 +428,10 @@ theme
         await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
         await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
         expect(await range.evaluate(n=>[n.dataset.cancelled,n.matches(':active')])).toEqual(['yes',false]);
+        await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+        await page.mouse.move(x, y);
+        expect(await range.evaluate(n=>n.matches(':hover'))).toBe(true);
+        await halo(8,9,[255,255,255]);
         await cdp.detach();
       }
     } finally {
@@ -598,7 +606,10 @@ test('keyboard records preserve native defaults except for handled shortcuts', a
 });
 
 test('reused components preserve percentage widths through startup and updates', () => componentPercent(publish, visit));
+symbolTests(publish, visit);
+
 test('a function selects declared SVG artwork on startup and after a press', () => functionIcons(build, visit));
+test('file and symbol alternatives follow state through an empty label', () => imageAlternatives(publish, visit));
 
 test('numeric styles reject unknown units and keep the last valid width', async () => {
   const source = readFileSync(join(import.meta.dir, 'numeric-lengths.contract.in'), 'utf8');
@@ -1009,6 +1020,16 @@ test('control paint follows press, placeholder and keyboard focus', async () => 
     await page.mouse.down();
     expect(await background(disabled)).toBe('rgb(255, 255, 255)');
     await page.mouse.up();
+    const phone = await page.context().browser().newPage({ hasTouch: true, isMobile: true });
+    try {
+      await phone.goto(url.href);
+      const tapped = phone.getByTestId('item');
+      await tapped.tap();
+      expect(await tapped.evaluate(n => n.matches(':hover'))).toBe(true);
+      expect(await background(tapped)).toBe('rgb(255, 255, 255)');
+    } finally {
+      await phone.context().close();
+    }
   });
 });
 

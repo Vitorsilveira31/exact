@@ -19,7 +19,7 @@ component App:
         text "Retry"
       button press=show:
         text "Show"
-      dialog id="probe":
+      dialog id="probe" aria-label="Probe":
         text "Probe"
       Child(loaded=answer)
       text (answer ? "Loaded" : "Waiting") testId="resource"

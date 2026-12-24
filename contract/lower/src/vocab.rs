@@ -29,6 +29,9 @@ pub fn accepts(prop: PropId) -> Option<&'static str> {
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
+        "-exact-fit" => Some(
+            r#"No app target supports `-exact-fit="shrink"` yet. To truncate a single line at the preferred font size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#,
+        ),
         "intersect" | "intersect-margin" => Some(
             "The web and macOS deliver `intersect`. Use it on a virtualized row or a keyed marker as in `contract vocab responsive-columns`. IntersectionObserver reports on mount and on entry or exit at threshold 0, relative to the nearest scroller or the viewport. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging on iOS, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
         ),
@@ -60,6 +63,12 @@ pub struct CompileAttr {
 
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
+    CompileAttr {
+        name: crate::dataset::FRAME_SIZING,
+        accepts: r#"a literal "auto" or "content-height""#,
+        only: "an `iframe` on web",
+        note: "With content-height, the browser uses the hosted document's height if the document permits the embedding origin. Leave height unset and use max-height to set a limit. The default is auto.",
+    },
     CompileAttr {
         name: "class",
         accepts: "a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`",
@@ -124,6 +133,7 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "`text`, plain text `input` or `textarea`",
     ),
     ("beforeinput", "plain text `input` or `textarea`"),
+    ("compositionend", "plain text `input` or `textarea`"),
     ("name", "`input type=\"radio\"` or `iframe`"),
     ("markup", "`text` or `textarea`"),
     ("-exact-lift-shape", "a draggable link"),
@@ -176,13 +186,10 @@ pub fn collection_edge_refusal(event: &str) -> String {
 /// vocab` and, with a clause naming the value's own fault, as the refusal.
 pub const BOX_TRANSFORM_REFUSAL: &str = "`transform` on a box is the individual `translate`, `rotate` and `scale` properties: a value made of those functions, each at most once, in that order (CSS applies the rows translate, then rotate, then scale: CSS Transforms 2 §6.1) lowers to the rows it equals, so `transform=\"translate(0px, 25px)\"` is `translate=\"0px 25px\"`, `transform=\"scale(0.8)\"` is `scale=0.8`, and `transform=\"translate(10px) rotate(45deg) scale(1.5)\"` is all three; `none` is no row. The rest of the property is deferred on a box (LLP 1055.000 D5) and accepted only on SVG elements: `matrix`, a skew, a per-axis or 3D scale, a 3D function, a function repeated, functions in another order (`scale(2) translate(10px)` is not `translate(10px) scale(2)`), and a bound string the compiler cannot read";
 
-/// What a button with no `buttonStyle` is on each host (LLP 1115.000 D15,
-/// D14.5), in one sentence for both places that print it. The hosts hold the
-/// defaults themselves: `ButtonFace.unsaid` on Apple's, `bordered` wherever
-/// another host reads the prop.
+/// Shared by the tag and attribute lookups (LLP 1115.000 D15).
 macro_rules! button_default {
     () => {
-        "with no `buttonStyle` a button is the platform's default: plain tinted text on iOS (as `UIButton(type: .system)` and `Button` are), a push button on macOS, bordered on the web (a bare text button there reads as unstyled)"
+        "An unstyled button shows plain tinted text on iOS and a push button on macOS. The web ignores `buttonStyle` and uses the browser's default appearance. For a custom button, omit `buttonStyle` and set the background, border or corner radius directly. See `contract vocab web-look`."
     };
 }
 
@@ -202,7 +209,7 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
     ("section", "In a `list`, a group of rows. In a grouped list (`listStyle=\"inset-grouped\"`) a `header` child holding one `text` is the section's title, drawn in the list's header style, and a `footer` child holding one `text` the note under its rows: `section` / `header` / `text \"Results\"`, then its `row`s, then `footer` / `text \"Tap an option to vote.\"`. A `header` in a section is never the navigation bar. Its `box-shadow` belongs to the card around its rows, with the platform's corners, excluding its header and footer; a section without a card takes no shadow. Outside a list it is HTML's section. docs/recipes/grouped-form.md"),
     ("progress", "HTML progress: `value` and optional `max` (1 by default) make a determinate bar; with neither it is the platform activity indicator. `start` and `end` instead name epoch millisecond instants: the runner advances the bar from 0 to 1 over that interval, clamps before and after it, and executes no app task. Write both, with end after start; do not combine them with value or max. It remains a native control with no children; name it with aria-label."),
     // @ref LLP 1153 D7
-    ("table", "HTML table: a `table` holds an optional `caption`, then `thead`, `tbody` and `tfoot` row groups or `tr`s directly (each run of which is a `tbody` of its own, as HTML's parser makes it); a `tr` holds `th` (a header cell, bold and centred; `scope=\"col\"` or `\"row\"`, and `aria-sort` on a sortable column's) and `td` cells, each with `colspan` and `rowspan` (`rowspan=0` is the rest of its row group). Rows and cells may come from a `for`. On the web these are the elements themselves, laid out by the browser's table algorithm. On iOS, macOS, Linux and Android the kernel places the cells as HTML's table algorithm does and lays them out as a grid of `auto` columns, the table as wide as its columns. Where columns share width (a span wider than the columns it covers, a table narrower than its content) a grid shares it equally and the browser in proportion to the columns' widths, so unequal columns can differ from the web's by a few points (LLP 1153 D7.3). macOS, Linux and Windows expose the table, its rows and its cells by their roles; iOS announces the table as a data table, its rows and cells with no role of their own. docs/contract-for-humans.md"),
+    ("table", "HTML table: a `table` holds an optional `caption`, then `thead`, `tbody` and `tfoot` row groups or `tr`s directly (each run of which is a `tbody` of its own, as HTML's parser makes it); a `tr` holds `th` (a header cell, bold and centred; `scope=\"col\"` or `\"row\"`, and `aria-sort` on a sortable column's) and `td` cells, each with `colspan` and `rowspan` (`rowspan=0` is the rest of its row group). Rows and cells may come from a `for`. On the web these are the elements themselves, laid out by the browser's table algorithm. On iOS, macOS, Linux and Android the kernel places the cells as HTML's table algorithm does and shares width among its columns and height among its rows as the browser does (LLP 1186.000 S12): from the cells' contents, `width`, `min-width`, `max-width` and `height`. As in the browser, `min-height` and `max-height` do nothing on a cell, row or row group. macOS, Linux and Windows expose the table, its rows and its cells by their roles; iOS announces the table as a data table, its rows and cells with no role of their own. docs/contract-for-humans.md"),
     ("dl", "HTML description list: groups of one or more `dt` (the terms) then one or more `dd` (their descriptions). Laid out as HTML's UA sheet lays it out on every host: each a block, a `dd` indented 40px at its start, the list 1em from what is above and below it."),
     (
         "header",
@@ -216,7 +223,7 @@ pub const TAG_NOTES: &[(&str, &str)] = &[
         // @ref LLP 1115.000 D15 — the default, then what an author says in its place.
         concat!(
             button_default!(),
-            ". Say what the action is and leave the look: `buttonStyle=\"filled\"` on the screen's main action (Save, Add, Send), `\"bordered\"` on one that must read as a button, nothing on a secondary or inline one (Cancel, Edit, an empty state's), and `destructive=true` on one that deletes, which iOS draws in the system red. In a `header` it is a bar item, in a `dialog role=\"alertdialog\"` an alert's action, and as a grouped `list`'s row a cell: each the platform's already. A background, border or radius of your own makes it your box, the same on every host (`contract vocab appearance`)"
+            " On iOS, use `buttonStyle=\"filled\"` for the main action, `\"bordered\"` for a secondary action and the default for an inline action. A button can serve as a bar item in a `header`, an action in a `dialog role=\"alertdialog\"` or a cell in a grouped `list`. Use `destructive=true` for an action that deletes or discards."
         ),
     ),
 ];

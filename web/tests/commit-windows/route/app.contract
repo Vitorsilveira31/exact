@@ -34,7 +34,7 @@ component App:
         text "Refuse move"
       link href="/detail" testId="link":
         text "Detail link"
-      dialog id="confirm" testId="dialog":
+      dialog id="confirm" aria-label="Confirm" testId="dialog":
         text "Confirm"
       for tab in nav.tabs key=tab.name:
         for visit in tab.stack key=visit.id:

@@ -15,7 +15,7 @@ fn bell_frames_are_pinned_with_sparks_in_the_air() {
     assert_eq!(
         pins,
         [
-            6418804922824371228,
+            18074157073728113915,
             17828836084953377937,
             8962439444910462418,
             1453650103102046083,
@@ -44,8 +44,10 @@ fn bell_pixels_are_read_from_the_native_device() {
             .retain(|c| !matches!(c, Command::Draw(v, _) if v.end - v.start == 144));
         let without = gpu::submit(&mut control, &frame).unwrap().unwrap();
         let mask: Vec<u8> = pixels
-            .chunks_exact(4)
-            .zip(without.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(without.as_chunks::<4>().0)
             .map(|(a, b)| u8::from((0..3).any(|c| a[c].abs_diff(b[c]) > 3)))
             .collect();
         if i == 3 {

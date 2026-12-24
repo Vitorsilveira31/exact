@@ -148,6 +148,10 @@ fn compiled_codec_matches_location_for_fragments_typed_params_scoped_queries_and
         ("/legacy/99?mode=Read#jump", false),
         ("/legacy/notanumber", false),
         ("/admin/users?role=Staff#row-1", false),
+        // A capture excludes NUL on a route and in a redirect source; `%2500` is the text `%00`.
+        ("/admin/a%00b", false),
+        ("/admin/%2500", false),
+        ("/legacy/4%002", false),
     ];
 
     let js_results = eval_js_codec(&js, &cases);
@@ -226,7 +230,7 @@ component App:
         let js = emit_for_plan(&plan);
         assert_eq!(js.contains("const urlEncode="), !query.is_empty());
         assert_eq!(prelude_encodes(&plan), !query.is_empty());
-        let guards = emit_guards(&plan, &crate::active::reached(&plan)).unwrap();
+        let guards = emit_guards(&plan, crate::resource::slots(&plan)).unwrap();
         assert_eq!(guards.contains("urlEncode("), !query.is_empty());
         let script = format!(
             r#"{js}
@@ -311,8 +315,8 @@ component NotFound:
     assert_eq!(spec.identity_queries, vec!["rev".to_string()]);
 
     let codec_js = emit_for_plan(&plan);
-    let reached = crate::active::reached(&plan);
-    let guards_js = emit_guards(&plan, &reached).expect("emit_guards");
+    let reached = crate::resource::slots(&plan);
+    let guards_js = emit_guards(&plan, reached).expect("emit_guards");
     let signed_in_idx = plan
         .slots
         .iter()
@@ -625,7 +629,8 @@ console.log(JSON.stringify(out));
         }
     }
     // Verify routes.json includes static redirect rows.
-    let (_, routes_json_bytes, _) = crate::routes::documents(&plan, false).expect("documents");
+    let (_, routes_json_bytes, _) =
+        crate::routes::documents(&plan, false, false).expect("documents");
     let routes_json: Vec<serde_json::Value> = serde_json::from_slice(&routes_json_bytes).unwrap();
     assert!(
         routes_json
@@ -726,12 +731,12 @@ fn check_guarded_tabs(source: &str, cases: &[(&str, bool)], check: &str) {
     for development in [true, false] {
         let mut plan = Plan::new(&compiled);
         plan.facts.development = development;
-        let reached = crate::active::reached(&plan);
+        let reached = crate::resource::slots(&plan);
         assert_eq!(reached.len(), 1);
         assert_eq!(plan.str(plan.slots[reached[0] as usize].name), "allowed");
         let codec = emit_for_plan(&plan);
         let session = crate::routes::session(&plan, Default::default()).unwrap();
-        let guards = emit_guards(&plan, &reached).unwrap();
+        let guards = emit_guards(&plan, reached).unwrap();
         script.push_str(&format!(
             r#"for (const [pathname, grant] of {cases}) (() => {{
 const location = {{pathname, search: '', hash: '', origin: 'http://localhost'}};
@@ -1305,7 +1310,7 @@ async function check(patterns,rows,open,construct,cases){
             accepted += 1;
             // The publication index receives build samples and resolved links.
             // Visitor addresses go to the static server and browser directly.
-            for (sample, _) in documents(&plan, false).unwrap().0 {
+            for (sample, _) in documents(&plan, false, false).unwrap().0 {
                 assert!(!sample.contains('%'));
                 assert!(plan.route_pattern(&sample).is_some());
             }

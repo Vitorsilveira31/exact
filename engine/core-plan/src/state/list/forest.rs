@@ -1,6 +1,7 @@
 //! A traversal prepares each window where its port occurs. Placement and the
 //! registry change belong to the same turn as the enclosing forest.
 use super::*;
+use crate::state::rows::Placement;
 use alloc::collections::VecDeque;
 use exact_core::Directory;
 use exact_core::Ordered;
@@ -175,6 +176,54 @@ impl Sole for Sites<'_> {
         Some(facts.into_iter().map(|facts| facts as &dyn Any).collect())
     }
 
+    fn render(
+        &mut self,
+        _: &Forest,
+        site: SoleSite,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        writes: &LocalWrites<Value>,
+        _: &mut Instances<Value>,
+    ) -> Result<(Vec<Node<Value>>, usize), Trap> {
+        let path = site.node.clone();
+        // Another panel pass can revisit a pending port. Drop its index journal first.
+        if let Some(previous) = self.landing.found.remove(&path) {
+            self.landing.budget.uncharge(previous.bytes());
+        }
+        if let Some(id) = self.windows.registry.find(&path) {
+            if let Some(previous) = self.landing.scheduled.remove(&id) {
+                self.landing.budget.uncharge(previous.bytes());
+            }
+            let old = self.windows.get(id).expect("retained window").list.bytes;
+            self.release(id, old);
+        }
+        let region = site.region;
+        let earlier = scope.reads().map(core::mem::take);
+        let result = match self
+            .preserved
+            .as_mut()
+            .and_then(|ports| ports.remove(&path))
+        {
+            Some(pending) => Ok((pending, Vec::new())),
+            None => self.prepare(site, p, scope, writes),
+        };
+        if let (Some(reads), Some(earlier)) = (scope.reads(), earlier) {
+            *reads = earlier;
+        }
+        let (pending, preview) = result?;
+        #[cfg(test)]
+        self.windows
+            .previewed
+            .set(self.windows.previewed.get() + preview.len());
+        let bytes = pending.bytes();
+        self.landing.budget.charge(bytes, region)?;
+        self.landing.found.insert(path, pending);
+        // The shared budget owns the port's bytes. The walk accounts for outer rows.
+        Ok((preview, 0))
+    }
+}
+
+impl Placement for Sites<'_> {
     fn placed(&mut self, key: &str, id: SlotId) -> bool {
         if let Some((key, _)) = self.landing.found.get_key_value(key) {
             self.landing.placed.insert(id, key.clone());
@@ -279,52 +328,6 @@ impl Sole for Sites<'_> {
         self.earlier = Some(earlier);
         Ok(())
     }
-
-    fn render(
-        &mut self,
-        _: &Forest,
-        site: SoleSite,
-        p: &Plan,
-        scope: &mut dyn Scope,
-        writes: &LocalWrites<Value>,
-        _: &mut Instances<Value>,
-    ) -> Result<(Vec<Node<Value>>, usize), Trap> {
-        let path = site.node.clone();
-        // Another panel pass can revisit a pending port. Drop its index journal first.
-        if let Some(previous) = self.landing.found.remove(&path) {
-            self.landing.budget.uncharge(previous.bytes());
-        }
-        if let Some(id) = self.windows.registry.find(&path) {
-            if let Some(previous) = self.landing.scheduled.remove(&id) {
-                self.landing.budget.uncharge(previous.bytes());
-            }
-            let old = self.windows.get(id).expect("retained window").list.bytes;
-            self.release(id, old);
-        }
-        let region = site.region;
-        let earlier = scope.reads().map(core::mem::take);
-        let result = match self
-            .preserved
-            .as_mut()
-            .and_then(|ports| ports.remove(&path))
-        {
-            Some(pending) => Ok((pending, Vec::new())),
-            None => self.prepare(site, p, scope, writes),
-        };
-        if let (Some(reads), Some(earlier)) = (scope.reads(), earlier) {
-            *reads = earlier;
-        }
-        let (pending, preview) = result?;
-        #[cfg(test)]
-        self.windows
-            .previewed
-            .set(self.windows.previewed.get() + preview.len());
-        let bytes = pending.bytes();
-        self.landing.budget.charge(bytes, region)?;
-        self.landing.found.insert(path, pending);
-        // The shared budget owns the port's bytes. The walk accounts for outer rows.
-        Ok((preview, 0))
-    }
 }
 
 impl<'a> Sites<'a> {
@@ -376,6 +379,51 @@ impl<'a> Sites<'a> {
         self
     }
 
+    fn new_window(
+        &self,
+        site: Rc<SoleSite>,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        writes: &LocalWrites<Value>,
+        limit: usize,
+    ) -> Result<(Window, Vec<Node<Value>>), Trap> {
+        let mut live = Instances::default();
+        let (nodes, list) = List::new(
+            site,
+            &self.program,
+            p,
+            scope,
+            &Instances::default(),
+            writes,
+            &mut live,
+            limit,
+        )?;
+        Ok((Window { list, live }, nodes))
+    }
+
+    fn realize(
+        &self,
+        old: &Window,
+        prepared: &PreparedList,
+        p: &Plan,
+        scope: &mut dyn Scope,
+        writes: &LocalWrites<Value>,
+        limit: usize,
+    ) -> Result<Realized, Trap> {
+        prepared.next.realize(
+            prepared.next.children()?,
+            &old.list,
+            &self.program,
+            p,
+            scope,
+            self.changed,
+            &old.live,
+            writes,
+            prepared.enclosing_changed,
+            limit,
+        )
+    }
+
     fn prepare(
         &self,
         site: SoleSite,
@@ -391,19 +439,15 @@ impl<'a> Sites<'a> {
             .find(&site.node)
             .and_then(|id| self.windows.get(id));
         let Some(old) = old else {
-            let mut live = Instances::default();
-            let (nodes, list) = List::new(
+            let (window, nodes) = self.new_window(
                 Rc::new(site),
-                &self.program,
                 p,
                 scope,
-                &Instances::default(),
                 writes,
-                &mut live,
                 self.landing.budget.remaining(),
             )?;
             let preview = if panels { nodes.clone() } else { Vec::new() };
-            return Ok((Pending::New(Window { list, live }, nodes), preview));
+            return Ok((Pending::New(window, nodes), preview));
         };
         // A row first reached on scroll may read a local that no mounted row
         // has read. Keep the new site even when the mounted rows can stand.
@@ -459,16 +503,12 @@ impl<'a> Sites<'a> {
             &inside,
         )?;
         pending.enclosing_changed |= refresh_rows;
-        let realized = pending.next.realize(
-            pending.next.children()?,
-            &old.list,
-            &self.program,
+        let realized = self.realize(
+            old,
+            &pending,
             p,
             scope,
-            self.changed,
-            &old.live,
             &inside,
-            pending.enclosing_changed,
             self.landing.budget.remaining(),
         )?;
         let mut preview = Vec::new();
@@ -560,18 +600,7 @@ impl<'a> Sites<'a> {
                 self.changed,
                 writes,
             )?;
-            let realized = prepared.next.realize(
-                prepared.next.children()?,
-                &old.list,
-                &self.program,
-                p,
-                scope,
-                self.changed,
-                &old.live,
-                writes,
-                prepared.enclosing_changed,
-                limit,
-            )?;
+            let realized = self.realize(old, &prepared, p, scope, writes, limit)?;
             Ok(Pending::Edit(prepared, realized))
         });
         if let (Some(reads), Some(earlier)) = (scope.reads(), earlier) {
@@ -662,38 +691,17 @@ impl<'a> Sites<'a> {
                         let old = old.expect("edited window");
                         prior.count_superseded(turn.table_work());
                         let realized = within(&prepared.next.site.frames, scope, |scope| {
-                            prepared.next.realize(
-                                prepared.next.children()?,
-                                &old.list,
-                                &self.program,
-                                p,
-                                scope,
-                                self.changed,
-                                &old.live,
-                                writes,
-                                prepared.enclosing_changed,
-                                budget.remaining(),
-                            )
+                            self.realize(old, &prepared, p, scope, writes, budget.remaining())
                         })?;
                         (prepared.next.site.region, Pending::Edit(prepared, realized))
                     }
                     Some(Pending::New(window, _)) => {
                         let site = window.list.site;
                         let region = site.region;
-                        let mut live = Instances::default();
-                        let (nodes, list) = within(&site.frames, scope, |scope| {
-                            List::new(
-                                site.clone(),
-                                &self.program,
-                                p,
-                                scope,
-                                &Instances::default(),
-                                writes,
-                                &mut live,
-                                budget.remaining(),
-                            )
+                        let (window, nodes) = within(&site.frames, scope, |scope| {
+                            self.new_window(site.clone(), p, scope, writes, budget.remaining())
                         })?;
-                        (region, Pending::New(Window { list, live }, nodes))
+                        (region, Pending::New(window, nodes))
                     }
                     kept => {
                         let site = match &kept {
@@ -1063,9 +1071,8 @@ impl Windows {
     pub(crate) fn waits(&self) -> bool {
         let waits = |facts: Option<&crate::tabs::Facts>| facts.is_some_and(|f| f.waits());
         waits(self.panels.as_ref())
-            || (self.registry.mounted.iter()).any(|(_, w)| {
-                w.list
-                    .mounted
+            || self.lists().any(|(_, list)| {
+                list.mounted
                     .iter()
                     .any(|m| waits(m.facts.panels.as_deref()))
             })
@@ -1159,8 +1166,11 @@ impl Windows {
         self.registry.mounted.get(slot_key(id)).map(Rc::as_ref)
     }
 
-    pub(super) fn slots(&self) -> impl Iterator<Item = SlotId> + '_ {
-        self.registry.mounted.iter().map(|(key, _)| slot(key))
+    pub(super) fn lists(&self) -> impl Iterator<Item = (SlotId, &List)> {
+        self.registry
+            .mounted
+            .iter()
+            .map(|(key, window)| (slot(key), &window.list))
     }
 
     pub(super) fn get_mut(&mut self, id: SlotId) -> Option<&mut Window> {
@@ -1210,8 +1220,8 @@ impl Windows {
 
     #[cfg(debug_assertions)]
     pub(in crate::state) fn describe(&self, out: &mut String) {
-        for (_, window) in self.registry.mounted.iter() {
-            (FNS.describe)(&window.list, out);
+        for (_, list) in self.lists() {
+            (FNS.describe)(list, out);
         }
     }
 }

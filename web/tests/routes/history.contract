@@ -71,7 +71,7 @@ component Shop:
         text "Replace"
       button press=queryPage testId="query":
         text "Query"
-      dialog:
+      dialog aria-label="Suggestions":
         button testId="dialog-field":
           text "Dialog"
       column popover="manual" role="menu":

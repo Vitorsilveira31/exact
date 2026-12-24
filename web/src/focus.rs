@@ -1,4 +1,5 @@
 //! Focus uses the same site and row identities as the DOM projection.
+use crate::control_emission::choose;
 use crate::events::Template;
 use crate::{expr, plan::Plan, projection::props};
 use exact_kernel_style::PropId;
@@ -140,11 +141,7 @@ pub(crate) fn runtime(
     mounted: bool,
 ) -> Result<String, String> {
     const APPLY: &str = "if(apply)return apply(node);";
-    let targets = if mounted {
-        "liveTargets(group.nodes)"
-    } else {
-        "group.nodes"
-    };
+    let targets = choose(mounted, "liveTargets(group.nodes)", "group.nodes");
     let (args, check_aria, action) = match (geometry, select_text || reveal || target_action) {
         (true, _) => (",apply,includeAriaHidden", "!includeAriaHidden&&", APPLY),
         (_, true) => (",apply", "", APPLY),

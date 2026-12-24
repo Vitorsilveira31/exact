@@ -27,7 +27,11 @@ pub fn pump_session_calls<E: exact_engine_api::Engine + exact_engine_api::Calls>
             break;
         };
         for call in calls {
-            let reply = carrier.call(&call.source, &call.args);
+            let reply = carrier.reply(
+                Some((&call.target, E::info(&call.capability).kind())),
+                &call.source,
+                &call.args,
+            );
             let _ = loaded.engine.deliver(&call.capability, reply);
             delivered = true;
         }
@@ -59,12 +63,42 @@ impl AppleIbexCarrier {
 
     /// Execute one app call and return its [`Reply`].
     pub fn call(&mut self, source: &str, args_bytes: &[u8]) -> Reply {
+        self.reply(None, source, args_bytes)
+    }
+
+    /// Execute one app call the engine issued for `target` ([`IbexAppCarrier::reply`]).
+    pub fn reply(
+        &mut self,
+        target: Option<(&str, exact_engine_api::Kind)>,
+        source: &str,
+        args_bytes: &[u8],
+    ) -> Reply {
         match self.carrier.as_mut() {
-            Some(carrier) => carrier.call_reply(source, args_bytes),
+            Some(carrier) => carrier.reply(target, source, args_bytes),
             None => Reply::Called(Err(exact_engine_api::CallFailure::new(
                 exact_engine_api::CallFailureKind::Unavailable,
                 self.error.clone(),
             ))),
+        }
+    }
+
+    /// Both output slots must be writable. The returned bytes live until the next call.
+    unsafe fn write_reply(&mut self, reply: Reply, out: *mut *const u8, len: *mut usize) -> bool {
+        match reply {
+            Reply::Called(Ok(bytes)) => {
+                self.reply = bytes;
+                self.error.clear();
+                *out = self.reply.as_ptr();
+                *len = self.reply.len();
+                true
+            }
+            Reply::Called(Err(failure)) => {
+                self.error = failure.message;
+                *out = std::ptr::null();
+                *len = 0;
+                false
+            }
+            _ => false,
         }
     }
 
@@ -121,22 +155,8 @@ pub unsafe extern "C" fn exact_ibex_carrier_call(
     } else {
         slice::from_raw_parts(args, args_len)
     };
-    match holder.call(name, arg_bytes) {
-        Reply::Called(Ok(bytes)) => {
-            holder.reply = bytes;
-            holder.error.clear();
-            *out_ptr = holder.reply.as_ptr();
-            *out_len = holder.reply.len();
-            true
-        }
-        Reply::Called(Err(failure)) => {
-            holder.error = failure.message;
-            *out_ptr = std::ptr::null();
-            *out_len = 0;
-            false
-        }
-        _ => false,
-    }
+    let reply = holder.call(name, arg_bytes);
+    holder.write_reply(reply, out_ptr, out_len)
 }
 
 /// # Safety
@@ -177,7 +197,8 @@ pub unsafe extern "C" fn exact_ibex_carrier_pump_session(
 #[cfg(feature = "app-modules")]
 mod local_background {
     use super::AppleIbexCarrier;
-    use exact_engine_api::Reply;
+    use crate::app_modules;
+    use exact_engine_api::CallFailure;
     use exact_js_value::Shape;
     use std::collections::{BTreeMap, VecDeque};
     use std::ffi::c_void;
@@ -358,20 +379,7 @@ mod local_background {
                 return false;
             }
             if let Some(reply) = job.take_reply() {
-                return match reply {
-                    Reply::Called(Ok(bytes)) => {
-                        holder.reply = bytes;
-                        holder.error.clear();
-                        *out_ptr = holder.reply.as_ptr();
-                        *out_len = holder.reply.len();
-                        true
-                    }
-                    Reply::Called(Err(failure)) => {
-                        holder.error = failure.message;
-                        false
-                    }
-                    _ => false,
-                };
+                return holder.write_reply(reply, out_ptr, out_len);
             }
             let mut completed_inline = false;
             for req in job.take_requests() {
@@ -391,7 +399,7 @@ mod local_background {
                     completed_inline = true;
                     continue;
                 };
-                let (body, shape) = match crate::app_modules::wire(plan, row, &req.args) {
+                let (body, shape) = match app_modules::wire(plan, row, &req.args) {
                     Ok(wired) => wired,
                     Err(message) => {
                         let _ = job.complete(req.id, Err(message));
@@ -426,17 +434,11 @@ mod local_background {
                     let Some(shape) = pending.remove(&id) else {
                         continue;
                     };
-                    let decoded = if !ok {
-                        let msg = std::str::from_utf8(&body)
-                            .ok()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("native provider declined the request");
-                        Err(msg.into())
-                    } else {
-                        crate::app_modules::decode_value(&shape, &body).map_err(|(_, msg)| msg)
-                    };
-                    let _ = job.complete(id, decoded);
+                    let decoded = app_modules::provider_reply(ok, &body).and_then(|bytes| {
+                        app_modules::decode_value(&shape, bytes)
+                            .map_err(|(kind, message)| CallFailure::new(kind, message))
+                    });
+                    let _ = job.complete_reply(id, decoded);
                 }
             }
         }

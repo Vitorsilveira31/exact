@@ -1,4 +1,50 @@
-use super::run;
+use super::{examples, run, Scratch};
+
+#[test]
+fn fullscreen_commands_and_changes_name_their_supported_hosts() {
+    let app = br#"component App:
+  state full = false
+  action changed(active: bool):
+    full = active
+  action toggle:
+    if full:
+      exitFullscreen()
+    else:
+      requestFullscreen("player")
+  view:
+    column id="player" fullscreenchange=changed:
+      button "Toggle" press=toggle
+"#;
+    let files: super::Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"app":{"id":"org.example.player","name":"Player"}}"#,
+        ),
+    ];
+    for host in ["ios", "android", "linux", "macos", "web"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(
+            out.exit_code == 0,
+            host == "web",
+            "{host}: {:?}",
+            out.findings
+        );
+        for name in ["requestFullscreen", "exitFullscreen", "fullscreenchange"] {
+            let supported = host == "web" || host == "macos" && name == "exitFullscreen";
+            let refusal = out.findings.iter().find(|f| f.message.contains(name));
+            assert_eq!(
+                refusal.is_none(),
+                supported,
+                "{host}: {name} {:?}",
+                out.findings
+            );
+            if let Some(f) = refusal {
+                assert!(f.message.contains("Remove"), "{host}: {f:?}");
+            }
+        }
+    }
+}
 
 #[test]
 fn web_tests_preflight_the_whole_case_before_launch() {
@@ -61,7 +107,9 @@ fn only_an_explicit_web_host_selects_browser_tests() {
 #[test]
 #[ignore = "uses a real browser and its same-origin history"]
 fn standalone_web_tests_use_the_selected_root_and_browser_inputs() {
-    let file = br#"use Badge from "../shared/Badge.contract"
+    let tests = examples::authored_tests();
+    let file = format!(
+        r#"use Badge from "../shared/Badge.contract"
 routes nav:
   tab home "/":
     detail "/detail"
@@ -79,25 +127,18 @@ component Card:
       text query testId="echo"
       text top(nav).name testId="title"
       button "Go" press=go testId="go"
-test "edit and return" on web
-  expect text "badge" == "Hello"
-  type "search" "Exact"
-  expect text "echo" == "Exact"
-  tap "go"
-  expect text "title" == "detail"
-  back
-  expect text "title" == "home"
-test "initial URL"
-  at "/other"
-  expect text "title" == "other"
+{}
 test "no previous entry"
+  expect text "badge" == "Hello"
   back
-"#;
+"#,
+        tests.opening
+    );
     let (out, _) = run(
         "exact test web components/Card.contract",
         &[
             ("app.contract", b"broken"),
-            ("components/Card.contract", file),
+            ("components/Card.contract", file.as_bytes()),
             (
                 "shared/Badge.contract",
                 b"component Badge:\n  view:\n    text \"Hello\" testId=\"badge\"\n",
@@ -127,6 +168,10 @@ fn web_tests_refuse_every_other_step_before_launch() {
     // ExpectPerf must follow Perf. A refusal names the enclosing block.
     let refused = r#"tap "id" expect refusal
 tap "id" drag 10 0
+scroll "id"
+tap "@browser" dismissed
+expect sent save times == 0
+expect state x == state y
 size 500x700
 stored draft "old"
 epoch 1
@@ -138,6 +183,8 @@ answer fetch "/a" with 200 {}
 fail fetch "/a"
 answer call "op" with 1
 fail call "op" as unavailable times 1
+defer send saved
+release send saved
 pass fetch "/a"
 request POST "/a" {}
 fresh
@@ -212,6 +259,13 @@ tap "id" mediasession "play"
     assert_eq!(out.findings.len(), tests.len());
     for (case, finding) in tests.iter().zip(out.findings) {
         assert_eq!(finding.id, "verify.incomplete");
+        if matches!(
+            case.steps[0],
+            Step::DeferSend { .. } | Step::ReleaseSend { .. }
+        ) {
+            assert!(finding.message.contains("send saved"));
+            assert!(finding.message.contains("`exact test` without a host"));
+        }
         assert_eq!(
             finding.range.unwrap().line,
             case.steps[0].span().line as usize
@@ -221,5 +275,51 @@ tap "id" mediasession "play"
             "{}",
             finding.message
         );
+    }
+}
+
+#[test]
+fn the_grammar_reference_separates_the_steps_exact_test_cannot_run() {
+    let examples = examples::authored_tests();
+    let hostless = examples.hostless.len();
+    let mut cases = examples.hostless;
+    cases.extend(examples.unsupported);
+    let suite = cases.concat();
+    let app = br#"component App:
+  state draft = "" persist
+  resource meals = loadMeals() as shape string else empty()
+  view:
+    column:
+      text(meals)
+"#;
+    let dir = Scratch::new(&[
+        ("app.contract", app),
+        ("app.test.contract", suite.as_bytes()),
+    ]);
+    // A request example must never reach the developer's test server.
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["test", "--json"])
+        .current_dir(&dir.0)
+        .env_remove("EXACT_TEST_SERVER")
+        .env_remove("EXACT_TEST_PERSONAS")
+        .output()
+        .unwrap();
+    let out: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {output:?}"));
+    let tests = out["result"]["tests"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(tests.len(), cases.len());
+    for (index, (source, test)) in cases.iter().zip(tests).enumerate() {
+        // A supported step can still fail, for example when its target is absent.
+        let refused = test["unknown"]
+            .as_str()
+            .is_some_and(|s| s.contains("requires a host"))
+            || test["failures"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f.as_str().unwrap().contains("the hostless test cannot"));
+        assert_eq!(refused, index >= hostless, "{source}{test}");
     }
 }

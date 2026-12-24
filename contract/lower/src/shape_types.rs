@@ -2,7 +2,7 @@ use crate::{LowerError, Lowerer};
 use contract_syntax::{File, ModuleKind};
 use contract_types::Ty;
 
-fn is_module_call(file: &File, name: &str) -> bool {
+pub(crate) fn is_module_call(file: &File, name: &str) -> bool {
     file.modules.iter().any(|module| {
         module.kind != ModuleKind::Event
             && (!module.options.is_empty() || !module.words.is_empty())

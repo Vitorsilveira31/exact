@@ -13,8 +13,10 @@
 //! before it runs (I8). A failed fetch refuses the presses held for it, and the next press
 //! fetches again (I1).
 use super::{chunk, cold, data_arms::GROUP, Files};
+use crate::control_emission::pick;
 use crate::{census::Census, plan::Plan, resource};
-use std::collections::BTreeMap;
+use exact_kernel_style::PropId;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// The end of an inline activation; its opening is `crate::expr::SCRIPT_START`.
@@ -30,9 +32,12 @@ const SCRIPT_END: &str = "})();</script>";
 /// press gets back the values its fields held when it was pressed, a later one only the edits made
 /// since the press before it, and after the last a field edited since gets what it holds now, each
 /// change delivered as the input it was. Any other field keeps what the presses left in it.
+/// The browser toggles a checkbox before dispatching its click and rolls it back when the boot
+/// cancels the click. Undo the toggle in the saved fields too, so only replay delivers the change.
 fn runtime(
     library: Option<&str>,
     mouse: bool,
+    checkbox: bool,
     groups: &BTreeMap<&str, Vec<&str>>,
     cooperative: bool,
 ) -> String {
@@ -68,14 +73,19 @@ fn runtime(
             "const r=regionScript.parentElement,held=door.held,map=regionScript.previousElementSibling{before}",
             "now=door.values(),put=(values,was)=>{{for(const[i,[n,value,checked]]of values.entries())",
             "if(n.isConnected&&(n.value!==value||n.checked!==checked)&&!(was?.[i]?.[1]===value&&was[i][2]===checked)){{",
-            "n.value=value;n.checked=checked;",
+            "{write}",
             "for(const type of['input','change'])n.dispatchEvent(new Event(type,{{bubbles:true}}));}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{after}",
-            "let last;for(const[n,values{event}]of held){{put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "let last;for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
             "if(last)put(now,last);}},error=>{{regionOpening=null;throw error;}});}}"
         ),
+        write = crate::control::restore_held(),
         event = if mouse { ",e" } else { "" },
+        unclicked = pick(
+            checkbox,
+            "if(n.type==='checkbox')for(const v of values)if(v[0]===n)v[2]=!v[2];"
+        ),
         enabled = if mouse { "&&!n.closest(':disabled')" } else { "" },
         click = crate::active::events::replay_click(mouse),
         library = library.unwrap_or_default(),
@@ -134,12 +144,20 @@ fn boot(runtime: &str, routes: &[(&str, &str)], mouse: bool, markup: &[u8]) -> S
         .collect();
     let names: Vec<_> = routes.iter().map(|(route, _)| *route).collect();
     // Only fields in the opening markup can receive edits before activation.
-    let values = if markup.split(|&b| b == b'<').any(|tag| {
-        tag.starts_with(b"input") || tag.starts_with(b"select") || tag.starts_with(b"textarea")
-    }) {
-        "Array.from(r.querySelectorAll('input:not([type=file]),select,textarea'),n=>[n,n.value,n.checked])"
+    let mut fields = BTreeSet::new();
+    for tag in markup.split(|&b| b == b'<').skip(1) {
+        match tag.split(|&b| b == b' ' || b == b'>').next() {
+            Some(b"input") => fields.insert("input:not([type=file])"),
+            Some(b"select") => fields.insert("select"),
+            Some(b"textarea") => fields.insert("textarea"),
+            _ => continue,
+        };
+    }
+    let values = if fields.is_empty() {
+        "[]".to_owned()
     } else {
-        "[]"
+        let selector = resource::comma(fields);
+        format!("Array.from(r.querySelectorAll('{selector}'),n=>[n,n.value,n.checked])")
     };
     format!(
         concat!(
@@ -327,14 +345,17 @@ pub(crate) fn split(
         }
         templates.insert(
             *route,
-            chunk(&mut region_files, &select_waits(module, moved)?),
+            chunk(&mut region_files, select_waits(module, moved)?.into_owned()),
         );
     }
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for (name, view) in &views {
         let name = name.as_str();
         if let Some(group) = name.strip_prefix(GROUP) {
-            templates.insert(name, chunk(&mut region_files, &select_waits(view, true)?));
+            templates.insert(
+                name,
+                chunk(&mut region_files, select_waits(view, true)?.into_owned()),
+            );
             for member in group.split('+') {
                 groups.entry(member).or_default().push(name);
             }
@@ -342,17 +363,19 @@ pub(crate) fn split(
     }
     let manifest = serde_json::to_string(&templates).unwrap();
     let mouse = plan.takes_mouse_record();
+    let checkbox = plan.view_nodes().any(|(site, _)| {
+        let kind = crate::projection::props::literal(plan, site, PropId::Type);
+        matches!(kind.as_deref(), Some("checkbox" | "switch"))
+    });
+    let cooperative = census.cooperative_boot;
     let runtime = chunk(
         &mut region_files,
-        &format!(
+        format!(
             "const regionPaths={manifest};{}",
-            runtime(library.as_deref(), mouse, &groups, census.cooperative_boot)
+            runtime(library.as_deref(), mouse, checkbox, &groups, cooperative)
         ),
     );
-    let integrity: BTreeMap<_, _> = region_files
-        .keys()
-        .map(|path| (format!("/{path}"), format!("sha256-{}", cold::digest(path))))
-        .collect();
+    let integrity = cold::integrity(region_files.keys().map(String::as_str));
     #[cfg(test)]
     let integrity = {
         let mut integrity = integrity;
@@ -405,24 +428,12 @@ pub(crate) fn split(
     if outcome.scripted.is_empty() {
         return Ok(outcome);
     }
-    let urls: BTreeMap<_, _> = templates
-        .iter()
-        .map(|(route, path)| (*route, format!("/{path}")))
-        .collect();
-    let patterns: BTreeMap<_, _> = plan
-        .routes
-        .iter()
-        .map(|row| (plan.str(row.name), plan.str(row.pattern)))
-        .collect();
-    census.regions = Some(serde_json::json!({
-        "templates": urls,
-        "patterns": patterns,
-        "continuation": format!("/{runtime}"),
-        "press": null,
-        "shared_url": null,
-        "entries": entries,
-        "data": true,
-    }));
+    let mut manifest = super::manifest(plan, &templates, entries);
+    manifest["continuation"] = format!("/{runtime}").into();
+    manifest["press"] = serde_json::Value::Null;
+    manifest["shared_url"] = serde_json::Value::Null;
+    manifest["data"] = true.into();
+    census.regions = Some(manifest);
     files.append(&mut region_files);
     Ok(outcome)
 }

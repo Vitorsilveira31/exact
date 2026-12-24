@@ -1,8 +1,225 @@
 use super::{has_prop, Plan, PropId};
 use crate::control_emission::pick;
+use crate::expr::{self, Scope};
 use crate::projection::escape;
 use crate::resource::quote;
+use exact_core_engine::{DevStyleSnapshot, SsrNode};
+use exact_kernel_style::NodeType;
+use exact_plan::{Code, NodesId, NodesRow};
+use exact_scene::Role;
 use std::collections::BTreeMap;
+
+pub(crate) enum SymbolControl {
+    Outside,
+    Inside,
+    ByRole(Vec<(NodesId, Code)>),
+}
+
+fn widget(role: &str) -> bool {
+    matches!(Role::authored(role), Ok(Some(role)) if role.control())
+}
+
+// Fold choices before selecting the row's inputs. Switching between two
+// non-widget roles must not make a retained image depend on the switch.
+fn fixed_kind(plan: &Plan, code: Code, test: fn(&str) -> bool) -> Option<bool> {
+    use crate::lowering::Expr;
+    fn kind(expr: &Expr, test: fn(&str) -> bool) -> Option<bool> {
+        match expr {
+            Expr::Text(s) => Some(test(s)),
+            Expr::Choose(_, a, b) => {
+                let first = kind(a, test)?;
+                (first == kind(b, test)?).then_some(first)
+            }
+            _ => None,
+        }
+    }
+    kind(&crate::lowering::lower(plan, code).ok()?.value, test)
+}
+
+// A second button closes the first one and its open descendants. A second
+// anchor closes the earlier anchor. Sites follow source order within a view.
+fn control_ancestors<'a>(plan: &'a Plan, site: NodesId) -> impl Iterator<Item = NodesId> + 'a {
+    let path = crate::mode::ancestry(plan, crate::mode::parent(plan, &plan.node(site)));
+    let link = move |id: NodesId| has_prop(plan, id.0 as usize, PropId::Href);
+    let mut closed = 0;
+    path.collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .filter(move |&id| {
+            if id.0 < closed {
+                return false;
+            }
+            if plan.node(id).node_type != NodeType::Pressable as u8 {
+                return true;
+            }
+            let anchor = link(id);
+            let next = (id.0 + 1..site.0).map(NodesId).rfind(|&other| {
+                plan.node(other).node_type == NodeType::Pressable as u8 && link(other) == anchor
+            });
+            if let Some(other) = next {
+                if !anchor {
+                    closed = other.0;
+                }
+                return false;
+            }
+            true
+        })
+}
+
+// V11 checks literal widget roles. A bound role can also appear on an
+// otherwise unnamed container, so look for a source of its name.
+fn has_name_source(plan: &Plan, id: NodesId) -> bool {
+    use PropId::*;
+    let names = |node: &NodesRow| {
+        [AccessibilityLabel, AccessibilityLabelledBy, Title, Text]
+            .into_iter()
+            .any(|prop| {
+                crate::plan::first_prop(plan, node, prop).is_some_and(|b| {
+                    crate::mode::literal(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
+                })
+            })
+    };
+    let node = plan.node(id);
+    names(&node) || crate::plan::descendants(plan, Some(id), node.arm, 0, &|child, _| names(child))
+}
+
+/// A symbol with its own semantics or focus target needs its own alternative.
+/// For a bound role, the current instance determines whether the ancestor is a widget.
+pub(crate) fn symbol_control(plan: &Plan, site: NodesId) -> SymbolControl {
+    use PropId::*;
+    use SymbolControl::*;
+    let node = plan.node(site);
+    if node.node_type != NodeType::Image as u8
+        || [
+            AccessibilityRole,
+            AccessibilityLabel,
+            AccessibilityLabelledBy,
+            AccessibilityElementsHidden,
+            Title,
+            TabIndex,
+        ]
+        .into_iter()
+        .any(|id| has_prop(plan, site.0 as usize, id))
+    {
+        return Outside;
+    }
+    if crate::plan::first_prop(plan, &node, ImageSource)
+        .and_then(|b| fixed_kind(plan, b.expr, |s| s.starts_with("symbol:")))
+        == Some(false)
+    {
+        return Outside;
+    }
+    let mut roles = Vec::new();
+    for id in control_ancestors(plan, site) {
+        let parent = plan.node(id);
+        if matches!(
+            NodeType::from_wire(parent.node_type),
+            Some(NodeType::Pressable | NodeType::Control)
+        ) {
+            return Inside;
+        }
+        if let Some(role) = crate::plan::first_prop(plan, &parent, AccessibilityRole) {
+            match fixed_kind(plan, role.expr, widget) {
+                Some(false) => {}
+                _ if !has_name_source(plan, id) => {}
+                Some(true) => return Inside,
+                None => roles.push((id, role.expr)),
+            }
+        }
+    }
+    if roles.is_empty() {
+        Outside
+    } else {
+        ByRole(roles)
+    }
+}
+
+pub(crate) fn role_inputs(plan: &Plan, site: NodesId) -> impl Iterator<Item = Code> {
+    let roles = match symbol_control(plan, site) {
+        SymbolControl::ByRole(roles) => roles,
+        _ => Vec::new(),
+    };
+    roles.into_iter().map(|(_, code)| code)
+}
+
+/// Use the decision that wrote aria-hidden on every rendered instance.
+pub(crate) fn decorative(plan: &Plan, site: usize, initial: Option<bool>) -> bool {
+    let id = NodesId(site as u32);
+    let node = plan.node(id);
+    if let Some(hidden) = initial {
+        if !hidden {
+            return false;
+        }
+        let source = crate::plan::first_prop(plan, &node, PropId::ImageSource);
+        let changing = source
+            .into_iter()
+            .map(|b| b.expr)
+            .chain(role_inputs(plan, id))
+            .any(|code| crate::active::depends(plan, code));
+        if !changing {
+            return true;
+        }
+    }
+    // Unmounted rows and changing bindings also need the live emitter's
+    // decision. Keep the probe's expression helpers out of the publication.
+    let probe = plan.unselected();
+    let mut scope = Scope::at_arm(&probe, node.arm);
+    scope.finite_items = true;
+    scope.string_choices = true;
+    symbol_control(&probe, id)
+        .live(&probe, &scope)
+        .is_ok_and(|hidden| hidden.as_deref() == Some("true"))
+        && crate::projection::nodes::plan_element_in(&probe, &node, Some(&scope))
+            .is_ok_and(|(tag, _)| tag == "svg")
+}
+
+impl SymbolControl {
+    pub(crate) fn initial(self, runner: &DevStyleSnapshot, node: SsrNode<'_>) -> bool {
+        match self {
+            Self::Outside => false,
+            Self::Inside => true,
+            Self::ByRole(roles) => {
+                let parent = |n: &SsrNode<'_>| n.parent.and_then(|id| runner.view_node(id));
+                std::iter::successors(parent(&node), parent).any(|ancestor| {
+                    roles
+                        .iter()
+                        .any(|(id, _)| Some(*id) == runner.view_site(ancestor.id))
+                        && ancestor
+                            .props
+                            .str(PropId::AccessibilityRole)
+                            .is_some_and(widget)
+                })
+            }
+        }
+    }
+
+    fn live(self, plan: &Plan, scope: &Scope) -> Result<Option<String>, String> {
+        let roles = match self {
+            Self::Outside => return Ok(None),
+            Self::Inside => return Ok(Some("true".into())),
+            Self::ByRole(roles) => roles,
+        };
+        let mut tests = Vec::new();
+        for (id, code) in roles {
+            let mut owner = scope.owner(plan, plan.node(id).arm)?;
+            owner.finite_items = true;
+            let (mut widget_role, mut other) = (false, false);
+            let (test, _) = expr::finite(plan, code, &owner, &mut |value| {
+                let control = value.as_str().is_some_and(widget);
+                widget_role |= control;
+                other |= !control;
+                Ok(control.to_string())
+            })?;
+            if widget_role && !other {
+                return Ok(Some("true".into()));
+            }
+            if widget_role {
+                tests.push(test);
+            }
+        }
+        Ok((!tests.is_empty()).then(|| tests.join("||")))
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Symbol {
@@ -11,20 +228,26 @@ pub(crate) struct Symbol {
     mask: Option<String>,
 }
 
+pub(crate) fn hide_when_empty(plan: &Plan, site: usize) -> bool {
+    !has_prop(plan, site, PropId::AccessibilityRole)
+        && !has_prop(plan, site, PropId::AccessibilityElementsHidden)
+}
+
 impl Symbol {
     pub(crate) fn attributes(
         &self,
         plan: &Plan,
         site: usize,
-        props: &exact_kernel_style::PropList,
+        decorative: bool,
+        node: SsrNode<'_>,
     ) -> String {
         let role = has_prop(plan, site, PropId::AccessibilityRole);
-        let hidden = has_prop(plan, site, PropId::AccessibilityLabel)
+        let props = node.props;
+        let empty_label = has_prop(plan, site, PropId::AccessibilityLabel)
             && props
                 .str(PropId::AccessibilityLabel)
                 .is_none_or(str::is_empty)
-            && !role
-            && !has_prop(plan, site, PropId::AccessibilityElementsHidden);
+            && hide_when_empty(plan, site);
         let mark = props
             .str(PropId::ImageSource)
             .and_then(|source| crate::grouped::symbol_mark(plan, site, source))
@@ -33,23 +256,32 @@ impl Symbol {
         let mask = self
             .mask
             .as_ref()
-            .map(|m| format!(" mask=\"{}\"", escape(m)))
+            .map(|m| super::html_attribute("mask", m))
             .unwrap_or_default();
         format!(
             " viewBox=\"{}\" width=\"1em\" height=\"1em\"{mask}{}{}{mark}",
             escape(&self.view_box),
-            if role { "" } else { " role=\"img\"" },
-            if hidden { " aria-hidden=\"true\"" } else { "" }
+            pick(!role && !decorative, " role=\"img\""),
+            pick(empty_label || decorative, " aria-hidden=\"true\"")
         )
     }
 }
 
-pub(super) fn live(plan: &Plan, site: usize, source: &str) -> Result<String, String> {
+pub(super) fn live(
+    plan: &Plan,
+    site: usize,
+    source: &str,
+    scope: &Scope,
+) -> Result<String, String> {
     let art = symbol(plan, source)?;
-    let role = if has_prop(plan, site, PropId::AccessibilityRole) {
-        ""
-    } else {
-        ",role:'img'"
+    let hidden = symbol_control(plan, NodesId(site as u32)).live(plan, scope)?;
+    let role = match hidden.as_deref() {
+        Some("true") => ",'aria-hidden':true".into(),
+        // The keyed writer sets only the listed attributes. Write false as well
+        // as true so a widget that becomes a group exposes the image again.
+        Some(test) => format!(",role:'img','aria-hidden':{test}"),
+        None if has_prop(plan, site, PropId::AccessibilityRole) => String::new(),
+        None => ",role:'img'".into(),
     };
     let mark = crate::grouped::symbol_mark(plan, site, source)
         .map(|(name, value)| format!(",'{name}':'{value}'"))
@@ -126,18 +358,34 @@ pub(crate) fn symbol(plan: &Plan, source: &str) -> Result<Symbol, String> {
 /// A design with portable icons can construct icon names from live data.
 /// Literal sources still go through the static symbol and URL checks.
 pub(crate) fn dynamic(plan: &Plan, code: exact_plan::Code) -> bool {
-    !plan.icons.is_empty()
-        && !matches!(
-            crate::lowering::lower(plan, code),
-            Ok(crate::lowering::Body {
-                value: crate::lowering::Expr::Text(_),
-                ..
-            })
-        )
+    !plan.icons.is_empty() && !matches!(crate::lowering::text(plan, code), Ok(Some(_)))
 }
 
-pub(crate) fn wrap(plan: &Plan, node: &exact_plan::NodesRow, row: String) -> String {
-    if node.node_type != exact_kernel_style::NodeType::Image as u8
+pub(super) fn live_source(
+    plan: &Plan,
+    site: usize,
+    code: Code,
+    scope: &Scope,
+    value: String,
+) -> Result<String, String> {
+    let src = format!("$symbolSource({value})");
+    if let Some(test) = symbol_control(plan, NodesId(site as u32)).live(plan, scope)? {
+        let mut symbol = false;
+        let finite = expr::finite(plan, code, scope, &mut |v| {
+            symbol |= v.as_str().is_some_and(|s| s.starts_with("symbol:"));
+            Ok(String::new())
+        });
+        if symbol || finite.is_err() {
+            return Ok(format!(
+                "...((src,h)=>Array.isArray(src)?{{src,'aria-hidden':h}}:{{src}})({src},{test})"
+            ));
+        }
+    }
+    Ok(format!("src:{src}"))
+}
+
+pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {
+    if node.node_type != NodeType::Image as u8
         || !crate::plan::bindings(plan, node).any(|b| {
             b.kind == exact_plan::BindingKind::Prop
                 && b.id == PropId::ImageSource as u16
@@ -155,9 +403,9 @@ pub(crate) const METHODS: &str = concat!(
     "paint(n){const s=this.attrs['data-symbol'];if(n.innerHTML!==s)n.innerHTML=s}};"
 );
 
-pub(crate) fn namespace(ns: &str, node: &exact_plan::NodesRow, deferred: bool) -> String {
+pub(crate) fn namespace(ns: &str, node: &NodesRow, deferred: bool) -> String {
     let methods = pick(
-        deferred && node.node_type == exact_kernel_style::NodeType::Image as u8,
+        deferred && node.node_type == NodeType::Image as u8,
         ",...$art",
     );
     format!(",ns:{}{methods}", quote(ns))

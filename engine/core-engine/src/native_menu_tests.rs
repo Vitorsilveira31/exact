@@ -1,7 +1,7 @@
 #[test]
 fn bar_menu_projects_checked_rows_and_routes_the_selected_press() {
     use crate::failure_tests::{Host, Op};
-    let plan=contract::compile(r#"routes nav:
+    let source = r#"routes nav:
   home "/"
   detail "/detail"
 component App:
@@ -25,7 +25,135 @@ component App:
                 text i
           button press=next testId="next":
             text "Next"
-"#).unwrap();
+"#;
+    let menu = source.replace(r#"h2 "Page""#, "view");
+    let check = |fixture: String, count, legal| {
+        let mut plan = contract::compile(&fixture).unwrap();
+        assert_eq!(plan.component_uses.len(), count);
+        for reversed in [false, true] {
+            if reversed {
+                plan.component_uses.reverse();
+                for frame in &mut plan.component_use_frames {
+                    frame.use_id.0 = count as u32 - 1 - frame.use_id.0;
+                }
+            }
+            let wire = exact_plan::Plan::decode(&plan.encode()).unwrap();
+            let mut host = Host::new(&wire);
+            let opened = host.apply(&Op::Open("/"));
+            let taken = host.apply(&Op::Present);
+            if legal {
+                assert!(
+                    taken.starts_with("taken"),
+                    "{fixture}, reversed {reversed}: {opened}, {taken}"
+                );
+                let button = host.node("open");
+                let menu = host.node("menu");
+                assert!(host.scene.row::<exact_scene::ChromeItem>(button).is_some());
+                assert_eq!(
+                    host.scene
+                        .row::<exact_scene::Invocation>(button)
+                        .unwrap()
+                        .0
+                        .target,
+                    menu
+                );
+            } else {
+                assert!(
+                    format!("{opened}, {taken}").contains(super::POPOVER_ERR),
+                    "{fixture}, reversed {reversed}: {opened}, {taken}"
+                );
+            }
+        }
+    };
+    let (root, route) = menu.split_once("key=e.id:\n").unwrap();
+    for (visibility, legal) in [(" visibility=\"hidden\"", true), ("", false)] {
+        let body = route.replace(
+            "button popovertarget=",
+            &format!("Panel():\n                text \"Space\"{visibility}\n              button popovertarget="),
+        );
+        let nested: String = body.lines().map(|s| format!("    {s}\n")).collect();
+        let fixture = format!(
+            "{root}key=e.id:\n        column:\n          Panel():\n{nested}component Panel:\n  slot\n  view:\n    column:\n      children\n"
+        );
+        check(fixture, 2, legal);
+    }
+    let space = "\ncomponent Space:\n  view:\n    text \"Space\" visibility=\"hidden\"\n";
+    for (place, legal) in [("header:", false), ("column id=", true)] {
+        let fixture = menu.replace(
+            place,
+            &format!("Space()\n          Space()\n          {place}"),
+        ) + space;
+        check(fixture, 2, legal);
+    }
+    let both = menu
+        .replace("header:", "Space()\n          header:")
+        .replace("column id=", "Space()\n          column id=")
+        + space;
+    check(both, 2, false);
+    for (href, item) in [(r#""""#, false), (r#""/""#, true)] {
+        let calls = menu.replace(
+            "button popovertarget=",
+            "Space()\n              Space()\n              button popovertarget=",
+        ) + space;
+        let link = calls.replace(
+            "header:",
+            &format!("header:\n            text \"Note\" href={href}"),
+        );
+        let row = calls.replace(r#"row role="group""#, &format!("row href={href}"));
+        check(link, 2, item);
+        check(row, 2, !item);
+    }
+    let shared = menu
+        .replace(
+            "button popovertarget=",
+            "Space()\n              button popovertarget=",
+        )
+        .replace(
+            "column id=",
+            "column:\n            Space()\n          column id=",
+        );
+    for (visibility, legal) in [("", false), (r#" visibility="hidden""#, true)] {
+        check(format!("{shared}\ncomponent Space:\n  view:\n    column:\n      text \"Space\"{visibility}\n"), 2, legal);
+    }
+    let hidden = r#"text "Note" visibility="hidden""#;
+    check(
+        format!("{shared}\ncomponent Space:\n  view:\n    column:\n      view height=4\n      {hidden}\n"),
+        2,
+        true,
+    );
+    for page in ["Panel()", "Panel():\n              text \"Page\""] {
+        let calls = shared
+            .replacen("Space()", "Panel()", 1)
+            .replace("Space()", page);
+        check(
+            format!("{calls}\ncomponent Panel:\n  slot\n  view:\n    column:\n      children\n"),
+            2,
+            true,
+        );
+    }
+    let visible = r#"text "Note""#;
+    for (bar, page, legal) in [(hidden, visible, true), (visible, hidden, false)] {
+        for (page, count) in [
+            (page.to_owned(), 2),
+            (format!("Panel():\n                {page}"), 3),
+        ] {
+            let calls = shared
+                .replacen("Space()", &format!("Panel():\n                {bar}"), 1)
+                .replace("Space()", &format!("Panel():\n              {page}"));
+            check(
+                format!(
+                    "{calls}\ncomponent Panel:\n  slot\n  view:\n    column:\n      children\n"
+                ),
+                count,
+                legal,
+            );
+        }
+    }
+    let sibling = source.replace(
+        "column id=",
+        "  row href=(checked ? \"/\" : \"\") testId=\"note\":\n              text \"Note\"\n          column id=",
+    );
+    let plan = contract::compile(&sibling).unwrap();
     let mut h = Host::new(&plan);
     let opened = h.apply(&Op::Open("/"));
     let taken = h.apply(&Op::Present);
@@ -34,6 +162,24 @@ component App:
     let menu = h.node("menu");
     let lake = h.node("Lake");
     for checked in [false, true] {
+        let note = h.node("note");
+        assert_eq!(
+            h.scene.row::<exact_scene::ChromeItem>(note).is_some(),
+            checked
+        );
+        let chrome = h
+            .scene
+            .all_reading_order()
+            .into_iter()
+            .find_map(|id| h.scene.row::<exact_scene::Chrome>(id))
+            .unwrap()
+            .0;
+        assert_eq!(
+            h.scene
+                .row::<exact_scene::Text>(chrome.subtitle)
+                .map(|(_, value)| value.as_str()),
+            (!checked).then_some("Note")
+        );
         assert!(h.scene.row::<exact_scene::ChromeItem>(button).is_some());
         assert!(h.scene.accepts_target(&exact_scene::Target::new(
             h.scene.header.revision,

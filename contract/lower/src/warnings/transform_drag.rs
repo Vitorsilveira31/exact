@@ -32,33 +32,6 @@ impl Element<'_> {
     }
 }
 
-fn rows(tag: &str, attrs: &[Attr], styles: &[StyleDecl]) -> Option<Vec<Attr>> {
-    let unwritten: Vec<_> = crate::tags::tag(tag)?
-        .fixed_styles
-        .iter()
-        .map(|(id, value)| (*id, Expr::Str((*value).into(), Span::default())))
-        .collect();
-    let class = crate::class::rows(
-        attrs,
-        &|name| {
-            styles
-                .iter()
-                .find(|s| s.name == name)
-                .map(|s| s.attrs.as_slice())
-        },
-        &unwritten,
-    )
-    .ok()?
-    .map(|(_, rows)| rows)
-    .unwrap_or_default();
-    Some(
-        class
-            .into_iter()
-            .chain(attrs.iter().filter(|a| a.name != "class").cloned())
-            .collect(),
-    )
-}
-
 fn walk<'a>(
     view: &'a [Node],
     styles: &'a [StyleDecl],
@@ -76,7 +49,7 @@ fn walk<'a>(
                 span,
                 ..
             } => {
-                let rows = rows(tag, attrs, styles);
+                let rows = super::styled_attrs(tag, attrs, styles);
                 path.push(Element {
                     tag,
                     rows,

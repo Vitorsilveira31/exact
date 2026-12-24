@@ -377,6 +377,7 @@ component App:
         if e.name == "home":
           column navigationKey=`${e.id}` navigationBar="auto":
             header:
+              text "Space" visibility="hidden"
               link href="" testId="empty":
                 text "Add"
             text "Home"

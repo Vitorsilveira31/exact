@@ -336,7 +336,7 @@ component App:
         r#"      dialog id="notice""#,
         r#"      button press=showOther testId="second-open":
         text "Open second"
-      dialog id="second" testId="second":
+      dialog id="second" aria-label="Second" testId="second":
         input focus=receive autofocus=true aria-label="Ordinary" testId="second-field"
       dialog id="notice""#,
     );

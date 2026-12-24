@@ -13,7 +13,7 @@ export function registerBackdrops(build, publish, visit) {
       button "Open" press=show
       view backdrop-filter="blur(4px)" testId="preview":
         text "Preview"
-      dialog id="library":
+      dialog id="library" aria-label="Library":
         ::backdrop:
           background-color="#33333380"
           backdrop-filter="blur(6px)"
@@ -67,7 +67,7 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor height=120 overflow="auto":
+      dialog id="editor" aria-label="Editor" class=Editor height=120 overflow="auto":
         input aria-label="Draft"
         view min-height=360
 `;

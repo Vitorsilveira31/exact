@@ -14,7 +14,7 @@ fn seeded_account_script_discards_a_stalled_login_and_coalesces_waiting_logins()
             .send((thread::current().id(), request.source))
             .unwrap();
         gate.recv_timeout(limit).unwrap();
-        request.answer.give(Ok(Value::Bool(true)));
+        request.answer.give(Ok(exact_plan::Value::Bool(true)));
         done.send(()).unwrap();
     })
     .unwrap();

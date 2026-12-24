@@ -8,12 +8,18 @@ import android.view.View
 import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal data class WindowSample(
     val width: Float, val height: Float, val font: WindowFont, val top: Float, val right: Float,
     val bottom: Float, val left: Float, val keyboard: Float,
 )
+
+internal fun keyboardHeight(imeBottom: Int, navigationBottom: Int, height: Float, top: Float, density: Float): Float {
+    val available = ((height - top) * density).roundToInt()
+    return if (imeBottom > navigationBottom && imeBottom < available) imeBottom / density else 0f
+}
 
 /** UI-thread window measurements. Only immutable samples cross to the session owner. */
 internal class ExactWindowInsets(
@@ -25,7 +31,8 @@ internal class ExactWindowInsets(
     private var right = 0f
     private var bottom = 0f
     private var left = 0f
-    private var keyboard = 0f
+    private var imeBottom = 0
+    private var navigationBottom = 0
     private val safeTypes: Int
         get() = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
 
@@ -66,7 +73,9 @@ internal class ExactWindowInsets(
         root.setOnApplyWindowInsetsListener { view, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 readSafeArea(insets.getInsets(safeTypes))
-                keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom / density
+                val ime = WindowInsets.Type.ime()
+                imeBottom = if (insets.isVisible(ime)) insets.getInsets(ime).bottom else 0
+                navigationBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
             } else {
                 readLegacyInsets(insets)
             }
@@ -89,6 +98,7 @@ internal class ExactWindowInsets(
 
     private fun sample(width: Float, height: Float, previous: WindowSample? = null): WindowSample {
         val font = windowFont(activity.resources.displayMetrics, previous)
+        val keyboard = keyboardHeight(imeBottom, navigationBottom, height, top, density)
         return WindowSample(width, height, font, top, right, bottom, left, keyboard)
     }
 
@@ -122,11 +132,45 @@ internal fun Window.applyEdgeToEdge(background: Int) {
     decorView.setBackgroundColor(background)
 }
 
+internal fun View.reportVelocity(pxPerSec: Float) {
+    if (Build.VERSION.SDK_INT >= 35) {
+        try {
+            frameContentVelocity = abs(pxPerSec)
+        } catch (_: Throwable) {
+        }
+    }
+}
+
+/** Some phones keep a window at 60 Hz unless it asks for a faster rate. */
+@Suppress("DEPRECATION")
+internal fun Window.preferFastestRefresh(active: Boolean, displayChanged: Boolean = false) {
+    val params = attributes
+    if (!displayChanged && active == (params.preferredRefreshRate != 0f)) return
+    var fastest = 0f
+    if (active) {
+        val display = windowManager.defaultDisplay
+        val size = display.mode
+        for (mode in display.supportedModes) {
+            if (mode.physicalWidth == size.physicalWidth && mode.physicalHeight == size.physicalHeight &&
+                mode.refreshRate > fastest
+            ) fastest = mode.refreshRate
+        }
+    }
+    if (params.preferredRefreshRate != fastest) {
+        params.preferredRefreshRate = fastest
+        attributes = params
+    }
+}
+
 @Suppress("DEPRECATION")
 internal fun Window.applySystemBarAppearance(dark: Boolean) {
     if (Build.VERSION.SDK_INT >= 30) {
-        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+        // Seed both bars at launch. Once attached, the canvas owns the status icons.
+        val mask = if (STATUS_BAR_STYLE && decorView.isAttachedToWindow) {
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        } else {
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        }
         insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
     } else {
         val decor = decorView

@@ -104,10 +104,9 @@ pub(crate) fn runtime(plan: &Plan, initial: &str, census: &Census, pins: bool) -
     let fragment = census.fragment.is_some();
     let mut js = String::new();
     if validate || floating || fragment {
-        let words = (0..bridge::tuples(plan))
-            .map(|id| quote(&mode::words(plan, id).join(" ")))
-            .collect::<Vec<_>>()
-            .join(",");
+        let words = crate::resource::comma(
+            (0..bridge::tuples(plan)).map(|id| quote(&mode::words(plan, id).join(" "))),
+        );
         js.push_str(&format!("const modeWords=[{words}];"));
     }
     if fragment {
@@ -231,17 +230,10 @@ pub(crate) fn bare(plan: &Plan) -> Option<u32> {
         return None;
     }
     let h = plan.handler(HandlersId(0));
-    if h.event != EventKind::Press || h.args.len != 0 {
-        return None;
-    }
+    (h.event == EventKind::Press && h.args.len == 0).then_some(())?;
     let target = plan.nodes.iter().find(|node| node.handlers.len == 1)?;
-    if crate::projection::nodes::plan_element(plan, &target)
-        .ok()?
-        .0
-        != "button"
-    {
-        return None;
-    }
+    let (tag, _) = crate::projection::nodes::plan_element(plan, &target).ok()?;
+    (tag == "button").then_some(())?;
     let ops: Vec<_> = exact_plan::bytecode::instructions(plan.code(plan.action(h.action).body))
         .map(Result::unwrap)
         .filter(|i| i.op != Return)

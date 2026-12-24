@@ -171,8 +171,7 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewDidEndScrollingAnimation(_ scroll: UIScrollView) {
     guard views[UInt32(clamping: scroll.tag)] === scroll, !scroll.isDragging else { return }
     (scroll as? CompletionScroll)?.requestedAnimation = false
-    setRowRasterScrollerActive(self, UInt32(clamping: scroll.tag), false)
-    flushSkipped(scroll)
+    endScroll(scroll, UInt32(clamping: scroll.tag))
   }
   func scrollViewShouldScrollToTop(_ scroll: UIScrollView) -> Bool {
     let id = UInt32(clamping: scroll.tag)
@@ -185,22 +184,21 @@ extension SessionView: UIScrollViewDelegate {
   func scrollViewDidScrollToTop(_ scroll: UIScrollView) {
     let id = UInt32(clamping: scroll.tag)
     guard views[id] === scroll, reports.scrollingToTop.remove(id) != nil else { return }
-    setRowRasterScrollerActive(self, id, false)
-    flushSkipped(scroll)
+    endScroll(scroll, id)
   }
   func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate decelerate: Bool) {
     guard views[UInt32(clamping: scroll.tag)] === scroll else { return }
     if scroll.panGestureRecognizer.state == .cancelled {
       reports.moved.removeValue(forKey: UInt32(clamping: scroll.tag))
     }
-    if !decelerate {
-      setRowRasterScrollerActive(self, UInt32(clamping: scroll.tag), false)
-      flushSkipped(scroll)
-    }
+    if !decelerate { endScroll(scroll, UInt32(clamping: scroll.tag)) }
   }
   func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {
     guard !scroll.isDragging else { return }
-    setRowRasterScrollerActive(self, UInt32(clamping: scroll.tag), false)
+    endScroll(scroll, UInt32(clamping: scroll.tag))
+  }
+  private func endScroll(_ scroll: UIScrollView, _ id: UInt32) {
+    setRowRasterScrollerActive(self, id, false)
     flushSkipped(scroll)
   }
   private func flushSkipped(_ scroll: UIScrollView) {
@@ -227,10 +225,9 @@ extension SessionView: UIScrollViewDelegate {
       guard let self, let scroll else { return }
       self.reports.settleWork.removeValue(forKey: id)
       if abs(mainAxis(scroll).offset - target) > 0.5 {
-        self.scheduleProgrammaticSettle(id, scroll)
-      } else {
-        self.flushSkipped(scroll)
+        return self.scheduleProgrammaticSettle(id, scroll)
       }
+      self.flushSkipped(scroll)
     }
     reports.settleWork[id] = item
     DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120), execute: item)
@@ -297,11 +294,15 @@ extension SessionView: UIScrollViewDelegate {
         return
       }
     }
-    let rawLead = abs(delta) > 120 && abs(delta) < port * 2.8 ? delta * 1.15 : 0
+    // A list can acquire a deferred anchor on any frame of a drag. Measure
+    // travel from its real origin. Other prefetches can still lead the port.
+    let fast = abs(delta) > 120 && abs(delta) < port * 2.8
+    let rawLead =
+      fast && (axis.across || !listGestureHook(self, id, node.generation)) ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
-    // Prefetch may lead the finger. Authored scroll actions read the view itself.
     let predict =
-      allowQuiet && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
+      allowQuiet && !reports.applying
+      && node.flags & (SceneFlag.scrollChanges | SceneFlag.scrollCompletion) == 0
     let reportOffset = predict ? max(0, min(axis.maximum, offset + clampedLead)) : axis.offset
     reports.settleWork.removeValue(forKey: id)?.cancel()
     reports.skipped.remove(id)
@@ -316,15 +317,9 @@ extension SessionView: UIScrollViewDelegate {
       target: ExactSceneTarget(revision: header.revision, node: id, generation: node.generation),
       offset: reportOffset, maximum: axis.maximum, interactive: active, completed: completed)
     // A direct jump can follow an end callback before the run loop waits.
-    if ending && completed {
-      flushReports(finishedOnly: true)
-      return
-    }
+    if ending && completed { return flushReports(finishedOnly: true) }
     // Only a lone fast prefetch can bypass coalescing without reordering views.
-    if predict && abs(delta) > 60 && reports.pending.count == 1 {
-      flushReports()
-      return
-    }
+    if predict && abs(delta) > 60 && reports.pending.count == 1 { return flushReports() }
     guard reports.observer == nil else { return }
     let observer = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 1_000_000
@@ -371,12 +366,10 @@ extension SessionView: UIScrollViewDelegate {
       }
       sent = true
       exact_session_scroll_interactive(session, report.interactive)
-      if !postScroll(
+      let accepted = postScroll(
         session, report.session, report.publicationGeneration, &target, offset, maximum,
         report.completed)
-      {
-        refuse(sessionError())
-      }
+      if !accepted { refuse(sessionError()) }
     }
     exact_session_scroll_interactive(session, false)
     if sent { take() }
@@ -424,6 +417,7 @@ private func checkRowRasterPendingScroll(_: some UIView, _: UIScrollView) {}
 private func startNearbyImagesHook(_: some UIView, _: UIScrollView, _: Double) {}
 private func rebalanceImagePriorities(_: some UIView) {}
 private func scrollDragStartHook(_: some UIView, _: UInt32) {}
+private func listGestureHook(_: some UIView, _: UInt32, _: UInt32) -> Bool { false }
 private func beginListGestureHook(_: some UIView, _: UIScrollView) {}
 private func resumeListPlacementsHook(_: some UIView, _: UIScrollView) {}
 private func beginSnapDrag(_: some UIView, _: UIScrollView) {}

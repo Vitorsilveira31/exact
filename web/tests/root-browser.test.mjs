@@ -186,20 +186,63 @@ test('constant Markdown rows match the existing browser reader without a parser 
       if(path==='/reference.js'||path==='/urls.js')return new Response(Bun.file(resolve(root,'web/tests/fixtures',path==='/reference.js'?'reference-markup.js':'urls.js')),{headers:{'content-type':'text/javascript'}});
       return new Response(html,{headers:{'content-type':'text/html'}});
     }});browser=await cdpBrowser();
-    async function compare(source){
+    async function compare(source, checkStructure=false){
       html=source;const {targetId,sessionId}=await browser.page();const call=(m,p)=>browser.cdp.send(m,p,sessionId);
       const evaluate=async expression=>{const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error(JSON.stringify(r.exceptionDetails));return r.result.value;};
       try{
         await call('Page.enable');await call('Page.navigate',{url:server.url.href});await fixtureReady({evaluate},'constant markup',"document.readyState==='complete'&&!!document.querySelector('[data-testid=markup] span')");
-        return await evaluate(`(async()=>{
+        if(checkStructure){
+          const {nodes}=await call('Accessibility.getFullAXTree');
+          const role=name=>nodes.filter(n=>!n.ignored&&n.role.value===name);
+          const headings=role('heading').map(n=>[n.name.value,n.properties.find(p=>p.name==='level')?.value.value]);
+          expect(headings).toEqual([['Section heading',2]]);
+          const items=role('listitem');
+          expect(role('list').map(list=>items.filter(item=>item.parentId===list.nodeId).length)).toEqual([2,2]);
+          expect(role('blockquote')).toHaveLength(1);
+          expect(role('StaticText').map(n=>n.name.value).join('')).not.toMatch(/[•▎]|[34]\./);
+          expect(role('ListMarker').map(n=>n.name.value.trim())).toEqual(['•','•','3.','4.']);
+          const selection=await evaluate(`(() => {
+            const s=getSelection();
+            s.selectAllChildren(document.querySelector('[data-testid=markup]'));
+            const text=s.toString();
+            s.removeAllRanges();
+            return text;
+          })()`);
+          expect(selection).toContain('one\ntwo\n\nfirst\nsecond');
+          expect(selection).not.toMatch(/[•]|[34]\./);
+        }
+        const pair=await evaluate(`(async()=>{
           const actual=document.querySelector('[data-testid=markup]'),ref=document.createElement('div');ref.id='reference';ref.style.cssText=actual.style.cssText;actual.style.width=ref.style.width='400px';actual.after(ref);
           const {renderMarkup}=await import('/reference.js');renderMarkup(ref,JSON.stringify(${JSON.stringify(data.pieces)}));
-          const read=e=>{const origin=e.getBoundingClientRect(),nodes=[],walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);let n;while(n=walker.nextNode()){const s=getComputedStyle(n.parentElement),range=document.createRange();range.selectNode(n);const b=range.getBoundingClientRect();nodes.push([n.textContent,s.fontSize,s.fontWeight,s.fontStyle,s.fontFamily,s.textDecorationLine,s.opacity,...[b.x-origin.x,b.y-origin.y,b.width,b.height].map(n=>Math.round(n*10)/10)]);}return [nodes,e.querySelectorAll('br').length,[...e.querySelectorAll('a')].map(a=>[a.getAttribute('href'),a.target,a.rel])];};return [read(actual),read(ref)];})()`);
+          const read=e=>{
+            const origin=e.getBoundingClientRect(),nodes=[],walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);
+            let n;
+            while(n=walker.nextNode()){
+              const s=getComputedStyle(n.parentElement);
+              // Native list markers have no text node. Compare their pixels below.
+              if(e===ref&&s.display==='inline-flex')continue;
+              const range=document.createRange();
+              range.selectNode(n);
+              const b=range.getBoundingClientRect();
+              nodes.push([n.textContent,s.fontSize,s.fontWeight,s.fontStyle,s.fontFamily,s.textDecorationLine,s.opacity,
+                ...[b.x-origin.x,b.y-origin.y,b.width,b.height].map(n=>Math.round(n*10)/10)]);
+            }
+            return [nodes,origin.height,[...e.querySelectorAll('a')].map(a=>[a.getAttribute('href'),a.target,a.rel])];
+          };
+          return [read(actual),read(ref)];
+        })()`);
+        if(checkStructure){
+          const capture=async()=>(await call('Page.captureScreenshot',{clip:{x:0,y:0,width:400,height:pair[0][1],scale:1}})).data;
+          const rendered=await capture();
+          await evaluate("document.querySelector('[data-testid=markup]').remove()");
+          expect(rendered===await capture(),'reader pixels match the reference').toBe(true);
+        }
+        return pair;
       }finally{await browser.cdp.send('Target.closeTarget',{targetId});}
     }
     expect(data.pieces.length).toBeGreaterThanOrEqual(12);
     for(const mode of ['static','live']){
-      const pair=await compare(data[mode]);expect(pair[0],mode).toEqual(pair[1]);
+      const pair=await compare(data[mode],true);expect(pair[0],mode).toEqual(pair[1]);
       for(const [name,mutate]of [
         ['mono',s=>s.replaceAll('font-family:ui-monospace,monospace;','font-family:serif;')],
         ['line break',s=>s.replace(/<br[^>]*>/g,'').replaceAll('tag:"br"','tag:"wbr"')],

@@ -19,6 +19,44 @@ fn repo_root() -> PathBuf {
         .unwrap()
 }
 
+#[test]
+fn a_bound_back_can_select_its_own_replacement() {
+    let selects = |id: &str, attrs: &str| {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+  book "/book"
+component App:
+  state named = false
+  action previous:
+    nav = back(nav)
+  view:
+    main navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            button id="{id}" press=previous {attrs}:
+              text "Library"
+            h1 "Book"
+"#
+        ))
+        .unwrap();
+        exact_apple_tool::selection::navigation_chrome(&plan)
+    };
+    assert!(!selects("back", ""));
+    assert!(!selects("back", "disabled=false"));
+    assert!(!selects("back", r#"aria-label=" ""#));
+    for attrs in [
+        r#"aria-label="Return to Library""#,
+        r#"aria-label=(named ? "Return" : "")"#,
+        r#"testId="return""#,
+        "disabled=true",
+    ] {
+        assert!(selects("back", attrs), "{attrs}");
+        assert!(!selects("other", attrs), "{attrs}");
+    }
+}
+
 struct Mutation {
     file: &'static str,
     anchor: &'static str,
@@ -121,9 +159,7 @@ fn prepare(
     }
 }
 
-// A spawned process reports its exit status for the mutations, but only a
-// foreground scene drives UIKit's animated transition to completion.
-fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::Output {
+fn install_bar(device: &Simulator, program: &Path, case: &str) -> &'static str {
     let identifier = "org.exact.native-bars";
     let bundle = program.with_extension(format!("{case}.app"));
     fs::create_dir(&bundle).unwrap();
@@ -135,6 +171,7 @@ fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::O
 <key>CFBundleExecutable</key><string>Bars</string>
 <key>CFBundleIdentifier</key><string>{identifier}</string>
 <key>CFBundleName</key><string>Bars</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>ja</string><string>ar</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
@@ -151,12 +188,14 @@ fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::O
         &strings(&["--force", "--sign", "-", bundle.to_str().unwrap()]),
     )
     .unwrap();
-    let install = simctl_output(
-        &["install", &device.id, bundle.to_str().unwrap()],
-        Duration::from_secs(60),
-    )
-    .unwrap();
-    assert!(install.status.success(), "{install:?}");
+    observer::install(&device.id, &bundle).unwrap();
+    identifier
+}
+
+// A spawned process reports its exit status for the mutations, but only a
+// foreground scene drives UIKit's animated transition to completion.
+fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::Output {
+    let identifier = install_bar(device, program, case);
     let output = simctl_output(
         &["launch", "--console", &device.id, identifier, case],
         Duration::from_secs(60),
@@ -172,6 +211,8 @@ fn hosted_bar(device: &Simulator, program: &Path, case: &str) -> std::process::O
 
 #[path = "support/automation.rs"]
 mod automation;
+#[path = "navigation_forms/observer.rs"]
+mod observer;
 
 fn exercise(probe: Probe) {
     automation::with_simulator(probe.name, |device| check_probe(device, probe));
@@ -307,6 +348,15 @@ fn search_fonts() -> Probe {
 fn native_back_and_tab_bar_identifiers_bind_rename_clear_with_w1_seeds() {
     let (native, shared) = bar_identifiers();
     automation::with_simulator(native.name, |device| {
+        let dir = native.binaries.path();
+        install_bar(device, &dir.join(native.name), "localized");
+        observer::observe(
+            &device.id,
+            dir,
+            include_str!("navigation/BackLabel.swift"),
+            "Back label",
+        )
+        .unwrap();
         check_probe(device, native);
         check_probe(device, shared);
     });
@@ -344,9 +394,27 @@ fn bar_identifiers() -> (Probe, Probe) {
         &[
             Mutation {
                 file: "Chrome.swift",
+                anchor: "if buttons[item.id] == item { continue }",
+                replacement: "if buttons[item.id] == item && (!$active || itemsByNode[item.id]?.accessibilityIdentifier == nil) { continue }",
+                failure: "the first edit after identifier delivery interrupted the pending Done press",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "let prior = old.signature",
+                replacement: "let prior = old.signature\n      if $active && prior.trailing.first?.generation != next?.trailing.first?.generation { return false }",
+                failure: "a pending press crossed generations",
+            },
+            Mutation {
+                file: "Chrome.swift",
                 anchor: "backButton.accessibilityIdentifier = back.testId",
                 replacement: "if !$active { backButton.accessibilityIdentifier = back.testId }",
                 failure: "native Back item must bind authored-back; got nil",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "localizedString(forKey: \"Back\"",
+                replacement: "localizedString(forKey: $active ? \"Wrong key\" : \"Back\"",
+                failure: "native Back lost its localized name",
             },
             Mutation {
                 file: "Chrome.swift",
@@ -413,6 +481,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "if !keep { ui.projectBackTestIdentifier(id, native: false) }",
                 replacement: "if !$active && !keep { ui.projectBackTestIdentifier(id, native: false) }",
                 failure: "root lost its former Back identifier",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "for node in touched where !gates.contains(node)",
+                replacement: "for node in touched where !$active && !gates.contains(node)",
+                failure: "Back missed the authored label",
             },
             Mutation {
                 file: "Chrome.swift",
@@ -585,6 +659,15 @@ fn link_menu() -> Probe {
         r#"
 import UIKit
 
+@MainActor
+func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDragPreviewParameters? {
+  guard scene.hasOffer && id == 8 else { return nil }
+  let parameters = UIDragPreviewParameters()
+  parameters.backgroundColor = .secondarySystemGroupedBackground
+  parameters.visiblePath = UIBezierPath(roundedRect: view.bounds.insetBy(dx: -4, dy: -4), cornerRadius: 16)
+  return parameters
+}
+
 enum SceneTable { case invocation, authored, dialogpart, contextmenu }
 enum SceneRole { case menu, none }
 final class SceneButton: UIButton {}
@@ -603,6 +686,7 @@ struct ExactSceneEntry { var visit: UInt64 }
 
 final class Snapshot {
   var header = (session: 1, generation: 1, revision: 1)
+  var hasOffer = false
   var submenu: UInt32? = 4
   var binding: UInt32 = 2
   var covered = false
@@ -900,6 +984,14 @@ final class SessionView: UIView {
           && lift?.target.transform == strip.transform, "the menu lift lost the live card position")
     check(lift?.parameters.backgroundColor == .clear && card.superview === strip && strip.clipsToBounds,
           "the menu lift changed the card background or row")
+    scene.hasOffer = true
+    let row = highlight()
+    check(row?.parameters.backgroundColor == .secondarySystemGroupedBackground
+          && row?.parameters.visiblePath?.bounds == card.bounds.insetBy(dx: -4, dy: -4)
+          && row?.target.center == lift?.target.center, "the menu lost the row's drag appearance")
+    scene.hasOffer = false
+    check(highlight()?.parameters.backgroundColor == .clear && highlight()?.parameters.visiblePath == nil,
+          "a withdrawn offer still styled the menu")
     // Move the live row into a child page after configuration. The card fits the
     // row exactly. Its measured 3x lift adds 15 pixels above and below the row.
     let page = UIViewController()
@@ -924,6 +1016,22 @@ final class SessionView: UIView {
     check(page.view.bounds.contains(lifted) && strip.clipsToBounds
           && lifted.minY < strip.frame.minY && lifted.maxY > strip.frame.maxY,
           "the lifted card must clear both edges inside its page")
+    // A partially visible card keeps its full center in the page as the sidebar changes.
+    card.frame = CGRect(x: 148, y: 0, width: 196, height: 140)
+    let hidden: CGFloat = 77
+    for sidebar: CGFloat in [320, 0, 320] {
+      let width: CGFloat = sidebar == 0 ? 466 : 631
+      let top: CGFloat = sidebar == 0 ? 382 : 378
+      page.view.frame = CGRect(x: sidebar, y: 0, width: width, height: sidebar == 0 ? 678 : 669)
+      strip.frame = CGRect(x: 0, y: top, width: width, height: card.bounds.height)
+      strip.contentOffset = CGPoint(x: card.frame.minX + hidden, y: 0)
+      let center = CGPoint(x: card.bounds.midX - hidden, y: strip.frame.midY)
+      let partial = highlight()
+      check(partial?.view === card && partial?.target.container === page.view
+            && partial?.target.center == center
+            && partial?.target.transform.isIdentity == true && strip.clipsToBounds,
+            "the partial card lost its full preview anchor")
+    }
     scene.destination = "/city"
     check(highlight() == nil, "a recycled link supplied the new destination for an old highlight")
     scene.destination = "/lake"
@@ -1036,8 +1144,14 @@ final class SessionView: UIView {
             },
             Mutation {
                 file: "LinkMenu.swift",
-                anchor: "let parameters = UIPreviewParameters()",
-                replacement: "if $active { return UITargetedPreview(view: view) }\n    let parameters = UIPreviewParameters()",
+                anchor: "if let lift = linkLiftParameters(scene, link.id, view)",
+                replacement: "if !$active, let lift = linkLiftParameters(scene, link.id, view)",
+                failure: "the menu lost the row's drag appearance",
+            },
+            Mutation {
+                file: "LinkMenu.swift",
+                anchor: "let parameters: UIPreviewParameters",
+                replacement: "if $active { return UITargetedPreview(view: view) }\n    let parameters: UIPreviewParameters",
                 failure: "the menu lift was clipped to the scrolling row",
             },
             Mutation {
@@ -1045,6 +1159,12 @@ final class SessionView: UIView {
                 anchor: "while !(container.next is UIViewController)",
                 replacement: "while !(container.next is UIViewController) || ($active && (container.next as? UIViewController)?.parent != nil)",
                 failure: "the menu lift escaped the child controller",
+            },
+            Mutation {
+                file: "LinkPreview.swift",
+                anchor: "let middle = CGPoint(x: view.bounds.midX, y: view.bounds.midY)",
+                replacement: "let visible = $active ? view.bounds.intersection(view.convert(container.bounds, from: container)) : view.bounds\n  let middle = CGPoint(x: visible.midX, y: visible.midY)",
+                failure: "the partial card lost its full preview anchor",
             },
             Mutation {
                 file: "LinkMenu.swift",

@@ -3,8 +3,7 @@
 //! any other word is refused, and so is the attribute anywhere but on a
 //! route, where no host would read it.
 
-use crate::exact_runner::{DataError, DataSource, Runner};
-use crate::exact_runner::Kernel;
+use crate::exact_runner::{DataError, DataSource, Kernel, Runner};
 use exact_kernel_style::PropId;
 use exact_plan::Value;
 
@@ -167,28 +166,262 @@ fn a_symbol_beside_the_heading_in_its_row_is_the_titles() {
     );
 }
 
-/// a route's first `header` that holds buttons and no heading is
-/// the bar with no title, so the compiler says nothing of it; one that also
-/// holds a text is not, and `lower-header-no-bar` names the text and both
-/// repairs.
+fn route(header: &str) -> String {
+    let header: String = header.lines().map(|l| format!("          {l}\n")).collect();
+    format!("routes nav\n  home \"/\"\ncomponent App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` position=\"absolute\" inset=0\n          header\n{header}          scroll flex=1\n            text \"body\"\n")
+}
+
+#[test]
+fn a_header_skips_undisplayed_items_and_subtitles_after_resolving_styles() {
+    for (attr, shown) in [
+        ("class=Off", false),
+        (r#"display="none""#, false),
+        (r#"class=Off display="block""#, true),
+    ] {
+        let warnings = |header: &str| {
+            let app = format!("style Off\n  display=\"none\"\n{}", route(header));
+            crate::warnings::warned(&app)
+        };
+        for item in [
+            format!("text \"Next\" href=\"/\" {attr}"),
+            format!("row {attr}\n    button \"Add\" press=go"),
+        ] {
+            let header = format!("  text \"Space\" visibility=\"hidden\"\n  {item}");
+            let expected = (!shown).then(|| ("lower-header-no-bar".to_owned(), 13));
+            assert_eq!(warnings(&header), expected.as_slice(), "{header}");
+        }
+        let header = format!("  h2 \"Build\"\n  text \"Space\" visibility=\"hidden\"\n  text \"Unavailable\" {attr}\n  text \"Running\"");
+        let expected = shown.then(|| ("lower-header-unplaced".to_owned(), 17));
+        assert_eq!(warnings(&header), expected.as_slice(), "{header}");
+    }
+}
+
+#[test]
+fn a_role_on_grouped_text_leaves_the_plain_subtitle_for_the_bar() {
+    for (attr, line) in [
+        (r#"role="alert""#, Some(13)),
+        (r#"role="link""#, None),
+        (r#"role="link" href="""#, None),
+        (r#"href="/""#, None),
+        (r#"href="""#, Some(16)),
+        (r#"href=(n == 1 ? "/" : "")"#, None),
+        (r#"role="status""#, None),
+        ("", Some(16)),
+    ] {
+        let header = format!("  text \"Build\" role=\"heading\"\n  column\n    text \"Space\" visibility=\"hidden\"\n    text \"Notice\" {attr}\n  text \"Running\"");
+        let expected: Vec<_> = line
+            .into_iter()
+            .map(|line| ("lower-header-unplaced".to_string(), line))
+            .collect();
+        assert_eq!(
+            crate::warnings::warned(&route(&header)),
+            expected,
+            "{header}"
+        );
+    }
+}
+
+#[test]
+fn a_linked_row_keeps_its_text_out_of_the_subtitle() {
+    for (attr, line) in [
+        (r#"href="/""#, None),
+        (r#"role="link""#, None),
+        (r#"href="""#, Some(16)),
+        (r#"href=(n == 1 ? "/" : "")"#, None),
+    ] {
+        let header = format!("  h2 \"Build\"\n  row {attr}\n    text \"Space\" visibility=\"hidden\"\n    text \"Details\"\n  text \"Running\"");
+        let expected: Vec<_> = line
+            .into_iter()
+            .map(|n| ("lower-header-unplaced".to_owned(), n))
+            .collect();
+        assert_eq!(
+            crate::warnings::warned(&route(&header)),
+            expected,
+            "{header}"
+        );
+        for (space, line) in [("", 15), ("    text \"Space\" visibility=\"hidden\"\n", 16)] {
+            let heading = format!(
+                "  row {attr}\n{space}    h2 \"Build\"\n  text \"Running\"\n  text \"Extra\""
+            );
+            assert_eq!(
+                crate::warnings::warned(&route(&heading)),
+                [("lower-header-unplaced".to_string(), line)],
+                "{heading}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_untitled_bar_keeps_actions_inside_or_beside_a_painted_box() {
+    for paint in ["class=Painted", r#"background-color="-exact-system-blue""#] {
+        for (extra, no_bar) in [
+            ("", false),
+            ("    text \"Space\" visibility=\"hidden\"\n", false),
+            (
+                "    column\n      text \"Space\" visibility=\"hidden\"\n",
+                false,
+            ),
+            ("    text \"Notice\"\n", true),
+        ] {
+            let expected: Vec<_> = no_bar
+                .then(|| ("lower-header-no-bar".to_owned(), 13))
+                .into_iter()
+                .collect();
+            for header in [
+                format!("  row {paint}\n{extra}    button \"Add\" press=go"),
+                format!("  view {paint} height=1\n{extra}  button \"Add\" press=go"),
+            ] {
+                let app = format!(
+                    "style Painted\n  background-color=\"-exact-system-blue\"\n{}",
+                    route(&header)
+                );
+                assert_eq!(crate::warnings::warned(&app), expected, "{header}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_painted_group_of_hidden_labels_warns_at_its_outer_box() {
+    let divider = "  text \"Build\" role=\"heading\"\n  view background-color=\"-exact-system-blue\" height=1";
+    assert_eq!(crate::warnings::warned(&route(divider)), []);
+    let gradient = r#"background-image="linear-gradient(#000, transparent)""#;
+    for group in [
+        "  column FILL\n    text \"Space\" visibility=\"hidden\"",
+        "  column\n    view FILL\n      text \"Space\" visibility=\"hidden\"",
+    ] {
+        let header = format!("  text \"Build\" role=\"heading\"\n{group}");
+        let source = |attr: &str| route(&header.replace("FILL", attr));
+        let named = |style: &str, attr: &str| format!("style Gap\n  {style}\n{}", source(attr));
+        for paint in [r#"background-color="-exact-system-blue""#, gradient] {
+            for (app, line) in [(source(paint), 13), (named(paint, "class=Gap"), 15)] {
+                assert_eq!(
+                    crate::warnings::warned(&app),
+                    [("lower-header-unplaced".to_string(), line)],
+                    "{app}"
+                );
+            }
+        }
+        for app in [
+            named("height=24", "class=Gap"),
+            source(r#"background-image="none""#),
+            source(r#"background-image="NONE""#),
+            named(gradient, r#"class=Gap background-image="none""#),
+        ] {
+            assert_eq!(crate::warnings::warned(&app), [], "{app}");
+        }
+        let choice = source("class=(n == 0 ? Painted : Gap)");
+        let app = format!("style Painted\n  {gradient}\nstyle Gap\n  height=24\n{choice}");
+        assert_eq!(
+            crate::warnings::warned(&app),
+            [("lower-header-unplaced".to_string(), 17)],
+            "{app}"
+        );
+    }
+}
+
 #[test]
 fn a_header_of_buttons_alone_is_the_bar_and_one_with_a_text_is_named() {
-    let route = |header: &str| {
-        let header: String = header.lines().map(|l| format!("          {l}\n")).collect();
-        format!("routes nav\n  home \"/\"\ncomponent App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` position=\"absolute\" inset=0\n          header\n{header}          scroll flex=1\n            text \"body\"\n")
+    let with_button = |before: &str| {
+        format!("{before}  button press=go aria-label=\"Add\"\n    image \"symbol:add\"")
     };
     for header in [
-        "  button press=go aria-label=\"Add\"\n    image \"symbol:add\"",
+        &with_button(""),
+        &with_button("  text \"Space\" visibility=\"hidden\"\n"),
+        &with_button("  column\n    text \"Space\" visibility=\"hidden\"\n"),
+        "  text \"Build\" role=\"heading\"\n  text \"Space\" visibility=\"hidden\"\n  text \"Running\"",
         "  row\n    button press=go aria-label=\"Add\"\n      image \"symbol:add\"\n  view flex=1\n  text \"Live\" role=\"status\"",
     ] {
         assert_eq!(crate::warnings::warned(&route(header)), [], "{header}");
     }
-    let src =
-        route("  text \"Inbox\"\n  button press=go aria-label=\"Add\"\n    image \"symbol:add\"");
+    for spacer in [
+        "  text \"Space\" visibility=\"hidden\"\n    text \"Visible\"\n",
+        "  text \"Space\" visibility=\"hidden\" tabindex=0\n",
+    ] {
+        assert_eq!(
+            crate::warnings::warned(&route(&with_button(spacer))),
+            [("lower-header-no-bar".to_string(), 11)],
+            "{spacer}"
+        );
+    }
+    for (style, own) in [
+        ("height=24", " visibility=\"hidden\""),
+        ("visibility=\"hidden\"", ""),
+        ("visibility=\"hidden\"", " visibility=\"hidden\""),
+        ("visibility=\"visible\"", " visibility=\"hidden\""),
+    ] {
+        let gap = format!("  text \"Space\" class=Gap{own}\n");
+        for header in [
+            with_button(&gap),
+            format!("  text \"Build\" role=\"heading\"\n{gap}  text \"Running\""),
+        ] {
+            let source = format!("style Gap\n  {style}\n{}", route(&header));
+            assert_eq!(crate::warnings::warned(&source), [], "{source}");
+        }
+    }
+    let gap = "  text \"Space\" class=(n == 0 ? Gap : Small) visibility=\"hidden\"\n";
+    for (header, warning, line) in [
+        (with_button(gap), "lower-header-no-bar", 16),
+        (
+            format!("  text \"Build\" role=\"heading\"\n{gap}  text \"Running\""),
+            "lower-header-unplaced",
+            19,
+        ),
+    ] {
+        let source = |small: &str| {
+            format!(
+                "style Gap\n  height=24\nstyle Small\n  {small}\n{}",
+                route(&header)
+            )
+        };
+        for small in ["height=16", "visibility=\"visible\""] {
+            assert_eq!(crate::warnings::warned(&source(small)), [], "{header}");
+        }
+        assert_eq!(
+            crate::warnings::warned(&source(":disabled\n    opacity=0.5")),
+            [(warning.to_owned(), line)],
+            "{header}"
+        );
+    }
+    for state in ["disabled", "active"] {
+        let label = "  text \"Space\" visibility=\"hidden\"";
+        let direct = with_button(&format!("{label}\n    :{state}\n      opacity=0.5\n"));
+        let named = with_button(&format!("{label} class=Gap\n"));
+        for src in [
+            route(&direct),
+            format!("style Gap\n  :{state}\n    opacity=0.5\n{}", route(&named)),
+        ] {
+            let warnings = crate::warnings::warned(&src);
+            assert_eq!(
+                warnings.iter().any(|(id, _)| id == "lower-header-no-bar"),
+                state == "disabled",
+                "{src}\n{warnings:?}"
+            );
+        }
+    }
+    let named = route(&with_button("  text \"Visible\" class=Gap\n"));
     assert_eq!(
-        crate::warnings::warned(&src),
-        [("lower-header-no-bar".to_string(), 11)]
+        crate::warnings::warned(&format!("style Gap\n  height=24\n{named}")),
+        [("lower-header-no-bar".to_string(), 13)]
     );
+    let grouped = "  text \"Build\" role=\"heading\"\n  column\n    text \"Space\" visibility=\"hidden\"\n    text \"Running\"";
+    assert_eq!(crate::warnings::warned(&route(grouped)), []);
+    let extra = format!("{grouped}\n  text \"Extra\"");
+    assert_eq!(
+        crate::warnings::warned(&route(&extra)),
+        [("lower-header-unplaced".to_string(), 16)]
+    );
+    let nested = "  column\n    view\n      text \"Space\" visibility=\"hidden\"\n";
+    assert_eq!(crate::warnings::warned(&route(&with_button(nested))), []);
+    let src = route(&with_button("  text \"Inbox\"\n"));
+    let visible = route(&with_button("  column\n    text \"Inbox\"\n"));
+    for text in [&src, &visible] {
+        assert_eq!(
+            crate::warnings::warned(text),
+            [("lower-header-no-bar".to_string(), 11)]
+        );
+    }
     let (_, warnings) = contract::compile_warned(&src);
     let m = &warnings[0].message;
     assert!(

@@ -1,6 +1,7 @@
 //! DirectWrite supplies the native wrapping reference until the kernel
 //! breaker qualifies on Windows. A hard break bounds shaping context.
 use super::{
+    format::Format,
     line::Navigation,
     prepare::{self, Effect, Effects, Key, Request},
     require, Line, Motion, Reveal, Store,
@@ -226,7 +227,7 @@ struct Builder<'a> {
     markdown: Option<crate::Markdown>,
     cache: [Option<&'a Layout>; 3],
     renderer: &'a Line,
-    format: IDWriteTextFormat,
+    format: Format,
     width: f32,
     key: Key,
     navigation: Navigation,
@@ -435,30 +436,42 @@ impl Layout {
         let height = (bounds.bottom - bounds.top) as f32;
         let display = dpi as f32 / 96.;
         let scale = display * store.text_scale.get();
-        let pitch = (22. * scale).round();
+        let face = store.typeface.get();
+        let pitch = face.map_or_else(|| (22. * scale).round(), |f| f.height * scale);
         let last = source.len_lines() - 1;
         require(store.multiline || last == 0)?;
-        let format = unsafe {
-            let format = renderer.factory.CreateTextFormat(
-                w!("Segoe UI"),
-                None,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                16. * scale,
-                w!(""),
-            )?;
-            if store.multiline {
-                format.SetLineSpacing(
-                    DWRITE_LINE_SPACING_METHOD_UNIFORM,
-                    pitch,
-                    (17. * scale).round(),
-                )?;
-                format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+        let format = if let Some(face) = &face {
+            let format = unsafe { face.format(&renderer.factory, scale)? };
+            let wrapping = if store.multiline {
+                DWRITE_WORD_WRAPPING_EMERGENCY_BREAK
             } else {
-                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            }
+                DWRITE_WORD_WRAPPING_NO_WRAP
+            };
+            unsafe { format.text.SetWordWrapping(wrapping)? };
             format
+        } else {
+            Format::plain(unsafe {
+                let format = renderer.factory.CreateTextFormat(
+                    w!("Segoe UI"),
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    16. * scale,
+                    w!(""),
+                )?;
+                if store.multiline {
+                    format.SetLineSpacing(
+                        DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                        pitch,
+                        (17. * scale).round(),
+                    )?;
+                    format.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+                } else {
+                    format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                }
+                format
+            })
         };
         // Apply the shared line fit allowance before scaling. Rounding the
         // two window edges can otherwise move a word to another line.
@@ -605,6 +618,10 @@ impl Layout {
                 view.paragraphs
                     .retain(|row| row.y + row.height > -pitch && row.y < height + pitch);
             }
+        }
+        if face.is_some() && !store.multiline {
+            // The painter centers a single line in the same box.
+            view.shift((height - pitch) / 2.);
         }
         view.shaped = builder.shaped;
         Ok(view)
@@ -1161,6 +1178,45 @@ fn inward(doc: &crate::Document, at: usize, forward: bool, crossing: bool) -> Op
 }
 
 impl Store {
+    /// Return a UTF-16 insertion offset and a marker in screen pixels.
+    /// Only an unlocked, visible editor can receive an insertion.
+    pub fn insertion_at(&self, point: POINT) -> Option<(usize, RECT)> {
+        if self.is_read_only() || !self.visible() {
+            return None;
+        }
+        self.edit_target()?;
+        let view = self.painted_layout()?;
+        let clip = view.visible;
+        if !(clip.left..clip.right).contains(&point.x)
+            || !(clip.top..clip.bottom).contains(&point.y)
+        {
+            return None;
+        }
+        let hit = view.hit(point, GXFPF_NEAREST | GXFPF_ROUND_NEAREST).ok()?;
+        let at = self
+            .document
+            .try_borrow()
+            .ok()?
+            .grapheme_edge(hit.at, hit.trailing);
+        let row = view.paragraph(at).ok()?;
+        let (x, y, metrics) = row.position(at, hit.trailing).ok()?;
+        let width = ((view.dpi as i32 + 24) / 48)
+            .max(1)
+            .min(clip.right - clip.left);
+        let left = (view.bounds.left + x.round() as i32).clamp(clip.left, clip.right - width);
+        let top = (view.bounds.top + y.round() as i32).max(clip.top);
+        let bottom = (view.bounds.top + (y + metrics.height).ceil() as i32).min(clip.bottom);
+        (top < bottom).then_some((
+            at,
+            RECT {
+                left,
+                top,
+                right: left + width,
+                bottom,
+            },
+        ))
+    }
+
     fn early_arrow(&self, at: usize, right: bool) -> Option<Hit> {
         let doc = self.document.borrow();
         // Moving into the grapheme on this side of the caret cannot

@@ -19,10 +19,52 @@ use ibex_vm::Vm;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::sync::Arc;
 use url::Url;
 
 const MAX_REDIRECT_HOPS: usize = 10;
+
+/// Only the transport can set the authority, framing and connection fields.
+const TRANSPORT_HEADERS: [&str; 9] = [
+    "connection",
+    "content-length",
+    "expect",
+    "host",
+    "keep-alive",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+];
+
+fn header_bytes(headers: &[(String, String)]) -> usize {
+    headers.iter().fold(0usize, |n, (k, v)| {
+        n.saturating_add(k.len()).saturating_add(v.len())
+    })
+}
+
+/// RFC 9110 §5.1 and §5.5.
+fn check_request_headers(headers: &[(String, String)]) -> Result<(), CarrierError> {
+    for (name, value) in headers {
+        let token = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b));
+        if !token || value.bytes().any(|b| b.is_ascii_control() && b != b'\t') {
+            return Err(CarrierError::InvalidInput(format!(
+                "invalid request header {name:?}"
+            )));
+        }
+        let lower = name.to_ascii_lowercase();
+        if TRANSPORT_HEADERS.contains(&lower.as_str()) {
+            return Err(CarrierError::InvalidInput(format!(
+                "the transport sets the `{lower}` header"
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// Error returned by CapSec carriers (either structured capability denial or transport/bounds error).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,11 +113,163 @@ pub trait HttpTransport: Send + Sync {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String>;
 
     /// Perform ONE non-redirecting HTTP hop (redirects MUST NOT be followed internally).
+    /// Reserve the UTF-8 size of status and header fields before copying them.
+    /// A second reservation only charges any increase in the reported total.
     fn send_hop(
         &self,
         req: &HttpRequest,
         resolved_ip: IpAddr,
-    ) -> Result<HttpResponse<Box<dyn Read>>, String>;
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError>;
+}
+
+/// The session owner retains each issued capability while the worker can run its source.
+/// A worker only borrows this table, so closing the session cancels even a blocked hop.
+pub struct HttpCalls<C> {
+    calls: std::sync::Mutex<BTreeMap<u64, (C, Option<Box<dyn Send>>)>>,
+    current: std::sync::atomic::AtomicU64,
+}
+
+impl<C> Default for HttpCalls<C> {
+    fn default() -> Self {
+        Self {
+            calls: Default::default(),
+            current: Default::default(),
+        }
+    }
+}
+
+impl<C> HttpCalls<C> {
+    pub fn issue(&self, ticket: u64, capability: C) {
+        self.calls
+            .lock()
+            .unwrap()
+            .insert(ticket, (capability, None));
+    }
+
+    pub fn finish(&self, tickets: impl Iterator<Item = u64>) {
+        let mut calls = self.calls.lock().unwrap();
+        for ticket in tickets {
+            calls.remove(&ticket);
+        }
+    }
+
+    pub fn retain(&self, live: impl Fn(&C) -> bool) {
+        self.calls.lock().unwrap().retain(|_, (cap, _)| live(cap));
+    }
+
+    /// The serial worker selects a ticket on entry and again on every resume.
+    pub fn enter(owner: &std::sync::Weak<Self>, ticket: u64) {
+        if let Some(owner) = owner.upgrade() {
+            owner
+                .current
+                .store(ticket, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// Prepare without holding up the issuer. Only resume while retirement is excluded.
+    pub fn start<T: Send + 'static>(
+        owner: &std::sync::Weak<Self>,
+        prepare: impl FnOnce() -> T,
+        resume: impl FnOnce(&T),
+    ) -> Result<PendingHop<C>, String> {
+        let closed = "HTTP call cancelled";
+        let ticket = owner
+            .upgrade()
+            .ok_or(closed)?
+            .current
+            .load(std::sync::atomic::Ordering::Acquire);
+        let task = prepare();
+        let calls = owner.upgrade().ok_or(closed)?;
+        let mut issued = calls.calls.lock().unwrap();
+        let (_, handle) = issued.get_mut(&ticket).ok_or(closed)?;
+        resume(&task);
+        *handle = Some(Box::new(task));
+        Ok(PendingHop {
+            owner: owner.clone(),
+            ticket,
+        })
+    }
+}
+
+pub struct PendingHop<C> {
+    owner: std::sync::Weak<HttpCalls<C>>,
+    ticket: u64,
+}
+
+impl<C> Drop for PendingHop<C> {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.upgrade() {
+            if let Some((_, task)) = owner.calls.lock().unwrap().get_mut(&self.ticket) {
+                task.take();
+            }
+        }
+    }
+}
+
+/// A streaming transport reserves the response head before sending it.
+/// The body follows in bounded chunks and ends with one completion.
+pub enum HttpEvent {
+    Reserve(usize, SyncSender<()>),
+    Head(u16, Vec<(String, String)>),
+    Chunk(Vec<u8>),
+    End(Result<(), String>),
+}
+
+/// The response body as the sender delivers it. Dropping it cancels the task.
+struct HttpBody<C> {
+    events: Receiver<HttpEvent>,
+    chunk: std::io::Cursor<Vec<u8>>,
+    _task: PendingHop<C>,
+}
+
+impl<C> Read for HttpBody<C> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while self.chunk.position() == self.chunk.get_ref().len() as u64 {
+            match self.events.recv() {
+                Ok(HttpEvent::Chunk(chunk)) => self.chunk = std::io::Cursor::new(chunk),
+                Ok(HttpEvent::End(Err(error))) => return Err(std::io::Error::other(error)),
+                Ok(HttpEvent::End(Ok(()))) => return Ok(0),
+                _ => return Err(std::io::Error::other("HTTP response interrupted")),
+            }
+        }
+        self.chunk.read(buf)
+    }
+}
+
+impl<C: 'static> PendingHop<C> {
+    /// Keep the task live until the carrier finishes reading or refuses the response.
+    pub fn response(
+        self,
+        received: Receiver<HttpEvent>,
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
+        let (status, headers) = loop {
+            match received.recv() {
+                Ok(HttpEvent::Reserve(bytes, allow)) => {
+                    reserve(bytes)?;
+                    let _ = allow.send(());
+                }
+                Ok(HttpEvent::Head(status, headers)) => break (status, headers),
+                Ok(HttpEvent::End(Err(error))) => return Err(CarrierError::Transport(error)),
+                _ => {
+                    return Err(CarrierError::Transport(
+                        "the HTTP sender ended without a response".into(),
+                    ))
+                }
+            }
+        };
+        let body = HttpBody {
+            events: received,
+            chunk: Default::default(),
+            _task: self,
+        };
+        Ok(HttpResponse {
+            status,
+            headers,
+            body: Box::new(body),
+        })
+    }
 }
 
 /// Commit-level HTTP carrier enforcing Gate 3 on every hop, connect-time resolved-IP SSRF
@@ -83,11 +277,22 @@ pub trait HttpTransport: Send + Sync {
 pub struct ExactHttpCarrier {
     session: CapSecSession,
     transport: Arc<dyn HttpTransport>,
+    armed: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl ExactHttpCarrier {
     pub fn new(session: CapSecSession, transport: Arc<dyn HttpTransport>) -> Self {
-        Self { session, transport }
+        Self {
+            session,
+            transport,
+            armed: None,
+        }
+    }
+
+    /// Refuse every request while `armed` is clear.
+    pub fn gated(mut self, armed: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.armed = Some(armed);
+        self
     }
 
     /// Execute an HTTP request with manual redirect re-admission and SSRF protection.
@@ -100,6 +305,24 @@ impl ExactHttpCarrier {
         body: Vec<u8>,
         vm_heap_headroom: usize,
     ) -> Result<HttpResponse, CarrierError> {
+        if self
+            .armed
+            .as_ref()
+            .is_some_and(|armed| !armed.load(std::sync::atomic::Ordering::Acquire))
+        {
+            let denial = DenialRecord {
+                turn_id: self.session.turn_id(),
+                principal: principal.to_string(),
+                cap: "net.fetch".into(),
+                operation_summary: "request outside a declared HTTP operation".into(),
+                reason: DenialReason::OutsideGrant,
+                untrusted: true,
+                suggested_minimal_grant: None,
+            };
+            self.session.emit_denial(&denial);
+            return Err(CarrierError::Denied(denial));
+        }
+        check_request_headers(&headers)?;
         let mut current_url = url.to_string();
         let mut current_method = HttpMethod::parse(method_str).ok_or_else(|| {
             CarrierError::InvalidInput(format!("unsupported HTTP method `{method_str}`"))
@@ -110,14 +333,22 @@ impl ExactHttpCarrier {
 
         let epoch = self.session.session_epoch();
         for hop in 0..=MAX_REDIRECT_HOPS {
-            let current_origin = parse_http_origin(&current_url)?;
+            let (current_origin, url) = parse_http_origin(&current_url)?;
             if let Some(ref prev) = prev_origin {
                 if prev != &current_origin {
                     strip_cross_origin_credentials(&mut current_headers);
                 }
             }
 
-            let req_bytes = current_body.len() as u64;
+            let size = current_body
+                .len()
+                .saturating_add(header_bytes(&current_headers));
+            if size > vm_heap_headroom {
+                return Err(CarrierError::HeapBudgetExceeded(
+                    "request exceeds VM heap headroom".into(),
+                ));
+            }
+            let req_bytes = size as u64;
             let op = Operation::FetchMethod {
                 origin: current_origin.clone(),
                 method: current_method,
@@ -170,7 +401,7 @@ impl ExactHttpCarrier {
             }
 
             let req = HttpRequest {
-                url: current_url,
+                url,
                 origin: current_origin,
                 method: current_method,
                 headers: current_headers,
@@ -179,13 +410,34 @@ impl ExactHttpCarrier {
             self.session
                 .debit_response_bytes(&lease, 0)
                 .map_err(CarrierError::Denied)?;
-            let resp = self.transport.send_hop(&req, chosen_ip.unwrap());
+            let mut reserved = 0;
+            let mut reserve = |bytes: usize| {
+                if bytes > vm_heap_headroom {
+                    return Err(CarrierError::HeapBudgetExceeded(
+                        "response exceeds VM heap headroom".into(),
+                    ));
+                }
+                self.session
+                    .debit_response_bytes(&lease, bytes.saturating_sub(reserved) as u64)
+                    .map_err(CarrierError::Denied)?;
+                reserved = reserved.max(bytes);
+                Ok(())
+            };
+            let resp = self
+                .transport
+                .send_hop(&req, chosen_ip.unwrap(), &mut reserve);
             self.session
                 .debit_response_bytes(&lease, 0)
                 .map_err(CarrierError::Denied)?;
-            let resp = resp.map_err(CarrierError::Transport)?;
-
-            let body = read_response(&self.session, &lease, resp.body, vm_heap_headroom)?;
+            let resp = resp?;
+            // Enforce the minimum even for in-memory transports with no delegate.
+            reserve(header_bytes(&resp.headers).saturating_add(3))?;
+            let body = read_response(
+                &self.session,
+                &lease,
+                resp.body,
+                vm_heap_headroom - reserved,
+            )?;
             let resp = HttpResponse {
                 status: resp.status,
                 headers: resp.headers,
@@ -463,7 +715,7 @@ fn read_response(
     }
 }
 
-fn parse_http_origin(url: &str) -> Result<Origin, CarrierError> {
+fn parse_http_origin(url: &str) -> Result<(Origin, String), CarrierError> {
     let parsed_url =
         Url::parse(url).map_err(|e| CarrierError::InvalidInput(format!("bad URL: {e}")))?;
     if !parsed_url.username().is_empty() || parsed_url.password().is_some() {
@@ -477,7 +729,8 @@ fn parse_http_origin(url: &str) -> Result<Origin, CarrierError> {
             "HTTP fetch requires http or https URL".into(),
         ));
     }
-    Ok(parsed)
+    // Pass the admitted serialization to the host, including normalized numeric addresses.
+    Ok((parsed, parsed_url.into()))
 }
 
 fn is_redirect_status(status: u16) -> bool {

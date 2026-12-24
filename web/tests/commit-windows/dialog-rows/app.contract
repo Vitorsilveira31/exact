@@ -17,7 +17,7 @@ component App:
         Row()
       text `${focused}` testId="focused"
       text "/*cache.entry*/ /*events.after-dialog*/" testId="marker"
-      dialog id="dialog" testId="dialog":
+      dialog id="dialog" aria-label="Focus" testId="dialog":
         input focus=focusDialog autofocus=true aria-label="Dialog focus" testId="child"
 
 component Row:

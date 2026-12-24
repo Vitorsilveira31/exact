@@ -172,33 +172,10 @@ pub(crate) fn select(
             let c = Cells::get(erased)?;
             (c.links.kept.expect("keyed cell").occurrences)(&*c.program, p, region, scope, kept)
         };
-        k.occurrence = |erased,
-                        p,
-                        region,
-                        path,
-                        context,
-                        scope,
-                        previous,
-                        writes,
-                        live,
-                        keyed,
-                        index,
-                        hook| {
+        k.occurrence = |erased, input, scope, live, hook| {
             let c = Cells::get(erased)?;
-            let mut row = (c.links.kept.expect("keyed cell").occurrence)(
-                &*c.program,
-                p,
-                region,
-                path,
-                context,
-                scope,
-                previous,
-                writes,
-                live,
-                keyed,
-                index,
-                hook,
-            )?;
+            let render = c.links.kept.expect("keyed cell").occurrence;
+            let mut row = render(&*c.program, input, scope, live, hook)?;
             c.apply(&mut row.nodes);
             Ok(row)
         };

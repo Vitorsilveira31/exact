@@ -306,6 +306,10 @@ fn chords_are_arias_spelling_matched_as_the_web_matches_them() {
     assert!(chord_matches("F24", "F24", none));
     assert!(!chord_matches("F36", "F36", none));
     assert!(chord_matches("Space", " ", none));
+    assert!(chord_matches("BrowserBack", "BrowserBack", none));
+    assert!(!chord_matches("BrowserBack", "ArrowLeft", none));
+    assert!(chord_matches("BrowserForward", "BrowserForward", none));
+    assert!(!chord_matches("BrowserForward", "ArrowRight", none));
     assert!(
         chord_matches("B", "b", none),
         "the key is compared without case"

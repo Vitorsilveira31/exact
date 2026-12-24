@@ -2,6 +2,29 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn canvas_button_hints_follow_the_plan_or_reload_capability() {
+    for (attribute, hints) in [("", false), (r#"aria-description="Sends a copy""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    button \"Share\" {attribute}\n"
+        ))
+        .unwrap();
+        let config = Configuration::for_plan(&plan);
+        for (ibex_carrier, app_http) in [(false, false), (true, false), (true, true)] {
+            let fixed = Host::Standalone {
+                ibex_carrier,
+                app_http,
+            };
+            let flags = config.rust_flags(fixed, false);
+            assert_eq!(flags.contains("exact_advisory"), hints);
+            assert_eq!(flags.contains("exact_app_http"), app_http);
+        }
+        let flags = config.rust_flags(Host::Resident(ResidentKind::Canvas), true);
+        assert!(flags.contains("exact_advisory"));
+        assert!(!flags.contains("exact_app_http"));
+    }
+}
+
+#[test]
 fn canvas_shim_selects_the_call_provider_for_each_host() {
     let app = root().join("apple/tool/tests/canvas/resident");
     let out = tempfile::tempdir().unwrap();
@@ -10,10 +33,18 @@ fn canvas_shim_selects_the_call_provider_for_each_host() {
     let remote: &[_] = &["canvas-draw", "app-calls"];
     let resident = Host::Resident(ResidentKind::CanvasCalls);
     for (host, session, development) in [
-        (Host::Standalone { ibex_carrier: true }, bundled, canvas),
+        (
+            Host::Standalone {
+                ibex_carrier: true,
+                app_http: false,
+            },
+            bundled,
+            canvas,
+        ),
         (
             Host::Standalone {
                 ibex_carrier: false,
+                app_http: false,
             },
             canvas,
             canvas,
@@ -286,5 +317,41 @@ pub extern "C" fn canvas_source() -> *const u8 { file!().as_ptr() }
         assert!(bytes
             .windows(remapped.len())
             .any(|window| window == remapped));
+    }
+}
+
+#[test]
+fn canvas_composition_uses_the_shown_native_entry() {
+    for handler in ["input=edit", "compositionend=finish"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state text = ""
+  action edit(value: string, e: InputEvent):
+    text = value
+  action finish(value: string):
+    text = value
+  view:
+    column:
+      canvas surface=rectangle(2) width=12 height=12
+      input value=text {handler} aria-label="Word"
+"#
+        ))
+        .unwrap();
+        let config = Configuration::for_plan(&plan);
+        assert!(
+            config
+                .swift_input_flags()
+                .any(|f| f.contains("CANVAS_FIELD_EVENTS")),
+            "{handler}"
+        );
+        assert!(config
+            .rust_flags(
+                Host::Standalone {
+                    ibex_carrier: false,
+                    app_http: false
+                },
+                false
+            )
+            .contains("exact_canvas_field_events"));
     }
 }

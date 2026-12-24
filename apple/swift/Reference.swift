@@ -1,5 +1,7 @@
 import UIKit
 
+typealias WindowScreen = LaunchScreen
+
 final class SessionView: UIView {
   let identity: UInt64
   let label = UILabel()
@@ -38,7 +40,7 @@ final class SessionView: UIView {
   private func layOut() {
     laidOut = label.font.pointSize
     let size = label.sizeThatFits(bounds.size)
-    label.frame = CGRect(x: 0, y: 0, width: bounds.width, height: ceil(size.height))
+    label.frame = CGRect(x: 0, y: 0, width: bounds.width, height: size.height)
   }
   #if OBSERVATION
     func observation() -> [String: Any] {

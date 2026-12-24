@@ -2,8 +2,6 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
-use exact_core::scene_delta::TextNode;
-use exact_core_plan::vocab::NodeType;
 use exact_image_api::ImageSize;
 
 /// Snapshot row for a mounted `Image` node (`ImageSource` + optional `ImageStyle` + colour role).
@@ -34,18 +32,13 @@ pub struct VectorNodeRow {
     pub metrics: [u32; 3],
 }
 
-fn resolved_image_source(
-    row: &TextNode,
-    portable_symbols: bool,
-) -> Result<Option<(u32, String, Option<[u32; 2]>)>, String> {
-    let resolve: fn(&str) -> &str = if portable_symbols {
-        |s| s
-    } else {
-        exact_schema::apple_symbol_name
-    };
-    row.image(resolve)
-        .map(|opt| opt.map(|f| (f.kind, f.source, f.tint)))
-        .map_err(|e| format!("{e:?}"))
+type ImageRows = (Vec<ImageNodeRow>, Vec<VectorNodeRow>);
+#[cfg(not(target_os = "android"))]
+type CompanionFrame<'a> = (&'a exact_scene::Tables, ImageRows, Vec<u32>);
+
+fn image_site((k, s): &(exact_scene::Kind, exact_core_plan::Site)) -> bool {
+    s.node_type == NodeType::Image as u8
+        || matches!(k, exact_scene::Kind::Svg | exact_scene::Kind::SvgPart)
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -120,7 +113,6 @@ where
     #[cfg(any(exact_native, feature = "document-reader"))]
     fn document_source(&self, slot: exact_core::SlotId) -> Option<alloc::string::String> {
         use exact_core::scene_delta::columns::Value;
-        use exact_core_plan::vocab::PropId;
         let reader = self.session.as_ref()?.reader();
         let row = reader.get(slot)?;
         let columns = row.properties.carried()?;
@@ -250,6 +242,36 @@ where
         })
     }
 
+    /// Freeze image-only edits so the companion can publish a change such as a tint.
+    pub fn take_image_revision(&mut self) -> Result<Option<Revision>, String> {
+        self.take_image_update().map(|(revision, _)| revision)
+    }
+
+    /// Return whether an image or vector was edited, even if only another node
+    /// changed in the core tables. The image publisher needs both facts from one take.
+    pub fn take_image_update(&mut self) -> Result<(Option<Revision>, bool), String> {
+        let mut changed = false;
+        let next = self.take_revision_observing_edits(|e| {
+            let core = e.session.as_ref().expect("open session").core();
+            changed = core
+                .pending_edit_ids()
+                .any(|slot| e.view.sites.site(core, slot).filter(image_site).is_some());
+        })?;
+        if changed && next.is_none() {
+            return Ok((Some(self.metadata_revision()?), true));
+        }
+        Ok((next, changed))
+    }
+
+    /// Position in the same preorder borrowed by the full image conversion.
+    #[cfg(not(target_os = "android"))]
+    pub fn companion_item(&self, node: u32) -> Option<(usize, &exact_scene::Item)> {
+        let frame = self.current_image_projection()?;
+        let index = frame.rows.index(self.view.numbers.id(node)?)?;
+        let item = frame.tables.items.get(index)?;
+        (item.node.node == node).then_some((index, item))
+    }
+
     /// Non-mutating scene tables projection of the live session.
     pub fn project_tables(&self) -> Result<Option<exact_scene::Tables>, String> {
         let Some(session) = &self.session else {
@@ -259,167 +281,140 @@ where
         Ok(Some(projection.tables))
     }
 
-    /// Single-walk companion snapshot returning projected scene tables, image/vector rows, and
-    /// active virtualized list container node IDs using one consistent `NodeNumbers` map
-    /// (`LLP 1251.000`).
+    /// Read the installed frame and its node numbers together after a take (LLP 1251.000).
     #[cfg(not(target_os = "android"))]
-    #[allow(clippy::type_complexity)]
-    pub fn project_companion_snapshot(
-        &self,
-    ) -> Result<
-        Option<(
-            exact_scene::Tables,
-            Vec<ImageNodeRow>,
-            Vec<VectorNodeRow>,
-            Vec<u32>,
-        )>,
-        String,
-    > {
-        let Some(session) = self.session.as_ref() else {
+    pub fn project_companion_snapshot(&self) -> Result<Option<CompanionFrame<'_>>, String> {
+        let (Some(session), Some(frame)) = (&self.session, self.current_image_projection()) else {
             return Ok(None);
         };
-        let core = session.core();
-        let style_reader = session.style_reader();
-        let reader = style_reader.reader();
-        let (projection, numbers) = self.view.project::<EDITS>(&style_reader)?;
-        let (images, vectors) =
-            self.collect_image_and_vector_rows(core, &style_reader, &reader, &numbers)?;
-        let list_parents = self.virtualized_list_node_ids_with(&numbers);
-        Ok(Some((projection.tables, images, vectors, list_parents)))
+        let numbers = &self.view.numbers;
+        let rows = self.collect_image_and_vector_rows(&session.style_reader(), numbers)?;
+        let list_parents = self.virtualized_list_node_ids_with(numbers);
+        Ok(Some((&frame.tables, rows, list_parents)))
+    }
+
+    /// The frame still describes the rows while only the native offset has moved.
+    fn current_image_projection(&self) -> Option<&publication::Projection> {
+        let frame = self.view.last.as_ref()?;
+        let status = &self.view.status;
+        let clean = !status.dirty() && !status.recovering();
+        (clean || status.offset_only(self.session.as_ref()?.core())).then_some(frame)
+    }
+
+    pub fn current_image_frame(&self) -> Option<exact_scene::Header> {
+        self.current_image_projection()?;
+        Some(self.view.scene.snapshot().header)
     }
 
     /// Snapshot all currently mounted `Image` and `Svg`/`SvgPart` side rows for hosts that
     /// project companion image/vector tables.
-    pub fn image_and_vector_rows(&self) -> Result<(Vec<ImageNodeRow>, Vec<VectorNodeRow>), String> {
+    pub fn image_and_vector_rows(&self) -> Result<ImageRows, String> {
         let Some(session) = self.session.as_ref() else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let core = session.core();
         let style_reader = session.style_reader();
-        let reader = style_reader.reader();
-        let owned;
-        let numbers = if !self.view.status.dirty()
-            && !self.view.status.recovering()
-            && self.view.last.is_some()
-        {
-            &self.view.numbers
+        if self.current_image_projection().is_some() {
+            return self.collect_image_and_vector_rows(&style_reader, &self.view.numbers);
+        }
+        let (_, numbers) = self.view.project::<EDITS>(&style_reader)?;
+        self.collect_image_and_vector_rows(&style_reader, &numbers)
+    }
+
+    fn image_source(
+        &self,
+        row: &TextNode,
+    ) -> Result<Option<(u32, String, Option<[u32; 2]>)>, String> {
+        let resolve = exact_schema::apple_symbol_name;
+        #[cfg(exact_canvas_images)]
+        let resolve: fn(&str) -> &str = if self.view.sites.portable_symbols {
+            |s| s
         } else {
-            (_, owned) = self.view.project::<EDITS>(&style_reader)?;
-            &owned
+            resolve
         };
-        self.collect_image_and_vector_rows(core, &style_reader, &reader, numbers)
+        row.image(resolve)
+            .map(|opt| opt.map(|f| (f.kind, f.source, f.tint)))
+            .map_err(|e| format!("{e:?}"))
     }
 
     fn collect_image_and_vector_rows(
         &self,
-        core: &exact_core::CoreSession,
-        style_reader: &exact_core_plan::paint::Reader<'_>,
-        reader: &exact_core::scene_delta::ReaderProjection,
+        styles: &exact_core_plan::paint::Reader<'_>,
         numbers: &exact_core::scene_names::NodeNumbers,
-    ) -> Result<(Vec<ImageNodeRow>, Vec<VectorNodeRow>), String> {
-        #[cfg(exact_canvas_images)]
-        let portable = self.view.sites.portable_symbols;
-        #[cfg(not(exact_canvas_images))]
-        let portable = false;
-        let mut images = Vec::new();
-        let mut vectors = Vec::new();
-        for slot in self.mounted_slots(reader) {
-            if let Some((kind, site)) = self.view.sites.site(core, slot).filter(|(k, s)| {
-                s.node_type == NodeType::Image as u8
-                    || matches!(k, exact_scene::Kind::Svg | exact_scene::Kind::SvgPart)
-            }) {
-                if let (Some(node), Some(row)) = (numbers.held(slot), reader.get(slot)) {
-                    let size = row.layout.map_or([0.; 2], |l| {
-                        [l.rect.width as f32 / 64., l.rect.height as f32 / 64.]
-                    });
-                    let paint = style_reader.paint(site.declaration, &row, size);
-                    if site.node_type == NodeType::Image as u8 {
-                        if let Some((img_kind, source, sym_tint)) =
-                            resolved_image_source(&row, portable)?
-                        {
-                            let fit = paint.as_ref().map_or(0, |p| p.object_fit);
-                            let mut tint_role = None;
-                            let tint = self.view.sites.image_paint(
-                                core,
-                                &row,
-                                img_kind,
-                                sym_tint,
-                                paint.as_ref().and_then(|p| p.tint),
-                            );
-                            let tint = tint.and_then(|t| match t {
-                                exact_core_plan::paint::Tint::Pair(pair) => Some(pair),
-                                exact_core_plan::paint::Tint::Role(role) => {
-                                    tint_role = Some(role);
-                                    (img_kind != 2).then_some([0, 0])
-                                }
-                                exact_core_plan::paint::Tint::Current => row.layout.map(|l| {
-                                    if l.text.paired_ink() {
-                                        [l.color, l.dark]
-                                    } else if l.text.colour() {
-                                        [l.color, l.color]
-                                    } else {
-                                        [0, 0]
-                                    }
-                                }),
-                            });
-                            let lazy = crate::carried::image_is_lazy(&row.properties);
-                            let (symbol_rendering, colors) = paint
-                                .as_ref()
-                                .map(|p| p.symbol(img_kind))
-                                .unwrap_or_default();
-                            let observes_result = site.declaration != exact_core_plan::lists::VIEW
-                                && self
-                                    .plan
-                                    .node(exact_plan::NodesId(site.declaration))
-                                    .handlers
-                                    .iter()
-                                    .any(|id| {
-                                        matches!(
-                                            self.plan.handler(id).event,
-                                            exact_plan::EventKind::Load
-                                                | exact_plan::EventKind::Error
-                                        )
-                                    });
-                            images.push(ImageNodeRow {
-                                observes_result,
-                                symbol_rendering,
-                                palette: if colors.is_empty() {
-                                    None
-                                } else {
-                                    paint.as_ref().and_then(|p| p.symbol_palette.clone())
-                                },
-                                node,
-                                kind: img_kind,
-                                source,
-                                fit,
-                                extend: crate::carried::image_edges(&row)
-                                    .map_err(|e| format!("{e:?}"))?,
-                                tint,
-                                tint_role,
-                                lazy,
-                            });
-                        }
-                    } else {
-                        let data = crate::border::resolve_vector_paint(
-                            kind,
-                            site,
-                            &row,
-                            paint.as_ref(),
-                            &style_reader,
-                            |pid| self.view.sites.site(core, pid).map(|(_, s)| s),
-                        )?;
-                        vectors.push(VectorNodeRow {
-                            node,
-                            site: data.site,
-                            current: data.current,
-                            fill: data.fill,
-                            stroke: data.stroke,
-                            #[cfg(exact_vectors)]
-                            metrics: data.metrics.map(f32::to_bits),
-                        });
-                    }
-                }
+    ) -> Result<ImageRows, String> {
+        use exact_core_plan::paint::Tint;
+        use exact_plan::EventKind::{Error, Load};
+
+        let (mut images, mut vectors) = (Vec::new(), Vec::new());
+        let reader = styles.reader();
+        let sites = &self.view.sites;
+        for slot in self.mounted_slots(&reader) {
+            let Some((kind, site)) = sites.site(styles, slot).filter(image_site) else {
+                continue;
+            };
+            let (Some(node), Some(row)) = (numbers.held(slot), reader.get(slot)) else {
+                continue;
+            };
+            let size = row.layout.map_or([0.; 2], |l| {
+                [l.rect.width as f32 / 64., l.rect.height as f32 / 64.]
+            });
+            let paint = styles.paint(site.declaration, &row, size);
+            let paint = paint.as_ref();
+            if site.node_type != NodeType::Image as u8 {
+                let data =
+                    crate::border::resolve_vector_paint(kind, site, &row, paint, styles, |p| {
+                        sites.site(styles, p).map(|(_, s)| s)
+                    })?;
+                vectors.push(VectorNodeRow {
+                    node,
+                    site: data.site,
+                    current: data.current,
+                    fill: data.fill,
+                    stroke: data.stroke,
+                    #[cfg(exact_vectors)]
+                    metrics: data.metrics.map(f32::to_bits),
+                });
+                continue;
             }
+            let Some((kind, source, symbol)) = self.image_source(&row)? else {
+                continue;
+            };
+            let tint = sites.image_paint(styles, &row, kind, symbol, paint.and_then(|p| p.tint));
+            let (tint, tint_role) = match tint {
+                Some(Tint::Role(id)) => ((kind != 2).then_some([0; 2]), Some(id)),
+                Some(Tint::Pair(ink)) => (Some(ink), None),
+                Some(Tint::Current) => {
+                    let ink = row.layout.map(|l| match l.text {
+                        t if t.paired_ink() => [l.color, l.dark],
+                        t if t.colour() => [l.color; 2],
+                        _ => [0; 2],
+                    });
+                    (ink, None)
+                }
+                None => (None, None),
+            };
+            let (symbol_rendering, colors) = paint.map(|p| p.symbol(kind)).unwrap_or_default();
+            let observes_result = site.declaration != exact_core_plan::lists::VIEW && {
+                let image = self.plan.node(exact_plan::NodesId(site.declaration));
+                image
+                    .handlers
+                    .iter()
+                    .any(|id| matches!(self.plan.handler(id).event, Load | Error))
+            };
+            images.push(ImageNodeRow {
+                node,
+                kind,
+                source,
+                fit: paint.map_or(0, |p| p.object_fit),
+                extend: crate::carried::image_edges(&row).map_err(|e| format!("{e:?}"))?,
+                tint,
+                tint_role,
+                symbol_rendering,
+                palette: paint
+                    .filter(|_| !colors.is_empty())
+                    .and_then(|p| p.symbol_palette.clone()),
+                lazy: crate::carried::image_is_lazy(&row.properties),
+                observes_result,
+            });
         }
         Ok((images, vectors))
     }
@@ -561,10 +556,7 @@ where
             let Some(session) = self.session.as_ref() else {
                 return Verdict::Ended;
             };
-            #[cfg(exact_canvas_images)]
-            let portable = self.view.sites.portable_symbols;
-            #[cfg(not(exact_canvas_images))]
-            let portable = false;
+
             let style_reader = session.style_reader();
             let core = session.core();
             let reader = style_reader.reader();
@@ -620,22 +612,33 @@ where
                 if !is_image {
                     continue;
                 }
-                let (kind, current_source, _) = resolved_image_source(&row, portable)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
+                let (kind, current_source, _) =
+                    self.image_source(&row).ok().flatten().unwrap_or_default();
                 if current_source != size.source {
                     continue;
                 }
-                // A missing system glyph has a name but no intrinsic face.
-                // Only that matching native caption may clear a named size.
-                if dimensions.is_none()
-                    && !current_source.is_empty()
-                    && !(kind == 2 && self.view.sites.button_caption(core, &row))
-                {
-                    return Verdict::AppRefused;
-                }
                 any_live = true;
+                if dimensions.is_none() {
+                    let caption = kind == 2 && self.view.sites.button_caption(core, &row);
+                    if !current_source.is_empty() && !caption {
+                        return Verdict::AppRefused;
+                    }
+                    #[cfg(all(
+                        exact_host_appkit,
+                        any(not(exact_core_product), exact_canvas_images)
+                    ))]
+                    if self.host.native_button_sizing && caption {
+                        // Only layout keeps the zero pair. No entry there means
+                        // the cell has yet to report its first measurement.
+                        if !core
+                            .layout_driver()
+                            .is_some_and(|d| d.button_symbol_missing(slot))
+                        {
+                            updates.push((slot, size.node, size.generation, Some((0., 0.))));
+                        }
+                        continue;
+                    }
+                }
                 let existing = self
                     .host
                     .image_intrinsics
@@ -661,6 +664,8 @@ where
             return Verdict::AppRefused;
         }
         for &(_, node, generation, dimensions) in &updates {
+            #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
+            let dimensions = dimensions.filter(|&size| size != (0., 0.));
             match dimensions {
                 Some(dim) => {
                     self.host.image_intrinsics.insert(node, (generation, dim));
@@ -701,15 +706,12 @@ where
         generation: u32,
         loaded: bool,
     ) -> Result<(), String> {
-        use exact_plan::EventKind;
         let Some(row) = self.shown_row(image.node, generation) else {
             return Ok(());
         };
-        #[cfg(exact_canvas_images)]
-        let portable = self.view.sites.portable_symbols;
-        #[cfg(not(exact_canvas_images))]
-        let portable = false;
-        if resolved_image_source(&row, portable)?
+
+        if self
+            .image_source(&row)?
             .is_none_or(|(kind, src, _)| kind != image.kind || src != image.source)
         {
             return Ok(());
@@ -723,6 +725,13 @@ where
                 Some(exact_plan::Value::str("error")),
             )
         }
+    }
+
+    /// The computed font size of `node`, in points. It sets a symbol's natural size.
+    pub fn font_size(&self, node: u32) -> Option<f32> {
+        let (session, slot) = self.mounted_node(node)?;
+        let layout = session.reader().get(slot)?.layout?;
+        Some(layout.text.size(layout.font_size))
     }
 
     /// Live generation of host node `node` in the current mounted session, if mounted.

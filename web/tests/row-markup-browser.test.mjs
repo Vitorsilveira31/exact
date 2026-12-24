@@ -9,6 +9,7 @@ import {tool} from '../../tools/browser/paths.mjs';
 import {parseAst} from 'rolldown/parseAst';
 import {documentFor} from './routes-publication.mjs';
 import {editActivation, exactlyOne, syntax} from './support/reply-script.mjs';
+import {inlineDevelopment} from './support/route-scripts.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const manifest = readFileSync(join(root, 'apps/hello/app.json'), 'utf8');
@@ -79,6 +80,7 @@ function publish(source, mode, data) {
     entry.isDirectory() ? read(join(dir, entry.name), prefix + entry.name + '/')
       : [[prefix + entry.name, readFileSync(join(dir, entry.name), 'utf8')]]);
   const files = new Map(read(out));
+  files.out = out;
   files.regions = JSON.parse(result.stdout).result.regions;
   return files;
 }
@@ -203,6 +205,27 @@ test('the live opt-in cannot discard a baked Markdown row sibling', () => {
   const {result} = build(source, 'release', answer(rows), true);
   assert.equal(result.exitCode, 1);
   assert.match(result.stdout.toString(), /extended row needs a live resource/);
+}, 120000);
+
+test('a release page keeps baked Markdown children beside a live resource', async () => {
+  const rows = ['*one* here', '**two** there'];
+  const source = 'source names() -> string[]:\n  url "https://feed.example/names"\n'
+    + once(fixture(rows), '  view:\n    main:\n',
+      '  resource reply = names() as shape string[] else empty()\n  view:\n    main:\n'
+      + '      text (pending(reply) ? "waiting" : "done") testId="status"\n');
+  const site = publish(source, 'release', answer(rows));
+  const held = withIndex(site, html => once(html, '<script>', `<script>
+    window.published = [...document.querySelectorAll('[data-testid=block] *')];
+    window.fetch = () => new Promise(resolve => window.reply = () => resolve(new Response('[]')));
+  </script><script>`));
+  await open(held, true, async page => {
+    const kept = () => page.evaluate(() => window.published.map(node => node.isConnected && node.textContent));
+    const expected = ['one', ' here', 'two', ' there'];
+    assert.deepEqual(await kept(), expected);
+    await page.evaluate(() => window.reply());
+    await page.getByText('done', {exact: true}).waitFor();
+    assert.deepEqual(await kept(), expected);
+  });
 }, 120000);
 
 async function readRows(page) {
@@ -425,7 +448,8 @@ test('live Markdown row count changes data only', async () => {
     const start = performance.now();
     for (const size of [8, 64]) {
       const rows = corpus(size);
-      site = publish(fixture(rows, {routed: true, live: true}), mode, answer(rows));
+      // Four development documents share the activation script at both sizes.
+      site = publish(fixture(rows, {routed: true, live: true, tabs: mode === 'development'}), mode, answer(rows));
       counts.push(functionCount(await executable(site)));
     }
     assert.ok(counts[0] > 0, 'the reader has a live renderer');
@@ -622,7 +646,8 @@ test('a development plan delivers its reader data once in each entry', () => {
   assert.ok(files.has('extra/index.html'), 'publication exposes an unrelated route');
   for (const [name, html] of files) {
     if (!name.endsWith('.html')) continue;
-    const scripts = [...html.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+    const document = inlineDevelopment(files.out, html);
+    const scripts = [...document.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/g)].map(match => match[1]);
     assert.equal(scripts.join('').split(marker).length - 1, 1, `${name} has one reader data copy`);
   }
 }, 120000);
@@ -656,8 +681,63 @@ test('a reader mounts in a routed stack entry with the same children as cold pub
   }
 }, 120000);
 
+async function markdownPage(source, check, style = '') {
+  const app = fixture([source], {constant: true}).replace('markup="markdown"', 'markup="markdown" ' + style);
+  await open(publish(app, 'release'), false, page => check(page.getByTestId('block'), page));
+}
+
+test('loose Markdown items retain their list and parent across gaps', async () => {
+  await markdownPage('- parent\n\n  - child\n\n- sibling', async block => {
+    assert.equal(await block.locator(':scope > ul').count(), 1);
+    assert.equal(await block.locator(':scope > ul > li').count(), 2);
+    assert.equal(await block.locator('li > ul > li').innerText(), 'child');
+  });
+});
+
+test('nested Markdown quotations return to the enclosing quote', async () => {
+  await markdownPage('> Outer\n> > Inner\n> Outer again', async block => {
+    assert.equal(await block.locator(':scope > blockquote').count(), 1);
+    assert.equal(await block.locator('blockquote > blockquote').count(), 1);
+    assert.match(await block.locator(':scope > blockquote').innerText(), /Outer.*Inner.*Outer again/s);
+  });
+});
+
+test('quoted Markdown items expose only the bullet and number as markers', async () => {
+  await markdownPage('> - one\n>   3. three', async (block, page) => {
+    const cdp = await page.context().newCDPSession(page);
+    const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+    const names = role => nodes.filter(n => !n.ignored && n.role.value === role).map(n => n.name.value.trim());
+    assert.deepEqual(names('ListMarker'), ['•', '3.']);
+    assert.deepEqual(names('StaticText'), ['one', 'three']);
+    assert.equal(await block.locator('blockquote ul > li > ol > li').count(), 1);
+  });
+});
+
+for (const [name, source, style, indent, marker, text] of [
+  ['a nested number keeps its size below a square Markdown bullet', '- a\n  - b\n    - c\n      4. d', '', 160, '4. ', 'd'],
+  ['a centred Markdown bullet stays beside its text', '- row', 'text-align="center"', 40, '• ', 'row'],
+]) {
+  test(name, async () => {
+    await markdownPage(source, async block => {
+      const actual = await block.screenshot();
+      // Replace just the final line with the flat reader's hanging marker.
+      await block.evaluate((el, [indent, marker, text]) => {
+        const line = document.createElement('span');
+        line.style.cssText = 'display:block;text-indent:-40px;padding-left:' + indent + 'px';
+        const prefix = document.createElement('span');
+        prefix.style.cssText = 'display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;opacity:.62';
+        prefix.textContent = marker;
+        line.append(prefix, text);
+        [...el.querySelectorAll('ol,ul')].at(-1).remove();
+        el.append(line);
+      }, [indent, marker, text]);
+      assert.ok(actual.equals(await block.screenshot()), name);
+    }, style);
+  });
+}
+
 test('a button mounts and retires a standalone Markdown reader', async () => {
-  const rows = corpus(8);
+  const rows = [...corpus(8), '> ###### Cited\n\n- outer\n  7. first\n  continued\n  9. second\n- last'];
   const idle = '  task idle when false:\n    after(1000, advance)\n';
   const source = once(fixture(rows, {live: true}), idle, '');
   const port = '      column testId="port":';
@@ -674,6 +754,11 @@ test('a button mounts and retires a standalone Markdown reader', async () => {
       await advance.click();
       await page.getByTestId('block').first().waitFor();
       sameRows(await readRows(page), expected, rows.length);
+      const nested = page.getByTestId('block').last();
+      assert.equal(await nested.locator('blockquote').getByRole('heading', {name: 'Cited', level: 6, exact: true}).count(), 1);
+      assert.equal(await nested.locator('ul > li').count(), 2);
+      assert.deepEqual(await nested.locator('ul > li:first-child > ol > li').evaluateAll(items =>
+        items.map(li => [li.value, li.innerText])), [[7, 'first\ncontinued'], [9, 'second']]);
       await advance.click();
       await page.getByTestId('port').waitFor({state: 'detached'});
       assert.deepEqual(await readRows(page), []);

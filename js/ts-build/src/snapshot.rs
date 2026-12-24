@@ -26,6 +26,7 @@ pub(super) struct CheckerWork {
     pub(super) allow_ts_extensions: bool,
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
+    pub(super) http: bool,
     pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
@@ -423,6 +424,7 @@ impl Stager<'_> {
                 self.resolve_bare_specifier(dir, &types_pkg, true)?;
             }
             for spec in refs.specifiers {
+                self.work.http |= spec == crate::HTTP_CAPABILITY;
                 if spec.is_empty()
                     || spec.starts_with("node:")
                     || spec.starts_with("exact:")
@@ -1134,6 +1136,10 @@ impl<'a> Visit<'a> for ModuleRefs {
         }
         walk::walk_call_expression(self, it);
     }
+}
+
+pub(super) fn strip_map_directives(text: &str) -> Result<String, BuildError> {
+    scan_module(&Allocator::default(), text.to_owned(), SourceType::mjs()).map(|(clean, _)| clean)
 }
 
 fn scan_module(

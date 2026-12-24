@@ -18,9 +18,15 @@ use std::{
 
 #[test]
 fn the_fixture_selects_uikit_scroll_reports() {
-    let plan = contract::compile(include_str!("nested_paging/app.contract")).unwrap();
-    assert!(exact_apple_tool::selection::reports(&plan));
-    assert!(exact_apple_tool::selection::navigation_chrome(&plan));
+    let source = root().join("apple/tool/tests/nested_paging/app.contract");
+    let nested = contract::compile_path(&source).unwrap();
+    let direct =
+        contract::compile(&direct_list(include_str!("nested_paging/app.contract"))).unwrap();
+    for plan in [nested, direct] {
+        assert!(exact_apple_tool::selection::native(&plan, "Image"));
+        assert!(exact_apple_tool::selection::reports(&plan));
+        assert!(exact_apple_tool::selection::navigation_chrome(&plan));
+    }
 }
 
 #[test]
@@ -39,15 +45,7 @@ fn nested_list_pages_to_completion() -> Result<()> {
     let template = include_str!("nested_paging/app.contract");
     let anchor = "http://127.0.0.1:1";
     assert_eq!(template.matches(anchor).count(), 1);
-    // A symbol on the start screen selects the scroll-report companion in both
-    // publications. The paging screen itself contains only text.
-    let start = "            button \"Open records\" press=openRecords\n";
-    assert_eq!(template.matches(start).count(), 1);
-    let nested = template.replace(anchor, &origin).replacen(
-        start,
-        &format!("{start}            image \"symbol:sf/folder\" width=16 height=16\n"),
-        1,
-    );
+    let nested = template.replace(anchor, &origin);
     let direct = direct_list(&nested);
     let mut products = Vec::new();
     for (nested, source) in [(true, &nested), (false, &direct)] {
@@ -211,8 +209,8 @@ fn run_walk(
 }
 
 fn direct_list(source: &str) -> String {
-    let wrapper = "            column flex=1 min-height=0\n";
-    let else_arm = "\n        else\n";
+    let wrapper = "            column flex=1 min-height=0:\n";
+    let else_arm = "\n        else:\n";
     assert_eq!(source.matches(wrapper).count(), 1);
     assert_eq!(source.matches(else_arm).count(), 1);
     let (before, body) = source.split_once(wrapper).unwrap();

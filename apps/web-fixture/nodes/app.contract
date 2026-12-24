@@ -4,7 +4,7 @@ component Nodes:
       svg width=64 height=64 viewBox="0 0 64 64" testId="vector":
         path d="M4 4H28V28H4Z" testId="path"
         circle testId="circle"
-      image "/image.svg" width=80 height=40 object-fit="contain" testId="image"
+      image "/image.svg" alt="An orange square and a blue circle" width=80 height=40 object-fit="contain" testId="image"
       view id="target" testId="target"
       button aria-controls="target" aria-pressed="mixed" testId="toggle":
         text "Toggle"

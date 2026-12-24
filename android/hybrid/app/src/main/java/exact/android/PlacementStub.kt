@@ -4,9 +4,9 @@ package exact.android
 import java.nio.ByteBuffer
 
 internal const val LIST_PLACEMENT = false
-typealias PlacementOwner = ScrollSnapHost
+typealias PlacementOwner = KeyboardOwner
 @Suppress("NOTHING_TO_INLINE")
-internal inline fun SceneState.shownScrollY(node: SceneNode) = node.scrollY
+internal inline fun SceneState.shownScrollY(node: SceneNode) = keyboardMotion.shownScrollY(node, node.scrollY)
 internal val SceneState.placements get() = PlacementStub
 internal object PlacementStub {
     fun read(scene: SceneState, buf: ByteBuffer, renewed: IntArray) {}
@@ -19,6 +19,7 @@ internal object PlacementStub {
     fun move(scene: SceneState, node: SceneNode, force: Boolean) = false
     fun send(h: Long, now: Long) {}
     val live get() = false
+    val resting get() = false
     val sequence: Int? get() = null
     fun delivered(scene: SceneState, report: PlacementStub) {}
     fun attach(deliver: (PlacementStub) -> Unit, invalidate: (SceneNode) -> Unit) {}

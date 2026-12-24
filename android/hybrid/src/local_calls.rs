@@ -158,9 +158,10 @@ impl Session {
                 #[cfg(feature = "ibex-carrier")]
                 let reply = if let Some(carrier) = self.ibex.as_mut() {
                     if plan.modules.is_empty() {
-                        carrier.answer(&call)
+                        carrier.answer(&call, call.capability.info().kind())
                     } else {
-                        let script = carrier.start_local_call(&call.source, &call.args);
+                        let script =
+                            carrier.start_local_answer(&call, call.capability.info().kind());
                         let id = self.local_calls.next();
                         let Some(reply) =
                             self.local_calls
@@ -223,7 +224,13 @@ impl Session {
 
     /// One sample may be outstanding. Refusals leave the expected sequence unchanged.
     #[cfg(feature = "app-modules")]
-    pub fn publish_local_sample(&mut self, id: u64, sequence: u64, bytes: &[u8]) -> bool {
+    pub fn publish_local_sample(
+        &mut self,
+        id: u64,
+        sequence: u64,
+        bytes: &[u8],
+        now_ms: u64,
+    ) -> bool {
         self.engine.sync_auth_fence();
         let calls = &mut self.local_calls;
         let Some(cap) = calls.active.get(&id) else {
@@ -242,6 +249,7 @@ impl Session {
             return false;
         }
         *previous = sequence;
+        self.pump_loader(now_ms);
         true
     }
 

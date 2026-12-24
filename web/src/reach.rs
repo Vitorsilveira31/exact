@@ -1,5 +1,5 @@
 //! Reach-end admission and selected browser geometry.
-use crate::control_emission::pick;
+use crate::control_emission::{optional, pick};
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{BindingKind, BindingsRow, EventKind, Plan};
 const RUNTIME: &str = include_str!("reach.js");
@@ -111,12 +111,10 @@ pub(crate) fn runtime(
     let end_only = if start { "!start&&" } else { "" };
     let window_only = window_rows && !contained;
     let window_ref = if window_only { "w" } else { "w?" };
-    let finish = if measured_end {
+    let finish = optional(measured_end, || {
         // A reached rail can wait for the tail measurement or its queued publication.
         format!("if({end_only}{window_ref}.a&&(!armed||!(within||near&&(w.frame||!b)||w.scrolling)))w.a=null;")
-    } else {
-        String::new()
-    };
+    });
     // The real tail supplies the box even when the observation supplies the forward bound.
     let live = "b.top<top+port+after";
     let forward = if measured_end {
@@ -167,11 +165,9 @@ pub(crate) fn runtime(
     } else {
         MARGIN.into()
     };
-    let settled = if measured && !measured_end {
+    let settled = optional(measured && !measured_end, || {
         format!("if({state}?.measured&&!{state}.measured(last))return;")
-    } else {
-        String::new()
-    };
+    });
     let bounds = if measured_end {
         format!("{window_ref}.measured?.(last)===false?0:{bounds}")
     } else {
@@ -232,9 +228,7 @@ pub(crate) fn runtime(
             ("settled", &settled),
             ("bounds", &bounds),
             ("margin", &margin_read),
-            ("approached", &if measured_end {
-                format!("near={end_only}{window_ref}.near?.(port,after,true),")
-            } else { String::new() }),
+            ("approached", &optional(measured_end, || format!("near={end_only}{window_ref}.near?.(port,after,true),"))),
             ("nonempty", &nonempty),
             ("forward-bound", &forward),
             ("rearm-on-exit", &if !window_rows {

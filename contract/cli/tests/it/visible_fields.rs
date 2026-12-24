@@ -424,6 +424,18 @@ fn buttons_default_to_the_platform_control() {
 }
 
 #[test]
+fn an_empty_alt_is_still_an_authored_button_face_attribute() {
+    let face = r#"button aria-label="Save" testId="save"
+  image "symbol:star" alt="""#;
+    let r = boot("", face);
+    let button = r.kernel().node(id(&r, "save")).unwrap();
+    assert_eq!(button.style.appearance, Appearance::None);
+    let explicit = face.replace("button", r#"button appearance="auto""#);
+    let error = contract::compile(&app("", &explicit)).unwrap_err();
+    assert_eq!(error.id, "lower-button-style-attr");
+}
+
+#[test]
 fn disabled_fields_have_no_compiled_dimming() {
     let mut r = boot("style Faint\n  opacity=0.8\n", "input disabled=true testId=\"off\" aria-label=\"Off\"\ntextarea disabled=on testId=\"bound\" aria-label=\"Bound\"\ninput disabled=on opacity=0.7 testId=\"own\" aria-label=\"Own\"\ninput disabled=on class=Faint testId=\"classed\" aria-label=\"Classed\"\nbutton press=flip testId=\"flip\"\n  text \"Flip\"");
     for _ in 0..2 {

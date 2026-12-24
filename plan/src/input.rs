@@ -45,6 +45,7 @@ pub trait IntoPlan {
 
 /// A decoded plan keeps its validation mask only while the plan is immutable.
 /// Extracting a bare PlanRef loses the proof, even if the caller shares it again.
+#[derive(Clone)]
 pub struct PlanInput(PlanRef, Option<u128>);
 
 impl PlanInput {

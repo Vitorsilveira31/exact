@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_DIRECTORY = "target"
@@ -305,7 +306,7 @@ def build_web_bake(managed_rust, target, bootstrap, build, env):
     helper = products / target / BUILD_PROFILE / ("exact-web-bake" + suffix)
     return helper, libraries
 
-def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=None):
+def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=None, ts_tools=None):
     core_target, bootstrap_target = build_targets()
     executable, bootstrap = build_products(ROOT, core_target, bootstrap_target)
     build = ["cargo", "build", "--target-dir", str(ROOT / BUILD_DIRECTORY), "--locked", "--profile", BUILD_PROFILE]
@@ -344,6 +345,7 @@ def pack(origin, hourly=False, external_parts=None, version=None, managed_rust=N
             external_parts=external_parts,
             version=version,
             managed_rust=managed_rust,
+            ts_tools=ts_tools,
         )
 
 def stage_module_guide(core, tracked):
@@ -352,6 +354,7 @@ def stage_module_guide(core, tracked):
         "modules/AUTHORING.md", "apps/shop/app.contract",
         "toolchain/README.md", "toolchain/guides/store.md",
         "android/hybrid/tests/assistive/README.md", "android/hybrid/tests/apps.rs",
+        "android/hybrid/tests/jvm/SupabaseTest.kt",
         "llp/1172.008.002-reusing-the-native-host.rfc.md",
     }
     examples = (
@@ -359,6 +362,7 @@ def stage_module_guide(core, tracked):
         "android/hybrid/tests/fixtures/scanner/",
         "android/hybrid/tests/fixtures/camera-scanner/",
         "android/hybrid/tests/fixtures/native-calls-demo/",
+        "android/hybrid/tests/fixtures/supabase/",
         "apple/tool/tests/fixtures/track-probe/",
     )
     for name in sorted(tracked):
@@ -372,9 +376,11 @@ def stage_mac_sources(core):
     for pattern in (
         "host/macos/swift/*.swift", "apple/include/*.h", "apple/swift/Clock.c",
         "apple/native-views/*.swift", "modules/apple-runtime/*.swift",
-        "apple/transport/Carrier.*", "apple/worker/CoreTextMeasure.swift",
+        "apple/transport/Carrier.h", "apple/transport/Carrier.swift", "apple/worker/CoreTextMeasure.swift",
+        "apple/image-pipeline/ExactAppFiles.swift",
         "apple/vectors/swift/VectorRecord.swift", "apple/clipboard/ClipboardCommands.swift",
         "modules/packages/webview/swift/ExactWebView.swift",
+        "modules/packages/maps/swift/MapProvider.swift",
     ):
         for source in ROOT.glob(pattern):
             dest = core / source.relative_to(ROOT)
@@ -409,6 +415,46 @@ def stage_mac_hosts(part, directory, executable):
         index.append(recipe)
     (part / "macos/index.json").write_text(json.dumps(sorted(index)))
 
+def stage_windows_android(core, builder, executable, kit):
+    if kit not in ("hello", "plain"):
+        raise SystemExit("toolchain.android-kit: set EXACT_ANDROID_KIT=hello or plain on Windows")
+    examples = core / "examples"
+    recipes = core / "android"
+    stage_windows_host(examples / "hello", recipes, builder, executable)
+    if kit == "plain":
+        for name in ("counter", "card", "editor"):
+            app = examples / name
+            app.mkdir()
+            shutil.copyfile(examples / "hello/app.json", app / "app.json")
+            shutil.copyfile(ROOT / f"toolchain/android/{name}.contract", app / "app.contract")
+            if name == "card":
+                (app / "assets").mkdir()
+                shutil.copyfile(ROOT / "apps/apple-images/assets/sample.png", app / "assets/sample.png")
+            stage_windows_host(app, recipes / name, builder / name, executable)
+
+
+def stage_windows_host(app, recipes, builder, executable):
+    builder.mkdir()
+    output = app.parents[2] / f"{app.name}-apk"
+    env = dict(os.environ, EXACT_ANDROID_EXPORT=str(builder / "unstripped"))
+    env.pop("EXACT_TOOLCHAIN_ROOT", None)
+    subprocess.run([str(executable), "build", "android", "--out", str(output)],
+                   cwd=app, env=env, check=True, stdout=sys.stderr)
+    dex = builder / "dex"
+    dex.mkdir()
+    with zipfile.ZipFile(output / "app.apk") as apk:
+        for name in apk.namelist():
+            if re.fullmatch(r"classes[0-9]*\.dex", name):
+                (dex / name).write_bytes(apk.read(name))
+        if not (dex / "classes.dex").is_file():
+            raise SystemExit("toolchain.android-dex: rebuild the Windows Android host")
+        recipe = recipes / "unsigned.apk"
+        recipe.parent.mkdir()
+        with zipfile.ZipFile(recipe, "x") as archive:
+            archive.writestr(zipfile.ZipInfo("assets/app.plan"), apk.read("assets/app.plan"))
+        shutil.copyfile(recipe, builder / recipe.name)
+
+
 def stage_android(core, directory, commit):
     tools = core / "bin/android"
     for kit in host_variants(directory, "commit"):
@@ -442,7 +488,23 @@ def stage_android(core, directory, commit):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, dest)
 
-def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module, external_parts=None, version=None, managed_rust=None, web_bake=None):
+def stage_typescript(stage, source, target):
+    # A developer cache can also contain node_modules and native build drivers.
+    suffix = ".exe" if target == WINDOWS_X64 else ""
+    for name in ("bin/esbuild", "lib/tsc"):
+        command = source / (name + suffix)
+        if not command.is_file():
+            raise SystemExit(f"toolchain.ts-tools-missing: install {name}{suffix} under {source}")
+        destination = stage / (name + suffix)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(command, destination, follow_symlinks=False)
+    for library in (source / "lib").glob("lib*.d.ts"):
+        shutil.copyfile(library, stage / "lib" / library.name, follow_symlinks=False)
+    if (source / "licenses").is_dir():
+        shutil.copytree(source / "licenses", stage / "licenses", symlinks=True)
+
+def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap, motion_module,
+                external_parts=None, version=None, managed_rust=None, web_bake=None, ts_tools=None):
     bootstrap = stage / built_bootstrap.name
     shutil.copyfile(built_bootstrap, bootstrap)
     bootstrap.chmod(0o755)
@@ -519,9 +581,18 @@ def pack_staged(origin, stage, commit, core_target, executable, built_bootstrap,
             raise SystemExit("toolchain.not-reproducible: two packs of the same prepared tree differ")
         return first
     inputs = {"javascript": javascript, "browser": browser, "web-motion": motion}
+    if ts_tools is not None:
+        inputs["typescript"] = stage / "typescript"
+        stage_typescript(inputs["typescript"], Path(ts_tools), target)
     if kit := os.environ.get("EXACT_ANDROID_KIT"):
         inputs["android-builder"] = stage / "android-builder"
-        stage_android(inputs["android-builder"], Path(kit), commit)
+        if core_target == WINDOWS_X64:
+            stage_windows_android(core, inputs["android-builder"], packed_exact, kit)
+            clean()
+            if commit != command("git", "rev-parse", "HEAD"):
+                raise SystemExit("toolchain.tree-moved: rebuild the Windows Android host")
+        else:
+            stage_android(inputs["android-builder"], Path(kit), commit)
     if hosts := os.environ.get("EXACT_MACOS_HOSTS"):
         inputs["macos-host"] = stage / "macos-host"
         stage_mac_hosts(inputs["macos-host"], Path(hosts), packed_exact)
@@ -612,10 +683,11 @@ def retain(origin, keep):
 
 def parse_cli(argv):
     hourly = False
-    usage = "Use pack.py (LOCAL_ORIGIN_DIRECTORY | --hourly) [--external-parts DIR] [--managed-rust DIR] [--version SEMVER]"
+    usage = "Use pack.py (LOCAL_ORIGIN_DIRECTORY | --hourly) [--external-parts DIR] [--managed-rust DIR] [--ts-tools DIR] [--version SEMVER]"
     options = {
         "--external-parts": os.environ.get("EXACT_TOOLCHAIN_EXTERNAL_PARTS") or None,
         "--managed-rust": os.environ.get("EXACT_TOOLCHAIN_MANAGED_RUST") or None,
+        "--ts-tools": os.environ.get("EXACT_TOOLCHAIN_TS_TOOLS") or None,
         "--version": None,
     }
     positional = []
@@ -636,10 +708,10 @@ def parse_cli(argv):
     if len(positional) != (0 if hourly else 1):
         raise SystemExit(usage)
     selected = os.environ.get("EXACT_TOOLCHAIN_PACK_ORIGIN") if hourly else positional[0]
-    return hourly, selected, options["--external-parts"], version, options["--managed-rust"]
+    return hourly, selected, {flag.removeprefix("--").replace("-", "_"): value for flag, value in options.items()}
 
 def main():
-    hourly, selected, external_parts, version, managed_rust = parse_cli(sys.argv[1:])
+    hourly, selected, options = parse_cli(sys.argv[1:])
     if not selected:
         raise SystemExit("toolchain.origin-missing: set EXACT_TOOLCHAIN_PACK_ORIGIN under your home directory")
     origin = Path(selected).resolve()
@@ -654,7 +726,7 @@ def main():
         raise SystemExit("toolchain.retention-invalid: set EXACT_TOOLCHAIN_KEEP to a positive integer")
     origin.mkdir(parents=True, exist_ok=True)
     with locked_origin(origin):
-        packed = pack(origin, hourly, external_parts=external_parts, version=version, managed_rust=managed_rust)
+        packed = pack(origin, hourly, **options)
         retain(origin, keep)
     print(json.dumps(packed, indent=2))
 

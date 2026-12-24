@@ -1,0 +1,8 @@
+{
+  "regions/DH0YYA7pqFy7DdXykbo2Kx5s8UpEpjDeqVrjW57MrvM.js": {
+    "brotli": 4813,
+    "file": "regions/DH0YYA7pqFy7DdXykbo2Kx5s8UpEpjDeqVrjW57MrvM.js",
+    "raw": 14941,
+    "reason": "The list can retry a failed read. Its module limits the response size after adopting the request and cancels input transitions when the pane is covered."
+  }
+}

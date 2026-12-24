@@ -1,10 +1,18 @@
 import ObjectiveC
 import UIKit
 
+private func ordersMaterialChildren<T>(_: T.Type) -> Bool { false }
+
 // The two glass materials occupy slots 21 and 22 of the material table.
 private func isGlassMaterial(_ material: UInt32) -> Bool {
   material == 21 || material == 22
 }
+
+// `progressive-blur` is the last material in kernel MATERIALS: a backdrop blur at the top of the view
+// that fades to clear at its bottom, sized by the view's own bounds.
+// `ProgressiveBlur.swift` draws it, and only a plan that names it links that file.
+private let progressiveMaterial: UInt32 = 37
+private func progressiveBlurHook(_: some UIView, _: Float?) {}
 
 @MainActor
 func barHasGlass(_ host: SessionView, _ id: UInt32) -> Bool {
@@ -28,7 +36,7 @@ private final class GlassRoom: CALayer {}
 private final class GlassPress: UIGestureRecognizer {
   private weak var scroll: SceneScroll?
   private weak var room: GlassRoom?
-  private weak var target: SceneControl?
+  private(set) weak var target: SceneControl?
 
   // UIKit animates glass only for touches in its subtree. Keep authored children
   // in front and let the original control own the action and accessibility.
@@ -110,7 +118,13 @@ private final class GlassEffectView: UIVisualEffectView {
     let hit = super.hitTest(point, with: event)
     return (hit === self || hit === contentView) ? nil : hit
   }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    layoutProgressiveBlurHook(self)
+  }
 }
+private func layoutProgressiveBlurHook(_: some UIView) {}
 
 // A text view scrolls and can move its subviews by the text inset during rotation.
 // Only the backdrop follows the visible bounds.
@@ -174,10 +188,11 @@ private final class GlassHost {
     if old?.material != row.material || old?.group != row.group
       || old?.group_spacing != row.group_spacing || old?.interactive != row.interactive
       || old?.tinted != row.tinted || old?.tint_light != row.tint_light
-      || old?.tint_dark != row.tint_dark
+      || old?.tint_dark != row.tint_dark || old?.blur_radius != row.blur_radius
     {
       effect.applied = row
       applyEffect(to: effect, row)
+      progressiveBlurHook(effect, row.material == progressiveMaterial ? row.blur_radius : nil)
       if #available(iOS 26, *), !isGroup, isGlassMaterial(row.material), row.interactive == 2 {
         if effect.press == nil {
           let press = GlassPress(target: nil, action: nil)
@@ -221,6 +236,7 @@ private final class GlassHost {
     removed?.press?.detach()
     removed?.press = nil
     guard !keepingDisplay, let effect = removed else { return }
+    // Keep retained children in the window when their backdrop leaves.
     if !removingNode, let parent = parent ?? effect.superview {
       for child in effect.contentView.subviews { parent.addSubview(child) }
     }
@@ -228,7 +244,7 @@ private final class GlassHost {
     if !removingNode { session?.remountMaterialChildren(of: id) }
   }
 
-  private func applyEffect(to ev: UIVisualEffectView, _ row: ExactSceneMaterial) {
+  private func applyEffect(to ev: GlassEffectView, _ row: ExactSceneMaterial) {
     ev.contentView.backgroundColor = nil
     if row.group != 0 {
       if #available(iOS 26.0, *) {
@@ -259,6 +275,8 @@ private final class GlassHost {
             return UIColor(white: 1.0, alpha: material == 22 ? 0.18 : 0.42)
           }
       }
+    } else if row.material == progressiveMaterial {
+      ev.effect = nil
     } else {
       ev.effect = UIBlurEffect(style: blurStyle(for: row.material))
     }
@@ -329,6 +347,13 @@ extension SessionView {
     return effect.contentView
   }
 
+  func glassPressTarget(in content: UIView) -> UIView? {
+    guard let id = UInt32(exactly: content.tag),
+      let effect = glassHost?.entries[id], effect.contentView === content
+    else { return nil }
+    return effect.press?.target
+  }
+
   func clipMaterialCorners(_ id: UInt32, _ layer: CALayer?) {
     glassHost?.clipCorners(id, from: layer)
   }
@@ -349,7 +374,7 @@ extension SessionView {
   // Switching the material moves views and standalone paint layers between
   // containers. Viewless descendants share their parent's sibling order.
   fileprivate func remountMaterialChildren(of id: UInt32) {
-    guard let snapshot else { return }
+    guard !ordersMaterialChildren(SessionView.self), let snapshot else { return }
     var stack = Array(paintChildren(id, in: snapshot).reversed())
     var (lastView, lastLayer) = ([ObjectIdentifier: UIView](), [ObjectIdentifier: CALayer]())
     while let child = stack.popLast() {

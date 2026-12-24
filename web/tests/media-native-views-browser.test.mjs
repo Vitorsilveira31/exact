@@ -75,17 +75,28 @@ beforeAll(async () => {
   state slide = 0
   state paused = true
   state events = ""
-  state lastErr = ""
+  state errors = ""
+  state level = 1.0
+  state whole = 1.0
+  state start = 0.0
+  state backup = false
+  action tooLoud
+    level = 3.0
+  action unknown
+    level = 0.0
+    whole = 0.0
   action nextSlide
     slide = (slide + 1) % 3
   action togglePlay
     paused = !paused
+    start = start * -1.0
   action onPlay
     events = events + "play;"
   action onPause
     events = events + "pause;"
   action onErr(code: string)
-    lastErr = code
+    errors = errors + code + ";"
+    backup = !backup
   view
     column
       row
@@ -93,9 +104,13 @@ beforeAll(async () => {
           text (paused ? "Play" : "Pause")
         button press=nextSlide testId="next"
           text "Next"
-      text \`slide:\${slide}|paused:\${paused}|events:\${events}|err:\${lastErr}\` testId="status"
+        button press=tooLoud testId="loud"
+          text "Louder"
+        button press=unknown testId="unknown"
+          text "Unknown"
+      text \`slide:\${slide}|paused:\${paused}|events:\${events}|errors:\${errors}\` testId="status"
       if slide == 0
-        video src="/clip.webm" poster="assets/poster.svg" muted=true playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
+        video src=(backup ? "/clip.webm?backup" : "/clip.webm") poster="assets/poster.svg" muted=true volume=(level / whole) playbackRate=(level / whole) currentTime=(start / whole) playsinline=true loop=true paused=paused play=onPlay pause=onPause error=onErr testId="v0" width=160 height=90
       if slide == 1
         box inert=true testId="inert-wrap"
           video src="/clip.webm" muted=true playsinline=true paused=false testId="v1-inert" width=160 height=90
@@ -245,7 +260,6 @@ component App
   await send('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
 
   // Synthesize a valid 400ms VP8 WebM clip inside headless Chrome so <video>.play() genuinely plays frames.
-  await openUrl(`http://127.0.0.1:${server.port}/`, 'true');
   const b64 = await evaluate(`(async () => {
     const c = document.createElement('canvas');
     c.width = 64; c.height = 64;
@@ -278,7 +292,7 @@ afterAll(async () => {
   if (temp) rmSync(temp, { recursive: true, force: true });
 });
 
-test('web <video> plays, dispatches media events, and pauses cleanly across gallery transitions', async () => {
+test('web <video> dispatches playback events and releases media only when its slide unmounts', async () => {
   await openUrl(`http://127.0.0.1:${server.port}/`, `!!document.querySelector('[data-testid="v0"]')`);
 
   // Initially paused=true, muted=true, poster rewritten to hashed asset URL.
@@ -295,8 +309,11 @@ test('web <video> plays, dispatches media events, and pauses cleanly across gall
   await evaluate(`document.querySelector('[data-testid="toggle"]').click();`);
   await fixtureReady(
     { evaluate },
-    'video playing',
-    `(() => { const v = document.querySelector('[data-testid="v0"]'); return v && !v.paused && v.readyState >= 2; })()`,
+    'video playing with buffered data',
+    `(() => {
+      const v = document.querySelector('[data-testid="v0"]');
+      return v && !v.paused && v.readyState >= 2 && v.buffered.length > 0;
+    })()`,
   );
   await fixtureReady(
     { evaluate },
@@ -304,26 +321,29 @@ test('web <video> plays, dispatches media events, and pauses cleanly across gall
     `document.querySelector('[data-testid="status"]').textContent.includes('play;')`,
   );
 
-  // Keep a JS reference to the departing video element to assert mediaUnmount pauses it on slide transition.
+  // Keep the old player reachable after its slide leaves the gallery.
   await evaluate(`window.__departedVideo = document.querySelector('[data-testid="v0"]');`);
 
-  // Transition to slide 1 (an inert gallery slide with paused=false):
-  // - departed v0 must be paused & detached
-  // - inert slide's v1-inert must NOT play while inside an inert ancestor
+  // The inert slide keeps its media but must stay paused despite paused=false.
   await evaluate(`document.querySelector('[data-testid="next"]').click();`);
   await fixtureReady(
     { evaluate },
-    'slide 1 mounted',
-    `!!document.querySelector('[data-testid="v1-inert"]')`,
+    'inert slide loaded its metadata',
+    `document.querySelector('[data-testid="v1-inert"]')?.readyState >= HTMLMediaElement.HAVE_METADATA`,
   );
-  await new Promise((r) => setTimeout(r, 120));
   const slide1 = await evaluate(`({
     departedPaused: window.__departedVideo.paused,
     departedConnected: window.__departedVideo.isConnected,
+    departedSource: window.__departedVideo.getAttribute('src'),
+    departedBuffers: window.__departedVideo.buffered.length,
+    departedEmpty: window.__departedVideo.readyState === HTMLMediaElement.HAVE_NOTHING,
     inertPaused: document.querySelector('[data-testid="v1-inert"]').paused,
   })`);
   expect(slide1.departedPaused).toBe(true);
   expect(slide1.departedConnected).toBe(false);
+  expect(slide1.departedSource).toBeNull();
+  expect(slide1.departedBuffers).toBe(0);
+  expect(slide1.departedEmpty).toBe(true);
   expect(slide1.inertPaused).toBe(true);
 
   // Transition to slide 2 (still photo) -> back to slide 0 (video resumes cleanly because paused=false).
@@ -336,6 +356,8 @@ test('web <video> plays, dispatches media events, and pauses cleanly across gall
     `(() => { const v = document.querySelector('[data-testid="v0"]'); return v && !v.paused && v.readyState >= 2; })()`,
   );
 
+  await fixtureReady({ evaluate }, 'video played on', `document.querySelector('[data-testid="v0"]').currentTime > 0`);
+
   // Explicit pause via Contract state pauses element and fires pause event.
   await evaluate(`document.querySelector('[data-testid="toggle"]').click();`);
   await fixtureReady(
@@ -343,6 +365,23 @@ test('web <video> plays, dispatches media events, and pauses cleanly across gall
     'video paused again',
     `document.querySelector('[data-testid="v0"]').paused && document.querySelector('[data-testid="status"]').textContent.includes('pause;')`,
   );
+
+  // Pausing turned the start from 0 to -0, which is the same place.
+  expect(await evaluate(`document.querySelector('[data-testid="v0"]').currentTime`)).toBeGreaterThan(0);
+
+  // Each value out of range runs the error action once, also when the action changes the source:
+  // the volume alone, then the volume, the rate and the time, which are not numbers.
+  const press = async (ids, errors) => {
+    await evaluate(`for (const id of ${JSON.stringify(ids)}) document.querySelector('[data-testid="' + id + '"]').click();`);
+    expect(await evaluate(`document.querySelector('[data-testid="status"]').textContent.split('|errors:')[1]`)).toBe('invalid-value;'.repeat(errors));
+  };
+  await press(['loud'], 1);
+  await press(['unknown'], 4);
+  // A value that the next turn replaces reports nothing: only the two that are left do.
+  await press(['loud', 'unknown'], 6);
+  expect(await evaluate(`document.querySelector('[data-testid="v0"]').volume`)).toBe(1);
+  // Nor does an element that leaves the page before its error arrives.
+  await press(['loud', 'next'], 6);
 }, 60000);
 
 test('the unchanged device adapter runs as an app-owned package beside a legacy widget', async () => {

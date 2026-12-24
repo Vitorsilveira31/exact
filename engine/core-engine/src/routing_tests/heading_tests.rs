@@ -58,7 +58,7 @@ fn projected_header_keeps_the_authored_weight_and_first_subtitle() {
 component App:
   state phase = 0
   action advance:
-    phase = phase + 1
+    phase = (phase == 2 ? 0 : phase + 1)
   view:
     main navigationBack="back" width="100%" height="100%":
       column navigationKey="1" navigationBar="auto":
@@ -75,9 +75,15 @@ component App:
           text "Hidden" display="none"
           if phase < 2:
             column:
-              text (phase == 0 ? "Running" : "Ready")
+              Reserved()
+              text "Notice" role="alert"
+              Reserved()
+              text (phase == 0 ? "Running" : "Ready") href=""
               text "Extra"
         button "Advance" testId="next" press=advance
+component Reserved:
+  view:
+    text "Space" visibility="hidden"
 "#;
     let plan = contract::compile(source).unwrap();
     let (mut h, _) = host(&plan);
@@ -85,6 +91,7 @@ component App:
         (0, 500, Some("Running")),
         (1, 700, Some("Ready")),
         (2, 0, None),
+        (3, 500, Some("Running")),
     ] {
         if step != 0 {
             h.apply(&Op::Press("next"));
@@ -105,6 +112,46 @@ component App:
                 .row::<exact_scene::Text>(chrome.subtitle)
                 .map(|(_, value)| value.as_str()),
             subtitle
+        );
+    }
+    assert_eq!(plan.component_uses.len(), 2);
+}
+
+#[test]
+fn a_linked_row_keeps_its_text_out_of_the_subtitle() {
+    for (attr, subtitle) in [
+        (r#"href="/""#, "Running"),
+        (r#"role="link""#, "Running"),
+        (r#"href="""#, "Details"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      column navigationKey="1" navigationBar="auto":
+        header:
+          h2 "Build"
+          row {attr}:
+            text "Space" visibility="hidden"
+            text "Details"
+          text "Running"
+"#
+        ))
+        .unwrap();
+        let (h, _) = host(&plan);
+        let (chrome, title) = h
+            .scene
+            .all_reading_order()
+            .into_iter()
+            .find_map(|id| h.scene.row::<exact_scene::Chrome>(id))
+            .unwrap();
+        assert_eq!(title, "Build");
+        assert_eq!(
+            h.scene.row::<exact_scene::Text>(chrome.subtitle).unwrap().1,
+            subtitle,
+            "{attr}"
         );
     }
 }

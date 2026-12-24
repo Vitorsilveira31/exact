@@ -2,6 +2,7 @@
 //! structured edits and P15 editor grammar generation (`LLP 1209.009` D3, `LLP 1223.003` D2).
 
 use contract::PortCompiled::{Collection, Ordinary};
+use exact_apple_tool::admit as ios;
 use exact_core_plan::{AdmissionHost, AdmissionSite};
 use exact_diag::{ids, Applicability, Diagnostic, FileEdit, Fix, Id, Range, Replacement};
 use exact_op::{Outcome, Request};
@@ -17,7 +18,7 @@ const CANVAS_ROTATION: &str =
 const ANDROID_DETENT: &str =
     "Remove `navigationDetent` from this element. Android applies it only to `dialog` sheets.";
 
-fn check_actor(
+fn check_standalone(
     request: &Request,
     host: &str,
     plan: &exact_plan::Plan,
@@ -25,7 +26,7 @@ fn check_actor(
 ) -> Result<(), String> {
     let Some((manifest, _)) = map
         .admitted_manifest()
-        .filter(|(m, _)| m.data_actor().is_some())
+        .filter(|(m, _)| m.data_actor().is_some() || m.frame_health_core())
     else {
         return Ok(());
     };
@@ -36,29 +37,29 @@ fn check_actor(
         && !flag("export-host-pack")
         && !flag("allow-unpinned-host-pack")
         && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_none();
-    manifest.admit_data_actor(
-        standalone,
-        !flag("release") && arg("profile").unwrap_or("direct") == "direct",
+    let release = flag("release");
+    let direct = arg("profile").unwrap_or("direct") == "direct";
+    manifest.admit_data_actor(standalone, !release && direct)?;
+    manifest.admit_frame_health_host(
+        host == "ios" && standalone && direct && arg("sign-identity").is_none(),
     )?;
-    if host == "ios" {
+    if host == "ios" && !release {
         exact_apple_stamp::classify::standalone_sdk(arg("sdk"), flag("unsigned"))?;
-        exact_apple_tool::build::actor::check(plan, map)?;
+        if manifest.data_actor().is_some() {
+            exact_apple_tool::build::actor::check(plan, map)?;
+        }
     }
     Ok(())
 }
 
 fn diag_id_for(error: &contract::CompileError) -> Id {
-    if error.is_warning() {
-        return match error.id.as_str() {
-            "lower-termination-bound" => ids::LOWER_TERMINATION_BOUND,
-            _ => ids::CHECK_WARNING,
-        };
-    }
-    match error.id.as_str() {
-        "analyze-read-after-assign" => ids::ANALYZE_READ_AFTER_ASSIGN,
-        "lower-control-unnamed" => ids::LOWER_CONTROL_UNNAMED,
-        "lower-control-image-unnamed" => ids::LOWER_CONTROL_IMAGE_UNNAMED,
-        "lower-press-not-control" => ids::LOWER_PRESS_NOT_CONTROL,
+    match (error.is_warning(), error.id.as_str()) {
+        (true, "lower-termination-bound") => ids::LOWER_TERMINATION_BOUND,
+        (true, _) => ids::CHECK_WARNING,
+        (false, "analyze-read-after-assign") => ids::ANALYZE_READ_AFTER_ASSIGN,
+        (false, "lower-control-unnamed") => ids::LOWER_CONTROL_UNNAMED,
+        (false, "lower-control-image-unnamed") => ids::LOWER_CONTROL_IMAGE_UNNAMED,
+        (false, "lower-press-not-control") => ids::LOWER_PRESS_NOT_CONTROL,
         _ => ids::CHECK_FINDING,
     }
 }
@@ -147,28 +148,19 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
         return None;
     }
     let manifest = contract::Manifest::read(path.parent()?).ok()?;
-    let mut hosts = ["ios", "macos", "android", "web", "linux"]
+    let mut hosts = ["ios", "macos", "android", "web", "linux", "windows"]
         .into_iter()
         .filter(|&host| manifest.json["host"][host].is_object())
         .collect::<Vec<_>>();
-    if hosts.is_empty() && manifest.data_actor().is_some() {
+    if hosts.is_empty() && (manifest.data_actor().is_some() || manifest.frame_health_core()) {
         hosts.push("ios");
     }
     if hosts.is_empty() {
         return None;
     }
-    let buffer = if stdin {
-        match read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES) {
-            Ok(text) => Some(text),
-            Err(e) => {
-                return Some(Outcome::refused(vec![Diagnostic::new(
-                    ids::CLI_INTERNAL,
-                    format!("cannot read stdin: {e}"),
-                )]))
-            }
-        }
-    } else {
-        None
+    let buffer = match stdin.then(check_stdin).transpose() {
+        Ok(text) => text,
+        Err(out) => return Some(out),
     };
     let run = |host| {
         let mut check = request.clone();
@@ -238,6 +230,19 @@ fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {
     }
 }
 
+/// Share the source index across findings for one file.
+pub(super) fn located<'a>(
+    file: &str,
+    text: &'a str,
+) -> impl FnMut(&contract::CompileError) -> Diagnostic + 'a {
+    let mut locate = contract::edits::diagnostic_ranges(file.into(), text);
+    move |err| {
+        let mut diag = compiler_diagnostic(ids::CHECK_FINDING, err);
+        diag.range = locate(err.span);
+        diag
+    }
+}
+
 pub(super) fn check_source(
     request: &Request,
     target: &str,
@@ -257,14 +262,9 @@ pub(super) fn check_source(
             None => contract::check_path(&path),
         }
     } else if stdin {
-        let buf = match read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES) {
+        let buf = match check_stdin() {
             Ok(s) => s,
-            Err(e) => {
-                return Outcome::refused(vec![Diagnostic::new(
-                    ids::CLI_INTERNAL,
-                    format!("cannot read stdin: {e}"),
-                )]);
-            }
+            Err(out) => return out,
         };
         contract::check_path_source(&path, &buf)
     } else {
@@ -321,6 +321,7 @@ pub(super) fn check_source(
                             .map(|_| ())
                     }
                     "macos" => exact_macos::admit::admit_collection(&coll),
+                    "windows" => Err(super::windows::COLLECTION.into()),
                     _ => Ok(()),
                 };
                 if let Err(message) = admission {
@@ -354,21 +355,15 @@ pub(super) fn check_source(
 
     let mut ranges = std::collections::BTreeMap::<&Path, _>::new();
     let mut locate = |file, text, span: contract_syntax::Span| {
-        let (relative, lookup) = ranges.entry(file).or_insert_with_key(|path| {
-            (
-                rel_display(&request.cwd, &path.to_string_lossy()),
-                contract::edits::span_ranges(text),
-            )
+        let lookup = ranges.entry(file).or_insert_with_key(|path| {
+            let name = rel_display(&request.cwd, &path.to_string_lossy());
+            contract::edits::diagnostic_ranges(name, text)
         });
-        let (start, end) = lookup(span)?;
-        let prefix = text[..start].rsplit('\n').next().unwrap();
-        Some(Range {
-            file: relative.clone(),
-            start,
-            end,
-            line: span.line as usize,
-            column: prefix.chars().count() + 1,
-        })
+        lookup(span)
+    };
+    let mut source_range = |file, span| {
+        let text = report.files.get(Path::to_string_lossy(file).as_ref())?;
+        locate(file, text.as_str(), span)
     };
     for item in &report.diagnostics {
         let err = &item.error;
@@ -390,8 +385,12 @@ pub(super) fn check_source(
             h["end_col"] = json!(err.span.end_col);
             holes.push(h);
         }
-        if let Some(text) = report.files.get(key.as_ref()) {
-            diag.range = locate(file, text.as_str(), err.span);
+        diag.range = source_range(file, err.span);
+        for related in &err.related {
+            let path = related.file.as_deref().unwrap_or(file);
+            if let Some(range) = source_range(path, related.span) {
+                diag = diag.related(range, &related.note);
+            }
         }
 
         if item.fixes.is_empty() && !is_generic {
@@ -419,9 +418,43 @@ pub(super) fn check_source(
         }
         findings.push(diagnostic);
     }
-    if let Some((host, plan, ref map, is_origin)) = admission_plan {
+    if let Some((host, mut plan, ref map, is_origin)) = admission_plan {
+        if !is_origin {
+            match host {
+                "ios" => ios::select_scroll_views(&mut plan, map),
+                "macos" => exact_macos::admit::select_scroll_views(&mut plan, map),
+                "android" => map.select_native_scroll_views(&mut plan, host, |_, _| ()),
+                "linux" => super::linux::select_scroll_views(map, &mut plan),
+                "windows" => {
+                    super::windows::select_scroll_views(map.compiled_app_root(), map, &mut plan)
+                }
+                _ => (),
+            }
+        }
         let app_dir = map.compiled_app_root();
-        if let Err(why) = check_actor(request, host, &plan, map) {
+        let manifest_file;
+        if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
+            let world = manifest.json.pointer("/worlds/world").is_some();
+            match exact_android_tool::minimum_sdk(&manifest.json, world) {
+                // Packaging checks these alongside the libraries produced by Gradle.
+                Ok(api) if request.verb == "check" || request.flags.get("plan") == Some(&true) => {
+                    if let Err(message) = exact_android_tool::check_manifests(&plan, app_dir, api) {
+                        findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                    }
+                }
+                Ok(_) => {}
+                Err(message) => {
+                    manifest_file = app_dir.join("app.json");
+                    let mut finding = Diagnostic::new(ids::CHECK_FINDING, message);
+                    finding.range =
+                        contract::Manifest::android_minimum_span(bytes).and_then(|span| {
+                            locate(&manifest_file, std::str::from_utf8(bytes).ok()?, span)
+                        });
+                    findings.push(finding);
+                }
+            }
+        }
+        if let Err(why) = check_standalone(request, host, &plan, map) {
             findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
         }
         let ctx = admit::AdmissionContext {
@@ -434,44 +467,28 @@ pub(super) fn check_source(
             .then(|| exact_core_link::android_open_url(&plan, app_dir, is_origin))
             .and_then(Result::err);
         let mut gaps = None;
-        if host != "linux" && (preview || !is_origin) {
-            let mut admission_sites = admit::Sites::new();
-            let column = if host == "ios" {
-                exact_core_plan::StyleColumn::Ios
-            } else {
-                exact_core_plan::StyleColumn::Web
-            };
-            let links = if preview {
+        if !matches!(host, "linux" | "windows") && (preview || !is_origin) {
+            let mut sites = admit::Sites::new();
+            let (links, admission_host) = if preview {
                 let accounts = is_origin && plan.needs_account_classification();
-                exact_core_plan::Links {
+                let links = exact_core_plan::Links {
                     native: Some(&exact_core_plan::native_tables::NativeTables::PREVIEW),
-                    ..exact_core_link::development(&plan, column, accounts)
+                    ..exact_core_link::development(
+                        &plan,
+                        exact_core_plan::StyleColumn::Web,
+                        accounts,
+                    )
                 }
+                .with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan));
+                (links, AdmissionHost::CURRENT)
             } else {
-                exact_core_link::dynamic_images(column)
-                    .with_wakelock(matches!(host, "ios" | "macos" | "android"))
-                    .with_orientationlock(host == "ios")
-            }
-            .with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan));
-            let links = if host == "android" {
-                exact_core_link::android_accounts(links, &plan)
-            } else {
-                links
-            };
-            let admission_host = match host {
-                "macos" => AdmissionHost::AppKit,
-                "ios" => AdmissionHost::UIKit,
-                "android" => AdmissionHost::AndroidHybrid,
-                _ => AdmissionHost::CURRENT,
+                contract::target_links(host, &plan)
             };
             let admission = links.admit_on(admission_host, &plan, |id, key| {
-                admission_sites
-                    .entry(key.to_owned())
-                    .or_default()
-                    .insert(id);
+                sites.entry(key.to_owned()).or_default().insert(id);
             });
             match admission {
-                Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, admission_sites)),
+                Ok(adm) if !adm.missing.is_empty() => gaps = Some((adm.missing, sites)),
                 Err(err) => findings.push(Diagnostic::new(ids::CHECK_FINDING, err.to_string())),
                 _ => {}
             }
@@ -482,12 +499,7 @@ pub(super) fn check_source(
             // Prepared archives supply their own Info.plist, checked at export.
             let from_source = request.verb == "check"
                 || (request.verb == "build" && request.string("store-input").is_none());
-            match exact_apple_tool::admit::check_ios_plan(
-                &plan,
-                app_dir,
-                is_origin,
-                engine_admitted,
-            ) {
+            match ios::check_ios_plan(&plan, app_dir, is_origin, engine_admitted) {
                 Err(errors) => {
                     for error in errors {
                         if let Some(mut range) = error.range {
@@ -519,16 +531,21 @@ pub(super) fn check_source(
             }
         }
         if let Some((mut missing, mut sites)) = gaps {
-            admit::prefer_style_refusals(&mut missing, &mut sites, &ios_refusals);
+            if host == "ios" {
+                admit::prefer_style_refusals(&plan, &mut missing, &mut sites, &mut ios_refusals);
+            }
             admit::push_admission_missing(
                 &ctx,
                 &missing,
                 &sites,
-                |k| match (preview, host, k) {
+                |k, count, remaining| match (preview, host, k) {
                     (true, _, "command.openURL.reply") => Some(
                         "The preview cannot report whether a URL opened. Call openURL(url).".into(),
                     ),
                     (true, _, _) => None,
+                    (_, "ios", "style-binding.computed") => {
+                        exact_core_link::uikit_filter_repair(&plan, count, remaining?)
+                    }
                     (_, "android", "command.openURL.reply") => {
                         android_url.as_ref().map(|(_, message)| message.clone())
                     }
@@ -546,7 +563,8 @@ pub(super) fn check_source(
         }
         if host == "android" && request.verb == "check" {
             for (file, text, span) in map.modal_detents() {
-                let message = "Android does not yet apply the sheet heights declared by `detents` on modal routes.";
+                let message =
+                    "Android does not yet apply the sheet heights declared on modal routes.";
                 let mut warning =
                     Diagnostic::new(ids::CHECK_WARNING, message).actual("route.detents");
                 warning.range = locate(file, text, span);
@@ -574,15 +592,38 @@ pub(super) fn check_source(
                     Err(message) => refuse(message, None, None, Default::default()),
                 }
             }
+        } else if host == "windows" {
+            for refusal in super::windows::check(app_dir, map, &plan) {
+                refuse(
+                    refusal.message,
+                    None,
+                    None,
+                    refusal.sites.into_iter().collect(),
+                );
+            }
         } else if host == "android" {
-            if plan.account_call().is_some() {
-                if let Err(reason) = exact_android_tool::account_provider(app_dir) {
+            if let Err(message) = exact_js_ts_build::calls::check_android(app_dir) {
+                refuse(message, Some("exact:http".into()), None, Default::default());
+            }
+            if request.verb == "build" && request.string("host-pack").is_some() {
+                let mut unsupported = |feature: &str| {
                     refuse(
-                        reason,
-                        Some("auth.android".into()),
+                        format!("Android host packs do not support {feature}."),
                         None,
+                        Some("Build this app on macOS or Linux without --host-pack.".into()),
                         Default::default(),
                     );
+                };
+                if exact_core_plan::has_app_sources(&plan) {
+                    unsupported("app sources");
+                }
+                if exact_core_link::plan_uses_native_views(&plan) {
+                    unsupported("native views");
+                }
+            }
+            if plan.account_call().is_some() {
+                if let Err(reason) = exact_android_tool::account_provider(app_dir) {
+                    refuse(reason, Some("auth.android".into()), None, [].into());
                 }
             }
             for issue in exact_core_link::android_presenter_refusals(&plan) {
@@ -628,7 +669,7 @@ pub(super) fn check_source(
             }
             if let Some((key, message)) = android_url {
                 if is_origin || key != "command.openURL.reply" {
-                    refuse(message, Some(key.into()), None, Default::default());
+                    refuse(message, Some(key.into()), None, [].into());
                 }
             }
         } else if host == "macos" {
@@ -648,16 +689,11 @@ pub(super) fn check_source(
             if let Err(message) =
                 exact_core_link::app_clipboard_writer(&plan, &app_dir.join("app.json"))
             {
-                refuse(
-                    message,
-                    Some("command.copyText".into()),
-                    None,
-                    Default::default(),
-                );
+                refuse(message, Some("command.copyText".into()), None, [].into());
             }
         }
         for r in ios_refusals {
-            let sites = r.sites();
+            let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);
         }
     }
@@ -672,30 +708,33 @@ pub(super) fn check_source(
     } else {
         unmapped.join("\n")
     };
-    if let Some((message, _)) = &activities {
+    let mut result = json!({ "file": target, "ok": overall_ok, "errors": error_count, "holes": holes, "grammar": null });
+    if let Some((message, report)) = activities {
         text.push('\n');
-        text.push_str(message);
+        text.push_str(&message);
+        result["activities"] = report;
     }
     if let Some(profile) = regions {
         text.push('\n');
         text.push_str(&profile.summary());
+        result["regions"] = profile.report();
     }
-    let mut out = Outcome::new(
-        json!({ "file": target, "ok": overall_ok, "errors": error_count, "holes": holes, "grammar": null }),
-        text,
-    );
-    if let Some((_, report)) = activities {
-        out.result["activities"] = report;
-    }
-    if let Some(profile) = regions {
-        out.result["regions"] = profile.report();
-    }
+    let mut out = Outcome::new(result, text);
     out.findings = findings;
     out
 }
 
 /// Maximum bytes accepted from `stdin` for `exact check --stdin` (16 MiB).
 const MAX_CHECK_STDIN_BYTES: usize = 16 * 1024 * 1024;
+
+fn check_stdin() -> Result<String, Outcome> {
+    read_bounded_stdin(std::io::stdin(), MAX_CHECK_STDIN_BYTES).map_err(|e| {
+        Outcome::refused(vec![Diagnostic::new(
+            ids::CLI_INTERNAL,
+            format!("cannot read stdin: {e}"),
+        )])
+    })
+}
 
 fn read_bounded_stdin<R: std::io::Read>(reader: R, limit: usize) -> std::io::Result<String> {
     use std::io::Read as _;

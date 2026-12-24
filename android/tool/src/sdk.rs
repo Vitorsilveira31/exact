@@ -1,12 +1,12 @@
 use crate::{Result, MIN_SDK};
 pub(super) use exact_toolchain_api::android_sdk::resolve_platform_jar;
+use exact_toolchain_api::android_sdk::NDK;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::{env, fs, process::Command};
 
 pub(crate) const RUST_TARGET: &str = "aarch64-linux-android";
 const BUILD_TOOLS: &str = "37.0.0";
-const NDK: &str = "27.1.12297006";
 
 pub(crate) struct Sdk {
     java_home: PathBuf,
@@ -79,6 +79,7 @@ impl Sdk {
         }
         // Java 21 cannot load JARs through the Windows \\?\ prefix added by canonicalize.
         let sdk = std::path::absolute(&sdk).map_err(|e| format!("resolve Android SDK: {e}"))?;
+        let sdk = tool_path(&sdk)?;
         let jar = resolve_platform_jar(&sdk, allow_newer_platform)?;
         let tools = sdk.join("build-tools").join(BUILD_TOOLS);
         let build_tools = format!("run sdkmanager 'build-tools;{BUILD_TOOLS}'");
@@ -123,6 +124,31 @@ impl Sdk {
         })
     }
 
+    pub fn dex(&self, dir: &Path, api: u32, output: &str) -> Command {
+        let mut cmd = self.command(&self.d8);
+        cmd.current_dir(dir)
+            .args(["--release", "--min-api", &api.to_string(), "--lib"])
+            .arg(&self.jar)
+            .args(["--output", output]);
+        cmd
+    }
+
+    pub fn dynamic_exports(&self, library: &Path, step: &str) -> Result<String> {
+        run(
+            self.command(&self.nm)
+                .args(["--dynamic", "--defined-only", "--format=posix"])
+                .arg(library),
+            step,
+        )
+    }
+
+    pub fn dynamic_section(&self, library: &Path, step: &str) -> Result<String> {
+        run(
+            self.command(&self.readelf).arg("--dynamic").arg(library),
+            step,
+        )
+    }
+
     pub fn command(&self, executable: &Path) -> Command {
         // Pass paths directly to Java. The SDK batch files reinterpret command arguments.
         let mut command =
@@ -145,6 +171,29 @@ impl Sdk {
     }
 }
 
+// Java 21 loses characters outside the system code page in arguments. AAPT can
+// silently omit the payload even when only its working directory has such a name.
+pub(crate) fn tool_path(path: &Path) -> Result<PathBuf> {
+    #[cfg(windows)]
+    if !path.as_os_str().is_ascii() {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut buf = vec![0; 32768];
+        // The input is terminated and the output capacity is in UTF-16 code units.
+        let len = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) }
+            as usize;
+        if len == 0 || len >= buf.len() || !buf[..len].iter().all(|&c| c < 128) {
+            return Err(format!(
+                "Use an ASCII directory for Android tools. No short path for {}.",
+                path.display()
+            ));
+        }
+        return Ok(OsString::from_wide(&buf[..len]).into());
+    }
+    Ok(path.into())
+}
+
 #[cfg(windows)]
 fn can_execute(path: &Path) -> bool {
     path.is_file()
@@ -159,7 +208,7 @@ fn can_execute(path: &Path) -> bool {
         })
 }
 
-fn executable(path: PathBuf, fix: &str) -> Result<PathBuf> {
+pub(crate) fn executable(path: PathBuf, fix: &str) -> Result<PathBuf> {
     #[cfg(windows)]
     let path = match path.file_name().and_then(|s| s.to_str()) {
         Some(name @ ("apksigner" | "d8")) => path.with_file_name("lib").join(format!("{name}.jar")),
@@ -252,7 +301,7 @@ pub(super) fn check_rust_src_with(
     Ok(())
 }
 
-fn java_home() -> Result<PathBuf> {
+pub(super) fn java_home() -> Result<PathBuf> {
     let fix = "Java JDK 17 or newer is missing; set JAVA_HOME to a JDK 17 or newer";
     let mut candidates = Vec::new();
     if let Some(path) = env::var_os("JAVA_HOME") {

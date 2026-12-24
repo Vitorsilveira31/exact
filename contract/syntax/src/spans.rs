@@ -248,7 +248,7 @@ structs! {
     ViewMatchArm { pattern, body, span }
     StmtMatchArm { pattern, body, span }
     Field { name, ty, span }
-    Component { name, props, injects, provides, slot, states, persist, derives, resources,
+    Component { name, props, injects, provides, slot, exposes, states, persist, derives, resources,
         mutations, actions, tools, requires, properties, tasks, sequences, view, params, anatomy, members, span }
     RequiresClause { expr, span }
     Tool { name, consequence, additive, idempotent, closed, description, action, returns, fails,
@@ -312,12 +312,14 @@ record_variants! {
         Stored { name, value, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerCall { source, body, span },
+        DeferSend { slot, span }, ReleaseSend { slot, span },
         AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
         Pick { target, paths, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectDrag { target, kind, present, value, name, span },
+        DismissBrowser { span }, Scroll { target, span }, ExpectSent { path, value, span },
         ExpectName { target, value, span },
         ExpectText { target, value, span }, ExpectState { name, comparison, value, span },
         ExpectSound { src, present, at, gain, ends, playback_rate, pan, by, span },
@@ -608,6 +610,8 @@ impl Step {
             | Step::FailFetch { span, .. }
             | Step::AnswerCall { span, .. }
             | Step::FailCall { span, .. }
+            | Step::DeferSend { span, .. }
+            | Step::ReleaseSend { span, .. }
             | Step::PassFetch { span, .. }
             | Step::Request { span, .. }
             | Step::Type { span, .. }
@@ -633,6 +637,9 @@ impl Step {
             | Step::ExpectFocused { span, .. }
             | Step::ExpectDrag { span, .. }
             | Step::ExpectText { span, .. }
+            | Step::DismissBrowser { span, .. }
+            | Step::Scroll { span, .. }
+            | Step::ExpectSent { span, .. }
             | Step::ExpectName { span, .. }
             | Step::ExpectState { span, .. }
             | Step::ExpectWakelock { span, .. }

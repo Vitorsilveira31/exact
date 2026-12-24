@@ -74,11 +74,12 @@ fn mount(c: &Control) -> Native {
 }
 
 fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
-    let mut native = Native::create(
+    let mut native = Native::bind(
         c,
         mpsc::channel().0,
         Rc::default(),
         cache,
+        None,
         #[cfg(feature = "providers")]
         &Default::default(),
     )
@@ -112,6 +113,27 @@ fn seeded_desktop_roles_keep_native_control_semantics() {
         if c.kind == Kind::Box {
             assert!(!widget.is_focusable());
         }
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_text_takes_the_size_the_engine_measured() {
+    use gtk4::Orientation::{Horizontal, Vertical};
+    let mut controls = directory();
+    let home = controls.iter_mut().find(|c| c.name == "Home").unwrap();
+    let (wide, tall) = (home.rect.w, home.rect.h);
+    let mut native = mount(home);
+    let label = native.widget.clone().downcast::<gtk4::Label>().unwrap();
+    for (w, h) in [(wide, tall), (wide / 2, tall + 20), (wide + 30, tall / 2)] {
+        (home.rect.w, home.rect.h) = (w, h);
+        native.apply(home, 0, &mut Default::default());
+        assert_eq!(label.measure(Horizontal, -1).1, w);
+        assert_eq!(label.measure(Vertical, w).1, h);
+        label.allocate(w, h, -1, None);
+        assert_eq!(label.layout().width(), w * pango::SCALE);
+        let spare = h - label.layout().pixel_size().1;
+        assert_eq!(label.layout_offsets().1, (spare / 2).max(0), "{h}");
     }
 }
 
@@ -269,6 +291,55 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
 }
 
 #[test]
+fn seeded_links_dispatch_only_current_web_activations_to_the_window() {
+    let plan = contract::compile(
+        r#"component Reader:
+  state chosen = false
+  action choose():
+    chosen = true
+  view:
+    column:
+      link testId="choose" href="https://example.invalid/blocked" press=choose():
+        text "Choose"
+      link testId="read" href=(chosen ? "https://example.invalid/current?p=1#top" : "https://example.invalid/old"):
+        text "Read"
+"#,
+    )
+    .unwrap();
+    let host = Host::boot(plan, "/", (), (), (320, 180)).unwrap();
+    let choose = target(&host, "choose");
+    let read = target(&host, "read");
+    let (send, opened) = mpsc::channel();
+    let actions = [
+        Action::Presented(1),
+        Action::Press(Target { visit: 0, ..read }),
+        Action::Press(choose),
+        Action::Presented(2),
+        Action::Press(read),
+        Action::End,
+    ];
+    worker_frames(Options::default(), actions, |mut channels| {
+        channels.open_web = Box::new(move |url| send.send(url).unwrap());
+        drive::<false, _>(
+            host,
+            Interactions::default(),
+            HashMap::new(),
+            api::Images::default(),
+            16.,
+            Instant::now(),
+            channels,
+            #[cfg(feature = "signed-live")]
+            None,
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        opened.try_iter().collect::<Vec<_>>(),
+        ["https://example.invalid/current?p=1#top"]
+    );
+}
+
+#[test]
 fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     let plan = contract::compile("component App:\n  view:\n    text \"Welcome\"\n").unwrap();
     let (opened, calls) = mpsc::channel();
@@ -280,7 +351,7 @@ fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     let font = text::Font {
         row: 22.,
         round: true,
-        description: "Sans 11".into(),
+        theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
     let result = worker_frames(Options::default(), [Action::End], |channels| {
         start(font, channels)
@@ -301,7 +372,7 @@ fn seeded_opening_size_stops_at_the_first_non_resize() {
                 text::Font {
                     row: 22.,
                     round: true,
-                    description: "Sans 11".into(),
+                    theme: Some(pango::FontDescription::from_string("Sans 11")),
                 },
                 channels,
             )
@@ -906,11 +977,12 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
         c.kind = kind;
         c.group = group;
         c.role = role;
-        let mut control = Native::create(
+        let mut control = Native::bind(
             c,
             tx.clone(),
             Rc::new(Cell::new(0)),
             &mounts,
+            None,
             #[cfg(feature = "providers")]
             &views::Registry::default(),
         )
@@ -966,11 +1038,12 @@ fn seeded_pressable_click_keeps_its_generation() {
     let (tx, rx) = mpsc::channel();
     let mounts = native::Mounts::default();
     let bind = |c: &Control| {
-        let mut native = Native::create(
+        let mut native = Native::bind(
             c,
             tx.clone(),
             Rc::default(),
             &mounts,
+            None,
             #[cfg(feature = "providers")]
             &Default::default(),
         )
@@ -1015,11 +1088,12 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
     let controls = replies(host, [Action::End]).remove(0).controls;
     let mut sources = raster::Sources::default();
     let bind = |c: &Control, sources: &mut raster::Sources| {
-        let mut button = Native::create(
+        let mut button = Native::bind(
             c,
             mpsc::channel().0,
             Rc::default(),
             &Default::default(),
+            None,
             #[cfg(feature = "providers")]
             &Default::default(),
         )

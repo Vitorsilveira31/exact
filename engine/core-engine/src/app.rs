@@ -4,8 +4,7 @@
 //! Zero process-wide mutable state (`P12`, `LLP 1172.017` E11): each host/app owns its
 //! own `Arc<ExactApp>` instance; two `ExactApp` handles in the same process share nothing.
 
-use exact_plan::Plan;
-use std::collections::BTreeMap;
+use exact_core_plan::{IntoPlan, PlanInput, PlanRef};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -57,29 +56,29 @@ struct WindowRegistration {
 /// Instance-owned application handle shared across windows of one Exact app (`LLP 1172.017` E11,
 /// `LLP 1212.000` D1). `Send + Sync`, zero globals, never nests `fence` and `windows` locks.
 pub struct ExactApp {
-    plan: Arc<Plan>,
+    input: PlanInput,
     auth_epoch: AtomicU64,
     /// Shared app-level color-scheme preference (`0 = system`, `1 = light`, `2 = dark`) owned once
     /// across all windows of this `ExactApp` (`LLP 1258.001` D3, `P12`).
     app_scheme: AtomicU8,
     fence: Mutex<AuthFence>,
-    windows: Mutex<BTreeMap<u64, WindowRegistration>>,
+    windows: Mutex<std::collections::BTreeMap<u64, WindowRegistration>>,
     #[cfg(any(not(exact_core_product), exact_shared_settings))]
     pub(crate) saves: crate::shared_settings::Saves,
 }
 
 impl ExactApp {
     /// Create a fresh app handle owning `plan` at `auth_epoch == 0`.
-    pub fn new(plan: impl Into<Arc<Plan>>) -> Arc<Self> {
+    pub fn new(plan: impl IntoPlan) -> Arc<Self> {
         Arc::new(Self {
-            plan: plan.into(),
+            input: plan.into_input(),
             auth_epoch: AtomicU64::new(0),
             app_scheme: AtomicU8::new(0),
             fence: Mutex::new(AuthFence {
                 epoch: 0,
                 url: "/".into(),
             }),
-            windows: Mutex::new(BTreeMap::new()),
+            windows: Mutex::default(),
             #[cfg(any(not(exact_core_product), exact_shared_settings))]
             saves: Default::default(),
         })
@@ -113,8 +112,13 @@ impl ExactApp {
     }
 
     /// The read-only shared plan owned by this app handle (`LLP 1172.017` E4).
-    pub fn plan(&self) -> &Arc<Plan> {
-        &self.plan
+    pub fn plan(&self) -> &PlanRef {
+        self.input.plan()
+    }
+
+    /// The plan a window submits for admission under its own links.
+    pub fn plan_input(&self) -> PlanInput {
+        self.input.clone()
     }
 
     /// Fast-path acquire load of the monotonic auth-fence generation.
@@ -136,14 +140,12 @@ impl ExactApp {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Arc<WindowWaker> {
         let waker = WindowWaker::new(wake);
+        let registration = WindowRegistration {
+            target_id,
+            waker: waker.clone(),
+        };
         let mut windows = self.windows.lock().expect("ExactApp windows lock poisoned");
-        if let Some(old) = windows.insert(
-            session_id,
-            WindowRegistration {
-                target_id,
-                waker: waker.clone(),
-            },
-        ) {
+        if let Some(old) = windows.insert(session_id, registration) {
             old.waker.close();
         }
         waker
@@ -208,7 +210,7 @@ pub struct NavSnapshot {
 
 impl NavSnapshot {
     /// Stable FNV-1a digest of the plan's route table, presentations, splits, windows, and guards.
-    pub fn route_table_digest(plan: &Plan) -> u64 {
+    pub fn route_table_digest(plan: &exact_plan::Plan) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let mut mix = |bytes: &[u8]| {
             for &b in bytes {
@@ -639,10 +641,15 @@ where
         // `self.view.generation` stays bound to `self.view.scene`'s immutable consumer generation;
         // `apply_local_fence_reset` mints disjoint VisitIds and fresh mounted node ids.
         self.queue.clear();
-        #[cfg(exact_back_fence_active)]
+        #[cfg(all(exact_native, exact_canvas_pans))]
         {
-            self.back_fences.1.clear();
-            self.back_fences.2 = exact_engine_api::Verdict::Idle;
+            self.receiver.pan = None;
+        }
+        #[cfg(exact_back_fence_active)]
+        self.back_fences.1.clear();
+        #[cfg(exact_dispatch_receipt)]
+        {
+            self.receiver.dispatched = exact_engine_api::Verdict::Idle;
         }
         if let Some(reply_epoch) = self.reply_epoch.as_mut() {
             reply_epoch.rotate();

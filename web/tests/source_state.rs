@@ -845,13 +845,13 @@ fn seeded_a_login_generation_sent_to_another_origin_is_refused() {
         let input = json!({"html":html,"steps":[session],"ids":MOUNTED_IDS});
         hostless(&input).unwrap()["requests"].clone()
     };
-    let guard = "if(url.origin!==accountOrigin){options.credentials='omit';return send();}";
+    let guard = "url.origin!==accountOrigin";
     for development in [false, true] {
         let html = mounted_html(&source, manifest, development);
         assert_eq!(html.matches(guard).count(), 1, "{development}");
         let own = "https://app.example/auth/session";
         assert_eq!(asked(&html), json!([own, "https://cards.example/a"]));
-        assert_eq!(asked(&html.replace(guard, "")), json!([own]));
+        assert_eq!(asked(&html.replace(guard, "false")), json!([own]));
     }
 }
 /// P9: a plan with no component-owned resource under a region arm has no
@@ -891,7 +891,8 @@ component Card
   view
     text own testId="own"
 "#;
-/// One digest of every file `source` publishes with `manifest`, by path and bytes.
+/// One digest of every file `source` publishes with `manifest`, by path and bytes, without the
+/// digest of its inputs.
 fn site_digest(source: &str, manifest: &str, development: bool) -> String {
     use sha2::{Digest, Sha256};
     // A development site's provenance names the app's directory: one name
@@ -929,7 +930,15 @@ fn site_digest(source: &str, manifest: &str, development: bool) -> String {
             .to_string_lossy()
             .into_owned();
         hash.update(format!("{name}\0").as_bytes());
-        hash.update(std::fs::read(&file).unwrap());
+        let mut bytes = std::fs::read(&file).unwrap();
+        // The record's input digest covers the encoded plan: it moves with every change of the
+        // plan format, while the pages stay the same.
+        if name == "provenance.json" {
+            let record = String::from_utf8(bytes).unwrap();
+            let (before, digest) = record.split_once(r#""inputs_sha256":""#).unwrap();
+            bytes = [before, &digest[64..]].concat().into_bytes();
+        }
+        hash.update(bytes);
     }
     format!("{:x}", hash.finalize())
 }

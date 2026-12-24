@@ -110,7 +110,12 @@ async function accountFetch(request,options){
   if(request.check){
     if(!value||!/(^|,)\s*no-store\s*(,|$)/i.test(response.headers.get('Cache-Control')))
       throw Error('the session answer needs an Exact-Login header and Cache-Control: no-store');
-    request.login=value;
+    request.login=value;/*settings{*/
+    // Derive the partition before the confirmation turn reads any stored arguments.
+    if(response.ok){
+      const {subject}=await response.clone().json();
+      if(subject)request.partition=await accountName(accountKeyOf(subject));
+    }/*}else{*//*}settings*/
   }else if(value!==request.login){
     if(gen===accountGen&&!options.signal.aborted){
       accountRejected=request.login;
@@ -144,14 +149,18 @@ function accountFence(error=''){
     if(typeof routeLocals!=='undefined')routeLocals.clear();
     if(typeof bindingVersions!=='undefined')bindingVersions=bindingVersions.map(v=>v+1);
   }
-  accountGen++;
+  accountGen++;/*esm{*/
+  $appMod=$appModP=null;/*}else{*//*}esm*/
   accountAsked++;
   if(accountLease)accountLease.logout=null;
   accountCheck?.abort();
-  accountPart=null;
+  accountPart=null;/*settings{*/
+  if(typeof persistOpen==='function')persistOpen(null);/*}else{*//*}settings*/
   accountOpening=Promise.resolve(null);
   accountHold=true;
-  accountLogin=null;
+  accountLogin=null;/*source-host{*/
+  accountSources?.abort();
+  accountSources=accountPartition=null;/*}else{*//*}source-host*/
   accountReaders({state:error?'error':'signed-out',subject:'',error});
   for(const i of accountScoped){
     const row=resources[i],blank={value:accountBlank[i],pending:false,failed:false,failure:null,active:null};/*esm{*/
@@ -208,11 +217,11 @@ function accountConfirm(request,raw,error){
   const logout=raw.state==='signed-out'&&raw.subject===''&&raw.error===''&&
     request.ask===accountLease?.ask&&accountLease.logout;
   if(accountLease)accountLease.logout=null;
-  const result=accountCommit(turn(()=>accountSeen(raw,login)),logout);
+  const result=accountCommit(turn(()=>accountSeen(raw,login/*settings{*/,request.partition/*}else{*//*}settings*/)),logout);
   if(result==='Accepted')land();
   return result;
 }
-function accountSeen(raw,login){
+function accountSeen(raw,login/*settings{*/,partition/*}else{*//*}settings*/){
   const moved=accountLogin!==login;
   if(moved&&!accountHold){accountFence();accountTell=!accountVerify;}
   accountReaders(raw);
@@ -220,7 +229,8 @@ function accountSeen(raw,login){
   accountSubject=raw.subject;
   accountVerify=false;
   accountRejected=accountWait=null;
-  accountSeenNow={subject:raw.subject,moved};
+  accountSeenNow={subject:raw.subject,moved/*settings{*/,partition/*}else{*//*}settings*/};/*settings{*/
+  if(moved&&typeof persistOpen==='function')persistOpen(partition);/*}else{*//*}settings*/
   if(accountHold){accountHold=false;for(const i of accountScoped)forced.add(i);}
 }
 // A new document or a changed login is told to the other tabs only once its turn committed.
@@ -236,7 +246,10 @@ function accountCommit(result,logout){
   if(result!=='Accepted')return result;
   accountRefusals=0;
   if(seen.moved&&seen.subject){
-    accountOpening=accountOpen(accountGen,accountKeyOf(seen.subject));
+    /*partition{*/const gen=accountGen;
+    const name=/*settings{*/Promise.resolve(seen.partition)/*}else{*/accountName(accountKeyOf(seen.subject))/*}settings*/;/*source-host{*/
+    accountPartition=name;/*}else{*//*}source-host*/
+    accountOpening=name.then(key=>accountOpen(gen,key));/*}else{*/accountOpening=accountOpen(accountGen,accountKeyOf(seen.subject));/*}partition*/
     accountOpening.catch(()=>{});
   }
   if(accountTell)accountChannel.postMessage({tab:accountTab,subject:seen.subject,sure:true,arrival:accountTell==='arrival'});
@@ -248,12 +261,18 @@ function accountCommit(result,logout){
   accountTell=false;
   return result;
 }
-async function accountOpen(gen,key){
+/*partition{*/async function accountName(key){
+    let name;/*}else{*/async function accountOpen(gen,key){
   let name,dir;
-  try{
+  try{/*}partition*/
     const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(accountApp+'\n'+key)));
     name='account-'+Array.from(digest.subarray(0,16),b=>b.toString(16).padStart(2,'0')).join('');
-    dir=await(await navigator.storage.getDirectory()).getDirectoryHandle(name,{create:true});
+    /*partition{*/return name;
+}
+async function accountOpen(gen,name){
+  let dir;
+  try{
+    /*}else{*//*}partition*/dir=await(await navigator.storage.getDirectory()).getDirectoryHandle(name,{create:true});
   }catch(error){throw Error('account storage is unavailable: '+(error?.message||error),{cause:error});}
   return gen===accountGen?accountPart={gen,name,dir}:null;
 }
@@ -336,7 +355,18 @@ async function accountFile(name){
   accountStill(gen);
   return {gen,part};
 }
-r.exactAccount=Object.freeze({
+/*source-host{*/let accountSources,accountPartition;
+function accountSource(){
+  if(accountHold)throw Error('login changed');
+  const {signal}=accountSources??=new AbortController();
+  const partition=accountPartition;
+  return {signal,files:()=>{
+    signal.throwIfAborted();
+    if(!partition)throw Error('signed out');
+    return partition;
+  }};
+}
+/*}else{*//*}source-host*/r.exactAccount=Object.freeze({
   partition:()=>accountPart&&accountPart.gen===accountGen?accountPart.name:null,
   async list(){
     const {gen,part}=await accountFile(),names=[];
@@ -371,7 +401,7 @@ r.exactAccount=Object.freeze({
     try{
       await put(file);
       accountStill(gen);
-      if(typeof file.move==='function'){await file.move(name);placed=true;}
+      if(typeof file.move==='function'){await file.move(part.dir,name);placed=true;}
       else{
         placed=prior===null;
         await put(await part.dir.getFileHandle(name,{create:true}));

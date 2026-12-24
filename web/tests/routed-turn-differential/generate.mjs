@@ -114,7 +114,7 @@ export function contract(f, origin, state = {}) {
     '      button press=open testId="open":', '        text "Open detail"',
     '      button press=back testId="back":', '        text "Back"',
     '      button press=place testId="place":', '        text "Focus field"',
-    '      dialog id="visit-target":',
+    '      dialog id="visit-target" aria-label="Visit":',
     '        input autofocus=true aria-label="Visit field" testId="visit-field"',
     ...(viewport ? ['      text `${viewport.width},${viewport.height}` testId="viewport"'] : []),
     ...(select ? [

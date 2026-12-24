@@ -90,9 +90,8 @@ pub(crate) fn check_route_guards(file: &File, scope: &Scope, types: &Types, sink
 /// Validate `link window=` and internal `link href=` expressions (`LLP 1212.002` D3).
 fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) {
     use contract_syntax::Node;
-    let paths = file
-        .vnext()
-        .map_or(&[][..], |v| v.external_paths.as_slice());
+    let empty = contract_syntax::ExternalPaths::default();
+    let paths = file.vnext().map_or(&empty, |v| &v.external_paths);
     let redirects_table = file.routes.as_ref().map(|routes| exact_route::Table {
         routes: routes
             .redirects
@@ -167,7 +166,7 @@ fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: &mut Sink) 
                     // An interpolation can extend the prefix itself, as in /docs${suffix}.
                     if template_has_internal_path_interpolation(parts)
                         && !matches!(parts.first(), Some(TemplatePart::Text(first))
-                            if external_link(paths, first) && !paths.contains(first))
+                            if under_external_prefix(&paths.prefixes, first) && !paths.prefixes.contains(first))
                     {
                         if let Err(e) =
                             super::check_route_location(&href.value, scope, &types.shapes)
@@ -210,12 +209,84 @@ pub fn under_prefix(path: &str, prefix: &str) -> bool {
         .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
 }
 
+/// The segments of a path as the static web host splits them: none for `/`.
+fn segments(path: &str) -> impl Iterator<Item = &str> {
+    let rest = path.strip_prefix('/').unwrap_or(path);
+    rest.split('/').filter(move |_| !rest.is_empty())
+}
+
+/// Whether the static web host answers a path that an external entry claims,
+/// for one row of the route table (`web/serve/static-publication.mjs`). A
+/// redirect without a capture answers its canonical location as spelled. Any
+/// other row answers each path whose decoded segments fit the segments of its
+/// canonical location, except a path that ends in an empty segment. `values`
+/// is the closed domain of a `pages=` capture. A prefix claims every path at
+/// or under the entry.
+pub fn host_serves(
+    pattern: &str,
+    redirect: bool,
+    values: Option<&[String]>,
+    entry: &str,
+    prefix: bool,
+) -> bool {
+    let path = exact_route::canonical(pattern);
+    if redirect && !path.contains("/:") {
+        // The host looks up the path of a request, which holds no query.
+        return path == entry || prefix && !path.contains('?') && under_prefix(&path, entry);
+    }
+    let shape: Vec<_> = segments(&path).collect();
+    let claimed: Vec<_> = segments(entry).collect();
+    let fits = |(i, part): (usize, &&str)| match (part.starts_with(':'), claimed.get(i)) {
+        (true, Some(claim)) => values.is_none_or(|v| v.iter().any(|v| v == claim)),
+        (true, None) => values.is_none_or(|v| !v.is_empty()),
+        (false, claim) => {
+            exact_route::loc::fragment_id(part).is_some_and(|literal| match claim {
+                Some(claim) => literal == *claim,
+                // No request segment decodes to a dot segment, a separator or NUL.
+                None => !matches!(&*literal, "." | "..") && !literal.contains(['/', '\\', '\0']),
+            })
+        }
+    };
+    (shape.len() == claimed.len() || prefix && shape.len() > claimed.len())
+        && shape.last() != Some(&"")
+        && shape.iter().enumerate().all(fits)
+}
+
+/// The refusal for the first entry that claims a path the static web host
+/// answers for a row. `document` marks a row published as an `index.html`
+/// file, which no prefix may cover.
+pub fn external_conflict(
+    paths: &contract_syntax::ExternalPaths,
+    pattern: &str,
+    redirect: bool,
+    values: Option<&[String]>,
+    document: bool,
+) -> Option<String> {
+    let serves = |entry: &str, prefix| host_serves(pattern, redirect, values, entry, prefix);
+    if let Some(path) = paths.exact.iter().find(|path| serves(path, false)) {
+        return Some(format!(
+            "Remove {path} from web_routes.external_exact because it matches {pattern}"
+        ));
+    }
+    let covers = |prefix: &&String| {
+        let file = prefix.strip_suffix("/index.html");
+        serves(prefix, true) || document && file.is_some_and(|path| serves(path, false))
+    };
+    paths.prefixes.iter().find(covers).map(|prefix| {
+        format!("Remove {prefix} from web_routes.external_paths because it covers {pattern}")
+    })
+}
+
 /// Test the authored spelling before any local URL formatting (LLP 1172.011 E6).
-pub fn external_link(prefixes: &[String], href: &str) -> bool {
-    if prefixes.is_empty() {
+pub fn external_link(paths: &contract_syntax::ExternalPaths, href: &str) -> bool {
+    if paths.is_empty() {
         return false;
     }
     let path = href.split(['?', '#']).next().unwrap();
+    paths.exact.iter().any(|entry| entry == path) || under_external_prefix(&paths.prefixes, path)
+}
+
+fn under_external_prefix(prefixes: &[String], path: &str) -> bool {
     prefixes.iter().any(|prefix| under_prefix(path, prefix))
         && !path
             .bytes()

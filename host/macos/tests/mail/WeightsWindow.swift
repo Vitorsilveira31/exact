@@ -243,6 +243,34 @@ extension ExactMacAppDelegate {
       guard let snapshot = host.snapshot, let bar = find("bar"), let title = find("title-0"),
         macCoreOffMain == expectsWorker
       else { fatalError("missing labels or worker") }
+      for name in ["heading", "default-heading"] {
+        let font = (host.views[find(name)!] as! SceneTextView).label!.font
+        let bold = name == "heading" && heavy
+        let expected = NSFont.systemFont(ofSize: 31, weight: bold ? .bold : .regular)
+        if font != expected { fatalError("\(name) drew \(font) instead of \(expected)") }
+      }
+      guard let readerID = find("reader"), let reader = host.views[readerID] as? SceneTextView,
+        let paragraph = MacParagraph.reader(reader)
+      else { fatalError("missing selectable label") }
+      let expectedFrame =
+        heavy
+        ? CGRect(x: 2, y: 2, width: 206, height: 32)
+        : CGRect(x: 52, y: 9, width: 143, height: 22)
+      guard paragraph.frame == expectedFrame else {
+        fatalError("selectable text at \(scale)x got \(paragraph.frame), expected \(expectedFrame)")
+      }
+      guard let clippedID = find("clipped"), let clipped = host.views[clippedID] as? SceneTextView,
+        let linkID = find("message"), let link = host.views[linkID] as? SceneLinkTextView
+      else { fatalError("missing inline link") }
+      func hit(_ x: CGFloat) -> NSView? {
+        clipped.hitTest(clipped.convert(NSPoint(x: x, y: 8), to: clipped.superview))
+      }
+      guard hit(20) === link && hit(5) !== link else {
+        fatalError("inline link missed the left inset")
+      }
+      guard hit(80) !== link else {
+        fatalError("inline link accepted a click in the right padding")
+      }
       guard let size = find("size"), let sized = host.views[size] as? SceneTextView,
         let sizeLabel = sized.label, sizeLabel.text == "Size",
         let face = sized.readerText(sizeLabel).attribute(.font, at: 0, effectiveRange: nil)

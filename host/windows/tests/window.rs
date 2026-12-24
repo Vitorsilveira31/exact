@@ -1,5 +1,18 @@
 use exact_windows::{Display, Frame, Held, Input::*};
 
+#[path = "window/close.rs"]
+mod close;
+#[cfg(feature = "sheet")]
+#[path = "window/fields.rs"]
+mod fields;
+#[cfg(feature = "global-shortcuts")]
+#[path = "window/hotkey.rs"]
+mod hotkey;
+#[path = "window/slider.rs"]
+mod slider;
+#[path = "window/spare.rs"]
+mod spare;
+
 fn boot() -> Display {
     let plan = contract::compile(include_str!("tally.contract")).unwrap();
     Display::boot(
@@ -10,39 +23,8 @@ fn boot() -> Display {
     .unwrap()
 }
 
-#[test]
-fn pointer_and_keyboard_reach_the_visible_controls() {
-    let mut display = boot();
-    let mut frames = Vec::new();
-    let mut show = |frame: Frame, _| {
-        frames.push(frame.clone());
-        Ok(frame)
-    };
-    display.dispatch(Expose, &mut show).unwrap();
-    let button = display.host.presented().unwrap().controls[0].rect;
-    let (x, y) = (button.x + 8, button.y + 8);
-    let targets = display.targets();
-    let pressed = targets.capture(Down(x, y));
-    let released = targets.capture(Up(x, y));
-    display.deliver(pressed, &mut show).unwrap();
-    display.deliver(released, &mut show).unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 1"));
-    let added = display.host.presented().unwrap().frame.clone();
-    display
-        .dispatch(Stroke("Enter", Held::default(), true), &mut show)
-        .unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 1"));
-    display
-        .dispatch(Stroke("Tab", Held::default(), false), &mut show)
-        .unwrap();
-    display
-        .dispatch(Stroke("Enter", Held::default(), false), &mut show)
-        .unwrap();
-    assert_eq!(display.host.text("total").as_deref(), Some("Total: 0"));
-    display.dispatch(Resize((640, 300), 96), &mut show).unwrap();
-    assert_eq!(frames.last().unwrap().width, 640);
-    assert_ne!(frames[0], added);
-}
+#[path = "window/pointer.rs"]
+mod pointer;
 
 const TITLE: &str = "head title=`来場者 ${count}`";
 
@@ -296,7 +278,7 @@ component App:
 "#,
     )
     .unwrap();
-    refused(plan, "text services");
+    refused(plan, "no text field");
 }
 
 fn refused(plan: exact_plan::Plan, reason: &str) {
@@ -377,6 +359,23 @@ component App:
 }
 
 #[test]
+fn seeded_computed_list_estimate_explains_the_required_height() {
+    let source = r#"component App:
+  state height = 42
+  view:
+    list virtualized=true estimated-item-height=height height=120:
+      for item in ["A", "B"] key=item:
+        text item height=42
+"#;
+    refused(
+        contract::compile(source).unwrap(),
+        "positive literal height",
+    );
+    let fixed = source.replace("estimated-item-height=height", "estimated-item-height=42");
+    Display::boot(contract::compile(&fixed).unwrap(), (320, 240), 96).unwrap();
+}
+
+#[test]
 fn seeded_unlinked_sources_and_images_are_refused_at_boot() {
     let source = r#"type Word = { word: string }
 component App:
@@ -397,7 +396,7 @@ component App:
             "component App:\n  view:\n    image \"cover.png\" aria-label=\"Cover\"\n",
         )
         .unwrap(),
-        "Image",
+        "picture",
     );
 }
 
@@ -502,10 +501,49 @@ fn seeded_route_opens_at_its_url_and_uses_the_app_router() {
     }
     assert_eq!(display.host.text("heading").as_deref(), Some("About"));
     display
-        .dispatch(Stroke("BrowserBack", Held::default(), false), |f, _| Ok(f))
+        .dispatch(
+            Stroke(
+                "ArrowLeft",
+                Held {
+                    alt: true,
+                    ..Held::default()
+                },
+                false,
+            ),
+            |f, _| Ok(f),
+        )
         .unwrap();
     assert_eq!(display.host.text("heading").as_deref(), Some("Item"));
     assert_eq!(display.host.url(), "/items/a");
+}
+
+#[test]
+fn split_targets_follow_the_detail_across_scale_and_compact_resizes() {
+    let plan = contract::compile(include_str!("../../linux/tests/split.contract")).unwrap();
+    let mut display = Display::with_calls(plan, (), (1334, 400), 192, || {}).unwrap();
+    let show = |f, _| Ok(f);
+    for event in [Expose, Down(160, 40), Up(160, 40)] {
+        display.dispatch(event, show).unwrap();
+    }
+    assert_eq!(display.host.url(), "/item");
+    for (width, scale, x) in [(667, 2, 320), (390, 1, 0), (820, 2, 320)] {
+        display
+            .dispatch(Resize((width * scale, 200 * scale), 96 * scale), show)
+            .unwrap();
+        let close = display.host.find("close").unwrap();
+        let shown = display.host.presented().unwrap();
+        let rect = shown
+            .controls
+            .iter()
+            .find(|c| c.node == close)
+            .unwrap()
+            .rect;
+        assert_eq!((rect.x, rect.w), (x, width as i32 - x));
+    }
+    for event in [Down(800, 40), Up(800, 40)] {
+        display.dispatch(event, show).unwrap();
+    }
+    assert_eq!(display.host.url(), "/");
 }
 
 #[test]
@@ -687,47 +725,6 @@ fn seeded_dark_quads_remain_dark_on_resize_and_expose() {
     assert_eq!(paints, 3);
 }
 
-#[test]
-fn seeded_dirty_spare_and_failed_resize_preserve_the_displayed_frame() {
-    use exact_windows::dispatch_reusing;
-    let mut host = boot().host;
-    let mut spare = vec![0x1234_5678; 320 * 240];
-    let initial = spare.as_ptr();
-    dispatch_reusing(&mut host, Expose, &mut spare, Ok).unwrap();
-    let first = host.presented().unwrap();
-    assert_eq!(first.frame.pixels.as_ptr(), initial);
-    assert_eq!(first.frame, host.stage().frame);
-    assert!(spare.is_empty());
-
-    dispatch_reusing(&mut host, Size(384, 258), &mut spare, Ok).unwrap();
-    assert_eq!(spare.as_ptr(), initial);
-    spare.fill(0x1234_5678);
-    dispatch_reusing(&mut host, Size(279, 233), &mut spare, Ok).unwrap();
-    let shown = host.presented().unwrap().clone();
-    assert_eq!(host.presented().unwrap().frame.pixels.as_ptr(), initial);
-    assert_eq!(shown.frame, host.stage().frame);
-    assert_eq!(shown.controls, host.stage().controls);
-    let failed = dispatch_reusing(&mut host, Size(501, 320), &mut spare, |_| {
-        Err("lost surface".into())
-    });
-    assert_eq!(failed.unwrap_err(), "lost surface");
-    assert!(host.stale());
-    assert_eq!(host.presented().unwrap().frame, shown.frame);
-    assert_eq!(host.presented().unwrap().controls, shown.controls);
-    dispatch_reusing(&mut host, Tick, &mut spare, Ok).unwrap();
-    assert_eq!(host.presented().unwrap().frame, host.stage().frame);
-}
-
-#[test]
-fn seeded_large_spare_is_released_when_the_window_shrinks() {
-    use exact_windows::dispatch_reusing;
-    let mut host = boot().host;
-    let mut spare = Vec::new();
-    dispatch_reusing(&mut host, Size(2048, 1025), &mut spare, Ok).unwrap();
-    dispatch_reusing(&mut host, Size(320, 240), &mut spare, Ok).unwrap();
-    assert_eq!(spare.capacity(), 0);
-}
-
 #[cfg(feature = "script")]
 #[test]
 fn seeded_script_checks_exports_and_wakes_a_display_for_typed_results() {
@@ -890,6 +887,13 @@ fn seeded_save_file_needs_a_chosen_document_grant_and_text() {
 #[path = "../src/win32/copies.rs"]
 mod copies;
 
+#[cfg(feature = "player")]
+use exact_windows::PlaylistNames;
+
+#[cfg(feature = "player")]
+#[path = "player/export.rs"]
+mod playlist_export;
+
 #[cfg(feature = "text-export")]
 #[test]
 fn seeded_export_expires_and_writes_one_new_file_verbatim() {
@@ -922,27 +926,37 @@ fn seeded_export_expires_and_writes_one_new_file_verbatim() {
     assert!(copies::write_new(&output, "tsv", "replace").is_err());
     assert_eq!(std::fs::read_to_string(output).unwrap(), text);
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+    let json = dir.path().join("Conversation.JSON");
+    assert!(pending.busy);
+    pending.busy = false;
+    assert!(pending.offer(press, "Conversation.json", "{}", || true));
+    assert_eq!(pending.begin().unwrap().1, "{}");
+    assert!(copies::write_new(&json, "md", "{}").is_err());
+    copies::write_new(&json, "json", "{}").unwrap();
+    assert!(copies::write_new(&json, "json", "[]").is_err());
+    assert_eq!(std::fs::read_to_string(json).unwrap(), "{}");
 }
 
 #[cfg(feature = "copy-text")]
 #[test]
 fn seeded_delayed_copy_dies_on_focus_loss_and_never_replaces_an_earlier_write() {
+    let copy = |text: &str| copies::Output::Copy(text.into());
     let mut copies = copies::Pending::default();
     let first = copies.interval();
-    assert!(!copies.queue(None, "no press", || true));
-    assert!(!copies.queue(Some(first), "no wake", || false));
-    assert!(copies.queue(Some(first), "early", || true));
+    assert!(!copies.queue(None, copy("no press"), || true));
+    assert!(!copies.queue(Some(first), copy("no wake"), || false));
+    assert!(copies.queue(Some(first), copy("early"), || true));
     copies.cancel();
-    assert!(!copies.queue(Some(first), "late", || true));
+    assert!(!copies.queue(Some(first), copy("late"), || true));
     assert!(copies.take().is_none());
     let next = Some(copies.interval());
-    assert!(!copies.queue(next, &"a".repeat(65537), || true));
+    assert!(!copies.queue(next, copy(&"a".repeat(65537)), || true));
     for i in 0..16 {
-        assert!(copies.queue(next, &i.to_string(), || true));
+        assert!(copies.queue(next, copy(&i.to_string()), || true));
     }
-    assert!(!copies.queue(next, "overflow", || true));
+    assert!(!copies.queue(next, copy("overflow"), || true));
     for i in 0..16 {
-        assert_eq!(copies.take(), Some(i.to_string()));
+        assert!(matches!(copies.take(), Some(copies::Output::Copy(t)) if t == i.to_string()));
     }
     assert!(copies.take().is_none());
 }
@@ -974,6 +988,62 @@ mod entry {
           text item height=32 testId=item
 "#;
     #[test]
+    fn seeded_native_replacement_needs_a_linked_unique_editor() {
+        let source = r#"component App:
+  state query = ""
+  action update(value: string):
+    query = value
+  action fill:
+    setRangeText("query", "Tea")
+  view:
+    column:
+      button "Fill" press=fill testId="fill" height=32
+      input id="query" value=query input=update aria-label="Filter" maxlength=80 height=38
+"#;
+        let boot = |source: &str| {
+            Display::with_calls(
+                contract::compile(source).unwrap(),
+                App,
+                (360, 200),
+                96,
+                || {},
+            )
+        };
+        #[cfg(not(feature = "range-text"))]
+        assert!(boot(source).err().unwrap().contains("setRangeText"));
+        #[cfg(feature = "range-text")]
+        {
+            for command in ["setRangeText(\"query\", \"second\")", "focus(\"fill\")"] {
+                let repeated = source.replace("  view:", &format!("    {command}\n  view:"));
+                assert!(boot(&repeated).err().unwrap().contains("one setRangeText"));
+            }
+            for (source, accepted) in [
+                (source.replace("id=\"query\"", "id=\"other\""), false),
+                (
+                    source.replace("testId=\"fill\"", "id=\"query\" testId=\"fill\""),
+                    false,
+                ),
+                (source.to_owned(), true),
+            ] {
+                let mut app = boot(&source).unwrap();
+                app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+                app.host.press(app.host.find("fill").unwrap()).unwrap();
+                assert_eq!(app.take_replacement().is_some(), accepted);
+                if accepted {
+                    app.host.press(app.host.find("fill").unwrap()).unwrap();
+                    let (face, shown) = app.input_face().unwrap();
+                    let mut draft =
+                        exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+                    let edit = draft.replace(0..0, "Coffee").unwrap().unwrap();
+                    app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+                    assert!(app.take_replacement().is_none());
+                    assert_eq!(app.host.field_text(face.field.node), "Coffee");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn seeded_input_error_names_the_field_and_assignment_order() {
         let source = SOURCE
             .replace("  action update", "  state row = 1\n  action update")
@@ -989,6 +1059,31 @@ mod entry {
         let corrected = source.replace("row = 0\n    query = value", "query = value\n    row = 0");
         let plan = contract::compile(&corrected).unwrap();
         Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+    }
+    #[test]
+    fn seeded_filter_clears_transient_keys_with_an_empty_list_only() {
+        let source = SOURCE
+            .replace(
+                "  action update",
+                "  state keys: string[] = [\"a\"]\n  action update",
+            )
+            .replace("query = value", "query = value\n    keys = []")
+            .replace("text query", "text `Selected ${keys.length}`");
+        let open = |s: &str| {
+            Display::with_calls(contract::compile(s).unwrap(), App, (360, 200), 96, || {})
+        };
+        let mut app = open(&source).unwrap();
+        app.dispatch(Expose, |f, _| Ok(f)).unwrap();
+        assert_eq!(app.host.text("result").as_deref(), Some("Selected 1"));
+        let (face, shown) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let edit = draft.replace(0..0, "海").unwrap().unwrap();
+        app.deliver(app.targets().edit(edit), |f, _| Ok(f)).unwrap();
+        assert_eq!(app.host.text("result").as_deref(), Some("Selected 0"));
+        for rhs in ["[value]", "[\"d\"]", "keys.slice(0, 0)"] {
+            assert!(open(&source.replace("keys = []", &format!("keys = {rhs}"))).is_err());
+        }
+        assert!(open(&source.replace("[\"a\"]", "[\"a\"] persist")).is_err());
     }
     #[test]
     fn seeded_field_colours_follow_the_local_scheme_without_remounting() {
@@ -1047,7 +1142,7 @@ mod entry {
     }
 
     #[test]
-    fn seeded_persistent_input_rejects_other_writers_and_unstable_mounts() {
+    fn seeded_input_rejects_other_writers_and_invalid_limits() {
         let input = SOURCE.lines().find(|s| s.contains("input value")).unwrap();
         for invalid in [
             SOURCE.replace("input value", "textarea value").replace(
@@ -1066,10 +1161,9 @@ mod entry {
                 )
                 .replace("query = value", "query = value\n    row = 0"),
             SOURCE.replace("maxlength=80", "maxlength=4097"),
-            SOURCE.replace("maxlength=80", ""),
+            SOURCE.replace("maxlength=80", "maxlength=0"),
             SOURCE.replace("input=update", "readonly=true"),
             SOURCE.replace(input, &format!("{input}\n{input}")),
-            SOURCE.replace(input, &format!("      if query == \"\":\n  {input}")),
             SOURCE
                 .replace("  view:", "  action reset:\n    query = \"\"\n  view:")
                 .replace(
@@ -1114,7 +1208,13 @@ mod entry {
         let edit = draft.replace(0..0, "海🦊").unwrap().unwrap();
         let submit = targets.submit(field, shown, edit.revision);
         app.dispatch(FieldFocus(true), show).unwrap();
-        app.deliver(targets.edit(edit), show).unwrap();
+        let mut pending = None;
+        let mut input = Some(submit);
+        let event = app
+            .sample(targets.edit(edit), &mut pending, || input.take())
+            .unwrap();
+        app.deliver(event, show).unwrap();
+        let submit = pending.unwrap();
         assert!(app.input_face().unwrap().1 > shown);
         let mut replaced = field;
         replaced.generation += 1;
@@ -1138,6 +1238,106 @@ mod entry {
         app.deliver(targets.edit(clear), show).unwrap();
         app.deliver(targets.submit(field, shown, 1), show).unwrap();
         assert_eq!(app.host.text("result").as_deref(), Some("海🦊"));
+    }
+
+    #[test]
+    fn seeded_queued_draft_edits_preserve_every_splice_and_the_next_target() {
+        let source = r#"component App:
+  state query = ""
+  state pressed = false
+  action update(value: string):
+    query = value
+  action choose:
+    pressed = true
+  view:
+    column:
+      input value=query input=update aria-label="Filter" maxlength=80 height=38
+      button "Choose" press=choose height=28
+      text query testId="result"
+      if pressed:
+        text "Pressed" testId="pressed"
+"#;
+        let mut app = Display::with_calls(
+            contract::compile(source).unwrap(),
+            App,
+            (360, 200),
+            96,
+            || {},
+        )
+        .unwrap();
+        let show = |f, _| Ok(f);
+        app.dispatch(Expose, show).unwrap();
+        let targets = app.targets();
+        let (face, shown) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let mut edit =
+            |range, text: &str| targets.edit(draft.replace(range, text).unwrap().unwrap());
+        let first = edit(0..0, "海");
+        let mut input = [
+            edit(1..1, "🦊"),
+            edit(0..1, "茶"),
+            edit(3..3, "葉"),
+            targets.capture(Down(10, 50)),
+            targets.capture(Up(10, 50)),
+        ]
+        .into_iter();
+        let mut pending = None;
+        let event = app.sample(first, &mut pending, || input.next()).unwrap();
+        let mut frames = 0;
+        app.deliver(event, |f, _| {
+            frames += 1;
+            Ok(f)
+        })
+        .unwrap();
+        assert_eq!(app.host.text("result").as_deref(), Some("茶🦊葉"));
+        assert_eq!(app.host.field_text(face.field.node), "茶🦊葉");
+        assert!((1..=2).contains(&frames));
+        app.deliver(pending.take().unwrap(), show).unwrap();
+        app.deliver(input.next().unwrap(), show).unwrap();
+        assert!(app.host.find("pressed").is_none());
+        for event in [Down(10, 50), Up(10, 50)] {
+            app.dispatch(event, show).unwrap();
+        }
+        assert!(app.host.find("pressed").is_some());
+    }
+
+    #[test]
+    fn seeded_queued_draft_stops_at_eight_and_keeps_the_first_other_message() {
+        let plan = contract::compile(SOURCE).unwrap();
+        let mut app = Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+        let show = |f, _| Ok(f);
+        app.dispatch(Expose, show).unwrap();
+        let targets = app.targets();
+        let (face, shown) = app.input_face().unwrap();
+        let mut draft = exact_windows_editor::Document::new(face.field, shown, "").unwrap();
+        let mut input = (0..9).map(|i| targets.edit(draft.replace(i..i, "a").unwrap().unwrap()));
+        let mut pending = None;
+        let event = app
+            .sample(input.next().unwrap(), &mut pending, || input.next())
+            .unwrap();
+        app.deliver(event, show).unwrap();
+        assert_eq!(app.host.field_text(face.field.node), "aaaaaaaa");
+        assert!(pending.is_none());
+        app.deliver(input.next().unwrap(), show).unwrap();
+        assert_eq!(app.host.field_text(face.field.node), "aaaaaaaaa");
+
+        let next = draft.replace(9..9, "b").unwrap().unwrap();
+        let mut marked = draft.replace(10..10, "c").unwrap().unwrap();
+        marked.composing = true;
+        let mut input = Some(targets.edit(marked));
+        let event = app
+            .sample(targets.edit(next), &mut pending, || input.take())
+            .unwrap();
+        app.deliver(event, show).unwrap();
+        assert_eq!(app.host.field_text(face.field.node), "aaaaaaaaab");
+        let composing = pending.take().unwrap();
+        let event = app
+            .sample(composing, &mut pending, || {
+                panic!("read through composition")
+            })
+            .unwrap();
+        app.deliver(event, show).unwrap();
+        assert_eq!(app.host.field_text(face.field.node), "aaaaaaaaabc");
     }
 
     #[test]
@@ -1176,7 +1376,13 @@ mod entry {
             .unwrap();
         assert!(display.host.find("Tea").is_some());
         assert!(display.deliver(targets.edit(second.clone()), show).is_err());
-        display.deliver(targets.edit(first), show).unwrap();
+        let mut pending = None;
+        let mut input = Some(exact_windows::Targets::default().edit(second.clone()));
+        let event = display
+            .sample(targets.edit(first), &mut pending, || input.take())
+            .unwrap();
+        display.deliver(event, show).unwrap();
+        display.deliver(pending.unwrap(), show).unwrap();
         assert!(display.host.find("Tea").is_none());
         assert!(display.host.find("海").is_some());
         display.deliver(targets.edit(second), show).unwrap();
@@ -1199,5 +1405,59 @@ mod entry {
         }
         display.deliver(targets.edit(clear), show).unwrap();
         assert!(display.host.find("Tea").is_some());
+    }
+}
+
+#[cfg(windows)]
+#[path = "../src/win32/keys.rs"]
+mod keys;
+
+#[cfg(windows)]
+#[test]
+fn seeded_display_keys_reach_the_app_outside_an_editor() {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+    let plain = Held::default();
+    for key in VK_NUMPAD0..=VK_NUMPAD9 {
+        let name = (key - VK_NUMPAD0).to_string();
+        assert_eq!(keys::name(WM_KEYDOWN, key, plain), Some(name.as_str()));
+        assert_eq!(keys::name(WM_SYSKEYDOWN, key, plain), None);
+    }
+    for (key, name) in [(VK_DELETE, "Delete"), (VK_F3, "F3")] {
+        for shift in [false, true] {
+            let held = Held { shift, ..plain };
+            assert_eq!(keys::name(WM_KEYDOWN, key, held), Some(name));
+            assert_eq!(keys::name(WM_SYSKEYDOWN, key, held), None);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn seeded_control_shortcuts_forward_every_letter_on_the_display() {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+    let plain = Held::default();
+    let ctrl = Held {
+        control: true,
+        ..plain
+    };
+    for key in VK_A..=VK_Z {
+        let letter = char::from(key as u8).to_ascii_lowercase().to_string();
+        for shift in [false, true] {
+            let held = Held { shift, ..ctrl };
+            assert_eq!(keys::name(WM_KEYDOWN, key, held), Some(letter.as_str()));
+        }
+        assert_eq!(keys::name(WM_KEYDOWN, key, plain), None);
+        let alt_gr = Held { alt: true, ..ctrl };
+        assert_eq!(keys::name(WM_KEYDOWN, key, alt_gr), None);
+        assert_eq!(keys::name(WM_SYSKEYDOWN, key, alt_gr), None);
+    }
+    let alt = Held { alt: true, ..plain };
+    assert_eq!(keys::name(WM_SYSKEYDOWN, VK_LEFT, alt), Some("ArrowLeft"));
+    assert_eq!(keys::name(WM_SYSKEYDOWN, VK_RIGHT, alt), Some("ArrowRight"));
+    for (key, name) in [
+        (VK_BROWSER_BACK, "BrowserBack"),
+        (VK_BROWSER_FORWARD, "BrowserForward"),
+    ] {
+        assert_eq!(keys::name(WM_KEYDOWN, key, ctrl), Some(name));
     }
 }

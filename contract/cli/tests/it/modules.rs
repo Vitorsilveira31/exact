@@ -90,6 +90,26 @@ export function probe() { return typeof fetch; }"#,
             "{name}"
         );
     }
+    app.write("http.ts", r#"export { fetch } from "exact:http";"#);
+    for module in ["exact:http", "./http"] {
+        app.write(
+            "app.ts",
+            &format!(
+                r#"export const grants = "net.fetch https://api.example.test";
+import {{ fetch }} from "{module}";
+export function probe() {{ return typeof fetch; }}"#
+            ),
+        );
+        let report = contract::check_path(&path);
+        assert!(report.ok, "{:?}", report.diagnostics);
+        assert!(
+            !report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.id == "grant-stateless-fetch"),
+            "{module}"
+        );
+    }
 }
 
 #[test]
@@ -122,5 +142,47 @@ fn module_call_repairs_use_the_local_alias() {
         let error = contract::compile_path(&path).unwrap_err();
         assert_eq!(error.id, id, "{error:?}");
         assert!(error.message.contains(repair), "{error:?}");
+    }
+}
+
+#[test]
+fn android_refuses_the_http_import_through_a_relative_module() {
+    let app = crate::diagnostics::App::new("android-http");
+    let path = app.write(
+        "app.contract",
+        r#"component App:
+  mutation saved as shape string
+  action persist:
+    send saved = save()
+  view:
+    button "Save" press=persist
+"#,
+    );
+    app.write("api.ts", r#"export { fetch } from "exact:http";"#);
+    let mut session = contract::CompileSession::default();
+    for spec in ["exact:http", "./api"] {
+        app.write(
+            "app.ts",
+            &format!(
+                r#"import {{ fetch }} from "{spec}";
+export const grants = "net.fetch https://api.example.test";
+export function save() {{ return fetch("https://api.example.test", "POST"); }}"#
+            ),
+        );
+        for host in ["ios", "macos", "android"] {
+            let result = session.check_target(&path, Some(host), &mut Default::default());
+            if host == "android" {
+                let errors = result.err().expect("Android has no HTTP transport");
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.id == "contract-module-target-unsupported"
+                            && e.message.contains("exact:http")),
+                    "{errors:?}"
+                );
+            } else {
+                assert!(result.is_ok(), "{host}: {:?}", result.err());
+            }
+        }
     }
 }

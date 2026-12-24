@@ -1,5 +1,6 @@
 //! Component argument capture and entry shared by ordinary and tabbed renders.
 use super::*;
+use exact_core::keyed::schedule::mark_visited;
 
 /// The frame holds the component's values. Only the outlet needs its caller's children.
 #[derive(Clone, Copy, Default)]
@@ -9,6 +10,15 @@ pub struct ComponentScope {
 }
 
 impl ComponentScope {
+    fn lazy(self, call: &exact_plan::ComponentUsesRow) -> bool {
+        !self.captured && !call.args.is_empty()
+    }
+
+    /// Slot lookup can cross a call only while its arguments or fill retain the caller.
+    pub fn links_caller(self, call: &exact_plan::ComponentUsesRow) -> bool {
+        self.lazy(call) || self.slot_arm.is_some()
+    }
+
     // The low bit marks a captured frame. Zero in the upper bits means no fill.
     pub(super) fn pack(self) -> u32 {
         self.slot_arm.map_or(0, |a| (a.0 + 1) << 1) | u32::from(self.captured)
@@ -172,9 +182,7 @@ impl Forest {
         while let Some(group) = stack.pop() {
             match group {
                 Group::Node(id) if p.node(NodesId(id)).bindings.iter().any(&test) => return true,
-                Group::Arm(id) if !store::mark_bit(&mut seen, p.arms.len(), id as usize) => {
-                    continue
-                }
+                Group::Arm(id) if !mark_visited(&mut seen, p.arms.len(), id as usize) => continue,
                 _ => {}
             }
             for child in self.tree.children(group) {
@@ -286,7 +294,7 @@ impl Forest {
                 },
             )?;
         }
-        let lazy = !scope.captured && !call.args.is_empty();
+        let lazy = scope.lazy(u);
         let link = ComponentLink {
             frame: Link {
                 frame: Enclosing {
@@ -298,7 +306,7 @@ impl Forest {
                 },
                 up: slots.chain,
             },
-            call: (lazy || scope.slot_arm.is_some()).then_some(SlotLink {
+            call: scope.links_caller(u).then_some(SlotLink {
                 def: u.def.0,
                 use_id,
                 slot_arm: scope.slot_arm.map(|a| a.0),

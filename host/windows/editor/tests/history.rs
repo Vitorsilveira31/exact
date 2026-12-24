@@ -22,6 +22,84 @@ fn splice(store: &Store) -> Edit {
 }
 
 #[test]
+fn seeded_replacement_tracks_the_original_match_and_requires_the_same_selection() -> Result<()> {
+    let s = store("a🦊a");
+    s.select_span(0..1)?;
+    let target = s.edit_target().unwrap();
+    for next in [1..2, 0..1, 3..5] {
+        assert!(!s.replace_at(&target, 0..1, "新", Some(next), 8)?);
+    }
+    assert!(!s.replace_at(&target, 0..1, "新", Some(3..4), 7)?);
+    assert_eq!(s.selection(), 0..1);
+    s.select_span(3..4)?;
+    assert!(!s.replace_at(&target, 0..1, "新", None, 8)?);
+    assert!(s.take_edits().is_empty());
+    assert_eq!(s.value()?, "a🦊a");
+    let target = s.edit_target().unwrap();
+    assert!(s.replace_at(&target, 3..4, "", Some(0..1), 5)?);
+    assert_eq!(s.selection(), 0..1);
+    assert_eq!(splice(&s).replaced, 3..4);
+    let start = s.edit_target().unwrap();
+    assert!(s.replace_at(&start, 0..1, "bb", Some(1..3), 6)?);
+    assert_eq!(s.selection(), 2..4);
+    assert_eq!(s.selected_text()?, "🦊");
+    assert_eq!(splice(&s).inserted, "bb");
+    assert!(s.undo()?);
+    assert_eq!(s.selection(), 0..1);
+    assert!(!s.replace_at(&start, 0..1, "stale", None, 16)?);
+    assert!(s.undo()?);
+    assert_eq!(s.value()?, "a🦊a");
+    assert_eq!(s.selection(), 3..4);
+    Ok(())
+}
+
+#[test]
+fn seeded_range_text_is_one_undo_and_refuses_a_stale_draft() -> Result<()> {
+    use exact_windows_editor::tsf::AfterReplacement::*;
+    let entry = store("a🦊b");
+    entry.set_limit(5);
+    entry.select_span(1..3)?;
+    for (range, text) in [
+        ([2, 3], "x"),
+        ([3, 1], "x"),
+        ([1, 3], "abcd"),
+        ([1, 3], "\r"),
+        ([1, 3], "\0"),
+    ] {
+        assert!(!entry.replace_range(0, Some(range), text, End)?);
+        assert_eq!(entry.selection(), 1..3);
+        assert!(entry.take_edits().is_empty());
+    }
+    assert!(entry.replace_range(0, None, "海\n\t", Select)?);
+    assert_eq!(splice(&entry).replaced, 1..3);
+    assert_eq!(entry.value()?, "a海\n\tb");
+    assert_eq!(entry.selection(), 1..4);
+    assert!(!entry.replace_range(0, Some([0, 5]), "old", End)?);
+    assert!(entry.undo()?);
+    assert_eq!(entry.value()?, "a🦊b");
+    assert_eq!(entry.selection(), 1..3);
+    assert_eq!(splice(&entry).revision, 2);
+    assert!(entry.redo()?);
+    assert_eq!(entry.selection(), 1..4);
+    assert_eq!(splice(&entry).revision, 3);
+    assert!(!entry.replace_range(3, Some([0, 1]), "xy", Preserve)?);
+    entry.set_limit(6);
+    assert!(entry.replace_range(3, Some([0, 1]), "xy", Preserve)?);
+    // A start on the replaced end moves to the start of the new span.
+    assert_eq!(entry.selection(), 0..5);
+    assert_eq!(splice(&entry).revision, 4);
+    assert!(entry.replace_range(4, Some([0, 256]), "7", End)?);
+    assert_eq!(entry.selection(), 1..1);
+    assert_eq!(splice(&entry).revision, 5);
+    assert!(entry.replace_range(5, Some([0, 1]), "7", Start)?);
+    assert_eq!(entry.selection(), 0..0);
+    assert!(entry.take_edits().is_empty());
+    assert!(entry.undo()?);
+    assert_eq!(entry.value()?, "xy海\n\tb");
+    Ok(())
+}
+
+#[test]
 fn seeded_history_opt_in_and_branch_discard() -> Result<()> {
     let store = store("a");
     store.insert("b")?;

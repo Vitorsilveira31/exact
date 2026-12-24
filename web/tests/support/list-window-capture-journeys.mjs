@@ -16,7 +16,7 @@ export const journeys = new Map([
   ['-unreachable-row', ['element']],
 ]);
 
-const templateText = '/*control.retry-before*//*control.retry-after*//*control.capture-node*//*control.retry-identity*/';
+const templateText = '/*control.retry-before*//*control.retry-after*//*control.capture-node*/';
 
 export function journeySource(source, selection, port) {
   if (!journeys.has(selection)) return source;
@@ -439,14 +439,12 @@ async function unreachable(page, wheel) {
   await frames(page, 6);
   const changed = await read(page), finalWait = await wait(page);
   trace('S10', { wheel, before, after, waiting, afterWheel, home, changed, finalWait });
-  const end = { pixel: 2640, row: 'row-46', inset: 0 };
-  const origin = { pixel: 0, row: 'row--20', inset: 0 };
-  check(after, end, 'the unreachable row leaves the port at its end');
+  check(after, { pixel: 2640, row: 'row-46', inset: 0 }, 'the unreachable row leaves the port at its end');
   check(waiting, true, 'the unreachable row keeps the restore open');
   check(afterWheel, !wheel, 'a wheel ends the wait');
-  check(home, wheel ? origin : end, 'Home stays at the origin after the wheel');
+  check(home, { pixel: 0, row: 'row--20', inset: 0 }, 'Home ends the wait with or without a wheel');
   check(changed, home, 'an unrelated change preserves the settled row');
-  check(finalWait, !wheel, 'the wait stays in its last state');
+  check(finalWait, false, 'an unrelated change cannot restart the wait');
 }
 
 export function registerCaptureJourneys({ withPage, changeDocument, engine }) {
@@ -457,7 +455,7 @@ export function registerCaptureJourneys({ withPage, changeDocument, engine }) {
     return withPage(port, mode, journey, selection + '-probe', setup, '', dpr);
   };
   const stamp = 'if(a!==void 0)s.heights.leading=a&&[key,...a];';
-  const retry = 'i!==state.indexed&&routeScrollWaiting===historyEntry().key&&routeScrollRestore(true);';
+  const retry = 'i!==state.indexed&&retryScroll();';
   if (!readOnly) {
     for (const [name, selection, journey, anchor, replacement, reason] of [
       ['fragment capture', '-entry-pixel', page => leaveAgain(page, false), stamp, '',
@@ -482,7 +480,7 @@ export function registerCaptureJourneys({ withPage, changeDocument, engine }) {
       const counted = 'if(window.bandRetryWork&&i!==state.indexed)window.bandRetryWork.advanced++;';
       const call = 'if(window.bandRetryWork)window.bandRetryWork.retries++;routeScrollRestore(true);';
       const replacement = counted +
-        'if(i!==state.indexed&&routeScrollWaiting===historyEntry().key){' + call + (extra ? call : '') + '}';
+        'if(i!==state.indexed&&scrollWait()){' + call + (extra ? call : '') + '}';
       return run(selection, 'development', page => quietIndex(page, 4, size), 1, undefined,
         html => once(html, retry, replacement));
     };

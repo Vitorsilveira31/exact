@@ -1,4 +1,5 @@
 //! The browser supplies the same launch and place record as the native clock.
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use crate::{plan::Plan, resource::sources::value};
 use exact_plan::{Opcode, ResourcesRow, TypeKind};
@@ -14,11 +15,10 @@ fn field_names<'a>(plan: &'a Plan, row: &ResourcesRow) -> impl Iterator<Item = &
 }
 
 pub(crate) fn elements(plan: &Plan) -> &'static str {
-    if crate::plan::has_prop(plan.view_bindings(), exact_kernel_style::PropId::Datetime) {
-        include_str!("time-element.js")
-    } else {
-        ""
-    }
+    pick(
+        crate::plan::has_prop(plan.view_bindings(), exact_kernel_style::PropId::Datetime),
+        include_str!("time-element.js"),
+    )
 }
 
 fn default_field(name: &str) -> Option<(&'static str, TypeKind)> {
@@ -53,11 +53,7 @@ pub(crate) fn admit(plan: &Plan, row: &ResourcesRow) -> Result<(), String> {
         if plan.type_(field.ty).kind != kind {
             return Err(format!(
                 "Declare exactTime().{name} as {}.",
-                if kind == TypeKind::String {
-                    "string"
-                } else {
-                    "number"
-                }
+                choose(kind == TypeKind::String, "string", "number")
             ));
         }
     }
@@ -131,11 +127,7 @@ pub(crate) fn row(plan: &Plan, row: &ResourcesRow, offset: usize) -> Result<Stri
         valid.push_str("&&");
         valid.push_str(&check);
     }
-    let input = if fields.is_empty() {
-        "()"
-    } else {
-        "(facts=platformFacts)"
-    };
+    let input = choose(fields.is_empty(), "()", "(facts=platformFacts)");
     Ok(format!("{{platform:{{read:{input}=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:{initial},enabled:{enabled},pending:false,failed:false,failure:null,active:null,gate:{gate}}}",projection.join(",")))
 }
 
@@ -149,24 +141,20 @@ pub(crate) fn sample(plan: &Plan) -> String {
     js.push_if(fields.contains("seed"), "let wallSeed;\n");
     js.push_str("function wallFacts(){");
     if plan.facts.development {
-        let values = fields
-            .iter()
-            .map(|name| {
-                let (row, field) = plan
-                    .resources
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, row)| plan.str(row.source) == SOURCE)
-                    .find_map(|(index, row)| {
-                        field_names(plan, row)
-                            .position(|field| field == name)
-                            .map(|field| (index, field))
-                    })
-                    .expect("clock field has a declaration");
-                format!("resources[{row}].value[{field}]")
-            })
-            .collect::<Vec<_>>()
-            .join(",");
+        let values = crate::resource::comma(fields.iter().map(|name| {
+            let (row, field) = plan
+                .resources
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| plan.str(row.source) == SOURCE)
+                .find_map(|(index, row)| {
+                    field_names(plan, row)
+                        .position(|field| field == name)
+                        .map(|field| (index, field))
+                })
+                .expect("clock field has a declaration");
+            format!("resources[{row}].value[{field}]")
+        }));
         js.push_str(&format!(
             "if(globalThis.exactSessionCold)return [{values}];"
         ));
@@ -181,7 +169,7 @@ pub(crate) fn sample(plan: &Plan) -> String {
         js.push_str(&crate::texts::lookup(plan));
         "resolved??tags[0]"
     } else {
-        "''"
+        "navigator.language"
     };
     let values = fields
         .iter()

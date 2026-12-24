@@ -1093,7 +1093,7 @@ component App:
         text "Start request"
       button press=startDialog testId="open-dialog":
         text "Open dialog"
-      dialog id="scheme-dialog":
+      dialog id="scheme-dialog" aria-label="Color scheme":
         input focus=focusDialog autofocus=true aria-label="Dialog input" testId="dialog-input"
       text focused.toString() testId="focused"
       text beats.toString() testId="beats"

@@ -55,8 +55,11 @@ where
         };
         #[cfg(all(target_os = "linux", feature = "desktop"))]
         let media = media_for(&plan);
-        let mut engine = CoreEngine::product(plan, session, inputs, links)?;
+        let mut engine = CoreEngine::product(plan, session, inputs, links.in_outlet::<DATA>())?;
+        engine.set_drawn_bars(true);
         configure(&mut engine);
+        #[cfg(feature = "sized-buttons")]
+        engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
         Ok(Self::mounted(
             engine,
@@ -79,6 +82,12 @@ where
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
+            #[cfg(feature = "contrast")]
+            contrast: None,
+            #[cfg(feature = "toggles")]
+            opened: None,
+            #[cfg(feature = "place")]
+            place: None,
             #[cfg(all(target_os = "linux", feature = "desktop", feature = "wall-clock"))]
             wall: None,
             #[cfg(all(target_os = "linux", feature = "activities"))]
@@ -89,11 +98,17 @@ where
             loopback: None,
             #[cfg(feature = "copy-output")]
             copy: None,
+            #[cfg(feature = "web-links")]
+            browse: None,
+            #[cfg(feature = "web-links")]
+            scheme: None,
             #[cfg(feature = "text-export")]
             export: None,
             #[cfg(feature = "desktop-audio")]
             seek: None,
             mailbox: Arc::default(),
+            #[cfg(feature = "paired-arrows")]
+            defer_replies: false,
             asked: HashMap::new(),
             calls_asked: 0,
             size,
@@ -107,11 +122,19 @@ where
             shortcut: None,
             #[cfg(all(target_os = "linux", feature = "desktop"))]
             media,
+            #[cfg(feature = "artwork")]
+            artwork: None,
             unshown: None,
             awaiting_display: false,
             presented: None,
             focus: None,
             scroll: HashMap::new(),
+            #[cfg(feature = "pointing")]
+            across: HashMap::new(),
+            #[cfg(feature = "pointing")]
+            pointing: Default::default(),
+            #[cfg(feature = "follow-end")]
+            follow: Default::default(),
             typed: HashMap::new(),
             prevented: false,
             posted: false,
@@ -119,6 +142,8 @@ where
             #[cfg(feature = "providers")]
             view_commands: Vec::new(),
             native_aim: None,
+            #[cfg(feature = "range-text")]
+            replacement: None,
             editor: None,
             blur: None,
             closed: false,
@@ -126,6 +151,9 @@ where
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),
             pictures: None,
+            #[cfg(feature = "web-reads")]
+            stills: false,
+            sampling: Default::default(),
             given: HashMap::new(),
             keyboard: None,
             typing: None,
@@ -135,6 +163,13 @@ where
             ring: true,
             slop: TOUCH_SLOP,
             pressed: None,
+            click_canceled: false,
+            #[cfg(feature = "slider")]
+            slider: None,
+            #[cfg(feature = "places")]
+            places: false,
+            #[cfg(feature = "dialogs")]
+            dialogs: Default::default(),
             contact: None,
         }
     }

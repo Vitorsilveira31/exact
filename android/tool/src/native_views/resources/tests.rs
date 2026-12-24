@@ -16,6 +16,7 @@ fn seeded_resource_inventory_refuses_replaced_files_and_unrelated_providers() {
                         data,
                         uncompressed_len: data.len(),
                         method: 0,
+                        crc: 0,
                     })
                     .unwrap();
             }
@@ -35,4 +36,21 @@ fn seeded_resource_inventory_refuses_replaced_files_and_unrelated_providers() {
         .verify(Some(&receipt), Some(b"other"))
         .is_err());
     assert!(record(b"table", Some(b"view")).verify(None, None).is_err());
+}
+
+#[test]
+fn preview_reads_only_the_declared_entries() {
+    let mut apk = crate::hybrid_fixture::build_zip(
+        &[
+            ("AndroidManifest.xml", b"manifest", 0),
+            ("resources.arsc", b"table", 0),
+            ("res/layout/card.xml", b"view", 0),
+        ],
+        false,
+    );
+    let counts = apk.len() - 14;
+    apk[counts..counts + 4].copy_from_slice(&[2, 0, 2, 0]);
+    let receipt = Receipt::preview(&apk, b"modules").unwrap();
+    assert_eq!(receipt.files.len(), 1);
+    assert!(receipt.files.contains_key("resources.arsc"));
 }

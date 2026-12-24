@@ -19,7 +19,7 @@ component App:
         text "Hover target"
       text `${hot}` testId="hover"
       text log testId="log"
-      dialog id="dialog" testId="dialog":
+      dialog id="dialog" aria-label="Focus" testId="dialog":
         if showing:
           button focus=recordFocus blur=recordBlur autofocus=true testId="child":
             text "Focused child"

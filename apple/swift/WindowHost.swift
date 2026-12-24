@@ -5,8 +5,6 @@ import UIKit
 /// Instance-owned Apple multi-window host (`LLP 1212.000` D1, D3, D4, `LLP 1212.003` D2; `P12`).
 @MainActor
 final class WindowHost {
-  static let restoreActivityType = "exact.window.restore"
-  static let openActivityType = "exact.window.open"
   static let newTargetPrefix = "exact:new:"
   var webpageOrigin: URL? =
     (Bundle.main.object(forInfoDictionaryKey: "ExactWebpageOrigin") as? String)
@@ -79,9 +77,8 @@ final class WindowHost {
       if kind == 1, let url = decodeUTF8(uPtr, uLen) {
         if UIApplication.shared.supportsMultipleScenes {
           let webURL = httpURL(for: url)
-          let activityType =
-            webURL != nil ? NSUserActivityTypeBrowsingWeb : Self.openActivityType
-          let activity = NSUserActivity(activityType: activityType)
+          let activity = NSUserActivity(
+            activityType: webURL == nil ? "exact.window.open" : NSUserActivityTypeBrowsingWeb)
           let info: [AnyHashable: Any] = [
             "exactUrl": url, "reuse": flag, "rooted": true, "epoch": epoch,
           ]
@@ -131,9 +128,10 @@ final class WindowHost {
     guard let session = view.session else { return nil }
     var len = 0
     guard let ptr = exact_session_export_nav(session, &len), len > 0 else { return nil }
-    let activity = NSUserActivity(activityType: Self.restoreActivityType)
-    activity.userInfo = ["nav": Data(bytes: ptr, count: len)]
-    activity.requiredUserInfoKeys = ["nav"]
+    let activity = NSUserActivity(activityType: "exact.window.restore")
+    let rooted = (view.window?.rootViewController as? ScreenController)?.rootedLaunch == true
+    activity.userInfo = ["nav": Data(bytes: ptr, count: len), "rooted": rooted]
+    activity.requiredUserInfoKeys = ["nav", "rooted"]
     if let target = committedTargetId { activity.targetContentIdentifier = target }
     return activity
   }
@@ -143,10 +141,9 @@ final class WindowHost {
       let data = activity.userInfo?["nav"] as? Data, !data.isEmpty
     else { return false }
     let ok = data.withUnsafeBytes {
-      guard let base = $0.bindMemory(to: UInt8.self).baseAddress else { return false }
-      return exact_session_restore_nav(session, base, data.count)
+      exact_session_restore_nav(session, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
     }
-    if ok { view.take() }
+    if ok { view.take() } else { NSLog("Exact refused saved navigation. %@", view.sessionError()) }
     return ok
   }
 }

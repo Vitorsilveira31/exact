@@ -20,6 +20,20 @@ protocol TextInputView: UIView, UITextInput {
     _ spell: UITextSpellCheckingType, _ secure: Bool
   ) -> Bool
 }
+extension TextInputView {
+  var textInputSelection: NSRange? {
+    guard let range = selectedTextRange else { return nil }
+    return NSRange(
+      location: offset(from: beginningOfDocument, to: range.start),
+      length: offset(from: range.start, to: range.end))
+  }
+  func textInputRange(_ range: NSRange) -> UITextRange? {
+    guard let start = position(from: beginningOfDocument, offset: range.location),
+      let end = position(from: start, offset: range.length)
+    else { return nil }
+    return textRange(from: start, to: end)
+  }
+}
 extension Snapshot {
   // A native editor can cross its own header cover. The scene still checks
   // modal ownership, other covers and authored inert ancestors.
@@ -103,14 +117,21 @@ extension SessionView {
   ) {}
   @inline(__always) func clearTextInputChange<T>(_ id: T) {}
   @inline(__always) func textInputChangeDraftPending<T>(_ id: T) -> Bool { false }
+  @inline(__always) func forgetMarkedRange<T>(_ input: T) {}
+  @inline(__always) func observeMarkedRange<T>(_ input: T, beforeWrite: String? = nil) {}
+  @inline(__always) func sendMarkedInput<T>(_ id: T, _ text: String, _ capture: FieldCapture)
+    -> Bool
+  { false }
   @inline(__always) func textInputFocus<T>(_ input: T, focused: Bool) {}
   @inline(__always) func clearTextInputHeldKeys<T>(_ id: T) {}
   @inline(__always) func clearTextInputPrivateCapture<T>(_ id: T) {}
   @inline(__always) func recordTextInputSink<T>(_ target: T) {}
+  private func applyControlHint<T>(_ view: NSObject, _ node: T, _ scene: Snapshot) {}
   @inline(__always) func applyTextInputHints<T>(_ id: T, _ input: TextInputView) -> Bool { false }
   @inline(__always) func textInputAlignmentFor<T>(_ id: T) -> NSTextAlignment? { nil }
   @inline(__always) func applyTextInputDirection<T>(_ id: T, _ input: TextInputView) {}
 }
+@inline(__always) private func selectionObserver<T>(_ input: T) -> TextAreaSelections? { nil }
 extension SessionView: UITextFieldDelegate {
   #if CANVAS_FIELD_EVENTS || FIELD_KEYS || ((FIELD_CHANGE || FIELD_POLICY) && CAPTURED_SHOWN) || (SCROLL && VIEWPORT)
     func textFieldDidBeginEditing(_ field: UITextField) {
@@ -150,7 +171,7 @@ extension SessionView: UITextFieldDelegate {
     func cancelFieldChange(_ id: UInt32) {
       let cancelled = cancelFieldCompletion(id)
       if changeDrafts.removeValue(forKey: id)?.owner != nil && !cancelled {
-        dirtyFields[id] = .some(nil)
+        dirtyFields[id] = (nil, .assignment)
       }
       clearCompositionCapture(id)
     }
@@ -181,7 +202,7 @@ extension SessionView: UITextFieldDelegate {
       }
       // Only the displayed revision changes. Keep the draft's authority and capture.
       shown.target.revision = snapshot.header.revision
-      dirtyFields[id] = value
+      dirtyFields[id] = (value, .input)
       deliverText(shown, value, capture: draft.capture)
     }
     func recordTextInputChangeDraft(
@@ -201,7 +222,7 @@ extension SessionView: UITextFieldDelegate {
       if !input.textInputIsEditing, let owner = snapshot.shown(target) {
         let value = readTextInput(id, input)
         let held = changeDrafts.removeValue(forKey: id)?.heldCapture
-        dirtyFields[id] = value
+        dirtyFields[id] = (value, .input)
         if let field { capture = held ?? capture.extending(field) }
         deliverText(owner, value, capture: capture)
       } else if let held = changeDrafts[id]?.heldCapture {
@@ -221,7 +242,9 @@ extension SessionView: UITextFieldDelegate {
     private func permitsEdit(_ flags: UInt32) -> Bool {
       if flags & SceneFlag.fieldPolicy == 0 { return true }
       return flags & SceneFlag.fieldReadonly == 0
-        && flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
+        // A computed value with no reader is display-only (LLP 1172.011.000 D5).
+        && (flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0
+          || flags & SceneFlag.fieldComputed == 0)
     }
     func textInputReadsValue(_ flags: UInt32) -> Bool {
       flags & SceneFlag.fieldPolicy == 0
@@ -247,6 +270,7 @@ extension SessionView: UITextFieldDelegate {
     if !composing { input.textInputText = "" }
   }
   func retireField(_ id: UInt32, _ input: TextInputView) {
+    forgetMarkedRange(input)
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     (fieldValues[id], dirtyFields[id], composingFields[id]) = (nil, nil, nil)
     fieldCompletion(input, .cancel)
@@ -259,10 +283,18 @@ extension SessionView: UITextFieldDelegate {
     worked("field-read", id)
     return input.textInputText
   }
-  func writeTextInput(_ id: UInt32, _ input: TextInputView, _ live: String, _ value: String) {
-    guard live != value else { return }
+  func writeTextInput(
+    _ id: UInt32, _ input: TextInputView, _ value: String, from known: String?, source: FieldUpdate
+  ) {
+    let live = readTextInput(id, input)
+    guard !live.utf8.elementsEqual(value.utf8) else { return }
+    let equivalent = live == value
+    // An unchanged scene leaves equivalent input alone. Never normalize an undelivered edit.
+    if equivalent && source == .input { return }
+    if equivalent || source != .assignment, known?.utf8.elementsEqual(live.utf8) == false { return }
+    observeMarkedRange(input, beforeWrite: live)
     worked("field-write", id)
-    if fieldCompletion(input, .cancel) { discardFieldDraft(id, retainingCapture: false) }
+    if !equivalent, fieldCompletion(input, .cancel) { clearTextInputChange(id) }
     if let field = input as? UITextField, field.isFirstResponder, field.delegate === self,
       listensToFieldEdits(),
       let range = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
@@ -286,7 +318,10 @@ extension SessionView: UITextFieldDelegate {
         }
       }
     } else {
+      let observer = selectionObserver(input)
+      let before = observer == nil ? nil : input.textInputSelection
       input.textInputText = value
+      if let observer, before != input.textInputSelection { observer.observe(input) }
     }
     if let field = input as? UITextField { clearUnpostedFieldCapture(field) }
     clearTextInputPrivateCapture(id)
@@ -342,30 +377,27 @@ extension SessionView: UITextFieldDelegate {
   }
   func settleFields(_ queued: Set<UInt32>) {
     guard acknowledgement == nil else { return }
-    for (id, delivered) in dirtyFields where !queued.contains(id) {
-      settleField(id, delivered)
-      fieldCompletionInputSettled(id)
+    for (id, edit) in dirtyFields where !queued.contains(id) {
+      defer { fieldCompletionInputSettled(id) }
+      worked("field-settle", id)
+      guard let field = views[id] as? TextInputView else { continue }
+      if field.markedTextRange != nil {
+        if edit.source != .assignment && edit.text != nil { dirtyFields[id] = nil }
+        continue
+      }
+      if textInputChangeDraftPending(id) && !fieldCompletion(field, .maySettleInput) { continue }
+      dirtyFields[id] = nil
+      if let field = field as? UITextField { settleFieldDelivery(id, field) }
+      guard let value = fieldValues[id] else { continue }
+      writeTextInput(id, field, value, from: edit.text, source: edit.source)
     }
-  }
-  private func settleField(_ id: UInt32, _ delivered: String?) {
-    worked("field-settle", id)
-    guard let field = views[id] as? TextInputView else { return }
-    if field.markedTextRange != nil {
-      if delivered != nil { dirtyFields[id] = nil }
-      return
-    }
-    if textInputChangeDraftPending(id) && !fieldCompletion(field, .maySettleInput) { return }
-    dirtyFields[id] = nil
-    if let field = field as? UITextField { settleFieldDelivery(id, field) }
-    guard let value = fieldValues[id] else { return }
-    let live = readTextInput(id, field)
-    guard delivered?.utf8.elementsEqual(live.utf8) != false else { return }
-    writeTextInput(id, field, live, value)
   }
   func textFieldDidChangeSelection(_ field: UITextField) {
     textInputDidChangeSelection(field)
+    selectionObserver(field)?.observe(field)
   }
   func textInputDidChangeSelection(_ field: TextInputView) {
+    observeMarkedRange(field)
     revealInputCaret(field)
     let id = UInt32(clamping: field.tag)
     fieldCompletion(field, .selection)
@@ -378,7 +410,8 @@ extension SessionView: UITextFieldDelegate {
         let composition = self.composingFields.removeValue(forKey: id)
       else { return }
       if self.dirtyFields[id] == nil {
-        self.dirtyFields[id] = .some(composition.settlementText)
+        let source: FieldUpdate = composition.atAssignment == nil ? .input : .composition
+        self.dirtyFields[id] = (composition.settlementText, source)
       }
       if let field = field as? UITextField {
         self.holdUnpostedFieldCapture(id, field, composition)
@@ -413,27 +446,24 @@ extension SessionView: UITextFieldDelegate {
   func fieldFace(_ id: UInt32) {
     guard let snapshot, let node = snapshot.node(id), let input = views[id] as? TextInputView
     else { return }
+    applyControlHint(input, node, snapshot)
     applyEditorStyle(id, input, snapshot)
     guard textInputReadsValue(node.flags) else { return }
     let value = snapshot.text(id)
     guard fieldValues[id]?.utf8.elementsEqual(value.utf8) != true else { return }
-    fieldValues[id] = value
+    let previous = fieldValues.updateValue(value, forKey: id)
     let replacesDraft = !fieldCompletion(input, .assignment)
-    if input.markedTextRange != nil {
-      let postponed = composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true
-      if postponed {
-        composingFields[id, default: FieldComposition()].atAssignment = readTextInput(id, input)
-      }
-      if replacesDraft {
-        discardFieldDraft(id, retainingCapture: postponed && input is UITextField)
-      }
-      return
+    let marked = input.markedTextRange != nil
+    let postponed = marked && composingFields[id]?.candidate?.utf8.elementsEqual(value.utf8) != true
+    if postponed {
+      composingFields[id, default: FieldComposition()].atAssignment = readTextInput(id, input)
     }
-    if replacesDraft { discardFieldDraft(id, retainingCapture: false) }
+    if replacesDraft { discardFieldDraft(id, retainingCapture: postponed && input is UITextField) }
+    if marked { return }
     if dirtyFields[id] != nil {
-      dirtyFields[id] = .some(nil)
+      dirtyFields[id]?.source = .assignment
     } else {
-      writeTextInput(id, input, readTextInput(id, input), value)
+      writeTextInput(id, input, value, from: previous, source: .assignment)
     }
   }
   @objc func edit(_ field: UITextField) {
@@ -464,6 +494,7 @@ extension SessionView: UITextFieldDelegate {
       // An edit after Reveal can contain the same draft. Only assignment or retirement clears it.
       if allowed && input.textInputIsSecure { privateFieldCaptures.insert(id) }
     #endif
+    if allowed { observeMarkedRange(input) }
     if allowed && textInputIsChangeOnly(n.flags) {
       recordTextInputChangeDraft(id, input, target, n.flags)
       return
@@ -486,9 +517,10 @@ extension SessionView: UITextFieldDelegate {
       if !marked { textInputDidChangeSelection(input) }
       if repeated { return }
     }
-    if !marked || fieldValues[id] != nil { dirtyFields[id] = delivered }
+    if !marked || fieldValues[id] != nil { dirtyFields[id] = (delivered, .input) }
     guard allowed else { return settleFields() }
     recordTextInputSink(target)
+    if marked && sendMarkedInput(id, delivered, capture) { return }
     deliverFieldInput(session, target, delivered, capture)
   }
   #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS

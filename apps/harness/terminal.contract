@@ -378,7 +378,7 @@ component Harness:
           text session.toast color="light-dark(#1a7f37, #5fd75f)" padding="0 1ch" testId="toast"
 
       // Model picker modal (inline anchors downward; fullscreen centres)
-      dialog id="models" width="60ch" height="9lh" border="thin solid light-dark(#005faf, #87afff)" padding="0 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)" testId="model-dialog":
+      dialog id="models" aria-label="Choose a model" width="60ch" height="9lh" border="thin solid light-dark(#005faf, #87afff)" padding="0 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)" testId="model-dialog":
         column width="100%" height="100%":
           text "Choose a model" font-weight=700 color="light-dark(#005faf, #87afff)"
           text "Click or press Enter · Esc to cancel" color="light-dark(#555560, #808080)"
@@ -393,7 +393,7 @@ component Harness:
                     text (m.available ? m.provider : `${m.provider} · no key`) color="light-dark(#555560, #808080)"
 
       // API key modal (password-masked, saved 0600, cancelled cleanly on Escape)
-      dialog id="keys" cancel=dropKey width="64ch" height="10lh" border="thin solid light-dark(#1a7f37, #5fd75f)" padding="0 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)" testId="key-dialog":
+      dialog id="keys" aria-label="Add an API key" cancel=dropKey width="64ch" height="10lh" border="thin solid light-dark(#1a7f37, #5fd75f)" padding="0 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)" testId="key-dialog":
         column width="100%" height="100%" gap="1lh":
           text "Add an API key" font-weight=700 color="light-dark(#1a7f37, #5fd75f)"
           text "Saved with mode 0600; never enters the transcript." color="light-dark(#555560, #808080)"

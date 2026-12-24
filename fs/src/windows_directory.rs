@@ -53,7 +53,7 @@ fn validate(file: &File, walk: Walk) -> io::Result<()> {
             "filesystem entries cannot be symlinks or reparse points; root must be a real directory",
         ));
     }
-    if matches!(walk, Walk::Selected)
+    if matches!(walk, Walk::Selected | Walk::Stream)
         && attributes & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0
     {
         return Err(refuse("document contents must be available locally"));
@@ -65,6 +65,7 @@ fn validate(file: &File, walk: Walk) -> io::Result<()> {
 enum Walk {
     App,
     Selected,
+    Stream,
     Known,
 }
 
@@ -90,7 +91,7 @@ fn attributes(file: &File) -> io::Result<FILE_ATTRIBUTE_TAG_INFO> {
     }
     Ok(info)
 }
-fn known_identity(file: &File) -> io::Result<(u64, [u8; 16])> {
+pub(crate) fn known_identity(file: &File) -> io::Result<(u64, [u8; 16])> {
     let mut info = FILE_ID_INFO::default();
     // SAFETY: a live handle and correctly sized output remain valid for the query.
     if unsafe {
@@ -104,7 +105,7 @@ fn known_identity(file: &File) -> io::Result<(u64, [u8; 16])> {
     {
         let id = info.FileId.Identifier;
         if id == [0; 16] || id == [0xff; 16] {
-            return Err(refuse("filesystem did not identify the placeholder"));
+            return Err(refuse("filesystem did not identify the file"));
         }
         return Ok((info.VolumeSerialNumber, id));
     }
@@ -212,9 +213,23 @@ fn open_encoded(
     let mut status = IO_STATUS_BLOCK::default();
     // FILE_DIRECTORY_FILE rejects FILE_OPEN_NO_RECALL. Check each
     // directory's attributes before traversing or enumerating it.
-    let recall = match walk {
-        Walk::Selected if !directory => FILE_OPEN_NO_RECALL,
-        _ => 0,
+    let (share, options) = match walk {
+        Walk::Stream => (
+            FILE_SHARE_READ | FILE_SHARE_DELETE,
+            FILE_OPEN_NO_RECALL | FILE_NON_DIRECTORY_FILE,
+        ),
+        _ => {
+            let mut flags = FILE_SYNCHRONOUS_IO_NONALERT;
+            if directory {
+                flags |= FILE_DIRECTORY_FILE;
+            } else if matches!(walk, Walk::Selected) {
+                flags |= FILE_OPEN_NO_RECALL;
+            }
+            (
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                flags,
+            )
+        }
     };
     // SAFETY: all pointers refer to live, correctly sized values; the single
     // component is resolved relative to the live parent, never a rebuilt path.
@@ -226,12 +241,9 @@ fn open_encoded(
             &mut status,
             std::ptr::null(),
             FILE_ATTRIBUTE_NORMAL,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            share,
             disposition,
-            FILE_OPEN_REPARSE_POINT
-                | recall
-                | FILE_SYNCHRONOUS_IO_NONALERT
-                | if directory { FILE_DIRECTORY_FILE } else { 0 },
+            FILE_OPEN_REPARSE_POINT | options,
             std::ptr::null(),
             0,
         )
@@ -239,7 +251,7 @@ fn open_encoded(
     // SAFETY: a successful NtCreateFile transfers ownership of a new handle.
     let file = unsafe { File::from_raw_handle(handle) };
     match walk {
-        Walk::App | Walk::Selected => {
+        Walk::App | Walk::Selected | Walk::Stream => {
             validate(&file, walk)?;
             Ok(file)
         }
@@ -351,6 +363,10 @@ impl Directory {
         let mut root = Self::native_drive(drive)?;
         root.2 = Walk::Selected;
         Ok(root)
+    }
+    pub(crate) fn stream(mut self, leaf: &str) -> io::Result<File> {
+        self.2 = Walk::Stream;
+        self.document_file(leaf)
     }
     pub(crate) fn document_read(&self, leaf: &str) -> io::Result<Vec<u8>> {
         super::fs::read_result(self.document_file(leaf)?)
@@ -699,11 +715,20 @@ mod tests {
             0
         );
         drop(file);
+        use crate::documents::open_local_stream;
+        assert!(open_local_stream(&temp.path().join("photo.png")).is_err());
+        assert!(open_local_stream(temp.path()).is_err());
         let root = crate::documents::open_local_directory(temp.path()).unwrap();
         let picked = Directory::selected(&root).unwrap();
         assert!(picked.document_read("photo.png").is_err());
         std::fs::write(temp.path().join("local.png"), b"local").unwrap();
         assert_eq!(picked.document_read("local.png").unwrap(), b"local");
+        let path = temp.path().join("local.png");
+        let held = open_local_stream(&path).unwrap();
+        std::fs::rename(&path, temp.path().join("moved.png")).unwrap();
+        std::fs::write(path, b"replacement").unwrap();
+        assert_eq!(held.metadata().unwrap().len(), 5);
+        assert!(held.set_len(0).is_err());
     }
 
     #[test]

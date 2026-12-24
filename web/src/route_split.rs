@@ -13,9 +13,71 @@ pub(crate) fn pane(plan: &Plan, site: usize) -> bool {
         && !props::has_prop(plan, site, PropId::NavigationBack)
 }
 
-fn literal<'a>(plan: &'a Plan, site: usize, property: PropId) -> Option<&'a str> {
-    let binding = props::binding(plan, site, property)?;
-    literal_value(plan, binding.expr)
+// A shared component body has no binding for the caller's visit. Only a use
+// directly in the stack supplies a pane. An intervening element owns it instead.
+pub(crate) fn visit_depth(plan: &Plan, site: &exact_plan::ComponentUsesRow) -> Option<u64> {
+    if plan.route_splits.is_empty() || site.parent.is_some() {
+        return None;
+    }
+    for (depth, (_, id)) in plan.arm_path(site.arm).enumerate() {
+        let region = plan.region(id);
+        if region.kind == exact_plan::RegionKind::Each {
+            return crate::route_scroll::entries(plan, id, false).map(|_| depth as u64);
+        }
+        if region.parent.is_some() {
+            break;
+        }
+    }
+    None
+}
+
+pub(crate) fn cold_component_key(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+    site: exact_plan::NodesId,
+) -> Option<exact_kernel_style::PropValue> {
+    use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
+    if plan.route_splits.is_empty()
+        || node.props.str(PropId::NavigationKey).is_some()
+        || crate::mode::parent(plan, &plan.node(site)).is_some()
+    {
+        return None;
+    }
+    let mut visit = false;
+    for step in runner.view_occurrences(node.id).rev() {
+        match step {
+            Component(id) => visit = visit_depth(plan, plan.component_use(id)).is_some(),
+            Row(region, Value::Number(id), _) if visit => {
+                // A slot fill has its caller's frames but a different DOM parent.
+                let stack = plan.region(region);
+                let host = crate::mode::dom_parent(plan, stack.parent, stack.arm);
+                return (node.parent.and_then(|id| runner.view_site(id)) == host)
+                    .then(|| id.to_string().into());
+            }
+            Row(..) => return None,
+        }
+    }
+    None
+}
+
+pub(crate) fn cold_shell_top(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+    covered: impl Fn(exact_plan::NodesId, Option<&str>) -> bool,
+) -> bool {
+    node.child_nodes().any(|child| {
+        let Some(site) = runner.view_site(child.id) else {
+            return false;
+        };
+        let shared = cold_component_key(plan, runner, &child, site);
+        let key = child
+            .props
+            .str(PropId::NavigationKey)
+            .or_else(|| shared.as_ref()?.as_str());
+        key.is_some() && !covered(site, key)
+    })
 }
 
 pub(crate) fn default_binding(
@@ -41,7 +103,7 @@ pub(crate) fn width(plan: &Plan, site: usize) -> Option<f64> {
     if !pane(plan, site) {
         return None;
     }
-    let width = literal(plan, site, PropId::NavigationSplit)?
+    let width = props::direct(plan, site, PropId::NavigationSplit)?
         .trim()
         .parse::<f64>()
         .ok()?;
@@ -82,7 +144,7 @@ pub(crate) fn bound(plan: &Plan) -> bool {
 }
 
 pub(crate) fn is_placeholder(plan: &Plan, site: usize) -> bool {
-    literal(plan, site, PropId::NavigationSplit) == Some("placeholder")
+    props::direct(plan, site, PropId::NavigationSplit) == Some("placeholder")
 }
 
 pub(crate) fn push_placeholder_attr(
@@ -158,7 +220,7 @@ pub(crate) fn owns_property(plan: &Plan, site: usize, property: PropId) -> bool 
         && (width(plan, site).is_some()
             || bound_width(plan, site)
             || is_placeholder(plan, site)
-            || pane(plan, site) && literal(plan, site, property) == Some("none"))
+            || pane(plan, site) && props::direct(plan, site, property) == Some("none"))
 }
 
 /// True when `site` is a route pane carrying a `navigationPresentation` binding (literal or
@@ -188,7 +250,10 @@ pub(crate) fn modal_attrs(value: &str, key: &str, role: bool) -> String {
 }
 
 /// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
-pub(crate) const MODAL_ESCAPE_JS: &str = "addEventListener('keydown',e=>{if(e.key!=='Escape'||e.defaultPrevented||r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){e.preventDefault();turn(()=>{nav=routeMove('back',nav);});}});";
+pub(crate) fn modal_escape_js(plan: &Plan) -> String {
+    let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
+    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();turn(()=>{{nav=routeMove('back',nav);}});}}}});")
+}
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).
 pub(crate) fn append_cold_modal_attrs(
@@ -228,17 +293,6 @@ fn min_query(plan: &Plan) -> String {
     format!("(min-width:{min_px}px)")
 }
 
-fn is_ancestor_route(plan: &Plan, anc: usize, mut cur: usize) -> bool {
-    while let Some(parent) = plan.routes.get(cur).and_then(|r| r.parent) {
-        let p = parent.0 as usize;
-        if p == anc {
-            return true;
-        }
-        cur = p;
-    }
-    false
-}
-
 // A cold list cannot carry HTML inert because it may open wide. Where CSS
 // interactivity is unavailable, hide focus targets without expanding rows
 // or columns that the table layout has collapsed.
@@ -254,22 +308,28 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         plan.facts.container_units.get(),
         "container-type:inline-size;",
     );
+    let sheet = !embed && !sheet_style(plan).is_empty();
+    let sheet_ex = pick(
+        sheet,
+        ",:has(+[data-route-top=true][navigationpresentation=modal])",
+    );
     if !plan.route_splits.is_empty() {
-        let mut by_min: std::collections::BTreeMap<u32, Vec<u32>> =
-            std::collections::BTreeMap::new();
-        for s in &plan.route_splits {
-            let widths = by_min.entry(threshold(s)).or_default();
-            if !widths.contains(&s.width) {
-                widths.push(s.width);
+        #[derive(Default)]
+        struct Layout {
+            widths: Vec<u32>,
+            nested: Vec<(u32, u32, u32)>,
+        }
+        let mut by_min = std::collections::BTreeMap::<_, Layout>::new();
+        for split in &plan.route_splits {
+            let layout = by_min.entry(threshold(split)).or_default();
+            if !layout.widths.contains(&split.width) {
+                layout.widths.push(split.width);
             }
         }
-        let sheet = !embed && !sheet_style(plan).is_empty();
-        let sheet_ex = sheet
-            .then_some(",:has(+[data-route-top=true][navigationpresentation=modal])")
-            .unwrap_or("");
-        let sheet_not = sheet
-            .then_some(":not(:has(+[data-route-top=true][navigationpresentation=modal]))")
-            .unwrap_or("");
+        let sheet_not = pick(
+            sheet,
+            ":not(:has(+[data-route-top=true][navigationpresentation=modal]))",
+        );
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
 [data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}"
@@ -290,7 +350,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         style.push_str(
             "}[data-route-top=false]{visibility:hidden;pointer-events:none}\
 [data-route-split-empty]{display:none}\
-[data-route-split-host],:has(>[data-route-top]){container:exact-split/inline-size;min-inline-size:0}",
+[data-route-split-host],:has(>[data-exact-visit]){container:exact-split/inline-size;min-inline-size:0}",
         );
         let resizable = has_resizable(plan);
         if resizable {
@@ -301,39 +361,29 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
             );
         }
         // Collect nested (col 0 -> col 1) split pairs for zero-CLS 3-pane cold SSR fallback.
-        let mut nested_by_min: std::collections::BTreeMap<u32, Vec<(u32, u32, u32, u32)>> =
-            std::collections::BTreeMap::new();
         for parent in &plan.route_splits {
             for child in &plan.route_splits {
                 if parent.route != child.route
-                    && is_ancestor_route(plan, parent.route.0 as usize, child.route.0 as usize)
+                    && super::declared_ancestors(plan, child.route.0 as usize)
+                        .any(|i| i == parent.route.0 as usize)
                 {
-                    let entry = nested_by_min.entry(threshold(child)).or_default();
-                    let tuple = (
-                        parent.width,
-                        threshold(parent),
-                        child.width,
-                        threshold(child),
-                    );
+                    let entry = &mut by_min.entry(threshold(child)).or_default().nested;
+                    let tuple = (parent.width, threshold(parent), child.width);
                     if !entry.contains(&tuple) {
                         entry.push(tuple);
                     }
                 }
             }
         }
-        for (min_w, widths) in by_min {
+        for (min_w, Layout { widths, nested }) in by_min {
             style.push_str(&format!("@container exact-split (min-width:{min_w}px){{"));
             for w in widths {
-                let list = format!(
-                    "[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"][data-route-top=false]"
-                );
-                let list_empty = format!(
-                    "[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"][data-route-top=true]:has(~[data-route-split-empty])"
-                );
+                let selector = format!("[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"]");
+                let list = format!("{selector}[data-route-top=false]");
+                let top = format!("{selector}[data-route-top=true]");
+                let list_empty = format!("{top}:has(~[data-route-split-empty])");
                 let detail = format!("{list}~[data-route-top=true]:not([data-route-modal])");
-                let empty = format!(
-                    "[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"][data-route-top=true]~[data-route-split-empty]"
-                );
+                let empty = format!("{top}~[data-route-split-empty]");
                 style.push_str(&format!(
                     "{list},{list_empty},{detail},{empty}{{{container}position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important}}\
 {list},{list_empty}{{visibility:visible;pointer-events:auto;inset-inline-start:var(--exact-col-offset,0px)!important;inset-inline-end:auto!important;inline-size:var(--exact-col-width,{w}px)!important}}\
@@ -341,23 +391,20 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
 {empty}{{display:block!important;inset-inline-start:var(--exact-detail-offset,{w}px)!important;inset-inline-end:0!important;inline-size:auto!important}}"
                 ));
             }
-            if let Some(pairs) = nested_by_min.get(&min_w) {
-                for &(pw, pmin, cw, cmin) in pairs {
-                    let p_sel = format!(
-                        "[data-route-list=\"{pw}\"][data-route-min=\"{pmin}\"][data-route-col=\"0\"][data-route-top=false]"
-                    );
-                    let c_sel = format!(
-                        "[data-route-list=\"{cw}\"][data-route-min=\"{cmin}\"][data-route-col=\"1\"][data-route-top=false]"
-                    );
-                    let c_top = format!(
-                        "[data-route-list=\"{cw}\"][data-route-min=\"{cmin}\"][data-route-col=\"1\"][data-route-top=true]"
-                    );
-                    let sum = pw + cw;
-                    style.push_str(&format!(
+            for (pw, pmin, cw) in nested {
+                let p_sel = format!(
+                    "[data-route-list=\"{pw}\"][data-route-min=\"{pmin}\"][data-route-col=\"0\"][data-route-top=false]"
+                );
+                let child = format!(
+                    "[data-route-list=\"{cw}\"][data-route-min=\"{min_w}\"][data-route-col=\"1\"]"
+                );
+                let c_sel = format!("{child}[data-route-top=false]");
+                let c_top = format!("{child}[data-route-top=true]");
+                let sum = pw + cw;
+                style.push_str(&format!(
                         "{p_sel}~{c_sel},{p_sel}~{c_top}:has(~[data-route-split-empty]){{inset-inline-start:var(--exact-col-offset,{pw}px)!important;inline-size:var(--exact-col-width,{cw}px)!important;visibility:visible;pointer-events:auto}}\
 {p_sel}~{c_sel}~[data-route-top=true]:not([data-route-modal]),{p_sel}~{c_top}~[data-route-split-empty]{{inset-inline-start:var(--exact-detail-offset,{sum}px)!important}}"
                     ));
-                }
             }
             style.push('}');
         }
@@ -377,13 +424,10 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     }
     // An explicitly visible child can paint and take focus inside a hidden ancestor.
     let covered = "[data-route-list][data-route-top=false]";
-    let width_ex = bound(plan).then_some("[data-route-width],").unwrap_or("");
-    let modal_ex = (!embed && !sheet_style(plan).is_empty())
-        .then_some(",:has(+[data-route-top=true][navigationpresentation=modal])")
-        .unwrap_or("");
+    let width_ex = pick(bound(plan), "[data-route-width],");
     let mut style = format!(
         "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not({width_ex}[data-route-list]{modal_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}\
+[data-route-top=false]:not({width_ex}[data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}\
 @media (width<{SPLIT_MINIMUM_PX}px){{{covered}{{{LIST_COVER}}}}}}}\
 [data-route-top=false]{{visibility:hidden}}"
     );
@@ -423,23 +467,43 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
     style
 }
 
-pub(crate) fn selected_stack<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<&'a Items> {
+pub(crate) struct SelectedTab<'a> {
+    pub router: &'a Value,
+    pub name: &'a Value,
+    pub index: usize,
+    pub stack: &'a Items,
+}
+
+pub(crate) fn selected_tab<'a>(
+    plan: &Plan,
+    runner: &'a DevStyleSnapshot,
+) -> Option<SelectedTab<'a>> {
     let slot = plan.slot(plan.router?);
-    let Value::Record(router) = runner.slot(plan.str(slot.name))? else {
+    let router = runner.slot(plan.str(slot.name))?;
+    let Value::Record(fields) = router else {
         return None;
     };
-    let [tab, Value::List(tabs), ..] = &router[..] else {
+    let [tab, Value::List(tabs), ..] = &fields[..] else {
         return None;
     };
-    tabs.iter().find_map(|value| {
+    tabs.iter().enumerate().find_map(|(index, value)| {
         let Value::Record(row) = value else {
             return None;
         };
         let [name, Value::List(stack)] = &row[..] else {
             return None;
         };
-        (name == tab).then_some(stack)
+        (name == tab).then_some(SelectedTab {
+            router,
+            name,
+            index,
+            stack,
+        })
     })
+}
+
+pub(crate) fn selected_stack<'a>(plan: &Plan, runner: &'a DevStyleSnapshot) -> Option<&'a Items> {
+    Some(selected_tab(plan, runner)?.stack)
 }
 
 fn visit_key(value: &Value) -> Option<String> {
@@ -461,15 +525,12 @@ fn visit_route_name(value: &Value) -> Option<&str> {
 
 /// Cold SSR column assignment for declarative `plan.route_splits` (`LLP 1212.002` D2).
 /// Returns `(Some((width, min_width)) if this visit is a split list column, col_index, fold_hide)`.
-pub(crate) fn cold_decl_split_info(
+fn cold_decl_split_info(
     plan: &Plan,
     runner: &DevStyleSnapshot,
     key: &str,
     embed: bool,
 ) -> Option<(Option<(u32, u32)>, usize, bool)> {
-    if plan.route_splits.is_empty() {
-        return None;
-    }
     let stack = selected_stack(plan, runner)?;
     let split_for = |r_idx: usize| {
         plan.route_splits
@@ -477,54 +538,61 @@ pub(crate) fn cold_decl_split_info(
             .find(|s| s.route.0 as usize == r_idx)
     };
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
-    let mut cols = vec![0usize; stack.len()];
-    let mut col = 0usize;
-    let mut prev_base: Option<usize> = None;
-    let mut col_owner: [Option<usize>; 3] = [None; 3];
+    let mut column = 0;
+    let mut owner = None;
+    let mut previous = None;
+    let mut found = None;
     for (i, entry) in stack.iter().enumerate() {
-        let Some(r_idx) = visit_route_name(entry).and_then(route_idx) else {
-            continue;
-        };
-        if i > 0 && col < 2 {
-            if let Some(prev) = prev_base {
-                if split_for(prev).is_some()
-                    && is_ancestor_route(plan, prev, r_idx)
-                    && col_owner[col] == Some(prev)
-                {
-                    col += 1;
-                }
+        let route = visit_route_name(entry).and_then(route_idx);
+        if let Some(index) = route {
+            // Only a column's first route can open the next column.
+            if column < 2
+                && previous == owner
+                && previous.is_some_and(|prev| {
+                    split_for(prev).is_some()
+                        && super::declared_ancestors(plan, index).any(|i| i == prev)
+                })
+            {
+                column += 1;
+                owner = None;
             }
+            owner.get_or_insert(index);
+            previous = route;
         }
-        cols[i] = col;
-        if col_owner[col].is_none() {
-            col_owner[col] = Some(r_idx);
-        }
-        prev_base = Some(r_idx);
-    }
-    let max_col = cols.iter().copied().max().unwrap_or(0);
-    for (i, entry) in stack.iter().enumerate() {
-        if visit_key(entry).as_deref() == Some(key) {
-            let is_top = i + 1 == stack.len();
-            let c = cols[i];
-            let spec = visit_route_name(entry)
-                .and_then(route_idx)
-                .and_then(split_for)
-                .filter(|_| is_top || c < max_col)
-                .map(|s| (s.width, threshold(s)));
-            let fold_hide = !embed && !is_top && spec.is_some() && c == 0 && max_col >= 2;
-            return Some((spec, c, fold_hide));
+        if found.is_none() && visit_key(entry).as_deref() == Some(key) {
+            found = Some((i + 1 == stack.len(), route.map_or(0, |_| column), route));
         }
     }
-    None
+    let (top, selected, route) = found?;
+    let spec = route
+        .filter(|_| top || selected < column)
+        .and_then(split_for)
+        .map(|s| (s.width, threshold(s)));
+    let fold_hide = !embed && !top && spec.is_some() && selected == 0 && column >= 2;
+    Some((spec, selected, fold_hide))
 }
 
+/// A covered list can still paint beside its detail at the wide breakpoint.
 pub(crate) fn append_cold_split_attrs(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    key: Option<&str>,
+    embed: bool,
     covered: bool,
-    decl_info: Option<(Option<(u32, u32)>, usize, bool)>,
     list: Option<f64>,
     attrs: &mut String,
-) {
+) -> bool {
     use std::fmt::Write;
+    let decl_info = key
+        .filter(|_| !plan.route_splits.is_empty())
+        .and_then(|key| {
+            let _ = write!(
+                attrs,
+                r#" data-exact-visit="{}""#,
+                crate::projection::escape(key)
+            );
+            cold_decl_split_info(plan, runner, key, embed)
+        });
     let _ = write!(attrs, " data-route-top=\"{}\"", !covered);
     if let Some((spec, col, fold_hide)) = decl_info {
         if let Some((w, min_w)) = spec {
@@ -532,9 +600,12 @@ pub(crate) fn append_cold_split_attrs(
         }
         let _ = write!(attrs, " data-route-col=\"{col}\"");
         attrs.push_if(fold_hide, " data-route-split-fold-hide=\"\"");
-    } else if let Some(width) = list {
+        return spec.is_some();
+    }
+    if let Some(width) = list {
         let _ = write!(attrs, " data-route-list=\"{width}\"");
     }
+    list.is_some()
 }
 
 pub(crate) fn cold_root(plan: &Plan, runner: &DevStyleSnapshot) -> Option<String> {
@@ -639,16 +710,27 @@ pub(crate) fn runtime_for(
             .iter()
             .any(|r| r.presentation != exact_plan::RoutePresentation::Push);
     js.push_str(&crate::output::split_input_js(plan));
+    // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
+    // one, and `split-tabs` releases the lists of the other stacks.
     let mut source = include_str!("route-split.js").to_owned();
-    // Inner markers (`split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
+    // Inner markers (`split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
     for (choice, selected) in [
+        // A field named style shadows its form's CSS declaration.
+        (
+            "split-form",
+            decl_split
+                && plan
+                    .view_nodes()
+                    .any(|(_, node)| crate::active::events::form(plan, &node)),
+        ),
+        ("split-tabs", super::tab_contexts(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-resize", resizable),
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),
-        ("split-inert", crate::output::plan_has_inert(plan)),
+        ("split-inert", crate::output::covered_inert(plan)),
         ("split-embed", embed),
         ("split-control", controls),
         (
@@ -659,6 +741,6 @@ pub(crate) fn runtime_for(
     ] {
         source = super::select_template(&source, choice, selected);
     }
-    js.extend(source.lines().map(str::trim));
+    js.push_script(&source);
     js
 }

@@ -84,7 +84,7 @@ impl Key {
 }
 
 /// The named keys a chord may end in, beside a single character and F1 to F35.
-const NAMED: [&str; 19] = [
+const NAMED: [&str; 21] = [
     "Enter",
     "Tab",
     "Escape",
@@ -99,6 +99,8 @@ const NAMED: [&str; 19] = [
     "End",
     "PageUp",
     "PageDown",
+    "BrowserBack",
+    "BrowserForward",
     "MediaPlay",
     "MediaPause",
     "MediaPlayPause",

@@ -1,5 +1,6 @@
 //! Local Exact Updates publication (LLP 1265.006 D4).
 use super::*;
+use exact_delivery::prepare::PlanCheck;
 
 fn refused(message: impl Into<String>) -> Outcome {
     Outcome::refused(vec![Diagnostic::new(
@@ -7,20 +8,16 @@ fn refused(message: impl Into<String>) -> Outcome {
         message.into(),
     )
     .lost("The release set could not be confirmed. After an interrupted switch, retry the approved publication.")
-    .fix(Fix::command(
-        "Inspect the release set inputs",
-        Applicability::None,
-        ["exact", "help", "push"],
-    ))])
+    .fix(crate::ops::help::step("push", "Inspect the release set inputs"))])
 }
 
 #[cfg(not(unix))]
-pub(super) fn run(_: &Request) -> Outcome {
+pub(super) fn run(_: &Request, _: Option<&dyn PlanCheck>) -> Outcome {
     refused("Local release sets require a Unix filesystem.")
 }
 
 #[cfg(unix)]
-pub(super) fn run(request: &Request) -> Outcome {
+pub(super) fn run(request: &Request, ios: Option<&dyn PlanCheck>) -> Outcome {
     let (Some(set), Some(root)) = (request.path("set"), request.string("out")) else {
         return refused("Supply --set and --out for a local origin.");
     };
@@ -47,6 +44,7 @@ pub(super) fn run(request: &Request) -> Outcome {
         &request.cwd.join(root),
         request.string("fleet-sha256"),
         expect,
+        ios,
     );
     let r = match result {
         Ok(r) => r,

@@ -41,6 +41,14 @@ function blockedScroller(blocked) {
 export class RouteNode extends Node {
   scrollLeft = 0;
   scrollTop = 0;
+  appendChild(node) {
+    this.insertBefore(node, null);
+    return node;
+  }
+  scrollTo({left, top}) {
+    this.scrollLeft = left;
+    this.scrollTop = top;
+  }
   get isConnected() { return this.document.body.contains(this); }
   setAttribute(name, value) {
     super.setAttribute(name, value);
@@ -60,6 +68,7 @@ export class RouteNode extends Node {
     for(let n=this;n;n=n.parentElement)if(n.inert||n.getAttribute('inert')!==null||n.getAttribute('hidden')!==null||n.getAttribute('aria-hidden')==='true')return n;return null;
   }
   getClientRects(){return this.closest()?[]:[{}];}
+  checkVisibility(){return !this.closest();}
   querySelectorAll(selector){
     if (selector.startsWith(':is([data-k')) {
       const sections = /^:is\(([^)]*)\):not\((.*),:scope :is\(\2\) \*\)$/.exec(selector);
@@ -216,7 +225,7 @@ else if(import.meta.main){const input=JSON.parse(readFileSync(process.argv[2])),
       if(input.visitSeeds?.[seed])return visitSeedRefusal(error,p,input.visitSeeds[seed],'hostless development');
       if(input.valueSeeds?.[seed])return valueSeedRefusal(error,seed,input.valueSeeds[seed],'hostless development');
       return error.comparison===true;
-    });
+    }, "missed hostless seed "+seed);
     console.info('hostless seed refused: '+seed);}
   // A runner that skips the launch script again is refused by the first page whose document has one.
   const s=site(input.site),file=p=>documentFor(s.table,p.scenario.entry).document;

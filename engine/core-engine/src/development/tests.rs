@@ -13,6 +13,50 @@ fn find(engine: &mut CoreEngine, id: &str) -> u32 {
     }
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn design_edits_reclaim_the_previous_projection_at_commit() {
+    let notes = Path::new("../../apps/notes").canonicalize().unwrap();
+    let app = Compiled::new(&notes.join("app.contract")).unwrap();
+    let original = app.plan().encode();
+    let mut engine = CoreEngine::compiled_for_verification(&app, 1).unwrap();
+    let mut scene = exact_scene::Snapshot::default();
+    let mut reclaims = Vec::new();
+    let mut present = |engine: &mut CoreEngine| {
+        reclaims.push(engine.table_work().unwrap().commit_reclaims);
+        let revision = engine.take_revision().unwrap().unwrap();
+        scene.apply(&revision).unwrap();
+        let h = revision.header;
+        let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+        assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    };
+
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let work = engine.take_work().pop().unwrap();
+    let reply = Reply::Response {
+        status: 200,
+        headers: Vec::new(),
+        body: br#"[{"id":1,"title":"A"}]"#.to_vec(),
+    };
+    assert_eq!(engine.deliver(&work.capability, reply), Verdict::Accepted);
+    present(&mut engine);
+
+    let file = notes.join("app.forma");
+    let source = std::fs::read_to_string(&file).unwrap();
+    for color in ["#123456", "#772233"] {
+        let mut design = contract::CompileSession::new();
+        design.set_design_overlay(Some((file.clone(), source.as_str().into())));
+        engine
+            .replay_design_token(&mut design, "note.ink", color)
+            .unwrap();
+        present(&mut engine);
+        engine.replace_design_plan(&original).unwrap();
+        present(&mut engine);
+    }
+    assert_eq!(reclaims, [0, 3, 4, 5, 6, 7]);
+}
+
 /// A design edit must leave menu choices available to the hostless runner.
 #[test]
 fn an_authored_menu_survives_a_design_edit() {
@@ -131,6 +175,7 @@ fn hostless_engines_record_clipboard_writes_and_url_requests() {
         r#"{"app":{"id":"org.example.clip","name":"Clip"},"grants":["clipboard.write"]}"#,
     )
     .unwrap();
+    assert_eq!(app.clipboard_writer().unwrap_err(), refusal);
     let app = Compiled::new(&dir.path().join("app.contract")).unwrap();
     for mut engine in [
         CoreEngine::compiled(&app, 1).unwrap(),

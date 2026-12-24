@@ -137,6 +137,9 @@ impl<const F: usize> Mutation<F> {
     // Each accepted failure gets its own action. In parallel mode only the
     // highest send number publishes its result to the shared status cells.
     fn conclude(&mut self, plan: &Plan, index: usize, seq: u64, failure: Option<Failure>) -> bool {
+        if matches!(failure, Some(Failure(Cause::Retired))) {
+            return false;
+        }
         let row = &plan.mutations[index];
         if let Some(queue) = self.completions.0.first_mut() {
             if let Some(failed) = plan.failure_action(index) {
@@ -144,7 +147,7 @@ impl<const F: usize> Mutation<F> {
                     queue.push_back(Completion {
                         seq,
                         action,
-                        error: failure.as_ref().map(|e| e.report().clone()),
+                        error: failure.as_ref().and_then(Failure::report).cloned(),
                     });
                     self.follow = true;
                 }
@@ -186,7 +189,8 @@ impl<const F: usize> Mutation<F> {
             out,
             self.failure
                 .as_ref()
-                .map(|f| f.report().to_bytes())
+                .and_then(Failure::report)
+                .map(Value::to_bytes)
                 .as_deref(),
         );
     }
@@ -217,9 +221,15 @@ impl<const F: usize> MutationChanges<F> {
 
     /// Each unsettled send is a writer of its declared refresh targets. A
     /// failure reconciles only targets whose last writer has gone.
-    fn adjust_refreshes<const S: bool, const C: bool, const M: bool, const P: bool>(
+    fn adjust_refreshes<
+        const S: bool,
+        const C: bool,
+        const M: bool,
+        const P: bool,
+        const W: usize,
+    >(
         &mut self,
-        data: &Data<S, C, M, P, F>,
+        data: &Data<S, C, M, P, F, W>,
         plan: &Plan,
         index: usize,
         delta: isize,
@@ -250,7 +260,8 @@ impl<
         const MEMBERS: bool,
         const PAGINATED: bool,
         const F: usize,
-    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F>
+        const W: usize,
+    > Data<SENDS, CALLS, MEMBERS, PAGINATED, F, W>
 {
     fn staged<'r>(
         &self,
@@ -502,9 +513,9 @@ impl<
 impl<const F: usize> MutationChanges<F> {
     /// A send starts: it is released, or, when its request cannot be assembled, it is a
     /// writer that ends failed in this turn, as a failed reply would end it.
-    fn start<const S: bool, const C: bool, const M: bool, const P: bool>(
+    fn start<const S: bool, const C: bool, const M: bool, const P: bool, const W: usize>(
         &mut self,
-        data: &Data<S, C, M, P, F>,
+        data: &Data<S, C, M, P, F, W>,
         plan: &Plan,
         index: usize,
         candidate: &mut Mutation<F>,

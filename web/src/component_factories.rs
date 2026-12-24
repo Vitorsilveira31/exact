@@ -11,6 +11,7 @@
 //! - Supports dynamic numeric/length/px/color/text/prop bindings fed by component value props
 //!   (`$p[idx]`) and def-local derives.
 
+use crate::events::Template;
 use crate::{
     census::Census,
     expr::{self, Scope},
@@ -19,9 +20,7 @@ use crate::{
     resource::quote,
 };
 use exact_kernel_style::StyleId;
-use exact_plan::{
-    BindingsRow, Code, ComponentDefsId, ComponentUsesId, DerivesId, Opcode, TypeKind,
-};
+use exact_plan::{BindingsRow, Code, ComponentUsesId, DerivesId, Opcode, TypeKind};
 
 /// Format a numeric or tint binding that reads a component prop.
 pub(crate) fn dynamic_style(
@@ -121,85 +120,11 @@ fn svg_tint_style(
         0 => None,
         1 => colors.into_values().next(),
         _ => {
-            let entries = colors
-                .into_iter()
-                .map(|(k, css)| format!("{k}:{css}"))
-                .collect::<Vec<_>>()
-                .join(",");
+            let entries =
+                crate::resource::comma(colors.into_iter().map(|(k, css)| format!("{k}:{css}")));
             Some(format!("({{{entries}}}[$p[{index}]])"))
         }
     })
-}
-
-fn def_has_slot(plan: &Plan, def_id: ComponentDefsId) -> bool {
-    plan.component_slots.iter().any(|sl| sl.def == def_id)
-}
-
-/// Emit a compiled-once component factory `_c<def_id>(k[,$p][,$a][,$s])` if not yet emitted
-/// in `census`, returning its function name.
-pub(crate) fn ensure_factory(
-    plan: &Plan,
-    def_id: ComponentDefsId,
-    scope: &Scope,
-    census: &mut Census,
-    split: bool,
-    emit_body: &mut impl FnMut(
-        &Plan,
-        exact_plan::ArmsId,
-        &mut Census,
-        &Scope,
-        bool,
-    ) -> Result<String, String>,
-) -> Result<String, String> {
-    let idx = def_id.0;
-    let name = format!("_c{idx}");
-    if census.emitted_component_defs.contains(&idx) {
-        return Ok(name);
-    }
-    census.emitted_component_defs.insert(idx);
-    let def = plan.component_def(def_id);
-    let df = plan.def_frame(def_id);
-    let has_props = def.props.len > 0;
-    let has_actions = df.is_some_and(|f| f.action_props.len > 0);
-    let has_slot = def_has_slot(plan, def_id);
-    let carrier_region = plan.arm(def.arm).region.0;
-    let mut def_scope = Scope::default();
-    def_scope.turns = scope.turns;
-    def_scope.flat = scope.flat;
-    def_scope.instances = scope.instances || df.is_some_and(|f| f.slots.len > 0);
-    def_scope.qualified_keys = scope.qualified_keys;
-    def_scope.guarded_resource = scope.guarded_resource;
-    def_scope.component_def = Some((idx, def.props.start, def.props.len, carrier_region));
-    def_scope.component_def_has_actions = has_actions;
-    def_scope.component_def_has_slot = has_slot;
-    // Push the carrier region frame so `owner_frames` / `scope.owner()` finds `def.arm`.
-    def_scope = def_scope.with(None, None, false).in_region(carrier_region);
-
-    // Emit def-local derives (if any) as local `const _d<k>=...;` bindings or lazy thunks
-    // when read inside the body; expressions evaluate them via `expr::lower` in `def_scope`.
-    let body = emit_body(plan, def.arm, census, &def_scope, split)?;
-    let timers = def_timers(plan, def_id, &def_scope, census)?;
-    // The body initializes local state, including initializers that read props.
-    let factory = if timers.is_empty() {
-        format!("return {body}")
-    } else {
-        format!("const $view={body};{timers}return $view")
-    };
-    let mut params = vec!["k"];
-    if has_props {
-        params.push("$p");
-    }
-    if has_actions {
-        params.push("$f");
-    }
-    if has_slot {
-        params.push("$s");
-    }
-    let params = params.join(",");
-    census
-        .view_functions
-        .declare_named(&name, &params, &factory);
-    Ok(name)
 }
 
 /// Each render of an instance registers its def's timers with the page clock
@@ -339,7 +264,44 @@ pub(crate) fn emit_use_call(
     let def = plan.component_def(u.def);
     let df = plan.def_frame(u.def);
     let uf = plan.use_frame(use_id);
-    let factory = ensure_factory(plan, u.def, scope, census, split, &mut emit_body)?;
+    let idx = u.def.0;
+    let factory = format!("_c{idx}");
+    let has_props = !def.props.is_empty();
+    let has_actions = df.is_some_and(|f| !f.action_props.is_empty());
+    let has_slot = plan.component_slots.iter().any(|sl| sl.def == u.def);
+    // The declaration and every call use the same three optional arguments.
+    if census.emitted_component_defs.insert(idx) {
+        let carrier_region = plan.arm(def.arm).region.0;
+        let mut def_scope = Scope::default();
+        def_scope.turns = scope.turns;
+        def_scope.flat = scope.flat;
+        def_scope.instances = scope.instances || df.is_some_and(|f| f.slots.len > 0);
+        def_scope.qualified_keys = scope.qualified_keys;
+        def_scope.guarded_resource = scope.guarded_resource;
+        def_scope.component_def = Some((idx, def.props.start, def.props.len, carrier_region));
+        def_scope.component_def_has_actions = has_actions;
+        def_scope.component_def_has_slot = has_slot;
+        // Push the carrier region frame so `owner_frames` / `scope.owner()` finds `def.arm`.
+        def_scope = def_scope.with(None, None, false).in_region(carrier_region);
+
+        // Emit def-local derives (if any) as local `const _d<k>=...;` bindings or lazy thunks
+        // when read inside the body; expressions evaluate them via `expr::lower` in `def_scope`.
+        let body = emit_body(plan, def.arm, census, &def_scope, split)?;
+        let timers = def_timers(plan, u.def, &def_scope, census)?;
+        // The body initializes local state, including initializers that read props.
+        let body = if timers.is_empty() {
+            format!("return {body}")
+        } else {
+            format!("const $view={body};{timers}return $view")
+        };
+        let mut params = String::from("k");
+        params.push_if(has_props, ",$p");
+        params.push_if(has_actions, ",$f");
+        params.push_if(has_slot, ",$s");
+        census
+            .view_functions
+            .declare_named(&factory, &params, &body);
+    }
     let key_expr = if scope.qualified_keys {
         format!(
             "JSON.stringify([...JSON.parse(k||'[]'),['u',{}]])",
@@ -348,29 +310,21 @@ pub(crate) fn emit_use_call(
     } else {
         format!("k+':u{}'", use_id.0)
     };
-    let has_props = def.props.len > 0;
-    let has_actions = df.is_some_and(|f| f.action_props.len > 0);
-    let has_slot = def_has_slot(plan, u.def);
-
     let mut call_args = vec![key_expr];
     if has_props {
-        let mut args = Vec::with_capacity(u.args.len as usize);
-        for (i, arg_id) in u.args.iter().enumerate() {
-            let expr: Code = plan.arg(arg_id).expr;
+        let args = crate::resource::comma(u.args.iter().enumerate().map(|(i, arg)| {
             let site = format!("use:{}:{i}", use_id.0);
-            let js = census.expression(plan, expr, scope, &site);
-            args.push(js);
-        }
-        call_args.push(format!("[{}]", args.join(",")));
+            census.expression(plan, plan.arg(arg).expr, scope, &site)
+        }));
+        call_args.push(format!("[{args}]"));
     }
     if has_actions {
-        let mut actions = Vec::new();
-        if let Some(uf) = uf {
-            for (i, act_id) in uf.action_args.iter().enumerate() {
-                actions.push(emit_action_prop_arg(plan, act_id, use_id, i, scope, census));
-            }
-        }
-        call_args.push(format!("[{}]", actions.join(",")));
+        let ids = uf.into_iter().flat_map(|f| f.action_args.iter());
+        let actions = crate::resource::comma(
+            ids.enumerate()
+                .map(|(i, id)| emit_action_prop_arg(plan, id, use_id, i, scope, census)),
+        );
+        call_args.push(format!("[{actions}]"));
     }
     if has_slot {
         let slot_expr = match uf.and_then(|f| f.slot_arm) {
@@ -381,14 +335,13 @@ pub(crate) fn emit_use_call(
                 let slot_body = emit_body(plan, slot_arm, census, scope, split)?;
                 if scope.flat {
                     let env = crate::shapes::environment(plan, scope);
-                    let mut params = vec!["k".to_owned()];
-                    params.extend(env.clone());
+                    let params = crate::resource::comma(
+                        std::iter::once("k").chain(env.iter().map(String::as_str)),
+                    );
                     let helper = census
                         .view_functions
-                        .declare(&params.join(","), &format!("return {slot_body}"));
-                    let mut pass = vec!["k".to_owned()];
-                    pass.extend(env);
-                    format!("()=>{helper}({})", pass.join(","))
+                        .declare(&params, &format!("return {slot_body}"));
+                    format!("()=>{helper}({params})")
                 } else {
                     format!("()=>{slot_body}")
                 }
@@ -397,7 +350,16 @@ pub(crate) fn emit_use_call(
         };
         call_args.push(slot_expr);
     }
-    Ok(format!("...{factory}({})", call_args.join(",")))
+    let call = format!("{factory}({})", call_args.join(","));
+    if let Some(depth) = crate::routes::split::visit_depth(plan, u).filter(|_| split) {
+        let visit = scope.row_item(plan, depth).ok_or("missing split visit")?;
+        let pane = census.view_functions.declare(
+            "id,rows",
+            "const top=id===routeTop()[0];return rows.map(row=>({...row,inert:!top,attrs:{...row.attrs,'data-route-top':top,'data-exact-visit':id}}))",
+        );
+        return Ok(format!("...{pane}({visit}[0],{call})"));
+    }
+    Ok(format!("...{call}"))
 }
 
 #[cfg(test)]

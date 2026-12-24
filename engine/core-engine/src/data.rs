@@ -1,10 +1,14 @@
 use super::*;
+#[cfg(not(exact_core_no_std))]
+pub mod stream;
 #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
 mod subscriptions;
 use crate::input::WindowCommit;
 use exact_core::door::DoorVerdict;
 use exact_core::CoreVerdict;
-use exact_core_plan::{host_facts::HostFacts, ActionError, Due, TicketState, WorkCapability};
+use exact_core_plan::{
+    host_facts::HostFacts, kept, ActionError, Due, TicketState, WorkCapability, WorkTarget,
+};
 use exact_plan::page::Page;
 
 #[derive(Clone, Debug)]
@@ -26,6 +30,13 @@ impl Capability {
 
 /// Products without sources link no delivery, release or replay handlers.
 pub trait DataPath {
+    #[cfg(not(exact_core_no_std))]
+    fn deliver_record(
+        &mut self,
+        stream: &mut stream::ResponseStream,
+        sequence: u64,
+        event: stream::Record<'_>,
+    ) -> Verdict;
     /// Check the owner before handing queued HTTP work to a transport in the same turn.
     fn http_owner(&self, _: &Capability) -> Option<HttpOwner<'_>> {
         None
@@ -41,25 +52,23 @@ pub trait DataPath {
         reply: Reply,
         arrival: Option<Arrival>,
     ) -> Verdict;
-    fn issued_deadline(&self) -> Option<Deadline>;
-    fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict>;
-    #[cfg(not(exact_core_no_std))]
-    fn clock_due_armed(
-        &mut self,
-        arm: &ArmedDeadline,
-        end: f64,
-        arrival: Option<Arrival>,
-    ) -> (Verdict, bool);
-    fn live_due(&mut self, arrival_ms: f64);
     fn released_http(&mut self) -> Vec<Work<Capability>>;
     fn released_calls(&mut self) -> Vec<Call<Capability>>;
     fn cancelled_work(&mut self) -> Vec<Ticket>;
-    fn work_events(&mut self) -> exact_core_plan::WorkEvents;
 }
 
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     for CoreEngine<false, EDITS, ROUTES, SELECT>
 {
+    #[cfg(not(exact_core_no_std))]
+    fn deliver_record(
+        &mut self,
+        _: &mut stream::ResponseStream,
+        _: u64,
+        _: stream::Record<'_>,
+    ) -> Verdict {
+        Verdict::UnknownCapability
+    }
     fn deliver_reply(&mut self, _: &Capability, _: Reply) -> Verdict {
         Verdict::UnknownCapability
     }
@@ -78,38 +87,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     fn replay_delivered(&mut self, _: &Capability, _: Reply, _: Option<Arrival>) -> Verdict {
         Verdict::UnknownCapability
     }
-    fn issued_deadline(&self) -> Option<Deadline> {
-        if const { SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0 } {
-            self.session_deadline()
-        } else {
-            None
-        }
-    }
-    fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
-        if const { SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0 } {
-            self.run_clock_due(by_ms)
-        } else {
-            None
-        }
-    }
-    #[cfg(not(exact_core_no_std))]
-    fn clock_due_armed(
-        &mut self,
-        arm: &ArmedDeadline,
-        end: f64,
-        arrival: Option<Arrival>,
-    ) -> (Verdict, bool) {
-        if const { SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0 } {
-            self.drive_due_with_live(end, Some((arm, arrival)), None)
-        } else {
-            (Verdict::Accepted, false)
-        }
-    }
-    fn live_due(&mut self, arrival_ms: f64) {
-        if const { SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0 } {
-            self.run_live_due(arrival_ms);
-        }
-    }
     fn released_http(&mut self) -> Vec<Work<Capability>> {
         Vec::new()
     }
@@ -119,26 +96,93 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     fn cancelled_work(&mut self) -> Vec<Ticket> {
         Vec::new()
     }
-    fn work_events(&mut self) -> exact_core_plan::WorkEvents {
-        exact_core_plan::WorkEvents::default()
-    }
 }
 
 impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
     for CoreEngine<true, EDITS, ROUTES, SELECT>
 {
-    fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
-        CoreEngine::deliver_reply(self, cap, reply)
+    #[cfg(not(exact_core_no_std))]
+    fn deliver_record(
+        &mut self,
+        stream: &mut stream::ResponseStream,
+        sequence: u64,
+        event: stream::Record<'_>,
+    ) -> Verdict {
+        stream.deliver(self, sequence, event)
     }
+    fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        let now = if cap.info.session == self.view.scene.session()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| matches!(s.work_state(cap.record), TicketState::Live))
+        {
+            self.read_live_now()
+        } else {
+            None
+        };
+        #[cfg(exact_core_no_std)]
+        let now = None;
+        let arrival = now.and_then(|t| Arrival::try_from(t).ok()?.with_observation(t).ok());
+        #[cfg(not(exact_core_no_std))]
+        if let Some(now) = now {
+            self.fire_around_reply(now, arrival);
+            if let Some(session) = self.session.as_mut() {
+                clock_arm::advance_to(session, now);
+                session.set_change_key(Some(now));
+            }
+        }
+        let verdict = self.record_reply(cap, Some(reply), now, arrival, false);
+        #[cfg(not(exact_core_no_std))]
+        if let Some(now) = now.filter(|_| verdict == Verdict::Accepted) {
+            self.fire_around_reply(now, arrival);
+        }
+        verdict
+    }
+
     #[cfg(feature = "ssr")]
     fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
-        CoreEngine::deliver_reply_with_land(self, cap, reply, false)
+        let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
+        self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
     fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
-        CoreEngine::check_reply_admitted_data(self, cap)
+        if cap.info.session != self.view.scene.session() {
+            return Err(Verdict::WrongSession);
+        }
+        let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
+            return Err(Verdict::StaleGeneration);
+        };
+        let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
+            let verdict = match session.work_state(cap.record) {
+                TicketState::Live => Verdict::Queued,
+                TicketState::Consumed => Verdict::Consumed,
+                TicketState::Cancelled => Verdict::Cancelled,
+                TicketState::Unknown => return None,
+            };
+            Some((ticket, verdict))
+        });
+        if verdict == Verdict::Queued {
+            Ok(())
+        } else {
+            Err(verdict)
+        }
     }
+
     fn http_owner(&self, cap: &Capability) -> Option<HttpOwner<'_>> {
-        self.live_http(cap)
+        self.check_reply_admitted(cap).ok()?;
+        let session = self.session.as_ref()?;
+        if !session.is_http(cap.record) {
+            return None;
+        }
+        let target = session.work_target(cap.record)?;
+        let mutation = matches!(target, exact_core_plan::WorkTarget::Mutation { .. });
+        let (name, _) = session.work_source(target);
+        Some(if mutation {
+            HttpOwner::Mutation(name)
+        } else {
+            HttpOwner::Resource(name)
+        })
     }
     #[cfg(not(exact_core_no_std))]
     fn replay_delivered(
@@ -147,29 +191,41 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
         reply: Reply,
         arrival: Option<Arrival>,
     ) -> Verdict {
-        CoreEngine::replay_deliver_reply(self, cap, reply, arrival)
+        let target = arrival.map(|a| a.observed_ms().unwrap_or(a.ms()));
+        if let Some(session) = self.session.as_mut() {
+            if let Some(now) = target {
+                clock_arm::advance_to(session, now);
+            }
+            session.set_change_key(arrival.map(|a| a.ms()));
+        }
+        self.record_reply(cap, Some(reply), target, arrival, true)
     }
-    fn issued_deadline(&self) -> Option<Deadline> {
-        self.session_deadline()
-    }
-    fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
-        self.run_clock_due(by_ms)
-    }
-    #[cfg(not(exact_core_no_std))]
-    fn clock_due_armed(
-        &mut self,
-        arm: &ArmedDeadline,
-        end: f64,
-        arrival: Option<Arrival>,
-    ) -> (Verdict, bool) {
-        self.drive_due_with_live(end, Some((arm, arrival)), None)
-    }
-    fn live_due(&mut self, arrival_ms: f64) {
-        self.run_live_due(arrival_ms);
-    }
+
     fn released_http(&mut self) -> Vec<Work<Capability>> {
-        CoreEngine::released_http(self)
+        let work = self
+            .session
+            .as_mut()
+            .map_or_else(Vec::new, |s| s.take_http());
+        let mut out = Vec::with_capacity(work.len());
+        for mut issued in work {
+            let cap = self.capability(issued.capability);
+            if !issued.work.forced {
+                self.attach_validators(&cap, &mut issued.work.request.headers);
+            }
+            out.push(Work {
+                capability: cap,
+                target: issued.work.target,
+                method: issued.work.request.method,
+                url: issued.work.request.url,
+                headers: issued.work.request.headers,
+                body: issued.work.request.body,
+                forced: issued.work.forced,
+                cacheable: issued.work.cacheable,
+            });
+        }
+        out
     }
+
     fn released_calls(&mut self) -> Vec<Call<Capability>> {
         Calls::take_calls(self)
     }
@@ -184,11 +240,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32> DataPath
             }
         }
         cancelled
-    }
-    fn work_events(&mut self) -> exact_core_plan::WorkEvents {
-        self.session
-            .as_mut()
-            .map_or_else(exact_core_plan::WorkEvents::default, |s| s.work_events())
     }
 }
 
@@ -248,27 +299,6 @@ where
             Ok(()) => Verdict::Accepted,
             Err(_) => Verdict::CommitRefused,
         }
-    }
-
-    /// Update locale, time zone, and launch seed for `t` and `exactTime`.
-    pub fn set_place(
-        &mut self,
-        locale: &str,
-        format_locale: &str,
-        time_zone: &str,
-        seed: f64,
-    ) -> Verdict {
-        let whole_seed = exact_core_plan::vocab::f64_fract_is_zero(seed);
-        if !(seed.is_finite() && seed >= 0.0 && whole_seed) {
-            return Verdict::AppRefused;
-        }
-        self.update_host_facts(|facts| {
-            facts.locale = locale.into();
-            facts.format_locale = format_locale.into();
-            facts.resolved_locale = locale.into();
-            facts.time_zone = time_zone.into();
-            facts.seed = seed;
-        })
     }
 
     fn try_update_host_facts(
@@ -437,7 +467,19 @@ where
         }
     }
 
-    fn session_deadline(&self) -> Option<Deadline> {
+    pub fn work_events(&mut self) -> exact_core_plan::WorkEvents {
+        self.session
+            .as_mut()
+            .map_or_else(exact_core_plan::WorkEvents::default, Session::work_events)
+    }
+
+    const HAS_DEADLINES: bool =
+        DATA || SELECT & (exact_core_plan::TIMERS | exact_core_plan::CARRIED) != 0;
+
+    pub fn issued_deadline(&self) -> Option<Deadline> {
+        if !Self::HAS_DEADLINES {
+            return None;
+        }
         let session = self.session.as_ref()?;
         let (at_ms, _) = session.due_for_clock(self.timing.clock.is_some())?;
         Some(Deadline {
@@ -447,8 +489,8 @@ where
         })
     }
 
-    fn run_clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
-        let first = self.session_deadline()?;
+    pub fn clock_due(&mut self, by_ms: Option<f64>) -> Option<Verdict> {
+        let first = self.issued_deadline()?;
         if by_ms.is_none() && self.timing.clock.is_some() {
             return None;
         }
@@ -488,8 +530,22 @@ where
         Some(verdict)
     }
 
-    fn run_live_due(&mut self, arrival_ms: f64) {
-        let Some(first) = self.session_deadline() else {
+    #[cfg(not(exact_core_no_std))]
+    pub fn clock_due_armed(
+        &mut self,
+        arm: &ArmedDeadline,
+        end: f64,
+        arrival: Option<Arrival>,
+    ) -> (Verdict, bool) {
+        if Self::HAS_DEADLINES {
+            self.drive_due_with_live(end, Some((arm, arrival)), None)
+        } else {
+            (Verdict::Accepted, false)
+        }
+    }
+
+    pub fn live_due(&mut self, arrival_ms: f64) {
+        let Some(first) = self.issued_deadline() else {
             return;
         };
         #[cfg(not(exact_core_no_std))]
@@ -749,30 +805,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// A read-only check for hosts cancelling work as its owning screen retires.
     /// Delivery checks the capability again before applying a reply.
     pub fn accepts_reply(&self, cap: &Capability) -> bool {
-        self.check_reply_admitted_data(cap).is_ok()
-    }
-
-    fn check_reply_admitted_data(&self, cap: &Capability) -> Result<(), Verdict> {
-        if cap.info.session != self.view.scene.session() {
-            return Err(Verdict::WrongSession);
-        }
-        let (Some(session), Some(epoch)) = (&self.session, &self.reply_epoch) else {
-            return Err(Verdict::StaleGeneration);
-        };
-        let verdict = epoch.admit(self.view.scene.session(), &cap.info, &cap.stamp, |ticket| {
-            let verdict = match session.work_state(cap.record) {
-                TicketState::Live => Verdict::Queued,
-                TicketState::Consumed => Verdict::Consumed,
-                TicketState::Cancelled => Verdict::Cancelled,
-                TicketState::Unknown => return None,
-            };
-            Some((ticket, verdict))
-        });
-        if verdict == Verdict::Queued {
-            Ok(())
-        } else {
-            Err(verdict)
-        }
+        self.check_reply_admitted(cap).is_ok()
     }
 
     /// Deliver a contiguous batch of ready replies in FIFO order before one projection pass.
@@ -786,37 +819,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .collect()
     }
 
-    pub(super) fn deliver_reply(&mut self, cap: &Capability, reply: Reply) -> Verdict {
-        #[cfg(not(exact_core_no_std))]
-        let now = if cap.info.session == self.view.scene.session()
-            && self
-                .session
-                .as_ref()
-                .is_some_and(|s| matches!(s.work_state(cap.record), TicketState::Live))
-        {
-            self.read_live_now()
-        } else {
-            None
-        };
-        #[cfg(exact_core_no_std)]
-        let now = None;
-        let arrival = now.and_then(|t| Arrival::try_from(t).ok()?.with_observation(t).ok());
-        #[cfg(not(exact_core_no_std))]
-        if let Some(now) = now {
-            self.fire_around_reply(now, arrival);
-            if let Some(session) = self.session.as_mut() {
-                clock_arm::advance_to(session, now);
-                session.set_change_key(Some(now));
-            }
-        }
-        let verdict = self.record_reply(cap, reply, now, arrival, false);
-        #[cfg(not(exact_core_no_std))]
-        if let Some(now) = now.filter(|_| verdict == Verdict::Accepted) {
-            self.fire_around_reply(now, arrival);
-        }
-        verdict
-    }
-
     #[cfg(not(exact_core_no_std))]
     fn fire_around_reply(&mut self, now: f64, arrival: Option<Arrival>) {
         let due = self.session.as_ref().and_then(|s| s.due_for_clock(true));
@@ -828,34 +830,17 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    #[cfg(not(exact_core_no_std))]
-    pub(super) fn replay_deliver_reply(
-        &mut self,
-        cap: &Capability,
-        reply: Reply,
-        arrival: Option<Arrival>,
-    ) -> Verdict {
-        let target = arrival.map(|a| a.observed_ms().unwrap_or(a.ms()));
-        if let Some(session) = self.session.as_mut() {
-            if let Some(now) = target {
-                clock_arm::advance_to(session, now);
-            }
-            session.set_change_key(arrival.map(|a| a.ms()));
-        }
-        self.record_reply(cap, reply, target, arrival, true)
-    }
-
     fn record_reply(
         &mut self,
         cap: &Capability,
-        reply: Reply,
+        reply: Option<Reply>,
         now: Option<f64>,
         arrival: Option<Arrival>,
         _replay: bool,
     ) -> Verdict {
         #[cfg(exact_engine_development)]
         let old_slots = self.dev_snapshot_slots();
-        let (verdict, writes) = self.land_reply(cap, reply, now);
+        let (verdict, writes) = self.land_reply(cap, reply, now, true);
         #[cfg(not(exact_core_no_std))]
         if let Some(session) = self.session.as_mut() {
             session.set_change_key(None);
@@ -889,114 +874,51 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
-    #[cfg(feature = "ssr")]
-    pub(super) fn deliver_reply_with_land(
-        &mut self,
-        cap: &Capability,
-        reply: Reply,
-        auto_land: bool,
-    ) -> Verdict {
-        let ticket = cap.record.ticket();
-        let (verdict, writes) = self.land_reply_mode(cap, reply, None, auto_land);
-        self.record(Cause::Deliver(ticket), verdict, writes)
-    }
-
-    pub(super) fn released_http(&mut self) -> Vec<Work<Capability>> {
-        let work = self
-            .session
-            .as_mut()
-            .map_or_else(Vec::new, |s| s.take_http());
-        let mut out = Vec::with_capacity(work.len());
-        for mut issued in work {
-            let cap = self.capability(issued.capability);
-            if !issued.work.forced {
-                if let (Some(session), Some(store)) =
-                    (self.session.as_ref(), self.kept.as_deref_mut())
-                {
-                    if let Some(exact_core_plan::WorkTarget::Resource(res_idx)) =
-                        session.work_target(issued.capability)
-                    {
-                        if !session.is_resource_current(res_idx)
-                            && exact_core_plan::kept::kept_declared(&self.plan, res_idx)
-                        {
-                            let has_cond = issued.work.request.headers.iter().any(|(k, _)| {
-                                k.eq_ignore_ascii_case("if-none-match")
-                                    || k.eq_ignore_ascii_case("if-modified-since")
-                            });
-                            if !has_cond {
-                                if let Some(args) = session.resource_asked(res_idx) {
-                                    if let Some(key) = exact_core_plan::kept::request_key_scoped(
-                                        &self.plan,
-                                        res_idx,
-                                        args,
-                                        store.image.account_key.as_deref(),
-                                    ) {
-                                        if let Some(entry) =
-                                            store.image.entry_by_key(&self.plan, res_idx, key)
-                                        {
-                                            let mut attached = false;
-                                            if let Some(etag) = &entry.etag {
-                                                issued
-                                                    .work
-                                                    .request
-                                                    .headers
-                                                    .push(("If-None-Match".into(), etag.clone()));
-                                                attached = true;
-                                            }
-                                            if let Some(lm) = &entry.last_modified {
-                                                issued
-                                                    .work
-                                                    .request
-                                                    .headers
-                                                    .push(("If-Modified-Since".into(), lm.clone()));
-                                                attached = true;
-                                            }
-                                            if attached {
-                                                store
-                                                    .conditional
-                                                    .insert(cap.info.ticket, (res_idx, key));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            out.push(Work {
-                capability: cap,
-                target: issued.work.target,
-                method: issued.work.request.method,
-                url: issued.work.request.url,
-                headers: issued.work.request.headers,
-                body: issued.work.request.body,
-                forced: issued.work.forced,
-                cacheable: issued.work.cacheable,
-            });
+    fn attach_validators(&mut self, cap: &Capability, headers: &mut Vec<(String, String)>) {
+        let (Some(session), Some(store)) = (&self.session, &mut self.kept) else {
+            return;
+        };
+        let Some(WorkTarget::Resource(i)) = session.work_target(cap.record) else {
+            return;
+        };
+        if session.is_resource_current(i)
+            || headers.iter().any(|(name, _)| {
+                name.eq_ignore_ascii_case("if-none-match")
+                    || name.eq_ignore_ascii_case("if-modified-since")
+            })
+        {
+            return;
         }
-        out
+        let Some(entry) = session
+            .resource_asked(i)
+            .and_then(|args| store.image.match_entry(&self.plan, i, args))
+        else {
+            return;
+        };
+        let before = headers.len();
+        for (name, value) in [
+            ("If-None-Match", &entry.etag),
+            ("If-Modified-Since", &entry.last_modified),
+        ] {
+            if let Some(value) = value {
+                headers.push((name.into(), value.clone()));
+            }
+        }
+        if headers.len() != before {
+            store.conditional.insert(cap.info.ticket, (i, entry.key));
+        }
     }
 
     fn land_reply(
         &mut self,
         cap: &Capability,
-        reply: Reply,
-        sampled_now: Option<f64>,
-    ) -> (Verdict, Vec<Write>) {
-        self.land_reply_mode(cap, reply, sampled_now, true)
-    }
-
-    fn land_reply_mode(
-        &mut self,
-        cap: &Capability,
-        reply: Reply,
+        reply: Option<Reply>,
         sampled_now: Option<f64>,
         auto_land: bool,
     ) -> (Verdict, Vec<Write>) {
         let mut writes = Vec::new();
         let empty = |verdict| (verdict, Vec::new());
-        if let Err(verdict) = self.check_reply_admitted_data(cap) {
+        if let Err(verdict) = self.check_reply_admitted(cap) {
             return empty(verdict);
         }
         let Some(session) = self.session.as_mut() else {
@@ -1015,53 +937,39 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .set(self.calls.ticket_visits.get() + 1 + extra);
             self.calls.settled.set(self.calls.settled.get() + 1);
         }
-        use exact_core_plan::{WorkFailure, WorkTarget};
+        use exact_core_plan::WorkFailure;
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
         let target = session.work_target(cap.record).expect("admitted ticket");
         let (source, resource) = session.work_source(target);
-        let mut invalid = false;
         let mut invalid_cause: Option<String> = None;
         let resp_headers: Vec<(String, String)> = match &reply {
-            Reply::Response { headers, .. } if http => headers.clone(),
+            Some(Reply::Response { headers, .. }) if http => headers.clone(),
             _ => Vec::new(),
         };
-        let forbids_keep = http && exact_core_plan::kept::forbids_keep(&resp_headers);
+        let forbids_keep = http && kept::forbids_keep(&resp_headers);
         let cond_kept = self
             .kept
             .as_deref_mut()
             .filter(|_| http)
             .and_then(|s| s.conditional.remove(&cap.info.ticket));
         let asked_for_kept = resource
-            .filter(|&i| http && exact_core_plan::kept::kept_declared(&self.plan, i))
+            .filter(|&i| http && kept::kept_declared(&self.plan, i))
             .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())));
-        let mut resolved_from_304: Option<(usize, [u8; 32])> = None;
+        let mut resolved_from_304 = None;
         let answer = match (http, reply) {
-            (true, Reply::Response { status, body, .. }) if (200..300).contains(&status) => {
+            (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
                 session.http_answer(cap.record, &body)
             }
-            (true, Reply::Response { status, body, .. }) => {
-                let revalidation = cond_kept.filter(|_| status == 304);
-                let matched = revalidation.and_then(|(cond_res, expected_key)| {
-                    let (_, args) = asked_for_kept.as_ref().filter(|(i, _)| *i == cond_res)?;
-                    let store = self.kept.as_deref()?;
-                    let current_key = exact_core_plan::kept::request_key_scoped(
-                        &self.plan,
-                        cond_res,
-                        args,
-                        store.image.account_key.as_deref(),
-                    )?;
-                    if current_key != expected_key {
-                        return None;
-                    }
-                    let entry = store
-                        .image
-                        .entry_by_key(&self.plan, cond_res, expected_key)?;
-                    Some((cond_res, expected_key, entry.value.clone()))
+            (true, Some(Reply::Response { status, body, .. })) => {
+                let matched = cond_kept.filter(|_| status == 304).and_then(|(i, key)| {
+                    let (_, args) = asked_for_kept.as_ref().filter(|(asked, _)| *asked == i)?;
+                    let entry = self.kept.as_ref()?.image.match_entry(&self.plan, i, args)?;
+                    (entry.key == key).then(|| (key, entry.value.clone()))
                 });
-                if let Some((cond_res, expected_key, val)) = matched {
-                    resolved_from_304 = Some((cond_res, expected_key));
-                    Ok(val)
+                if let Some((key, value)) = matched {
+                    resolved_from_304 = Some(key);
+                    Ok(value)
                 } else {
                     let row = self.plan.fetch_named(source).expect("declared HTTP source");
                     let origin = self.plan.str(row.origin);
@@ -1076,7 +984,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     Err(WorkFailure::new("error", &message, &reason))
                 }
             }
-            (true, Reply::Failed { kind, message }) => {
+            (true, Some(Reply::Failed { kind, message })) => {
                 let code = match kind {
                     FailureKind::Network => "offline",
                     FailureKind::Timeout => "timeout",
@@ -1085,10 +993,15 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 Err(WorkFailure::new(code, &message, ""))
             }
-            (false, Reply::Called(Err(error))) => {
+            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+            (false, None) if matches!(target, WorkTarget::Mutation { .. }) => {
+                Err(WorkFailure::retired())
+            }
+            (_, None) => return empty(Verdict::ReplyRefused),
+            (false, Some(Reply::Called(Err(error)))) => {
                 Err(WorkFailure::new(error.failure_code(), &error.message, ""))
             }
-            (false, Reply::Called(Ok(bytes))) => {
+            (false, Some(Reply::Called(Ok(bytes)))) => {
                 let ty = session
                     .call_type(cap.record)
                     .expect("live source signature");
@@ -1100,7 +1013,6 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     None => Err(WorkFailure::page_limit()),
                     Some(Ok(value)) if value.conforms(&self.plan, ty) => Ok(value),
                     Some(other) => {
-                        invalid = true;
                         let seen = other.map_or_else(
                             |e| e.to_string(),
                             |v| {
@@ -1117,8 +1029,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
             }
-            (_, other) => {
-                invalid = true;
+            (_, Some(other)) => {
                 let why: String = if !http {
                     format!("{source} is an app call; {other:?} is not its answer")
                 } else {
@@ -1151,84 +1062,53 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 });
             }
             Err(error) => {
-                let reason = if invalid {
-                    if let Some(why) = invalid_cause {
-                        #[cfg(not(exact_core_no_std))]
-                        self.calls.refusals.insert(cap.info.ticket, why.clone());
-                        refusal::Reason::Message(why)
-                    } else {
-                        refusal::Reason::delivery(None, error).0
-                    }
-                } else {
-                    refusal::Reason::delivery(None, error).0
-                };
+                if let Some(why) = invalid_cause {
+                    return empty(self.invalid_reply(cap, why));
+                }
+                let reason = refusal::Reason::delivery(None, error).0;
                 self.log.refused.push((self.recorded(), reason));
-                return empty(if invalid {
-                    Verdict::ReplyRefused
-                } else {
-                    Verdict::CommitRefused
-                });
+                return empty(Verdict::CommitRefused);
             }
         };
-        if let Some(answer) = value.as_ref().filter(|_| http && receipt.answer_committed) {
-            if let Some((res_idx, args)) = asked_for_kept {
-                if forbids_keep {
-                    // `Cache-Control: no-store` or `Vary: *` forbids storage AND scrubs any stale
-                    // on-disk entry for this resource (`LLP 1240.004` D2).
-                    if let Some(store) = self.kept.as_deref_mut() {
-                        if store.image.remove_resource(&self.plan, res_idx) {
-                            store.dirty = true;
-                        }
-                    }
-                } else if let Some((cond_res, expected_key)) = resolved_from_304 {
-                    if cond_res == res_idx {
-                        if let Some(store) = self.kept.as_deref_mut() {
-                            if store.image.update_validators(
-                                &self.plan,
-                                res_idx,
-                                expected_key,
-                                &resp_headers,
-                            ) {
-                                store.dirty = true;
-                            }
-                        }
-                    }
-                } else {
-                    let account_key = self
-                        .kept
-                        .as_deref()
-                        .and_then(|s| s.image.account_key.as_deref());
-                    if let Some(key) = exact_core_plan::kept::request_key_scoped(
+        let committed = value.as_ref().filter(|_| receipt.answer_committed);
+        if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
+            if forbids_keep {
+                // A no-store or Vary: * reply also scrubs any stale disk entry (LLP 1240.004 D2).
+                if let Some(store) = &mut self.kept {
+                    store.dirty |= store.image.remove_resource(&self.plan, i);
+                }
+            } else if let Some(key) = resolved_from_304 {
+                if let Some(store) = &mut self.kept {
+                    store.dirty |= store
+                        .image
+                        .update_validators(&self.plan, i, key, &resp_headers);
+                }
+            } else {
+                let account = self
+                    .kept
+                    .as_ref()
+                    .and_then(|s| s.image.account_key.as_deref());
+                if let Some(key) = kept::request_key_scoped(&self.plan, i, &args, account) {
+                    let (etag, modified) = kept::extract_validators(&resp_headers);
+                    let store = self.kept.get_or_insert_with(Default::default);
+                    store.dirty |= store.image.record_with_validators(
                         &self.plan,
-                        res_idx,
-                        &args,
-                        account_key,
-                    ) {
-                        let (etag, last_modified) =
-                            exact_core_plan::kept::extract_validators(&resp_headers);
-                        let store = self
-                            .kept
-                            .get_or_insert_with(|| Box::new(KeptStore::default()));
-                        if store.image.record_with_validators(
-                            &self.plan,
-                            res_idx,
-                            key,
-                            answer.clone(),
-                            etag,
-                            last_modified,
-                        ) {
-                            store.dirty = true;
-                        }
-                    }
+                        i,
+                        key,
+                        answer.clone(),
+                        etag,
+                        modified,
+                    );
                 }
             }
         }
         let mut resource_write = None;
-        if let Some(answer) = value.as_ref().filter(|_| !http && receipt.answer_committed) {
+        if let Some(answer) = committed.filter(|_| !http) {
+            let mut value = String::new();
             let landed = match target {
-                WorkTarget::Member { family, .. } => {
-                    session.member_call_write(family).map(|v| (family, v))
-                }
+                WorkTarget::Member { family, .. } => session
+                    .member_call_write(family, &mut value)
+                    .then_some(family),
                 // A page reply belongs to the chain. It is never a scalar slot write.
                 WorkTarget::Resource(index)
                     if SELECT & exact_core_plan::PAGINATED != 0
@@ -1239,14 +1119,12 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 {
                     None
                 }
-                _ => resource.map(|i| (i, answer)),
+                _ => resource.inspect(|_| exact_core_plan::untyped(answer, &mut value)),
             };
-            if let Some((index, value)) = landed {
-                let mut text = String::new();
-                exact_core_plan::untyped(value, &mut text);
+            if let Some(index) = landed {
                 resource_write = Some(Write {
                     slot: self.plan.str(self.plan.resources[index].name).into(),
-                    value: text,
+                    value,
                     source: None,
                 });
             }
@@ -1255,25 +1133,25 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         writes.extend(resource_write);
         let windows = self.project_changes(&receipt.writes, false);
         self.apply_changes(windows);
-        let verdict = if invalid {
-            if let Some(why) = invalid_cause {
-                #[cfg(not(exact_core_no_std))]
-                self.calls.refusals.insert(cap.info.ticket, why.clone());
-                self.log
-                    .refused
-                    .push((self.recorded(), refusal::Reason::Message(why)));
-            }
-            Verdict::ReplyRefused
+        let verdict = if let Some(why) = invalid_cause {
+            self.invalid_reply(cap, why)
+        } else if let Some((action, error)) = receipt.refused {
+            let (reason, verdict) = refusal::Reason::delivery(action, error);
+            self.log.refused.push((self.recorded(), reason));
+            verdict
         } else {
-            receipt
-                .refused
-                .map_or(Verdict::Accepted, |(action, error)| {
-                    let (reason, verdict) = refusal::Reason::delivery(action, error);
-                    self.log.refused.push((self.recorded(), reason));
-                    verdict
-                })
+            Verdict::Accepted
         };
         (verdict, writes)
+    }
+
+    fn invalid_reply(&mut self, _cap: &Capability, why: String) -> Verdict {
+        #[cfg(not(exact_core_no_std))]
+        self.calls.refusals.insert(_cap.info.ticket, why.clone());
+        self.log
+            .refused
+            .push((self.recorded(), refusal::Reason::Message(why)));
+        Verdict::ReplyRefused
     }
 
     /// Update or clear one `exactSurface(name)` JSON record.

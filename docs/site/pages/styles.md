@@ -60,7 +60,7 @@ A state block restyles an element while it is in that state. Write it in a style
 | `:active` | The element is pressed. | `background-color`, `color`, `cursor`, `opacity`, `scale` |
 | `:disabled`, `:checked` | `disabled` is true, or `checked`, `aria-checked`, `aria-selected` or `aria-pressed` is true. | `background-color`, `color`, `border-color`, `opacity`, `box-shadow`, `-exact-tint-color` |
 
-`:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
+On the web, `:hover` rows apply only on a device whose pointer can hover, so a tap on a phone doesn't leave them on. `:hover` and `:focus-visible` rows are literals. `:focus`, a combined state such as `:hover:active`, and a second block for the same state are refused (`syntax-state`).
 
 ```contract
 style Tool:
@@ -151,7 +151,7 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor:
+      dialog id="editor" class=Editor aria-label="Edit draft":
         input aria-label="Draft"
 ```
 
@@ -209,6 +209,21 @@ With that token in `app.forma` and a template SVG at `assets/icons/split.svg`, t
 | `symbol:icon.<name>` with an `svg` | Yes | Yes | Yes | Yes | Yes |
 | `symbol:sf/<name>` with no matching icon or role | Refused | Yes | Yes | Not yet | Refused |
 
+### Scale a symbol and badge with Dynamic Type
+
+Set `font` on the `row` because a font on `text` alone leaves its siblings unchanged. Leave `width` and `height` off the symbol so it takes its natural size from the row’s font size and weight.
+
+```contract
+component App:
+  view:
+    row font="-exact-headline" gap=8 align-items="center":
+      image "symbol:mail" aria-hidden=true
+      text "Unread mail"
+      view width="1em" height="1em" border-radius="0.5em" background-color="AccentColor"
+```
+
+From the default to the largest text size on iOS 27.3, the `1em` badge grows from 17 to 53 points with `-exact-headline` and from 12 to 43 with `-exact-caption1`.
+
 ## Safe areas and layout regions
 
 `env()` reads an inset that the host reports. Use it alone, or inside `calc()` or `max()`. `<edge>` is `top`, `right`, `bottom` or `left`.
@@ -244,6 +259,8 @@ component App:
 ```
 
 This app passes `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 and later report each region (earlier iOS versions fall back to the safe area). Android reports the window's insets as the safe area. On a host that reports no regions, every region is the safe area.
+
+On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
 
 ## Foldables
 

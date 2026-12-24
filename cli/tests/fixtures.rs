@@ -280,8 +280,13 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
 fn every_cli_id_is_produced_by_its_fixture() {
     let mut failures = Vec::new();
     let mut emitted = BTreeSet::new();
-    // Only the Unix APK builder can emit a build.android-refused diagnostic.
-    let supported = |name: &str| !cfg!(windows) || name != "build.android-refused";
+    let supported = |name: &str| match name {
+        "build.android-refused" => !cfg!(windows), // Injects Unix shell builder stderr.
+        // Windows refuses an iOS build before stamping it.
+        "build.stamp-refused" => !cfg!(windows),
+        "build.entitlements-conflict" => cfg!(target_os = "macos"),
+        _ => true,
+    };
     for entry in ENTRIES
         .iter()
         .filter(|e| e.layer == "cli" && supported(e.id.name))

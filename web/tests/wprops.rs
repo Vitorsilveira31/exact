@@ -64,7 +64,8 @@ fn wprops_publication() {
 }
 #[test]
 fn wprops_symbol_refusal_names_missing_licensed_art() {
-    let (_, result) = build("component Symbols\n  view\n    image \"symbol:sf/flag.checkered\"\n");
+    let (_, result) =
+        build("component Symbols\n  view\n    image \"symbol:sf/flag.checkered\" alt=\"Finish\"\n");
     assert_ne!(result.exit_code, 0);
     let licensed = format!("{:?}", result.findings).contains("licensed");
     assert_eq!(
@@ -196,10 +197,26 @@ fn wprops_feature_costs_hold_their_ratchets() {
 
 #[test]
 fn wprops_static_repeated_references_are_scoped() {
-    let source="component StaticRefs\n  view\n    column\n      for value in [1,2] key=value\n        column\n          button aria-controls=\"details\"\n            text \"Details\"\n          text `${value}` id=\"details\"\n";
-    let (temp, result) = build(source);
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    let source = r#"component StaticRefs:
+  view:
+    column:
+      for value in [1,2] key=value:
+        column:
+          button aria-controls="details":
+            text "Details"
+          text `${value}` id="details"
+"#;
+    let render = |source: &str| {
+        let (temp, result) = build(source);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        std::fs::read_to_string(temp.path().join("site/index.html")).unwrap()
+    };
+    let html = render(source);
+    let folded = source.replace(
+        r#"id="details""#,
+        r#"id=(" DETAILS ".trim().toLowerCase())"#,
+    );
+    assert_eq!(render(&folded), html);
     assert!(!html.contains("<script"));
     let ids: Vec<_> = html
         .split(" id=\"")
@@ -240,13 +257,17 @@ component App:
     n = 75
   view:
     column width=viewport.width:
-      image choose(n) width=100 height=30 testId="art"
+      image choose(n) alt="Sky" width=100 height=30 testId="art"
       button "Grow" press=grow
 "#,
     );
     let (temp, result) = publish(temp, false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    // The standalone icon needs only the original two-argument helper.
+    let start = html.find("function $symbolRow(").unwrap();
+    let helper = html[start..].split_once("\n}\n").unwrap().0;
+    assert!(helper.len() + 3 <= 679, "{helper}");
     for path in ["M2 2H22V22H2Z", "M12 2L22 22H2Z"] {
         assert!(html.contains(path), "{path}");
     }
@@ -322,7 +343,7 @@ component App:
     role = "refresh"
   view:
     column width=viewport.width:
-      image choose(n) width=100 height=30 testId="art"
+      image choose(n) alt="Sky" width=100 height=30 testId="art"
       image `symbol:${role}` alt="symbol:trash"
       text "else patch(node,row.children);"
       button "Grow" press=grow
@@ -366,6 +387,25 @@ fn wprops_live_symbol_rows_publish() {
     if let Some(out) = std::env::var_os("EXACT_WPROPS_LIVE_SYMBOL_PAGE") {
         std::fs::write(out, html).unwrap();
     }
+}
+
+#[test]
+fn wprops_live_symbol_rows_publish_beside_a_blur_handler() {
+    let source = include_str!("../../apps/web-fixture/wprops/symbols-live.contract")
+        .replace(
+            "  action refresh:\n",
+            "  state note = \"\"\n  action left:\n    changed = false\n  action refresh:\n",
+        )
+        .replace(
+            "      button \"Refresh symbol\"",
+            "      input value=note blur=left aria-label=\"Note\"\n      button \"Refresh symbol\"",
+        );
+    assert!(source.contains("blur=left") && source.contains("action left"));
+    let (temp, result) = build(&source);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    assert_eq!(html.matches("else if(row.attrs['data-symbol'])").count(), 1);
+    assert!(html.contains("else patchRows(node,row.children);"));
 }
 #[test]
 #[ignore = "hourly: wprops symbol delivery compares inline and sprite"]
@@ -462,7 +502,7 @@ fn wprops_repeated_alerts_publish() {
 }
 #[test]
 fn wprops_raster_tint_keeps_its_named_mask_dependency() {
-    for source in ["component Raster\n  view\n    image \"/first.svg\" width=40 height=20 -exact-tint-color=\"#ff0000\"\n".to_string(),include_str!("../../apps/web-fixture/wprops/images.contract").replace("alt=\"Product\"","alt=\"Product\" -exact-tint-color=\"#ff0000\"")] {
+    for source in ["component Raster\n  view\n    image \"/first.svg\" alt=\"Photo\" width=40 height=20 -exact-tint-color=\"#ff0000\"\n".to_string(),include_str!("../../apps/web-fixture/wprops/images.contract").replace("alt=\"Product\"","alt=\"Product\" -exact-tint-color=\"#ff0000\"")] {
         let (_,result)=build(&source);
         assert_ne!(result.exit_code,0);
         assert!(format!("{:?}",result.findings).contains("template image mask"));
@@ -602,7 +642,7 @@ fn wprops_prose_projects_in_both_publications() {
 #[test]
 #[ignore = "hourly: wprops literal marker text does not link image code"]
 fn wprops_literal_marker_text_does_not_link_image_code() {
-    for image in ["", "      image \"/first.svg\"\n"] {
+    for image in ["", "      image \"/first.svg\" alt=\"\"\n"] {
         let source = include_str!("../../apps/web-fixture/wprops/references.contract");
         let anchor = "\n    column:\n";
         assert_eq!(source.matches(anchor).count(), 1);

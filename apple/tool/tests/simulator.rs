@@ -77,20 +77,34 @@ fn named(name: &str, result: Check, cases: &mut Vec<Value>) {
     cases.push(json!({"name": name, "pass": error.is_none(), "error": error}));
 }
 
-fn label_matches_scene(tree: &Value) -> Check {
-    let node = &tree["sessions"][0]["nodes"][0];
+fn label_frame(node: &Value, scale: &Value) -> Check {
     check(
         node["class"] == "UILabel" && node["text"] == "Hello world",
         "tree has no hello label",
     )?;
+    let scale = scale
+        .as_f64()
+        .filter(|s| *s > 0.)
+        .ok_or("invalid screen scale")?;
+    let mut expected = rect(&node["sceneFrame"])?;
+    // The backing must contain the last line on a whole number of display pixels.
+    expected[3] = (expected[3] * scale).ceil() / scale;
+    let actual = rect(&node["frame"])?;
     check(
-        node["sceneFrame"] == node["frame"],
-        "label frame differs from the scene",
-    )?;
-    check(
-        tree["sessions"][0]["revision"] == 1,
-        "first revision is not 1",
-    )?;
+        actual == expected,
+        &format!("label frame {actual:?}, expected {expected:?} at {scale}x"),
+    )
+}
+
+fn first_label(tree: &Value) -> Check {
+    let session = &tree["sessions"][0];
+    check(session["revision"] == 1, "first revision is not 1")?;
+    label_frame(&session["nodes"][0], &tree["scale"])
+}
+
+fn label_matches_scene(tree: &Value) -> Check {
+    first_label(tree)?;
+    let node = &tree["sessions"][0]["nodes"][0];
     let source = fs::read_to_string(root().join("apps/hello/app.contract")).unwrap();
     let start = source.find("text \"Hello world\"").unwrap();
     check(
@@ -102,7 +116,7 @@ fn label_matches_scene(tree: &Value) -> Check {
 
 #[test]
 fn missing_or_shifted_development_ranges_are_refused() {
-    let mut tree = json!({"sessions": [{"revision": 1, "nodes": [{"class": "UILabel", "text": "Hello world", "sceneFrame": [0,0,1,1], "frame": [0,0,1,1], "why": {"refusal":"AppRefused"}}]}]});
+    let mut tree = json!({"scale": 3, "sessions": [{"revision": 1, "nodes": [{"class": "UILabel", "text": "Hello world", "sceneFrame": [0,0,1,1], "frame": [0,0,1,1], "why": {"refusal":"AppRefused"}}]}]});
     assert!(label_matches_scene(&tree).is_err());
     let source = fs::read_to_string(root().join("apps/hello/app.contract")).unwrap();
     let start = source.find("text \"Hello world\"").unwrap();
@@ -116,8 +130,28 @@ fn missing_or_shifted_development_ranges_are_refused() {
     assert!(label_matches_scene(&tree).is_err());
 }
 
+#[test]
+fn only_the_label_height_rounds_up_to_the_display_grid() {
+    let mut label =
+        json!({"class":"UILabel", "text":"Hello world", "sceneFrame":[0,0,40,20.328125]});
+    for scale in [2, 3] {
+        let height = if scale == 2 { 20.5 } else { 61. / 3. };
+        label["frame"] = json!([0, 0, 40, height]);
+        label_frame(&label, &json!(scale)).unwrap();
+        for wrong in [20.328125, 20., 21.] {
+            label["frame"][3] = json!(wrong);
+            assert!(label_frame(&label, &json!(scale)).is_err());
+        }
+        label["frame"] = json!([0, 0, 41, height]);
+        assert!(label_frame(&label, &json!(scale)).is_err());
+    }
+}
+
 fn rect(value: &Value) -> Check<[f64; 4]> {
-    let a = value.as_array().ok_or("missing frame")?;
+    let a = value
+        .as_array()
+        .filter(|a| a.len() == 4)
+        .ok_or("expected four frame coordinates")?;
     let mut r = [0.; 4];
     for (i, item) in r.iter_mut().enumerate() {
         *item = a

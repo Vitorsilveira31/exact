@@ -658,6 +658,8 @@ fn virtual_list_padding_follows_the_presenter_with_shared_metrics() {
             (Host::UIKit, Column::Web, vertical),
             (Host::AppKit, Column::Web, vertical),
             (Host::AppKit, Column::Ios, vertical),
+            (Host::AndroidCanvas, Column::Web, vertical),
+            (Host::AndroidHybrid, Column::Web, vertical),
             (Host::Portable, Column::Web, false),
             (Host::Portable, Column::Ios, vertical),
         ] {
@@ -1056,7 +1058,7 @@ fn rows_showing_one_large_string_are_bounded_together() {
 }
 
 #[test]
-fn zero_row_insets_require_exact_values_on_every_eager_branch() {
+fn row_insets_require_exact_values_on_every_eager_branch() {
     let source = r#"component App:
   state on = true
   view:
@@ -1070,6 +1072,13 @@ fn zero_row_insets_require_exact_values_on_every_eager_branch() {
             .unwrap()
             .missing
     };
+    let padding = source.replace(
+        r#"padding-top="0%""#,
+        r#"padding=(on ? "8px 0 8px 4px" : "8px 12px")"#,
+    );
+    exact_core_link::emit(&compile(&padding)).unwrap();
+    let percent = missing(&padding.replace("8px", "8%"));
+    assert_eq!(percent.get("list.row-percentage-inset"), Some(&2));
     for candidate in [
         source.replace(r#""0%""#, r#""1%""#),
         source.replace(r#""0%""#, r#"(on ? "0%" : "1%")"#),

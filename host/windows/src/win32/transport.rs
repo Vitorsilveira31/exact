@@ -1,7 +1,7 @@
 //! The window owns the system session across changes of decoder.
 use super::playback::{button, Status};
 use super::{Held, Input, Message, Port, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use windows::{
     core::{factory, h, Result},
     Foundation::TypedEventHandler,
@@ -17,10 +17,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 pub(super) const UPDATE: u32 = WM_APP + 8;
 
 pub(super) fn publish(hwnd: usize, slot: Option<&Mutex<Status>>, paused: Option<bool>) {
+    notify(hwnd, slot, |s| s.publish(paused));
+}
+
+pub(super) fn minimize(port: &Port, minimized: bool) {
+    notify(port.hwnd as usize, port.targets.playback.as_deref(), |s| {
+        s.minimize(minimized)
+    });
+}
+
+fn notify(hwnd: usize, slot: Option<&Mutex<Status>>, change: impl FnOnce(&mut Status) -> bool) {
     let Some(slot) = slot else { return };
-    let post = slot.lock().unwrap().publish(paused);
+    let post = change(&mut slot.lock().unwrap());
     if post && unsafe { PostMessageW(hwnd as _, UPDATE, 0, 0) } == 0 {
-        *slot.lock().unwrap() = Status::default();
+        let mut status = slot.lock().unwrap();
+        status.take();
+        status.failed();
     }
 }
 
@@ -28,15 +40,17 @@ pub(super) struct Panel {
     controls: Controls,
     token: Option<i64>,
     route: Option<Arc<Sender<Message>>>,
+    navigation: Weak<()>,
 }
 
 impl Panel {
     fn open(port: &Port) -> Result<Self> {
         let interop = factory::<Controls, ISystemMediaTransportControlsInterop>()?;
-        let mut panel = Self {
+        let panel = Self {
             controls: unsafe { interop.GetForWindow(HWND(port.hwnd))? },
             token: None,
             route: None,
+            navigation: Weak::new(),
         };
         let controls = &panel.controls;
         controls.SetIsEnabled(false)?;
@@ -47,20 +61,38 @@ impl Panel {
         display.SetType(MediaPlaybackType::Music)?;
         display.MusicProperties()?.SetTitle(h!("Player"))?;
         display.Update()?;
+        Ok(panel)
+    }
 
+    fn connect(&mut self, port: &Port, navigation: Weak<()>) -> Result<()> {
+        if self.token.is_some() && self.navigation.ptr_eq(&navigation) {
+            return Ok(());
+        }
+        self.route = None;
+        if let Some(token) = self.token.take() {
+            self.controls.RemoveButtonPressed(token)?;
+        }
+        self.navigation = navigation.clone();
+        let tracks = navigation.strong_count() != 0;
+        self.controls.SetIsNextEnabled(tracks)?;
+        self.controls.SetIsPreviousEnabled(tracks)?;
         let targets = port.targets.clone();
-        let tx = Arc::downgrade(panel.route.insert(Arc::new(port.tx.clone())));
+        let tx = Arc::downgrade(self.route.insert(Arc::new(port.tx.clone())));
         let handler = TypedEventHandler::<Controls, Pressed>::new(move |_, args| {
             if let (Some(args), Some(tx)) = (args.as_ref(), tx.upgrade()) {
-                if let Some(key) = button(args.Button()?) {
+                if let Some(key) = button(args.Button()?, tracks) {
                     let stroke = Input::Stroke(key, Held::default(), false);
-                    let _ = tx.try_send(targets.capture(stroke));
+                    let mut event = targets.capture(stroke);
+                    if matches!(key, "MediaTrackNext" | "MediaTrackPrevious") {
+                        event.navigation = Some(navigation.clone());
+                    }
+                    let _ = tx.try_send(event);
                 }
             }
             Ok(())
         });
-        panel.token = Some(controls.ButtonPressed(&handler)?);
-        Ok(panel)
+        self.token = Some(self.controls.ButtonPressed(&handler)?);
+        Ok(())
     }
 }
 
@@ -80,11 +112,17 @@ impl Drop for Panel {
 }
 
 pub(super) fn update(panel: &mut Option<Panel>, port: &Port) {
-    let slot = port.targets.playback.as_ref();
-    let pending = slot.and_then(|s| s.lock().unwrap().take());
-    let Some(paused) = pending else { return };
+    let Some(slot) = &port.targets.playback else {
+        return;
+    };
+    let (paused, navigation) = {
+        let mut status = slot.lock().unwrap();
+        let Some(paused) = status.take() else { return };
+        (paused, status.navigation())
+    };
     *panel = paused.and_then(|paused| {
-        let active = panel.take().or_else(|| Panel::open(port).ok())?;
+        let mut active = panel.take().or_else(|| Panel::open(port).ok())?;
+        active.connect(port, navigation).ok()?;
         let status = if paused {
             Playback::Paused
         } else {
@@ -94,4 +132,7 @@ pub(super) fn update(panel: &mut Option<Panel>, port: &Port) {
         active.controls.SetIsEnabled(true).ok()?;
         Some(active)
     });
+    if paused.is_some() && panel.is_none() {
+        slot.lock().unwrap().failed();
+    }
 }

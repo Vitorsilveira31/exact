@@ -1,4 +1,6 @@
 use super::*;
+use exact_core_link::DYNAMIC;
+use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, Portable, UIKit};
 
 const CAPTION: &str = r#"component App:
   view:
@@ -10,13 +12,8 @@ const CAPTION: &str = r#"component App:
 fn passive_box_excludes_text_without_selecting_a_presenter() {
     let plan = compile(CAPTION);
     assert_eq!(admit(&plan).unwrap().missing, Default::default());
-    for host in [
-        exact_core_plan::AdmissionHost::AppKit,
-        exact_core_plan::AdmissionHost::AndroidCanvas,
-    ] {
-        let result = exact_core_link::DYNAMIC
-            .admit_on(host, &plan, |_, _| {})
-            .unwrap();
+    for host in [AppKit, AndroidCanvas] {
+        let result = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
         assert!(result.missing.is_empty(), "{:?}", result.missing);
     }
     exact_core_link::emit_uikit(&plan, false, false, false, false).unwrap();
@@ -32,7 +29,6 @@ fn passive_box_excludes_text_without_selecting_a_presenter() {
                 "  state seen = false\n  action mark:\n    seen = true\n  view:",
             )
             .replace("column", "column focus=mark"),
-        CAPTION.replace("column", "button"),
         CAPTION.replace("none", "all"),
     ] {
         let invalid = compile(&other);
@@ -44,10 +40,34 @@ fn passive_box_excludes_text_without_selecting_a_presenter() {
 }
 
 #[test]
+fn uikit_pressables_exclude_text_without_a_selection_presenter() {
+    use exact_core_plan::{AdmissionHost, CONTROLS, UNREAD_ROWS};
+
+    for element in ["button", r#"link href="/""#] {
+        let plan = compile(&CAPTION.replace("column", element));
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        exact_core_link::emit_uikit(&plan, false, false, false, false).unwrap();
+        assert!(!exact_core_plan::uses_text_selection(&plan));
+        assert!(exact_core_plan::presentation::resolve(&plan).is_empty());
+        let mut links = exact_core_link::DYNAMIC;
+        for host in [AdmissionHost::Portable, AdmissionHost::AndroidCanvas] {
+            let report = links.admit_on(host, &plan, |_, _| {}).unwrap();
+            assert_eq!(report.missing.get("value.style.user_select"), Some(&1));
+        }
+        links.property_mask = (links.property_mask | CONTROLS) & !UNREAD_ROWS;
+        let report = links
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(report.missing.get("style.user_select"), Some(&1));
+    }
+}
+
+#[test]
 fn selection_exclusion_cannot_compete_with_a_group_or_theme() {
     use exact_kernel_style::StyleId;
     let label = "component App:\n  view:\n    text \"Caption\" user-select=\"none\"\n";
-    for source in [CAPTION, label] {
+    let button = CAPTION.replace("column", "button");
+    for (source, mixed_refusals) in [(CAPTION, 1), (label, 1), (button.as_str(), 2)] {
         let mut builder = exact_plan::builder::PlanBuilder::from_plan(compile(source));
         builder.theme_entry("none", "", "#123456");
         let themed = builder.finish().unwrap();
@@ -60,8 +80,16 @@ fn selection_exclusion_cannot_compete_with_a_group_or_theme() {
             .find(|b| b.kind == exact_plan::BindingKind::Style && b.id == StyleId::Cursor as u16)
             .unwrap();
         cursor.id = StyleId::UserSelect as u16;
-        for plan in [themed, mixed] {
+        for (plan, expected) in [(themed, 1), (mixed, mixed_refusals)] {
             let wire = Plan::decode(&plan.encode()).unwrap();
+            let report = exact_core_link::DYNAMIC
+                .admit_on(exact_core_plan::AdmissionHost::UIKit, &wire, |_, _| {})
+                .unwrap();
+            assert_eq!(
+                report.missing.get("value.style.user_select"),
+                Some(&expected),
+                "{source}"
+            );
             for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
                 let result = emit(&wire, false, false, true, false);
                 assert!(
@@ -76,12 +104,12 @@ fn selection_exclusion_cannot_compete_with_a_group_or_theme() {
 #[test]
 fn controls_do_not_supply_selection_for_a_focusable_box() {
     let plan = compile(&CAPTION.replace("column", "column tabindex=0"));
-    let mut links = exact_core_link::DYNAMIC;
+    let mut links = DYNAMIC;
     links.property_mask |= exact_core_plan::CONTROLS;
-    let missing = links.admit(&plan).unwrap().missing;
+    let missing = links.admit_on(Portable, &plan, |_, _| {}).unwrap().missing;
     assert_eq!(missing.get("value.style.user_select"), Some(&1));
     links.property_mask &= !exact_core_plan::UNREAD_ROWS;
-    let missing = links.admit(&plan).unwrap().missing;
+    let missing = links.admit_on(Portable, &plan, |_, _| {}).unwrap().missing;
     assert_eq!(missing.get("style.user_select"), Some(&1));
 }
 
@@ -120,11 +148,9 @@ fn a_selection_group_cannot_split_an_inline_paragraph() {
     let plan = Plan::decode_admitted::<{ exact_plan::table_id::ALL_MASK }>(&flat.encode()).unwrap();
     assert!(plan.is_code_paged());
     for controls in [0, exact_core_plan::CONTROLS] {
-        let mut links = exact_core_link::DYNAMIC;
+        let mut links = DYNAMIC;
         links.property_mask |= controls;
-        let report = links
-            .admit_on(exact_core_plan::AdmissionHost::UIKit, &plan, |_, _| {})
-            .unwrap();
+        let report = links.admit_on(UIKit, &plan, |_, _| {}).unwrap();
         assert_eq!(report.missing.get("value.style.user_select"), Some(&1));
     }
     let error = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap_err();
@@ -273,9 +299,7 @@ fn an_inline_exclusion_checks_the_parent_of_a_conditional_arm() {
     let parent = plan.regions.iter().find_map(|r| r.parent).unwrap();
     plan.nodes.to_mut()[parent.0 as usize].node_type = exact_core_plan::vocab::NodeType::Text as u8;
     let changed = Plan::decode(&plan.encode()).unwrap();
-    let report = exact_core_link::DYNAMIC
-        .admit_on(exact_core_plan::AdmissionHost::UIKit, &changed, |_, _| {})
-        .unwrap();
+    let report = DYNAMIC.admit_on(UIKit, &changed, |_, _| {}).unwrap();
     assert_eq!(report.missing.get("value.style.user_select"), Some(&1));
 }
 
@@ -286,10 +310,8 @@ fn selectable_paragraph_requires_a_native_apple_presenter() {
     text "One mountain" user-select="text"
 "#;
     let plan = compile(source);
-    assert!(admit(&plan)
-        .unwrap()
-        .missing
-        .contains_key("value.style.user_select"));
+    let report = DYNAMIC.admit_on(Portable, &plan, |_, _| {}).unwrap();
+    assert_eq!(report.missing.get("value.style.user_select"), Some(&1));
     for emit in [exact_core_link::emit_uikit, exact_core_link::emit_appkit] {
         emit(&plan, false, false, true, false).unwrap();
         assert!(emit(&plan, false, false, false, false).is_err());
@@ -367,7 +389,8 @@ fn uikit_selection_groups_share_only_inherited_paragraphs() {
             .filter_map(|(_, row)| row.selection)
             .collect();
         assert_eq!(declared, if source.contains("Skip") { vec![true, false] } else { vec![true] });
-        for result in [admit(&plan).unwrap(), exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap()] {
+        for host in [Portable, AppKit] {
+            let result = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
             assert!(result.missing.contains_key("value.style.user_select"));
         }
     }
@@ -403,7 +426,7 @@ fn appkit_admits_literal_user_select_none_on_unselectable_nodes() {
         "    text \"Read\" tabindex=0 user-select=\"none\"",
     ] {
         let plan = compile(&format!("component App:\n  state on = true\n  action toggle():\n    on = !on\n  view:\n{body}\n"));
-        let report = exact_core_link::DYNAMIC.admit_appkit(&plan).unwrap();
+        let report = DYNAMIC.admit_appkit(&plan).unwrap();
         assert!(
             !report.missing.contains_key("value.style.user_select"),
             "{body}: {:?}",

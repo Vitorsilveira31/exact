@@ -36,20 +36,14 @@ impl Replies {
         let anchor = "if(row.text!==undefined){";
         if self.styled {
             let create = "document.createElement(row.tag)";
-            dom.patch(
+            dom.before(
                 create,
-                &format!("row.tag==='textarea'&&'data-exact-editor' in row.attrs?styledEditor():{create}"),
+                "row.tag==='textarea'&&'data-exact-editor' in row.attrs?styledEditor():",
             )?;
-            dom.patch(
-                anchor,
-                &format!("if(node._styled)node._styled.sync();else {anchor}"),
-            )?;
+            dom.before(anchor, "if(node._styled)node._styled.sync();else ")?;
         }
         if !self.sites.is_empty() {
-            dom.patch(
-                anchor,
-                &format!("if(row.reader)patchMarkdown(node,row);else {anchor}"),
-            )?;
+            dom.before(anchor, "if(row.reader)patchMarkdown(node,row);else ")?;
         }
         Ok(dom)
     }
@@ -171,9 +165,7 @@ impl Replies {
         if self.streams.is_empty() {
             return Ok(template);
         }
-        if launch {
-            return Err("Event streams cannot start as speculative requests".into());
-        }
+        crate::diagnostic::reject_if(launch, "Event streams cannot start as speculative requests")?;
         crate::active::events::replace_once(&template,"/*request.send*/",
             "if(eventStreams[entry.resource]){startEvents(entry,eventStreams[entry.resource]);continue;}/*request.send*/")
     }

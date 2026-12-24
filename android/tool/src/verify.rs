@@ -3,7 +3,10 @@ use crate::sdk::{run, Sdk};
 use crate::{Product, Result, Sizes, LIBRARY, MIN_SDK, PAGE, PLAN, TARGET_SDK};
 use std::collections::HashSet;
 use std::io::{Cursor, Read, Seek, SeekFrom};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// `delivery` says the build stored a validated `delivery.json`; only then is that entry allowed.
 pub(crate) fn verify(
@@ -30,6 +33,10 @@ pub(crate) fn native_extraction(tree: &str) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn quoted(value: &str) -> Option<&str> {
+    value.strip_prefix('"')?.split_once('"').map(|(v, _)| v)
+}
+
 /// The values of the platform attribute `name` (with its resource identifier) among the
 /// attributes of the sole `element` line of the pinned aapt2's manifest tree, its
 /// indentation included, or none when there is no such element or more than one.
@@ -37,23 +44,13 @@ pub(crate) fn attribute<'a>(tree: &'a str, element: &str, name: &str) -> Option<
     let depth = element.len() - element.trim_start().len() + 2;
     let attributes = format!("{:depth$}A: ", "");
     let value = format!("{attributes}http://schemas.android.com/apk/res/android:{name}=");
-    let mut lines = tree.lines();
+    let mut lines = tree.lines().peekable();
     lines.find(|line| line.starts_with(element))?;
     let mut found = Vec::new();
-    for line in lines.by_ref() {
-        if let Some(v) = line.strip_prefix(&value) {
-            found.push(v);
-        } else if !line.starts_with(&attributes) {
-            if line.starts_with(element) {
-                return None;
-            }
-            break;
-        }
+    while let Some(line) = lines.next_if(|line| line.starts_with(&attributes)) {
+        found.extend(line.strip_prefix(&value));
     }
-    if lines.any(|line| line.starts_with(element)) {
-        return None;
-    }
-    Some(found)
+    (!lines.any(|line| line.starts_with(element))).then_some(found)
 }
 
 fn badging(output: &str, product: Product) -> Result<()> {
@@ -81,16 +78,12 @@ pub(crate) fn launchable(
             "launchable Activity",
         ),
     ] {
-        let actual: Vec<_> = output
-            .lines()
-            .filter_map(|line| line.strip_prefix(prefix))
-            .map(|line| {
-                line.strip_prefix('\'')
-                    .and_then(|line| line.split_once('\'').map(|(value, _)| value))
-            })
-            .collect();
-        if actual.as_slice() != [Some(value.as_str())] {
-            return Err(format!("{name} must be {value}; rebuild the manifest"));
+        let mut actual = output.lines().filter_map(|line| line.strip_prefix(prefix));
+        let first = actual
+            .next()
+            .and_then(|line| line.strip_prefix('\'')?.split_once('\''));
+        if first.map(|(v, _)| v) != Some(value.as_str()) || actual.next().is_some() {
+            bail!("{name} must be {value}; rebuild the manifest");
         }
     }
     if output.lines().any(|line| line == "application-debuggable") {
@@ -101,35 +94,22 @@ pub(crate) fn launchable(
 
 fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
     let invalid = "APK ZIP directory is malformed; rebuild the APK";
-    let (directory, mut index, count) = directory(bytes).ok_or(invalid)?;
-    let block = signature(bytes, index).ok_or(
+    let dir = directory(bytes).ok_or(invalid)?;
+    let block = dir.signature(bytes).ok_or(
         "APK signature block is missing or malformed; sign the aligned APK with apksigner",
     )?;
-    let payload_end = index - block;
-    let mut seen = HashSet::with_capacity(count);
+    let mut seen = HashSet::with_capacity(dir.count);
     let mut bootstrap = 0;
     let mut sizes = Sizes {
         apk: bytes.len() as u64,
         signature: block as u64,
         ..Sizes::default()
     };
-    for _ in 0..count {
-        let central = bytes
-            .get(index..directory)
-            .filter(|row| row.len() >= 46 && row.starts_with(b"PK\x01\x02"))
-            .ok_or(invalid)?;
-        if half(central, 8) & 8 != 0 {
-            return Err(
-                "APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline".into(),
-            );
-        }
-        let (entry, length) = entry(bytes, payload_end, central).ok_or(invalid)?;
-        index += length;
+    let descriptor = "APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline";
+    for entry in dir.entries(bytes, Some((block, descriptor)), invalid) {
+        let entry = entry?;
         if !seen.insert(entry.name) {
-            return Err(format!(
-                "duplicate APK entry {}; rebuild the APK",
-                entry.name
-            ));
+            bail!("duplicate APK entry {}; rebuild the APK", entry.name);
         }
         let len = entry.data.len() as u64;
         match entry.name {
@@ -146,14 +126,9 @@ fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
             "AndroidManifest.xml" => sizes.resources += len,
             "resources.arsc" if entry.method == 0 => sizes.resources += len,
             name => {
-                return Err(format!(
-                    "unexpected APK entry {name}; rebuild the product package"
-                ));
+                bail!("unexpected APK entry {name}; rebuild the product package");
             }
         }
-    }
-    if index != directory {
-        return Err(invalid.into());
     }
     if !seen.contains("AndroidManifest.xml")
         || !seen.contains("resources.arsc")
@@ -175,6 +150,7 @@ fn measure(bytes: &[u8], product: Product, delivery: bool) -> Result<Sizes> {
 pub(crate) struct Entry<'a> {
     pub(crate) name: &'a str,
     pub(crate) method: u16,
+    pub(crate) crc: u32,
     pub(crate) uncompressed_len: usize,
     pub(crate) data: &'a [u8],
 }
@@ -182,10 +158,7 @@ pub(crate) struct Entry<'a> {
 impl<'a> Entry<'a> {
     pub(crate) fn require_stored(&self, command: &str) -> Result<()> {
         if self.method != 0 {
-            return Err(format!(
-                "{} must be stored uncompressed ({command})",
-                self.name
-            ));
+            bail!("{} must be stored uncompressed ({command})", self.name);
         }
         Ok(())
     }
@@ -193,7 +166,7 @@ impl<'a> Entry<'a> {
     pub(crate) fn stored_asset(&self, command: &str) -> Result<&'a [u8]> {
         self.require_stored(command)?;
         if self.data.is_empty() || self.uncompressed_len == 0 {
-            return Err(format!("{} is empty", self.name));
+            bail!("{} is empty", self.name);
         }
         Ok(self.data)
     }
@@ -202,54 +175,100 @@ impl<'a> Entry<'a> {
 // The SDK pipeline produces single-disk ZIP32 APKs without archive comments. Hello stores
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
-pub(crate) fn directory(bytes: &[u8]) -> Option<(usize, usize, usize)> {
+pub(crate) fn directory(bytes: &[u8]) -> Option<Directory> {
     directory_in_range(bytes, 3, 6)
 }
 
-pub(crate) fn directory_in_range(
-    bytes: &[u8],
-    min: usize,
-    max: usize,
-) -> Option<(usize, usize, usize)> {
-    zip_directory(Cursor::new(bytes)).filter(|(_, _, count)| (min..=max).contains(count))
+pub(crate) fn directory_in_range(bytes: &[u8], min: usize, max: usize) -> Option<Directory> {
+    zip_directory(Cursor::new(bytes)).filter(|dir| (min..=max).contains(&dir.count))
 }
 
-pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<(usize, usize, usize)> {
+pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {
     let record = &mut [0; 22];
     let end = apk.seek(SeekFrom::End(-(record.len() as i64))).ok()?;
     let end = usize::try_from(end).ok()?;
     apk.read_exact(record).ok()?;
+    directory_record(record, end, false)
+}
+
+fn directory_record(record: &[u8], end: usize, aar: bool) -> Option<Directory> {
     let offset = word(record, 16) as usize;
     let size = word(record, 12) as usize;
     let count = half(record, 10) as usize;
     (record.starts_with(b"PK\x05\x06\0\0\0\0")
         && half(record, 8) as usize == count
-        && half(record, 20) == 0
+        && half(record, 20) as usize == record.len() - 22
         && offset.checked_add(size)? == end
         // Each central directory entry needs at least its 46-byte fixed header.
         && count * 46 <= size)
-        .then_some((end, offset, count))
+        .then_some(Directory {
+            end,
+            offset,
+            count,
+            aar,
+        })
 }
 
-pub(crate) fn signature(bytes: &[u8], directory: usize) -> Option<usize> {
-    let footer = directory.checked_sub(24)?;
-    let len = usize::try_from(wide(bytes, footer)).ok()?.checked_add(8)?;
-    let start = directory.checked_sub(len)?;
-    (len >= 32
-        && &bytes[footer + 8..directory] == b"APK Sig Block 42"
-        && wide(bytes, start) == (len - 8) as u64)
-        .then_some(len)
+pub(crate) struct Directory {
+    aar: bool,
+    end: usize,
+    offset: usize,
+    pub(crate) count: usize,
 }
 
-pub(crate) fn entry<'a>(
-    bytes: &'a [u8],
-    payload_end: usize,
-    central: &'a [u8],
-) -> Option<(Entry<'a>, usize)> {
+impl Directory {
+    pub(crate) fn signature(&self, bytes: &[u8]) -> Option<usize> {
+        let directory = self.offset;
+        let footer = directory.checked_sub(24)?;
+        let len = usize::try_from(wide(bytes, footer)).ok()?.checked_add(8)?;
+        let start = directory.checked_sub(len)?;
+        (len >= 32
+            && &bytes[footer + 8..directory] == b"APK Sig Block 42"
+            && wide(bytes, start) == (len - 8) as u64)
+            .then_some(len)
+    }
+
+    /// A signed APK ends its payload before the signature block and forbids data
+    /// descriptors. The caller supplies its block size and descriptor diagnostic.
+    /// After the declared entries, report any leftover directory bytes. Callers
+    /// must see errors in the last entry before an error in the count.
+    pub(crate) fn entries<'a>(
+        &self,
+        bytes: &'a [u8],
+        signed: Option<(usize, &'static str)>,
+        invalid: &'static str,
+    ) -> impl Iterator<Item = Result<Entry<'a>>> {
+        let mut index = self.offset;
+        let (end, count, aar) = (self.end, self.count, self.aar);
+        let (signature, descriptor_error) = signed.unzip();
+        let payload = &bytes[..self.offset - signature.unwrap_or_default()];
+        (0..=count).map_while(move |number| {
+            if number == count {
+                return (index != end).then(|| Err(invalid.into()));
+            }
+            let Some(row) = bytes
+                .get(index..end)
+                .filter(|row| row.len() >= 46 && row.starts_with(b"PK\x01\x02"))
+            else {
+                return Some(Err(invalid.into()));
+            };
+            if let Some(error) = descriptor_error.filter(|_| half(row, 8) & 8 != 0) {
+                return Some(Err(error.into()));
+            }
+            let Some((item, length)) = entry(payload, row, aar) else {
+                return Some(Err(invalid.into()));
+            };
+            index += length;
+            Some(Ok(item))
+        })
+    }
+}
+
+fn entry<'a>(bytes: &'a [u8], central: &'a [u8], aar: bool) -> Option<(Entry<'a>, usize)> {
     let name_len = half(central, 28) as usize;
     let name_end = 46 + name_len;
     let next = name_end + half(central, 30) as usize + half(central, 32) as usize;
-    let local = bytes.get(word(central, 42) as usize..payload_end)?;
+    let local = bytes.get(word(central, 42) as usize..)?;
     if local.len() < 30 || !local.starts_with(b"PK\x03\x04") || next > central.len() {
         return None;
     }
@@ -263,7 +282,7 @@ pub(crate) fn entry<'a>(
         || method == 0 && len != uncompressed_len
         || half(local, 6) != flags
         || half(local, 8) != method
-        || local[14..26] != central[16..28]
+        || !(aar && flags & 8 != 0) && local[14..26] != central[16..28]
         || half(local, 26) as usize != name_len
         || local.get(30..30 + name_len)? != name
     {
@@ -274,6 +293,7 @@ pub(crate) fn entry<'a>(
         Entry {
             name: std::str::from_utf8(name).ok()?,
             method,
+            crc: word(central, 16),
             uncompressed_len,
             data: local.get(start..start.checked_add(len)?)?,
         },
@@ -281,7 +301,42 @@ pub(crate) fn entry<'a>(
     ))
 }
 
-pub(crate) fn elf(bytes: &[u8]) -> Result<()> {
+pub(crate) fn aar_manifest(bytes: &[u8]) -> Result<Vec<u8>> {
+    let invalid = "File is not a zip file. Supply a valid JAR or AAR.";
+    let missing = "expected unique Android library entries and manifest. Supply a valid AAR with AndroidManifest.xml.";
+    // Unlike the SDK's APKs, library ZIPs can carry a comment and data descriptors.
+    let end = bytes
+        .windows(22)
+        .rposition(|r| r.starts_with(b"PK\x05\x06"))
+        .ok_or(invalid)?;
+    let dir = directory_record(&bytes[end..], end, true).ok_or(invalid)?;
+    let entries = dir
+        .entries(bytes, None, invalid)
+        .map(|item| item.map(|e| (e.name, e)))
+        .collect::<Result<std::collections::HashMap<_, _>>>()?;
+    let entry = entries
+        .get("AndroidManifest.xml")
+        .filter(|_| entries.len() == dir.count)
+        .ok_or(missing)?;
+    let mut data = Vec::new();
+    if entry.method == 8 {
+        flate2::read::DeflateDecoder::new(entry.data)
+            .take(entry.uncompressed_len as u64 + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| invalid)?;
+    } else {
+        data.extend_from_slice(entry.data);
+    }
+    let mut crc = flate2::Crc::new();
+    crc.update(&data);
+    if crc.sum() != entry.crc || data.len() != entry.uncompressed_len {
+        bail!("Bad CRC-32 for file 'AndroidManifest.xml'. Supply a valid AAR.");
+    }
+    Ok(data)
+}
+
+/// Return the checked program header table for callers that also need ELF notes.
+pub(crate) fn elf(bytes: &[u8]) -> Result<&[u8]> {
     let invalid = "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang";
     if bytes.len() < 64
         || !bytes.starts_with(b"\x7fELF\x02\x01\x01")
@@ -314,26 +369,30 @@ pub(crate) fn elf(bytes: &[u8]) -> Result<()> {
             || file > memory
             || offset.saturating_add(file) > bytes.len() as u64
         {
-            return Err(format!(
+            bail!(
                 "PT_LOAD #{index} has invalid bounds or 16 KiB alignment; relink with -Wl,-z,max-page-size={PAGE}"
-            ));
+            );
         }
     }
     if loads == 0 {
         return Err("native library has no PT_LOAD segments; rebuild the shared object".into());
     }
-    Ok(())
+    Ok(headers)
 }
 
-pub(crate) fn half(bytes: &[u8], at: usize) -> u16 {
+fn half(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes(bytes[at..at + 2].try_into().unwrap())
 }
 
-fn word(bytes: &[u8], at: usize) -> u32 {
+pub(crate) fn take_word(input: &mut &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(input.split_off(..4)?.try_into().ok()?))
+}
+
+pub(crate) fn word(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }
 
-fn wide(bytes: &[u8], at: usize) -> u64 {
+pub(crate) fn wide(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
@@ -363,12 +422,17 @@ pub(crate) fn no_driver(symbols: &str) -> Result<()> {
         .iter()
         .any(|word| name.contains(word))
         {
-            return Err(format!(
-                "development or agent driver symbol {line}; link only the release session"
-            ));
+            bail!("development or agent driver symbol {line}; link only the release session");
         }
     }
     Ok(())
+}
+
+/// The first field of each POSIX nm row names the export.
+pub(crate) fn export_names(symbols: &str) -> impl Iterator<Item = &str> {
+    symbols
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
 }
 
 const DELIVERY_EXPORTS: [&str; 19] = [
@@ -410,15 +474,10 @@ pub(crate) fn exports(symbols: &str, delivery: bool) -> Result<()> {
         expected.extend(DELIVERY_EXPORTS);
         expected.sort_unstable();
     }
-    let mut actual: Vec<_> = symbols
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .collect();
+    let mut actual: Vec<_> = export_names(symbols).collect();
     actual.sort_unstable();
     if actual != expected {
-        return Err(format!(
-            "unexpected release exports {actual:?}; expected only {expected:?}"
-        ));
+        bail!("unexpected release exports {actual:?}; expected only {expected:?}");
     }
     Ok(())
 }
@@ -434,17 +493,35 @@ pub(crate) fn verify_apk(
     verify(&bytes, product, ceiling, delivery, || inspect(sdk, signed))
 }
 
+pub(crate) struct ApkTools<'a, W> {
+    pub sdk: &'a Sdk,
+    pub workspace: W,
+    pub apk: &'a Path,
+    pub scratch: tempfile::TempDir,
+}
+
+impl<W> ApkTools<'_, W> {
+    pub fn extract(&self, name: &str, bytes: &[u8], step: &str) -> Result<PathBuf> {
+        let path = self
+            .scratch
+            .path()
+            .join(name.rsplit('/').next().unwrap_or(name));
+        crate::build::io(fs::write(&path, bytes), step)?;
+        Ok(path)
+    }
+}
+
 pub(crate) fn inspect(sdk: &Sdk, signed: &Path) -> Result<(String, String)> {
-    run(
-        sdk.command(&sdk.zipalign)
-            .args(["-c", "-P", "16", "-v", "4"])
-            .arg(signed),
+    let check =
+        |tool: &Path, args: &[&str], step| run(sdk.command(tool).args(args).arg(signed), step);
+    check(
+        &sdk.zipalign,
+        &["-c", "-P", "16", "-v", "4"],
         "verify APK ZIP alignment",
     )?;
-    let signature = run(
-        sdk.command(&sdk.apksigner)
-            .args(["verify", "--verbose", "--Werr"])
-            .arg(signed),
+    let signature = check(
+        &sdk.apksigner,
+        &["verify", "--verbose", "--Werr"],
         "verify APK signature",
     )?;
     if !signature.lines().any(|line| {
@@ -456,16 +533,14 @@ pub(crate) fn inspect(sdk: &Sdk, signed: &Path) -> Result<(String, String)> {
             "APK signature requires v2 or later; sign the aligned APK with apksigner".into(),
         );
     }
-    let badge = run(
-        sdk.command(&sdk.aapt2)
-            .args(["dump", "badging"])
-            .arg(signed),
+    let badge = check(
+        &sdk.aapt2,
+        &["dump", "badging"],
         "verify Android manifest badging",
     )?;
-    let tree = run(
-        sdk.command(&sdk.aapt2)
-            .args(["dump", "xmltree", "--file", "AndroidManifest.xml"])
-            .arg(signed),
+    let tree = check(
+        &sdk.aapt2,
+        &["dump", "xmltree", "--file", "AndroidManifest.xml"],
         "read the signed Android manifest",
     )?;
     Ok((badge, tree))

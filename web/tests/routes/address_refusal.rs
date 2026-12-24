@@ -264,7 +264,7 @@ fn seeded_link() {
 fn seeded_image() {
     property(
         "image",
-        "      image `https://routes.example/${draft}`",
+        "      image `https://routes.example/${draft}` alt=\"Preview\"",
         "imageSource",
     );
 }

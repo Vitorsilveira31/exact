@@ -66,17 +66,13 @@
   let flags = node.flags
   let policy = flags & SceneFlag.fieldPolicy != 0
   let enabled = spec.enabled && appOpenDialogsCount(host) == 0
-  let editable =
-    enabled && flags & SceneFlag.fieldReadonly == 0
-    && (!policy
-      || flags & (SceneFlag.fieldEditable | SceneFlag.fieldInput | SceneFlag.fieldChange) != 0)
+  let editable = enabled && macFieldAllowsEditing(flags)
   if field.isEnabled != enabled {
     field.isEnabled = enabled
     if !enabled { field.retireFocus() }
   }
   if field.isEditable != editable { field.isEditable = editable }
-  field.changeOnly =
-    policy && flags & SceneFlag.fieldInput == 0 && flags & SceneFlag.fieldChange != 0
+  field.changeOnly = policy && flags & SceneFlag.fieldInput == 0
   if macFieldSettled(host, node) { field.applyControlledValue(scene.text(spec.nodeId)) }
   return item
 }

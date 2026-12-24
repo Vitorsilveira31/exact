@@ -1,6 +1,12 @@
+use crate::control_emission::optional;
 use crate::events::Template;
-use crate::{expr::Scope, plan::Plan, route_scroll::entry_tabs, visit_writes};
-use exact_plan::{ArmsId, Opcode, RegionKind, RegionsId, SlotsId, StrId, TypesId};
+use crate::{
+    expr::Scope,
+    plan::{type_key, Plan},
+    route_scroll::entry_tabs,
+    visit_writes,
+};
+use exact_plan::{ArmsId, RegionKind, RegionsId, SlotsId, StrId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -60,33 +66,25 @@ fn arm_frame<'p>(
         #[cfg(test)]
         crate::census::record_visit(&plan.facts.publication_work.owner_paths);
         let (path_depth, path_routes) = path_frame(plan, &path)?;
-        if *depth.get_or_insert(path_depth) != path_depth
-            || path_routes.into_iter().any(|route| !routes.insert(route))
-        {
-            return None;
-        }
+        (*depth.get_or_insert(path_depth) == path_depth
+            && path_routes.into_iter().all(|route| routes.insert(route)))
+        .then_some(())?;
     }
     Some((depth?, routes.into_iter().collect()))
 }
 
 fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str>)> {
-    let mut idx = 0;
-    let stack = loop {
-        let a = *path.get(idx)?;
-        let id = plan.arm(a).region;
-        if plan.region(id).kind == RegionKind::Each {
-            break id;
-        }
-        idx += 1;
-    };
+    let mut loops = path
+        .iter()
+        .map(|&a| plan.arm(a).region)
+        .enumerate()
+        .filter(|&(_, id)| plan.region(id).kind == RegionKind::Each);
+    let (idx, stack) = loops.next()?;
     let tabs = entry_tabs(plan, stack)?;
     let mut allowed = tabs;
-    for &a in &path[idx + 1..] {
-        let id = plan.arm(a).region;
-        if plan.region(id).kind == RegionKind::Each && allowed.take() != Some(id) {
-            return None;
-        }
-    }
+    loops
+        .all(|(_, id)| allowed.take() == Some(id))
+        .then_some(())?;
     let depth = 1 + usize::from(tabs.is_some());
     let mut routes: Vec<_> = plan.routes.iter().map(|r| plan.str(r.name)).collect();
     for &a in &path[..idx] {
@@ -99,76 +97,11 @@ fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str
 
 fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p str, bool)> {
     let region = plan.region(plan.arm(arm).region);
-    if region.kind != RegionKind::When {
-        return None;
-    }
-    let code = crate::plan::decode(plan, region.subject).ok()?;
-    let [first, second, third, compare, end] = code.as_slice() else {
-        return None;
-    };
-    let (item, field, name) = if first.op == Opcode::Str {
-        (second, third, first)
-    } else {
-        (first, second, third)
-    };
-    let scope = Scope::at_arm(plan, region.arm?);
-    (item.op == Opcode::LoadItem
-        && scope.frame_region(item.args[0]) == Some(stack)
-        && field.op == Opcode::Field
-        && field.args[0] == 1
-        && name.op == Opcode::Str
-        && matches!(compare.op, Opcode::Eq | Opcode::Ne)
-        && end.op == Opcode::Return)
-        .then(|| {
-            let yes = region.arms.iter().next() == Some(arm);
-            (
-                plan.str(StrId(name.args[0] as u32)),
-                yes == (compare.op == Opcode::Eq),
-            )
-        })
-}
-
-fn type_key(
-    plan: &Plan,
-    id: TypesId,
-    depth: usize,
-    seen: &mut BTreeMap<u32, [u8; 32]>,
-) -> Result<[u8; 32], String> {
-    if let Some(key) = seen.get(&id.0) {
-        return Ok(*key);
-    }
-    if depth > 64 {
-        return Err("kept state type exceeds 64 levels; simplify the state type".into());
-    }
-    let ty = plan.type_(id);
-    let element = ty
-        .elem
-        .map(|id| type_key(plan, id, depth + 1, seen))
-        .transpose()?;
-    let fields = ty
-        .fields
-        .iter()
-        .map(|id| {
-            let field = plan.field(id);
-            Ok((
-                plan.str(field.name),
-                type_key(plan, field.ty, depth + 1, seen)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let key = Sha256::digest(
-        json!([
-            ty.kind as u8,
-            plan.str(ty.name),
-            plan.list_maximum(id),
-            element,
-            fields
-        ])
-        .to_string(),
-    )
-    .into();
-    seen.insert(id.0, key);
-    Ok(key)
+    (region.kind == RegionKind::When).then_some(())?;
+    let (depth, name, equal) = crate::plan::visit_comparison(plan, region.subject)?;
+    (Scope::at_arm(plan, region.arm?).frame_region(depth) == Some(stack)).then_some(())?;
+    let yes = region.arms.iter().next() == Some(arm);
+    Some((plan.str(StrId(name as u32)), yes == equal))
 }
 
 fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>>, String> {
@@ -200,7 +133,11 @@ fn eligible<'p>(plan: &'p Plan, check_sensitive: bool) -> Result<Vec<OwnSlot<'p>
         let name = plan.str(slot.name);
         // Lifted states append the expansion number to the authored identifier.
         let name = name.split_once('#').map_or(name, |(name, _)| name);
-        let key = (routes, name, type_key(plan, slot.ty, 0, &mut types)?);
+        let key = (
+            routes,
+            name,
+            type_key(plan, slot.ty, 0, &mut types, |kind| kind as u8)?,
+        );
         // Equal declarations on disjoint routes remain distinct. Ambiguous
         // declarations within a route retain their instance keys.
         keys.entry(key)
@@ -221,13 +158,9 @@ pub(crate) fn build_note(
     map: &contract::SourceMap,
     app: &Path,
 ) -> Option<exact_diag::Diagnostic> {
-    if plan.router.is_none() || !plan.slots.iter().any(|slot| slot.owner.is_some()) {
-        return None;
-    }
+    (plan.router.is_some() && plan.slots.iter().any(|slot| slot.owner.is_some())).then_some(())?;
     let site = visit_writes::first_sensitive_field(plan)?;
-    if eligible(plan, false).ok()?.is_empty() {
-        return None;
-    }
+    (!eligible(plan, false).ok()?.is_empty()).then_some(())?;
     let id = exact_diag::Id {
         name: "web.kept-values-disabled",
         class: exact_diag::Class::Finding,
@@ -251,10 +184,18 @@ fn restore_bounds(plan: &Plan, slots: &[OwnSlot<'_>]) -> String {
         .enumerate()
         .filter_map(|(position, slot)| {
             let ty = plan.slot(SlotsId(reached[slot.index])).ty;
-            if !crate::list_maximum::contains(plan, ty) {
-                return None;
-            }
             let value = format!("row[{position}]");
+            let guard = match plan.type_(ty).kind {
+                exact_plan::TypeKind::Number => Some(format!(
+                    "typeof {value}!=='number'||!Number.isFinite({value})"
+                )),
+                exact_plan::TypeKind::Bool => Some(format!("typeof {value}!=='boolean'")),
+                _ => None,
+            };
+            if let Some(bad) = guard {
+                return Some(format!("if({position} in row&&({bad}))delete {value};"));
+            }
+            crate::list_maximum::contains(plan, ty).then_some(())?;
             let check = crate::list_maximum::admit(plan, ty, value.clone(), "kept value");
             Some(format!(
                 "if({position} in row)try{{{check};}}catch{{delete {value};}}"
@@ -371,11 +312,9 @@ pub(super) fn instances(
     let runtime = super::select_template(&runtime, "kept-bindings", plan.facts.binding_graph.get());
     let bounds = restore_bounds(plan, &slots.kept);
     let runtime = super::select_template(&runtime, "kept-bounds", !bounds.is_empty());
-    let bounds = if bounds.is_empty() {
-        String::new()
-    } else {
+    let bounds = optional(!bounds.is_empty(), || {
         format!("function keptBounds(row){{{bounds}return row;}}")
-    };
+    });
     format!(
         "{}const routeOwn={},keptWidth={};{bounds}{}",
         source.lines().map(str::trim).collect::<String>(),

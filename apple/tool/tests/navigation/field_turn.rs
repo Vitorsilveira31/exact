@@ -411,7 +411,7 @@ fn field_turns_touch_only_changed_values() -> Result<()> {
                 json!({"compose-undelivered":"marked", "press":"Disable editor"}),
                 json!({"commit-marked":"yes"}),
                 json!({"undelivered":"Pending"}),
-                json!({"open":"/#invalid", "expect-refusal":"fragment"}),
+                json!({"open":"/%", "expect-refusal":"percent escape"}),
             ];
             let seeds: &[&str] = match (tabs, development, count) {
                 (true, true, 8) => &[
@@ -428,6 +428,7 @@ fn field_turns_touch_only_changed_values() -> Result<()> {
             for &seed in seeds {
                 let record = walk_capturing(&mut device, &product, "/", &steps, seed, |_| false)?;
                 let states = record["walk"].as_array().unwrap();
+                assert_eq!(states[15]["url"], "/");
                 let text: Vec<_> = states
                     .iter()
                     .map(|state| state["edit"]["text"].as_str())
@@ -1101,9 +1102,11 @@ fn scroll_keeps_its_callback_identity() -> Result<()> {
             )?;
             for (change, seed) in [
                 ("publish", ""),
+                ("retired", ""),
                 ("replace", ""),
                 ("in-flight", ""),
                 ("publish", "scroll-restamps-target"),
+                ("retired", "scroll-restamps-target"),
                 ("replace", "scroll-ignores-replaced-view"),
                 ("in-flight", "rotation-cancels-scroll-observer"),
                 ("in-flight", "reports-reset-offset"),
@@ -1119,22 +1122,31 @@ fn scroll_keeps_its_callback_identity() -> Result<()> {
                 assert_eq!(before["retainedReports"], 0, "{record}");
                 let accepted = if change == "replace" {
                     before["identitySent"] == 0 && shown_label(after, "Edges: 0")
-                } else if change == "in-flight" {
-                    assert_eq!(before["capturedBeforeAck"], true, "{record}");
-                    assert_eq!(
-                        before["scrollRevision"], before["laterRevision"],
-                        "{record}"
-                    );
-                    let accepted_turn = |turn: &Value| {
+                } else {
+                    let retired = change == "retired";
+                    assert_eq!(before["pendingAck"], true, "{record}");
+                    assert_eq!(before["afterAck"] == true, retired, "{record}");
+                    if change == "in-flight" {
+                        assert_eq!(
+                            before["scrollRevision"], before["laterRevision"],
+                            "{record}"
+                        );
+                    } else {
+                        assert!(
+                            before["laterRevision"].as_u64() > before["scrollRevision"].as_u64(),
+                            "{before}"
+                        );
+                    }
+                    let matches_report = |turn: &Value| {
                         let target = &turn["cause"]["Event"]["Observed"]["record"];
                         target["revision"] == before["scrollRevision"]
                             && target["session"] == before["scrollSession"]
                             && target["node"] == before["scrollNode"]
                             && target["node_generation"] == before["scrollGeneration"]
-                            && turn["verdict"] == "Accepted"
+                            && turn["verdict"] == if retired { "Dropped" } else { "Accepted" }
                             && turn["writes"]
                                 .as_array()
-                                .is_some_and(|writes| writes.len() == 1)
+                                .is_some_and(|writes| writes.len() == usize::from(!retired))
                     };
                     match seed {
                         "rotation-cancels-scroll-observer" => {
@@ -1147,29 +1159,9 @@ fn scroll_keeps_its_callback_identity() -> Result<()> {
                     before["identitySent"] == 1
                         && (!development
                             || before["identityTurns"].as_array().is_some_and(
-                                |turns| matches!(turns.as_slice(), [turn] if accepted_turn(turn)),
+                                |turns| matches!(turns.as_slice(), [turn] if matches_report(turn)),
                             ))
-                        && shown_label(after, "Edges: 1")
-                } else {
-                    assert!(
-                        before["laterRevision"].as_u64() > before["scrollRevision"].as_u64(),
-                        "{before}"
-                    );
-                    let target_matches = !development
-                        || before["identityTurns"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|turn| {
-                                let target = &turn["cause"]["Event"]["Observed"]["record"];
-                                target["revision"] == before["scrollRevision"]
-                                    && target["session"] == before["scrollSession"]
-                                    && target["node"] == before["scrollNode"]
-                                    && target["node_generation"] == before["scrollGeneration"]
-                                    && turn["verdict"] == "Dropped"
-                                    && turn["writes"].as_array().is_some_and(Vec::is_empty)
-                            });
-                    before["identitySent"] == 1 && target_matches && shown_label(after, "Edges: 0")
+                        && shown_label(after, if retired { "Edges: 0" } else { "Edges: 1" })
                 };
                 eprintln!("{change}, image={images}, development={development}, seed={seed:?}: {} reports, callback revision {}, later revision {}", before["identitySent"], before["scrollRevision"], before["laterRevision"]);
                 assert_eq!(accepted, seed.is_empty(), "{record}");
@@ -1298,6 +1290,7 @@ fn rotated_viewport_precedes_scroll_report() -> Result<()> {
                     "rotation-cancels-scroll-observer",
                     "",
                     "uses-core-scroll-target",
+                    "portrait-scroll-target",
                     "reports-reset-offset",
                     "scroll-republishes-after-ack",
                 ]
@@ -1341,6 +1334,7 @@ fn rotated_viewport_precedes_scroll_report() -> Result<()> {
                         plist.to_str().unwrap(),
                     ]),
                 )?;
+                let stale = seed == "portrait-scroll-target";
                 let mut step = json!({"edits":"rotating", "rotate":"yes"});
                 if seed == "rotation-cancels-scroll-observer" {
                     step["expect-refusal"] =
@@ -1411,6 +1405,7 @@ fn rotated_viewport_precedes_scroll_report() -> Result<()> {
                 );
                 assert!(shown_label(end, "Model: rotating"), "{record}");
                 assert_eq!(end["refusal"], "", "{record}");
+                let mut dropped = stale;
                 if development {
                     // The flush attempts publication once and a presented change schedules one follow-up.
                     let published =
@@ -1426,12 +1421,32 @@ fn rotated_viewport_precedes_scroll_report() -> Result<()> {
                         .collect();
                     assert_eq!(scrolls.len(), 1 + usize::from(excess), "{turns:?}");
                     let turn = scrolls.last().unwrap();
-                    let verdict = if wrong_entry { "Dropped" } else { "Accepted" };
-                    assert_eq!(turn["verdict"], verdict, "{turn}");
+                    // A shared revision number can let the wrong publisher accept the report.
+                    let posts = |key: &str| end["work"][key].as_u64().unwrap_or(0);
+                    let image = posts("image-scroll-post");
+                    let core = posts("core-scroll-post");
+                    assert_eq!(image + core, report["sent"].as_u64().unwrap());
+                    let expected = if publisher == "core" { core } else { image };
+                    assert_eq!(expected == image + core, !wrong_entry, "{report}");
+                    match turn["verdict"].as_str() {
+                        Some("Dropped") if stale || wrong_entry => {
+                            dropped = true;
+                            assert_eq!(turn["writes"], json!([]), "{turn}");
+                        }
+                        Some("Accepted") if !stale => {
+                            assert_eq!(turn["writes"][0]["slot"], "edges")
+                        }
+                        _ => panic!("unexpected scroll turn {turn}"),
+                    }
                     let observed = &turn["cause"]["Event"]["Observed"];
                     let target = &observed["record"];
                     assert_eq!(target["session"], report["session"]);
-                    assert_eq!(target["revision"], report["revision"]);
+                    let revision = if stale {
+                        &start["portraitRevision"]
+                    } else {
+                        &report["revision"]
+                    };
+                    assert_eq!(&target["revision"], revision);
                     assert_eq!(target["node"], report["node"]);
                     assert_eq!(target["node_generation"], report["generation"]);
                     let bytes: Vec<_> = observed["value"]
@@ -1458,7 +1473,7 @@ fn rotated_viewport_precedes_scroll_report() -> Result<()> {
                         assert_eq!(turns.len(), 1, "{turns:?}");
                     }
                 }
-                let edges = if wrong_entry { "Edges: 0" } else { "Edges: 1" };
+                let edges = if dropped { "Edges: 0" } else { "Edges: 1" };
                 assert!(shown_label(end, edges), "{record}");
             }
         }

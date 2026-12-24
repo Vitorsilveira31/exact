@@ -4,6 +4,10 @@
 
 #[path = "support/android.rs"]
 mod android;
+#[path = "process/android_host_pack.rs"]
+mod android_host_pack;
+#[path = "process/windows.rs"]
+mod windows;
 
 use std::process::Command;
 
@@ -23,10 +27,15 @@ fn the_process_cli_does_not_link_module_startup() {
         .unwrap();
     assert!(symbols.status.success(), "{:?}", symbols.stderr);
     let symbols = String::from_utf8_lossy(&symbols.stdout);
-    assert!(
-        symbols.contains("exact_session::startup::start_process"),
-        "the binary's process startup should be visible in the symbol table"
-    );
+    for starter in [
+        "exact_session::startup::process",
+        "exact_session::origin::start",
+    ] {
+        assert!(
+            symbols.contains(starter),
+            "missing startup symbol: {starter}"
+        );
+    }
     let linked: Vec<_> = symbols
         .lines()
         .filter(|symbol| is_module_startup(symbol))
@@ -36,21 +45,33 @@ fn the_process_cli_does_not_link_module_startup() {
 
 #[cfg(all(debug_assertions, unix))]
 fn is_module_startup(symbol: &str) -> bool {
-    symbol.contains("exact_session::carried::start_module")
-        || symbol.contains("exact_session::origin::start_module")
+    symbol.contains("exact_session::carried::module_carrier")
+        || symbol
+            .split_once("exact_session::carried::AppCarriers")
+            .is_some_and(|(_, suffix)| {
+                let method = suffix.strip_prefix('>').unwrap_or(suffix);
+                method.starts_with("::with_module")
+                    || method.starts_with("::with_collection_module")
+            })
 }
 
 #[test]
 #[cfg(all(debug_assertions, unix))]
-fn the_link_check_detects_both_module_starters_and_their_closures() {
+fn the_link_check_detects_module_startup_and_its_closures() {
     for starter in [
-        "exact_session::carried::start_module",
-        "exact_session::origin::start_module",
+        "exact_session::carried::module_carrier",
+        "<exact_session::carried::AppCarriers>::with_module",
+        "<exact_session::carried::AppCarriers>::with_collection_module",
+        "exact_session::carried::AppCarriers::with_module",
+        "exact_session::carried::AppCarriers::with_collection_module",
     ] {
-        assert!(is_module_startup(starter));
+        assert!(is_module_startup(starter), "{starter}");
         assert!(is_module_startup(&format!("{starter}::{{closure}}")));
         assert!(is_module_startup(&format!("{starter}::<Fixture>")));
     }
+    assert!(!is_module_startup(
+        "<exact_session::carried::AppCarriers>::with_builder"
+    ));
     assert!(!is_module_startup("exact_session::origin::start"));
 }
 
@@ -98,6 +119,31 @@ fn exit_status_agrees_with_the_verdict_for_every_verb() {
             "exact {args:?}"
         );
         assert_eq!(envelope["exit_code"], code);
+    }
+}
+
+#[test]
+fn explain_names_the_reference_for_compiler_and_web_ids() {
+    for (id, reference) in [
+        (
+            "type-unknown-name",
+            Some("contract/reference/DIAGNOSTICS.md"),
+        ),
+        ("web.static-required", Some("web/REFERENCE.md#refusals")),
+        ("cli.unknown-verbb", None),
+    ] {
+        let (status, stdout, _) = exact(&["explain", id, "--json"]);
+        let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let finding = &envelope["findings"][0];
+        assert_eq!(
+            (status, finding["id"].as_str()),
+            (2, Some("explain.unknown-id"))
+        );
+        let expected = finding["expected"].as_str().unwrap();
+        match reference {
+            Some(reference) => assert!(expected.contains(reference), "{id}: {expected}"),
+            None => assert_eq!(expected, "an id from the diagnostic table"),
+        }
     }
 }
 
@@ -588,7 +634,7 @@ test "Fail one query":
         "title: string, summary: string",
         "summary: string, title: string",
     );
-    refuse(&swapped, "field order");
+    refuse(&swapped, "Rust inputs changed");
     fs::write(app.join("rust/src/lib.rs"), "").unwrap();
     refuse(source, "Rust inputs changed");
 }
@@ -766,6 +812,7 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
             .current_dir(scratch.path())
             .env_remove("EXACT_TOOLCHAIN_ROOT")
             .env("ANDROID_HOME", &sdk)
+            .env("KOTLIN_HOME", scratch.path().join("kotlinc"))
             .args(args);
         android::configure(&mut command, scratch.path());
         command
@@ -837,13 +884,16 @@ fn android_setup_and_build_use_the_selected_sdk_platform() {
     assert_eq!(empty_path["ready"], false);
     let remedy = empty_path["remedy"].as_str().unwrap();
     if cfg!(windows) {
-        assert!(remedy.contains("package-hybrid"), "{remedy}");
+        assert!(remedy.contains("android-builder"), "{remedy}");
         assert_eq!(installed("bin"), empty_path);
-        assert_eq!(
-            run(&["setup", "--check"]).1["result"]["targets"]["android"],
-            empty_path
-        );
-        assert_android_blocked(&run, remedy);
+        android_host_pack::check_source_build(scratch.path(), &sdk, &run);
+        let (status, plan) = run(&["build", "android", "--host-pack", "missing", "--plan"]);
+        assert_eq!(status, 0, "{plan}");
+        assert_eq!(plan["result"]["state"], "blocked");
+        assert!(plan["result"]["blockers"][0]
+            .as_str()
+            .unwrap()
+            .contains("unsigned.apk"));
         assert!(!scratch.path().join("jdk/invoked").exists());
         return;
     }
@@ -1108,8 +1158,8 @@ fn web_check_uses_the_entire_unsaved_buffer_set() {
     )
     .unwrap();
     let root = "use Reader from \"./reader.contract\"\ncomponent Workspace:\n  state opened = false\n  action select:\n    opened = true\n  action display:\n    showModal(\"reader\")\n  task reveal when opened:\n    after(1, display)\n  view:\n    column:\n      button \"Open\" press=select\n      Reader()\n";
-    let child = "component Reader:\n  view:\n    dialog id=\"reader\":\n      text \"Hello\"\n";
-    let guarded = "\ncomponent Reader:\n  view:\n    column:\n      if true:\n        dialog id=\"reader\":\n          text \"A page\"\n";
+    let child = "component Reader:\n  view:\n    dialog id=\"reader\" aria-label=\"Reader\":\n      text \"Hello\"\n";
+    let guarded = "\ncomponent Reader:\n  view:\n    column:\n      if true:\n        dialog id=\"reader\" aria-label=\"Reader\":\n          text \"A page\"\n";
     fs::write(
         dir.path().join("app.contract"),
         "component App:\n  view:\n    text \"disk\"\n",
@@ -1364,14 +1414,16 @@ fn native_checks_and_authored_tests_bundle_single_file_settings() {
 
 #[test]
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-fn macos_refusal_names_the_developer_directory_without_the_sdk() {
-    let scratch = tempfile::tempdir().unwrap();
+fn apple_refusals_name_the_developer_directory_without_the_sdk() {
+    let scratch = tempfile::Builder::new().prefix("Hello").tempdir().unwrap();
     let tools = scratch.path().join("CommandLineTools");
     std::fs::create_dir(&tools).unwrap();
     let run = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_exact"))
             .current_dir(scratch.path())
             .env("DEVELOPER_DIR", &tools)
+            .env_remove("EXACT_REMOTE_IOS_HOST")
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
             .args(args)
             .arg("--json")
             .output()
@@ -1383,18 +1435,43 @@ fn macos_refusal_names_the_developer_directory_without_the_sdk() {
     };
     let (status, setup) = run(&["setup", "--check"]);
     assert_eq!(status, 0);
-    let remedy = setup["result"]["targets"]["macos"]["remedy"]
-        .as_str()
-        .unwrap();
+    let targets = &setup["result"]["targets"];
     let selected = format!("DEVELOPER_DIR selects {tools:?}.");
-    assert!(remedy.contains(&selected), "{remedy}");
+    for platform in ["ios", "macos"] {
+        let target = &targets[platform];
+        assert_eq!(target["ready"], false, "{target}");
+        let remedy = target["remedy"].as_str().unwrap();
+        assert!(remedy.contains(&selected), "{remedy}");
+    }
     let (status, build) = run(&["build", "macos", "--release", "--unsigned"]);
     assert_eq!(status, 3);
     assert_eq!(build["findings"][0]["actual"], "setup.xcode-not-selected");
-    assert_eq!(build["findings"][0]["message"], remedy);
+    assert_eq!(build["findings"][0]["message"], targets["macos"]["remedy"]);
 
-    let sdk = tools.join("Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk");
-    std::fs::create_dir_all(sdk).unwrap();
-    let (_, setup) = run(&["setup", "--check"]);
-    assert_eq!(setup["result"]["targets"]["macos"]["ready"], true);
+    std::fs::write(
+        scratch.path().join("app.contract"),
+        "component Hello\n  view\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    let (status, plan) = run(&["build", "ios", "--release", "--plan"]);
+    assert_eq!(status, 0, "{plan}");
+    let release = &plan["result"];
+    assert_eq!(release.get("build_mode"), Some(&serde_json::Value::Null));
+    assert!(release["blockers"]
+        .as_array()
+        .unwrap()
+        .contains(&targets["ios"]["remedy"]));
+    let (status, plan) = run(&["build", "ios", "--plan"]);
+    assert_eq!(status, 0, "{plan}");
+    assert_eq!(plan["result"]["build_mode"], "local-stamp");
+
+    // Each SDK makes only its own platform ready.
+    for (sdk, ios) in [("MacOSX", false), ("iPhoneOS", true)] {
+        let sdks = format!("Platforms/{sdk}.platform/Developer/SDKs/{sdk}.sdk");
+        std::fs::create_dir_all(tools.join(sdks)).unwrap();
+        let (_, setup) = run(&["setup", "--check"]);
+        let targets = &setup["result"]["targets"];
+        assert_eq!(targets["macos"]["ready"], true);
+        assert_eq!(targets["ios"]["ready"], ios);
+    }
 }

@@ -17,21 +17,15 @@ pub(super) struct Graph {
 }
 
 pub(super) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    if dir.is_symlink() {
-        return Err(format!("{} may not be a symlink", dir.display()));
-    }
-    if !dir.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Vec::new());
-    }
+    reject_if!(dir.is_symlink() => "{} may not be a symlink", dir.display());
+    return_if!(!dir.try_exists().map_err(|e| e.to_string())? => Ok(Vec::new()));
     let mut result = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let path = entry.map_err(|e| e.to_string())?.path();
         if path.file_name().unwrap().to_string_lossy().starts_with('.') {
             continue;
         }
-        if path.is_symlink() {
-            return Err(format!("{} may not be a symlink", path.display()));
-        }
+        reject_if!(path.is_symlink() => "{} may not be a symlink", path.display());
         result.push(path);
     }
     result.sort();
@@ -64,17 +58,12 @@ impl Graph {
         for package in entries(&provider.join("SDK"))? {
             let manifest = package.join("Package.swift");
             let name = package.file_name().unwrap().to_string_lossy();
-            if !manifest.is_file()
+            reject_if!(!manifest.is_file()
                 || manifest.is_symlink()
                 || !name
                     .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-            {
-                return Err(format!(
-                    "{} needs SDK/<LibraryName>/Package.swift",
-                    provider.display()
-                ));
-            }
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_') =>
+                format!("{} needs SDK/<LibraryName>/Package.swift", provider.display()));
             unique(&mut self.packages, &package, "Swift package")?;
         }
         self.resources(&provider.join("Resources"))
@@ -91,9 +80,7 @@ impl Graph {
 
     pub(super) fn frameworks(&mut self, provider: &Path, sdk: &str) -> Result<(), String> {
         let directory = provider.join("Frameworks");
-        if directory.is_symlink() {
-            return Err(format!("{} may not be a symlink", directory.display()));
-        }
+        reject_if!(directory.is_symlink() => "{} may not be a symlink", directory.display());
         for path in entries(&directory.join(sdk))? {
             if path.extension().is_some_and(|ext| ext == "framework") {
                 unique(&mut self.frameworks, &path, "framework")?;
@@ -129,9 +116,7 @@ impl Graph {
         }
         for source in self.bundles.values() {
             let target = bundle.join(source.file_name().unwrap());
-            if target.is_symlink() {
-                return Err("resource bundle destination is a symlink".into());
-            }
+            reject_if!(target.is_symlink() => "resource bundle destination is a symlink");
             if target.is_dir() {
                 fs::remove_dir_all(&target).map_err(|e| e.to_string())?;
             }
@@ -146,9 +131,7 @@ impl Graph {
         lock: &Path,
         links: &mut Vec<String>,
     ) -> Result<Vec<String>, String> {
-        if self.packages.is_empty() {
-            return Ok(vec![]);
-        }
+        return_if!(self.packages.is_empty() => Ok(vec![]));
         let root = ctx.out.join("AppSDK");
         let sources = root.join("Sources/ExactAppSDK");
         fs::create_dir_all(&sources).map_err(|e| e.to_string())?;
@@ -196,9 +179,7 @@ let package = Package(
             }
         }
         let copied = root.join("Package.resolved");
-        if lock.is_symlink() {
-            return Err(format!("{} may not be a symlink", lock.display()));
-        }
+        reject_if!(lock.is_symlink() => "{} may not be a symlink", lock.display());
         if lock.is_file() {
             fs::copy(lock, &copied).map_err(|e| e.to_string())?;
         } else if copied.is_file() {
@@ -223,9 +204,7 @@ let package = Package(
         args.push("--show-bin-path".into());
         let bin = PathBuf::from(run("xcrun", &args).map_err(|e| format!("{e:?}"))?);
         let archive = bin.join("libExactAppSDK.a");
-        if !archive.is_file() {
-            return Err(format!("missing SwiftPM archive {}", archive.display()));
-        }
+        reject_if!(!archive.is_file() => "missing SwiftPM archive {}", archive.display());
         links.push(archive.display().to_string());
         // The static archive does not carry SwiftPM’s linker settings for C++ targets.
         links.push("-lc++".into());

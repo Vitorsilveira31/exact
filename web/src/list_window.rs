@@ -1,13 +1,14 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{pick, when};
+use crate::control_emission::{choose, optional, pick, when};
 use crate::events::reach::EdgeMargin;
-use crate::plan::{first_prop, first_style, scalar_literal, Plan};
+use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_kernel_style::{Dimension, NodeType, PropId, RowValue, StyleId, StyleProps, StyleValue};
 use exact_plan::{BindingKind, EventKind, NodesId, NodesRow, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_window_lazy.rs"]
 mod lazy;
+pub(crate) use lazy::lazy_parent;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Window {
@@ -27,9 +28,11 @@ pub(crate) struct Window {
     fragment_children: bool,
     pub edge_margin: bool,
     margin: Option<EdgeMargin>,
+    pub image_rows: bool,
     pub lazy: bool,
     pub recycle: bool,
     pub item_only_key: bool,
+    images: bool,
     pub row_root: usize,
 }
 
@@ -77,6 +80,11 @@ impl Window {
                 ",windowMargin:true",
             ),
             (self.recycle && mixed(|w| w.recycle), ",windowRecycle:true"),
+            (self.images && mixed(|w| w.images), ",windowImages:true"),
+            (
+                self.measured && self.image_rows && mixed(|w| !w.measured || w.image_rows),
+                ",windowImageRows:true",
+            ),
         ] {
             if selected {
                 fields.push_str(property);
@@ -120,128 +128,135 @@ fn fixed_pixels(value: Value) -> Option<f64> {
     }
 }
 
+// Descendant margins can collapse through a block row before its slot becomes absolute.
+pub(crate) fn contains_margin(node: exact_core_engine::SsrNode<'_>) -> bool {
+    [StyleId::MarginTop, StyleId::MarginBottom]
+        .into_iter()
+        .any(|side| {
+            node.style.mask.has(side)
+                && (node.style.relative.get(side).is_some_and(|(_, n)| n != 0.)
+                    || !matches!(
+                        node.style.get(side),
+                        RowValue::Dimension(Dimension::Points(0.))
+                    ))
+        })
+        || node.child_nodes().any(contains_margin)
+}
+
 fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
+    use NodeType::{Image, Text, View};
     use StyleId::*;
     let prop = |n: &NodesRow, p: PropId| scalar_literal(plan, first_prop(plan, n, p)?.expr);
     let style = |n: &NodesRow, s: StyleId| scalar_literal(plan, first_style(plan, n, s)?.expr);
     let has_style = |n: &NodesRow, s: StyleId| first_style(plan, n, s).is_some();
-    let in_flow = |n: &NodesRow| {
-        (!has_style(n, PositionType)
-            || matches!(
-                style(n, PositionType).as_ref().and_then(Value::as_str),
-                Some("static" | "relative")
-            ))
-            && ![Top, Right, Bottom, Left, Transform]
-                .into_iter()
-                .any(|s| has_style(n, s))
+    let any_style = |n: &NodesRow, ids: &[StyleId]| ids.iter().any(|&s| has_style(n, s));
+    let one_of = |n: &NodesRow, id, values: &[&str]| {
+        style(n, id)
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(|v| values.contains(&v))
     };
-    if node.node_type != NodeType::List as u8
-        || !matches!(prop(node, PropId::Virtualized), Some(Value::Bool(true)))
-        || has_style(node, Display)
-            && style(node, Display).as_ref().and_then(Value::as_str) != Some("block")
-        || plan.nodes_at(Some(id), node.arm).next().is_some()
-        || !in_flow(node)
-        || [RowGap, BorderWidthTop, BorderWidthBottom, ScrollSnapType]
-            .into_iter()
-            .any(|s| has_style(node, s))
-    {
-        return None;
-    }
+    let allows = |n: &NodesRow, id, values: &[&str]| !has_style(n, id) || one_of(n, id, values);
+    let in_flow = |n: &NodesRow| {
+        allows(n, PositionType, &["static", "relative"])
+            && !any_style(n, &[Top, Right, Bottom, Left, Transform])
+    };
+    (node.node_type == NodeType::List as u8
+        && matches!(prop(node, PropId::Virtualized), Some(Value::Bool(true)))
+        && allows(node, Display, &["block"])
+        && plan.nodes_at(Some(id), node.arm).next().is_none()
+        && in_flow(node)
+        && !any_style(node, &[RowGap, ScrollSnapType]))
+    .then_some(())?;
     let mut regions = plan.regions_at(Some(id), node.arm);
     let (_, region) = regions.next()?;
-    if region.kind != RegionKind::Each || region.key.len == 0 || regions.next().is_some() {
-        return None;
-    }
+    (region.kind == RegionKind::Each && region.key.len != 0 && regions.next().is_none())
+        .then_some(())?;
     let (arm, root, row) = single_row(plan, &region)?;
+    let (tag, _) = crate::projection::nodes::plan_element(plan, &row).ok()?;
+    let kind = NodeType::from_wire(row.node_type);
+    let passive = matches!(kind, Some(View | Text | Image));
+    // Plain views and text can vary in height. A percentage needs the list
+    // as its containing block, which an absolute slot cannot provide.
+    let other = [MarginTop, MarginBottom, MinHeight, MaxHeight];
+    let variable = matches!(kind, Some(View | Text))
+        && !any_style(&row, &other)
+        && !any_style(node, &[BorderWidthTop, BorderWidthBottom])
+        && first_style(plan, &row, Height)
+            .and_then(|b| literal_string(plan, b.expr))
+            .is_none_or(|height| !height.contains('%'));
+    let pixels = |id| {
+        first_style(plan, &row, id)
+            .is_none_or(|b| crate::list_hint::literal_length(plan, b.expr, id).is_some())
+    };
+    // A negative margin makes a slot shorter than its row, and a computed one can be negative.
+    // Contract refuses both on this element, except in `margin-block`.
+    let overlaps = |margin| {
+        has_style(&row, margin)
+            && !style(&row, margin).is_some_and(|value| match value.as_str() {
+                Some(text) => !text.contains('-'),
+                None => matches!(value, Value::Number(n) if n >= 0.),
+            })
+    };
+    // Past its `max-height`, a row that doesn't clip paints over the rows after it.
+    let spills = kind != Some(Image)
+        && has_style(&row, MaxHeight)
+        && !one_of(&row, OverflowY, &["hidden", "clip", "auto", "scroll"]);
+    (plan.regions_at(None, Some(arm)).next().is_none()
+        && (passive || matches!(tag.as_str(), "a" | "button"))
+        && in_flow(&row)
+        && !spills
+        && pixels(MinHeight)
+        && pixels(MaxHeight)
+        && (variable || pixels(Height))
+        && ![MarginTop, MarginBottom].into_iter().any(overlaps)
+        && allows(&row, Display, &["block", "flex", "grid"]))
+    .then_some(())?;
     // The platform button bezel can impose its own minimum height.
-    let button = row.node_type == NodeType::Pressable as u8
-        && style(&row, Appearance).as_ref().and_then(Value::as_str) == Some("none")
-        && style(&row, Display).as_ref().and_then(Value::as_str) == Some("block");
-    if plan.regions_at(None, Some(arm)).next().is_some()
-        || !button
-            && !matches!(
-                NodeType::from_wire(row.node_type),
-                Some(NodeType::View | NodeType::Text)
-            )
-        || !in_flow(&row)
-        || [MarginTop, MarginBottom, MinHeight, MaxHeight]
-            .into_iter()
-            .any(|s| has_style(&row, s))
-        || has_style(&row, Display)
-            && !matches!(
-                style(&row, Display).as_ref().and_then(Value::as_str),
-                Some("block" | "flex" | "grid")
-            )
-    {
-        return None;
-    }
-
-    let fixed = style(&row, Height).and_then(fixed_pixels).filter(|_| {
-        ![PaddingTop, PaddingBottom, BorderWidthTop, BorderWidthBottom]
-            .into_iter()
-            .any(|s| has_style(&row, s))
-    });
-    if button && fixed.is_none() {
-        return None;
-    }
-    if has_style(node, OverflowY)
-        && !matches!(
-            style(node, OverflowY).as_ref().and_then(Value::as_str),
-            Some("auto" | "scroll")
-        )
-    {
-        return None;
-    }
+    let plain = passive || one_of(&row, Appearance, &["none"]);
+    let edges = [PaddingTop, PaddingBottom, BorderWidthTop, BorderWidthBottom];
+    let fixed = style(&row, Height)
+        .and_then(fixed_pixels)
+        .filter(|_| plain && !any_style(&row, &edges) && !any_style(&row, &other));
+    allows(node, OverflowY, &["auto", "scroll"]).then_some(())?;
     let port = style(node, Height).and_then(fixed_pixels);
-    let capped = has_style(node, MaxHeight)
-        && style(node, MaxHeight).as_ref().and_then(Value::as_str) != Some("none");
+    let capped = !allows(node, MaxHeight, &["none"]);
     let flex_port = (style(node, FlexGrow).and_then(positive).is_some() || capped)
         && matches!(style(node, MinHeight), Some(Value::Number(0.0)));
     let document = port.is_none() && !flex_port;
     // Document ports already account for padding via the rail bounding rect.
     let padded = !document && has_style(node, PaddingTop);
     if document {
-        if style(node, Display).as_ref().and_then(Value::as_str) != Some("block")
-            || style(node, MaxHeight)?.as_str()? != "none"
-            || [Height, MinHeight, FlexGrow, FlexBasis, OverflowY]
-                .into_iter()
-                .any(|s| has_style(node, s))
-        {
-            return None;
-        }
+        (one_of(node, Display, &["block"])
+            && one_of(node, MaxHeight, &["none"])
+            && !any_style(node, &[Height, MinHeight, FlexGrow, FlexBasis, OverflowY]))
+        .then_some(())?;
         for site in crate::mode::ancestry(plan, crate::mode::parent(plan, node)) {
             // A constrained ancestor can shrink the auto-overflow list into its own port.
             let owner = plan.node(site);
-            if matches!(
-                NodeType::from_wire(owner.node_type),
-                Some(NodeType::ScrollView | NodeType::List)
-            ) || !in_flow(&owner)
-                || [OverflowY, OverflowX, Height, MaxHeight, FlexBasis]
+            let kind = NodeType::from_wire(owner.node_type);
+            (!matches!(kind, Some(NodeType::ScrollView | NodeType::List))
+                && in_flow(&owner)
+                && !any_style(&owner, &[OverflowY, OverflowX])
+                && [Height, MaxHeight, FlexBasis]
                     .into_iter()
-                    .any(|s| {
-                        has_style(&owner, s)
-                            && !matches!(
-                                style(&owner, s).as_ref().and_then(Value::as_str),
-                                Some("auto" | "none") if !matches!(s, OverflowY | OverflowX)
-                            )
-                    })
-            {
-                return None;
-            }
+                    .all(|s| allows(&owner, s, &["auto", "none"])))
+            .then_some(())?;
         }
     } else if has_style(node, Height) && port.is_none() {
         return None;
     }
     let keep = first_prop(plan, node, PropId::KeepMounted).map(|b| b.expr);
-    let estimate = first_prop(plan, node, PropId::EstimatedItemHeight);
-    let pitch = match (fixed, estimate.and_then(|b| scalar_literal(plan, b.expr))) {
-        (Some(n), _) => n,
-        (None, Some(value)) => positive(value)?,
-        _ => 32.0,
+    let (pitch, estimate) = match fixed {
+        Some(n) => (n, None),
+        None => {
+            let estimate = first_prop(plan, node, PropId::EstimatedItemHeight).map(|b| b.expr);
+            match estimate.and_then(|expr| scalar_literal(plan, expr)) {
+                Some(value) => (positive(value)?, None),
+                None => (32.0, estimate),
+            }
+        }
     };
-    let estimate = estimate
-        .filter(|&b| fixed.is_none() && scalar_literal(plan, b.expr).is_none())
-        .map(|b| b.expr);
     let start = plan
         .events(node)
         .any(|event| event == EventKind::Reachstart);
@@ -277,19 +292,21 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         }
         None => None,
     };
+    let mut image_rows = tag == "img";
+    let mut pins = keep.is_some() || can_pin(plan, &row);
+    reached(plan, vec![(parent, row.arm)], |node| {
+        image_rows |= node.node_type == Image as u8
+            && crate::projection::nodes::plan_element(plan, node)
+                .is_ok_and(|(tag, _)| tag == "img");
+        pins |= can_pin(plan, node);
+        true
+    });
     let edge_margin =
         end && fixed.is_none() || (start || end) && margin.is_none_or(EdgeMargin::nonzero);
     let fragments = fragment_children || row_id(&row, 0);
-    let (lazy, recycle, item_only_key) = lazy::classify(
-        plan,
-        arm,
-        &row,
-        root,
-        region,
-        fragments,
-        patch_items,
-        &|p, pa, ar, d, f| descendants(p, pa, ar, d, &|n, dep| f(n, dep)),
-    );
+    let (lazy, recycle, item_only_key) =
+        lazy::classify(plan, arm, &row, root, region, fragments, patch_items);
+    let image = |node: &NodesRow, _| lazy::image(plan, node);
     Some(Window {
         pitch,
         port,
@@ -298,9 +315,7 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         padded,
         keep,
         estimate,
-        pins: keep.is_some()
-            || can_pin(plan, &row)
-            || descendants(plan, parent, row.arm, 0, &|node, _| can_pin(plan, node)),
+        pins,
         start,
         scroll,
         fragments,
@@ -309,35 +324,12 @@ fn admit(plan: &Plan, id: NodesId, node: &NodesRow) -> Option<Window> {
         end,
         edge_margin,
         margin,
+        image_rows,
         lazy,
         recycle,
         item_only_key,
+        images: lazy && (image(&row, 0) || descendants(plan, parent, row.arm, 0, &image)),
         row_root: root,
-    })
-}
-
-pub(crate) fn lazy_parent(
-    plan: &Plan,
-    parent: Option<NodesId>,
-    has_outlet: bool,
-) -> Option<Window> {
-    lazy::lazy_parent(plan, parent, has_outlet)
-}
-
-fn descendants(
-    plan: &Plan,
-    parent: Option<NodesId>,
-    arm: Option<exact_plan::ArmsId>,
-    depth: u32,
-    has_fact: &impl Fn(&NodesRow, u32) -> bool,
-) -> bool {
-    plan.nodes_at(parent, arm).any(|(id, node)| {
-        has_fact(&node, depth) || descendants(plan, Some(NodesId(id as u32)), arm, depth, has_fact)
-    }) || plan.regions_at(parent, arm).any(|(_, region)| {
-        region
-            .arms
-            .iter()
-            .any(|arm| descendants(plan, None, Some(arm), depth + 1, has_fact))
     })
 }
 
@@ -348,24 +340,19 @@ fn can_pin(plan: &Plan, node: &NodesRow) -> bool {
         Some(NodeType::Pressable | NodeType::TextInput | NodeType::Control | NodeType::Video)
     ) || crate::plan::bindings(plan, node).any(|b| {
         b.kind == BindingKind::Prop
-            && [
-                PropId::Href,
-                PropId::Focusable,
-                PropId::Selectable,
-                PropId::TabIndex,
-            ]
-            .iter()
-            .any(|p| *p as u16 == b.id)
+            && matches!(
+                PropId::from_wire(b.id),
+                Some(
+                    PropId::Href
+                        | PropId::Focusable
+                        | PropId::Markup
+                        | PropId::Selectable
+                        | PropId::TabIndex
+                )
+            )
     }) || kind == Some(NodeType::Text)
-        && !matches!(
-            first_style(plan, node, StyleId::UserSelect)
-                .and_then(|b| exact_plan::bytecode::instructions(plan.code(b.expr))
-                    .next()?
-                    .ok())
-                .filter(|instruction| instruction.op == Opcode::Str)
-                .map(|instruction| plan.str(exact_plan::StrId(instruction.args[0] as u32))),
-            Some("none")
-        )
+        && first_style(plan, node, StyleId::UserSelect).and_then(|b| literal_string(plan, b.expr))
+            != Some("none")
 }
 
 pub(crate) fn visit_list(plan: &Plan, id: NodesId) -> bool {
@@ -378,13 +365,10 @@ fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
             .iter()
             .enumerate()
             .filter_map(|(i, node)| {
-                if node.node_type != NodeType::List as u8 || crate::routes::split::pane(plan, i) {
-                    return None;
-                }
+                (node.node_type == NodeType::List as u8 && !crate::routes::split::pane(plan, i))
+                    .then_some(())?;
                 let id = NodesId(i as u32);
-                if visit_list(plan, id) {
-                    return None;
-                }
+                (!visit_list(plan, id)).then_some(())?;
                 admit(plan, id, &node).map(|window| (i, window))
             })
             .collect()
@@ -393,6 +377,12 @@ fn windows<'a>(plan: &'a Plan) -> &'a BTreeMap<usize, Window> {
 
 pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     windows(plan).get(&(id.0 as usize)).copied()
+}
+
+/// A row is a block in its slot, also when its element is inline in a page.
+pub(crate) fn block_row(plan: &Plan, site: usize) -> bool {
+    first_style(plan, &plan.node(NodesId(site as u32)), StyleId::Display).is_none()
+        && windows(plan).values().any(|w| w.row_root == site)
 }
 
 pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
@@ -405,22 +395,33 @@ pub(crate) fn contains_region(plan: &Plan, id: usize) -> bool {
 }
 
 // A shared factory must emit element rows if any caller is in a window.
-// Its definition has no lexical parent, so walk from the windows to their calls.
 fn window_regions(plan: &Plan) -> BTreeSet<usize> {
-    let mut regions = BTreeSet::new();
-    let mut seen = BTreeSet::new();
-    let scopes = exact_core_regions::template::component_scopes(plan);
-    let mut pending: Vec<_> = windows(plan)
+    let lists = windows(plan)
         .keys()
         .map(|&i| NodesId(i as u32))
         .map(|site| (Some(site), plan.node(site).arm))
         .collect();
+    reached(plan, lists, |node| {
+        !matches!(
+            NodeType::from_wire(node.node_type),
+            Some(NodeType::List | NodeType::ScrollView)
+        )
+    })
+}
+
+// A shared component has no lexical parent, so walk to it from its calls. `enter` sees each
+// node on the way and says whether to walk its children. The answer is the regions reached.
+fn reached(
+    plan: &Plan,
+    mut pending: Vec<(Option<NodesId>, Option<exact_plan::ArmsId>)>,
+    mut enter: impl FnMut(&NodesRow) -> bool,
+) -> BTreeSet<usize> {
+    let mut regions = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let scopes = exact_core_regions::template::component_scopes(plan);
     while let Some((parent, arm)) = pending.pop() {
         for (i, node) in plan.nodes_at(parent, arm) {
-            if !matches!(
-                NodeType::from_wire(node.node_type),
-                Some(NodeType::List | NodeType::ScrollView)
-            ) {
+            if enter(&node) {
                 pending.push((Some(NodesId(i as u32)), arm));
             }
         }
@@ -475,9 +476,7 @@ pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, boo
             continue;
         }
         // A short enclosing key disables height reuse for the whole document.
-        if !qualified_keys && plan.repeated(node.arm) {
-            return None;
-        }
+        (qualified_keys || !plan.repeated(node.arm)).then_some(())?;
         ports = (true, ports.1 || window.document);
     }
     Some(ports)
@@ -491,11 +490,7 @@ pub(crate) fn route_restore(
     task: bool,
 ) -> Result<String, String> {
     let entry_key = "/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/";
-    let wait_at = if split {
-        "waitAt(path)"
-    } else {
-        "waiting=true"
-    };
+    let wait_at = choose(split, "waitAt(path)", "waiting=true");
     let element_target = format!("if(next===undefined){wait_at};else y=next;");
     let restore_row = if document_window {
         format!(
@@ -564,84 +559,94 @@ pub(crate) fn unwindowed_reach(plan: &Plan) -> bool {
     })
 }
 
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Selection {
-    document: bool,
-    element: bool,
-    proven: bool,
-    estimated: bool,
-    measured_document: bool,
-    measured_element: bool,
-    padded: bool,
-    pins: bool,
-    keep: bool,
-    resize_pitch: bool,
-    unpinned: bool,
-    pub reach: bool,
-    pub measured_reach: bool,
-    pub measured_end: bool,
-    start: bool,
-    end: bool,
-    pub scroll: bool,
-    pub(crate) fragments: bool,
-    pub(crate) patch_items: bool,
-    literal_items: bool,
-    fragment_children: bool,
-    pub edge_margin: bool,
-    pub margin: Option<EdgeMargin>,
-    no_edge_margin: bool,
-    pub lazy: bool,
-    pub page_items_indexed: Option<bool>,
-    pub recycle: bool,
-    no_recycle: bool,
+// Each flag records whether any selected window needs the feature.
+// Keep the per-window predicate and the cross-document union together.
+macro_rules! window_flags {
+    ($window:ident, $($vis:vis $field:ident => $value:expr,)+) => {
+        #[derive(Default, Clone, Copy)]
+        pub(crate) struct Selection {
+            $($vis $field: bool,)+
+            pub reach: bool,
+            pub margin: Option<EdgeMargin>,
+            pub page_items_indexed: Option<bool>,
+            pub lazy: bool,
+            pub recycle: bool,
+        }
+
+        impl Selection {
+            fn include_flags(&mut self, $window: Window) {
+                $(self.$field |= $value;)+
+            }
+
+            pub(crate) fn merge_from(&mut self, other: &Self) {
+                $(self.$field |= other.$field;)+
+                self.reach |= other.reach;
+                self.margin = self.margin.or(other.margin);
+                self.page_items_indexed = self.page_items_indexed.or(other.page_items_indexed);
+                self.lazy |= other.lazy;
+                self.recycle |= other.recycle;
+            }
+        }
+    };
+}
+
+window_flags! {
+    window,
+    document => window.document,
+    element => !window.document,
+    proven => !window.measured,
+    estimated => window.measured,
+    measured_document => window.measured && window.document,
+    measured_element => window.measured && !window.document,
+    padded => window.padded,
+    pins => window.pins,
+    keep => window.keep.is_some(),
+    resize_pitch => window.estimate.is_some(),
+    unpinned => !window.pins,
+    pub measured_reach => (window.start || window.end) && window.measured,
+    pub measured_end => window.end && window.measured,
+    start => window.start,
+    end => window.end,
+    pub scroll => window.scroll,
+    pub(crate) fragments => window.fragments,
+    pub(crate) patch_items => window.patch_items,
+    literal_items => !window.patch_items,
+    fragment_children => window.fragment_children,
+    images => window.images,
+    no_images => !window.images,
+    pub edge_margin => window.edge_margin,
+    no_edge_margin => !window.edge_margin,
+    image_rows => window.image_rows && window.measured,
+    no_image_rows => !window.image_rows && window.measured,
+    no_recycle => !window.recycle,
 }
 
 impl Selection {
-    pub(crate) fn merge_from(&mut self, other: &Self) {
-        self.document |= other.document;
-        self.element |= other.element;
-        self.proven |= other.proven;
-        self.estimated |= other.estimated;
-        self.measured_document |= other.measured_document;
-        self.measured_element |= other.measured_element;
-        self.padded |= other.padded;
-        self.pins |= other.pins;
-        self.keep |= other.keep;
-        self.resize_pitch |= other.resize_pitch;
-        self.unpinned |= other.unpinned;
-        self.reach |= other.reach;
-        self.measured_reach |= other.measured_reach;
-        self.measured_end |= other.measured_end;
-        self.start |= other.start;
-        self.end |= other.end;
-        self.scroll |= other.scroll;
-        self.fragments |= other.fragments;
-        self.patch_items |= other.patch_items;
-        self.literal_items |= other.literal_items;
-        self.fragment_children |= other.fragment_children;
-        self.edge_margin |= other.edge_margin;
-        if self.margin.is_none() {
-            self.margin = other.margin;
+    // A split template paints with the opening document's patcher on every route.
+    pub(crate) fn include_siblings(&mut self, opening: &Plan, session: &Plan) {
+        for (&site, &window) in windows(session) {
+            let id = NodesId(site as u32);
+            let node = session.node(id);
+            if crate::regions::included(opening, node.parent, node.arm)
+                || !crate::regions::included(session, node.parent, node.arm)
+                || crate::bindings::dead_length_site(session, &node)
+            {
+                continue;
+            }
+            self.include(window);
+            self.include_lazy(window);
+            if window.lazy
+                && window.item_only_key
+                && session
+                    .regions_at(Some(id), node.arm)
+                    .any(|(_, r)| crate::derive::page_view(session, r.subject).is_some())
+            {
+                self.page_items_indexed = Some(crate::expr::indexed(session));
+            }
         }
-        self.no_edge_margin |= other.no_edge_margin;
-        self.lazy |= other.lazy;
-        self.page_items_indexed = self.page_items_indexed.or(other.page_items_indexed);
-        self.recycle |= other.recycle;
-        self.no_recycle |= other.no_recycle;
     }
 
     pub(crate) fn include(&mut self, window: Window) {
-        self.document |= window.document;
-        self.element |= !window.document;
-        self.proven |= !window.measured;
-        self.estimated |= window.measured;
-        self.measured_document |= window.measured && window.document;
-        self.measured_element |= window.measured && !window.document;
-        self.padded |= window.padded;
-        self.pins |= window.pins;
-        self.keep |= window.keep.is_some();
-        self.resize_pitch |= window.estimate.is_some();
-        self.unpinned |= !window.pins;
         if window.start || window.end {
             let previous = self.margin.and_then(EdgeMargin::uniform);
             let margin = if self.reach && previous != window.margin {
@@ -656,27 +661,12 @@ impl Selection {
             };
             self.reach = true;
         }
-        self.measured_reach |= (window.start || window.end) && window.measured;
-        self.measured_end |= window.end && window.measured;
-        self.start |= window.start;
-        self.end |= window.end;
-        self.scroll |= window.scroll;
-        self.fragments |= window.fragments;
-        self.patch_items |= window.patch_items;
-        self.literal_items |= !window.patch_items;
-        self.fragment_children |= window.fragment_children;
-        self.edge_margin |= window.edge_margin;
-        self.no_edge_margin |= !window.edge_margin;
-        self.no_recycle |= !window.recycle;
+        self.include_flags(window);
     }
 
     pub(crate) fn include_lazy(&mut self, window: Window) {
         self.lazy |= window.lazy;
         self.recycle |= window.recycle;
-    }
-
-    pub(crate) fn estimated(self) -> bool {
-        self.estimated
     }
 
     pub(crate) fn enabled(self) -> bool {
@@ -721,7 +711,10 @@ pub(crate) fn runtime(
     let mixed_margin = selection.edge_margin && selection.no_edge_margin;
     let mixed_items = selection.patch_items && selection.literal_items;
     let mixed_recycle = selection.recycle && selection.no_recycle;
-    let lazy_parts = lazy::parts(
+    let images = selection.images && selection.lazy;
+    let mixed_images = images && selection.no_images;
+    let mixed_rows = selection.image_rows && selection.no_image_rows;
+    let (template, lazy_runtime) = lazy::parts(
         development,
         selection,
         mixed_items,
@@ -853,7 +846,7 @@ pub(crate) fn runtime(
     let rearm = pick(selection.end, "const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;");
     #[rustfmt::skip]
     let mut source = crate::control_emission::parts(
-        include_str!("list-window.js"),
+        template,
         &[
             ("check-pitch",if selection.resize_pitch {"state.nextPitch=pitch;if(state.next===rows&&pitch!==state.pitch)state.queue();"}else{""}),
             ("declared-pins", if selection.keep {"if(row.windowKeep)windowKeep(state,rows,row.windowKeep);"} else {""}),
@@ -868,10 +861,7 @@ pub(crate) fn runtime(
                 format!("{height_guard}for(const key of state.heights.keys())if(!state.keys.has(key))state.heights.delete(key);")
             } else { String::new() }),
             ("retry-before", keep("const i=state.indexed;")),
-            ("retry-after", &if kept {
-                let identity = crate::route_scroll::RETRY_IDENTITY;
-                format!("i!==state.indexed&&{identity}&&routeScrollRestore(true);")
-            } else { String::new() }),
+            ("retry-after", keep("i!==state.indexed&&retryScroll();")),
             ("leading", &if kept {
                 let document = kept_port("", ",scrollY+offset-actual", ",port===node?undefined:scrollY+offset-actual");
                 let scrolled = kept_port("", "&&scrollY>0", "&&(port===node||scrollY>0)");
@@ -886,21 +876,9 @@ pub(crate) fn runtime(
             ("item-selection", if mixed_items { "patchItems:row.windowPatch," } else { "" }),
             ("padding-selection", padded("padded:row.windowPadded,")),
             ("read-padding", padded("state.inset=state.padded?parseFloat(getComputedStyle(node).paddingTop)||0:0;")),
-            ("recycle-selection", lazy_parts.recycle_selection),
-            ("close-scopes", &lazy_parts.close_scopes),
-            ("discover-open", lazy_parts.discover_open),
             ("discover-start", if selection.page_items_indexed.is_some() { "rows._publish?.(before)??" } else { "" }),
-            ("discover-close", lazy_parts.discover_close),
-            ("slot-scope-drop", lazy_parts.slot_scope_drop),
-            ("clear-stub", lazy_parts.clear_stub),
-            ("leave-slot", &lazy_parts.leave_slot),
             ("pool-init", ""),
-            ("enter-slot", &lazy_parts.enter_slot),
-            ("pool-drain", lazy_parts.pool_drain),
-            ("drop-node-scope", lazy_parts.drop_node_scope),
             ("mounted-items", &mounted_items),
-            ("item-runtime", &lazy_parts.patch_runtime),
-            ("slot-item", &lazy_parts.slot_item),
             // Resize delivery can move existing slots. Band membership and rail size wait for the frame.
             (
                 "resize",
@@ -913,7 +891,7 @@ pub(crate) fn runtime(
                 }.as_str(),
             ),
             ("placement-argument", measured(",placing")),
-            ("measured-placement", &if selection.estimated {
+            ("measured-placement", &optional(selection.estimated, || {
                 let count = counter("windowWork.positions++;");
                 let restore = if mixed_extent {
                     "offset=state.restore?.(offset,actual-top,placing)??offset;"
@@ -921,19 +899,15 @@ pub(crate) fn runtime(
                     "offset=state.restore(offset,actual-top,placing);"
                 };
                 format!("{restore}if(placing){{if(changed)for(const [i,slot]of slots){{{count}windowSlotStyle(offsetAt(i),slot);}}if(offset!==actual){correct}return;}}")
-            } else {
-                String::new()
-            }),
+            })),
             (
                 "measured-port",
-                &if selection.estimated {
+                &optional(selection.estimated, || {
                     let guard = variable_extent("if(row.windowEstimate)");
                     format!(
                         "{guard}measuredWindowExtent(state,observer,{width_argument}signal,scrollTarget);"
                     )
-                } else {
-                    String::new()
-                },
+                }),
             ),
             ("observe-document-rail", port_part("", "observer.observe(rail);", "if(port!==node)observer.observe(rail);")),
             ("port-rect", port_part(
@@ -978,14 +952,19 @@ pub(crate) fn runtime(
                 format!("if({frame}&&state.a){{{count}if(state.a.h!==height)state.a=null;}}")
             } else { String::new() }),
             ("edge-height", if save_height { "state.height=" } else { "" }),
+            ("empty-edges", measured(concat!(
+                "while(first&&state.empty?.(first-1))first--;\n  ",
+                "while(end<rows.length&&state.empty?.(end))end++;\n  ",
+            ))),
             ("read-offset", &relative(port_part("port.scrollTop", "-rect.top", "rect?-rect.top:port.scrollTop"))),
             ("read-clamped", &read_offset),
             // CSS Scroll Anchoring suppresses adjustments at a scroller's zero offset.
             // https://drafts.csswg.org/css-scroll-anchoring/#suppression-triggers
             ("anchor-active", anchor_active),
+            ("saved-pixel", keep("if(state.savedPixel!==undefined&&(changed||state.savedPixel!==port.scrollTop))state.savedPixel=undefined;")),
             ("key-offset", if kept {
-                // A fresh document has a saved pixel but no measured row to anchor yet.
-                "if(state.pixelEntry!==routeScrollWaiting){offset=windowOffset(state,key,offset-top)??offset;}"
+                // Until the reader moves or edits the list, measurements respect a pixel-only restore.
+                "if(state.savedPixel===undefined){offset=windowOffset(state,key,offset-top)??offset;}"
             } else if record_scroll {
                 "offset=windowOffset(state,key,offset-top,rows)??offset;"
             } else {
@@ -1022,11 +1001,7 @@ pub(crate) fn runtime(
                 "read-pins",
                 &format!(
                     "{}{}{}{}{}",
-                    pins(if selection.pins {
-                        "const pins=[],"
-                    } else {
-                        "const pins=[];"
-                    }),
+                    pins(choose(selection.pins, "const pins=[],", "const pins=[];")),
                     focus("selection=document.getSelection();"),
                     pick(mixed_pins, "if(node._windowPins)"),
                     focus(concat!(
@@ -1073,6 +1048,14 @@ pub(crate) fn runtime(
             ("order-pins", pins("for(const pin of pins)if(pin>i&&(!next||pin<Number(next.getAttribute('aria-posinset'))-1))next=slots.get(pin);")),
             ("skip-pin", pins("if(slots.has(i))return;")),
             ("save-pins", pins("state.pins=pins;")),
+            ("image-selection", &format!("{}{}",
+                pick(mixed_images, "fetches:row.windowImages,"),
+                pick(mixed_rows, "imageRows:row.windowImageRows,"))),
+            ("fetch-images", match (images, mixed_images) {
+                (_, true) => "if(state.fetches)windowImages(state);",
+                (true, _) => "windowImages(state);",
+                _ => "",
+            }),
             ("queue-edge", match (selection.start, selection.end) {
                 (true, true) => "node._edgeQueue?.();node._startQueue?.();",
                 (true, false) => "node._startQueue?.();",
@@ -1104,7 +1087,7 @@ pub(crate) fn runtime(
             source.push_str(runtime);
         }
     }
-    source.push_str(&lazy_parts.lazy_runtime);
+    source.push_str(&lazy_runtime);
     if record_scroll {
         let anchor = crate::routes::select_template(
             include_str!("list-window-anchor.js"),
@@ -1159,32 +1142,32 @@ pub(crate) fn runtime(
         )?);
     }
     if selection.fragments {
+        // Search copies of unmounted rows, including stubs inside another list.
+        let preview = when(selection.lazy)(if scoped {
+            "if(row._w){const probe={};row=row._r||windowResolve(probe,{...row});if(probe._windowScope)scopeRetire(probe._windowScope,null);}"
+        } else {
+            "if(row._w)row=row._r||windowResolve(null,{...row});"
+        });
+        let read = counter("state.node.windowRowWork.fragments++;");
         let (test, target) = if selection.fragment_children {
             let arg = counter(",work");
             let count = counter("work.fragmentNodes++;");
             source.push_str(&format!(
-                "function windowFragmentRow(row,id{arg}){{{count}return row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id{arg}));}}\n"
+                "function windowFragmentRow(row,id{arg}){{{count}{preview}return row.attrs.id===id||row.children?.some(child=>windowFragmentRow(child,id{arg}));}}\n"
             ));
-            let test = if development {
-                "windowFragmentRow(row,id,state.node.windowRowWork)"
-            } else {
-                "windowFragmentRow(row,id)"
-            };
+            let work = counter(",state.node.windowRowWork");
+            let test = format!("{read}return windowFragmentRow(row,id{work})");
             (test, "document.getElementById(id)")
         } else {
             (
-                "row.attrs.id===id",
+                format!("{read}{preview}return row.attrs.id===id"),
                 "state.slots.get(index)?.firstElementChild",
             )
         };
         source.push_str(&crate::control_emission::parts(
             include_str!("list-window-fragment.js"),
             &[
-                (
-                    "fragment-read",
-                    counter("state.node.windowRowWork.fragments++;"),
-                ),
-                ("fragment-match", test),
+                ("fragment-match", &test),
                 ("fragment-target", target),
                 ("native-link", crate::routes::NATIVE_LINK),
                 (
@@ -1202,6 +1185,12 @@ pub(crate) fn runtime(
             selection.measured_element,
         );
         let template = crate::routes::select_template(&template, "window-kept", kept);
+        let template = crate::control_emission::parts(
+            &template,
+            &[("image-guard", pick(mixed_rows, "state.imageRows&&"))],
+        )?;
+        let template =
+            crate::routes::select_template(&template, "window-image", selection.image_rows);
         let extent = crate::control_emission::parts(
             &template,
             &[
@@ -1266,7 +1255,7 @@ pub(crate) fn runtime(
                 ),
                 (
                     "approached",
-                    &if selection.measured_end {
+                    &optional(selection.measured_end, || {
                         let count = counter(
                             "const work=node.windowRowWork,key=c?'endChecks':'endPins';work[key]=(work[key]??0)+1;",
                         );
@@ -1274,9 +1263,7 @@ pub(crate) fn runtime(
                         format!(
                             "state.near=(h,m,c)=>{{{count}const a=state.a;return a?.h===h&&a.n>a.o+h+m&&a.n<=a.x+h+m&&a.n;}};"
                         )
-                    } else {
-                        String::new()
-                    },
+                    }),
                 ),
                 ("work-reindex", counter("node.windowRowWork.reindexed++;")),
                 (

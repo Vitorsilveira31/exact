@@ -1,7 +1,11 @@
 """Worker and publisher invariants. Run with python3 toolchain/tests/mobile_products.py."""
+import functools
 import hashlib
 import json
+import os
+import plistlib
 import shlex
+import subprocess
 from pathlib import Path
 import sys
 import tarfile
@@ -18,7 +22,13 @@ import expo_handoff as expo
 
 
 class Products(unittest.TestCase):
+    # Before Python 3.11 each parse starts bun, and the tests read the same manifests repeatedly.
+    parse_toml = staticmethod(functools.lru_cache(maxsize=None)(expo.parse_toml))
+
     def setUp(self):
+        parser = patch.object(expo, "parse_toml", self.parse_toml)
+        parser.start()
+        self.addCleanup(parser.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -207,9 +217,77 @@ class Products(unittest.TestCase):
             self.assertFalse(report["ready"])
             self.assertIn("EXACT_STORE_ALIAS", report["blockers"][0])
 
+    def test_store_keychain_groups(self):
+        root, meta, bundle, _ = self.unsigned_archive()
+        meta["rehearsal"] = False
+        archive = root / "App.xcarchive"
+        group = "keychain-access-groups"
+        identifier = "T.dev.exact.shop"
+        base = {"application-identifier": identifier, "com.apple.developer.team-identifier": "T",
+                "get-task-allow": False, "beta-reports-active": True}
+        provider = {"com.apple.developer.applesignin": ["Default"], "aps-environment": "production"}
+        profile = dict(TeamIdentifier=["T"], UUID="U", ExpirationDate=release.datetime.datetime(2099, 1, 1))
+        path = self.root / "test.mobileprovision"
+        if sys.platform == "darwin":
+            source = self.root / "main.c"
+            source.write_text("int main(void) { return 0; }")
+            release.run("xcrun", "--sdk", "iphoneos", "clang", "-arch", "arm64", "-miphoneos-version-min=17",
+                        "-Wl,-no_adhoc_codesign", source, "-o", bundle / "Hello")
+
+        def identity(request):
+            return path, profile, release.profile_grants(profile, request), "-", "adhoc"
+
+        def sign(request, expected):
+            path.write_bytes(plistlib.dumps(profile))
+            with tempfile.TemporaryDirectory() as tmp:
+                copy = Path(tmp) / archive.name
+                release.shutil.copytree(archive, copy)
+                app = copy / bundle.relative_to(archive)
+                if expected is None:
+                    with self.assertRaisesRegex(ValueError, "Keychain Sharing.*remove the module"):
+                        release.sign_archive(copy, request, self.root)
+                    self.assertFalse((app / "embedded.mobileprovision").exists())
+                    return
+                release.sign_archive(copy, request, self.root)
+                binary = app / "Hello"
+                # Each signature slot starts with a four-byte magic and a four-byte length.
+                xml = release.run("derq", "macho", "-x", "-i", binary, binary=True)[8:]
+                der = release.run("derq", "macho", "-i", binary, binary=True)[8:]
+                decoded = subprocess.run(["derq", "query", "-x"], input=der, capture_output=True, check=True)
+                self.assertEqual(plistlib.loads(xml), expected)
+                self.assertEqual(plistlib.loads(decoded.stdout), expected)
+
+        with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U")), \
+             patch.object(release, "apple_identity", identity), \
+             patch.object(release, "read_profile", return_value=profile):
+            for linked in (False, True):
+                if linked:
+                    config = json.loads((self.app / "app.json").read_bytes())
+                    config["grants"] = ["signin.apple", "notifications.push"]
+                    (self.app / "app.json").write_bytes(release.encode(config))
+                    meta["source"] = release.source_id(self.app)
+                    meta[group] = ["$(AppIdentifierPrefix)dev.exact.shop"]
+                    (bundle / "ExactModules.json").write_bytes(release.encode({
+                        "grants": [{"kind": "capability", "name": "signin.apple"}]}))
+                request = self.preview(root, meta)
+                expected = {**base, **provider, group: [identifier]} if linked else base
+                for groups, permits in ((["T.*"], True), (None, False), (["T.other", identifier], True),
+                                        (["OTHER.*"], False), ("T.*", False)):
+                    with self.subTest(linked=linked, groups=groups):
+                        profile["Entitlements"] = {**base, **provider}
+                        if groups is not None:
+                            profile["Entitlements"][group] = groups
+                        if linked and not permits:
+                            sign(request, None)
+                        elif sys.platform == "darwin" and (linked or groups == ["T.*"]):
+                            sign(request, expected)
+                        else:
+                            self.assertEqual(release.profile_grants(profile, request), expected)
+
     def test_pinned_apple_profile_has_exact_grants_and_one_identity(self):
         _, meta = self.prepared("ios")
         meta["product"] = "ios"
+        meta["keychain-access-groups"] = []
         grants = {"application-identifier": "T.dev.exact.shop",
                   "com.apple.developer.team-identifier": "T", "get-task-allow": False}
         future = release.datetime.datetime(2099, 1, 1)
@@ -250,8 +328,7 @@ class Products(unittest.TestCase):
                            dict(ExpirationDate=release.datetime.datetime(2000, 1, 1))):
                 with self.assertRaises(ValueError):
                     release.profile_grants(dict(profile, **change), meta)
-            for key, value in (("get-task-allow", True), ("application-identifier", "T.*"),
-                               ("keychain-access-groups", ["different"])):
+            for key, value in (("get-task-allow", True), ("application-identifier", "T.*")):
                 other = dict(profile, Entitlements={**grants, key: value})
                 with self.assertRaises(ValueError):
                     release.profile_grants(other, meta)
@@ -269,7 +346,9 @@ class Products(unittest.TestCase):
             profile["Entitlements"] = shared
             imported = dict(meta, product="ios-archive")
             with patch.object(release.shutil, "which", return_value="installed"):
-                self.assertFalse(release.readiness("ios", meta)["ready"])
+                self.assertTrue(release.readiness("ios", meta)["ready"])
+                requested = {"keychain-access-groups": ["$(AppIdentifierPrefix)dev.exact.shop"]}
+                self.assertFalse(release.readiness("ios", {**meta, **requested})["ready"])
                 self.assertTrue(release.readiness("ios", imported)["ready"])
                 shared["get-task-allow"] = True
                 self.assertFalse(release.readiness("ios", imported)["ready"])
@@ -303,6 +382,19 @@ class Products(unittest.TestCase):
              patch.object(release, "check_distribution_leaf"), \
              patch.object(release, "read_profile", return_value=profile):
             release.distribution(self.root, meta)
+            key = "com.apple.developer.applesignin"
+            group = "keychain-access-groups"
+            request = {group: ["$(AppIdentifierPrefix)dev.exact.shop"]}
+            with patch.dict(meta, request, product="ios", apple_sign_in=True), \
+                 patch.dict(grants, {key: ["Default"], group: ["T.*"]}), \
+                 patch.dict(signed, {group: ["T.dev.exact.shop"]}):
+                with self.assertRaisesRegex(ValueError, key):
+                    release.distribution(self.root, meta)
+                with patch.dict(signed, {key: ["Default"]}):
+                    release.distribution(self.root, meta)
+                    del signed[group]
+                    with self.assertRaisesRegex(ValueError, group):
+                        release.distribution(self.root, meta)
             profile["UUID"] = "other"
             with self.assertRaisesRegex(ValueError, "unexpected App Store profile"):
                 release.distribution(self.root, meta)
@@ -509,8 +601,61 @@ class Products(unittest.TestCase):
             self.assertIn(self.app / "app.contract", invocation.call_args.args[0])
             self.assertEqual(invocation.call_args.kwargs["env"].get("EXACT_DEVICE_ICON_OWNER"), "linker")
             with self.assertRaisesRegex(ValueError, "device host"):
-                worker.device_product(self.app, self.root, {"product": "ios"})
+                worker.device_product(self.app, self.root, self.root, {"product": "ios"})
             self.assertEqual(invocation.call_args.kwargs["env"].get("EXACT_DEVICE_ICON_OWNER"), "xcode")
+
+    def test_worker_checks_copied_files_against_the_device_receipt(self):
+        app = self.root / "build/Shop.app"
+        app.mkdir(parents=True)
+        (app / "Info.plist").write_bytes(plistlib.dumps(
+            dict(CFBundlePackageType="APPL", CFBundleExecutable="Shop")))
+        (app / "Shop").write_bytes(b"code")
+        plan, request = app / "hello.plan", app.with_name("entitlements.plist")
+        record = app.with_name("linked-expressions.json")
+        key = "keychain-access-groups"
+        groups = ["$(AppIdentifierPrefix)dev.exact.shop"]
+        domains = plistlib.dumps({"com.apple.developer.associated-domains": ["applinks:example.org"]})
+
+        def prepare(name, entitlements=plistlib.dumps({key: groups}), after=lambda receipt: None):
+            # `after` changes the build output or its receipt before the worker copies it.
+            linked = {plan: b"linked plan", request: entitlements, record: b"linked bodies"}
+            for path, data in linked.items():
+                path.write_bytes(data)
+            receipt = {"result": {"bundle": str(app)}, "artifacts": [
+                {"path": str(path), "revision": "sha256:" + release.sha(path)} for path in linked]}
+            after(receipt)
+            work = self.root / name
+            work.mkdir()
+            meta = dict(product="ios", name="Shop", id="dev.exact.shop", version="1", build="2")
+            result = SimpleNamespace(returncode=0, stdout=json.dumps(receipt))
+            with patch("mobile_worker.subprocess.run", return_value=result), \
+                 patch.object(release, "apple_native", return_value="uuid"), \
+                 patch.object(release, "uuid", return_value="uuid"):
+                copied, _ = worker.device_product(self.app, work, work, meta)
+            return meta, work, copied
+
+        meta, work, copied = prepare("linked")
+        self.assertEqual((meta["plan"], meta[key]), (release.digest(b"linked plan"), groups))
+        self.assertEqual((work / record.name).read_bytes(), b"linked bodies")
+        self.assertFalse((copied / record.name).exists())
+        self.assertEqual(prepare("domains", domains)[0][key], [])
+        again = ". Run the worker again to rebuild the input, then approve the new input."
+        stale_plan = "hello.plan differs from the build receipt" + again
+        stale_request = "entitlements.plist is missing or differs from the build receipt" + again
+        unreadable = "Cannot read .*entitlements.plist.*app.json.*" + again
+        for name, reason, change in [
+            ("edited record", "expression record", dict(after=lambda _: record.write_bytes(b"edited"))),
+            ("substituted plan", stale_plan, dict(after=lambda _: plan.write_bytes(b"another plan"))),
+            ("unlisted plan", stale_plan, dict(after=lambda receipt: receipt["artifacts"].pop(0))),
+            ("edited request", stale_request, dict(after=lambda _: request.write_bytes(plistlib.dumps({})))),
+            ("missing request", stale_request, dict(after=lambda _: request.unlink())),
+            ("control character", unreadable, dict(entitlements=domains.replace(b"example", b"exam\x01ple"))),
+            ("not a plist", unreadable, dict(entitlements=b"not a plist")),
+            ("list root", unreadable, dict(entitlements=plistlib.dumps([]))),
+            ("data group", unreadable, dict(entitlements=plistlib.dumps({key: [b"group"]}))),
+        ]:
+            with self.subTest(name), self.assertRaisesRegex(ValueError, reason):
+                prepare(name, **change)
 
     def test_module_digest_ignores_workspace_and_packaging_time(self):
         variants = []
@@ -560,6 +705,133 @@ class Products(unittest.TestCase):
             expo.prepare(args)
         self.assertFalse(args.out.exists())
 
+    def test_exact_build_archives_only_the_selected_gpu_crates(self):
+        args = SimpleNamespace(service="exact-build", input=self.app, out=None)
+        plain = expo.prepare(args)
+        package = '[package]\nversion = "1.0.0"\nedition = "2021"\n'
+        sources = {
+            "gpu/Cargo.toml": (package + 'name = "shop-gpu"\nworkspace = "../.exact/gpu"\n'
+                               '[target."cfg(unix)".dependencies]\ndecode = { path = "vendor/decode" }'),
+            "gpu/build.rs": "fn main() {}",
+            "gpu/src/lib.rs": "pub use decode::pixel;",
+            "gpu/src/paint.wgsl": "fn paint() {}",
+            "gpu/vendor/Cargo.toml": "[workspace]",
+            "gpu/vendor/decode/Cargo.toml": (
+                package + 'name = "decode"\n[dependencies]\npixel = { path = "../../../vendor/pixel" }\n'
+                '[dev-dependencies]\nuncached = "1"'),
+            "gpu/vendor/decode/src/lib.rs": "mod target; pub use target::pixel;",
+            "gpu/vendor/decode/src/target/mod.rs": "pub use pixel::pixel;",
+            "gpu/vendor/decode/LICENSE-MIT": "license",
+            "vendor/pixel/Cargo.toml": (package + 'name = "pixel"\n[dev-dependencies]\n'
+                                        'helper = { path = "../../local/helper" }'),
+            "vendor/pixel/src/lib.rs": "pub fn pixel() {}",
+            "Cargo.gpu.lock": (
+                'version = 4\n[[package]]\nname = "decode"\nversion = "1.0.0"\ndependencies = ["pixel"]\n'
+                '[[package]]\nname = "pixel"\nversion = "1.0.0"\n'
+                '[[package]]\nname = "shop-gpu"\nversion = "1.0.0"\ndependencies = ["decode"]\n'),
+        }
+        excluded = ["gpu/.cargo/config.toml", "gpu/src/.tmp/key.rs", "gpu/src/key.p12",
+                    "gpu/target/debug/build/generated.rs", "gpu/vendor/other/src/lib.rs",
+                    "vendor/private/Cargo.toml", "vendor/pixel/.env", "vendor/pixel/target/lib.rs",
+                    "vendor/pixel/src/table.bin", "vendor/pixel/core.rs", "vendor/Cargo.toml"]
+        for name, data in {**sources, **dict.fromkeys(excluded, "private")}.items():
+            path = self.app / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+        build = expo.prepare(SimpleNamespace(service="build", input=self.app, out=None))
+        self.assertEqual(build["source"], plain["source"])
+        selected = expo.prepare(args)
+        self.assertEqual(set(selected["files"]), set(plain["files"]) | set(sources))
+        self.assertEqual(selected["excluded"], len(excluded))
+        args.out = self.root / "archive"
+        args.expect = selected["source"]
+        self.assertEqual(expo.prepare(args)["status"], "blocked")
+        unpacked = self.root / "unpacked"
+        with tarfile.open(args.out / "app.tar.gz") as tar:
+            self.assertEqual(set(tar.getnames()), set(selected["files"]))
+            for name in selected["files"]:
+                path = unpacked / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                data = tar.extractfile(name).read()
+                self.assertEqual(data, (self.app / name).read_bytes())
+                path.write_bytes(data)
+
+        workspace = unpacked / ".exact/gpu"
+        workspace.mkdir(parents=True)
+        (workspace / "Cargo.toml").write_text('[workspace]\nmembers = ["../../gpu"]\nresolver = "2"')
+        (workspace / "Cargo.lock").write_bytes((unpacked / "Cargo.gpu.lock").read_bytes())
+
+        def metadata(*flags):
+            return subprocess.run(
+                ["cargo", "metadata", "--locked", "--offline", "--format-version", "1", *flags],
+                cwd=workspace, env={**os.environ, "CARGO_HOME": str(self.root / "empty")},
+                capture_output=True, text=True)
+
+        result = metadata()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(json.loads(result.stdout)["workspace_members"]), 1)
+        (unpacked / "gpu/vendor/Cargo.toml").unlink()
+        result = metadata()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("uncached", result.stderr)
+        result = metadata("--no-deps")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(json.loads(result.stdout)["workspace_members"]), 2)
+
+        args.out = self.root / "changed"
+        (self.app / "vendor/pixel/src/lib.rs").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "approve"):
+            expo.prepare(args)
+        (self.app / "vendor/pixel/Cargo.toml").unlink()
+        with self.assertRaisesRegex(ValueError, "vendor/pixel/Cargo.toml"):
+            expo.prepare(args)
+        (self.app / "gpu/Cargo.toml").write_text("[dependencies")
+        with self.assertRaisesRegex(ValueError, "gpu/Cargo.toml"):
+            expo.prepare(args)
+        self.assertFalse(args.out.exists())
+
+    def test_exact_build_follows_paths_needed_for_the_gpu_lock(self):
+        def selected():
+            return expo.source_inventory(self.app, exact_build=True)["files"]
+
+        gpu = self.app / "gpu"
+        vendor = gpu / "vendor"
+        for crate in ("decode", "build", "tests"):
+            (vendor / crate).mkdir(parents=True)
+            (vendor / crate / "Cargo.toml").write_text(f'[package]\nname = "{crate}"')
+        manifest = gpu / "Cargo.toml"
+        for value in ('"/vendor/foo"', '42', '"../../private"'):
+            manifest.write_text(f'[dependencies]\nkey = {{ path = {value} }}')
+            with self.subTest(value=value), self.assertRaisesRegex(
+                    ValueError, "key.*gpu/Cargo.toml.*relative.*vendor"):
+                selected()
+
+        manifest.write_text('[dependencies]\ndecode = { path = "vendor/decode" }')
+        decode = vendor / "decode/Cargo.toml"
+        paths = ('[build-dependencies]\nbuild = { path = "../build" }\n'
+                 '[dev-dependencies]\ntests = { path = "../tests" }\n')
+        decode.write_text(paths)
+        tests = "gpu/vendor/tests/Cargo.toml"
+        self.assertIn(tests, selected())
+        decode.write_text(paths + "[workspace]")
+        self.assertNotIn(tests, selected())
+        decode.write_text(paths)
+        boundary = vendor / "Cargo.toml"
+        for contents in ("", '[package]\nname = "other"'):
+            with self.subTest(contents=contents):
+                boundary.write_text(contents)
+                files = selected()
+                self.assertIn(tests, files)
+                self.assertNotIn("gpu/vendor/Cargo.toml", files)
+        boundary.write_text("[workspace")
+        with self.assertRaisesRegex(ValueError, "gpu/vendor/Cargo.toml"):
+            selected()
+        decode.write_text(paths + 'helper = { path = "../../../local/helper" }')
+        boundary.write_text("[workspace]")
+        files = selected()
+        self.assertNotIn(tests, files)
+        self.assertIn("gpu/vendor/build/Cargo.toml", files)
+
     def test_static_export_never_copies_a_checkout_or_credentials(self):
         args = SimpleNamespace(input=self.app, out=self.root / "dist", service="hosting",
                                slug="shop", project_id="11111111-1111-4111-8111-111111111111")
@@ -602,16 +874,20 @@ class Products(unittest.TestCase):
         expo.prepare(args)
         self.assertEqual((args.out / "update.json").read_bytes(), head)
 
+    def android_xml(self, minimum):
+        return ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                'package="dev.exact.shop" android:versionCode="1" android:versionName="1.0">'
+                f'<uses-sdk android:minSdkVersion="{minimum}" android:targetSdkVersion="36"/>'
+                '<application android:label="Shop"/></manifest>')
+
     def test_android_manifest_cannot_drift(self):
-        xml = ('<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
-               'package="dev.exact.shop" android:versionCode="1" android:versionName="1.0">'
-               '<uses-sdk android:targetSdkVersion="36"/><application android:label="Shop"/>'
-               '</manifest>')
+        xml = self.android_xml(29)
         meta = dict(id="dev.exact.shop", name="Shop", version="1.0", build="1", rehearsal=True)
         release.android_manifest(xml, meta)
         with self.assertRaises(ValueError):
             release.android_manifest(xml, dict(meta, rehearsal=False))
-        for old, bad in [("36", "28"), ("dev.exact.shop", "dev.other"), ("1.0", "1.1"),
+        for old, bad in [("36", "28"), ("36", "37"), ("29", "30"), ('android:minSdkVersion="29"', ""),
+                         ("dev.exact.shop", "dev.other"), ("1.0", "1.1"),
                          ("<application ", '<application android:debuggable="true" '),
                          ("<application ", '<application android:usesCleartextTraffic="true" ')]:
             with self.assertRaises(ValueError):
@@ -619,12 +895,32 @@ class Products(unittest.TestCase):
         game = dict(meta, world="plant-life")
         vulkan = ('<uses-feature android:name="android.hardware.vulkan.version" '
                   'android:required="true" android:version="0x00401000"/>')
-        xml = xml.replace("<uses-sdk ", '<uses-sdk android:minSdkVersion="33" ')
-        xml = xml.replace("<application ", vulkan + "<application ")
+        xml = self.android_xml(33).replace("<application ", vulkan + "<application ")
         release.android_manifest(xml, game)
         for old, bad in [(vulkan, ""), ("33", "29"), ("0x00401000", "0x00400000"), ("true", "false")]:
             with self.subTest(old=old), self.assertRaises(ValueError):
                 release.android_manifest(xml.replace(old, bad), game)
+
+    def test_android_minimum_comes_from_approved_app(self):
+        root, meta = self.prepared("android")
+        meta["rehearsal"] = True
+        path = self.app / "app.json"
+        config = json.loads(path.read_bytes())
+        for minimum in [30, 28, 37, "30", None]:
+            config["host"] = {"android": {"minSdkVersion": minimum}}
+            path.write_bytes(release.encode(config))
+            meta["source"] = release.source_id(self.app)
+            (root / "input.json").unlink(missing_ok=True)
+            approval = release.seal(root, meta)
+            with self.subTest(minimum=minimum), patch.dict(release.os.environ, {}, clear=True):
+                if minimum == 30:
+                    approved = release.approve(self.app, root, approval, "android", "", "")
+                    release.android_manifest(self.android_xml(30), approved)
+                    with self.assertRaisesRegex(ValueError, "minimum API 30"):
+                        release.android_manifest(self.android_xml(29), approved)
+                else:
+                    with self.assertRaisesRegex(ValueError, "host.android.minSdkVersion"):
+                        release.approve(self.app, root, approval, "android", "", "")
 
     def test_ci_plans_the_exact_inputs_it_exports(self):
         guide = Path(__file__).resolve().parents[1] / "guides/ci-release.yml"
@@ -699,6 +995,9 @@ class Products(unittest.TestCase):
             self.assertIn("signing", result["pending"])
             self.assertFalse(result["store_qualified"])
             self.assertNotIn("files", result)
+            (root / "linked-expressions.json").touch()
+            with self.assertRaisesRegex(ValueError, r"linked-expressions\.json"):
+                self.preview(root, meta)
 
     def test_play_requires_the_declared_world_and_its_own_symbols(self):
         root, meta = self.prepared("android")
@@ -782,6 +1081,11 @@ class Products(unittest.TestCase):
         self.assertIn("archive-layout", result["checked"])
         self.assertIn("native-uuid", result["pending"])
         self.assertIn("signing", result["pending"])
+        record = root / "linked-expressions.json"
+        record.touch()
+        with self.assertRaisesRegex(ValueError, r"linked-expressions\.json"):
+            self.preview(root, meta)
+        record.unlink()
         for change, reason in ((dict(plan="c" * 64), "plan"), (dict(build="2"), "identity"),
                                (dict(store_qualified=True), "metadata")):
             with self.assertRaisesRegex(ValueError, reason):
@@ -808,6 +1112,7 @@ class Products(unittest.TestCase):
     def unsigned_archive(self):
         root, meta = self.prepared("ios")
         meta.update(product="ios", rehearsal=True)
+        meta["keychain-access-groups"] = []
         archive = root / "App.xcarchive"
         app = archive / "Products/Applications/Hello.app"
         app.mkdir(parents=True)
@@ -828,6 +1133,53 @@ class Products(unittest.TestCase):
         dwarf.parent.mkdir(parents=True)
         dwarf.write_bytes(b"debug info")
         return root, meta, app, info
+
+    def test_source_archive_accepts_the_approved_expression_record_and_rejects_extra_files(self):
+        root, meta, _, _ = self.unsigned_archive()
+        record = root / "linked-expressions.json"
+        record.write_bytes(b"linked bodies")
+        result = self.preview(root, meta)
+        self.assertIn("archive-layout", result["checked"])
+        (root / "unexpected.json").touch()
+        with self.assertRaisesRegex(ValueError, r"unexpected\.json"):
+            release.verify(root, result["input"])
+        with self.assertRaisesRegex(ValueError, r"unexpected\.json"):
+            self.preview(root, meta)
+
+    def test_store_sign_in_requires_a_linked_provider_app_grant_and_profile(self):
+        root, meta, app, _ = self.unsigned_archive()
+        key = "com.apple.developer.applesignin"
+        profile = dict(TeamIdentifier=["T"], UUID="U", ExpirationDate=release.datetime.datetime(2099, 1, 1),
+                       Entitlements={"application-identifier": "T.dev.exact.shop",
+                                     "com.apple.developer.team-identifier": "T", key: ["Default"],
+                                     "keychain-access-groups": ["T.*"]})
+        manifest = self.app / "app.json"
+        config = json.loads(manifest.read_bytes())
+
+        def grants():
+            manifest.write_bytes(release.encode(config))
+            meta["source"] = release.source_id(self.app)
+            (root / "input.json").unlink(missing_ok=True)
+            digest = release.seal(root, meta)
+            approved = release.approve(self.app, root, digest, "ios", "", "")
+            return release.profile_grants(profile, approved)
+
+        with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U"), clear=True):
+            config["grants"] = ["signin.apple"]
+            self.assertNotIn(key, grants())
+            record = app / "ExactModules.json"
+            record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": "signin.apple"}]}))
+            meta["keychain-access-groups"] = ["$(AppIdentifierPrefix)dev.exact.shop"]
+            self.assertEqual(grants()[key], ["Default"])
+            for value in (None, "Default", ["*"]):
+                with patch.dict(profile["Entitlements"], {key: value}), self.assertRaises(ValueError) as error:
+                    grants()
+                self.assertIn("Enable Sign in with Apple for the App ID. Regenerate the distribution "
+                              f'provisioning profile with {key} = ["Default"] and build again.',
+                              str(error.exception))
+            del config["grants"]
+            with self.assertRaisesRegex(ValueError, "signin.apple"):
+                grants()
 
     def test_store_checks_declared_apple_purposes_without_a_provider(self):
         root, meta, app, info = self.unsigned_archive()
@@ -851,6 +1203,15 @@ class Products(unittest.TestCase):
 
     def test_unsigned_archive_has_its_own_inspection_and_cannot_sign_a_rehearsal(self):
         root, meta, app, info = self.unsigned_archive()
+        group = "keychain-access-groups"
+        for groups in (None, ["$(AppIdentifierPrefix)other"], ["T.*"], "T.dev.exact.shop"):
+            invalid = dict(meta)
+            if groups is None:
+                del invalid[group]
+            else:
+                invalid[group] = groups
+            with self.subTest(groups=groups), self.assertRaisesRegex(ValueError, group):
+                self.preview(root, invalid)
         result = self.preview(root, meta)
         self.assertTrue(result["rehearsal"])
         self.assertIn("archive-layout", result["checked"])

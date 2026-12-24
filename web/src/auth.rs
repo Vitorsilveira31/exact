@@ -2,6 +2,7 @@
 //! request runtime. A backend or a dedicated worker keeps tokens outside
 //! the page. Only pages with account operations link this runtime (P9).
 
+use crate::control_emission::choose;
 use crate::events::Template;
 use crate::plan::Plan;
 use exact_plan::{FetchPartsRange, FetchPartsRow, FetchesRow, StrId};
@@ -45,11 +46,7 @@ pub(crate) fn lower(plan: &mut exact_plan::Plan, manifest: &serde_json::Value) {
             start,
             len: plan.fetch_parts.len() as u32 - start,
         };
-        let origin = if web.origin.is_empty() {
-            "this page's origin"
-        } else {
-            &web.origin
-        };
+        let origin = choose(web.origin.is_empty(), "this page's origin", &web.origin);
         let row = FetchesRow {
             source: exact_plan::SourcesId(source as u32),
             method: intern(plan, method),
@@ -77,7 +74,7 @@ fn intern(plan: &mut exact_plan::Plan, text: &str) -> StrId {
 /// Such a page keeps no visit values on browser entries: a draft can contain an account
 /// answer, and an entry has no login generation to check it against on a later traversal
 /// (LLP 1172.007.000 I24).
-pub(crate) fn declared(plan: &Plan) -> bool {
+pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
     SOURCES
         .iter()
         .any(|(name, _)| plan.fetch_named(name).is_some())
@@ -183,6 +180,15 @@ pub(crate) fn runtime(
     let script = crate::routes::select_template(&script, "public", web.pkce.is_some());
     let script =
         crate::routes::select_template(&script, "esm", crate::app_data::esm::enabled(plan));
+    let settings = crate::web_persist::has_persisted_slots(plan);
+    let script = crate::routes::select_template(&script, "settings", settings);
+    let script =
+        crate::routes::select_template(&script, "source-host", plan.facts.modules.account_sources);
+    let script = crate::routes::select_template(
+        &script,
+        "partition",
+        settings || plan.facts.modules.account_sources,
+    );
     let script = crate::routes::select_template(&script, "development", plan.facts.development);
     let mut script = crate::routes::select_template(&script, "routed", plan.router.is_some());
     for (from, to) in [
@@ -221,9 +227,9 @@ pub(crate) fn runtime(
     // The action can copy a private reply before it asks to change the login.
     // Discard that turn's buffered writes while keeping later navigation live.
     if plan.fetch_named("exactSignIn").is_some() || plan.fetch_named("exactSignOut").is_some() {
-        template.patch(
+        template.before(
             "for(const [i,v]of edits)applyWrite(i,v);",
-            "if(!accountLeaving(true))for(const [i,v]of edits)applyWrite(i,v);",
+            "if(!accountLeaving(true))",
         )?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;

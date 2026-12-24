@@ -15,6 +15,8 @@ enum Place {
     Part,
     /// A call that means something while an operation is unfinished.
     Beside,
+    /// Made between turns, when no operation is unfinished.
+    Between,
     /// Changes nothing that an operation reads.
     Read,
     /// Called by a solver inside the job's own poll, and by nothing between two.
@@ -53,6 +55,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "txn_set_paragraph_limit",
             "txn_reparent",
             "mark_dirty",
+            "add_length",
             "intern_calc",
             "intern_calc_value",
         ],
@@ -62,6 +65,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Beside,
         &["write", "cancel", "deliver_shaping", "drain_releases"],
     ),
+    ("LayoutJob", Between, &["settle"]),
     (
         "LayoutJob",
         Read,
@@ -97,6 +101,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
         Read,
         &[
             "get",
+            "with_space",
             "borrow",
             "with",
             "contains",
@@ -109,6 +114,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "column_record",
             "lanes_record",
             "natural_flag",
+            "natural_flag_pair",
             "prev_child_at",
         ],
     ),
@@ -119,7 +125,12 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "insert",
             "insert_in_space",
             "insert_leaf_in_space",
-            "reuse_child_if_matches",
+            "insert_box",
+            "insert_childless",
+            "read_child",
+            "holds_overflow",
+            "reuse_child_at",
+            "known",
             "set_natural_flag",
             "retain",
             "release",
@@ -156,12 +167,17 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "has_builtin_leaf",
             "is_declined",
             "has_patched",
+            "stands",
             "recording_obs",
             "obs_mark",
             "last_serial",
+            "observed",
             "prev_serial",
             "has_caches",
-            "lookup_cached",
+            "has_cache",
+            "answers_generally",
+            "depth",
+            "resizes",
             "bookmark_dirty",
             "bookmark_overlays",
             "patched_fragment",
@@ -181,6 +197,18 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "set_last_serial",
             "record_obs",
             "record_bookmark",
+            "answer_generally",
+            "hold_general",
+            "keep_layout",
+            "unrecorded",
+            "start_run",
+            "lookup_cached",
+            "reuse_slot",
+            "reuse_child",
+            "ask_child",
+            "layout_child",
+            "solve_childless_absolute",
+            "place_absolute",
         ],
     ),
     (
@@ -202,6 +230,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
     ),
     ("CoreLayoutDriver", Read, &["solver_box", "state_text"]),
     ("LayoutDriver", Operation, &["unmount"]),
+    ("LayoutDriver", Between, &["settle"]),
     (
         "LayoutDriver",
         Outside,
@@ -215,6 +244,8 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "scroll_padding",
             "glyph_lines",
             "glyph_lines_styled",
+            "button_symbol_missing",
+            "inset_changes",
         ],
     ),
     (
@@ -352,7 +383,7 @@ fn every_public_call_has_a_place() {
                 .remove(&(of, name))
                 .unwrap_or_else(|| panic!("{of}::{name} is missing or has two places"));
             assert!(place != Read || read, "{of}::{name} is no read");
-            if matches!(place, Operation | Part | Beside) {
+            if matches!(place, Operation | Part | Beside | Between) {
                 assert!(
                     tests.contains(&format!(".{name}("))
                         || tests.contains(&format!("{of}::{name}(")),

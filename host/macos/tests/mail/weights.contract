@@ -22,6 +22,8 @@ component App:
         image "symbol:sf/star.fill" width=24 height=24 aria-label="Favorite" testId="star"
       button press=toggle testId="switch":
         text (heavy ? "Regular" : "Heavy") testId="caption"
+      text "Title" role="heading" font-size=31 font-weight=(heavy ? 700 : 400) testId="heading"
+      text "Title" role="heading" font-size=31 testId="default-heading"
       row width=(heavy ? 357 : 2200) flex-wrap="wrap" gap=5 testId="bar":
         for name in titles key=name:
           text name font-size=13 font-weight=(heavy ? 650 : 425) flex-shrink=0
@@ -44,6 +46,14 @@ component App:
           text "A " color="#ff0000"
           text "Long preview for a clipped subject" color=(heavy ? "#00ff00" : "#0000ff")
       row height=36:
+        text(
+          "Inbox", user-select="text", testId="reader", width=210, height=36, box-sizing="border-box",
+          border-width=2, border-style="solid", border-color="#224466",
+          padding-left=(heavy ? 0 : 50), padding-top=(heavy ? 0 : 7),
+          padding-right=(heavy ? 0 : 13), padding-bottom=(heavy ? 0 : 3)
+        )
+        text width=100 height=24 box-sizing="border-box" padding-left=12 padding-right=28 white-space="nowrap" testId="clipped":
+          text "Read the whole message" href="https://example.test/message" testId="message"
         text font-size=24 width=130 height=36 white-space="nowrap" text-overflow="ellipsis" testId="tall":
           text "A " color="#ff0000" font-size=13
           text "Meeting tomorrow morning" color="#0000ff" font-size=(heavy ? 19 : 24)

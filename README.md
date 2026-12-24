@@ -64,6 +64,10 @@ Run these in the app's directory. The first build for a platform compiles its ho
 | [Windows](host/windows/README.md) | `contract build app.contract --target windows -o app.plan`, then `exact-windows app.plan` |
 | Terminal | `exact tui dev terminal.contract app.ts` runs with live reload. `exact tui build terminal.contract app.ts -o my-app` writes one executable. |
 
+Native development builds can reuse a checked TypeScript bundle and bytecode across app directories and target platforms when the staged inputs, declarations, compiler and checking mode match. Release builds bypass this cache. Run `exact cache stats` to see its size, `exact cache verify` to count damaged entries or `exact cache prune` to clear the products. These commands leave compiler workspaces and signed apps in place.
+
+Set `EXACT_CACHE_TRACE=1` for a build and run `exact cache why` to see the last traced lookup in the user cache. Set `EXACT_NATIVE_CACHE` to an absolute directory to isolate a trial. The default product budget is 512 MiB. Set `EXACT_NATIVE_CACHE_BYTES` to change it or use zero to bypass reuse.
+
 On macOS, run `exact dev macos --once` and then `exact why macos/publication` in the app directory. Add `--json` to the second command to compare required and available features. Exact stamps the current plan and assets into a copy of a compatible host and signs it. The JSON field `why.build.validation` shows whether Exact checked the last validated inputs (`snapshot`) or ran Cargo and the native tool checks (`full`). Changed or missing inputs trigger full validation and a rebuild when needed. App-specific bindings such as a native store get a dedicated build.
 
 A dedicated build can still reuse compiled parts. On macOS, worktrees using one source CLI can share Core and Swift compiler work for local Swift providers or for apps with a native store or launch files and no providers. The app’s Rust workspace builds in its own directory. Check `why.build.native_cache.scope` for `shared` or `local`. Matching `core_slot` values mean the builds use the same Cargo directory. Cargo and Swift still check their inputs. Each app links and signs its own bundle.
@@ -132,7 +136,7 @@ Exact is an early preview under active development, released under the [MIT Lice
 - **Most mature:** iOS, the web, and macOS (active bring-up).
 - **Ready to try:** Android, Windows, and the terminal.
 - **In progress:** Linux.
-- **Beta focus:** two real apps (`apps/shop` and offline-capable `apps/notes` with `ibex3` TypeScript logic, Exact's byte store, and 13 locked device packages) plus two in-tree games across the web, iOS, and Android ([LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md), [`rules/DEFERRED.md`](rules/DEFERRED.md)).
+- **Beta focus:** two real apps (`apps/shop` and offline-capable `apps/notes` with `ibex3` TypeScript logic, Exact's byte store, and the standard packages) plus two in-tree games across the web, iOS, and Android ([LLP 1207](llp/1207-refocusing-exact3-around-shipped-apps.rfc.md), [`rules/DEFERRED.md`](rules/DEFERRED.md)).
 - **Templates:** starter apps live at [github.com/expo/exact-templates](https://github.com/expo/exact-templates).
 - **Preview post:** read the walkthrough and see demos at [ccheever.expo.app](https://ccheever.expo.app/).
 
@@ -185,7 +189,7 @@ Diaries go to Expo's collector. To use another one, such as a local test server,
 
 - **Engine, layout, text, and scene:** `engine/core*` (the single shipping UI engine), `layout/` (CSS block/flex/grid/columns solvers), `text/` (shaping and typesetting), `scene/`, `painted/`, `vector/`, `motion/`.
 - **Authoring and JS runtime:** `contract/` (Contract compiler and CLI), `forma/` (design tokens), `js/` (`ibex3` integration behind `js/api` and static admission in `js/admit`), `sdui/` (opt-in server-driven UI and streamed widgets).
-- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (13 locked Beta packages and registry), `auth/`, `secrets/`.
+- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (14 locked Beta packages and registry), `auth/`, `secrets/`.
 - **Data, delivery, and tooling:** `store/` (native Format 2 and web OPFS byte store + collections), `delivery/`, `toolchain/` (signed prebuilt packs and updates), `cli/`, `diag/`, `session/`, `studio/`, `agent/mcp/`, `loop/`.
 - **GPU and games (separate Cargo workspaces):** `gpu/` (`Metal`, `Vulkan`, and WebGPU command ring over `#![forbid(unsafe_code)]` `gpu/device`) and `game/` (deterministic ECS, 2D/3D/post/physics/audio/playtest/bake; see [LLP 1233](llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md)).
 - **Reference copies.** The [beta scope](rules/DEFERRED.md#substrates) identifies the shipping engine and retired implementations. Each remaining [copy record](copied/) names its oracle.

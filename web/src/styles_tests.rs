@@ -335,7 +335,9 @@ pub(crate) fn lower(cases: &[Case]) -> (Vec<Outcome>, String) {
                     StyleId::PositionArea | StyleId::PositionTryFallbacks => {
                         "view popover=\"auto\""
                     }
-                    StyleId::VerticalAlign | StyleId::BaselineShift => "image \"/image.svg\"",
+                    StyleId::VerticalAlign | StyleId::BaselineShift => {
+                        "image \"/image.svg\" alt=\"\""
+                    }
                     StyleId::BorderSpacing => "table",
                     StyleId::TextBoxTrim => "text \"Ag gA\"",
                     _ => "view",
@@ -656,6 +658,7 @@ fn styles_cases_for_the_browser() {
         .filter_map(|id| match disposition(*id) {
             Disposition::Behaviour(why) => Some(json!({"style": id.name(), "behaviour": why})),
             Disposition::NotYet(why) => Some(json!({"style": id.name(), "not_yet": why})),
+            Disposition::IgnoredMotion => Some(json!({"style": id.name(), "behaviour": "accepted without playback"})),
             Disposition::MergedInto(owner) => Some(json!({"style": id.name(), "behaviour": format!("printed with {}", super::styles::css_name(owner))})),
             Disposition::Print(..) => None,
         })

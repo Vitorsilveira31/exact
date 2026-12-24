@@ -53,21 +53,6 @@ impl exact_core_regions::template::Sole for WindowReads<'_> {
     fn release_outer(&mut self, bytes: usize) {
         self.left = self.left.saturating_add(bytes);
     }
-    fn placed(&mut self, _: &str, _: SlotId) -> bool {
-        false
-    }
-    fn replaced(&mut self, _: &[SlotId]) {}
-    fn retiring(&mut self, _: &[SlotId]) {}
-    fn before_kept(
-        &mut self,
-        _: &Plan,
-        _: SlotId,
-        _: &mut dyn Scope,
-        _: &Turn<'_>,
-    ) -> Result<(), Trap> {
-        Ok(())
-    }
-
     fn render(
         &mut self,
         _: &exact_core_regions::template::Forest,
@@ -163,19 +148,21 @@ impl List {
         let (children, mut reads, bytes) = match child {
             Child::Space(..) => (vec![], Default::default(), 0),
             Child::Row(i) => {
+                let row = exact_core_regions::template::Occurrence {
+                    plan: p,
+                    depth: self.site.depth,
+                    at: (self.site.region, &self.site.path, &self.site.context),
+                    previous,
+                    writes,
+                    keyed: self.row(i),
+                    index: i,
+                };
                 let result = self.with_row_inputs(p, scope, |scope| {
                     (program.links.occurrence)(
                         program.program,
-                        p,
-                        self.site.region,
-                        &self.site.path,
-                        &self.site.context,
+                        &row,
                         scope,
-                        previous,
-                        writes,
                         live,
-                        self.row(i),
-                        i,
                         &mut Some(&mut window),
                     )
                 });
@@ -184,7 +171,7 @@ impl List {
                 }
                 let mut r = result?;
                 if let Some(theme) = program.theme {
-                    (theme.rows)(p, &mut r.nodes)
+                    theme.rows(p, &mut r.nodes)
                 }
                 (r.nodes, r.reads, r.bytes)
             }

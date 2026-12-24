@@ -61,6 +61,7 @@ impl StyleSite {
         }
         let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
+        let mut declared = 0u128;
         let mut implied = 0u64;
         if rules.is_empty() && inline.is_empty() {
             if let Some(p) = parent.filter(|p| p.has_custom_tokens()) {
@@ -75,7 +76,6 @@ impl StyleSite {
         } else {
             const _: () = assert!((StylePropId::LAST.0 as usize) <= 128);
             let mut winners = [None; StylePropId::LAST.0 as usize];
-            let mut written_mask = 0u128;
             let mut custom = Vec::new();
             let cascade = rules
                 .iter()
@@ -86,7 +86,7 @@ impl StyleSite {
                 if property < 0x8000 {
                     let idx = usize::from(property) - 1;
                     winners[idx] = Some(operand);
-                    written_mask |= 1u128 << idx;
+                    declared |= 1u128 << idx;
                 } else {
                     custom.try_reserve(1)?;
                     custom.push(tokens::declaration(
@@ -117,7 +117,7 @@ impl StyleSite {
             let mut relative = 0u128;
             let mut insets_read = 0u16;
             let parent_font = parent.map_or(body.points(), |s| s.text.size(s.font_size));
-            let mut mask = written_mask;
+            let mut mask = declared;
             while mask != 0 {
                 let i = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
@@ -138,7 +138,11 @@ impl StyleSite {
                         relative |= 1 << i;
                         continue;
                     }
-                    let v = if let StyleValue::LengthRamp(id) = v {
+                    let v = if let StyleValue::OverlayWidth(width) = v {
+                        style.overlay_edges |=
+                            1 << prop.border_width_side().ok_or(MalformedStyle)?;
+                        StyleValue::Factor(width)
+                    } else if let StyleValue::LengthRamp(id) = v {
                         style.named = true;
                         StyleValue::Points(column.length(id, body)?.to_bits())
                     } else if let StyleValue::Rem(bits) = v {
@@ -159,16 +163,11 @@ impl StyleSite {
                         let units = sample[usize::from(inset.edge)]
                             .checked_add(inset.adjustment)
                             .ok_or(CoreFault::IntegerOverflow)?;
-                        let signed = prop.margin_side().is_some()
-                            || prop.scroll_margin()
-                            || matches!(
-                                prop,
-                                StylePropId::TOP
-                                    | StylePropId::RIGHT
-                                    | StylePropId::BOTTOM
-                                    | StylePropId::LEFT
-                            );
-                        StyleValue::Length(if signed { units } else { units.max(0) })
+                        StyleValue::Length(if prop.signed_inset() {
+                            units
+                        } else {
+                            units.max(0)
+                        })
                     } else {
                         v
                     };
@@ -256,6 +255,13 @@ impl StyleSite {
         if metadata {
             style.display = Display::None;
         }
+        // A link without href gets the browser's button default. A sheet
+        // that resolves to unset still declares alignment and blocks it.
+        const ALIGN: u64 = 1 << (StylePropId::TEXT_ALIGN.0 - 1);
+        if kind == crate::layout_seam::LayoutKind::ButtonBox && declared & u128::from(ALIGN) == 0 {
+            style.apply(StylePropId::TEXT_ALIGN, StyleValue::Keyword(2), 0.)?;
+            implied |= ALIGN;
+        }
         style.finish_typography(parent)?;
         if parent.and_then(ComputedStyle::interactive) == Some(false)
             && style.interactive().is_none()
@@ -273,7 +279,36 @@ impl StyleSite {
             style.color = p.color;
             style.dark = p.dark;
         }
+        if super::ANDROID_IMAGE_SIZES && !kind.is_top_layer() {
+            let definite = style
+                .height
+                .definite_image_height(style.position != 2)
+                .unwrap_or_else(|| {
+                    style.inherits |= super::INHERITS_IMAGE_HEIGHT;
+                    parent.is_none_or(ComputedStyle::has_image_height)
+                });
+            if definite {
+                style.inherits |= super::DEFINITE_IMAGE_HEIGHT;
+            }
+        }
         Ok(style)
+    }
+}
+
+impl StyleValue {
+    /// `None` means an in-flow percentage depends on its parent's height.
+    pub fn definite_image_height(self, in_flow: bool) -> Option<bool> {
+        match self {
+            Self::Length(_) | Self::Points(_) => Some(true),
+            Self::Percent(_) if in_flow => None,
+            _ => Some(false),
+        }
+    }
+}
+
+impl ComputedStyle {
+    pub(super) fn has_image_height(&self) -> bool {
+        self.inherits & super::DEFINITE_IMAGE_HEIGHT != 0
     }
 }
 

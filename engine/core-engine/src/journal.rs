@@ -1,10 +1,13 @@
 use super::*;
-use exact_plan::{SlotsId, Value};
 
 pub(super) fn initial_writes<const DATA: bool, const SELECT: u32>(
     plan: &Plan,
     session: &Session<DATA, SELECT>,
 ) -> Vec<Write> {
+    // Fixed text admission excludes the slots table.
+    if cfg!(exact_text_root) {
+        return Vec::new();
+    }
     plan.slots
         .iter()
         .enumerate()

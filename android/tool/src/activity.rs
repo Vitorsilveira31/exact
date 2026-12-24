@@ -100,10 +100,7 @@ pub(crate) fn compile_classes(
         ),
         "write Android string resources",
     )?;
-    io(
-        fs::write(stage.join("AndroidManifest.xml"), manifest),
-        "write Android manifest",
-    )?;
+    write_manifest(stage, manifest)?;
     run(
         sdk.command(&sdk.aapt2).current_dir(stage).args([
             "compile",
@@ -115,17 +112,7 @@ pub(crate) fn compile_classes(
         "compile Android resources",
     )?;
     run(
-        sdk.command(&sdk.aapt2)
-            .current_dir(stage)
-            .args(["link", "-I"])
-            .arg(&sdk.jar)
-            .args([
-                "--manifest",
-                "AndroidManifest.xml",
-                "-o",
-                "unsigned.apk",
-                "resources.zip",
-            ]),
+        manifest_link(sdk, stage).arg("resources.zip"),
         "link Android resources and manifest",
     )?;
     let mut sources: Vec<String> = staged.iter().map(|source| source.to_string()).collect();
@@ -151,15 +138,26 @@ pub(crate) fn compile_classes(
         "compile the Java Activity",
     )?;
     run(
-        sdk.command(&sdk.d8)
-            .current_dir(stage)
-            .args(["--release", "--min-api", &min_api.to_string(), "--lib"])
-            .arg(&sdk.jar)
-            .args(["--output", "."])
-            .args(&classes),
+        sdk.dex(stage, min_api, ".").args(classes),
         "compile classes.dex",
-    )?;
-    Ok(())
+    )
+    .map(drop)
+}
+
+pub(crate) fn write_manifest(stage: &Path, manifest: &str) -> Result<()> {
+    io(
+        fs::write(stage.join("AndroidManifest.xml"), manifest),
+        "write Android manifest",
+    )
+}
+
+pub(crate) fn manifest_link(sdk: &Sdk, stage: &Path) -> std::process::Command {
+    let mut link = sdk.command(&sdk.aapt2);
+    link.current_dir(stage)
+        .args(["link", "-I"])
+        .arg(&sdk.jar)
+        .args(["--manifest", "AndroidManifest.xml", "-o", "unsigned.apk"]);
+    link
 }
 
 /// The launch activity's Android orientation name and its compiled manifest value.
@@ -168,7 +166,7 @@ pub(crate) fn orientation(app: &Path) -> Result<Option<(&'static str, u32)>> {
     let data = match fs::read(&path) {
         Ok(data) => data,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
+        Err(e) => bail!("{}: {e}", path.display()),
     };
     let manifest: serde_json::Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
     let Some(word) = manifest.get("orientation") else {
@@ -183,7 +181,7 @@ pub(crate) fn orientation(app: &Path) -> Result<Option<(&'static str, u32)>> {
         Some("landscape") => ("sensorLandscape", 6),
         Some("any") => ("fullUser", 13),
         Some("natural") => ("nosensor", 5),
-        _ => return Err(format!("unsupported app.json orientation {word}")),
+        _ => bail!("unsupported app.json orientation {word}"),
     }))
 }
 
@@ -208,10 +206,7 @@ pub(crate) fn verify_orientation(tree: &str, launcher: &str, app: Option<&Path>)
             if let Some(quoted) =
                 attr.strip_prefix("http://schemas.android.com/apk/res/android:name(0x01010003)=")
             {
-                name = quoted
-                    .strip_prefix('"')
-                    .and_then(|s| s.split_once('"'))
-                    .map(|(name, _)| name);
+                name = crate::verify::quoted(quoted);
             } else if let Some(value) = attr.strip_prefix(VALUE) {
                 values.push(value);
             }
@@ -219,15 +214,13 @@ pub(crate) fn verify_orientation(tree: &str, launcher: &str, app: Option<&Path>)
         if name == Some(launcher) {
             let wanted = expected.map(|v| v.to_string());
             if found || !values.iter().copied().eq(wanted.iter().map(String::as_str)) {
-                return Err(format!("packaged {launcher} screenOrientation {values:?} differs from app.json ({expected:?})"));
+                bail!("packaged {launcher} screenOrientation {values:?} differs from app.json ({expected:?})");
             }
             found = true;
         }
     }
     if !found {
-        return Err(format!(
-            "missing launch activity {launcher} for app.json orientation"
-        ));
+        bail!("missing launch activity {launcher} for app.json orientation");
     }
     Ok(())
 }

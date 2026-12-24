@@ -391,11 +391,7 @@ fn collection<D: Door + 'static>(
     let carrier = if !prepared.has_app_sources() {
         None
     } else if let Some(module) = carriers.module {
-        Some(carried::module_carrier(
-            app,
-            prepared.compiled.plan.plan().encode(),
-            module,
-        )?)
+        Some(module(app, prepared.compiled.plan.plan())?)
     } else {
         let starts = (carriers.process)(app)?;
         Some(carried::Hostless::new(Ok(starts), CarrierStarts::default()))

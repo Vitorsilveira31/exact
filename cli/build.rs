@@ -52,6 +52,8 @@ struct Arg {
     required: bool,
     #[serde(default)]
     positional: bool,
+    #[serde(default)]
+    omit_if_absent: bool,
     help: String,
     /// An integer's bounds, both inclusive and both required.
     min: Option<i64>,
@@ -157,8 +159,8 @@ fn main() {
             row.without_host,
             flags(&row.flags),
             row.args.iter().map(|a| format!(
-                "ArgSpec {{ name: {:?}, kind: ArgKind::{}, required: {}, positional: {}, help: {:?}, range: {:?} }}",
-                a.name, variant(&a.kind), a.required, a.positional, a.help, a.min.zip(a.max)
+                "ArgSpec {{ name: {:?}, kind: ArgKind::{}, required: {}, positional: {}, omit_if_absent: {}, help: {:?}, range: {:?} }}",
+                a.name, variant(&a.kind), a.required, a.positional, a.omit_if_absent, a.help, a.min.zip(a.max)
             )).collect::<Vec<_>>().join(", "),
             row.side_effects.iter().map(|s| format!("SideEffect::{}", variant(s))).collect::<Vec<_>>().join(", "),
             variant(&row.progress),

@@ -6,6 +6,8 @@ streams, and a sandboxed web artifact. It runs on the web, the iOS Simulator
 and Android. Server-driven UI is an opt-in preview: an app that declares no
 server-driven surface links none of it.
 
+To build a screen of your own, follow [Build a server-driven screen](server-driven-ui.md).
+
 The demo runs from a checkout of the Exact repository, because its server
 builds `apps/sdui-demo` from the repository root.
 
@@ -32,7 +34,7 @@ source showcaseScreen(section: string) as remote X3RS:
 From the repository root, start the demo server:
 
 ```sh
-cargo run -p exact-sdui-server --example sdui_demo_server
+cargo run --locked -p exact-sdui-server --example sdui_demo_server
 ```
 
 It builds the web app and prints its addresses. Open `http://127.0.0.1:8787/`
@@ -41,7 +43,7 @@ the server from a device on your network, pass the address and port after
 `--`:
 
 ```sh
-cargo run -p exact-sdui-server --example sdui_demo_server -- --bind 0.0.0.0 --port 8787
+cargo run --locked -p exact-sdui-server --example sdui_demo_server -- --bind 0.0.0.0 --port 8787
 ```
 
 `exact --static-web build apps/sdui-demo --out dist` also builds the web app,

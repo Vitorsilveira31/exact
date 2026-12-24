@@ -1,7 +1,9 @@
 use std::{fs, path::Path};
 
 const CONTRACT: &str = include_str!("declared-split.contract");
-const MANIFEST: &str = include_str!("history-app.json");
+fn app_at(dir: &Path, source: &str) {
+    super::generate::write_app(dir, include_str!("history-app.json"), source);
+}
 
 fn publish(app: &Path, development: bool) -> std::path::PathBuf {
     let out = app.join(if development { "dev" } else { "release" });
@@ -33,9 +35,7 @@ fn declared_split_has_separate_top_markup() {
     let temp = tempfile::tempdir().unwrap();
     let requested = std::env::var_os("EXACT_DECLARED_SPLIT_SITE").map(std::path::PathBuf::from);
     let directory = requested.as_deref().unwrap_or_else(|| temp.path());
-    fs::create_dir_all(directory).unwrap();
-    fs::write(directory.join("app.json"), MANIFEST).unwrap();
-    fs::write(directory.join("app.contract"), CONTRACT).unwrap();
+    app_at(directory, CONTRACT);
     for development in [false, true] {
         let out = publish(directory, development);
         let html = fs::read_to_string(out.join("first/index.html")).unwrap();
@@ -165,6 +165,75 @@ fn declared_split_regression_publication() {
             .replacen("            button press=second testId=\"more\":", "            button press=growList testId=\"grow-list\":\n              text \"Grow list\"\n            button press=second testId=\"more\":", 1)
             .replacen("testId=\"detail-scroll\"", "tabindex=0 testId=\"detail-scroll\"", 1),
         "modal-tabs" => MODAL_TABS.to_owned(),
+        "empty-tabs" => EMPTY_TABS.to_owned(),
+        "shared-root" => EMPTY_TABS.replacen("split Two ", "split One ", 1),
+        // Share every arm, including the fallback, so no inline visit supplies a navigation key.
+        "shared-stack" => EMPTY_TABS
+            .replace(" empty=Nothing", "")
+            .replace("split Two ", "split One ")
+            .replace("\"/thing\" Thing", "\"/thing\" Item")
+            .replace("        outlet", "          NotFound(url=\"\")\n        outlet")
+            .replace("      button `${count}`", "      Card():\n        button `${count}`")
+            + "\ncomponent Card:\n  slot\n  view:\n    column:\n      children\n",
+        tabs @ ("authored-tabs" | "flat-tabs") => {
+            let visits = r#"for visit in tab.stack key=visit.id:
+            column navigationKey=`${visit.id}` position="absolute" inset=0:
+              if visit.name == "one":
+                One()
+              if visit.name == "two":
+                Two()
+              if visit.name == "item":
+                Item()
+              if visit.name == "thing":
+                Thing()
+"#;
+            let (panel, visits) = if tabs == "flat-tabs" {
+                ("", visits.to_owned())
+            } else {
+                (
+                    "column role=\"tabpanel\" id=`panel-${tab.name}` position=\"absolute\" inset=0 inert=(tab.name != nav.tab):\n            ",
+                    visits.replace("\n", "\n  "),
+                )
+            };
+            EMPTY_TABS
+                .replace(" empty=Nothing", "")
+                .replace("height=400", "width=640 height=400")
+                .replacen(
+                    "  state count = 0\n",
+                    "  state count = 0\n  state level = 0\n  action keep(value: number):\n    level = value\n",
+                    1,
+                )
+                .replacen(
+                    "      button `${count}` testId=\"press\" press=more\n",
+                    "      button `${count}` testId=\"press\" press=more\n      input type=\"range\" min=0 max=100 width=200 height=20 value=level change=keep aria-label=\"Level\"\n",
+                    1,
+                )
+                .replacen(
+                    "        outlet\n",
+                    &format!("        for tab in nav.tabs key=tab.name:\n          {panel}{}\n", visits.trim_end()),
+                    1,
+                )
+        }
+        "shared-detail" => EMPTY_TABS.replacen("\"/thing\" Thing", "\"/thing\" Item", 1),
+        "field-tab" | "shared-field" => {
+            let (first, second) = EMPTY_TABS.split_once("component Two:\n").unwrap();
+            let second = second
+                .replacen("  action more:", "  state draft = \"\"\n  state name = \"style\"\n  action edit(value: string):\n    draft = value\n  action more:", 1)
+                .replacen("column width=\"100%\" height=\"100%\" padding-top=40:\n      button `${count}` testId=\"press\" press=more", "input value=draft input=edit submit=more aria-label=\"Search\" id=name margin-top=40 testId=\"press\"", 1);
+            let source = format!("{first}component Two:\n{second}");
+            if name == "shared-field" {
+                source.replace("split One ", "split Two ")
+            } else {
+                source
+            }
+        }
+        "guarded-tab" => format!(
+            "type Auth = {{ ok: bool }}\nsource check() -> Auth:\n  url \"https://session.example/check\"\n{}",
+            EMPTY_TABS
+                .replacen("routes nav:", "routes nav pending=Nothing:", 1)
+                .replacen("empty=Nothing:\n    item", "empty=Nothing:\n    when auth.ok else redirect two\n    item", 1)
+                .replacen("component App:\n", "component App:\n  resource auth = check() as shape Auth else empty()\n", 1)
+        ),
         "root-replace" => CONTRACT
             .replacen("  action rename:", "  action replaceRoot:\n    nav = replace(nav, \"/?q=new\")\n  action rename:", 1)
             .replacen("            scroll height=170", "            button press=replaceRoot testId=\"replace-root\":\n              text \"Replace root\"\n            text searchParam(top(nav), \"q\") testId=\"root-query\"\n            scroll height=170", 1),
@@ -181,9 +250,7 @@ fn declared_split_regression_publication() {
 
 fn fixture(directory: &Path, name: &str, source: &str) {
     let app = directory.join(name);
-    fs::create_dir_all(&app).unwrap();
-    fs::write(app.join("app.json"), MANIFEST).unwrap();
-    fs::write(app.join("app.contract"), source).unwrap();
+    app_at(&app, source);
     for development in [false, true] {
         publish(&app, development);
     }
@@ -245,6 +312,63 @@ component App:
         text "Missing"
 "#;
 
+const EMPTY_TABS: &str = r#"routes nav:
+  tab one "/" split One width=240 minWidth=600 minPane=200 maxPane=400 empty=Nothing:
+    item "/item" Item
+  tab two "/two" split Two width=240 minWidth=600 minPane=200 maxPane=400 empty=Nothing:
+    thing "/thing" Thing
+  notfound NotFound
+component App:
+  action one:
+    nav = select(nav, "one")
+  action two:
+    nav = select(nav, "two")
+  action renew:
+    nav = reset(nav, "/")
+  action open:
+    nav = push(nav, nav.tab == "one" ? "/item" : "/thing")
+  action close:
+    nav = back(nav)
+  view:
+    row:
+      main position="relative" height=400 testId="main":
+        row width=640 height=30 position="relative" z-index=3:
+          button "One" press=one
+          button "Two" press=two
+          button "Renew" press=renew
+          button "Open" press=open
+          button "Back" press=close
+        outlet
+component One:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column width="100%" height="100%" padding-top=40:
+      button `${count}` testId="press" press=more
+component Two:
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    column width="100%" height="100%" padding-top=40:
+      button `${count}` testId="press" press=more
+component Nothing:
+  view:
+    text "Nothing selected"
+component Item:
+  view:
+    text "Item"
+component Thing:
+  view:
+    text "Thing"
+component NotFound:
+  props:
+    url: string
+  view:
+    text url
+"#;
+
 fn retained_tab(rows: usize) -> String {
     law(rows, true, true)
         .replacen("first \"/first\" render=build", "first \"/first\" render=request", 1)
@@ -298,8 +422,7 @@ fn law(rows: usize, scroll: bool, tabs: bool) -> String {
 #[should_panic(expected = "cold list carries the non-top fact")]
 fn seeded_split_covered_list_cannot_be_top() {
     let temp = tempfile::tempdir().unwrap();
-    fs::write(temp.path().join("app.json"), MANIFEST).unwrap();
-    fs::write(temp.path().join("app.contract"), CONTRACT).unwrap();
+    app_at(temp.path(), CONTRACT);
     let out = publish(temp.path(), false);
     let html = fs::read_to_string(out.join("first/index.html")).unwrap();
     assert_top(&html);
@@ -339,8 +462,7 @@ fn split_width_on_an_unreached_pane_is_refused() {
 fn assert_width_refused(source: &str) {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    fs::write(app.join("app.json"), MANIFEST).unwrap();
-    fs::write(app.join("app.contract"), source).unwrap();
+    app_at(app, source);
     for development in [false, true] {
         let out = app.join("invalid");
         let result = exact_static_web::build(&super::publication(app, &out, development));
@@ -359,8 +481,7 @@ fn assert_width_refused(source: &str) {
 fn a_static_split_publishes_its_cold_list() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
-    fs::write(app.join("app.json"), MANIFEST).unwrap();
-    fs::write(app.join("app.contract"), r#"routes nav
+    let source = r#"routes nav
   home "/" render=build
     detail "/detail" render=build
   notfound render=build
@@ -377,7 +498,8 @@ component App
             text "Detail"
         if visit.name == "notfound"
           text "Missing"
-"#).unwrap();
+"#;
+    app_at(app, source);
     for development in [false, true] {
         let html = fs::read_to_string(publish(app, development).join("detail/index.html")).unwrap();
         assert!(pane(&html, "list").contains("data-route-list=\"280\""));
@@ -420,34 +542,17 @@ fn has_published_split(html: &str) -> (bool, bool) {
 #[test]
 fn published_pushing_list_requires_a_declared_split() {
     let temp = tempfile::tempdir().unwrap();
-    for declaration in ["", " navigationSplit=320"] {
-        let app = temp.path().join(if declaration.is_empty() {
-            "plain"
-        } else {
-            "seed"
-        });
-        fs::create_dir(&app).unwrap();
-        fs::write(app.join("app.json"), MANIFEST).unwrap();
-        let anchor = " testId=\"list\"";
-        assert_eq!(PUSHING_LIST.matches(anchor).count(), 1);
-        fs::write(
-            app.join("app.contract"),
-            PUSHING_LIST.replacen(anchor, &format!("{declaration}{anchor}"), 1),
-        )
-        .unwrap();
+    let anchor = " testId=\"list\"";
+    assert_eq!(PUSHING_LIST.matches(anchor).count(), 1);
+    for (name, declaration) in [("plain", ""), ("seed", " navigationSplit=320")] {
+        let app = temp.path().join(name);
+        let source = PUSHING_LIST.replacen(anchor, &format!("{declaration}{anchor}"), 1);
+        app_at(&app, &source);
         for development in [false, true] {
             let out = publish(&app, development);
             let html = fs::read_to_string(out.join("detail/index.html")).unwrap();
-            let split = has_published_split(&html);
-            if declaration.is_empty() {
-                assert_eq!(split, (false, false), "undeclared split support");
-            } else {
-                assert_eq!(
-                    split,
-                    (true, true),
-                    "inferred-width seed emits split support"
-                );
-            }
+            let split = !declaration.is_empty();
+            assert_eq!(has_published_split(&html), (split, split), "{name}");
         }
     }
 }
@@ -504,10 +609,8 @@ fn container_units_use_the_open_split_column() {
         .as_deref()
         .unwrap_or_else(|| temp.path())
         .join("container");
-    fs::create_dir_all(&directory).unwrap();
-    fs::write(directory.join("app.json"), MANIFEST).unwrap();
     let source=CONTRACT.replace("            scroll height=170", "            column width=\"50cqw\" height=\"calc(10cqh - env(safe-area-inset-top) / 2)\" testId=`photo-${visit.name}`\n            scroll height=170");
-    fs::write(directory.join("app.contract"), source).unwrap();
+    app_at(&directory, &source);
     for development in [false, true] {
         let out = publish(&directory, development);
         let html = fs::read_to_string(out.join("first/index.html")).unwrap();

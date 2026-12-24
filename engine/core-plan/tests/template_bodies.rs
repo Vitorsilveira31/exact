@@ -1,4 +1,4 @@
-//! A forest lowers each distinct binding body once and shares it among equal bindings.
+//! Each arm checks distinct bodies once and shares steps across equal bindings.
 use exact_core_eval::{lower, Step};
 use exact_core_link::{admit, boot};
 use exact_plan::{ActionsId, Code, Opcode, Plan};
@@ -58,8 +58,11 @@ fn compile(source: &str) -> Plan {
     p
 }
 fn visible(s: &exact_core_plan::Session) -> Vec<String> {
+    child_text(s, 0)
+}
+fn child_text(s: &exact_core_plan::Session, parent: u32) -> Vec<String> {
     let scene = s.reader();
-    let order = scene.child_order(scene.node_at(0).unwrap().id);
+    let order = scene.child_order(scene.node_at(parent).unwrap().id);
     (0..order.len())
         .map(|i| {
             scene
@@ -73,6 +76,117 @@ fn visible(s: &exact_core_plan::Session) -> Vec<String> {
 }
 fn start(p: &Plan) -> Result<exact_core_plan::Session, String> {
     boot(p, 1, Default::default(), exact_core_plan::StyleColumn::Web)
+}
+
+fn views(source: &mut String, indent: &str, count: usize) -> String {
+    let mut pad = indent.to_owned();
+    for _ in 0..count {
+        source.push_str(&format!("{pad}view:\n"));
+        pad.push_str("  ");
+    }
+    pad
+}
+
+#[test]
+fn shared_component_depth_follows_the_mounted_path() {
+    for depth in [126, 127] {
+        let mut source = String::from("component App:\n  view:\n    column:\n      Card()\n");
+        let pad = views(&mut source, "      ", depth);
+        source.push_str(&format!("{pad}Card()\n"));
+        source.push_str("component Card:\n  view:\n    text \"Card\"\n");
+        let plan = compile(&source);
+        assert_eq!(plan.component_uses.len(), 2);
+        // The shared arm and its text add two levels at each call.
+        if depth == 126 {
+            let session = start(&plan).unwrap();
+            let scene = session.reader();
+            assert_eq!(scene.len(), 129);
+            assert_eq!(scene.node_at(1).unwrap().text, "Card");
+            assert_eq!(scene.node_at(128).unwrap().text, "Card");
+        } else {
+            let error = start(&plan)
+                .err()
+                .expect("mounted beyond the recursion limit");
+            assert!(error.contains("regions.depth"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn kept_rows_count_the_enclosing_path_on_replay() {
+    use exact_core_plan::{ActionError, StyleColumn};
+    use exact_plan::{SlotsId, Value};
+
+    for port in [
+        r#"list virtualized=true listStyle="none" width=160 height=96 estimated-item-height=24"#,
+        "view",
+    ] {
+        let mut source = String::from(
+            "component App:\n  state extra = false\n  action deepen:\n    extra = true\n  view:\n",
+        );
+        // The interval starts below 129 flat views. Its inner row reaches
+        // the same component as the outer one, at level 128 or 129.
+        let root = views(&mut source, "    ", 129);
+        source.push_str(&format!(
+            "{root}for outer in range(1) key=outer:\n{root}  Card()\n"
+        ));
+        let pad = views(&mut source, &format!("{root}  "), 63);
+        source.push_str(&format!(
+            "{pad}{port}:
+{pad}  for inner in range(1) key=inner:
+{pad}    view height=24:
+{pad}      if extra:
+{pad}        view:
+{pad}          Card()
+{pad}      else:
+{pad}        Card()
+"
+        ));
+        source.push_str("component Card:\n  view:\n");
+        let label = views(&mut source, "    ", 57);
+        source.push_str(&format!(
+            "{label}Label()\n{label}Label()\ncomponent Label:\n  view:\n    text \"Card\"\n"
+        ));
+        let plan = compile(&source);
+        assert_eq!(plan.component_defs.len(), 2);
+        let space = exact_core::layout_seam::Constraints::new(320 * 64, 640 * 64);
+        let mut session = boot(&plan, 1, space, StyleColumn::Web).unwrap();
+        let scene = session.reader();
+        let cards = (0..scene.len())
+            .filter(|&i| scene.node_at(i).unwrap().text == "Card")
+            .count();
+        assert_eq!(cards, 4);
+        let error = session.action(ActionsId(0), &[]).unwrap_err();
+        assert!(
+            matches!(error, ActionError::Trap(ref trap) if trap.constraint() == Some("regions.depth")),
+            "{error:?}"
+        );
+        assert_eq!(session.slot(SlotsId(0)), Some(&Value::Bool(false)));
+        assert_eq!(session.reader().epoch(), scene.epoch());
+    }
+}
+
+#[test]
+fn component_position_checks_ancestors_above_the_flat_limit() {
+    let mut source = String::from("component App:\n  view:\n    view width=25:\n");
+    let pad = views(&mut source, "      ", 149);
+    // Eight calls keep this component unexpanded. Each chain fits on its
+    // own, but the absolute box has 258 ancestors through its caller.
+    source.push_str(&format!("{pad}Card()\n").repeat(8));
+    source.push_str("component Card:\n  view:\n");
+    let pad = views(&mut source, "    ", 108);
+    source.push_str(&format!(
+        "{pad}view position=\"absolute\" right=0 height=3 width=3\n"
+    ));
+    let plan = contract::compile(&source).unwrap();
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    assert_eq!(plan.component_uses.len(), 8);
+    let gaps = admit(&plan).unwrap().missing;
+    assert_eq!(
+        gaps.get("layout.positioned-viewport-geometry"),
+        Some(&1),
+        "{gaps:?}"
+    );
 }
 
 #[test]
@@ -109,6 +223,126 @@ fn a_malformed_shared_body_is_refused_at_boot() {
     assert!(start(&p).is_err());
 }
 
+fn without_label(body: &[u8]) -> Result<Vec<Step>, String> {
+    if body == [Opcode::LoadSlot as u8, 1, 0, 0, 0, Opcode::Return as u8] {
+        return Err("unlinked slot read".into());
+    }
+    lower(body)
+}
+
+#[test]
+fn a_missing_direct_load_refuses_the_reveal_and_preserves_the_previous_scene() {
+    use exact_core_plan::{boot_selected, ActionError, StyleColumn};
+    use exact_plan::{SlotsId, Value};
+    let plan = compile(
+        r#"component App:
+  state show = false
+  state label = "new"
+  action reveal:
+    show = true
+  view:
+    column:
+      if show:
+        text label
+      else:
+        text "old"
+"#,
+    );
+    let mut links = exact_core_link::dynamic(StyleColumn::Web);
+    links.body.lower = without_label;
+    let mut session = boot_selected(&plan, 1, Default::default(), "/", 0., links).unwrap();
+    for _ in 0..2 {
+        let failure = session.action(ActionsId(0), &[]).unwrap_err();
+        assert!(
+            matches!(failure, ActionError::Trap(ref trap)
+            if trap.constraint() == Some("regions.arm-bindings")),
+            "{failure:?}"
+        );
+        assert_eq!(session.slot(SlotsId(0)), Some(&Value::Bool(false)));
+        assert_eq!(visible(&session), ["old"]);
+    }
+}
+
+#[test]
+fn a_missing_slot_fill_body_refuses_entry_before_the_first_read() {
+    use exact_core_plan::{boot_selected, ActionError, StyleColumn};
+    use exact_plan::{SlotsId, Value};
+
+    let plan = contract::compile_at_tier(
+        r#"component App:
+  state show = false
+  state label = "new"
+  state status = "old"
+  action reveal:
+    show = true
+  action update:
+    status = "updated"
+  view:
+    column:
+      if show:
+        Panel():
+          Label(active=(!show))
+          Label(active=show)
+          text label
+      else:
+        Panel():
+          text status
+component Panel:
+  slot
+  view:
+    column:
+      children
+component Label(active: bool):
+  state ready = !active
+  view:
+    text (ready ? "ready" : "waiting")
+"#,
+        contract::ComponentTier::Frames,
+    )
+    .unwrap();
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    let fill = plan
+        .component_use_frames
+        .iter()
+        .find_map(|f| f.slot_arm)
+        .unwrap();
+    let mut control = start(&plan).unwrap();
+    control.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(child_text(&control, 1), ["ready", "waiting", "new"]);
+
+    let mut links = exact_core_link::dynamic(StyleColumn::Web);
+    links.body.lower = |body| {
+        let mut steps = without_label(body)?;
+        // Only the fill's argument, initializer and text start with a read
+        // followed by more work. Validation may lower them but never run them.
+        if steps.len() > 2 && [Opcode::LoadSlot as u8, Opcode::LoadDerive as u8].contains(&body[0])
+        {
+            steps[0].run = |_, _| panic!("read before the whole fill was checked");
+        }
+        Ok(steps)
+    };
+    let mut session = boot_selected(&plan, 1, Default::default(), "/", 0., links).unwrap();
+    let epoch = session.reader().epoch();
+    for _ in 0..2 {
+        let failure = session.action(ActionsId(0), &[]).unwrap_err();
+        let ActionError::Trap(trap) = failure else {
+            panic!("{failure:?}")
+        };
+        assert_eq!(trap.constraint(), Some("regions.arm-bindings"));
+        let reason = trap.message(&plan);
+        assert!(reason.contains("unlinked slot read"), "{reason}");
+        assert!(
+            reason.contains(&format!("region {}", plan.arm(fill).region.0)),
+            "{reason}"
+        );
+        assert_eq!(session.slot(SlotsId(0)), Some(&Value::Bool(false)));
+        assert_eq!(session.reader().epoch(), epoch);
+        assert_eq!(child_text(&session, 1), ["old"]);
+    }
+    session.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(child_text(&session, 1), ["updated"]);
+}
+
 /// Boot allocations and retained bytes per row, and forest allocations for the extra rows.
 fn boot_cost(distinct: bool) -> (f64, f64, usize) {
     let at = |rows| {
@@ -141,9 +375,9 @@ fn flat_tables_bound_boot_cost_for_repeated_and_distinct_text() {
     );
     assert!(equal < 12.0, "{equal} allocations per repeated row");
     assert!(equal_held < 180.0 && distinct_held < 180.0);
-    // Each new string needs one temporary instruction pair for validation.
+    // Closed labels require no temporary instruction pairs.
     println!("extra forest allocations: {repeated_forest} repeated, {distinct_forest} distinct");
-    assert!(distinct_forest <= repeated_forest + ROWS / 2);
+    assert_eq!((distinct_forest, repeated_forest), (0, 0));
 }
 
 fn check_lowering(p: &Plan) {
@@ -154,34 +388,45 @@ fn check_lowering(p: &Plan) {
         CALLS.with_borrow_mut(|calls| calls.push(wire.to_vec()));
         lower(wire)
     }
+    // The component fixture enters its definitions with the only conditional.
+    // The document checks the row, the open arm and the closed arm separately.
     let mut expected = BTreeSet::new();
-    for binding in p.bindings.iter() {
-        expected.insert(p.code(binding.expr));
+    for node in p.nodes.iter() {
+        let group = node.arm.filter(|_| p.component_uses.is_empty());
+        for id in node.bindings.iter() {
+            expected.insert((group, p.code(p.binding(id).expr)));
+        }
     }
-    for region in &p.regions {
-        expected.insert(p.code(region.subject));
-        if region.kind == exact_plan::RegionKind::Each {
-            expected.insert(p.code(region.key));
+    for (region, component) in p.regions.iter().zip(p.component_regions()) {
+        if !component {
+            expected.insert((None, p.code(region.subject)));
+            if region.kind == exact_plan::RegionKind::Each {
+                expected.insert((None, p.code(region.key)));
+            }
         }
     }
     for arg in &p.args {
-        expected.insert(p.code(arg.expr));
+        expected.insert((None, p.code(arg.expr)));
     }
     for slot in &p.slots {
         if slot.owner.is_some() {
-            expected.insert(p.code(slot.init));
+            expected.insert((None, p.code(slot.init)));
         }
     }
-    (exact_core_plan::REGIONS.lower)(p, counted, None, None, None).unwrap();
+    let mut links = exact_core_link::dynamic(exact_core_plan::StyleColumn::Web);
+    links.regions.as_mut().unwrap().lower = |plan, _, styles, columns, template| {
+        (exact_core_plan::REGIONS.lower)(plan, counted, styles, columns, template)
+    };
+    let mut session =
+        exact_core_plan::boot_selected(p, 1, Default::default(), "/", 0., links).unwrap();
+    if !p.actions.is_empty() {
+        session.action(ActionsId(0), &[]).unwrap();
+    }
     let mut calls = CALLS.take();
-    println!(
-        "{} lower calls for {} distinct bodies",
-        calls.len(),
-        expected.len()
-    );
-    assert_eq!(calls.len(), expected.len());
+    let mut bodies: Vec<_> = expected.into_iter().map(|(_, body)| body).collect();
     calls.sort_unstable();
-    assert_eq!(calls, expected.into_iter().collect::<Vec<_>>());
+    bodies.sort_unstable();
+    assert_eq!(calls, bodies);
 }
 
 #[test]
@@ -196,7 +441,7 @@ fn repeated_rows_lower_each_distinct_body_once() {
     p.code.to_mut().extend(bytes);
     p.bindings.to_mut()[i].expr.offset = offset;
     check_lowering(&p);
-    // String indices with the same low six bits each need their own check.
+    // Every distinct label needs its own check.
     check_lowering(&compile(&source(128, true)));
 }
 

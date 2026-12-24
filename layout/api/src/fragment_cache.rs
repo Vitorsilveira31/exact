@@ -7,6 +7,9 @@ use crate::no_std_prelude::*;
 pub enum CacheKind {
     Layout,
     Measure,
+    /// A measure answered by a cached layout. No measuring frame recorded what it asked, so
+    /// the boxes inside answer for it only while that layout is the accepted one.
+    MeasuredByLayout,
 }
 
 type Key = (SpaceId, Epoch);
@@ -35,6 +38,13 @@ impl CacheEntry {
             epoch: key.1,
             space_and_solver: Self::pack(solver, key.0),
             fragment,
+        }
+    }
+    #[inline(always)]
+    fn space(&self, arena: &FragmentArena) -> SpaceId {
+        match self.space_and_solver.get() & Self::WIDE {
+            Self::WIDE => arena.with(self.fragment, |f| f.key.0),
+            id => SpaceId(id),
         }
     }
     #[inline(always)]
@@ -78,8 +88,7 @@ pub(crate) enum CompactIntrinsicKey {
         percent_basis: [i32; 2],
         definite_block: i32,
         writing: Writing,
-        flags: u8,
-        orthogonal_flow: bool,
+        flags: u16,
     },
     Stretch(crate::Solver, Box<IntrinsicInput>),
 }
@@ -90,19 +99,22 @@ impl CompactIntrinsicKey {
         if key.stretch_fit != [None; 2] {
             return Self::Stretch(solver, Box::new(key));
         }
-        let flags = (solver as u8)
-            | (u8::from(key.ignore_preferred_inline_size) << 3)
-            | (u8::from(key.ignore_inline_bounds) << 4)
-            | (u8::from(key.percent_basis[0].is_some()) << 5)
-            | (u8::from(key.percent_basis[1].is_some()) << 6)
-            | (u8::from(key.definite_block.is_some()) << 7);
+        let flags = (solver as u16)
+            | (u16::from(key.ignore_preferred_inline_size) << 3)
+            | (u16::from(key.ignore_inline_bounds) << 4)
+            | (u16::from(key.percent_basis[0].is_some()) << 5)
+            | (u16::from(key.percent_basis[1].is_some()) << 6)
+            | (u16::from(key.definite_block.is_some()) << 7)
+            | (u16::from(key.orthogonal_flow) << 8)
+            | (u16::from(key.ignore_preferred_block_size) << 9)
+            | (u16::from(key.max_content_only) << 10)
+            | (u16::from(key.fits_nested_table) << 11);
         Self::Inline {
             epoch: key.epoch,
             env: key.env,
             percent_basis: key.percent_basis.map(|v| v.map_or(0, LayoutUnit::raw)),
             definite_block: key.definite_block.map_or(0, LayoutUnit::raw),
             writing: key.writing,
-            orthogonal_flow: key.orthogonal_flow,
             flags,
         }
     }
@@ -128,7 +140,6 @@ impl CompactIntrinsicKey {
             Self::Stretch(_, ref input) => **input,
             Self::Inline {
                 writing,
-                orthogonal_flow,
                 epoch,
                 env,
                 percent_basis,
@@ -136,7 +147,7 @@ impl CompactIntrinsicKey {
                 flags,
             } => IntrinsicInput {
                 writing,
-                orthogonal_flow,
+                orthogonal_flow: flags & (1 << 8) != 0,
                 epoch,
                 env,
                 percent_basis: [
@@ -147,7 +158,10 @@ impl CompactIntrinsicKey {
                 definite_block: (flags & (1 << 7) != 0)
                     .then(|| LayoutUnit::from_raw(definite_block)),
                 ignore_preferred_inline_size: flags & (1 << 3) != 0,
+                ignore_preferred_block_size: flags & (1 << 9) != 0,
                 ignore_inline_bounds: flags & (1 << 4) != 0,
+                max_content_only: flags & (1 << 10) != 0,
+                fits_nested_table: flags & (1 << 11) != 0,
             },
         }
     }
@@ -333,7 +347,7 @@ impl NodeCache {
                 self.layouts[0] = Some(entry);
                 old
             }
-            CacheKind::Measure => {
+            CacheKind::Measure | CacheKind::MeasuredByLayout => {
                 if over
                     .measure0
                     .is_some_and(|e| e.matches_packed(packed, key, &self.arena))
@@ -451,8 +465,40 @@ impl NodeCache {
             .flatten()
             .map(|e| e.fragment)
     }
+    /// The layout that answers for a box in `space`. The few spaces here are compared,
+    /// not looked up: an edit or a resize asks each box above it in a space it has not had.
+    pub(crate) fn layout_in(
+        &self,
+        solver: crate::Solver,
+        info: &NodeInfo<'_>,
+        space: &ConstraintSpace,
+    ) -> Option<FragmentId> {
+        let store = self.arena.store.borrow();
+        let same = |e: &&CacheEntry| {
+            e.epoch == info.epoch
+                && e.space_and_solver.get() >> 28 == solver as u32 + 1
+                && store.space(e.space(&self.arena)).answers(space, info)
+        };
+        let find = |entries: &[Option<CacheEntry>]| {
+            let found = entries.iter().flatten().find(same);
+            found.map(|e| e.fragment)
+        };
+        find(&self.layouts).or_else(|| find(&self.overflow.as_deref()?.full.as_deref()?.layouts))
+    }
     /// A borrowed cache answer. Retain the id when giving it to another owner.
     #[inline]
+    /// The fragment of this epoch the node was last laid out with.
+    pub(crate) fn latest_layout(&self, epoch: Epoch) -> Option<FragmentId> {
+        let last = self.layouts[0].as_ref()?;
+        (last.epoch == epoch).then_some(last.fragment)
+    }
+    /// Whether a layout or measure of this epoch can be here, without reading them all.
+    #[inline]
+    pub(crate) fn may_answer(&self, epoch: Epoch) -> bool {
+        self.latest_layout(epoch).is_some()
+            || self.layouts[1].is_some_and(|e| e.epoch == epoch)
+            || self.overflow.is_some()
+    }
     pub fn lookup(
         &self,
         solver: crate::Solver,
@@ -469,7 +515,7 @@ impl NodeCache {
         let id = match kind {
             CacheKind::Layout => find(&self.layouts)
                 .or_else(|| find(&self.overflow.as_deref()?.full.as_deref()?.layouts))?,
-            CacheKind::Measure => {
+            CacheKind::Measure | CacheKind::MeasuredByLayout => {
                 let over = self.overflow.as_deref()?;
                 find(core::slice::from_ref(&over.measure0))
                     .or_else(|| find(&over.full.as_deref()?.measures))?

@@ -156,6 +156,7 @@ fn fixed_text_release_omits_unused_engine_links() -> Result<()> {
             "coalesce_splices_batches",
             "remove_gone",
             "freeze_slots",
+            "initial_writes",
             "apply_text_transform",
         ]
         .iter()

@@ -2,7 +2,7 @@
 #[path = "../../../tools/signing.rs"]
 mod signer;
 
-use exact_diag::{ids, Applicability, Diagnostic, Fix};
+use exact_diag::{ids, Diagnostic};
 use exact_op::{Outcome, Request};
 use serde_json::json;
 use std::path::Path;
@@ -17,11 +17,7 @@ fn offline(request: &Request, run: impl FnOnce(&Path, u64) -> signer::Result<Out
         .unwrap_or_else(|error| {
             Outcome::refused(vec![Diagnostic::new(ids::SIGN_REFUSED, error.to_string())
                 .lost("Nothing was published. Check the output directory before retrying.")
-                .fix(Fix::command(
-                    "Review the signing inputs",
-                    Applicability::None,
-                    ["exact", "help", request.verb],
-                ))])
+                .fix(super::help::step(request.verb, "Review the signing inputs"))])
         })
 }
 

@@ -33,7 +33,7 @@ component App:
               text "Home"
         if e.name == "info":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationPresentation="modal" system-bars-hidden=true padding-top="var(--exact-safe-area-inset-top)" padding-right="var(--exact-safe-area-inset-right)" padding-bottom="var(--exact-safe-area-inset-bottom)" padding-left="var(--exact-safe-area-inset-left)":
-            text "In sheet"
+            text "In sheet" testId="sheet-label" padding-top="var(--exact-safe-area-corners-inset-top, 0px)" padding-left="var(--exact-safe-area-corners-inset-left, 0px)" padding-right="var(--exact-safe-area-corners-inset-right, 0px)"
             column flex=1
             button press=back testId="close"
               text "Close"

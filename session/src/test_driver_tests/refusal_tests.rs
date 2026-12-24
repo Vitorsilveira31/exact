@@ -4,6 +4,327 @@ const SAMPLE_MANIFEST: &str =
     r#"{"app":{"id":"com.example.sample","name":"Sample"},"host":{"ios":{}}}"#;
 
 #[test]
+fn seeded_app_compile_error_is_located_once_and_leaves_tests_unknown() {
+    let dir = Dir::fresh().unwrap();
+    let app = r#"component App:
+  view:
+    Clock()
+
+component Clock:
+  resource time = exactTime()
+  view:
+    text "Time" testId="clock"
+"#;
+    std::fs::write(dir.0.join("app.contract"), app).unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "first":
+  expect tree has "clock"
+test "second":
+  expect tree missing "clock"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(
+        out.text, "2 tests, 0 failed, 2 unknown",
+        "{:?}",
+        out.findings
+    );
+    let [error] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert_eq!(error.id, "session.refused");
+    assert!(error.message.contains("[type-child-resource]"));
+    let span = error.range.as_ref().unwrap();
+    assert_eq!(span.file, "app.contract");
+    assert_eq!((span.line, span.column), (6, 3));
+    assert_eq!(&app[span.start..span.end], "resource");
+    for (i, name) in ["first", "second"].iter().enumerate() {
+        let row = &out.result["tests"][i];
+        assert_eq!(row["name"], *name);
+        assert!(row["unknown"].as_str().unwrap().contains("compile"));
+        assert_eq!(row["failures"], serde_json::json!([]));
+        assert_eq!(row["inputs"], serde_json::json!([]));
+        assert!(row["checkpoint"].is_null());
+    }
+
+    let (root, clock) = app.split_once("\n\n").unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        format!("use Clock from \"./Clock.contract\"\n{root}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.0.join("Clock.contract"), clock).unwrap();
+    std::fs::create_dir(dir.0.join("src")).unwrap();
+    let imported = exact_test(&dir.0.join("src/.."), "app.test.contract");
+    let span = imported.findings[0].range.as_ref().unwrap();
+    assert_eq!(span.file, "Clock.contract");
+    assert_eq!(&clock[span.start..span.end], "resource");
+}
+
+const LOADS: &str = r#"source load() -> string:
+  url "https://fixture.example/item"
+component App:
+  resource item = load() as shape string else empty()
+  state count = 1
+  action add:
+    count = count + 1
+  view:
+    column:
+      text(`${count}`, testId="count")
+      button("Add one", press=add, testId="add")
+      text(item, testId="item")
+"#;
+
+/// The file and line each finding points at, with its message.
+fn located(out: &exact_op::Outcome) -> Vec<(&str, usize, &str)> {
+    (out.findings.iter())
+        .map(|finding| {
+            let at = finding.range.as_ref().expect("a source range");
+            (at.file.as_str(), at.line, finding.message.as_str())
+        })
+        .collect()
+}
+
+#[test]
+fn seeded_each_failure_points_at_its_step_in_the_named_file() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::create_dir(dir.0.join("flows")).unwrap();
+    std::fs::write(dir.0.join("app.contract"), LOADS).unwrap();
+    let file = "flows/second.test.contract";
+    let test = r#"test "passes":
+  expect text "count" == "1"
+test "reads":
+  tap "add"
+  expect text "count" == "3"
+  expect state count == 4
+test "stops":
+  fail fetch "https://unmet.example/" times 1
+  fail fetch "https://replaced.example/" times 1
+  expect state count == 2
+  fail fetch "https://replaced.example/" times 2
+  tap "nowhere"
+  expect state count == 9
+"#;
+    std::fs::write(dir.0.join(file), test).unwrap();
+    let out = exact_test(&dir.0, file);
+    assert_eq!(out.text, "3 tests, 2 failed", "{:?}", out.findings);
+    let unmet = |line, url, times| {
+        let step = format!("fail fetch \"https://{url}.example/\" times {times}");
+        (
+            line,
+            format!("stops: line {line}: `{step}` matched no release"),
+        )
+    };
+    let reads = [
+        r#"expected text "count" to be "3", got Some("2")"#,
+        "state count: expected == 4, got 2",
+    ];
+    let wanted = [
+        (5, format!("reads: {}", reads[0])),
+        (6, format!("reads: {}", reads[1])),
+        unmet(11, "replaced", 2),
+        unmet(8, "unmet", 1),
+        unmet(9, "replaced", 1),
+        (
+            12,
+            "stops: the Contract test found no control \"nowhere\"".into(),
+        ),
+        (10, "stops: state count: expected == 2, got 1".into()),
+    ];
+    let wanted: Vec<_> = (wanted.iter())
+        .map(|(line, why)| (file, *line, why.as_str()))
+        .collect();
+    assert_eq!(located(&out), wanted);
+    // Each failure of a row stays one string.
+    assert_eq!(out.result["tests"][1]["failures"], serde_json::json!(reads));
+}
+
+#[test]
+fn seeded_a_failure_before_the_first_step_points_at_the_line_that_caused_it() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), LOADS).unwrap();
+    let elsewhere = r#"answer fetch "https://other.example/" with 200 "1""#;
+    let item = r#"answer fetch "https://fixture.example/item" with 200 "\"a\"""#;
+    let pass = r#"pass fetch "https://fixture.example/item""#;
+    let safe_area = r#"prefer safe-area "1 2 3 4""#;
+    for (steps, line, why) in [
+        (vec![r#"time-zone "Mars/Olympus""#], 1, "Mars/Olympus"),
+        (
+            vec![r#"prefer safe-area "1 2""#, r#"at "/""#],
+            2,
+            "safe-area",
+        ),
+        (
+            vec![safe_area, "prefer prefers-color-scheme sepia", r#"at "/""#],
+            3,
+            "sepia",
+        ),
+        (vec![elsewhere, r#"at "/""#], 3, "No reply for GET"),
+        (vec![r#"at "/""#, elsewhere], 2, "No reply for GET"),
+        (vec![elsewhere], 1, "No reply for GET"),
+        (
+            vec![item, r#"at "/""#, elsewhere, "clock settle", pass, "reload"],
+            7,
+            "No reply for GET",
+        ),
+    ] {
+        let test = format!("test \"launch\":\n  {}\n", steps.join("\n  "));
+        std::fs::write(dir.0.join("app.test.contract"), &test).unwrap();
+        let out = exact_test(&dir.0, "app.test.contract");
+        let [(file, at, said)] = located(&out)[..] else {
+            panic!("{test}{:?}", out.findings);
+        };
+        assert!(said.contains(why), "{test}{said}");
+        assert_eq!((file, at), ("app.test.contract", line), "{test}{said}");
+    }
+}
+
+#[test]
+fn seeded_hostless_tests_stop_at_the_first_command_that_needs_a_presenter() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"routes nav:
+  home "/"
+  note "/note"
+component App:
+  state selecting = false
+  action arm:
+    selecting = true
+  action edit:
+    if selecting:
+      selectText("draft")
+    else:
+      focus("draft")
+  action open:
+    openWindow(path("note"))
+  action raise:
+    focus()
+  view:
+    column:
+      input aria-label="Draft" id="draft" testId="draft"
+      button "Arm" press=arm testId="arm"
+      button "Edit" press=edit testId="edit"
+      button "Open" press=open testId="open"
+      button "Raise" press=raise testId="raise"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "select":
+  tap "arm"
+  tap "edit"
+  expect tree has "draft"
+  tap "open"
+test "focus":
+  tap "edit"
+  expect focused "draft"
+test "open":
+  reload
+  tap "open"
+  expect tree has "draft"
+test "unavailable is not a refused input":
+  tap "open" expect refusal
+test "raise window":
+  tap "raise"
+test "wrong":
+  tap "edit"
+  expect tree missing "draft"
+test "wrong before selection":
+  expect tree missing "draft"
+  tap "arm"
+  tap "edit"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    assert_eq!(
+        out.text, "7 tests, 1 failed, 5 unknown",
+        "{:?}",
+        out.findings
+    );
+    let rows = &out.result["tests"];
+    for (row, finding, line, command) in [
+        (&rows[0], &out.findings[0], 3, "selectText"),
+        (&rows[2], &out.findings[1], 11, "openWindow"),
+        (&rows[3], &out.findings[2], 14, "openWindow"),
+        (&rows[4], &out.findings[3], 16, "focus()"),
+    ] {
+        let why = row["unknown"].as_str().unwrap();
+        assert!(why.contains(command) && why.contains("presenter"), "{why}");
+        assert_eq!(finding.id, "verify.incomplete");
+        assert_eq!(finding.range.as_ref().unwrap().line, line);
+        assert_eq!(row["failures"], serde_json::json!([]));
+        let checkpoint = row["checkpoint"].as_str().unwrap();
+        assert!(finding.actual.as_ref().unwrap().ends_with(checkpoint));
+    }
+    assert_eq!(
+        rows[0]["inputs"],
+        serde_json::json!(["open /", "press arm", "press edit"])
+    );
+    assert_eq!(
+        rows[2]["inputs"],
+        serde_json::json!(["open /", "open /", "press open"])
+    );
+    assert_eq!(out.findings[4].id, "verify.false");
+    assert_eq!(out.findings[5].id, "verify.false");
+    assert!(out.findings[5].actual.is_some());
+    assert_eq!(out.findings[6].id, "verify.incomplete");
+    assert!(out.findings[6].actual.is_none());
+}
+
+#[test]
+fn a_presenter_stop_keeps_delivered_replies_and_leaves_later_faults_unchecked() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"source load() -> string:
+  url "https://fixture.example/item"
+component App:
+  resource item = load() as shape string else empty()
+  action refreshItem:
+    refresh item
+  action selectDraft:
+    setSelectionRange("draft", 0, 2)
+    focus()
+  view:
+    column:
+      input aria-label="Draft" value=item id="draft" testId="draft"
+      button "Select" press=selectDraft testId="select"
+      button "Refresh" press=refreshItem testId="refresh"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "select before refresh":
+  answer fetch "https://fixture.example/item" with 200 "\"Saved\""
+  expect text "draft" == "Saved"
+  fail fetch "https://fixture.example/item" times 1
+  tap "select"
+  tap "refresh"
+"#,
+    )
+    .unwrap();
+    let out = exact_test(&dir.0, "app.test.contract");
+    let row = &out.result["tests"][0];
+    assert_eq!(row["failures"], serde_json::json!([]));
+    assert_eq!(row["injected"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        row["inputs"],
+        serde_json::json!(["open /", "deliver 1 response 200", "press select"])
+    );
+    assert_eq!(out.findings.len(), 1);
+    let finding = &out.findings[0];
+    assert_eq!(finding.id, "verify.incomplete");
+    assert_eq!(finding.range.as_ref().unwrap().line, 5);
+    assert!(finding.message.contains("setSelectionRange"));
+}
+
+#[test]
 fn type_expect_refusal_handles_bounds_disabled_readonly_accepted_and_missing() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.json"), SAMPLE_MANIFEST).unwrap();

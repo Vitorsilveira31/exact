@@ -88,17 +88,17 @@ internal class VideoAffine2D {
 }
 
 /**
- * Project a `<video>` node through all ancestor transforms, pivots, scroll offsets, and
- * clips using the exact same top-down 2D affine composition as `ExactCanvasView`.
+ * Project a media surface through the same ancestor transforms, scroll offsets and clips
+ * as `ExactCanvasView`. A poster may attach to a box before a player exists.
  * Returns `null` when covered, zero-opacity, zero-sized, or clipped completely out of view.
  */
-internal fun projectVideoGeometryImpl(
+internal fun projectMediaGeometry(
     scene: SceneState,
     node: SceneNode,
     hiddenReorderRowId: Int = 0,
     transformFor: (Int) -> GestureController.TransformState? = { null },
 ): VideoProjection? {
-    if (node.kind != KIND_VIDEO || node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.shownWidth <= 0f ||
+    if (node.isCovered || node.isDialogRoot || node.opacity <= 0f || node.shownWidth <= 0f ||
         (hiddenReorderRowId != 0 && node.id == hiddenReorderRowId)
     ) {
         return null
@@ -109,17 +109,17 @@ internal fun projectVideoGeometryImpl(
     var effAlpha = node.opacity * (gtSelf?.opacity ?: 1f)
     if (effAlpha <= 0f) return null
 
-    val chain = IntArray(MAX_SCENE_DEPTH)
-    var depth = 0
+    val chain = ArrayList<SceneNode>()
+    chain.add(node)
     var pid = node.parentId
-    while (pid != 0 && depth < MAX_SCENE_DEPTH) {
+    while (pid != 0 && chain.size <= MAX_SCENE_DEPTH) {
         if (hiddenReorderRowId != 0 && pid == hiddenReorderRowId) return null
         val p = scene.nodes[pid] ?: return null
         if (p.isCovered || p.isDialogRoot || p.opacity <= 0f) return null
         val pgt = transformFor(pid)
         effAlpha *= p.opacity * (pgt?.opacity ?: 1f)
         if (effAlpha <= 0f) return null
-        chain[depth++] = pid
+        chain.add(p)
         pid = p.parentId
     }
 
@@ -131,11 +131,10 @@ internal fun projectVideoGeometryImpl(
     var clipBottom = Float.POSITIVE_INFINITY
     val bounds = FloatArray(4)
 
-    for (i in depth - 1 downTo 0) {
-        val aid = chain[i]
-        val p = scene.nodes[aid] ?: return null
-        val pgt = transformFor(aid)
-        val col = scene.columnOf(aid)
+    for (i in chain.lastIndex downTo 0) {
+        val p = chain[i]
+        val pgt = if (i == 0) gtSelf else transformFor(p.id)
+        val col = scene.columnOf(p.id)
         val pH = pgt.heightOr(p.shownHeight)
         m.preTranslate(
             p.shownX + scene.transforms.dx(p) + (col?.colX ?: 0f) + (pgt?.tx ?: 0f),
@@ -155,76 +154,72 @@ internal fun projectVideoGeometryImpl(
             clipLeft = max(clipLeft, bounds[0])
             clipRight = min(clipRight, bounds[2])
         }
+        if (i == 0) break
         if (p.isScrollable) {
             m.mapRectBounds(0f, 0f, p.shownWidth, pH, bounds)
-            clipLeft = max(clipLeft, bounds[0])
-            clipTop = max(clipTop, bounds[1])
-            clipRight = min(clipRight, bounds[2])
-            clipBottom = min(clipBottom, bounds[3])
             m.preTranslate(-p.scrollX, -scene.shownScrollY(p))
         } else if (p.clipEnabled) {
             m.mapRectBounds(p.clipX, p.clipY, p.clipX + p.clipW, p.clipY + p.clipH, bounds)
-            clipLeft = max(clipLeft, bounds[0])
-            clipTop = max(clipTop, bounds[1])
-            clipRight = min(clipRight, bounds[2])
-            clipBottom = min(clipBottom, bounds[3])
+        } else {
+            continue
         }
-    }
-
-    // Apply the video node's own placement, column offset, and gesture transform.
-    val selfCol = scene.columnOf(node.id)
-    m.preTranslate(
-        node.shownX + scene.transforms.dx(node) + (selfCol?.colX ?: 0f) + (gtSelf?.tx ?: 0f),
-        node.shownY + scene.transforms.dy(node) + (gtSelf?.ty ?: 0f),
-    )
-    if (gtSelf != null && gtSelf.hasNonIdentity()) {
-        if (gtSelf.rotateDeg != 0f) {
-            m.preRotate(gtSelf.rotateDeg, node.shownWidth * 0.5f, effH * 0.5f)
-            effRotate += gtSelf.rotateDeg
-        }
-        if (gtSelf.scale != 1f) {
-            m.preScale(gtSelf.scale, gtSelf.scale, node.shownWidth * 0.5f, effH * 0.5f)
-        }
-    }
-    if (selfCol != null && selfCol.colW > 0f) {
-        m.mapRectBounds(0f, 0f, selfCol.colW, max(effH, 1e6f), bounds)
         clipLeft = max(clipLeft, bounds[0])
+        clipTop = max(clipTop, bounds[1])
         clipRight = min(clipRight, bounds[2])
+        clipBottom = min(clipBottom, bounds[3])
     }
 
-    // Compute exact transformed video center and bounding box in root dp.
-    val centerX = m.mapX(node.shownWidth * 0.5f, effH * 0.5f)
-    val centerY = m.mapY(node.shownWidth * 0.5f, effH * 0.5f)
-    val effScale = hypot(m.a.toDouble(), m.b.toDouble()).toFloat().coerceAtLeast(0.0001f)
-    m.mapRectBounds(0f, 0f, node.shownWidth, effH, bounds)
+    // A poster is box content. Keep its own clip local so a rotated bounding box
+    // cannot widen it. A player occupies the video node itself.
+    var localClipL = 0f
+    var localClipT = 0f
+    var localClipR = node.shownWidth
+    var localClipB = effH
+    val poster = node.kind != KIND_VIDEO
+    if (poster && (node.isScrollable || node.clipEnabled)) {
+        val scroll = node.isScrollable
+        val x = if (scroll) node.scrollX else node.clipX
+        val y = if (scroll) scene.shownScrollY(node) else node.clipY
+        val w = if (scroll) node.shownWidth else node.clipW
+        val h = if (scroll) effH else node.clipH
+        if (scroll) m.preTranslate(-x, -y)
+        localClipL = max(0f, x)
+        localClipT = max(0f, y)
+        localClipR = min(localClipR, x + w)
+        localClipB = min(localClipB, y + h)
+        if (localClipR <= localClipL || localClipB <= localClipT) return null
+    }
+
+    m.mapRectBounds(localClipL, localClipT, localClipR, localClipB, bounds)
     val visLeft = max(bounds[0], clipLeft)
     val visTop = max(bounds[1], clipTop)
     val visRight = min(bounds[2], clipRight)
     val visBottom = min(bounds[3], clipBottom)
     if (visRight <= visLeft || visBottom <= visTop) return null
 
-    // Position the TextureView so its center (where Android's View scale/rotation pivots
-    // by default) sits at (centerX, centerY) in root dp.
-    val leftDp = centerX - node.shownWidth * 0.5f
-    val topDp = centerY - effH * 0.5f
+    // Use the view's center pivot only for scale and rotation. Adding and subtracting
+    // half a fractional size can shift a translated edge by a pixel.
+    val effScale = hypot(m.a.toDouble(), m.b.toDouble()).toFloat().coerceAtLeast(0.0001f)
+    val translated = m.a == 1f && m.b == 0f && m.c == 0f && m.d == 1f
+    val halfW = node.shownWidth * 0.5f
+    val halfH = effH * 0.5f
+    val leftDp = if (translated) m.tx else m.mapX(halfW, halfH) - halfW
+    val topDp = if (translated) m.ty else m.mapY(halfW, halfH) - halfH
 
     // Project the root-space visible intersection back into the TextureView's local
     // unscaled coordinates for `View.clipBounds`.
-    var localClipL = 0f
-    var localClipT = 0f
-    var localClipR = node.shownWidth
-    var localClipB = effH
     if (visLeft > bounds[0] + 0.01f || visTop > bounds[1] + 0.01f ||
         visRight < bounds[2] - 0.01f || visBottom < bounds[3] - 0.01f
     ) {
         val inv = VideoAffine2D()
         if (m.invertTo(inv)) {
-            val localBounds = FloatArray(4)
-            inv.mapRectBounds(visLeft, visTop, visRight, visBottom, localBounds)
-            localClipL = localBounds[0].coerceIn(0f, node.shownWidth)
-            localClipT = localBounds[1].coerceIn(0f, effH)
-            localClipR = localBounds[2].coerceIn(localClipL, node.shownWidth)
-            localClipB = localBounds[3].coerceIn(localClipT, effH)
+            inv.mapRectBounds(visLeft, visTop, visRight, visBottom, bounds)
+            localClipL = bounds[0].coerceIn(localClipL, localClipR)
+            localClipT = bounds[1].coerceIn(localClipT, localClipB)
+            localClipR = bounds[2].coerceIn(localClipL, localClipR)
+            localClipB = bounds[3].coerceIn(localClipT, localClipB)
+            // Player lifetime follows the root intersection even when its local crop is empty.
+            if (poster && (localClipR <= localClipL || localClipB <= localClipT)) return null
         }
     }
 

@@ -26,13 +26,13 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::{borrow::ToOwned, boxed::Box, string::String, vec, vec::Vec};
 use core::any::Any;
 use core::cell::RefCell;
-use exact_core::keyed::instances::{Context, Instances, LocalWrites};
+use exact_core::keyed::instances::{Instances, LocalWrites};
 use exact_core::keyed::tree::Node;
 use exact_core::scene_delta::{Field, StringProperty};
 use exact_core::{SlotId, Turn};
 use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template::gated::{self, Gate, Stand};
-use exact_core_regions::template::{address, Forest, Hook, Keyed, Rendered, Sole, SoleSite};
+use exact_core_regions::template::{address, Forest, Hook, Occurrence, Rendered, Sole, SoleSite};
 use exact_plan::{BindingKind, NodesId, Opcode, Plan, StrId, Value};
 
 /// The region link with the tab panels: the plan's program wrapped with its panels, its
@@ -42,7 +42,7 @@ pub const TAB_REGIONS: crate::RegionLinks = crate::RegionLinks {
     lower: lower::<{ crate::links::REGION_ROWS }, true>,
     render,
     kept: Some(crate::KeptLinks {
-        fns: FNS,
+        fns: &FNS,
         rows: |program| match program.downcast_ref::<Tabbed>() {
             Some(tabbed) if tabbed.root => None,
             _ => forest(program).ok()?.rows_region(),
@@ -59,6 +59,7 @@ pub const TAB_REGIONS: crate::RegionLinks = crate::RegionLinks {
 pub const fn tab_regions_with<const ROWS: u32>() -> crate::RegionLinks {
     let regions = crate::REGIONS.with_rows::<ROWS>();
     crate::RegionLinks {
+        tree: regions.tree,
         shape: regions.shape,
         lower: lower::<ROWS, true>,
         ..TAB_REGIONS
@@ -96,7 +97,6 @@ const FNS: rows::Fns = rows::Fns {
         }
         None => (rows::FNS.reads_any)(kept, changed),
     },
-    reads_index: rows::FNS.reads_index,
     #[cfg(test)]
     rendered: |patch| match patch.downcast_ref::<TabPatch>() {
         Some(t) => (rows::FNS.rendered)(t.rows.as_ref()),
@@ -300,112 +300,11 @@ impl<'a> Blocks<'a> {
     }
 }
 
-/// Passes each keyed region an occurrence's render keeps to the rows' own hook, and records
-/// its site.
-struct Holes<'a, 'h> {
-    keep: &'a mut (dyn Sole + 'h),
-    tabbed: &'a Tabbed,
-    sites: Vec<String>,
-    waiting: Vec<String>,
-}
-
-impl Sole for Holes<'_, '_> {
-    fn keeps(&self, p: &Plan, region: u32, needs_parent: bool) -> bool {
-        self.keep.keeps(p, region, needs_parent)
-    }
-
-    fn tracks_owned(&self) -> bool {
-        self.keep.tracks_owned()
-    }
-
-    fn row_style(
-        &mut self,
-        region: u32,
-    ) -> Option<&mut Option<exact_core_regions::template::RowStyle>> {
-        self.keep.row_style(region)
-    }
-
-    fn entered_fill(&self) {
-        self.keep.entered_fill();
-    }
-
-    fn keeps_window(&self, region: u32) -> bool {
-        self.keep.keeps_window(region)
-    }
-    fn begin(&mut self) {
-        self.keep.begin();
-    }
-    fn charge_outer(&mut self, p: &Plan, bytes: usize) -> Result<(), Trap> {
-        self.keep.charge_outer(p, bytes)
-    }
-    fn release_outer(&mut self, bytes: usize) {
-        self.keep.release_outer(bytes);
-    }
-    fn panel_facts(&mut self, facts: Box<dyn Any>) {
-        self.keep.panel_facts(facts);
-    }
-    fn collects_panel_facts(&self) -> bool {
-        self.keep.collects_panel_facts()
-    }
-    fn window_facts(&self, node: &str) -> Option<Vec<&dyn Any>> {
-        self.keep.window_facts(node)
-    }
-    fn selects_panels(&self) -> bool {
-        self.keep.selects_panels()
-    }
-    fn placed(&mut self, key: &str, id: SlotId) -> bool {
-        self.keep.placed(key, id)
-    }
-    fn replaced(&mut self, ids: &[SlotId]) {
-        self.keep.replaced(ids);
-    }
-    fn retiring(&mut self, ids: &[SlotId]) {
-        self.keep.retiring(ids);
-    }
-    fn before_kept(
-        &mut self,
-        p: &Plan,
-        id: SlotId,
-        scope: &mut dyn Scope,
-        turn: &Turn<'_>,
-    ) -> Result<(), Trap> {
-        self.keep.before_kept(p, id, scope, turn)
-    }
-
-    #[inline]
-    fn render(
-        &mut self,
-        forest: &Forest,
-        site: SoleSite,
-        p: &Plan,
-        scope: &mut dyn Scope,
-        writes: &LocalWrites<Value>,
-        live: &mut Instances<Value>,
-    ) -> Result<(Vec<Node<Value>>, usize), Trap> {
-        if !self.keep.keeps_window(site.region) {
-            self.sites.push(site.path.clone());
-            return self.keep.render(forest, site, p, scope, writes, live);
-        }
-        let start = self.tabbed.seen.borrow().as_ref().map(Vec::len);
-        let rendered = self.keep.render(forest, site, p, scope, writes, live)?;
-        if let Some(start) = start {
-            let mut seen = self.tabbed.seen.borrow_mut();
-            self.waiting.extend(
-                seen.as_mut()
-                    .unwrap()
-                    .drain(start..)
-                    .flat_map(|(_, _, facts)| facts.waiting),
-            );
-        }
-        Ok(rendered)
-    }
-}
-
 #[inline]
 fn lower<const ROWS: u32, const WINDOWS: bool>(
     p: &Plan,
     body: crate::BodyLink,
-    styles: Option<&'static crate::StyleUnit>,
+    styles: Option<crate::regions::RegionStyles<'static>>,
     columns: Option<&'static crate::ColumnLink>,
     template: Option<crate::regions::RegionTemplate>,
 ) -> Result<Box<dyn Any>, String> {
@@ -496,12 +395,42 @@ fn informs_tabs(p: &Plan, id: exact_plan::BindingsId) -> bool {
 
 /// Holds an unmade panel's children back; a panel made or asked for at its site is made.
 struct Waiting<'a> {
-    panels: &'a [u32],
+    tabbed: &'a Tabbed,
     /// The sites of the panels left waiting, in document order.
     sites: Vec<String>,
+    /// A kept occurrence holds the sites of nested rows and collects window panels last.
+    nested: Option<(&'a mut Vec<String>, &'a mut Vec<String>)>,
 }
 
 impl Gate for Waiting<'_> {
+    #[inline]
+    fn nested<T>(
+        &mut self,
+        keep: &mut dyn Sole,
+        site: SoleSite,
+        render: impl FnOnce(&mut dyn Sole, SoleSite) -> Result<T, Trap>,
+    ) -> Result<T, Trap> {
+        let Some((holes, waiting)) = &mut self.nested else {
+            return render(keep, site);
+        };
+        if !keep.keeps_window(site.region) {
+            holes.push(site.path.clone());
+            return render(keep, site);
+        }
+        let start = self.tabbed.seen.borrow().as_ref().map(Vec::len);
+        let rendered = render(keep, site)?;
+        if let Some(start) = start {
+            let mut seen = self.tabbed.seen.borrow_mut();
+            waiting.extend(
+                seen.as_mut()
+                    .unwrap()
+                    .drain(start..)
+                    .flat_map(|(_, _, facts)| facts.waiting),
+            );
+        }
+        Ok(rendered)
+    }
+
     #[inline]
     fn holds(
         &mut self,
@@ -511,7 +440,7 @@ impl Gate for Waiting<'_> {
         writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
     ) -> Stand {
-        if self.panels.binary_search(&id).is_err() {
+        if self.tabbed.panels.binary_search(&id).is_err() {
             return Stand::Free;
         }
         if previous.made(path) || writes.contains_key(path) {
@@ -555,8 +484,9 @@ fn render(
         }
         let now = asking(writes, &asked);
         let mut gate = Waiting {
-            panels: &tabbed.panels,
+            tabbed,
             sites: Vec::new(),
+            nested: None,
         };
         let (rows, live) = if tabbed.root && !(previous.made(ROOT) || now.contains_key(ROOT)) {
             gate.sites.push(ROOT.to_owned());
@@ -569,14 +499,7 @@ fn render(
                             .filter(|keep| keep.keeps_window(region))
                             .map(|keep| (region, keep))
                     }) {
-                        let site = SoleSite {
-                            region,
-                            path: "/0".into(),
-                            node: ROOT.into(),
-                            frames: Vec::new(),
-                            context: Context::default(),
-                            call: None,
-                        };
+                        let site = SoleSite::root(region);
                         let mut live = Instances::default();
                         let (rows, _) = keep.render(forest, site, p, scope, &now, &mut live)?;
                         return Ok((rows, live));
@@ -631,49 +554,32 @@ fn render(
 
 /// One occurrence through the gate, its facts recorded for the selection.
 #[inline]
-#[allow(clippy::too_many_arguments)]
 fn occurrence(
     program: &dyn Any,
-    p: &Plan,
-    region: u32,
-    path: &str,
-    context: &Context<Value>,
+    input: &Occurrence<'_>,
     scope: &mut dyn Scope,
-    previous: &Instances<Value>,
-    writes: &LocalWrites<Value>,
     live: &mut Instances<Value>,
-    keyed: &Keyed,
-    index: usize,
     hook: &mut Hook<'_>,
 ) -> Result<Rendered, Trap> {
-    let Some(tabbed) = program.downcast_ref::<Tabbed>() else {
-        return forest(program)?.occurrence(
-            region, path, context, p, scope, previous, writes, live, keyed, index, hook,
-        );
-    };
-    let mut gate = Waiting {
-        panels: &tabbed.panels,
-        sites: Vec::new(),
-    };
-    let (at, ours, item) = ((region, path), (previous, writes), (keyed, index));
     let forest = forest(program)?;
-    let mut holes = hook.as_deref_mut().map(|keep| Holes {
-        keep,
+    let Some(tabbed) = program.downcast_ref::<Tabbed>() else {
+        return forest.occurrence(input, scope, live, hook);
+    };
+    let mut holes = Vec::new();
+    let mut waiting = Vec::new();
+    let mut gate = Waiting {
         tabbed,
         sites: Vec::new(),
-        waiting: Vec::new(),
-    });
-    let mut keep: Hook<'_> = holes.as_mut().map(|h| h as &mut dyn Sole);
-    let r = gated::occurrence(
-        forest, at, context, p, scope, ours, live, item, &mut gate, &mut keep,
-    )?;
-    let (holes, waiting) = holes.map(|h| (h.sites, h.waiting)).unwrap_or_default();
+        nested: Some((&mut holes, &mut waiting)),
+    };
+    let r = gated::occurrence(forest, input, scope, live, &mut gate, hook)?;
     let row = hook.as_deref().is_some_and(Sole::collects_panel_facts);
     if row || tabbed.seen.borrow().is_some() {
-        gate.sites.extend(waiting);
-        let facts = facts_of(&r.nodes, tabbed, gate.sites, &holes);
+        let mut sites = gate.sites;
+        sites.extend(waiting);
+        let facts = facts_of(&r.nodes, tabbed, sites, &holes);
         let mut seen = tabbed.seen.borrow_mut();
-        let entry = |facts| (path.to_owned(), keyed.identity.clone(), facts);
+        let entry = |facts| (input.at.1.to_owned(), input.keyed.identity.clone(), facts);
         match (seen.as_mut(), hook.as_deref_mut().filter(|_| row)) {
             (Some(seen), Some(hook)) => {
                 seen.push(entry(facts.clone()));
@@ -871,7 +777,7 @@ fn whole(
         seen.extend(blocks.waiting().cloned());
         let mut cells = BTreeSet::new();
         let before = asked.len();
-        let selects = hook.as_deref().is_none_or(Sole::selects_panels);
+        let selects = hook.as_deref().is_none_or(|h| h.selects_panels());
         if selects && blocks.waiting().next().is_some() {
             let (tree, read) = tabbed.tree(p, scope, &blocks, &BTreeSet::new())?;
             cells = read;
@@ -1102,26 +1008,14 @@ impl Tabbed {
         let waiting: BTreeSet<&str> = (blocks.waiting().map(String::as_str))
             .chain(reset.iter().map(String::as_str))
             .collect();
-        let earlier = scope.reads().map(core::mem::take);
-        let mut tree = Tree(Vec::new());
-        let mut result = Ok(());
-        for m in (0..self.mounted.len()).filter(|&i| self.mounted[i].parent.is_none()) {
-            let at = (m, None);
+        rows::reading(scope, |scope| {
+            let mut tree = Tree(Vec::new());
             let reads = (blocks, &rendered, &waiting, reset);
-            result = self.add_mounted(p, at, reads, scope, &mut tree);
-            if result.is_err() {
-                break;
+            for m in (0..self.mounted.len()).filter(|&i| self.mounted[i].parent.is_none()) {
+                self.add_mounted(p, (m, None), reads, scope, &mut tree)?;
             }
-        }
-        let read = match (scope.reads(), earlier) {
-            (Some(now), Some(earlier)) => {
-                let read = core::mem::replace(now, earlier);
-                now.extend(read.iter().copied());
-                read
-            }
-            _ => Default::default(),
-        };
-        result.map(|_| (tree, read))
+            Ok(tree)
+        })
     }
 
     #[inline]

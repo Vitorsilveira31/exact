@@ -10,6 +10,8 @@ pub(crate) enum Mail {
     /// The answer to the call with this number.
     Called(u64, Result<Vec<u8>, CallFailure>),
     Fetched(Capability, Reply),
+    #[cfg(feature = "loopback-stream")]
+    Records(crate::ndjson::Batch),
     /// What was typed for this field, or nothing if the keyboard was put away.
     Typed(u32, Option<String>),
 }
@@ -51,6 +53,17 @@ pub struct HttpAnswer {
 }
 
 impl HttpAnswer {
+    #[cfg(feature = "loopback-stream")]
+    pub(crate) fn reporter(&self) -> impl Fn(crate::ndjson::Batch) -> bool + Send + 'static {
+        let weak = self.mailbox.clone();
+        move |batch| {
+            weak.upgrade().is_some_and(|mail| {
+                mail.put(Mail::Records(batch));
+                true
+            })
+        }
+    }
+
     pub(crate) fn to(capability: Capability, mailbox: &Arc<Mailbox>) -> Self {
         Self {
             capability: Some(capability),

@@ -47,7 +47,7 @@ component App:
           row:
             text "Atlas"
           row:
-            image "symbol:sf/star"
+            image "symbol:sf/star" aria-hidden=true
             text "Starred"
           row border-bottom-width=0:
             text "Custom"

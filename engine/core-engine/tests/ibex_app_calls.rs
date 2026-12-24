@@ -1,11 +1,12 @@
 #![cfg(feature = "ibex-carrier")]
 
 use exact_core_engine::ibex_carrier::drive_ibex_calls;
-use exact_core_engine::{CoreEngine, HostInputs};
+use exact_core_engine::{CoreEngine, DataPath, HostInputs};
 use exact_engine_api::{
     Acknowledgement, Engine, Event, Metrics, StyledPlatform, Verdict, Viewport,
 };
 use exact_js_api::EngineConfig;
+use exact_js_ibex::capsec_carriers::{CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use exact_js_ibex_compile::compile_module;
 use exact_scene::{Kind, Snapshot, Target, Text};
 
@@ -285,4 +286,124 @@ export async function saveAsync(): Promise<string> {
             "expected {expected:?} in {texts2:?}"
         );
     }
+}
+
+#[derive(Default)]
+struct Recorded(std::sync::Mutex<usize>);
+
+impl HttpTransport for Recorded {
+    fn resolve_ips(&self, _: &str) -> Result<Vec<std::net::IpAddr>, String> {
+        Ok(vec![std::net::Ipv4Addr::new(93, 184, 216, 34).into()])
+    }
+    fn send_hop(
+        &self,
+        _: &HttpRequest,
+        _: std::net::IpAddr,
+        _: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        *self.0.lock().unwrap() += 1;
+        Ok(HttpResponse {
+            status: 200,
+            headers: vec![("content-type".into(), "text/plain".into())],
+            body: Box::new(std::io::Cursor::new(b"saved".to_vec())),
+        })
+    }
+}
+
+/// A resource and an action's `send` call the same export. Only the send may request.
+const SAVE_CONTRACT: &str = r#"
+component App:
+  resource preview = save() as shape string else empty()
+  mutation saved as shape string
+  action persist:
+    send saved = save()
+  view:
+    column:
+      text `Preview: ${preview}`
+      button press=persist testId="save":
+        text "Save"
+"#;
+
+const SAVE_JS: &str = r#"import { fetch } from "exact:http";
+function save() {
+    try { return fetch("https://api.example.test/items", "POST", "saved"); } catch (e) { return "refused:" + e.reason; }
+}
+export { save };"#;
+
+/// Requests the transport saw at open and after Save, answering each call the engine issues
+/// through `answer` or, with `local`, through `start_local_answer`.
+fn requests_at_open_and_after_save(local: bool) -> (usize, usize) {
+    let plan = contract::compile(SAVE_CONTRACT).expect("compile save contract");
+    let range = SAVE_JS.rfind("export {").unwrap()..SAVE_JS.len();
+    let bindings = [("save".to_owned(), "save".to_owned())];
+    let input = exact_js_ibex_compile::BundleInput::admit(SAVE_JS, range.clone(), &bindings)
+        .expect("admit save bundle")
+        .with_http();
+    let module = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .expect("compile save bundle")
+        .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
+    let mut engine = CoreEngine::new(
+        plan,
+        1,
+        HostInputs {
+            viewport: Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 17.0,
+            },
+            platform: Box::new(FixedMeasure),
+            column: exact_kernel_style::style::metrics::column(),
+        },
+    )
+    .expect("boot core engine");
+    let transport = std::sync::Arc::new(Recorded::default());
+    let mut carrier = engine
+        .open_ibex_carrier(module.bytes, EngineConfig::default())
+        .and_then(|carrier| carrier.with_http_transport(transport.clone()))
+        .expect("open ibex carrier");
+    let mut drive = |engine: &mut CoreEngine| {
+        if !local {
+            return drive_ibex_calls(engine, &mut carrier);
+        }
+        let mut verdicts = Vec::new();
+        for call in engine.released_calls() {
+            let reply = carrier
+                .start_local_answer(&call, call.capability.info().kind())
+                .take_reply();
+            verdicts.push(engine.deliver(&call.capability, reply.expect("settles at start")));
+        }
+        verdicts
+    };
+
+    engine.open("/").expect("open root route");
+    assert_eq!(drive(&mut engine), vec![Verdict::Accepted]);
+    let opened = *transport.0.lock().unwrap();
+    let mut snapshot = Snapshot::default();
+    let rev = engine.take_revision().unwrap().expect("initial revision");
+    snapshot.apply(&rev).unwrap();
+    engine.acknowledge(Acknowledgement {
+        session: rev.header.session,
+        revision: rev.header.revision,
+        generation: rev.header.generation,
+    });
+    let target = button_target(&snapshot);
+    engine.post(Event::Shown {
+        revision: target.revision,
+        generation: target.generation,
+        input: Box::new(Event::Press { node: target.node }),
+    });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(drive(&mut engine), vec![Verdict::Accepted]);
+    let saved = *transport.0.lock().unwrap() - opened;
+    (opened, saved)
+}
+
+#[test]
+fn a_resource_calling_the_sent_export_sends_nothing_through_answer() {
+    assert_eq!(requests_at_open_and_after_save(false), (0, 1));
+}
+
+#[test]
+fn a_resource_calling_the_sent_export_sends_nothing_through_a_local_call() {
+    assert_eq!(requests_at_open_and_after_save(true), (0, 1));
 }

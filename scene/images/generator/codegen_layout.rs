@@ -178,7 +178,7 @@ pub(super) fn image_projection(rust: &mut String, table: &Value, layouts: &[Layo
         let record = convert(layouts, s(row), "row");
         w!(
             sides,
-            "for (key, (row, text)) in core.sides.{field} {{
+            "for (key, (row, text)) in $crate::project_image_tables!(@rows core.sides.{field} $(, $mode)?) {{
             sides.{field}.insert(key, ({record}, text));
         }}\n"
         );
@@ -188,19 +188,30 @@ pub(super) fn image_projection(rust: &mut String, table: &Value, layouts: &[Layo
         "#[doc(hidden)]
         #[macro_export]
         macro_rules! project_image_tables {{
-            ($source:expr, $images:ident) => {{{{
-                let core: $crate::Tables = $source;
+            (@item $value:expr, $images:ident) => {{{{
+                let item = $value;
+                let mut node = {node};
+                node.kind = match $crate::Kind::of(node.kind) {{
+                    {kinds}
+                    None => node.kind,
+                }};
+                $images::Item {{ node, children: item.children }}
+            }}}};
+            (@rows $rows:expr) => {{ $rows }};
+            (@rows $rows:expr, borrow) => {{ $rows.iter().map(|(&key, (row, text))| (key, (row, text.clone()))) }};
+            (@items $items:expr) => {{ $items.into_iter() }};
+            (@items $items:expr, borrow) => {{ $items.iter().cloned() }};
+            (@roots $roots:expr) => {{ $roots }};
+            (@roots $roots:expr, borrow) => {{ $roots.clone() }};
+            ($source:expr, $images:ident $(, $mode:ident)?) => {{{{
+                let core = $source;
                 let mut sides = $images::Sides::default();
                 {sides}
-                let items = core.items.into_iter().map(|item| {{
-                    let mut node = {node};
-                    node.kind = match $crate::Kind::of(node.kind) {{
-                        {kinds}
-                        None => node.kind,
-                    }};
-                    $images::Item {{ node, children: item.children }}
+                let items = $crate::project_image_tables!(@items core.items $(, $mode)?).map(|item| {{
+                    $crate::project_image_tables!(@item item, $images)
                 }}).collect();
-                $images::Tables {{ roots: core.roots, items, sides }}
+                let roots = $crate::project_image_tables!(@roots core.roots $(, $mode)?);
+                $images::Tables {{ roots, items, sides }}
             }}}};
         }}\n"
     );

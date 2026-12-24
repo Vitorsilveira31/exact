@@ -1,7 +1,8 @@
 [package]
 name = "exact-game-guide"
 version.workspace = true
-edition.workspace = true
+# Rust 2024 lets rustdoc compile the spatial guide examples together.
+edition = "2024"
 license.workspace = true
 
 [lib]
@@ -33,5 +34,6 @@ exact-game-web-sound = { path = "../web/sound" }
 [dev-dependencies]
 exact-game-3d.workspace = true
 exact-game-asset.workspace = true
+exact-game-clips-indexed.workspace = true
 exact-game-physics-3d.workspace = true
 exact-game-post.workspace = true

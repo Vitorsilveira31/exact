@@ -1,12 +1,20 @@
 //! Writes wait for the window thread and expire when focus leaves.
 use std::collections::VecDeque;
 
+pub(crate) enum Output {
+    Copy(String),
+    #[cfg(feature = "outside")]
+    Open(String),
+}
+
 #[derive(Default)]
 pub(crate) struct Pending {
     interval: u64,
-    writes: VecDeque<String>,
+    writes: VecDeque<Output>,
     #[cfg(feature = "text-export")]
     save: Option<(String, String)>,
+    #[cfg(feature = "player")]
+    pub(crate) playlist: Option<crate::PlaylistNames>,
     #[cfg(feature = "text-export")]
     pub busy: bool,
     #[cfg(feature = "text-export")]
@@ -30,9 +38,14 @@ impl Pending {
     pub(crate) fn queue(
         &mut self,
         press: Option<u64>,
-        text: &str,
+        output: Output,
         wake: impl FnOnce() -> bool,
     ) -> bool {
+        let text = match &output {
+            Output::Copy(text) => text,
+            #[cfg(feature = "outside")]
+            Output::Open(address) => address,
+        };
         if press != Some(self.interval)
             || text.len() > 64 * 1024
             || text.contains('\0')
@@ -41,12 +54,17 @@ impl Pending {
         {
             return false;
         }
-        self.writes.push_back(text.to_owned());
+        self.writes.push_back(output);
         true
     }
 
-    pub(crate) fn take(&mut self) -> Option<String> {
+    pub(crate) fn take(&mut self) -> Option<Output> {
         self.writes.pop_front()
+    }
+
+    #[cfg(feature = "text-export")]
+    pub(crate) fn saving(&self) -> bool {
+        self.busy || self.save.is_some()
     }
 
     #[cfg(feature = "text-export")]
@@ -59,13 +77,26 @@ impl Pending {
     ) -> bool {
         if press != Some(self.interval)
             || self.closed
-            || self.busy
-            || self.save.is_some()
-            || extension(name).is_none()
+            || self.saving()
             || text.len() > 64 * 1024
             || text.contains('\0')
-            || !wake()
         {
+            return false;
+        }
+        match extension(name) {
+            None => return false,
+            #[cfg(feature = "player")]
+            Some("m3u8") => {
+                let Some(names) = &self.playlist else {
+                    return false;
+                };
+                if names.order(text).is_none() {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        if !wake() {
             return false;
         }
         self.save = Some((name.into(), text.into()));
@@ -100,9 +131,16 @@ pub fn extension(name: &str) -> Option<&'static str> {
     {
         return None;
     }
-    ["tsv", "txt", "md"]
-        .into_iter()
-        .find(|safe| ext.eq_ignore_ascii_case(safe))
+    [
+        "tsv",
+        "txt",
+        "md",
+        "json",
+        #[cfg(feature = "player")]
+        "m3u8",
+    ]
+    .into_iter()
+    .find(|safe| ext.eq_ignore_ascii_case(safe))
 }
 
 #[cfg(feature = "text-export")]

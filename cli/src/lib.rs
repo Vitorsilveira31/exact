@@ -145,7 +145,7 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
             let outcome = (op.handler)(&request);
             let strict = request.flag("strict");
             let host = request.host;
-            let input = request.input();
+            let input = op.receipt_input(&request);
             let receipt = receipt(request.argv, input, started);
             let env = Envelope::new(Some(op.verb), outcome, receipt, strict);
             ops::feedback::record_cli_exit(cwd, op.verb, host, &env);
@@ -238,20 +238,15 @@ pub fn output_failed(stream: &str, error: &str) -> Diagnostic {
     ))
 }
 
-/// Arguments the OS gave, as text: each that is not UTF-8 is refused by
-/// name, since every verb reads its words as text.
-fn decode(args: &[OsString]) -> Result<Vec<String>, Vec<Diagnostic>> {
+/// [`run`], refusing each argument that is not UTF-8 by name. Both the
+/// range and the receipt refer to the same redacted command line.
+pub fn run_os(args: &[OsString], cwd: &Path) -> Envelope {
+    let started = Instant::now();
+    let words = os_words(args);
     if args.iter().all(|a| a.to_str().is_some()) {
-        return Ok(args
-            .iter()
-            .map(|a| a.to_str().unwrap().to_owned())
-            .collect());
+        return run(&words, cwd);
     }
-    let lossy: Vec<String> = args
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    let line = parse::CommandLine::new(&lossy);
+    let line = parse::CommandLine::new(&words);
     let refusals: Vec<Diagnostic> = args
         .iter()
         .enumerate()
@@ -274,29 +269,18 @@ fn decode(args: &[OsString]) -> Result<Vec<String>, Vec<Diagnostic>> {
             ))
         })
         .collect();
-    Err(refusals)
+    Envelope::new(
+        None,
+        Outcome::refused(refusals),
+        receipt(line.argv, Value::Null, started),
+        words.iter().any(|a| a == "--strict"),
+    )
 }
 
-/// [`run`], for arguments as the OS gives them.
-pub fn run_os(args: &[OsString], cwd: &Path) -> Envelope {
-    let started = Instant::now();
-    match decode(args) {
-        Ok(args) => run(&args, cwd),
-        Err(findings) => {
-            let lossy: Vec<String> = args
-                .iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            let argv = parse::argv_with_exact(&lossy);
-            let strict = lossy.iter().any(|a| a == "--strict");
-            Envelope::new(
-                None,
-                Outcome::refused(findings),
-                receipt(argv, Value::Null, started),
-                strict,
-            )
-        }
-    }
+fn os_words(args: &[OsString]) -> Vec<String> {
+    args.iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// Prints an envelope (as JSON under `--json`; for a terminal on `out` when
@@ -352,11 +336,7 @@ fn emit_std(envelope: &Envelope, json: bool) -> i32 {
 /// with its code, under either panic strategy.
 pub fn main(args: Vec<OsString>) -> i32 {
     let json = args.iter().any(|a| a == "--json");
-    let lossy: Vec<String> = args
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    let argv = parse::CommandLine::new(&lossy).argv;
+    let argv = parse::argv_with_exact(&os_words(&args));
     let started = Instant::now();
     std::panic::set_hook(Box::new(move |info| {
         let outcome = Outcome::refused(vec![panic_record(info)]);

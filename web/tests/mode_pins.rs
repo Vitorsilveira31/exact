@@ -700,7 +700,7 @@ fn changing_modes_refuse_incompatible_binding_shapes_by_name() {
         (
             "tint_color",
             "ink",
-            "\n      image \"symbol:add\" -exact-tint-color=\"ink\"",
+            "\n      image \"symbol:add\" alt=\"Add\" -exact-tint-color=\"ink\"",
             "theme\n  ink = currentcolor\n    when density=roomy: #123456\n",
         ),
         (
@@ -726,9 +726,14 @@ fn changing_modes_refuse_incompatible_binding_shapes_by_name() {
     let app = temp.path().join("app");
     let mut failures = vec![];
     for (index, (property, token, binding, design)) in cases.iter().enumerate() {
-        let source = format!(
-            "component App\n  state on = false\n  action flip\n    on = not on\n  view\n    column {PIN}{binding}\n{FLIP}"
-        );
+        // Only window mode requires a single shadow shape across the axis.
+        let source = if *property == "box_shadow" {
+            format!("component App\n{WINDOW_PRESS}  view\n    column{binding}\n{FLIP}")
+        } else {
+            format!(
+                "component App\n  state on = false\n  action flip\n    on = !on\n  view\n    column {PIN}{binding}\n{FLIP}"
+            )
+        };
         fixture(&app, &source);
         std::fs::write(
             app.join("app.forma"),

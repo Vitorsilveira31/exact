@@ -20,7 +20,7 @@ component App:
         column white-space="nowrap":
           button name aria-describedby="workspace-hint"
           text hint id="workspace-hint" role="tooltip" popover="manual" max-width="min(295px, 95vw)" padding=5 border="1px solid black"
-      dialog id="library":
+      dialog id="library" aria-label="Library":
         button "Expand hint" press=expandHint
         button "Clear hint" press=clearHint
         button "Order" press=reorder

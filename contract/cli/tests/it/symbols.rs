@@ -178,9 +178,12 @@ component Row:
     onPick: action
   inject:
     accent: string
+  slot:
+    tone = accent
   view:
     button press=onPick(item) background-color=accent:
       text label(item)
+      children
 "##;
 
 #[test]
@@ -205,6 +208,7 @@ fn exact_ranges_cover_declarations_sources_locals_fields_and_ids() {
         ("task", "ticker"),
         ("provide", "accent"),
         ("inject", "accent"),
+        ("slot", "tone"),
         ("id", "entry"),
         ("testId", "entry-test"),
     ] {
@@ -366,6 +370,34 @@ component App
     }
     // Navigation reads source only; missing font bytes are a build-time refusal.
     assert_eq!(std::fs::read_dir(&f.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_viewport_the_compiler_adds_has_no_symbols() {
+    let f = Fixture::new("added-viewport");
+    for source in [
+        "component App:\n  view:\n    text(\"a\", opacity=1):\n      @media (min-width: 500px):\n        opacity=0.5\n",
+        "style A:\n  opacity=0.2\n  when env.reducedMotion:\n    opacity=0.6\ncomponent App:\n  view:\n    text(\"a\", class=A)\n",
+    ] {
+        for graph in [f.query(source), f.editor_query(source)] {
+            definition(&graph, "component", "App", None);
+            for symbol in defs(&graph).iter().chain(refs(&graph)) {
+                assert_eq!(spelling(symbol), symbol["name"], "{symbol}");
+            }
+        }
+    }
+}
+
+#[test]
+fn reusing_an_authored_viewport_keeps_only_the_written_width_read() {
+    let f = Fixture::new("reused-viewport");
+    let source = "type Window = {\n  width: number,\n}\ncomponent App:\n  resource viewport = exactViewport() as shape Window\n  view:\n    text(`${viewport.width}`, opacity=1):\n      @media (max-width: 500px):\n        opacity=0.5\n";
+    for graph in [f.query(source), f.editor_query(source)] {
+        let call = definition(&graph, "source", "exactViewport", None);
+        assert_eq!(spelling(call), "exactViewport");
+        let width = refs(&graph).iter().filter(|r| r["name"] == "width");
+        assert_eq!(width.map(spelling).collect::<Vec<_>>(), ["width"]);
+    }
 }
 
 #[test]
@@ -884,19 +916,20 @@ fn a_let_is_a_local_for_its_block_and_a_record_names_its_shape_and_fields() {
 fn a_call_refers_to_its_callee_and_the_caller_writes_what_it_writes() {
     // LLP 1089 D5: `symbols --name enter` answers what Enter touches.
     let source = r#"component App
-  state sel = 0
   state seen = 0
   state log = ""
-  action follow(v: number)
+  action Picked(v: number)
     seen = v
   action enter(next: number)
     log = "enter"
-    follow(next)
+    Picked(next)
+  provide
+    onPick = Picked(3)
   view
     column
       button press=enter(1) testId="enter"
         text "enter"
-      Row(go=follow)
+      Row(go=Picked)
 
 component Row
   props
@@ -913,9 +946,11 @@ component Row
     let graph = f.query(source);
     let enter = definition(&graph, "action", "enter", None);
     assert_eq!(enter["writes"], serde_json::json!(["seen", "log"]));
-    let call = at_line(&graph, "follow", line(source, "    follow(next)"));
-    assert_eq!(call.len(), 1);
-    assert_eq!(target(&graph, call[0])["kind"], "action");
+    for expr in ["Picked(next)", "onPick = Picked(3)"] {
+        let call = at_line(&graph, "Picked", line(source, expr));
+        assert_eq!(call.len(), 1, "{expr}");
+        assert_eq!(target(&graph, call[0])["kind"], "action");
+    }
     let prop = at_line(&graph, "go", line(source, "    go(2)"));
     assert_eq!(prop.len(), 1);
     assert_eq!(target(&graph, prop[0])["kind"], "prop");

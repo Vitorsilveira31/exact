@@ -1,4 +1,5 @@
 //! Digests and per-document CSP for a static publication.
+use crate::events::Template;
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
     Engine,
@@ -269,19 +270,11 @@ fn append_hashes(directives: &mut String, hashes: &[&str]) -> Result<(), CspErro
 impl DocumentCspPolicy<'_> {
     fn script_src(&self, verified_template_modules: bool) -> Result<String, CspError> {
         let mut src = String::from("script-src");
-        if self.allow_self_scripts {
-            src.push_str(" 'self'");
-        }
+        src.push_if(self.allow_self_scripts, " 'self'");
         append_hashes(&mut src, self.inline_script_digests)?;
-        if verified_template_modules {
-            src.push_str(" blob:");
-        }
-        if self.caps.links_wasm {
-            src.push_str(" 'wasm-unsafe-eval'");
-        }
-        if src == "script-src" {
-            src.push_str(" 'none'");
-        }
+        src.push_if(verified_template_modules, " blob:");
+        src.push_if(self.caps.links_wasm, " 'wasm-unsafe-eval'");
+        src.push_if(src == "script-src", " 'none'");
         Ok(src)
     }
 }

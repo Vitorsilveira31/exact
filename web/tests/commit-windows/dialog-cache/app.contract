@@ -25,9 +25,9 @@ component App:
       input focus=restoreFocus aria-label="Previous focus" testId="opener"
       text `${opened}` testId="opened"
       text `${restored}` testId="restored"
-      dialog id="first-dialog" testId="first":
+      dialog id="first-dialog" aria-label="First" testId="first":
         input focus=nested autofocus=true aria-label="First focus" testId="child"
-      dialog id="second-dialog" testId="second":
+      dialog id="second-dialog" aria-label="Second" testId="second":
         text "Second"
       for tab in nav.tabs key=tab.name:
         for entry in tab.stack key=entry.id:

@@ -1,7 +1,19 @@
 //! Link configuration types, source book selectors, and region/route/clip link presets.
 use crate::{regions, sites, state, support, theme, StyleUnit};
 use alloc::{string::String, vec::Vec};
-use exact_plan::Plan;
+use core::any::Any;
+use exact_core::{
+    keyed::{
+        instances::{Instances, LocalWrites},
+        tree::Node,
+    },
+    scene_delta::Field,
+    CoreFault, SlotId, Turn,
+};
+use exact_core_data::Members;
+use exact_core_eval::{routes::Routes, Scope, Step, Trap};
+use exact_core_regions::template;
+use exact_plan::{Plan, Value};
 
 pub use exact_plan::input::{IntoPlan, PlanInput, PlanRef};
 
@@ -15,7 +27,7 @@ pub struct SourceLinks {
     page: bool,
     pub(crate) accounts: bool,
     pub(crate) public_account: bool,
-    pub(crate) members: bool,
+    pub(crate) members: Members,
     pub(crate) paginated: bool,
     pub(crate) failures: bool,
     pub(crate) lower: exact_core_data::DataLink,
@@ -101,20 +113,23 @@ impl SourceLinks {
     }
 
     const fn select(mut self) -> Self {
-        use exact_core_data::{paginated, sends_link, MEMBER_READS, READS};
+        use exact_core_data::data_link;
         self.lower = match (self.failures, self.paginated) {
-            (true, true) => sends_link::<true, 1>(self.calls, self.members),
-            (true, false) => sends_link::<false, 1>(self.calls, self.members),
-            (false, true) => paginated(self.sends, self.calls, self.members),
-            _ if self.sends => sends_link::<false, 0>(self.calls, self.members),
-            _ if self.members => MEMBER_READS,
-            _ => READS,
+            (true, true) => data_link::<true, 1>(true, self.calls, self.members),
+            (true, false) => data_link::<false, 1>(true, self.calls, self.members),
+            (false, true) => data_link::<true, 0>(self.sends, self.calls, self.members),
+            (false, false) => data_link::<false, 0>(self.sends, self.calls, self.members),
         };
         self
     }
 
+    pub const fn with_http_members(mut self) -> Self {
+        self.members = Members::Http;
+        self.select()
+    }
+
     pub const fn with_members(mut self) -> Self {
-        self.members = true;
+        self.members = Members::Calls;
         self.select()
     }
 
@@ -141,7 +156,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     page: false,
     accounts: false,
     public_account: false,
-    members: false,
+    members: Members::None,
     paginated: false,
     failures: false,
     lower: exact_core_data::READS,
@@ -165,7 +180,7 @@ pub const SOURCES: &SourceLinks = &SourceLinks {
     ..*CALL_SENDS
 };
 pub const DYNAMIC_SOURCES: &SourceLinks = &SourceLinks {
-    members: true,
+    members: Members::Calls,
     paginated: true,
     failures: true,
     lower: exact_core_data::DYNAMIC,
@@ -186,13 +201,8 @@ pub struct Product {
 }
 
 /// A repeated row's or an arm's field, published on its node.
-pub type Repeated<'a> = dyn Fn(
-        exact_core::scene_delta::Field,
-        &mut exact_core::Turn<'_>,
-        exact_core::SlotId,
-        Option<&exact_plan::Value>,
-    ) -> Result<(), exact_core::CoreFault>
-    + 'a;
+pub type Repeated<'a> =
+    dyn Fn(Field, &mut Turn<'_>, SlotId, Option<&Value>) -> Result<(), CoreFault> + 'a;
 
 /// A theme's fixed colour entry by name; a product whose plan has no theme names none.
 #[derive(Clone, Copy)]
@@ -200,14 +210,15 @@ pub struct ThemeLink {
     /// A dynamic parser may prepare one table for the declarations in a pass.
     pub batch: Option<fn(&Plan, &mut dyn FnMut())>,
     pub colour: for<'p> fn(&'p Plan, &str) -> Option<&'p str>,
-    pub rows: fn(&Plan, &mut [exact_core::keyed::tree::Node<exact_plan::Value>]),
-    pub themed: fn(&Plan, exact_core::scene_delta::Field, exact_plan::Value) -> exact_plan::Value,
+    /// Order the plan's rows by name for a session to search.
+    pub open: fn(&Plan) -> theme::SessionTheme,
+    pub themed: fn(&Plan, &[u32], Field, Value) -> Value,
     pub contextual: bool,
 }
 pub const THEME: ThemeLink = ThemeLink {
     batch: None,
     colour: theme::colour,
-    rows: theme::rows::<false>,
+    open: theme::SessionTheme::open::<false>,
     themed: theme::themed::<false>,
     contextual: false,
 };
@@ -216,8 +227,7 @@ pub fn needs_layout(p: &Plan) -> bool {
     !p.nodes.is_empty() || !p.regions.is_empty()
 }
 
-pub type LaunchRoute =
-    fn(&Plan, &str) -> Result<(exact_core_eval::routes::Routes, exact_plan::Value), String>;
+pub type LaunchRoute = fn(&Plan, &str) -> Result<(Routes, Value), String>;
 /// Only a product with a router links its launch, write checks and turn operations.
 #[derive(Clone, Copy)]
 pub struct RouteLinks {
@@ -229,28 +239,23 @@ pub struct RouteLinks {
     /// product's and replaces nothing: a turn commits a router both admit.
     pub location: Option<RouterCheck>,
 }
-pub type RouterCheck = fn(&Plan, &exact_core_eval::routes::Routes, &exact_plan::Value) -> bool;
+pub type RouterCheck = fn(&Plan, &Routes, &Value) -> bool;
 pub const ROUTES: RouteLinks = RouteLinks::selected::<true>();
 /// Secondary-window launcher booting solely at the target route without ancestor or
 /// sibling tab history (`LLP 1212.003` D1).
-pub const LAUNCH_ROOTED: LaunchRoute = exact_core_eval::routes::Routes::from_launch_rooted;
+pub const LAUNCH_ROOTED: LaunchRoute = Routes::from_launch_rooted;
 impl RouteLinks {
     /// Guard predicates use the same data access as the plan's other expressions.
     pub const fn selected<const DATA: bool>() -> Self {
         Self {
-            launch: exact_core_eval::routes::Routes::from_launch,
+            launch: Routes::from_launch,
             operations: state::RouteOps::selected::<DATA>(),
             router: |_, routes, value| routes.router(value).is_some(),
             location: None,
         }
     }
 
-    pub(crate) fn admits(
-        &self,
-        plan: &Plan,
-        routes: &exact_core_eval::routes::Routes,
-        value: &exact_plan::Value,
-    ) -> bool {
+    pub(crate) fn admits(&self, plan: &Plan, routes: &Routes, value: &Value) -> bool {
         (self.router)(plan, routes, value)
             && self.location.is_none_or(|check| check(plan, routes, value))
     }
@@ -277,108 +282,101 @@ pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
     }
 }
 
-pub type BodyLink = fn(&[u8]) -> Result<Vec<exact_core_eval::Step>, String>;
+pub type BodyLink = fn(&[u8]) -> Result<Vec<Step>, String>;
 /// The evaluator entry; a product whose plan needs no session names none.
-pub type RunLink = fn(
-    &[exact_core_eval::Step],
+pub type RunLink = fn(&[Step], &Plan, &mut dyn Scope) -> Result<Value, Trap>;
+pub type RegionShape = fn(
     &Plan,
-    &mut dyn exact_core_eval::Scope,
-) -> Result<exact_plan::Value, exact_core_eval::Trap>;
-pub type RegionShape =
-    fn(&Plan, Option<&StyleUnit>, Option<&'static crate::ColumnLink>) -> Result<(), &'static str>;
+    Option<&(
+        crate::AdmissionHost,
+        StyleUnit,
+        exact_core::keyed::tree::StyleOf<Value>,
+    )>,
+    Option<&'static crate::ColumnLink>,
+) -> Result<(), &'static str>;
 
 /// The entries that keep a keyed region's rows one occurrence at a time.
 #[derive(Clone, Copy)]
 pub struct KeptLinks {
-    pub(crate) fns: state::rows::Fns,
+    pub(crate) fns: &'static state::rows::Fns,
     /// The root's keyed region, when it is the root's only content.
-    pub rows: fn(&dyn core::any::Any) -> Option<u32>,
+    pub rows: fn(&dyn Any) -> Option<u32>,
     pub occurrences: RegionOccurrences,
     pub occurrence: RegionOccurrence,
 }
-pub type RegionOccurrences =
-    fn(
-        &dyn core::any::Any,
-        &Plan,
-        u32,
-        &mut dyn exact_core_eval::Scope,
-        &dyn exact_core_regions::template::Kept,
-    ) -> Result<exact_core_regions::template::Occurrences, exact_core_eval::Trap>;
-pub type RegionOccurrence =
-    fn(
-        &dyn core::any::Any,
-        &Plan,
-        u32,
-        &str,
-        &exact_core::keyed::instances::Context<exact_plan::Value>,
-        &mut dyn exact_core_eval::Scope,
-        &exact_core::keyed::instances::Instances<exact_plan::Value>,
-        &exact_core::keyed::instances::LocalWrites<exact_plan::Value>,
-        &mut exact_core::keyed::instances::Instances<exact_plan::Value>,
-        &exact_core_regions::template::Keyed,
-        usize,
-        &mut exact_core_regions::template::Hook<'_>,
-    ) -> Result<exact_core_regions::template::Rendered, exact_core_eval::Trap>;
+pub type RegionOccurrences = fn(
+    &dyn Any,
+    &Plan,
+    u32,
+    &mut dyn Scope,
+    &dyn template::Kept,
+) -> Result<template::Occurrences, Trap>;
+pub type RegionOccurrence = fn(
+    &dyn Any,
+    &template::Occurrence<'_>,
+    &mut dyn Scope,
+    &mut Instances<Value>,
+    &mut template::Hook<'_>,
+) -> Result<template::Rendered, Trap>;
 
-pub(crate) fn forest(
-    program: &dyn core::any::Any,
-) -> Result<&exact_core_regions::template::Forest, exact_core_eval::Trap> {
-    program
-        .downcast_ref()
-        .ok_or(exact_core_eval::Trap::Malformed { pc: 0 })
+pub(crate) fn forest(program: &dyn Any) -> Result<&template::Forest, Trap> {
+    program.downcast_ref().ok_or(Trap::Malformed { pc: 0 })
 }
 
 pub type RegionRender = fn(
-    &dyn core::any::Any,
+    &dyn Any,
     &Plan,
-    &mut dyn exact_core_eval::Scope,
-    &exact_core::keyed::instances::Instances<exact_plan::Value>,
-    &exact_core::keyed::instances::LocalWrites<exact_plan::Value>,
-    &mut exact_core_regions::template::Hook<'_>,
-) -> Result<
-    (
-        Vec<exact_core::keyed::tree::Node<exact_plan::Value>>,
-        exact_core::keyed::instances::Instances<exact_plan::Value>,
-    ),
-    exact_core_eval::Trap,
->;
+    &mut dyn Scope,
+    &Instances<Value>,
+    &LocalWrites<Value>,
+    &mut template::Hook<'_>,
+) -> Result<(Vec<Node<Value>>, Instances<Value>), Trap>;
 
 /// A row's field as its cache holds it is the field rendered again: equal as an operator
 /// compares the two, or the same bits, since the cache holds a NaN as the wire does, as the
 /// one NaN, which no operator finds equal to itself.
-pub(crate) fn held(a: &exact_plan::Value, b: &exact_plan::Value) -> bool {
+pub(crate) fn held(a: &Value, b: &Value) -> bool {
     a == b || exact_core_eval::equivalent(a, b)
 }
 
 pub(crate) const REGION_ROWS: u32 = UNREAD_ROWS | GUARD_CALLS | COMPONENTS | HIDDEN_TEXT;
 
+pub(super) const fn tree<const INLINE: bool, const ROWS: u32>() -> &'static regions::RegionTree {
+    const {
+        &regions::RegionTree {
+            paragraphs: if INLINE {
+                Some(regions::paragraphs::<ROWS>)
+            } else {
+                None
+            },
+            attach: exact_core::keyed::tree::attach,
+            reconcile: |turn, parent, rows, old, live, siblings, publish, literals| {
+                exact_core::keyed::tree::reconcile_siblings(
+                    siblings,
+                    turn,
+                    parent,
+                    rows,
+                    old,
+                    live,
+                    Value::text,
+                    held,
+                    publish,
+                    literals,
+                )
+            },
+        }
+    }
+}
+
 pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     #[cfg(not(exact_core_product))]
     hostless_lists: false,
-    tree: &regions::RegionTree {
-        attach: exact_core::keyed::tree::attach,
-        reconcile: |turn, parent, rows, old, live, siblings, publish| {
-            exact_core::keyed::tree::reconcile_siblings(
-                siblings,
-                turn,
-                parent,
-                rows,
-                old,
-                live,
-                exact_plan::Value::text,
-                held,
-                publish,
-            )
-        },
-    },
+    tree: tree::<true, REGION_ROWS>(),
     shape: regions::check::<false, REGION_ROWS>,
-    interval: exact_core_regions::template::interval,
+    interval: template::interval,
     lower: regions::lower::<REGION_ROWS>,
     render: |program, p, scope, live, locals, hook| {
-        let forest: &exact_core_regions::template::Forest = program
-            .downcast_ref()
-            .ok_or(exact_core_eval::Trap::Malformed { pc: 0 })?;
-        forest.render(p, scope, live, locals, hook)
+        forest(program)?.render(p, scope, live, locals, hook)
     },
     descriptions: None,
     kept: None,
@@ -386,26 +384,13 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
 /// The region link with kept rows, for a plan with a keyed region.
 pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
     kept: Some(KeptLinks {
-        fns: state::rows::FNS,
+        fns: &state::rows::FNS,
         rows: |program| forest(program).ok()?.rows_region(),
         occurrences: |program, p, region, scope, kept| {
             forest(program)?.occurrences(region, p, scope, kept)
         },
-        occurrence: |program,
-                     p,
-                     region,
-                     path,
-                     context,
-                     scope,
-                     previous,
-                     writes,
-                     live,
-                     keyed,
-                     index,
-                     hook| {
-            forest(program)?.occurrence(
-                region, path, context, p, scope, previous, writes, live, keyed, index, hook,
-            )
+        occurrence: |program, row, scope, live, hook| {
+            forest(program)?.occurrence(row, scope, live, hook)
         },
     }),
     ..REGIONS
@@ -427,6 +412,14 @@ pub const STATEFUL: u32 = 4;
 
 pub const STYLED: u32 = 8;
 pub const BOUND_STYLE: u32 = 16;
+/// A binding implies a style unit. The two bits encode no styles, literal
+/// styles, bound styles with position, or other bound styles, in that order.
+pub const STYLE_MASK: u32 = STYLED | BOUND_STYLE;
+// A computed position uses the evaluator. A bare binding flag on a
+// property-specific reader does not select the position proof.
+pub(crate) const fn positions(select: u32) -> bool {
+    select == u32::MAX || select & (STATEFUL | STYLE_MASK) == STATEFUL | BOUND_STYLE
+}
 pub const MOUNTED_STYLE: u32 = 32;
 pub const BORDERS: u32 = 64;
 pub const PROPERTY_WORDS: u32 = 128;
@@ -453,7 +446,9 @@ pub const CLIPBOARD_WRITER: u32 = 4;
 /// This bit controls admission only. The style link selects
 /// STYLED at this position in the engine mask.
 pub const WAKELOCK: u32 = 8;
-/// Admission only. BOUND_STYLE takes this position in the executable selection.
+/// A plain text root has no styles. For products with a style binder the
+/// same property bit selects computed position instead of the text driver.
+pub const POSITION_CHOICES: u32 = BOUND_STYLE;
 pub const TEXT_ROOT: u32 = 16;
 /// The hostless test driver supplies image failures. MOUNTED_STYLE uses this bit at runtime.
 pub const IMAGE_ERRORS: u32 = 32;

@@ -1,7 +1,111 @@
 use super::*;
 use windows::Win32::UI::Accessibility::*;
 
+#[cfg(feature = "format-bar")]
+#[test]
+fn seeded_format_bar_matches_the_menu() {
+    let commands = Control::markdown_commands().collect::<Vec<_>>();
+    for (button, menu) in [
+        ("Strike", "&Strikethrough"),
+        ("Tasks", "Task &list\tCtrl+Shift+T"),
+        ("Check", "Chec&k or uncheck task\tCtrl+Shift+Enter"),
+        ("Link", "&Add or remove link\tCtrl+K"),
+    ] {
+        let (id, _) = Control::markdown_buttons()
+            .find(|(_, caption)| *caption == button)
+            .expect(button);
+        let (_, label) = commands.iter().find(|(key, _)| *key == id).unwrap();
+        assert_eq!(unsafe { label.to_string() }.unwrap(), menu);
+    }
+}
+
 const CLIENT: &str = "EXACT_TEST_REVIEW_BUTTON";
+
+#[cfg(feature = "documents")]
+#[test]
+fn seeded_switch_advances_a_pending_save_but_does_not_retry_a_conflict() {
+    use std::{fs, time::Duration};
+    let source = include_str!("../../../../../apps/notes/document/app.contract");
+    let plan = contract::compile(source).unwrap();
+    let mut form = FormPlan::decode(&plan.encode())
+        .unwrap()
+        .open((640, 480))
+        .unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Camp.md");
+    let file = crate::files::Document::New(path.clone());
+    let mut saves = save::Saves::open(&mut form, Some(file)).unwrap();
+    saves.expedite();
+    assert!(saves.wait().is_none());
+    let page = form.stage().unwrap();
+    let field = &page.fields[0];
+    let mut input = exact_windows_editor::Document::new(field.field, page.revision, "").unwrap();
+    form.present(page.painted).unwrap();
+    form.edit(input.replace(0..0, "Camp").unwrap().unwrap())
+        .unwrap();
+    saves.changed();
+    saves.expedite();
+    assert_eq!(saves.wait(), Some(Duration::ZERO));
+    saves.checkpoint(&mut form);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Camp");
+    form.edit(input.replace(4..4, "!").unwrap().unwrap())
+        .unwrap();
+    saves.changed();
+    fs::write(&path, "Outside").unwrap();
+    saves.expedite();
+    saves.checkpoint(&mut form);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Outside");
+    fs::write(&path, "Camp").unwrap();
+    saves.expedite();
+    assert!(saves.wait().is_none());
+    saves.checkpoint(&mut form);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Camp");
+    saves.write(&mut form, false);
+    assert_eq!(fs::read_to_string(path).unwrap(), "Camp!");
+}
+
+#[cfg(feature = "documents")]
+#[test]
+fn seeded_replace_all_visits_original_text_once_and_refuses_partial_results() {
+    let replace = |text: &str, term: &str, insert: &str, ignore| unsafe {
+        find::replace_all(
+            &text.encode_utf16().collect::<Vec<_>>(),
+            &term.encode_utf16().collect::<Vec<_>>(),
+            &insert.encode_utf16().collect::<Vec<_>>(),
+            ignore,
+        )
+    };
+    assert_eq!(
+        replace("aaa", "aa", "aaaa", false),
+        Some(("aaaaa".into(), 1))
+    );
+    assert_eq!(replace("AAxxaa", "aa", "", false), Some(("AAxx".into(), 1)));
+    assert_eq!(replace("Aa🙂aA", "aa", "", true), Some(("🙂".into(), 2)));
+    let text = " ".repeat(4095) + "🙂!";
+    assert_eq!(
+        replace(&text, "🙂", "X", true),
+        Some((" ".repeat(4095) + "X!", 1))
+    );
+    let limit = 128 * 1024;
+    let full = "a".repeat(limit);
+    assert_eq!(
+        replace(&full, "a", "b", false),
+        Some(("b".repeat(limit), limit))
+    );
+    assert_eq!(replace(&full, "a", "bb", true), None);
+    assert_eq!(replace(&(full + "a"), "a", "", true), None);
+    assert_eq!(replace("x", "", "a", true), None);
+    assert_eq!(
+        replace(&"a".repeat(limit / 2), "a", "bb", false).unwrap().1,
+        limit / 2
+    );
+    assert_eq!(
+        replace(&"a".repeat(limit), &("a".repeat(510) + "b"), "", true)
+            .unwrap()
+            .1,
+        0
+    );
+}
 
 #[cfg(feature = "documents")]
 #[test]
@@ -25,30 +129,40 @@ pub(super) unsafe fn check_save(
     path: &std::path::Path,
 ) -> Result<()> {
     use std::{fs, os::windows::fs::OpenOptionsExt};
-    let reader = fs::File::options()
-        .read(true)
-        .share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0)
-        .open(path)
-        .unwrap();
+    let block_save = || {
+        fs::File::options()
+            .read(true)
+            .share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0)
+            .open(path)
+            .unwrap()
+    };
+    let reader = block_save();
     window.activate(0);
     let note = &window.children().fields[0];
     let menu = GetMenu(window.hwnd);
     assert!(!menu.is_invalid(), "missing document menu");
     let file = GetSubMenu(menu, 0);
-    let command = |shortcut: &str| {
-        (0..GetMenuItemCount(Some(file)))
+    let command = |menu: HMENU, shortcut: &str| {
+        (0..GetMenuItemCount(Some(menu)))
             .find_map(|i| {
                 let mut name = [0; 64];
-                let n = GetMenuStringW(file, i as u32, Some(&mut name), MF_BYPOSITION);
+                let n = GetMenuStringW(menu, i as u32, Some(&mut name), MF_BYPOSITION);
                 String::from_utf16_lossy(&name[..n as usize])
                     .ends_with(shortcut)
-                    .then(|| GetMenuItemID(file, i))
+                    .then(|| GetMenuItemID(menu, i))
             })
             .unwrap_or_else(|| panic!("missing {shortcut}"))
     };
-    let open = command("\tCtrl+O");
-    let write = command("\tCtrl+S");
-    let close = command("\tCtrl+W");
+    let new = command(file, "\tCtrl+N");
+    let open = command(file, "\tCtrl+O");
+    let write = command(file, "\tCtrl+S");
+    let branch = command(file, "\tCtrl+Shift+S");
+    let close = command(file, "\tCtrl+W");
+    assert_eq!(new, u32::from(VK_N.0));
+    assert!(![open, write, branch, close].contains(&new));
+    assert!(![open, write, close].contains(&branch));
+    reflow::press_key(window, note, VK_S, true, true, 0x40000002)?;
+    assert!(!window.picker.active());
     assert!(open != write && write != close && close != open);
     let mut save = |ch: char| -> Result<()> {
         note.handle(window, WM_CHAR, WPARAM(ch as usize), LPARAM(1))?;
@@ -72,17 +186,204 @@ pub(super) unsafe fn check_save(
     save('B')?;
     assert_eq!(fs::read(path).unwrap(), b"AB");
     note.handle(window, WM_CHAR, WPARAM('C' as usize), LPARAM(1))?;
+    window.handle(window.hwnd, WM_ACTIVATEAPP, WPARAM(0), LPARAM(0))?;
+    window.handle(window.hwnd, WM_ACTIVATEAPP, WPARAM(1), LPARAM(0))?;
     window.handle(window.hwnd, WM_COMMAND, WPARAM(write as usize), LPARAM(0))?;
     let mut input = events.try_iter().filter(|e| !matches!(e, Event::Paint(_)));
     let Some(Event::Edit(edit)) = input.next() else {
         panic!("missing edit before menu save")
     };
     form.edit(edit).unwrap();
+    assert!(matches!(input.next(), Some(Event::Deactivate)));
     assert!(matches!(input.next(), Some(Event::Save)));
     saves.write(form, false);
     assert_eq!(fs::read(path).unwrap(), b"ABC");
+    let search = GetSubMenu(menu, 2);
+    assert!(!search.is_invalid(), "missing Search menu");
+    assert_eq!(command(search, "\tCtrl+F"), u32::from(VK_F.0));
+    #[cfg(feature = "note-search")]
+    assert_ne!(command(search, "\tCtrl+Shift+F"), u32::from(VK_F.0));
+    assert_eq!(command(search, "\tCtrl+H"), u32::from(VK_H.0));
+    check_replace(window, note)?;
+    for value in ["A🐝bC", "ABC"] {
+        let Some(Event::Edit(edit)) = input.next() else {
+            panic!("missing Replace or Undo")
+        };
+        form.edit(edit).unwrap();
+        saves.write(form, false);
+        assert_eq!(fs::read_to_string(path).unwrap(), value);
+    }
+    assert!(input.next().is_none());
+    let format = GetSubMenu(menu, 1);
+    assert!(!format.is_invalid(), "missing Format menu");
+    let prepare = || {
+        window.handle(
+            window.hwnd,
+            WM_INITMENUPOPUP,
+            WPARAM(format.0 as usize),
+            LPARAM(1),
+        )
+    };
+    let store = note.store();
+    #[cfg(feature = "format-bar")]
+    {
+        store.select_span(1..3)?;
+        let button = |label| FindWindowExW(Some(window.hwnd), None, w!("Button"), label).unwrap();
+        let bold = button(w!("Bold"));
+        let italic = button(w!("Italic"));
+        let code = button(w!("Code"));
+        for (target, expected) in [(bold, "A**BC**"), (italic, "A*BC*"), (code, "A`BC`")] {
+            assert!(IsWindowVisible(target).as_bool());
+            reflow::press_key(window, note, VK_TAB, false, false, 1)?;
+            assert_eq!(GetFocus(), bold);
+            let _ = SetFocus(Some(target));
+            SendMessageW(target, BM_CLICK, None, None);
+            assert_eq!(GetFocus(), note.hwnd);
+            assert_eq!(store.value()?, expected);
+            assert_eq!(store.selected_text()?, "BC");
+            reflow::press_key(window, note, VK_Z, true, false, 1)?;
+            assert_eq!(store.value()?, "ABC");
+            assert_eq!(store.selection(), 1..3);
+            for saved in [expected, "ABC"] {
+                let Some(Event::Edit(edit)) = input.next() else {
+                    panic!("missing toolbar edit or undo")
+                };
+                form.edit(edit).unwrap();
+                saves.write(form, false);
+                assert_eq!(fs::read_to_string(path).unwrap(), saved);
+            }
+        }
+        window.tab(Some(note.hwnd), false)?;
+        store.select_span(0..1)?;
+        SendMessageW(bold, BM_CLICK, None, None);
+        assert_eq!(store.value()?, "ABC", "format applied to a new selection");
+        assert!(input.next().is_none());
+        assert_eq!(GetFocus(), note.hwnd);
+        let view = Viewport::read(window.hwnd)?;
+        let area = note.area.get();
+        let small = RECT {
+            right: area.left + 1,
+            ..area
+        };
+        let large = Viewport {
+            text_scale: 2.,
+            ..view
+        };
+        window.tab(Some(note.hwnd), false)?;
+        assert_eq!(window.fit_toolbar(large, small)?, small);
+        assert_eq!(GetFocus(), note.hwnd);
+        assert!(!IsWindowVisible(bold).as_bool());
+        let restored = window.fit_toolbar(view, area)?;
+        assert!(restored.top > area.top);
+        assert!(IsWindowVisible(bold).as_bool());
+    }
+    store.select_span(0..1)?;
+    prepare()?;
+    let bold = command(format, "\tCtrl+B");
+    let apply = || window.handle(window.hwnd, WM_COMMAND, WPARAM(bold as usize), LPARAM(0));
+    store.select_span(1..3)?;
+    apply()?;
+    assert_eq!(
+        store.value()?,
+        "ABC",
+        "selection changed during menu tracking"
+    );
+    prepare()?;
+    apply()?;
+    assert_eq!(store.value()?, "A**BC**");
+    assert_eq!(store.selected_text()?, "BC");
+    let Some(Event::Edit(edit)) = input.next() else {
+        panic!("missing format edit")
+    };
+    form.edit(edit).unwrap();
+    assert!(input.next().is_none());
+    saves.write(form, false);
+    assert_eq!(fs::read(path).unwrap(), b"A**BC**");
+    reflow::press_key(window, note, VK_Z, true, false, 1)?;
+    assert_eq!(store.value()?, "ABC");
+    assert_eq!(store.selection(), 1..3);
+    let Some(Event::Edit(undo)) = input.next() else {
+        panic!("missing undo before Save As")
+    };
+    form.edit(undo).unwrap();
+    for (label, prefix) in [
+        ("Heading &1", "# "),
+        ("Heading &2", "## "),
+        ("Heading &3", "### "),
+        ("B&ulleted list", "- "),
+        ("&Numbered list", "1. "),
+        ("Block &quote", "> "),
+        ("In&crease indent", "  "),
+    ] {
+        prepare()?;
+        let id = command(format, label);
+        window.handle(window.hwnd, WM_COMMAND, WPARAM(id as usize), LPARAM(0))?;
+        assert_eq!(store.value()?, format!("{prefix}ABC"));
+        assert_eq!(store.selected_text()?, "BC");
+        reflow::press_key(window, note, VK_Z, true, false, 1)?;
+        assert_eq!(store.value()?, "ABC");
+        assert_eq!(store.selection(), 1..3);
+        for _ in 0..2 {
+            let Some(Event::Edit(edit)) = input.next() else {
+                panic!("missing paragraph edit or undo for {label}")
+            };
+            form.edit(edit).unwrap();
+        }
+        assert!(input.next().is_none());
+    }
+    assert_ne!(
+        command(format, "In&crease indent"),
+        command(format, "&Decrease indent")
+    );
+    let go = command(search, "\tCtrl+G");
+    assert_eq!(go, u32::from(VK_G.0));
+    let next = command(search, "\tCtrl+Page Down");
+    let previous = command(search, "\tCtrl+Page Up");
+    store.insert("BC\n## D\n# E")?;
+    note.finish_input(window)?;
+    window.handle(window.hwnd, WM_COMMAND, WPARAM(next as usize), LPARAM(0))?;
+    assert_eq!(store.selection(), 7..7);
+    reflow::press_key(window, note, VK_NEXT, true, false, 1)?;
+    reflow::press_key(window, note, VK_NEXT, true, false, 0x40000002)?;
+    assert_eq!(store.selection(), 11..11);
+    window.handle(
+        window.hwnd,
+        WM_COMMAND,
+        WPARAM(previous as usize),
+        LPARAM(0),
+    )?;
+    assert_eq!(store.selection(), 7..7);
+    reflow::press_key(window, note, VK_PRIOR, true, false, 1)?;
+    assert_eq!(store.selection(), 11..11);
+    check_outline(window, note)?;
+    reflow::press_key(window, note, VK_Z, true, false, 1)?;
+    assert_eq!(store.value()?, "ABC");
+    for _ in 0..2 {
+        let Some(Event::Edit(edit)) = input.next() else {
+            panic!("missing insertion or undo")
+        };
+        form.edit(edit).unwrap();
+    }
+    assert!(input.next().is_none(), "navigation edited the note");
     saves.changed();
     assert!(saves.wait().is_some(), "autosave stayed disabled");
+    let taken = path.with_file_name("Occupied.md");
+    fs::write(&taken, "Keep").unwrap();
+    saves.save_as(form, &taken);
+    assert_eq!(fs::read(&taken).unwrap(), b"Keep");
+    assert!(saves.wait().is_some(), "lost the original save deadline");
+    let copy = path.with_file_name("Walk 日本.md");
+    let reader = block_save();
+    saves.write(form, false);
+    saves.save_as(form, &taken);
+    assert!(saves.wait().is_none());
+    assert_eq!(fs::read(&taken).unwrap(), b"Keep");
+    saves.save_as(form, &copy);
+    drop(reader);
+    assert_eq!(fs::read(&copy).unwrap(), b"ABC");
+    assert_eq!(fs::read(path).unwrap(), b"A**BC**");
+    assert!(saves.wait().is_none());
+    assert_eq!(store.selection(), 1..3);
     assert_eq!(GetFocus(), note.hwnd);
     reflow::press_key(window, note, VK_W, true, false, 0x40000002)?;
     assert!(!window.closing());
@@ -90,6 +391,86 @@ pub(super) unsafe fn check_save(
     assert!(window.closing());
     window.finish_close()?;
     assert!(events.try_iter().any(|e| matches!(e, Event::Close)));
+    Ok(())
+}
+
+#[cfg(feature = "documents")]
+unsafe fn check_outline(window: &Window, note: &Control) -> Result<()> {
+    use windows::Win32::UI::Controls::{LVM_GETITEMCOUNT, LVM_GETNEXTITEM, LVNI_SELECTED};
+    let store = note.store();
+    let key = |key: VIRTUAL_KEY| MSG {
+        hwnd: GetFocus(),
+        message: WM_KEYDOWN,
+        wParam: WPARAM(key.0 as usize),
+        lParam: LPARAM(1),
+        ..Default::default()
+    };
+    let open = || -> Result<()> {
+        reflow::press_key(window, note, VK_G, true, false, 1)?;
+        let list = GetFocus();
+        assert_ne!(list, note.hwnd);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut msg = MSG::default();
+        while SendMessageW(list, LVM_GETITEMCOUNT, None, None).0 != 2 {
+            assert!(std::time::Instant::now() < end, "outline did not open");
+            if PeekMessageW(&mut msg, Some(window.hwnd), WM_TIMER, WM_TIMER, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            } else {
+                MsgWaitForMultipleObjectsEx(None, 100, QS_TIMER, MWMO_INPUTAVAILABLE);
+            }
+        }
+        assert_eq!(
+            SendMessageW(
+                list,
+                LVM_GETNEXTITEM,
+                Some(WPARAM(usize::MAX)),
+                Some(LPARAM(LVNI_SELECTED as isize))
+            )
+            .0,
+            1
+        );
+        assert!(window.outline_key(&key(VK_HOME))?);
+        Ok(())
+    };
+    open()?;
+    assert!(window.outline_key(&key(VK_ESCAPE))?);
+    assert_eq!(GetFocus(), note.hwnd);
+    assert_eq!(store.selection(), 11..11);
+    open()?;
+    store.select_span(3..3)?;
+    assert!(window.outline_key(&key(VK_RETURN))?);
+    assert_eq!(store.selection(), 3..3);
+    store.select_span(11..11)?;
+    open()?;
+    assert!(window.outline_key(&key(VK_RETURN))?);
+    assert_eq!(GetFocus(), note.hwnd);
+    assert_eq!(store.selection(), 7..7);
+    Ok(())
+}
+
+#[cfg(feature = "documents")]
+unsafe fn check_replace(window: &Window, note: &Control) -> Result<()> {
+    use windows::Win32::UI::Controls::{edt1, edt2, psh1};
+    let store = note.store();
+    store.select_span(0..1)?;
+    reflow::press_key(window, note, VK_H, true, false, 1)?;
+    let dialog = GetLastActivePopup(window.hwnd);
+    assert_ne!(dialog, window.hwnd, "Ctrl+H should open Replace");
+    assert_eq!(GetWindow(dialog, GW_OWNER)?, window.hwnd);
+    SetDlgItemTextW(dialog, edt1 as i32, w!("b"))?;
+    SetDlgItemTextW(dialog, edt2 as i32, w!("🐝b"))?;
+    let replace = GetDlgItem(Some(dialog), psh1 as i32)?;
+    SendMessageW(replace, BM_CLICK, None, None);
+    assert_eq!(store.value()?, "ABC", "wrong selection was edited");
+    assert_eq!(store.selection(), 1..2);
+    SendMessageW(replace, BM_CLICK, None, None);
+    assert_eq!(store.value()?, "A🐝bC");
+    assert_eq!(store.selection(), 4..4, "matched newly inserted text");
+    SendMessageW(dialog, WM_CLOSE, None, None);
+    window.activate(0);
+    reflow::press_key(window, note, VK_Z, true, false, 1)?;
+    assert_eq!(store.value()?, "ABC");
+    assert_eq!(store.selection(), 1..2);
     Ok(())
 }
 
@@ -204,7 +585,7 @@ unsafe fn check_formatting(window: &Window) -> Result<()> {
                         .ends_with(shortcut)
                         .then(|| GetMenuItemID(menu, i))
                 })
-                .expect("missing task command")
+                .expect("missing formatting command")
         })
     };
     choose("Ctrl+Shift+Enter")?;
@@ -223,6 +604,14 @@ unsafe fn check_formatting(window: &Window) -> Result<()> {
     press(VK_Z)?;
     assert_eq!(store.value()?, checked);
     assert_eq!(store.selection(), 31..31);
+    store.select_span(28..28)?;
+    enter(false, 1)?;
+    assert_eq!(store.value()?, "- [ ] City 🌳\n\n- [x] Tea 🍵 \n- [ ] now");
+    assert_eq!(store.selection(), 35..35);
+    press(VK_Z)?;
+    assert_eq!(store.value()?, checked);
+    assert_eq!(store.selection(), 28..28);
+    store.select_span(31..31)?;
     for (shift, flags) in [(true, 1), (false, 0x40000001)] {
         enter(shift, flags)?;
         assert_eq!(store.value()?, format!("{checked}\n"));
@@ -231,6 +620,16 @@ unsafe fn check_formatting(window: &Window) -> Result<()> {
     store.select_span(0..31)?;
     choose("Ctrl+Shift+T")?;
     assert_eq!(store.value()?, original);
+    store.select_span(9..15)?;
+    press(VK_K)?;
+    reflow::press_key(window, note, VK_K, true, false, 0x40000001)?;
+    assert_eq!(store.value()?, "City 🌳\n\n[Tea 🍵]() now");
+    assert_eq!(store.selection(), 18..18);
+    store.insert("menu.md")?;
+    store.select_span(10..16)?;
+    choose("Ctrl+K")?;
+    assert_eq!(store.value()?, original);
+    assert_eq!(store.selection(), 9..15);
     store.select_span(19..19)?;
     press(VK_B)?;
     assert_eq!(store.selection(), 21..21);
@@ -913,5 +1312,131 @@ pub(super) unsafe fn check_split(window: &Window, events: &Receiver<Event>) -> R
     assert_eq!(fresh.replaced, end..end);
     assert_eq!(fresh.inserted, "Y");
     assert!(next_edit().is_none());
+    Ok(())
+}
+
+#[cfg(feature = "apps")]
+const FILE_BUTTON: &str = r#"
+      button "Finish" -exact-menu="file" aria-keyshortcuts="Mod+S" press=finish
+"#;
+
+#[cfg(feature = "apps")]
+#[test]
+#[ignore = "run alone in a signed-in Windows session with TSF"]
+fn seeded_menu_command_follows_text_typed_behind_a_queued_key() -> Result<()> {
+    let finish = "  state done = false\n  action finish:\n    done = true\n  view:";
+    let source = include_str!("../../letter.contract").replace("  view:", finish);
+    run_app(&source)
+}
+
+#[cfg(feature = "apps")]
+fn run_app(source: &str) -> Result<()> {
+    let plan = contract::compile(&format!("{source}{FILE_BUTTON}")).unwrap();
+    let app = exact_windows_form::AppPlan::decode(&plan.encode(), "/").unwrap();
+    let exact_windows_form::AppPlan::Form(plan) = app else {
+        panic!("expected a form")
+    };
+    reflow::run_plan(*plan, Trial::Menu)
+}
+
+#[cfg(feature = "apps")]
+#[test]
+#[ignore = "run alone in a signed-in Windows session"]
+fn seeded_menu_without_fields_has_no_edit_commands() -> Result<()> {
+    let source = r#"component App:
+  state done = false
+  action finish:
+    done = true
+  view:
+    column:
+      text (done ? "Finished" : "Open")"#;
+    run_app(source)
+}
+
+#[cfg(feature = "apps")]
+pub(super) unsafe fn check_menu(
+    window: &Window,
+    form: &mut Form,
+    events: &Receiver<Event>,
+    show: impl Fn(&mut Form, Page, Option<Viewport>, bool) -> bool,
+) -> Result<()> {
+    let bar = GetMenu(window.hwnd);
+    let edits = !form.stage().unwrap().fields.is_empty();
+    assert_eq!(GetMenuItemCount(Some(bar)), 1 + i32::from(edits));
+    let command = GetMenuItemID(GetSubMenu(bar, 0), 0);
+    let choose = |id: usize| window.handle(window.hwnd, WM_COMMAND, WPARAM(id), LPARAM(0));
+    let mut input = events.try_iter().filter(|e| !matches!(e, Event::Paint(_)));
+
+    // The first frame brought only the bar, and its page is not installed yet.
+    let shown = form.stage().unwrap().revision;
+    choose(command as usize)?;
+    let Some(Event::Press { button, displayed }) = input.next() else {
+        panic!("expected the command")
+    };
+    assert_eq!(displayed, shown);
+    form.press(button, displayed).unwrap();
+    let view = Viewport::read(window.hwnd)?;
+    // A press that changed the page needs a frame at the old size first.
+    while !form.resize_scaled(view.size(), 1.).unwrap() {
+        let page = form.stage().unwrap();
+        show(form, page, None, false);
+    }
+    let page = form.stage().unwrap();
+    show(form, page, Some(view), true);
+    let fields = &window.children().fields;
+    let Some(note) = fields.get(1).filter(|_| edits) else {
+        assert!(fields.is_empty());
+        return Ok(());
+    };
+
+    window.activate(1);
+    let draft = "one two ".repeat(4096);
+    note.transfer_with(window, WM_PASTE, |_| Ok(Some(draft)))?;
+    // Home waits for the pasted text's layout, and X waits for Home.
+    reflow::press_key(window, note, VK_HOME, false, false, 1)?;
+    note.handle(window, WM_CHAR, WPARAM('X' as usize), LPARAM(1))?;
+    assert!(!note.store().value()?.contains('X'), "nothing was queued");
+    // The high word marks an accelerator, not this menu item.
+    choose(command as usize | 1 << 16)?;
+    assert!(matches!(input.next(), Some(Event::Edit(edit)) if edit.inserted.len() > 1));
+    assert!(input.next().is_none());
+    choose(command as usize)?;
+    assert!(matches!(input.next(), Some(Event::Edit(edit)) if edit.inserted == "X"));
+    assert!(matches!(input.next(), Some(Event::Press { .. })));
+    assert!(input.next().is_none());
+
+    // An accelerator leaves the open Edit menu its field and selection.
+    let selected = note.store().selection();
+    let edit = GetSubMenu(bar, 1);
+    let opened = WPARAM(edit.0 as usize);
+    window.handle(window.hwnd, WM_INITMENUPOPUP, opened, LPARAM(1))?;
+    choose(command as usize | 1 << 16)?;
+    assert_eq!(note.store().selection(), selected);
+    // Undo, Redo, Cut, Copy, Paste, Select All.
+    choose(GetMenuItemID(edit, 5) as usize)?;
+    let units = note.store().value()?.encode_utf16().count();
+    assert_eq!(note.store().selection(), 0..units);
+    assert!(input.next().is_none());
+
+    // Windows owns every chord that holds one of its keys.
+    let mut saved = [0; 256];
+    GetKeyboardState(&mut saved)?;
+    for (held, runs) in [(VK_LWIN, false), (VK_RWIN, false), (VK_CONTROL, true)] {
+        let mut keys = [0; 256];
+        for key in [VK_CONTROL, held] {
+            keys[key.0 as usize] = 0x80;
+        }
+        SetKeyboardState(&keys)?;
+        let taken = window.menu_key(&MSG {
+            hwnd: note.hwnd,
+            message: WM_KEYDOWN,
+            wParam: WPARAM('S' as usize),
+            lParam: LPARAM(1),
+            ..Default::default()
+        });
+        SetKeyboardState(&saved)?;
+        assert_eq!(taken?, runs);
+        assert_eq!(matches!(input.next(), Some(Event::Press { .. })), runs);
+    }
     Ok(())
 }

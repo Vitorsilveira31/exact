@@ -75,7 +75,7 @@ where
             if DataPath::check_reply_admitted(engine, &call.capability).is_err() {
                 continue;
             }
-            let reply = carrier.answer(&call);
+            let reply = carrier.answer(&call, call.capability.info().kind());
             if engine.sync_auth_fence() {
                 fenced = true;
                 break;

@@ -45,6 +45,26 @@ extension FrameObserver {
       lazy var scroll =
         port
         ?? h.views.values.lazy.compactMap { $0 as? UIScrollView }.first
+      // A drag runs while XCTest holds the checkpoint. A tap runs after its release.
+      let awaitingDrag = walk.count > walkNext && steps[walkNext]["sheet-drag"] != nil
+      let samplingTap =
+        walk.count == walkNext && walkNext > 0
+        && steps[walkNext - 1]["sample-sheet-resize"] != nil
+      if awaitingDrag || samplingTap,
+        let nav = controller.presentedViewController as? UINavigationController,
+        let owner = nav.topViewController, let page = owner.viewIfLoaded,
+        let layer = page.layer.presentation(),
+        let scroll = owner.contentScrollView(for: .top), let port = scroll.layer.presentation()
+      {
+        // The sheet scales in window coordinates. Both edges belong to the moving page.
+        let guide = layer.bounds.inset(by: page.safeAreaInsets)
+        let frame = port.convert(port.bounds, to: layer)
+        sampleSheetMotion(
+          layer, window, h, guide, frame,
+          scroll: awaitingDrag && steps[walkNext]["in-content"] != nil
+            ? port.bounds.minY + scroll.adjustedContentInset.top : nil,
+          trackPage: awaitingDrag && steps[walkNext]["page-drag"] != nil)
+      }
       if walk.count > walkNext {
         let permit = document("\(name).\(walkNext).advance")
         guard FileManager.default.fileExists(atPath: permit.path) else { return true }
@@ -53,24 +73,41 @@ extension FrameObserver {
         walkNext += 1
         walkStart = CACurrentMediaTime()
         try drive(step, controller, h, window)
-        if let offset = step["scroll"].flatMap(Double.init) {
-          scroll?.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
-        }
-        if let label = step["check-safe-top"] {
+        if let name = step["press-bar"] { try pressBarItem(name, nav) }
+        moveWalkScroll(step, scroll, h)
+        if let id = step["check-safe-frame"] {
           let checkpoint = walkNext - 1
-          var positions: [[CGFloat]] = []
+          var positions: [[[Double]]] = []
+          var presenters: [[String: Any]] = []
           func sample() {
-            guard self.walk.count == checkpoint + 1,
-              let top = h.navigation.values.first?.topViewController?.viewIfLoaded,
-              let button = h.views.values.first(where: { $0.accessibilityLabel == label })
+            // A display tick can record the checkpoint before UIKit commits its layout.
+            let observing = step["check-presenter"] != nil && self.walkNext == checkpoint + 1
+            guard self.walk.count == checkpoint + 1 || (observing && self.walk.count <= steps.count)
+            else { return }
+            afterFrameCommit(sample)
+            let view = h.views.first { h.testIdentifier($0.key) == id }?.value
+            guard let v = view, v.window === window,
+              let page = h.hostViewController(for: v), let top = page.viewIfLoaded
             else { return }
             let guide = top.safeAreaLayoutGuide.layoutFrame
-            let position = [guide.minY, button.convert(button.bounds, to: top).minY]
+            let position = [rect(guide), rect(v.convert(v.bounds, to: top))]
             if positions.last != position {
               positions.append(position)
-              self.walk[checkpoint]["safeTops"] = positions
+              self.walk[checkpoint]["safeFrames"] = positions
             }
-            afterFrameCommit(sample)
+            if let key = step["check-presenter"],
+              let p = page.presentingViewController?.viewIfLoaded?.safeAreaInsets
+            {
+              let label = h.views.first { h.testIdentifier($0.key) == key }?.value as? UILabel
+              let text = label?.window === window ? label?.text ?? "" : ""
+              let edges = [p.top, p.right, p.bottom, p.left]
+              if presenters.last?["insets"] as? [CGFloat] != edges
+                || presenters.last?["text"] as? String != text
+              {
+                presenters.append(["insets": edges, "text": text])
+                self.walk[checkpoint]["presenterFrames"] = presenters
+              }
+            }
           }
           afterFrameCommit(sample)
         }
@@ -233,7 +270,8 @@ extension FrameObserver {
       #endif
       let labels = h.views.compactMap { id, v -> [String: Any]? in
         guard v is UILabel || v is UIButton else { return nil }
-        let text = (v as? UILabel)?.text ?? (v as? UIButton)?.currentTitle ?? ""
+        let btn = v as? UIButton
+        let text = (v as? UILabel)?.text ?? btn?.configuration?.title ?? btn?.currentTitle ?? ""
         let frame = v.convert(v.bounds, to: window).intersection(window.bounds)
         var at: UIView? = v
         var shown = v.window === window && !frame.isNull && !frame.isEmpty
@@ -274,10 +312,18 @@ extension FrameObserver {
             reading["scrollExpands"] = presentation.prefersScrollingExpandsWhenScrolledToEdge
             reading["widthFollows"] = presentation.widthFollowsPreferredContentSizeWhenEdgeAttached
           }
+          reading["sheetGuide"] = rect(page.safeAreaLayoutGuide.layoutFrame)
           reading["sheetBounds"] = rect(page.bounds)
           reading["sheetIdentity"] = String(describing: ObjectIdentifier(stack))
           reading["sheetFrame"] = rect(page.convert(page.bounds, to: window))
           reading["windowBounds"] = rect(window.bounds)
+          reading["windowGuide"] = rect(window.safeAreaLayoutGuide.layoutFrame)
+          reading["compactHeight"] = window.traitCollection.verticalSizeClass == .compact
+          if walkNext > 0, steps[walkNext - 1]["sheet-note"] != nil {
+            let root = controller.view!
+            reading["windowKeyboard"] = rect(
+              root.convert(root.keyboardLayoutGuide.layoutFrame, to: window))
+          }
           reading["windowBottom"] = window.safeAreaInsets.bottom
           reading["sheetBottom"] = page.safeAreaInsets.bottom
           reading["formSheet"] = stack.modalPresentationStyle == .formSheet
@@ -286,6 +332,7 @@ extension FrameObserver {
             page.convert(page.safeAreaLayoutGuide.layoutFrame, to: window))
           if let port = stack.topViewController?.contentScrollView(for: .top) {
             reading["sheetScrollFrame"] = rect(port.convert(port.bounds, to: window))
+            reading["sheetScrollY"] = port.contentOffset.y + port.adjustedContentInset.top
           }
         }
       }
@@ -301,6 +348,10 @@ extension FrameObserver {
         reading["modal"] = controller.presentedViewController != nil
         reading["alert"] = controller.presentedViewController is UIAlertController
         reading["modalDepth"] = sheets.count
+        if let id = walk.last?["reopenNode"] as? UInt32, let sheet = sheets.last {
+          walk[walk.count - 1]["reopened"] =
+            h.dialogues.controllers[id] === sheet && sheet.viewIfLoaded?.window === window
+        }
         if walk.count > 0, steps[walk.count - 1]["dismiss-sheet"] != nil {
           reading["dismissalPending"] = h.dialogues.pending != nil
         }
@@ -339,6 +390,7 @@ extension FrameObserver {
           "frame": rect(top.convert(top.bounds, to: window)),
           "bar": rect(nav.navigationBar.convert(nav.navigationBar.bounds, to: window)),
           "barHidden": nav.isNavigationBarHidden,
+          "guide": rect(top.safeAreaLayoutGuide.layoutFrame),
           "contentFrame": rect(top.convert(top.safeAreaLayoutGuide.layoutFrame, to: window)),
           "navigationFrame": rect(nav.view.convert(nav.view.bounds, to: window)),
           "backing": top.backgroundColor?.resolvedColor(with: top.traitCollection).cgColor.alpha
@@ -350,68 +402,10 @@ extension FrameObserver {
         ]
       }
       reading["scroll"] = scroll.map { rect($0.convert($0.bounds, to: window)) }
-      if let field = h.views.values.compactMap({ $0 as? UITextField }).first(where: {
-        $0.window === window
-      }) {
-        let owner = h.navigation.first { field.isDescendant(of: $0.value.view) }
-        let shows = walkKeyboard?.shows ?? 0
-        let hides = walkKeyboard?.hides ?? 0
-        reading["field"] = [
-          "focused": field.isFirstResponder, "outlet": owner?.key ?? 0,
-          "ownerBranch": owner?.value.view.superview.map { String(describing: type(of: $0)) } ?? "",
-          "keyboard": shows > hides, "keyboardShows": shows, "keyboardHides": hides,
-        ]
+      try readWalkFields(h, window, steps, into: &reading)
+      if steps.first?["check-sheet-access"] != nil {
+        reading["access"] = walkSheetAccess(h, sheets.last)
       }
-      #if FIELD
-        if let edit = editField(h) {
-          reading["edit"] = [
-            "text": edit.text ?? "", "marked": edit.markedTextRange != nil,
-            "selection": selection(edit), "enabled": edit.isEnabled,
-            "focused": edit.isFirstResponder, "secure": edit.isSecureTextEntry,
-          ]
-          if let probe = FieldWriteProbe.attached(to: edit) {
-            reading["fieldWrites"] = probe.writes
-            if walkNext > 0 && steps[walkNext - 1]["probe-field-writes"] != nil {
-              reading["retainedFields"] = h.views.values.filter { $0 is UITextField }.count
-            }
-          }
-          reading["editNode"] = edit.tag
-          if let node = h.snapshot?.node(edit.tag) {
-            reading["editGeneration"] = node.generation
-            reading["editReadonly"] = node.flags & SceneFlag.fieldReadonly != 0
-          }
-          #if FIELD_CHANGE && (CAPTURED_SHOWN || CANVAS_FIELD_EVENTS)
-            if walkNext > 0, steps[walkNext - 1]["refocus-before-ack"] != nil {
-              reading["refocusedDraftRetained"] =
-                h.changeDrafts[UInt32(clamping: edit.tag)]?.original == edit.text
-            }
-          #endif
-          if walkNext > 0, steps[walkNext - 1]["reconcile-selection"] != nil {
-            reading["compositionStillHeld"] = h.composingFields[UInt32(clamping: edit.tag)] != nil
-          }
-          reading["mirroredEdit"] = h.views.values.first(where: {
-            $0.accessibilityLabel == "Mirror"
-          })
-          .flatMap { ($0 as? UITextField)?.text }
-        }
-      #endif
-      #if DEVELOPMENT
-        if walkNext > 0, steps[walkNext - 1]["field-turns"] != nil {
-          reading["fieldTurns"] = try turns(h)
-        }
-        if walkNext > 0, let secret = steps[walkNext - 1]["edit-secure-field"] {
-          let rows = try turns(h)
-          let encoded = try JSONSerialization.data(withJSONObject: rows)
-          let captured = String(decoding: encoded, as: UTF8.self)
-          let octets = secret.utf8.map(String.init).joined(separator: ",")
-          reading["secureCapture"] =
-            !rows.isEmpty && !captured.contains(secret) && !captured.contains(octets)
-        }
-        if walk.count > 0, steps[walk.count - 1]["field-generation"] != nil {
-          let previous = walk[walk.count - 1]["turnsBefore"] as! Int
-          reading["editTurns"] = Array(try turns(h).dropFirst(previous))
-        }
-      #endif
       reading["hits"] = Dictionary(
         h.views.values.compactMap { view -> (String, String)? in
           guard let c = view as? UIControl, let name = c.accessibilityLabel, c.window === window
@@ -559,7 +553,8 @@ extension FrameObserver {
           throw NSError(domain: h.sessionError(), code: 1)
         }
         h.take()
-        guard h.views[node.node] === scroll, snapshot.node(node.node)?.generation == node.generation
+        guard h.views[node.node] === scroll,
+          h.snapshot?.node(node.node)?.generation == node.generation
         else {
           throw NSError(domain: "walk resize replaced the scroller", code: 1)
         }
@@ -570,10 +565,22 @@ extension FrameObserver {
             domain: "walk did not leave a publication awaiting acknowledgement", code: 1)
         }
         capture()
-        walk[checkpoint]["capturedBeforeAck"] = h.acknowledgement != nil
       }
+      walk[checkpoint]["pendingAck"] = h.acknowledgement != nil
       guard let captured = h.reports.pending[node.node] else {
         throw NSError(domain: "UIKit did not capture the scroll report", code: 1)
+      }
+      if mode == "retired" {
+        h.reports.pending[node.node] = nil
+        let replay = CFRunLoopObserverCreateWithHandler(
+          nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max
+        ) { [weak self, weak h] _, _ in
+          guard let h, h.acknowledgement == nil else { return }
+          self?.walk[checkpoint]["afterAck"] = true
+          h.reports.pending[node.node] = captured
+          h.flushReports()
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), replay, .commonModes)
       }
       walk[checkpoint]["scrollRevision"] = captured.target.revision
       walk[checkpoint]["scrollSession"] = captured.session
@@ -628,6 +635,15 @@ extension FrameObserver {
       report["callbackRevision"] = captured.target.revision
       report["offset"] = mainAxis(scroll).offset
       #if DEVELOPMENT
+        if h.seeded("portrait-scroll-target") {
+          var target = captured.target
+          target.revision = walk[checkpoint]["portraitRevision"] as! UInt64
+          h.reports.pending[port.node] = ScrollReport(
+            view: scroll, session: captured.session,
+            publicationGeneration: captured.publicationGeneration,
+            target: target, offset: captured.offset, maximum: captured.maximum,
+            interactive: captured.interactive, completed: captured.completed)
+        }
         if h.seeded("rotation-cancels-scroll-observer"), let observer = h.reports.observer {
           CFRunLoopObserverInvalidate(observer)
         }
@@ -745,8 +761,18 @@ extension FrameObserver {
   }
 
   #if NAV_POP_ACCEPTANCE
+    private final class RetiredPop: UINavigationController {
+      var original: UINavigationController?
+      weak var destination: UIViewController?
+      override var topViewController: UIViewController? { destination }
+    }
+
+    private var retiredPop: RetiredPop {
+      acceptanceObject(RetiredPop.self) { RetiredPop() }
+    }
+
     private func deliverRetiredPop(_ h: SessionView) throws -> [String: Any] {
-      guard let retired = retiredNavigation, let snapshot = h.snapshot,
+      guard let retired = retiredPop.original, let snapshot = h.snapshot,
         h.navigation.count == 1, let live = h.navigation.values.first, live !== retired,
         let previous = live.viewControllers.dropLast().last, live.topViewController !== previous
       else {
@@ -765,6 +791,11 @@ extension FrameObserver {
         h.navigationController(retired, willShow: previous, animated: true)
       #endif
       h.navigationController(retired, didShow: previous, animated: true)
+      if retired.topViewController !== previous {
+        // Exercise the outlet check with a matching top without reparenting the live page.
+        retiredPop.destination = previous
+        h.navigationController(retiredPop, didShow: previous, animated: true)
+      }
       var sample: [String: Any] = [
         "turnsBefore": turnsBefore, "revisionBefore": revisionBefore,
         "milliseconds": (CACurrentMediaTime() - start) * 1000,
@@ -779,6 +810,7 @@ extension FrameObserver {
   private func drive(
     _ step: [String: String], _ controller: ScreenController, _ h: SessionView, _ window: UIWindow
   ) throws {
+    changeCaptureTop(step, h)
     let outer = controller.presentedViewController
     if let extra = step["outer-insets"].flatMap(Double.init) {
       outer?.additionalSafeAreaInsets = .init(top: extra, left: 0, bottom: 2 * extra, right: 0)
@@ -792,7 +824,7 @@ extension FrameObserver {
         else {
           throw NSError(domain: "retired pop needs one outlet with a previous entry", code: 1)
         }
-        retiredNavigation = nav
+        retiredPop.original = nav
       }
       if step["retired-pop"] != nil {
         walk[walk.count - 1]["retiredPop"] = try deliverRetiredPop(h)
@@ -999,7 +1031,7 @@ extension FrameObserver {
             revision: snapshot.header.revision, node: node.node, generation: node.generation)
           for text in ["a", "ab"] {
             edit.text = text
-            h.dirtyFields[node.node] = text
+            h.dirtyFields[node.node] = (text, .input)
             var queued = false
             let accepted = Array(text.utf8).withUnsafeBufferPointer {
               exact_session_text(session, &target, shown.raw, $0.baseAddress, $0.count, &queued)
@@ -1050,22 +1082,7 @@ extension FrameObserver {
             let checkpoint = walk.count - 1
             undeliveredEdit { edit.insertText(held) }
             if step["deliver-held"] != nil { edit.sendActions(for: .editingChanged) }
-            if step["refocus-before-answer"] != nil {
-              guard edit.resignFirstResponder(), edit.becomeFirstResponder() else {
-                throw NSError(domain: "echo walk could not refocus the editor", code: 1)
-              }
-              edit.selectedTextRange = edit.textRange(
-                from: edit.endOfDocument, to: edit.endOfDocument)
-            }
-            walk[checkpoint]["beforeEcho"] = edit.text
-            walk[checkpoint]["postedBeforeEcho"] = h.postedRuns
-            DispatchQueue.main.async {
-              self.walk[checkpoint]["firstAnswerEditor"] = edit.text
-              self.walk[checkpoint]["firstAnswerModel"] = h.views.values.compactMap {
-                ($0 as? UILabel)?.text
-              }
-              .first { $0.hasPrefix("Model:") }
-            }
+            try observeEcho(h, edit, checkpoint, refocus: step["refocus-before-answer"])
           }
           if step["blur-before-answer"] != nil && !edit.resignFirstResponder() {
             throw NSError(domain: "echo walk could not blur the editor", code: 1)
@@ -1464,8 +1481,7 @@ extension FrameObserver {
         self.walk[checkpoint]["fullAtReopen"] =
           !self.postActivation(h, session, &probe) && h.sessionError().contains("QueueFull")
         h.dialogues.show(dialog.node)
-        self.walk[checkpoint]["reopened"] =
-          h.dialogues.controllers[dialog.node]?.presentingViewController != nil
+        self.walk[checkpoint]["reopenNode"] = dialog.node
         for _ in 0..<16 { h.runPosted() }
         #if DEVELOPMENT
           if h.seeded("dialog-retries-refused-retirement") {
@@ -1478,21 +1494,3 @@ extension FrameObserver {
     }
   #endif
 }
-
-#if NAV_POP_ACCEPTANCE
-  private final class RetiredNavigationBox {
-    var controller: UINavigationController?
-  }
-
-  extension FrameObserver {
-    var retiredNavigation: UINavigationController? {
-      get {
-        acceptanceObject(RetiredNavigationBox.self, create: RetiredNavigationBox.init).controller
-      }
-      set {
-        acceptanceObject(RetiredNavigationBox.self, create: RetiredNavigationBox.init).controller =
-          newValue
-      }
-    }
-  }
-#endif

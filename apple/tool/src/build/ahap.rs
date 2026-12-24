@@ -122,16 +122,12 @@ pub(super) fn validate(bytes: &[u8]) -> Result<Validation, String> {
     let Dictionary { data: ahap }: Dictionary<Ahap> =
         serde_json::from_slice(&json_for_validation(bytes))
             .map_err(|e| format!("invalid AHAP JSON: {e}"))?;
-    if ahap.version != 1.0 {
-        return Err("use AHAP Version 1.0".into());
-    }
-    if !ahap
+    reject_if!(ahap.version != 1.0 => "use AHAP Version 1.0");
+    reject_if!(!ahap
         .pattern
         .iter()
-        .any(|entry| matches!(entry, Entry::Event(_)))
-    {
-        return Err("add at least one Event to Pattern".into());
-    }
+        .any(|entry| matches!(entry, Entry::Event(_))) =>
+        "add at least one Event to Pattern".into());
     let mut result = Validation::default();
     for (i, entry) in ahap.pattern.into_iter().enumerate() {
         let check = match entry {
@@ -184,12 +180,9 @@ impl Control {
         ) {
             return Err(format!("unknown dynamic ParameterID {:?}", self.id));
         }
-        if !valid_timing(self.time, relative_time) {
-            return Err(format!("{} needs finite, nonnegative Time", self.id));
-        }
-        if !value.is_finite() {
-            return Err(format!("{} needs a finite ParameterValue", self.id));
-        }
+        reject_if!(!valid_timing(self.time, relative_time) =>
+            "{} needs finite, nonnegative Time", self.id);
+        reject_if!(!value.is_finite() => "{} needs a finite ParameterValue", self.id);
         Ok(())
     }
 }
@@ -198,9 +191,8 @@ impl Event {
     fn validate(self, result: &mut Validation) -> Result<(), String> {
         let kind = self.event_type.as_str();
         let duration = self.event_duration;
-        if !valid_timing(self.time, duration) {
-            return Err("use finite, nonnegative Time and EventDuration in seconds".into());
-        }
+        reject_if!(!valid_timing(self.time, duration) =>
+            "use finite, nonnegative Time and EventDuration in seconds");
         let has_duration = duration as f32 > 0.0;
         let audio = match kind {
             "HapticContinuous" if !has_duration || duration > 30.0 => {
@@ -220,9 +212,8 @@ impl Event {
                 .event_waveform_path
                 .filter(|s| !s.trim().is_empty())
                 .ok_or("set EventWaveformPath for AudioCustom")?;
-            if self.event_waveform_loop_enabled == Some(true) && !has_duration {
-                return Err("set a positive EventDuration for looping AudioCustom".into());
-            }
+            reject_if!(self.event_waveform_loop_enabled == Some(true) && !has_duration =>
+                "set a positive EventDuration for looping AudioCustom");
             result.waveforms.push(path);
         } else if self.event_waveform_path.is_some()
             || self.event_waveform_loop_enabled.is_some()
@@ -248,9 +239,8 @@ impl Event {
                 "Sustained" => true,
                 _ => false,
             };
-            if !valid || !(value as f32).is_finite() {
-                return Err(format!("invalid {kind} event parameter {id} = {value}"));
-            }
+            reject_if!(!valid || !(value as f32).is_finite() =>
+                "invalid {kind} event parameter {id} = {value}");
         }
         result.audio |= audio;
         Ok(())

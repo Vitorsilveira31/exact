@@ -8,6 +8,8 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 
+#[path = "admission_sites.rs"]
+mod admission_sites;
 #[path = "component_costs.rs"]
 mod component_costs;
 #[path = "component_locations.rs"]
@@ -21,6 +23,7 @@ mod selection_sites;
 #[path = "style_sites.rs"]
 mod style_sites;
 
+pub use admission_sites::binding_declarations;
 pub use component_locations::ComponentLocations;
 
 /// Whether an attribute writes paint rows alone (LLP 1122 D14): `set-row`
@@ -184,24 +187,6 @@ pub fn contract_revision_label(revision: &[u8; 32]) -> String {
 }
 
 impl SourceMap {
-    pub(crate) fn check_host_support(&self, target: &str) -> Result<(), Vec<CompileError>> {
-        let sites = self.unpruned().map_or(&self.sites, |(_, map)| &map.sites);
-        let (id, span, message) = match (sites.backdrop, sites.mouse_detail) {
-            (Some(span), _) if target != "web" => (
-                "lower-attr-tag", span,
-                format!("`{target}` cannot paint a dialog's `::backdrop`. Omit the part or target web."),
-            ),
-            (_, Some(span)) if !matches!(target, "web" | "macos") => (
-                "mouse-detail-target", span,
-                format!("`{target}` cannot distinguish clicks from keyboard or assistive presses. Omit `MouseEvent.detail` or target web or macOS."),
-            ),
-            _ => return Ok(()),
-        };
-        Err(vec![self.sources.resolve(
-            contract_lower::LowerError { id, message, span }.into(),
-        )])
-    }
-
     pub(crate) fn parts(&self) -> (&Sites, &Sources) {
         (&self.sites, &self.sources)
     }
@@ -283,10 +268,12 @@ impl SourceMap {
 
     /// Literal SVG image sources relative to the app, including missing files.
     pub fn bundled_svg_images(&self) -> impl Iterator<Item = &Path> {
-        self.graph_base.images.iter().map(|path| {
-            path.strip_prefix(self.compiled_app_root())
-                .expect("the source graph joins image paths to the app root")
-        })
+        self.graph_base.images.paths(self.compiled_app_root())
+    }
+
+    /// A direct image source requires a drawable file when present.
+    pub fn is_direct_svg_image(&self, path: &Path) -> bool {
+        self.graph_base.images.direct(path)
     }
 
     /// Resolve the source graph from this compilation's already-loaded sources and design
@@ -384,7 +371,7 @@ impl SourceMap {
         Some((self.sources.path(span), text, span))
     }
 
-    /// The `detents` fields of modal routes in the admission map.
+    /// The selected detent fields of modal routes in the admission map.
     pub fn modal_detents(&self) -> impl Iterator<Item = (&Path, &str, Span)> {
         self.sites
             .modal_detents
@@ -707,6 +694,56 @@ impl SourceMap {
             .events
             .get(&(node as u32, event as u32))?;
         Some((self.sources.path(span), span))
+    }
+
+    /// Resolve one admission site, falling back to the declaring node when
+    /// the attribute span is absent. Callers expand shared bindings and calls.
+    fn admission_source(
+        &self,
+        plan: &exact_plan::Plan,
+        site: exact_core_plan::AdmissionSite,
+    ) -> Option<(&Path, Span)> {
+        use exact_core_plan::AdmissionSite::*;
+        let (node, source) = match site {
+            NodeBinding(node, id) => {
+                let b = plan.binding(id);
+                (node, self.binding_source(node.0 as usize, b.kind, b.id))
+            }
+            Handler(node, id) => (
+                node,
+                self.handler_source(node.0 as usize, plan.handler(id).event),
+            ),
+            Node(node) => (node, None),
+            Resource(id) => return self.resource_source(id),
+            Binding(_) | ModuleSource(_) | Send(_) => return None,
+        };
+        source.or_else(|| {
+            self.node(node.0 as usize)
+                .map(|(file, (start, _))| (file, start))
+        })
+    }
+
+    /// Calls of a node's enclosing components, including uses of a shared body.
+    pub fn node_calls<'a>(
+        &'a self,
+        plan: &'a exact_plan::Plan,
+        node: usize,
+    ) -> impl Iterator<Item = (&'a Path, Span)> {
+        let mut site = self.sites.nodes.get(node).map(|n| n.instance);
+        let inline = std::iter::from_fn(move || {
+            let instance = &self.sites.instances[site? as usize];
+            site = instance.parent;
+            instance.span
+        });
+        let shared = self.node_component(node).into_iter().flat_map(move |def| {
+            self.sites
+                .component_uses
+                .iter()
+                .filter_map(move |&(span, id)| (plan.component_use(id).def == def).then_some(span))
+        });
+        inline
+            .chain(shared)
+            .map(|span| (self.sources.path(span), span))
     }
 
     /// The shared definition holding the plan node, when its component was compiled once.

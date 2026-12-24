@@ -54,7 +54,10 @@ pub(in crate::desktop) fn channels(
     let (frames, pages) = unbounded();
     let (input, events) = mpsc::channel();
     let channels = worker::Channels {
+        opening: None,
+        open_web: Box::new(|_| panic!("unexpected web link")),
         scale: 1,
+        whole: false,
         drain_on_close: true,
         system: Default::default(),
         entry,
@@ -111,7 +114,7 @@ fn launch(
         let font = text::Font {
             row: 20.,
             round: true,
-            description: "Sans 12".into(),
+            theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
         run(
             store,

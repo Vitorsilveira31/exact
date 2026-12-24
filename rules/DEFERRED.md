@@ -27,6 +27,9 @@ Without one of the two, a reviewer refuses the change.
 
 ## Platforms
 
+- **Image alternatives** (LLP 1172.024 V11). During the beta only the web
+  refuses an image without a text alternative or a declaration of decoration.
+  Apply the same refusal on every host after the beta.
 - **watchOS and tvOS app hosts.** They follow the beta. Keep shared code compiling
   where it compiles today. The owner waiver of 2026-12-13 permits only the
   watchOS counter and tvOS scorekeeper to use the shared runtime without a shipping app,
@@ -99,6 +102,10 @@ Without one of the two, a reviewer refuses the change.
 
 ## Authoring and verification
 
+- **Refusing unnamed dialogs on non-web hosts** (LLP 1172.024 V11).
+  Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
+  roles (LLP 1172.011 E6). Extend the check to each other host once its
+  accessibility tree confirms which attributes and alert titles supply a name.
 - **Compile-time selection of `page.platform` branches** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
   Both arms remain subject to target admission in the beta. Reopen selection
   after beta once every reader shares one resolved tree, both arms pass the
@@ -112,17 +119,22 @@ Without one of the two, a reviewer refuses the change.
   unlinked substrate reads wait until every seeded real-world defect class fails closed on the
   shipped paths (D7).
 
+- **Android linked expression records** (LLP 1172.014 E2, E7). The beta waiver covers only the iOS release producer and its build-specific update check.
+
 ## Packages
 
 - **Push registration events for app-owned modules** are deferred to 1.0. Until then, iOS, macOS and Android refuse `requires notifications.push` on selected app-owned modules (LLP 1209.003 D2).
-- **More than the beta's packages.** The beta ships the locked 13 consumer-derived packages
+- **More than the beta's packages.** The beta ships the locked 14 consumer-derived packages
   ([LLP 1209.003](../llp/1209.003-beta-packages-lifecycle-and-external-distribution.rfc.md) D1,
   amending LLP 1207 D5), each qualified on the web, iOS and Android on a device (or an explicit
   schema-declared refusal on the web). Any additional beta package requires a recorded trade or
   waiver. A package directory that is a schema and a reducer double with no native code is not a
-  package. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
+  package. The owner waiver of 2026-12-23 admits `@exact/in-app-browser` for
+  the food log's source links. Last commit holding the 49 retired schema-only stub package directories: `700ac3ab9`.
 
-## Recorded beta waivers (2026-12-04, amended 2026-12-20)
+## Recorded beta waivers (2026-12-04, amended 2026-12-23)
+
+- **`@exact/maps`** (LLP 1172.008.000 §3.6, owner waiver 2026-12-23). The places directory can set the MapKit camera and read settled bounds on iOS and macOS.
 
 - **Web workspace routes** (LLP 1172.011 §1, LLP 1212.002 D3). The panel
   granted a narrow beta waiver on 2026-12-19 pending owner ratification.
@@ -154,6 +166,15 @@ Without one of the two, a reviewer refuses the change.
   profile. Shop’s native modules are the beta consumer. Physical iPhone
   verification is pending. Account access, automatic provisioning, device
   registration and installation remain outside this waiver.
+
+- **HTTP from a stateless TypeScript mutation** (LLP 1209.001 D1).
+  The owner waiver of 2026-12-23 covers text, headers and binary bodies
+  on iOS and macOS. A Contract action may `send` a
+  non-durable mutation whose TypeScript source uses `exact:http` only
+  for origins in the app's `net.fetch` grants. The engine never retries
+  the write automatically. The waiver ends when an actor can own request
+  issuance and recovery. Move the same `exact:http` import into the actor
+  and app code that reconciles before retrying will keep working.
 
 - **One TypeScript data actor per session between navigation resets** (LLP 1192 D1,
   LLP 1209.001 D1). The panel granted this beta waiver on 2026-12-19,
@@ -259,7 +280,7 @@ Without one of the two, a reviewer refuses the change.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
-  Qualify macOS independently. Keep the thirteen standard packages locked
+  Qualify macOS independently. Keep the standard package roster locked
   and require separate service and view evidence on each app host.
 
 - **Native Windows app host and its checks** ([LLP 1197](../llp/1197-the-windows-host-in-exact3.rfc.md),
@@ -272,6 +293,18 @@ Without one of the two, a reviewer refuses the change.
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
 
+- **Web exit animations and layout transitions** (LLP 1172.012 E4). Under
+  the owner’s delegation, the panel issued a beta waiver pending owner
+  ratification. During the beta, the web publisher accepts
+  `-exact-exit-animation` and `-exact-layout-transition` on ordinary
+  elements. The web does not play these declarations. A node with an exit is
+  removed at once and a layout change is immediate. The declarations keep
+  their layout consequences as on every host. A node with either effect is a
+  containing block for absolutely positioned descendants. For example, a
+  default button with a layout transition or a color-changing exit is drawn
+  by Exact instead of by the platform. Only the motion is missing. The waiver
+  closes when web playback lands.
+
 - **Web dialog backdrop colors** (LLP 1207 D8, LLP 1172.011 E6). The panel
   granted this waiver on 2026-12-19, pending owner ratification. A dialog
   editor can use the panel’s typed colors in `::backdrop`, inline or in a
@@ -279,8 +312,9 @@ Without one of the two, a reviewer refuses the change.
   backdrop painting remains deferred.
 
 - **Sites sharing a web origin** (LLP 1172.011 E6). The panel granted a beta
-  waiver on 2026-12-19 pending owner ratification. It covers only root-relative
-  links under `web_routes.external_paths`. Local query rules stay unchanged.
+  waiver on 2026-12-19 and extended it on 2026-12-20 pending owner
+  ratification. It covers root-relative links under `web_routes.external_paths`
+  or matching `web_routes.external_exact`. Local query rules stay unchanged.
 
 - **Web editor controls** (owner waiver, LLP 1172.011). The web host may draw authored keyboard
   outlines on native checkboxes, ranges and selects, position opt-in tooltips on resize and

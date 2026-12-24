@@ -3,7 +3,26 @@ use exact_macos::{admit_plan, build::compile_app_plan};
 use std::{fs, path::Path};
 
 #[test]
-fn seeded_ibex_admission_requires_compilable_code_and_an_unambiguous_carrier() {
+fn seeded_ibex_admission_refuses_a_missing_or_ambiguous_carrier() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-fixture/data");
+    let (plan, _) = compile_app_plan(&fixture).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let refusal = |origin| {
+        let refusals = admit_plan(&plan, dir.path(), origin).unwrap_err();
+        refusals[0].message.clone()
+    };
+    assert!(refusal(false).contains("Missing app.ts for countLetters"));
+    fs::copy(fixture.join("app.ts"), dir.path().join("app.ts")).unwrap();
+    assert!(refusal(true).contains("Origin collections cannot run an app.ts"));
+    let settings = r#"{"host":{"macos":{"store":true}}}"#;
+    fs::write(dir.path().join("app.json"), settings).unwrap();
+    assert!(refusal(false).contains("requires store.rs"));
+    fs::write(dir.path().join("store.rs"), "").unwrap();
+    assert!(refusal(false).contains("host.macos.storeSources"));
+}
+
+#[test]
+fn seeded_ibex_admission_requires_compilable_code() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web-fixture/data");
     let (plan, _) = compile_app_plan(&fixture).unwrap();
     if !has_ts_tools() {
@@ -14,7 +33,6 @@ fn seeded_ibex_admission_requires_compilable_code_and_an_unambiguous_carrier() {
     admit_plan(&plan, &fixture, false).expect("accept app.ts data fixture");
     let dir = tempfile::tempdir().unwrap();
     let check = || admit_plan(&plan, dir.path(), false);
-    assert!(check().is_err(), "do not launch with unanswered calls");
     let src = dir.path().join("app.ts");
     fs::write(&src, "export function countLetters(").unwrap();
     assert!(check().is_err());
@@ -22,13 +40,6 @@ fn seeded_ibex_admission_requires_compilable_code_and_an_unambiguous_carrier() {
     assert!(check().unwrap_err()[0].message.contains("countLetters"));
     fs::copy(fixture.join("app.ts"), &src).unwrap();
     check().unwrap();
-    assert!(admit_plan(&plan, dir.path(), true).is_err());
-    fs::write(
-        dir.path().join("app.json"),
-        r#"{"host":{"macos":{"store":true}}}"#,
-    )
-    .unwrap();
-    assert!(check().is_err());
 }
 
 #[test]
@@ -58,7 +69,14 @@ fn seeded_mac_uses_one_carrier_only_for_app_sources() {
             assert_eq!(header.contains("exact_mac_calls_pump"), expected);
             assert_eq!(swift.contains("MacCalls.start("), expected);
             assert_eq!(swift.contains("app.ibc"), expected);
+            assert!(!header.contains("exact_http_sender_install"));
             if expected {
+                assert!(swift.contains("func installIbexHTTP"));
+                let mut http = selected.clone();
+                http.archive_plan.app_http = true;
+                let (linked, code) = emit_links(&http);
+                assert!(linked.contains("exact_http_sender_install"));
+                assert!(!code.contains("func installIbexHTTP"));
                 assert!(!selected.no_std);
             }
         }
@@ -228,21 +246,20 @@ fn seeded_store_package_must_be_the_apps_own_library() {
     assert!(check().unwrap_err()[0].message.contains("library"));
 }
 
-#[test]
-fn seeded_mixed_store_and_typescript_must_partition_the_plan() {
-    let root = tempfile::tempdir().unwrap();
-    let app = root.path();
-    let plan = contract::compile(
-        r#"component App:
+const MIXED: &str = r#"component App:
   resource read = loadNote() as shape string
   resource count = countLetters("word") as shape number
   view:
     column:
       text read
       text `${count}`
-"#,
-    )
-    .unwrap();
+"#;
+
+#[test]
+fn seeded_store_sources_must_partition_the_plan() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path();
+    let plan = contract::compile(MIXED).unwrap();
     let mut config = exact_macos::MacosAppConfig::defaults_for("letters");
     config.store = true;
     let build = |config: &exact_macos::MacosAppConfig| {
@@ -252,20 +269,35 @@ fn seeded_mixed_store_and_typescript_must_partition_the_plan() {
     assert_eq!(build(&config).unwrap(), None);
     config.store_sources = vec!["loadNote".to_owned()];
     assert!(build(&config).unwrap_err().contains("countLetters"));
+    fs::write(app.join("app.ts"), "").unwrap();
+    for invalid in [vec![], vec!["wrong"], vec!["loadNote", "countLetters"]] {
+        let mut bad = config.clone();
+        bad.store_sources = invalid.into_iter().map(String::from).collect();
+        assert!(build(&bad).unwrap_err().contains("storeSources"));
+    }
+}
+
+#[test]
+fn seeded_mixed_store_and_typescript_must_partition_the_plan() {
+    if !has_ts_tools() {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path();
+    let plan = contract::compile(MIXED).unwrap();
+    let mut config = exact_macos::MacosAppConfig::defaults_for("letters");
+    config.store = true;
+    config.store_sources = vec!["loadNote".to_owned()];
+    let build = |config: &exact_macos::MacosAppConfig| {
+        exact_macos::calls::compile(&plan, app, config, false, true)
+    };
+    fs::write(app.join("store.rs"), "").unwrap();
     let ts = app.join("app.ts");
     fs::write(
         &ts,
         "export function countLetters(text: string) { return text.length; }",
     )
     .unwrap();
-    for invalid in [vec![], vec!["wrong"], vec!["loadNote", "countLetters"]] {
-        let mut bad = config.clone();
-        bad.store_sources = invalid.into_iter().map(String::from).collect();
-        assert!(build(&bad).unwrap_err().contains("storeSources"));
-    }
-    if !has_ts_tools() {
-        return;
-    }
     assert_eq!(evaluate(&plan, build(&config).unwrap().unwrap()), 5.);
     fs::write(
         &ts,
@@ -510,4 +542,110 @@ fn cold_protocol_link_reaches_the_routed_provider() {
     let app = tempfile::tempdir().unwrap();
     local_fixture::cold_route(app.path(), "macos");
     exercise(app, None, false);
+}
+
+#[cfg(target_os = "macos")]
+use serde_json::{json, Value};
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+#[path = "../../../apple/tool/tests/carrier/server.rs"]
+mod server;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a release app and opens an AppKit window"]
+fn the_list_worker_reports_a_lost_write_without_retrying() {
+    use std::time::Duration;
+    let mut server = server::Server::new();
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  state rows = range(80)
+  mutation saved as shape string
+  action go:
+    send saved = save()
+  task start mount:
+    after(100, go)
+  view:
+    column:
+      text match saved { case some(t) => t, case none => "pending" }
+      list virtualized=true listStyle="none" width=240 height=160 estimated-item-height=40:
+        for i in rows key=`row-${i}`:
+          row height=40:
+            text `Item ${i}`
+"#,
+    )
+    .unwrap();
+    let origin = &server.origin;
+    let cases = [
+        ("POST", "item"),
+        ("PUT", "item"),
+        ("DELETE", "item"),
+        ("PATCH", "item"),
+        ("PUT", ""),
+        ("DELETE", ""),
+        ("GET", ""),
+        ("HEAD", ""),
+        ("OPTIONS", ""),
+    ];
+    let mut expected = Vec::new();
+    let mut source = format!(
+        r#"import {{ fetch }} from "exact:http";
+export const grants = "net.fetch {origin}";
+export function save(): string {{
+"#
+    );
+    for (method, body) in cases {
+        expected.push(("/save".to_owned(), json!(method), json!(body.as_bytes())));
+        expected.push((format!("/error/{method}"), json!("GET"), json!([])));
+        source.push_str(&format!(
+            r#"  try {{ return fetch("{origin}/save", "{method}", "{body}"); }}
+  catch {{ fetch("{origin}/error/{method}"); }}
+"#
+        ));
+    }
+    source.push_str("  return 'saved';\n}");
+    fs::write(app.path().join("app.ts"), source).unwrap();
+    let (plan, _) = compile_app_plan(app.path()).unwrap();
+    let config = exact_macos::MacosAppConfig::load(app.path()).unwrap();
+    assert!(exact_macos::build::select_for_plan(&plan, &config, true).worker_engine);
+    let product = exact_macos::build_app(
+        app.path(),
+        &exact_macos::MacosBuildOptions {
+            unsigned: true,
+            release: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let mut child = std::process::Command::new(&product.executable)
+            .arg("--exact-background")
+            .spawn()
+            .unwrap();
+        let mut calls = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while let Some((path, mut socket)) =
+            server.next_within(deadline.saturating_duration_since(std::time::Instant::now()))
+        {
+            let request = server.received.last().unwrap();
+            calls.push((
+                path.clone(),
+                request["method"].clone(),
+                request["body"].clone(),
+            ));
+            if path.starts_with("/error/") {
+                server::Server::answer(&mut socket, 200, b"saved");
+                if path == expected.last().unwrap().0 {
+                    break;
+                }
+            }
+        }
+        if child.try_wait().unwrap().is_none() {
+            child.kill().unwrap();
+        }
+        child.wait().unwrap();
+        assert_eq!(calls, expected);
+    }
 }

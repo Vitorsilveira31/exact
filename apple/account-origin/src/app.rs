@@ -2,7 +2,7 @@
 //! immediately, even if the worker is still finishing its last call.
 use crate::carrier::{Completion, Inbox};
 use exact_auth_door::{AccountEngine, DoorCapability};
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
+use exact_engine_api::{Call, CallFailure, CallFailureKind, Engine, Reply};
 use exact_js_ibex::IbexAppCarrier;
 use exact_plan::Plan;
 use std::sync::{mpsc, Arc, Weak};
@@ -95,16 +95,12 @@ impl App {
                         break;
                     }
                     let call = job.call.as_ref().unwrap();
+                    let kind = AccountEngine::info(call.capability.engine()).kind();
                     let reply = match &mut carrier {
                         #[cfg(feature = "account-files")]
-                        Ok(runtime) => crate::files::call(
-                            runtime,
-                            &call.source,
-                            &call.args,
-                            job.files.as_ref(),
-                        ),
+                        Ok(runtime) => crate::files::call(runtime, call, kind, job.files.as_ref()),
                         #[cfg(not(feature = "account-files"))]
-                        Ok(runtime) => runtime.call_reply(&call.source, &call.args),
+                        Ok(runtime) => runtime.answer(call, kind),
                         Err(why) => failure(why),
                     };
                     if let Some(queue) = job.reply.upgrade() {

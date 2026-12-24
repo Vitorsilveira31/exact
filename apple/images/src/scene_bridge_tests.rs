@@ -30,7 +30,10 @@ fn companion_moves_text_and_preserves_every_shared_side() {
     }
     let text = core.sides.texts[&1].1.as_ptr();
     let expected = serde_json::to_value(&core.sides).unwrap();
-    let shown = convert_tables(core, vec![], &[], true);
+    let borrowed = core::project_image_tables!(&core, scene, borrow);
+    let moved = core::project_image_tables!(core, scene);
+    assert_eq!(borrowed, moved);
+    let shown = with_image_rows(moved, vec![], &[], true);
     assert_eq!(shown.items.len(), core::Kind::SPELLINGS.split(' ').count());
     for (item, name) in shown.items.iter().zip(core::Kind::SPELLINGS.split(' ')) {
         assert_eq!(scene::Kind::of(item.node.kind).unwrap().name(), name);
@@ -42,4 +45,16 @@ fn companion_moves_text_and_preserves_every_shared_side() {
         assert_eq!(&actual[name], rows, "{name}");
     }
     assert_eq!(shown.sides.texts[&1].1.as_ptr(), text, "copied text");
+}
+
+impl CoreImageScene {
+    pub(crate) fn retained_text(&self) -> Vec<*const u8> {
+        let tables = self.producer.inner.acknowledged_tables().unwrap();
+        tables
+            .sides
+            .texts
+            .values()
+            .map(|(_, text)| text.as_ptr())
+            .collect()
+    }
 }

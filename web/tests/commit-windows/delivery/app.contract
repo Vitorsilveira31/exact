@@ -37,6 +37,6 @@ component App:
         text "Bottom" height=600 min-height=600 testId="bottom"
       text `${pending(answer)}` testId="pending"
       text `${rejected}` testId="failed"
-      dialog id="confirm" testId="dialog":
+      dialog id="confirm" aria-label="Confirm" testId="dialog":
         text "Confirm"
       text (requested && !pending(answer) ? `${range(answer.divisor - 1).length}` : "Waiting") testId="last"

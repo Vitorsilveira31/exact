@@ -74,7 +74,7 @@ component History:
       text `${blurred}` testId="blurred"
       text `${focused}` testId="focused"
       text top(nav).url role="heading" testId="route"
-      dialog id="notice" testId="notice":
+      dialog id="notice" aria-label="Notice" testId="notice":
         input focus=dialogFocus autofocus=true aria-label="First modal field" testId="dialog-field"
         button commandfor="notice" command="close" testId="close":
           text "Close"

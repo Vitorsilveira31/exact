@@ -51,9 +51,9 @@ component App:
         if extra:
           text "Extra" testId="extra"
         text "Cursor" testId="cursor"
-      dialog id="confirm" testId="dialog":
+      dialog id="confirm" aria-label="Confirm" testId="dialog":
         text "Confirm"
-      dialog id="second" testId="dialog2":
+      dialog id="second" aria-label="Second" testId="dialog2":
         text "Second"
       if editor:
         column height=64 overflow-y="scroll" testId="pane":

@@ -131,6 +131,22 @@ fn an_unlinked_host_refuses_both_reveals_before_first_paint() {
 }
 
 #[cfg(any(exact_list_reveals, exact_field_commands))]
+fn refuse_delivery(session: &mut Session) {
+    let exact_android::flight::FlightState::InFlight {
+        flight_seq,
+        revision,
+        generation,
+        ..
+    } = session.flight_state()
+    else {
+        panic!("missing flight")
+    };
+    assert!(!session.acknowledge_delta(flight_seq + 1, revision, generation));
+    assert!(!session.refuse_delta(flight_seq + 1, revision, generation));
+    assert!(session.refuse_delta(flight_seq, revision, generation));
+}
+
+#[cfg(any(exact_list_reveals, exact_field_commands))]
 fn press(session: &mut Session, scene: &wire::Mirror, name: &str) {
     let id = scene.by_test_id(name).unwrap();
     assert!(session.press(scene.revision, id, scene.nodes[&id].generation, 1));
@@ -267,17 +283,7 @@ fn a_refused_mounted_row_command_is_not_replayed_on_recovery() {
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
     press(&mut session, &scene, "restore");
     scene.apply(session.take_delta().unwrap());
-    let exact_android::flight::FlightState::InFlight {
-        flight_seq,
-        revision,
-        generation,
-        ..
-    } = session.flight_state()
-    else {
-        panic!("missing flight")
-    };
-    assert!(!session.refuse_delta(flight_seq + 1, revision, generation));
-    assert!(session.refuse_delta(flight_seq, revision, generation));
+    refuse_delivery(&mut session);
     let frame = scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert!(frame.whole && scene.reveals.is_empty());
 }
@@ -292,6 +298,8 @@ const SEARCH: &str = r#"component App:
     focus("query")
   action reset:
     blur()
+    blur("missing")
+    blur("query")
     focus("query")
   view:
     column:
@@ -302,17 +310,19 @@ const SEARCH: &str = r#"component App:
 "#;
 
 #[test]
-fn unsupported_field_commands_cannot_target_a_different_editor() {
-    for command in [r#"blur("query")"#, "focus()", r#"focus("query", true)"#] {
-        let source = SEARCH.replace("blur()", command);
-        let error = boot_app(&source).err().expect("unsupported field command");
-        assert!(error.contains("blur()"), "{command}: {error}");
+fn a_valid_focus_cannot_mask_an_invalid_command_in_the_same_action() {
+    let valid = r#"focus("query")"#;
+    for command in [
+        "focus()",
+        r#"blur("query", true)"#,
+        r#"focus("query", true)"#,
+    ] {
+        let source = SEARCH.replacen(valid, &format!("{command}\n    {valid}"), 1);
+        let plan = contract::compile(&source).unwrap();
+        let check = |error: String| assert!(error.contains("blur()"), "{command}: {error}");
+        check(boot_plan(&plan).err().expect("invalid field command"));
         #[cfg(all(exact_native, exact_android_canvas))]
-        {
-            let plan = contract::compile(&source).unwrap();
-            let error = exact_core_link::emit(&plan).unwrap_err();
-            assert!(error.contains("blur()"), "{command}: {error}");
-        }
+        check(exact_core_link::emit(&plan).unwrap_err());
     }
 }
 
@@ -325,7 +335,9 @@ fn an_unlinked_host_refuses_field_commands() {
 
 #[cfg(exact_field_commands)]
 #[test]
-fn focus_reaches_the_projected_editor_once_with_or_without_a_scene_change() {
+fn field_commands_deliver_only_live_editors_in_order() {
+    #[cfg(all(exact_native, exact_android_canvas))]
+    exact_core_link::emit(&contract::compile(SEARCH).unwrap()).unwrap();
     let mut session = boot_app(SEARCH).unwrap();
     let mut scene = wire::Mirror::default();
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
@@ -342,18 +354,11 @@ fn focus_reaches_the_projected_editor_once_with_or_without_a_scene_change() {
     press(&mut session, &scene, "reset");
     let frame = scene.apply(session.take_delta().unwrap());
     assert_eq!(frame.encoded, 0);
-    assert_eq!(scene.reveals, [[0, 4, 0, 0, 0, 0], focus]);
-    let exact_android::flight::FlightState::InFlight {
-        flight_seq,
-        revision,
-        generation,
-        ..
-    } = session.flight_state()
-    else {
-        panic!("missing editor command")
-    };
-    assert!(!session.acknowledge_delta(flight_seq + 1, revision, generation));
-    assert!(session.refuse_delta(flight_seq, revision, generation));
+    assert_eq!(
+        scene.reveals,
+        [[0, 4, 0, 0, 0, 0], [editor, 4, 0, 0, 0, 0], focus]
+    );
+    refuse_delivery(&mut session);
     let frame = scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert!(frame.whole && scene.reveals.is_empty());
 }
@@ -495,17 +500,7 @@ fn neither_a_refused_dialog_revision_nor_a_refused_command_tail_replays_focus() 
             let query = scene.any_by_test_id("query")[0];
             assert_eq!(scene.reveals, [[query, 3, 0, 0, 0, 0]]);
         }
-        let exact_android::flight::FlightState::InFlight {
-            flight_seq,
-            revision,
-            generation,
-            ..
-        } = session.flight_state()
-        else {
-            panic!("missing flight")
-        };
-        assert!(!session.refuse_delta(flight_seq + 1, revision, generation));
-        assert!(session.refuse_delta(flight_seq, revision, generation));
+        refuse_delivery(&mut session);
         assert!(focus_surfaces(&mut session, &mut scene).is_empty());
     }
 }

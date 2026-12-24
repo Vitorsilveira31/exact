@@ -4,7 +4,9 @@
 //! out: the last of `overflow`, `overflow-x` and `overflow-y` wins per axis,
 //! and beside a scrolling axis, `visible` computes to `auto` and `clip`
 //! computes to `hidden`.
+use crate::values::style_input;
 use contract_syntax::{Attr, Expr};
+use exact_kernel_style::NodeType;
 
 /// One way the rows can come out: each axis's computed value, `None` where
 /// a computed expression decides it.
@@ -14,6 +16,29 @@ type Case<'a> = (Option<&'a str>, Option<&'a str>);
 /// the literal arms of a choice (`?:`, `match`, `let`), an arm's two axes
 /// kept together.
 pub(crate) struct Overflow<'a>(Vec<Case<'a>>);
+
+/// A lone hidden axis can make its neighbour compute to auto. Only declared
+/// scrolling on every branch requests a native scroll view.
+pub(crate) fn record_scroll_box(
+    sites: &mut crate::Sites,
+    id: exact_plan::NodesId,
+    tag: &crate::tags::Tag,
+    attrs: &[Attr],
+) {
+    if requests_scroll(tag, attrs) {
+        sites.scroll_boxes.push(id);
+    }
+}
+
+fn requests_scroll(tag: &crate::tags::Tag, attrs: &[Attr]) -> bool {
+    let scrolls = |value| matches!(value, Some("auto" | "scroll"));
+    tag.node_type == NodeType::View
+        && tag.fixed_props.is_empty()
+        && attrs.iter().any(|a| a.name.starts_with("overflow"))
+        && Overflow::declared(attrs, "visible", style_input)
+            .into_iter()
+            .all(|(x, y)| scrolls(x) || scrolls(y))
+}
 
 /// A literal `overflow`'s x and y values: `"hidden auto"` is x hidden and y
 /// auto, one value is both axes'.
@@ -40,7 +65,11 @@ fn arms(e: &Expr) -> Option<Vec<Option<&str>>> {
 impl<'a> Overflow<'a> {
     /// The rows `attrs` declare, over `y`: a scroller's `scroll`, else
     /// `visible` (x is `visible`).
-    pub(crate) fn of(attrs: impl IntoIterator<Item = &'a Attr>, y: &'a str) -> Self {
+    fn declared(
+        attrs: impl IntoIterator<Item = &'a Attr>,
+        y: &'a str,
+        input: impl Fn(&'a Expr) -> &'a Expr,
+    ) -> Vec<Case<'a>> {
         let mut cases: Vec<Case<'a>> = vec![(Some("visible"), Some(y))];
         for a in attrs {
             let (to_x, to_y) = match a.name.as_str() {
@@ -49,7 +78,7 @@ impl<'a> Overflow<'a> {
                 "overflow-y" | "overflowY" => (false, true),
                 _ => continue,
             };
-            let Some(arms) = arms(&a.value) else {
+            let Some(arms) = arms(input(&a.value)) else {
                 for case in &mut cases {
                     if to_x {
                         case.0 = None;
@@ -75,13 +104,19 @@ impl<'a> Overflow<'a> {
             }
             cases = next;
         }
+        cases
+    }
+
+    pub(crate) fn of(attrs: impl IntoIterator<Item = &'a Attr>, y: &'a str) -> Self {
         let computed = |v: Option<&'a str>, other: Option<&str>| match (v, other) {
             (Some("visible"), Some(o)) if !matches!(o, "visible" | "clip") => Some("auto"),
             (Some("clip"), Some(o)) if !matches!(o, "visible" | "clip") => Some("hidden"),
             _ => v,
         };
         Overflow(
-            cases
+            // Only node selection inspects enum arguments. Admission keeps
+            // a prop unresolved so it cannot imply a second scrolling axis.
+            Self::declared(attrs, y, std::convert::identity)
                 .into_iter()
                 .map(|(x, y)| (computed(x, y), computed(y, x)))
                 .collect(),
@@ -231,6 +266,17 @@ mod tests {
         let mixed = [row("overflow", choice("hidden visible", "hidden"))];
         assert!(Overflow::of(&mixed, "visible").may_scroll());
         assert_eq!(Overflow::of(&mixed, "visible").scrolls_y(), None);
+    }
+
+    #[test]
+    fn only_plain_boxes_that_always_scroll_request_a_scroll_view() {
+        let requests =
+            |name, attrs: &[Attr]| requests_scroll(&crate::tags::tag(name).unwrap(), attrs);
+        let always = row("overflow-x", choice("auto", "scroll"));
+        let sometimes = row("overflow-x", choice("auto", "hidden"));
+        assert!(!requests("row", &[sometimes]));
+        assert!(requests("row", &[always]));
+        assert!(!requests("dialog", &[row("overflow", lit("auto"))]));
     }
 
     /// A computed axis: beside a known non-`visible` one it may scroll; a

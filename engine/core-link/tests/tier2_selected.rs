@@ -1,6 +1,54 @@
 //! Per-plan Tier-2 driver selection and shared Tier-2 promotion checks (`LLP 1236.000` D1).
 
 #[test]
+fn android_selects_layout_pan_only_for_a_plan_with_a_listener() {
+    use std::io::Write;
+    struct PlanFile(std::path::PathBuf);
+    impl Drop for PlanFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!("android-pan-{}-{stamp}.plan", std::process::id());
+    for (body, expected) in [
+        ("text \"Hello\"", "0"),
+        ("view touch-action=\"pan-y\"", "0"),
+        ("view pan=moveBy", "1"),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state x = 0
+  action moveBy(dx: number, dy: number):
+    x = x + dx
+  view:
+    {body}
+"#
+        ))
+        .unwrap();
+        let path = std::env::temp_dir().join(&name);
+        let mut file = std::fs::File::create_new(&path).unwrap();
+        let scratch = PlanFile(path);
+        file.write_all(&plan.encode()).unwrap();
+        drop(file);
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .arg("--has-pan")
+            .arg(&scratch.0)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(
+            String::from_utf8(run.stdout).unwrap().trim(),
+            expected,
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn rotation_keeps_its_presenter_across_tiers_and_development_builds() {
     use exact_core_link as link;
     use exact_core_plan::AdmissionHost;
@@ -720,6 +768,28 @@ fn inline_paragraphs_select_android_spans_without_promoting_plain_text() {
 }
 
 #[test]
+fn only_regions_in_paragraphs_select_inline_admission() {
+    use exact_core_plan::{regions_with, Links};
+    let source = include_str!("fixtures/products/branch.contract");
+    let ordinary = contract::compile(source).unwrap();
+    let inline = contract::compile(&source.replace("    view:", "    text:")).unwrap();
+    for (plan, selected) in [(&ordinary, false), (&inline, true)] {
+        let emitted = exact_core_link::emit(plan).unwrap();
+        assert_eq!(emitted.contains(".with_paragraphs"), selected);
+        let links = Links {
+            regions: Some(regions_with::<0>()),
+            ..exact_core_link::DYNAMIC
+        };
+        let missing = links.admit(plan).unwrap().missing;
+        assert_eq!(
+            missing.contains_key("regions.container"),
+            selected,
+            "{missing:?}"
+        );
+    }
+}
+
+#[test]
 fn local_region_variables_keep_their_edge_and_owner() {
     let source = r#"
 component App
@@ -1323,4 +1393,77 @@ fn custom_font_stacks_write_escaped_names_and_faces_into_one_buffer() {
         br#"{"stacks":{"8":["A\"B","serif"],"9":["A\"B"]},"faces":{"A\"B":[{"source":"assets/b.ttf","weight":300,"weightMax":700,"italic":true}]}}"#
     );
     assert_eq!(count, 1);
+}
+
+#[test]
+fn grouped_list_bottom_in_a_class_choice_links_on_both_apple_hosts() {
+    use exact_core_plan::AdmissionHost;
+
+    let computed = "style Partial = Normal with:\n  padding-bottom=(6 + 6)";
+    for (style, choice) in [
+        ("style Flush:\n  padding-bottom=0", "flush ? Flush : Normal"),
+        (computed, "flush ? Partial : Normal"),
+        (computed, "flush ? Normal : Partial"),
+    ] {
+        let source = format!(
+            r#"
+style Normal:
+  background-color="white"
+{style}
+component App:
+  state flush = false
+  view:
+    list listStyle="grouped" class=({choice}):
+      section:
+        row height=52
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        for (host, units) in [(AdmissionHost::UIKit, 20 * 64), (AdmissionHost::AppKit, 0)] {
+            let (code, _) = exact_core_link::emit_apple_with_sites(
+                &plan,
+                false,
+                true,
+                host,
+                Some(true),
+                false,
+                &mut exact_core_link::ProductGaps::default(),
+            )
+            .unwrap();
+            let padding = format!(
+                r#"v.as_str() == Some("-exact-grouped-list-bottom") => Some(Set(Length({units})))"#
+            );
+            assert!(code.contains(&padding), "{choice} missing {padding}");
+        }
+        exact_core_link::emit(&plan).unwrap();
+    }
+}
+
+#[test]
+fn android_selects_status_icons_and_shadows_independently() {
+    let path = std::env::temp_dir().join(format!("exact-paint-{}.plan", std::process::id()));
+    for (style, flags) in [
+        ("", "0 0"),
+        (r#"status-bar-style=(on ? "auto" : "light-content")"#, "1 0"),
+        (r#"box-shadow=(on ? "none" : "0 2px 4px red")"#, "0 1"),
+        (
+            r#"status-bar-style="dark-content" box-shadow="0 0 4px red""#,
+            "1 1",
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    main {style}\n");
+        std::fs::write(&path, contract::compile(&source).unwrap().encode()).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_exact-core-link"))
+            .args(["--has-status-bar-style", "--has-box-shadows"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().trim(),
+            flags,
+            "{style}"
+        );
+    }
 }

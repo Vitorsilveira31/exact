@@ -1,5 +1,6 @@
 //! One source reply is one page. The aggregate is only materialized on a full read.
 use super::*;
+use crate::control_emission::optional;
 use crate::events::Template;
 
 const RUNTIME: &str = include_str!("sources-pages.js");
@@ -35,11 +36,9 @@ fn projection_checks(plan: &Plan, resource: exact_plan::ResourcesId) -> String {
             None => format!("{call};"),
         });
     }
-    if checks.is_empty() {
-        String::new()
-    } else {
+    optional(!checks.is_empty(), || {
         format!("check:row=>{{{}}},", checks.into_iter().collect::<String>())
-    }
+    })
 }
 
 pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<String> {
@@ -128,9 +127,9 @@ pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -
         "resources:resources.map(r=>(",
         "resources:resources.map(r=>r.pageLimit?pageResource({...r}):(",
     )?;
-    runtime.patch(
+    runtime.after(
         "...saved.resources);",
-        "...saved.resources);for(const row of resources)if(row.pageLimit)pageRestore(row);",
+        "for(const row of resources)if(row.pageLimit)pageRestore(row);",
     )?;
     let scalar = concat!(
         "row.active=null;row.pending=false;row.failed=!success;",
@@ -146,7 +145,7 @@ pub(super) fn wire(mut runtime: String, keyed: bool, app: bool, account: bool) -
         helpers.patch("/*page.login*/", login)?;
         let launch = "for(const entry of wanted)if(!entry.capability){";
         let send = "if(entry.request.pageArgs)continue;";
-        runtime.patch(launch, &format!("{launch}{send}"))?;
+        runtime.after(launch, send)?;
     }
     runtime.push_str(&helpers);
     Ok(runtime)

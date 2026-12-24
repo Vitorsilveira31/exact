@@ -20,5 +20,5 @@ component Pane:
     column:
       button "Open" press=confirm testId=side
       text (opened ? "opened" : "closed")
-      dialog id=`${prefix}-confirmation`:
+      dialog id=`${prefix}-confirmation` aria-label="Confirmation":
         text side

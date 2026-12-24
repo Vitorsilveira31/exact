@@ -286,10 +286,7 @@ pub const SEEDS: &[Seed] = &[
         probe: "auth-session",
         dir: "auth-session",
         file: "ExactAuthSession.swift",
-        edits: &[
-            ("          self?.clearInFlight()\n          if let returned {", "          _ = self\n          if let returned {"),
-            ("        if !webSession.start() {\n          clearInFlight()\n", "        if !webSession.start() {\n"),
-        ],
+        edits: &[("              st.inFlight = false\n", "")],
         message: "a failed start left the session busy",
     },
     Seed {

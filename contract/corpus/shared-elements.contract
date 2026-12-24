@@ -1,6 +1,5 @@
-// Accept fixture: shared elements (LLP 1013.000). Opening destroys the grid
-// and creates the viewer; the photo's name moves from the thumbnail to the
-// viewer's image, so the viewer's image flies from the thumbnail's box.
+// Accept fixture (LLP 1013.000). Both branches can use the same sharedElement
+// name. Host animation needs a separate playback check.
 style Photo:
   -exact-layout-transition="300ms ease"
 

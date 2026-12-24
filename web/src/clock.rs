@@ -1,5 +1,5 @@
 //! Deadlines use the runner's gate/key transition (LLP 1172.011 E10).
-use crate::control_emission::pick;
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::{expr::Scope, plan::Plan, resource};
 use exact_plan::{Opcode, Stdlib};
@@ -62,13 +62,14 @@ pub(crate) fn action_clock(plan: &Plan) -> bool {
 
 pub(crate) fn cold_origin(plan: &Plan, timers: &[usize]) -> String {
     let reads = |timer: &exact_plan::TimersRow| reads(plan, plan.action(timer.action).body);
-    if plan.timers.iter().any(reads) && !timers.iter().any(|&i| reads(&plan.timers[i])) {
-        format!(
+    optional(
+        plan.timers.iter().any(reads) && !timers.iter().any(|&i| reads(&plan.timers[i])),
+        || {
+            format!(
             "{{function startClock(){{if(r._exactClockOrigin===undefined)r._exactClockOrigin=globalThis.exactClock?.now()??performance.now();}}{START}}}"
         )
-    } else {
-        String::new()
-    }
+        },
+    )
 }
 
 pub(crate) fn handoff(indices: &[usize]) -> String {
@@ -184,11 +185,7 @@ pub(crate) fn wire(
     if instances {
         release.insert_str(0, "clockApply(clockStaged);clockStaged=null;");
     }
-    release.push_str(if reads_clock {
-        "armClock(timing);"
-    } else {
-        "tick(timing);"
-    });
+    release.push_str(choose(reads_clock, "armClock(timing);", "tick(timing);"));
     // A field can put back the same router after the browser has already moved.
     if after_history {
         prepare.insert_str(0, "const beforeRoute=routeRevision;");
@@ -205,8 +202,8 @@ pub(crate) fn wire(
     };
     helper.push_if(computed, include_str!("clock-delay.js"));
     if frames {
-        helper.patch("t.k=k;", "if(t.frame)t.epoch++;t.k=k;")?;
-        helper.patch("const t=T.reduce", "syncFrames();const t=T.reduce")?;
+        helper.before("t.k=k;", "if(t.frame)t.epoch++;")?;
+        helper.before("const t=T.reduce", "syncFrames();")?;
         let mut frame = String::from(include_str!("clock-frame.js"));
         if plan.timers.iter().skip(root).any(|t| t.frame) {
             // Instances arm and drop their frame rows, so read them from T at each frame.
@@ -218,7 +215,7 @@ pub(crate) fn wire(
         helper.push_str(&frame);
     }
     helper.push_if(instances, include_str!("clock-instances.js"));
-    let origin = if reads_clock {
+    let origin = optional(reads_clock, || {
         format!(
             concat!(
                 "let $clockOrigin,prerenderTiming;",
@@ -230,14 +227,8 @@ pub(crate) fn wire(
             ),
             START
         )
-    } else {
-        String::new()
-    };
-    let bridge = if handoff {
-        format!("const clockKeys=()=>{keys};")
-    } else {
-        String::new()
-    };
+    });
+    let bridge = optional(handoff, || format!("const clockKeys=()=>{keys};"));
     Ok(format!(
         "const T=[{}];{helper}{origin}{bridge}{runtime}",
         rows.join(",")
@@ -268,11 +259,7 @@ fn elapsed_runtime(plan: &Plan, mut runtime: String) -> Result<String, String> {
 }
 
 pub(crate) fn retire(frames: bool) -> &'static str {
-    if frames {
-        "c.clear(h);retireFrames();"
-    } else {
-        "c.clear(h);"
-    }
+    choose(frames, "c.clear(h);retireFrames();", "c.clear(h);")
 }
 
 fn interval(source: &str) -> Result<String, String> {

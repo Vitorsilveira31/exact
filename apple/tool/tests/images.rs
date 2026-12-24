@@ -48,7 +48,6 @@ fn loader_checks(flights_only: bool) -> Result<()> {
     let mut device = Simulator::named(&name)?;
     let result = (|| -> Result<()> {
         device.install(&product)?;
-        let report = device.documents(&product)?.join("images.json");
         let mut observations = vec![];
         let flight_cases = [
             ("control", ""),
@@ -75,15 +74,13 @@ fn loader_checks(flights_only: bool) -> Result<()> {
             &loader_cases
         };
         for &(seed, expected) in cases {
-            let _ = fs::remove_file(&report);
             let prefix = format!("run-{}/{seed}", std::process::id());
             let base = format!("{}/{prefix}", server.base);
             let mut args = vec!["--base", base.as_str(), "--seed", seed];
             if flights_only {
                 args.push("--flights-only");
             }
-            let pid = device.start(&product, &args)?;
-            let mut row = image_report(&mut device, pid, &report, seed)?;
+            let mut row = device.launch_once(&product, "images.json", &args)?;
             let count = *server
                 .counts
                 .lock()
@@ -137,22 +134,6 @@ fn loader_checks(flights_only: bool) -> Result<()> {
     deleted
 }
 
-fn image_report(
-    device: &mut Simulator,
-    pid: i32,
-    report: &std::path::Path,
-    label: &str,
-) -> Result<Value> {
-    let until = Instant::now() + Duration::from_secs(30);
-    while !report.exists() && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let read = fs::read(report)
-        .map_err(|e| format!("{label}: image acceptance produced no readback: {e}"));
-    device.stop(pid)?;
-    Ok(serde_json::from_slice(&read?).unwrap())
-}
-
 fn loader_product(
     out: &std::path::Path,
     development: bool,
@@ -192,6 +173,7 @@ fn loader_product(
     fs::write(&links, links::loader_links()).map_err(|error| error.to_string())?;
     args.push(links.display().to_string());
     for file in [
+        "apple/image-pipeline/ExactAppFiles.swift",
         "apple/image-pipeline/ImageDecodeScheduler.swift",
         "apple/image-pipeline/ImageDiskCache.swift",
         "apple/image-pipeline/ImagePixels.swift",

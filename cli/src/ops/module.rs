@@ -1,5 +1,5 @@
 //! Create the smallest callable app-local package (LLP 1172.008.003 D1).
-use exact_diag::{ids, Applicability, Diagnostic, Fix};
+use exact_diag::{ids, Diagnostic};
 use exact_module_schema::local::{install, slug};
 use exact_op::{Outcome, Request};
 use serde_json::{json, Value};
@@ -17,11 +17,7 @@ pub fn run(request: &Request) -> Outcome {
             Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, reason)
                 .lost("No module receipt was written.")
                 .expected("a checked app and one of ios, macos, android or web")
-                .fix(Fix::command(
-                    "Check module arguments",
-                    Applicability::None,
-                    vec!["exact", "help", "module"],
-                ))])
+                .fix(super::help::step("module", "Check module arguments"))])
         });
     }
     let result = match (request.target.as_deref(), request.string("receipt")) {
@@ -47,10 +43,9 @@ pub fn run(request: &Request) -> Outcome {
         Err(reason) => Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED, reason)
             .lost("No package was added to app.json.")
             .expected("an unused lowercase slug in an app directory")
-            .fix(Fix::command(
+            .fix(super::help::step(
+                "module",
                 "Check module creation arguments",
-                Applicability::None,
-                vec!["exact", "help", "module"],
             ))]),
     }
 }

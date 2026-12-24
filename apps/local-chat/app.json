@@ -1,4 +1,13 @@
 {
   "app": { "name": "Local Chat", "id": "dev.exact.local-chat" },
-  "grants": ["net.fetch http://127.0.0.1:11434"]
+  "grants": ["net.fetch http://127.0.0.1:11434", "clipboard.write", "fs.write doc:/"],
+  "ndjson_posts": {
+    "ask": {
+      "gate": "receiving",
+      "when_body": "stream",
+      "on_open": "opened",
+      "on_record": "append",
+      "idle_ms": 60000
+    }
+  }
 }

@@ -18,8 +18,10 @@ const FULL_PORT: &str = r#"width="100%" height="100%" box-sizing="border-box""#;
 fn long_list(size: &str, padding: &str, grouped: bool) -> Plan {
     let mut rows = vec![
         r#"text "A row whose text must wrap when its available width becomes narrower." testId="row""#,
+        r#"header position="sticky" top=0
+                text "Landmarks""#,
     ];
-    rows.extend(std::iter::repeat_n("column height=44", 511));
+    rows.extend(std::iter::repeat_n("column height=44", 510));
     // One row establishes a containing block without an offset.
     rows.push(r#"column height=44 position="relative""#);
     rows.push(r#"column height=24 testId="last""#);
@@ -92,18 +94,8 @@ fn side_clearance_moves_rows_without_revisiting_them() {
                 "visited {} children at {left}, {top}",
                 work.child_visits
             );
-            let revision = engine.take_revision().unwrap().unwrap();
-            assert_eq!(revision.nodes.len(), if grouped { 1 } else { 514 });
-            let header = &revision.header;
-            scene.apply(&revision).unwrap();
-            assert_eq!(
-                engine.acknowledge(Acknowledgement::new(
-                    header.session,
-                    header.revision,
-                    header.generation
-                )),
-                Verdict::Accepted
-            );
+            let changed = sync_snapshot(&mut engine, &mut scene);
+            assert_eq!(changed, if grouped { 1 } else { 514 });
             assert_eq!(
                 node_frame(&mut engine, &scene, moving),
                 (left, y + top - 106., w, h)

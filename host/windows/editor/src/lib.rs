@@ -4,12 +4,13 @@ use ropey::Rope;
 use ropey::RopeSlice;
 use std::{borrow::Cow, ops::Range};
 
+pub mod draft;
 #[cfg(feature = "markdown")]
 mod markdown;
 #[cfg(windows)]
 pub mod tsf;
 #[cfg(feature = "markdown")]
-pub use markdown::{Format, Markdown};
+pub use markdown::{Format, Heading, Markdown, Outline};
 
 /// The range is relative to a hard paragraph, in UTF-16 units.
 #[derive(Debug, PartialEq, Default)]
@@ -21,7 +22,7 @@ pub struct Decoration {
     pub strike: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Field {
     pub session: u64,
     pub generation: u64,

@@ -1,0 +1,4 @@
+{
+  "app": { "name": "Player", "id": "dev.exact.player" },
+  "grants": ["fs.write doc:/"]
+}

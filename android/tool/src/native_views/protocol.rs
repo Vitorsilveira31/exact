@@ -1,5 +1,5 @@
 //! App navigation receives a separate VIEW filter for every validated custom scheme.
-use crate::Result;
+use crate::{verify::quoted, Result};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -49,10 +49,6 @@ pub(super) fn stage(
         return Err("Android protocol handlers require one launch activity".into());
     }
     Ok(manifest.replace(close, &format!("{filters}{close}")))
-}
-
-fn quoted(value: &str) -> Option<&str> {
-    value.strip_prefix('"')?.split_once('"').map(|(v, _)| v)
 }
 
 // The pinned aapt2 emits direct filter children indented by four spaces and
@@ -105,11 +101,8 @@ pub(crate) fn verify(
             return Err(invalid.into());
         }
         let mut body = Vec::new();
-        while lines
-            .peek()
-            .is_some_and(|row| row.starts_with("               "))
-        {
-            body.push(lines.next().unwrap());
+        while let Some(row) = lines.next_if(|row| row.starts_with("               ")) {
+            body.push(row);
         }
         let tags = body
             .chunks(2)
@@ -129,7 +122,7 @@ pub(crate) fn verify(
         }
     }
     if let Some(scheme) = routes.keys().next() {
-        return Err(format!("packaged Android manifest lacks protocol {scheme}"));
+        bail!("packaged Android manifest lacks protocol {scheme}");
     }
     Ok(())
 }

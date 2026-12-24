@@ -95,9 +95,6 @@ pub(crate) enum Reason {
     },
     BootFailed,
     UnmappedNode,
-    MissingOwner {
-        node: u32,
-    },
     Unproved {
         why: &'static str,
     },
@@ -155,9 +152,7 @@ impl RouteRecord {
 }
 
 fn candidate_route(plan: &Plan, url: &str) -> Option<usize> {
-    if plan.router.is_none() {
-        return None;
-    }
+    plan.router?;
     let selected = plan
         .route_pattern(url)
         .or_else(|| plan.route_index().fallback())?;
@@ -172,22 +167,15 @@ fn is_candidate(plan: &Plan, url: &str) -> bool {
 }
 
 fn node_location(site: exact_plan::NodesId, map: &contract::SourceMap, app: &Path) -> NodeLocation {
-    match map.node(site.0 as usize) {
-        Some((path, (first, _))) => NodeLocation {
-            node: site.0,
-            file: path
-                .strip_prefix(app)
-                .ok()
-                .map(|p| p.to_string_lossy().into_owned()),
-            line: Some(first.line),
-            column: Some(first.col),
-        },
-        None => NodeLocation {
-            node: site.0,
-            file: None,
-            line: None,
-            column: None,
-        },
+    let span = map.node(site.0 as usize);
+    NodeLocation {
+        node: site.0,
+        file: span
+            .as_ref()
+            .and_then(|(path, _)| path.strip_prefix(app).ok())
+            .map(|p| p.to_string_lossy().into_owned()),
+        line: span.as_ref().map(|(_, (first, _))| first.line),
+        column: span.map(|(_, (first, _))| first.col),
     }
 }
 
@@ -412,16 +400,14 @@ fn check_expr_reason_inner(
             });
         }
         let row = &plan.slots[slot as usize];
-        if row.owner.is_some() {
+        if row.owner.is_some() || row.persist || persisted.contains(&slot) {
             return Some(Reason::Slot {
                 slot: authored_name(plan.str(row.name)),
-                why: SlotReason::Owner,
-            });
-        }
-        if row.persist || persisted.contains(&slot) {
-            return Some(Reason::Slot {
-                slot: authored_name(plan.str(row.name)),
-                why: SlotReason::Persist,
+                why: if row.owner.is_some() {
+                    SlotReason::Owner
+                } else {
+                    SlotReason::Persist
+                },
             });
         }
         if written.contains(&slot) {
@@ -609,7 +595,7 @@ pub(crate) fn prove(
             });
         }
     }
-    let (mut owners, mut targets) = (BTreeSet::new(), BTreeSet::new());
+    let (mut owners, mut targets) = (BTreeMap::new(), BTreeSet::new());
     let (mut visible_sites, mut active_arms) = (BTreeSet::new(), BTreeSet::new());
     let list = crate::routes::split::selected(plan)
         .then(|| crate::routes::split::cold_root(plan, runner))
@@ -662,7 +648,7 @@ pub(crate) fn prove(
         }
         for handler in row.handlers.iter().map(|h| plan.handler(h)) {
             if handler.event == EventKind::Navigate {
-                owners.insert(site.0);
+                owners.entry(site.0).or_insert(handler.action);
             } else if !crate::snapshot::navigation(
                 plan,
                 site,
@@ -705,25 +691,9 @@ pub(crate) fn prove(
                 .unwrap_or(Value::Unit)
         })
         .collect();
-    let initial = plan
-        .slots
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| plan.router != Some(exact_plan::SlotsId(*i as u32)))
-        .map(|(i, s)| (i, plan.str(s.name), initial_slots[i].clone()))
-        .collect::<Vec<_>>();
     let routes = plan.evaluation_router().ok().flatten();
-    for owner in owners {
-        let Some(handler) = plan
-            .node(exact_plan::NodesId(owner))
-            .handlers
-            .iter()
-            .map(|h| plan.handler(h))
-            .find(|h| h.event == EventKind::Navigate)
-        else {
-            return Proof::Refused(Reason::MissingOwner { node: owner });
-        };
-        let action = plan.action(handler.action);
+    for action in owners.into_values() {
+        let action = plan.action(action);
         let Ok(steps) = lower_eval(plan.code(action.body)) else {
             return Proof::Refused(Reason::BootFailed);
         };
@@ -741,25 +711,22 @@ pub(crate) fn prove(
                     target: target.clone(),
                 });
             }
-            if probe.sent {
+            if probe.sent || probe.commanded {
                 return Proof::Refused(Reason::LinkEffect {
                     target: target.clone(),
-                    effect: LinkEffect::Request,
+                    effect: if probe.sent {
+                        LinkEffect::Request
+                    } else {
+                        LinkEffect::Command
+                    },
                 });
             }
-            if probe.commanded {
-                return Proof::Refused(Reason::LinkEffect {
-                    target: target.clone(),
-                    effect: LinkEffect::Command,
-                });
-            }
-            if let Some((_, name, _)) = initial
-                .iter()
-                .find(|(i, _, value)| probe.slots.get(*i) != Some(value))
-            {
+            if let Some((i, _)) = initial_slots.iter().enumerate().find(|(i, value)| {
+                plan.router != Some(SlotsId(*i as u32)) && probe.slots.get(*i) != Some(*value)
+            }) {
                 return Proof::Refused(Reason::LinkSlotWrite {
                     target: target.clone(),
-                    slot: authored_name(name),
+                    slot: authored_name(plan.str(plan.slots[i].name)),
                 });
             }
         }

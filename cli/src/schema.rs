@@ -44,11 +44,14 @@ pub fn input(op: &OpSpec) -> Value {
     }
     let names: Vec<&str> = flags.keys().map(String::as_str).collect();
     let mut args = Map::new();
+    let mut arg_names = Vec::new();
     for a in op.args {
-        let kind = if a.kind == ArgKind::Integer {
-            "integer"
-        } else {
-            "string"
+        if !a.omit_if_absent {
+            arg_names.push(a.name);
+        }
+        let kind = match a.kind {
+            ArgKind::Integer => "integer",
+            ArgKind::Path | ArgKind::String => "string",
         };
         let kind = if a.required {
             json!(kind)
@@ -61,7 +64,6 @@ pub fn input(op: &OpSpec) -> Value {
         }
         args.insert(a.name.into(), arg);
     }
-    let arg_names: Vec<&str> = op.args.iter().map(|a| a.name).collect();
     json!({
         "$schema": DRAFT,
         "title": format!("exact {}: input", op.verb),

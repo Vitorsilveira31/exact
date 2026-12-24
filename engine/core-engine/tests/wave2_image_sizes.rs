@@ -240,6 +240,24 @@ fn batched_image_sizes_skip_mismatched_generation_and_changed_source_but_refuse_
     assert_eq!((second_after.width, second_after.height), (90., 45.));
 }
 
+fn open_captions(plan: &Plan) -> (CoreEngine, Snapshot) {
+    let mut engine = CoreEngine::new(
+        plan,
+        91,
+        HostInputs {
+            viewport: VIEWPORT,
+            platform: Box::new(Fixed),
+            column: Column::Web,
+        },
+    )
+    .unwrap();
+    engine.set_native_button_sizing(true);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    (engine, scene)
+}
+
 #[test]
 fn a_missing_caption_glyph_clears_only_the_matching_native_face() {
     let plan = contract::compile(
@@ -256,20 +274,7 @@ fn a_missing_caption_glyph_clears_only_the_matching_native_face() {
 "#,
     )
     .unwrap();
-    let mut engine = CoreEngine::new(
-        &plan,
-        91,
-        HostInputs {
-            viewport: VIEWPORT,
-            platform: Box::new(Fixed),
-            column: Column::Web,
-        },
-    )
-    .unwrap();
-    engine.set_native_button_sizing(true);
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    present(&mut engine, &mut scene);
+    let (mut engine, mut scene) = open_captions(&plan);
     let id = find(&mut engine, "mark");
     let single = find(&mut engine, "single");
     let good = size_report(&scene, id, "map.fill", 122., 40.);
@@ -292,4 +297,89 @@ fn a_missing_caption_glyph_clears_only_the_matching_native_face() {
     present(&mut engine, &mut scene);
     assert_eq!(engine.image_sizes(&[missing]), Verdict::Dropped);
     assert_eq!(engine.image_sizes(&[good]), Verdict::Idle);
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn appkit_keeps_a_missing_face_across_empty_and_unavailable_names() {
+    let plan = contract::compile(
+        r#"component App:
+  state next = false
+  action toggle:
+    next = !next
+  view:
+    row:
+      button testId="button" press=toggle:
+        image `symbol:sf/${next ? "exact.unavailable" : ""}` testId="mark"
+        text "Trail"
+      button testId="plain" press=toggle:
+        text "Trail"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene) = open_captions(&plan);
+    let id = find(&mut engine, "mark");
+    let button = find(&mut engine, "button");
+    let plain = find(&mut engine, "plain");
+    let title = scene.item(plain).unwrap().node.width;
+    assert!(scene.item(button).unwrap().node.width > title);
+    let missing = size_report(&scene, id, "", 0., 0.);
+    assert_eq!(engine.image_sizes(&[missing]), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    assert_eq!(scene.item(button).unwrap().node.width, title);
+    press(&mut engine, "button");
+    present(&mut engine, &mut scene);
+    assert_eq!(scene.item(button).unwrap().node.width, title);
+    let missing = size_report(&scene, id, "exact.unavailable", 0., 0.);
+    assert_eq!(engine.image_sizes(&[missing]), Verdict::Idle);
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn appkit_keeps_presented_faces_when_two_symbol_changes_coalesce() {
+    let plan = contract::compile(
+        r#"component App:
+  state next = false
+  action toggle:
+    next = !next
+  view:
+    row:
+      button testId="a" press=toggle:
+        image (next ? "symbol:sf/heart" : "symbol:sf/star") testId="first" font-size=20
+        text "Trail"
+      button testId="b" press=toggle:
+        image (next ? "symbol:sf/star" : "symbol:sf/exact.unavailable") testId="second" font-size=20
+        text "Trail"
+"#,
+    )
+    .unwrap();
+    let (mut engine, mut scene) = open_captions(&plan);
+    let [a, b, first, second] = ["a", "b", "first", "second"].map(|id| find(&mut engine, id));
+    let widths = |s: &Snapshot| [a, b].map(|id| s.item(id).unwrap().node.width);
+    assert_eq!(widths(&scene), [60., 60.]);
+    for (name, (other, width, height), expected) in [
+        ("star", ("exact.unavailable", 0., 0.), [118., 40.]),
+        ("heart", ("star", 105., 38.), [132., 105.]),
+    ] {
+        let reports = [
+            size_report(&scene, first, name, expected[0], 38.),
+            size_report(&scene, second, other, width, height),
+        ];
+        assert_eq!(engine.image_sizes(&reports), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        assert_eq!(widths(&scene), expected);
+
+        // The worker can run both turns before the host takes a revision.
+        press(&mut engine, "a");
+        press(&mut engine, "a");
+        present(&mut engine, &mut scene);
+        assert_eq!(widths(&scene), expected);
+        assert_eq!(engine.image_sizes(&reports), Verdict::Idle);
+        assert!(engine.take_revision().unwrap().is_none());
+
+        press(&mut engine, "a");
+        present(&mut engine, &mut scene);
+        assert_eq!(widths(&scene), expected);
+        assert_eq!(engine.image_sizes(&reports), Verdict::Dropped);
+    }
 }

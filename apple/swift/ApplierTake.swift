@@ -1,6 +1,7 @@
 import UIKit
 
-private func flushPushLayout(_: some UIView, _: Revision) -> Bool { false }
+private func consumeSheetLayout(_: some UIView) -> Bool { false }
+private func flushOwnerLayout(_: some UIView, _: Revision) -> Bool { false }
 private func refreshUnpublishedPadding(_: some UIView) {}
 
 extension SessionView {
@@ -21,8 +22,7 @@ extension SessionView {
   #if RESIDENT
     func takeOpening(_ attempt: OpenPresentation) {
       guard acknowledgement == nil else {
-        attempt.finish(.refused("present the previous frame before opening a URL"))
-        return
+        return attempt.finish(.refused("present the previous frame before opening a URL"))
       }
       let earlierError = sessionError()
       if !earlierError.isEmpty { refuse(earlierError) }
@@ -31,7 +31,7 @@ extension SessionView {
     }
   #endif
 
-  func take() {
+  func take(resizingDialog: Bool = false) {
     // A field's acknowledgement takes a keyboard resize after the edit is current.
     guard !applyingFieldRevision else { return }
     #if VIEWPORT && DEVELOPMENT
@@ -87,13 +87,13 @@ extension SessionView {
         #if CANVAS && IMAGES
           if let opening, error.isEmpty, exact_canvas_waiting_on_mount(session) {
             nextOpenFrame = opening
-            exerciseDeferredCanvasOpen()
-            return
+            return exerciseDeferredCanvasOpen()
           }
         #endif
         opening?.finish(error.isEmpty ? .presented : .refused(error))
       #endif
       if error.isEmpty {
+        finishListRestHook(self)
         settleFoldDisplay(self)
         syncTestIdentifiers(session)
         guard hatchSessionAlive(self, session) else { return }
@@ -116,11 +116,10 @@ extension SessionView {
       defer { CATransaction.commit() }
     #else
       var revision = Revision(raw)
-    #endif
-    seedCanvasRevision(&revision)
-    #if !CANVAS
       let autofocus: [UInt32]
     #endif
+    seedCanvasRevision(&revision)
+    let applyStops = pendingSheetStops(self, revision)
     do {
       try loadVectorsIfNeeded()
       #if CANVAS
@@ -168,8 +167,7 @@ extension SessionView {
           #if RESIDENT
             opening?.finish(.refused(message))
           #endif
-          refuse(message)
-          return
+          return refuse(message)
         }
       #endif
       #if RESIDENT
@@ -183,14 +181,13 @@ extension SessionView {
           #endif
           if retry {
             nextOpenFrame = opening
-            take()
-          } else {
-            opening.finish(.refused(message))
-            refuse(message)
+            return take()
           }
-          return
+          opening.finish(.refused(message))
+          return refuse(message)
         }
       #endif
+      settleSheetReturn(self, false)
       completeModuleCommands(self, false)
       refuse(String(describing: error))
       #if DEVELOPMENT
@@ -278,8 +275,14 @@ extension SessionView {
         }
       #endif
       guard hatchObserverAlive(self, session, snapshot, observer) else { return }
+      let takeSheetLayout = consumeSheetLayout(self)
       self.acknowledgement = nil
+      setViewportAck(self, nil)
+      settleSheetReturn(self, accepted)
       if accepted {
+        // UIKit can ask for the resized page inside animateChanges. Its measured
+        // layout needs the previous revision's acknowledgement to be clear.
+        applyStops?(self)
         settleBarSelection(self, true)
         self.drainWorldCommands()
         sampleScrollGeometry(self)
@@ -293,14 +296,20 @@ extension SessionView {
         if accepted { held.forEach { $0() } }
       #endif
       if accepted { self.notifyCanvasImageMountAcknowledged() }
-      let tookPushLayout = takePushLayout && accepted
-      if tookPushLayout { self.take() }
+      let tookOwnerLayout = (takePushLayout || takeSheetLayout) && accepted
+      if tookOwnerLayout { self.take() }
+      #if IMAGES
+        let flushedButtonFaces =
+          accepted && !tookOwnerLayout && self.acknowledgement == nil && self.flushButtonFaceSizes()
+      #else
+        let flushedButtonFaces = false
+      #endif
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         #if CANVAS && IMAGES
           if accepted { self.flushCanvasImageSizes() }
         #endif
-        if !tookPushLayout { self.take() }
+        if !tookOwnerLayout && !flushedButtonFaces { self.take() }
         resumeImageLoadHost(self)
         reconcileRefreshHost(self, 0)
         #if DEVELOPMENT
@@ -311,9 +320,12 @@ extension SessionView {
     acknowledgement = CFRunLoopObserverCreateWithHandler(
       nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_500_000, acknowledge)
     CFRunLoopAddObserver(CFRunLoopGetMain(), acknowledgement, .commonModes)
-    // UIKit can commit a push before the run loop waits. Deliver the pending
-    // measurement now that the page and bar are installed and the scene is held.
-    if flushPushLayout(self, revision) { acknowledge(acknowledgement, .beforeWaiting) }
+    setViewportAck(self, acknowledge)
+    // UIKit can commit a push or deliver another drag position before the
+    // run loop waits. Finish the measured layout while the scene is held.
+    if flushOwnerLayout(self, revision) || resizingDialog {
+      acknowledge(acknowledgement, .beforeWaiting)
+    }
   }
 
   @objc func press(_ control: UIControl) {
@@ -330,8 +342,7 @@ extension SessionView {
       #endif
       if waitsForDialogCommands && acknowledgement != nil {
         guard heldDialogPresses.count < 64 else {
-          refuse("finish presenting the dialog before pressing again")
-          return
+          return refuse("finish presenting the dialog before pressing again")
         }
         let target = pressTarget(n.node, n.generation, in: snapshot)
         #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
@@ -341,7 +352,7 @@ extension SessionView {
           let shown: CapturedPress? = nil
           let captured = target
         #endif
-        heldDialogPresses.append { [weak self, weak control] in
+        return heldDialogPresses.append { [weak self, weak control] in
           guard let self, let control, control.window != nil else { return }
           if let front = self.dialogues.owner(), front !== self.dialogues.hostController() {
             guard let view = front.viewIfLoaded, control.isDescendant(of: view) else { return }
@@ -354,7 +365,6 @@ extension SessionView {
           }
           self.dispatchPress(node, target: captured, shown: shown)
         }
-        return
       }
     #endif
     dispatchPress(n.node, generation: n.generation, snapshot: snapshot)
@@ -392,11 +402,8 @@ extension SessionView {
     #elseif !CAPTURED_SESSION
       guard let session = session else { return }
       var press = target
-      if exact_session_press(session, &press) {
-        runPosted(activation: true)
-      } else {
-        refuse(sessionError())
-      }
+      guard exact_session_press(session, &press) else { return refuse(sessionError()) }
+      runPosted(activation: true)
     #endif
   }
 
@@ -479,11 +486,8 @@ extension SessionView {
         if self.presentationIsSettled { self.afterPresentation?() }
       #endif
     }
-    if immediately {
-      run()
-    } else {
-      DispatchQueue.main.async(execute: run)
-    }
+    if immediately { return run() }
+    DispatchQueue.main.async(execute: run)
   }
 }
 
@@ -498,6 +502,7 @@ private func drainHapticCommands(_: some UIView) {}
 private func sampleScrollGeometry(_: some UIView) {}
 private func renewNearbyImagesHook(_: some UIView) {}
 private func applyListPlacementsHook(_: some UIView) {}
+@MainActor private func finishListRestHook(_: some UIView) {}
 
 private func drainClipboardWrites(_: some UIView) {}
 
@@ -519,3 +524,7 @@ private func sampleViewGeometry(_: some UIView) -> Bool { false }
 @inline(__always) private func hatchObserverAlive<T: UIView>(
   _: T, _: UnsafeMutableRawPointer, _: Snapshot, _: CFRunLoopObserver?
 ) -> Bool { true }
+
+private func pendingSheetStops(_: some UIView, _: Revision) -> ((SessionView) -> Void)? { nil }
+
+@MainActor private func settleSheetReturn(_: some UIView, _: Bool) {}

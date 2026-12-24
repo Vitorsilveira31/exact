@@ -46,7 +46,7 @@ fn a_refused_modal_command_names_the_called_actions_file() {
   view
     column
       button "Open" press=confirm
-      dialog id="confirm"
+      dialog id="confirm" aria-label="Confirmation"
         text "Confirmation"
 "#,
     )

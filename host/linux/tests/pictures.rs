@@ -75,6 +75,131 @@ fn an_image_shows_the_picture_given_for_its_source() {
 }
 
 #[test]
+#[cfg(feature = "smooth-pictures")]
+fn seeded_still_provider_filters_coverage_before_opacity_and_keeps_the_crop() {
+    let (mut host, _) = boot(
+        r#"component App
+  view
+    column
+      image "scope" width=5 height=3 object-fit="fill" aria-label="Wide"
+      column width=3 height=3 overflow="hidden"
+        image "scope" width=5 height=3 object-fit="fill" aria-label="Cut"
+      image "scope" width=3 height=1 opacity=0.5 object-fit="fill" aria-label="Half"
+      image "scope" width=2 height=1 aria-label="Exact"
+      image "scope" width=1 height=1 object-fit="fill" aria-label="Small"
+"#,
+    );
+    let provide = || {
+        Some(Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xff00_00ff, 0x00ff_0000],
+        })
+    };
+    host.smooth_pictures_with(Box::new(move |_| provide()));
+    let frame = host.frame().unwrap();
+    let pixel = |x, y| frame.pixel(x, y).unwrap() & 0xff_ffff;
+    assert_eq!(pixel(0, 0), 0xff_0000);
+    assert_eq!(pixel(2, 1), 0xff_7f7f);
+    assert_eq!(pixel(4, 2), 0xff_ffff);
+    for x in 0..3 {
+        assert_eq!(pixel(x, 4), pixel(x, 1));
+    }
+    assert_eq!(pixel(3, 4), 0xff_ffff);
+    assert_eq!(pixel(1, 6), 0xff_bfbf);
+    assert_eq!([pixel(0, 7), pixel(1, 7)], [0xff_0000, 0xff_ffff]);
+    assert_eq!(pixel(0, 8), 0xff_7f7f);
+    let mut expected = frame.pixels.clone();
+    host.pictures_with(Box::new(move |_| provide()));
+    assert_eq!(at(&mut host, 2, 1), 0xff_0000);
+    if !cfg!(feature = "smooth-view-pictures") {
+        expected.clone_from(&host.frame().unwrap().pixels);
+    }
+    let view = host.view();
+    let native = paint_native(&view, Surface::default(), &mut |_, _, _| false);
+    assert_eq!(native.frame.pixels, expected);
+    assert_eq!(exact_linux::paint::paint(&view).frame.pixels, expected);
+}
+
+#[test]
+#[cfg(feature = "smooth-pictures")]
+fn seeded_still_provider_blends_both_axes_inside_a_rounded_mask() {
+    const TILE: [[u32; 2]; 2] = [[0xff00_00ff, 0x00ff_00ff], [0x0000_ffff, BLACK]];
+    let (mut host, _) = boot(
+        r#"component App
+  view
+    column
+      image "scope" width=7 height=5 object-fit="fill" border-radius=2 aria-label="Corners"
+      image "scope" width=9 height=5 object-fit="fill" aria-label="Wider"
+      image "scope" width=7 height=7 object-fit="fill" aria-label="Taller"
+"#,
+    );
+    host.smooth_pictures_with(Box::new(|_| {
+        Some(Picture {
+            width: 2,
+            height: 2,
+            pixels: TILE.concat(),
+        })
+    }));
+    let frame = host.frame().unwrap();
+    let pixel = |x, y| frame.pixel(x, y).unwrap() & 0xff_ffff;
+    assert_eq!(pixel(0, 0), 0xff_ffff);
+    assert_eq!(pixel(3, 0), 0x80_8000);
+    assert_eq!(pixel(0, 2), 0x80_0080);
+    assert_eq!(pixel(3, 2), 0x40_4040);
+    assert_eq!(pixel(6, 2), 0x00_8000);
+    assert_eq!(pixel(3, 4), 0x00_0080);
+    assert_eq!(pixel(6, 4), 0xff_ffff);
+
+    // The centre output pixel covers eight rows and columns. A transparent
+    // blue centre leaves three quarters of the opaque red square visible.
+    host.smooth_pictures_with(Box::new(|_| {
+        let mut pixels = vec![0xff00_00ff; 56 * 40];
+        for row in pixels.chunks_mut(56).skip(18).take(4) {
+            row[26..30].fill(0x0000_ff00);
+        }
+        Some(Picture {
+            width: 56,
+            height: 40,
+            pixels,
+        })
+    }));
+    let frame = host.frame().unwrap();
+    assert_eq!(frame.pixel(3, 2), Some(0xffff_4040));
+    assert_eq!(frame.pixel(2, 2), Some(0xffff_0000));
+    // Either axis below eight keeps the bilinear taps inside the hole.
+    assert_eq!(frame.pixel(4, 7), Some(0xffff_ffff));
+    assert_eq!(frame.pixel(3, 13), Some(0xffff_ffff));
+
+    // The first visible pixel on the rounded top row spans a 16 by 16
+    // tile. A grid that always rounds ties up sees only black.
+    host.smooth_pictures_with(Box::new(|_| {
+        let mut pixels = vec![BLACK; 112 * 80];
+        for (y, row) in pixels.chunks_exact_mut(112).take(16).enumerate() {
+            for (x, pixel) in row[16..32].iter_mut().enumerate() {
+                *pixel = TILE[y % 2][x % 2];
+            }
+        }
+        // At nine pixels wide, two cell centres land on mirrored edges
+        // at source columns 7 and 105.
+        for row in pixels.chunks_exact_mut(112).skip(16).take(16) {
+            row[6] = 0xffff_ffff;
+            row[105] = 0xffff_ffff;
+        }
+        Some(Picture {
+            width: 112,
+            height: 80,
+            pixels,
+        })
+    }));
+    let frame = host.frame().unwrap();
+    let row = [0, 1, 2].map(|x| frame.pixel(x, 0).unwrap() & 0xff_ffff);
+    assert_eq!(row, [0xff_ffff, 0x40_4040, 0x00_0000]);
+    assert_eq!(frame.pixel(0, 6), Some(0xff20_2020));
+    assert_eq!(frame.pixel(8, 6), Some(0xff20_2020));
+}
+
+#[test]
 fn the_same_picture_fits_each_box_and_stays_inside_it() {
     let (mut host, drawn) = boot(
         r#"component App

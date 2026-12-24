@@ -808,13 +808,15 @@ fn visit_dialog_follows_its_tab_and_session_dialog_stays_presented() -> Result<(
         ] {
             let steps = [
                 json!({"press":control}),
-                json!({"open":"/#invalid", "expect-refusal":"fragment"}),
+                json!({"open":"/%", "expect-refusal":"percent escape"}),
                 json!({"open":"/second"}),
                 json!({"open":"/"}),
             ];
             let expected = [false, true, true, stays, stays];
             let actual = walk_capturing(&mut device, &product, "/", &steps, "", |_| false)?;
             assert_eq!(actual["walk"][1]["alert"], alert, "{control}");
+            assert_eq!(actual["walk"][2]["url"], "/", "{control}");
+            assert_eq!(actual["walk"][2]["alert"], alert, "{control}");
             for (index, row) in actual["walk"].as_array().unwrap().iter().enumerate() {
                 if let Err(why) = check_dialog_count(row, [0; 3]) {
                     findings.push(format!(

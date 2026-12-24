@@ -141,7 +141,7 @@ fn library_of(runtime: &str) -> Option<&str> {
 
 /// The top-level statements of an activation body.
 fn statements(body: &str) -> Vec<String> {
-    let module = format!("export default function(regionScript){{{body}}}");
+    let module = format!("export default function(){{{body}}}");
     let activation = super::super::data_library::read(&module).unwrap();
     activation
         .statements
@@ -155,7 +155,7 @@ fn statements(body: &str) -> Vec<String> {
 fn unhandled(text: &str) -> String {
     let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut text = text.to_owned();
-    for handle in ["$c.", "$l.", "$a."] {
+    for handle in ["$c.", "$.", "$a."] {
         // Each name read through the handle, as `(before, name, after)` offsets.
         let reads = |text: &str| -> Vec<(usize, usize, usize)> {
             let mut found = vec![];
@@ -348,6 +348,14 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
     temp.path().join("site")
 }
 
+#[test]
+fn boot_samples_only_opening_field_types() {
+    let boot = |markup| super::boot("runtime", &[("home", "home")], false, markup);
+    assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
+    assert!(boot(b"<input><input>").contains("querySelectorAll('input:not([type=file])')"));
+    assert!(boot(b"<textarea></textarea><select>").contains("querySelectorAll('select,textarea')"));
+}
+
 /// Each app's documents share authenticated modules, and each route whose view is worth a
 /// fetch of its own draws it from its module, not the runtime.
 #[test]
@@ -388,6 +396,36 @@ fn the_views_check_refuses_views_left_in_the_runtime() {
     let (result, temp) = publish(NOTES, ColdEntries::Automatic, work);
     let reading = data_split_failures(&result, &site(&temp)).unwrap();
     assert!(reading.views.is_empty(), "{reading:?}");
+}
+
+#[test]
+fn fullscreen_entry_keeps_the_press_synchronous_but_exit_can_split() {
+    let pages: String = (1..8)
+        .map(|n| format!("  page{n} \"/p{n}\" render=build\n"))
+        .collect();
+    for (command, split) in [
+        ("requestFullscreen(\"player\")", false),
+        ("exitFullscreen()", true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+{pages}
+component App:
+  action change:
+    {command}
+  action next:
+    nav = push(nav, "/p1")
+  view:
+    column id="player":
+      button "Full screen" press=change
+      button "Next" press=next
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&compiled);
+        assert_eq!(crate::regions::data_eligible(&plan), split, "{command}");
+    }
 }
 
 /// An app that only reads data is admitted by the data rule.
@@ -706,6 +744,17 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 }
 
 #[test]
+fn shared_calls_keep_their_receiver_and_live_writes() {
+    let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    assert!(library.contains("set n($v){n=$v}"));
+    assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
 fn shared_start_keeps_global_reads_outside_the_loaders_scope() {
     let start = "export default function(r,regionLibrary){regionModule(r)}";
     let mut modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
@@ -852,6 +901,15 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
             std::fs::read_to_string(site(&split_temp).join(url.trim_start_matches('/'))).unwrap()
         };
         let runtime = read(regions["continuation"].as_str().unwrap());
+        assert_eq!(runtime.contains("v[2]=!v[2]"), app == READ, "{app}");
+        assert_eq!(
+            runtime
+                .matches("const r=regionScript.parentElement,")
+                .count(),
+            1
+        );
+        assert_eq!(runtime.matches("regionScript.remove();").count(), 1);
+        assert_eq!(runtime.matches("m.default(r,regionLibrary)").count(), 1);
         let library = unwrapped(statements(library_of(&runtime).unwrap()));
         let templates = regions["templates"].as_object().unwrap().values();
         let views = views(templates.map(|path| read(path.as_str().unwrap())));
@@ -891,15 +949,7 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .iter()
                 .map(|s| s.trim_end_matches(';').to_owned())
                 .collect();
-            // The runtime now does these two operations once for all routes.
-            assert_eq!(
-                runtime
-                    .matches("const r=regionScript.parentElement,")
-                    .count(),
-                1
-            );
-            assert_eq!(runtime.matches("regionScript.remove();").count(), 1);
-            assert_eq!(runtime.matches("m.default(r,regionLibrary)").count(), 1);
+            // The runtime performs these operations once for all routes.
             joined.push("const r=document.currentScript.parentElement".into());
             joined.push("document.currentScript.remove()".into());
             joined.sort();
@@ -1027,10 +1077,13 @@ fn shop_splits_into_authenticated_modules_and_stays_compact() {
             .unwrap()
             .trim_start_matches('/'),
     );
+    let startup = std::fs::read_to_string(&runtime).unwrap();
     assert!(
-        std::fs::read_to_string(&runtime)
-            .unwrap()
-            .contains("__exactLoaded.has("),
+        startup.contains("regionLibrary.start="),
+        "the route modules share one activation"
+    );
+    assert!(
+        startup.contains("__exactLoaded.has("),
         "Shop must defer the unopened tab panels"
     );
     let home = out.join(

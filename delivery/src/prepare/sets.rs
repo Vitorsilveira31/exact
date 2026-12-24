@@ -1,13 +1,11 @@
 //! Single-writer, static release sets (LLP 1265.006 D4).
 use super::*;
-use crate::{decode_hex, digest_hex::with_hex, validated_blobs};
+use crate::{decode_hex, digest_hex::with_hex};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::os::unix::fs::symlink;
 use tempfile::TempDir;
-
-const INDEX_LIMIT: usize = 64 << 20;
 
 pub struct SetReceipt {
     pub comparison: String,
@@ -73,23 +71,13 @@ fn digest(bytes: &[u8]) -> String {
     encode_hex(sha256_bytes(bytes))
 }
 
-fn invalid(message: impl Into<String>) -> Error {
-    Error::Io(io::Error::new(io::ErrorKind::InvalidData, message.into()))
-}
-
 fn document(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    let f = record::open(path)?.ok_or_else(|| Error::MissingAsset(path.display().to_string()))?;
-    f.take(INDEX_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > INDEX_LIMIT {
-        return Err(invalid("release document exceeds 64 MiB"));
-    }
-    Ok(bytes)
+    bounded(open_input(path)?, BUNDLE_JSON_LIMIT)
 }
 
-fn current(root: &Path) -> Result<Index> {
+fn current(root: &Path) -> Result<(Index, Option<PathBuf>)> {
     let link = match fs::read_link(root.join("current")) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Index::default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Index::default(), None)),
         other => other?,
     };
     let (dir, hash) = link
@@ -98,10 +86,10 @@ fn current(root: &Path) -> Result<Index> {
         .filter(|(dir, hash)| dir.starts_with("release-") && decode_hex(hash).is_some())
         .ok_or_else(|| invalid("invalid origin pointer"))?;
     let bytes = document(&root.join(dir).join("index.json"))?;
-    if with_hex(sha256_bytes(&bytes), |h| h != hash) || !root.join(link).is_dir() {
+    if with_hex(sha256_bytes(&bytes), |h| h != hash) || !root.join(&link).is_dir() {
         return Err(invalid("incomplete origin snapshot"));
     }
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok((serde_json::from_slice(&bytes)?, Some(link)))
 }
 
 // Sync each file, then issue a full barrier on the completed index before
@@ -169,7 +157,7 @@ impl Output {
 
     fn commit(self, root: &Path, index: &Index, at: u64, until: u64) -> Result<()> {
         let bytes = serde_json::to_vec(index)?;
-        if bytes.len() > INDEX_LIMIT {
+        if bytes.len() > BUNDLE_JSON_LIMIT {
             return Err(invalid("release history exceeds 64 MiB"));
         }
         persist(&self.temp.path().join("index.json"), &bytes)?;
@@ -279,6 +267,7 @@ pub fn release_set(
     root: &Path,
     fleet_sha256: Option<&str>,
     publish: Option<&str>,
+    ios: Option<&dyn PlanCheck>,
 ) -> Result<SetReceipt> {
     let raw = document(path)?;
     let plan: Plan = serde_json::from_slice(&raw)?;
@@ -291,27 +280,28 @@ pub fn release_set(
         ));
     }
     let members = membership(&plan, serde_json::from_slice(&bytes)?)?;
-    let _writer = publish
-        .map(|_| {
-            fs::create_dir_all(root)?;
-            record::transaction(root)
-        })
-        .transpose()?;
-    let mut index = current(root)?;
+    let lock = || {
+        fs::create_dir_all(root)?;
+        record::transaction(root)
+    };
+    let deferred = ios.is_some() && publish.is_some();
+    let mut _writer = (publish.is_some() && !deferred).then(lock).transpose()?;
+    let (mut index, snapshot) = current(root)?;
     let replay = publish.is_some_and(|e| {
         plan.changes
             .iter()
             .all(|c| index.routes.get(&c.route).is_some_and(|r| r.approval == e))
     });
-    let output = publish
-        .filter(|_| !replay)
-        .map(|_| Output::new(root))
+    let mut output = (_writer.is_some() && !replay)
+        .then(|| Output::new(root))
         .transpose()?;
+    let mut pending = Vec::new();
     let mut inputs = Vec::with_capacity(plan.changes.len());
     let mut predecessors = Vec::with_capacity(plan.changes.len());
     let now = clock()?;
     let mut until = u64::MAX;
-    let mut scopes = None;
+    let mut scopes = BTreeSet::new();
+    let mut checked = false;
     for change in &plan.changes {
         let name = &change.route;
         let member = &members[name];
@@ -352,25 +342,19 @@ pub fn release_set(
             }
             if !index.routes.contains_key(name) {
                 let scope = (app.domain.clone(), app.channel.clone(), app.target.clone());
-                let enrolled = scopes.get_or_insert_with(|| {
-                    index
-                        .routes
-                        .values()
-                        .map(|r| r.scope.clone())
-                        .collect::<BTreeSet<_>>()
-                });
-                if !enrolled.insert(scope.clone()) {
+                if scopes.is_empty() {
+                    scopes.extend(index.routes.values().map(|r| r.scope.clone()));
+                }
+                if !scopes.insert(scope.clone()) {
                     return Err(invalid("signed stream already bound to another route"));
                 }
-                index.routes.insert(
-                    name.clone(),
-                    Route {
-                        scope,
-                        bootstrap: boot_hash.clone(),
-                        recovery: initial_hash.clone(),
-                        ..Default::default()
-                    },
-                );
+                let route = Route {
+                    scope,
+                    bootstrap: boot_hash.clone(),
+                    recovery: initial_hash.clone(),
+                    ..Default::default()
+                };
+                index.routes.insert(name.clone(), route);
             }
             let route = index.routes.get_mut(name).unwrap();
             if route.bootstrap != boot_hash || route.recovery != initial_hash {
@@ -380,13 +364,7 @@ pub fn release_set(
             }
             predecessors.push(digest(&serde_json::to_vec(&route.heads)?));
             let v = app.schema_version;
-            let schema = Schema {
-                min_read: v,
-                max_read: v,
-                writes: v,
-            };
-            let config =
-                app.into_host_config(PathBuf::new(), PathBuf::new(), schema, Default::default());
+            let config = configuration(&app);
             let state = config.bootstrap.into_trust_state();
             let meta: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
             if !meta.root_chain.is_empty() {
@@ -400,14 +378,19 @@ pub fn release_set(
                     .get(&item.asset)
                     .is_some_and(|b| with_hex(b.sha256, |h| h == item.sha256));
                 if !matched {
-                    let msg = format!(
-                        "signed head omits or differs on shared asset {}",
-                        item.asset
-                    );
-                    return Err(invalid(msg));
+                    let asset = &item.asset;
+                    return Err(invalid(format!(
+                        "signed head omits or differs on shared asset {asset}"
+                    )));
                 }
             }
             let src = blobs(&candidate)?;
+            if let Some(build) = ios.filter(|_| app.target == "ios-arm64") {
+                build
+                    .verify(&boot_hash, &asset(&src, &new, "hello.plan")?)
+                    .map_err(invalid)?;
+                checked = true;
+            }
             let new_state = evolution(&src, &new)?;
             let check = |data: &[u8], dir: &Directory| -> Result<()> {
                 let prior: SignedUpdateMetadata = serde_json::from_slice(data)?;
@@ -432,6 +415,8 @@ pub fn release_set(
             }
             if let Some(out) = output.as_ref() {
                 out.stage(root, &src, &new, &bytes)?;
+            } else if deferred {
+                pending.push((name, candidate, new, bytes));
             } else {
                 content(&src, &new, None)?;
             }
@@ -448,26 +433,47 @@ pub fn release_set(
         };
         process().map_err(|e| invalid(format!("route {name}: {e}")))?;
     }
-    let intent = digest(&serde_json::to_vec(&(
+    if ios.is_some() && !checked && !replay {
+        return Err(invalid("--ios-build requires a changed iOS route"));
+    }
+    let mut intent = serde_json::to_vec(&(
         "exact-set-v1",
         digest(&raw),
         &fleet,
         fleet_sha256.is_some(),
         inputs,
-    ))?);
+    ))?;
+    if let Some(build) = ios {
+        intent.extend(build.record_sha256());
+    }
+    let intent = digest(&intent);
     let mut comparison = digest(&serde_json::to_vec(&(&intent, predecessors))?);
     if let Some(expected) = publish {
-        let changes = &plan.changes;
         if replay {
-            if changes
-                .iter()
-                .any(|c| index.routes[&c.route].intent != intent)
-            {
+            let changed = |c: &Change| index.routes[&c.route].intent != intent;
+            if plan.changes.iter().any(changed) {
                 return Err(Error::CompatibilityReceipt);
             }
             comparison = expected.to_owned();
         } else if expected != comparison {
             return Err(Error::CompatibilityReceipt);
+        }
+    }
+    // Delay the first write until every selected head and the approval pass.
+    // A concurrent publication invalidates the snapshot we compared.
+    if deferred {
+        _writer = Some(lock()?);
+        if current(root)?.1 != snapshot {
+            return Err(Error::CompatibilityReceipt);
+        }
+        if !replay {
+            let out = Output::new(root)?;
+            for (name, path, manifest, bytes) in pending {
+                blobs(&path)
+                    .and_then(|dir| out.stage(root, &dir, &manifest, &bytes))
+                    .map_err(|e| invalid(format!("route {name}: {e}")))?;
+            }
+            output = Some(out);
         }
     }
     if let Some(output) = output {

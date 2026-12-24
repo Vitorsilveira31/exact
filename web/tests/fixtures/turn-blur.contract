@@ -43,7 +43,7 @@ component App:
         text "Home"
       button press=pick("other") testId="other":
         text "Other"
-      dialog id="notice" testId="notice":
+      dialog id="notice" aria-label="Notice" testId="notice":
         input focus=receive autofocus=true aria-label="First field" testId="dialog-field"
       for t in nav.tabs key=t.name:
         for e in t.stack key=e.id:

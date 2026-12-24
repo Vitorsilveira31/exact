@@ -48,7 +48,7 @@ component App:
         text "Always dark"
 ```
 
-With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS and Linux. Host tables on this page cover those five hosts (Windows is not a target of `exact check` yet).
+With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. Host tables on this page cover the first five. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, fonts and lengths, and refuses shadows and motion.
 
 ## Tokens
 
@@ -61,7 +61,7 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Colour that needs the host to resolve a role | `-exact-secondary-label` | Web |
 | Length | `12px`, `1rem` | All |
 | Length that names one base length | `corner.card: length = radius.lg`, `card.inset: length = space.xs` | Web and iOS |
-| Number | `0.6` | Web, when a style reads it |
+| Number | `0.6` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
 | Box shadow | `box-shadow` | All but Linux |
 | Text shadow | `text-shadow` | Refused |
 | Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |
@@ -69,6 +69,8 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Family | A font stack, such as `"Georgia", serif` | All |
 
 "Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux, and "Refused" means `contract forma check` parses the token while every host refuses the style today. For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
+
+On iOS, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block. Android accepts these declarations and still draws its default ripple when you press a button.
 
 On iOS, `border-radius="corner.card"` uses the same scale as `border-radius="radius.lg"` when `corner.card` names `radius.lg`. If the app defines `radius.lg`, both use that definition. Keep the alias free of axes, `when` lines and role overrides. A token such as `card.inset: length = calc(space.xs * 2)` still fails `exact check ios`.
 
@@ -200,6 +202,22 @@ If you change the dark value of `text.muted` to `#333333`, the checker prints a 
 ```
 
 A refusal has the same form and exits with status 1. Run `exact check <host>` as well to catch styles the host refuses.
+
+## Bring in a CSS theme
+
+For a stylesheet with `:root` and `.dark`, run `contract forma import shadcn theme.css --app .`. The JSON proposes `light-dark()` pairs in `ops` and lists optional role overrides in `offers`. Review the pairs before adding them to the `theme` block in `app.forma`. The command leaves the file alone. Use `contract forma import css` for `:root` with an optional `@media (prefers-color-scheme: dark)` instead.
+
+| CSS variables | What to keep in the app |
+| --- | --- |
+| `--primary`, `--primary-foreground` | Keep a brand fill and its label together. Set `pair=shadcn.primary` on `shadcn.primary-foreground` to check contrast in both schemes. A tint override can leave a platform button with a white label on a light fill. |
+| `--radius`, chart colours | Use tokens where the brand specifies a corner or a chart palette. |
+| `--background`, `--foreground`, `--card`, `--popover`, `--input`, `--ring` | Leave system surfaces, labels, fields and focus rings to the host. |
+| `--secondary`, `--muted` | Keep a custom fill with its matching foreground for branded controls. |
+| `--muted-foreground`, `--border` | For system text and separators, write `color="-exact-secondary-label"` and `background-color="-exact-separator"` directly on the elements. Only the web accepts these roles as token values in `app.forma`. |
+| `--destructive` | Keep the host's destructive action styling. Check a custom warning fill against its own label colour. |
+| `--accent` | Use it for a hover background. Keep the platform tint separate. |
+
+Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the web app selects itself.
 
 ## Commands
 

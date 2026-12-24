@@ -57,6 +57,24 @@ fn refuses(program: &str, cause: &str) {
     }
 }
 
+fn refuses_bound_motion(name: &str) {
+    let row = format!("{} {name}=block.body", MARKDOWN.trim_end());
+    refuses(
+            &format!("{HEAD}{DOC}  view:\n    main:\n      column:\n        for block in doc.blocks key=block.id:\n{row}\n"),
+            "row has a bound property; give the Markdown text constant properties",
+        );
+}
+
+#[test]
+fn ignored_motion_exit_keeps_the_markdown_row_refusal() {
+    refuses_bound_motion("-exact-exit-animation");
+}
+
+#[test]
+fn ignored_motion_layout_keeps_the_markdown_row_refusal() {
+    refuses_bound_motion("-exact-layout-transition");
+}
+
 #[test]
 fn row_markdown_refuses_other_row_content() {
     for (row, cause) in [

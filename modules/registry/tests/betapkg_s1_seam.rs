@@ -1,6 +1,6 @@
 //! The Apple adapters' seams, run in macOS executables:
 //!
-//! - `ExactAuthentication.swift` receives browser results off the main queue;
+//! - the host and auth-session package receive browser results off the main queue;
 //! - `ExactClipboard.swift`'s `exactClipboardSanitize`, over the C ABI of the Rust sanitizer
 //!   linked as a static library, answers every shared vector
 //!   (`modules/packages/clipboard/vectors/sanitize.json`) as the Rust sanitizer does
@@ -305,6 +305,9 @@ fn authentication_accepts_background_completions() {
     let out = scratch().join("authentication");
     std::fs::create_dir_all(&out).unwrap();
     let runtime = runtime_module(&out);
+    let stub = generate_swift6(&exact_pkg_auth_session::schema(), "core", "ExactModules").unwrap();
+    let stub_path = out.join("auth.swift");
+    std::fs::write(&stub_path, stub.content).unwrap();
     let plist = out.join("Info.plist");
     std::fs::write(
         &plist,
@@ -334,6 +337,8 @@ fn authentication_accepts_background_completions() {
         .arg(session)
         .arg(runtime)
         .arg(fixture.join("Probe.swift"))
+        .arg(stub_path)
+        .arg(modules_root().join("packages/auth-session/swift/ExactAuthSession.swift"))
         .arg(modules_root().join("apple-runtime/ExactAuthentication.swift"))
         .arg("-o")
         .arg(&executable));

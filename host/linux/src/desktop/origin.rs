@@ -57,9 +57,9 @@ fn run_presenter(provider: api::Provider, commands: bool) -> Result<(), String> 
     }
     let catalogue = vector::decode(&app)?;
     let mut options = Options::collection(commands, plan.plan(), dev);
-    #[cfg(all(feature = "wayland-desktop", not(feature = "commands")))]
-    if !commands && provider == api::Provider::Origin {
-        options.direct = direct::supports(plan.plan());
+    #[cfg(feature = "wayland-desktop")]
+    if !commands && provider == api::Provider::Origin && direct::forced() {
+        options.prepare_direct(plan.plan(), &app.id);
     }
     options.entry = entry;
     window(app.name.clone(), options, move |font, channels| {
@@ -117,6 +117,27 @@ impl Collection for Local {
     fn unshown_refusals(&self) -> usize {
         self.0.unshown_refusals()
     }
+}
+
+pub(super) fn open_collecting(
+    selection: exact_engine_origin::SelectedCollection,
+    font: &text::Font,
+    size: (u32, u32),
+    links: exact_core_plan::Links,
+    launch: exact_origin_start::Launched,
+) -> Result<Collecting, String> {
+    Collecting::from_styled_selection(
+        selection,
+        1,
+        Box::new(font.measurer()),
+        viewport(size),
+        links,
+        Origin {
+            app_id: launch.app_id,
+            epoch: launch.epoch,
+            draws: Draws::Live(Box::new(draw)),
+        },
+    )
 }
 
 pub(super) fn draw() -> [u8; 16] {
@@ -364,12 +385,15 @@ impl Display {
         Surface {
             #[cfg(feature = "commands")]
             collection_modal: Some(self.modal_serial),
+            sampling: Default::default(),
             view: View {
                 snapshot: &self.scene,
                 companion: &self.companion,
                 menus: None,
                 scroll: &self.scroll,
                 typed: &self.typed,
+                #[cfg(feature = "slider")]
+                slider: None,
                 pictures: &self.pictures,
                 focus: None,
                 caret: None,
@@ -420,8 +444,7 @@ impl Display {
                     *media = engine.engine().image_and_vector_rows()?;
                 }
                 let core = engine.engine();
-                let selected = core.selected_tab_orders();
-                let nav = Navigation::read(&self.scene, &companion, selected, Default::default());
+                let nav = Navigation::read(&self.scene, &companion, Default::default());
                 let previous = std::mem::replace(&mut self.nav, nav);
                 if let Some(visit) = core.back_top_visit() {
                     // The app can read top(nav) without mounting a scene entry for that visit.
@@ -522,14 +545,12 @@ impl Display {
             command: button.map(|(_, action)| action.into()),
             top: self.companion.open_modals.last().cloned(),
         };
-        self.shown(
-            engine,
-            stamp,
-            Event::Field {
-                node,
-                action: FieldAction::Dialog(Box::new(input)),
-            },
-        )
+        let target = Target {
+            visit: 0,
+            node,
+            generation: stamp,
+        };
+        self.shown_field(engine, target, FieldAction::Dialog(Box::new(input)))
     }
 
     fn field(
@@ -538,11 +559,26 @@ impl Display {
         target: Target,
         action: FieldAction,
     ) -> Result<(), String> {
-        let node = target.node;
-        if !engine.engine().terminal_handles_field(node, &action) {
+        if !engine.engine().terminal_handles_field(target.node, &action) {
             return Ok(());
         }
-        self.shown(engine, target.generation, Event::Field { node, action })
+        self.shown_field(engine, target, action)
+    }
+
+    fn shown_field(
+        &self,
+        engine: &mut Collecting,
+        target: Target,
+        action: FieldAction,
+    ) -> Result<(), String> {
+        self.shown(
+            engine,
+            target.generation,
+            Event::Field {
+                node: target.node,
+                action,
+            },
+        )
     }
 
     fn shown(&self, engine: &mut Collecting, generation: u32, event: Event) -> Result<(), String> {
@@ -572,14 +608,7 @@ impl Display {
             wire: wire.to_owned(),
         };
         let before = engine.next_turn_index();
-        self.shown(
-            engine,
-            target.generation,
-            Event::Field {
-                node: target.node,
-                action: FieldAction::Files(Box::new(selection)),
-            },
-        )?;
+        self.shown_field(engine, target, FieldAction::Files(Box::new(selection)))?;
         // run() can return an unrelated timer refusal. Only this input's
         // recorded disposition permits the worker to publish the copies.
         engine.run();
@@ -679,25 +708,11 @@ impl Display {
             }
             #[cfg(feature = "commands")]
             Action::Control(t, edit) => {
-                return self.shown(
-                    engine,
-                    t.generation,
-                    Event::Field {
-                        node: t.node,
-                        action: FieldAction::Control(edit),
-                    },
-                );
+                return self.shown_field(engine, t, FieldAction::Control(edit));
             }
             #[cfg(feature = "commands")]
             Action::Choose(t, _, choice) => {
-                return self.shown(
-                    engine,
-                    t.generation,
-                    Event::Field {
-                        node: t.node,
-                        action: FieldAction::Choose(choice),
-                    },
-                );
+                return self.shown_field(engine, t, FieldAction::Choose(choice));
             }
             #[cfg(feature = "commands")]
             Action::Pick(t, _, text) => {

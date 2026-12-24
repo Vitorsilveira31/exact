@@ -142,9 +142,33 @@ pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
     verified_module(bytes).map(drop)
 }
 
+/// The `net.fetch` grant lines a verified module carries for its HTTP capability.
+pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
+    verified_module(bytes).map(|module| module.fetch)
+}
+
+/// The `(mutation, source)` calls allowed to send `exact:http` requests, and the flag the
+/// carrier reads.
+pub(crate) struct HttpOperations {
+    pub(crate) sends: Vec<(String, String)>,
+    pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Shuts the HTTP gate again when the operation returns or unwinds.
+pub(crate) struct HttpArmed(Option<Arc<std::sync::atomic::AtomicBool>>);
+
+impl Drop for HttpArmed {
+    fn drop(&mut self) {
+        if let Some(armed) = &self.0 {
+            armed.store(false, Ordering::Release);
+        }
+    }
+}
+
 struct VerifiedModule<'a> {
     ibc: &'a [u8],
     grants: StatelessGrants,
+    fetch: Vec<String>,
 }
 
 fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
@@ -153,7 +177,7 @@ fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
     };
     let view = verify_module_header(bytes).map_err(|e| invalid(e.to_string()))?;
     let end = ibc_end(&view).ok_or_else(|| invalid("unbounded last section".into()))?;
-    let Some(grants) = bytes.get(end..).and_then(StatelessGrants::decode) else {
+    let Some((grants, fetch)) = bytes.get(end..).and_then(StatelessGrants::decode) else {
         return Err(invalid(format!(
             "{} bytes after the last section, which ends at {end}",
             bytes.len().saturating_sub(end)
@@ -162,6 +186,7 @@ fn verified_module(bytes: &[u8]) -> Result<VerifiedModule<'_>, RuntimeFault> {
     Ok(VerifiedModule {
         ibc: &bytes[..end],
         grants,
+        fetch,
     })
 }
 
@@ -244,6 +269,7 @@ pub struct IbexEngine {
     fixed_now_ms: Option<i64>,
     runtime_profile: RuntimeProfile,
     install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
+    http_operations: Option<Arc<HttpOperations>>,
     turn_host: Option<turn_host::HostBinding>,
     web_events: bool,
     last_pumps: u64,
@@ -279,6 +305,7 @@ impl IbexEngine {
             fixed_now_ms: None,
             runtime_profile: RuntimeProfile::CORE,
             install_policy: None,
+            http_operations: None,
             turn_host: None,
             web_events: true,
             last_pumps: 0,
@@ -314,6 +341,34 @@ impl IbexEngine {
                 vm.heap.release_external(id as u32);
             }
         }
+    }
+
+    /// Send `exact:http` requests only while one of `operations` runs: module evaluation,
+    /// every other export and a call issued for any other target find the gate shut.
+    pub(crate) fn set_http_operations(&mut self, operations: Arc<HttpOperations>) {
+        self.http_operations = Some(operations);
+    }
+
+    /// Open the gate for `export` when the engine issued it for `target`, a mutation an
+    /// action sends through it.
+    pub(crate) fn http_gate(&self, target: Option<&str>, export: &str) -> HttpArmed {
+        HttpArmed(
+            self.http_operations
+                .as_ref()
+                .filter(|ops| {
+                    target.is_some_and(|target| {
+                        ops.sends
+                            .binary_search_by(|(m, s)| {
+                                (m.as_str(), s.as_str()).cmp(&(target, export))
+                            })
+                            .is_ok()
+                    })
+                })
+                .map(|ops| {
+                    ops.armed.store(true, Ordering::Release);
+                    ops.armed.clone()
+                }),
+        )
     }
 
     /// Install the session policy before evaluating any more app bytecode. A policy-bearing
@@ -376,6 +431,13 @@ impl IbexEngine {
         self.cached = None;
         self.release_idle_vm();
         self
+    }
+
+    /// Let a module bind `exact:http`; the capability resolver decides each request.
+    pub(crate) fn allow_fetch_profile(&mut self) {
+        self.runtime_profile = self.runtime_profile.with(ibex_bc::PROFILE_FETCH);
+        self.cached = None;
+        self.release_idle_vm();
     }
 
     /// Attach an immutable `.postcard` `icu4x` `BufferProvider` catalogue (opt-in `intl` feature).
@@ -909,6 +971,7 @@ impl IbexEngine {
             signature,
             refuse_shape,
             None,
+            None,
         )
     }
 
@@ -928,6 +991,7 @@ impl IbexEngine {
             ArgsInput::Bytes(args_bytes),
             signature,
             refuse_shape,
+            None,
             None,
         )
     }
@@ -957,6 +1021,7 @@ impl IbexEngine {
             signature,
             |detail| Err(reply_fault(detail)),
             Some(turn),
+            None,
         )
     }
 
@@ -968,6 +1033,7 @@ impl IbexEngine {
         signature: Option<&CallSignature>,
         refuse_shape: impl FnOnce(String) -> Result<Vec<u8>, RuntimeFault>,
         turn: Option<&TurnCall>,
+        target: Option<&str>,
     ) -> Result<CallOutcome, RuntimeFault> {
         if let ArgsInput::Bytes(bytes) = args_source {
             wire::validate_plan_list_bytes(bytes)?;
@@ -986,7 +1052,9 @@ impl IbexEngine {
             }
         };
         let exports = self.prepare_turn_vm(module, host_state.clone(), custom_seed.is_some())?;
+        let gate = self.http_gate(target, export);
         let reply = self.invoke(exports, export, args_source, signature, refuse_shape, turn);
+        drop(gate);
         self.finish_turn();
         Ok(self.outcome(reply?, &host_state))
     }
@@ -1419,3 +1487,5 @@ impl JsEngine for IbexEngine {
 
 #[cfg(test)]
 mod tests;
+
+exact_plan::link_ibex_url! { pub mod links; }

@@ -2,10 +2,10 @@
 //!
 //! Single source of truth consumed by Apple (`apple/tool`), Android (`exact-core-link --has-tier2`),
 //! and Tier-2 product link emitters (`P11`, `P18`).
-use crate::sites::node_bindings;
+use crate::sites::{styles, BindingKey};
 use alloc::collections::BTreeSet;
 use alloc::{format, string::String, vec::Vec};
-use exact_plan::{BindingKind, Code, Opcode, Operand, Plan, StrId};
+use exact_plan::{bytecode::instructions_of, BindingKind, Code, NodesRow, Operand, Plan, StrId};
 use exact_schema::StyleId as S;
 
 /// One authored plan site that promotes a build from Tier 1 (`0 B` `exact-text`)
@@ -27,36 +27,39 @@ fn is_inline_box_edge_style(id: u16) -> bool {
         })
 }
 
-fn literal_string<'a>(plan: &'a Plan, code: Code) -> Option<&'a str> {
-    let id = crate::direct(&plan.code_at(code), Opcode::Str)?;
-    Some(plan.str(StrId(id)))
+fn pushes_str(plan: &Plan, code: Code, target: &str) -> bool {
+    instructions_of(plan.code_at(code)).flatten().any(|ins| {
+        ins.op
+            .operands()
+            .iter()
+            .zip(ins.args)
+            .any(|(op, arg)| matches!(op, Operand::Str) && plan.str(StrId(arg as u32)) == target)
+    })
 }
 
-fn pushes_str(plan: &Plan, code: Code, target: &str) -> bool {
-    let bytes = plan.code_at(code);
-    let mut at = 0usize;
-    while at < bytes.len() {
-        let Some(op) = Opcode::from_wire(bytes[at]) else {
-            return false;
-        };
-        at += 1;
-        for operand in op.operands() {
-            let width = match operand {
-                Operand::U8 | Operand::Enum(_) => 1,
-                Operand::U16 => 2,
-                Operand::U32 | Operand::Str | Operand::Idx(_) => 4,
-                Operand::F64 => 8,
-            };
-            if let (Operand::Str, Some(word)) = (operand, bytes.get(at..at + 4)) {
-                let text = plan.str(StrId(u32::from_le_bytes(word.try_into().unwrap())));
-                if text == target {
-                    return true;
-                }
+/// Admission needs only the promoted sites. The build also reports why.
+pub(super) fn promotions<'p>(
+    p: &'p Plan,
+    node: &NodesRow,
+) -> impl Iterator<Item = (S, &'static str)> + 'p {
+    use S::*;
+    let input = node.node_type == exact_schema::NodeType::TextInput as u8;
+    let inline = styles(p, node).any(|(id, b)| id == Display && pushes_str(p, b.expr, "inline"));
+    styles(p, node).filter_map(move |(id, b)| {
+        let reason = match id {
+            OverflowWrap if !input && b.direct_text(p) == Some("anywhere") => {
+                "CSS overflow-wrap: anywhere (min-content and line breaks)"
             }
-            at = at.saturating_add(width);
-        }
-    }
-    false
+            TextWrapStyle if b.direct_text(p) != Some("auto") => "CSS text-wrap: balance",
+            WrapFlow => "CSS exclusions wrap-flow",
+            ShapeOutside => "CSS shapes shape-outside",
+            ShapeMargin => "CSS shapes shape-margin",
+            TextAlign if pushes_str(p, b.expr, "justify") => "CSS text-align: justify",
+            _ if inline && is_inline_box_edge_style(b.id) => "non-atomic inline box edges",
+            _ => return None,
+        };
+        Some((id, reason))
+    })
 }
 
 /// Build-time per-feature predicate (`P18`, `LLP 1186.003` D1) naming every authored
@@ -69,49 +72,20 @@ pub fn tier2_text_promotions(plan: &Plan, skip_nodes: &BTreeSet<u32>) -> Vec<Tie
         if skip_nodes.contains(&node) {
             continue;
         }
-        let is_inline = node_bindings(plan, &n).any(|b| {
-            b.kind == BindingKind::Style
-                && u32::from(b.id) == S::Display as u32
-                && pushes_str(plan, b.expr, "inline")
-        });
-        for b in node_bindings(plan, &n) {
-            if b.kind != BindingKind::Style {
-                continue;
-            }
-            let Some(id) = S::from_bit(u32::from(b.id)) else {
-                continue;
-            };
-            let reason = match id {
-                S::OverflowWrap
-                    if n.node_type != exact_schema::NodeType::TextInput as u8
-                        && literal_string(plan, b.expr) == Some("anywhere") =>
-                {
-                    "CSS overflow-wrap: anywhere (min-content and line breaks)"
-                }
-                S::TextWrapStyle if literal_string(plan, b.expr) != Some("auto") => {
-                    "CSS text-wrap: balance"
-                }
-                S::WrapFlow => "CSS exclusions wrap-flow",
-                S::ShapeOutside => "CSS shapes shape-outside",
-                S::ShapeMargin => "CSS shapes shape-margin",
-                S::TextAlign if pushes_str(plan, b.expr, "justify") => "CSS text-align: justify",
-                _ if is_inline && is_inline_box_edge_style(b.id) => "non-atomic inline box edges",
-                _ => continue,
-            };
-            out.push(Tier2Promotion {
-                node,
-                property: id.name(),
-                reason,
-            });
-        }
+        out.extend(promotions(plan, &n).map(|(id, reason)| Tier2Promotion {
+            node,
+            property: id.name(),
+            reason,
+        }));
     }
     out
 }
 
 /// Whether the authored plan promotes to Tier-2 inline text (`LLP 1186.003` D1).
 pub fn needs_tier2_text(plan: &Plan) -> bool {
-    let empty = BTreeSet::new();
-    !tier2_text_promotions(plan, &empty).is_empty()
+    plan.nodes
+        .iter()
+        .any(|n| promotions(plan, &n).next().is_some())
 }
 
 /// Styles additionally carried natively by the Tier-2 inline text stack.

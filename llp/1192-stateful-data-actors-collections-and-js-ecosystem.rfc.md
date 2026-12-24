@@ -70,7 +70,7 @@ Fix the shared actor contract in **`data/actor-api/`** (W3) and add a separate g
 
 1. **Identity, generation, and fencing (consuming `LLP 1191 S0` `InstanceKey`/`Owner` & `LLP 1185.000 D4.2`):**
    - Preserve distinct authorities: `carrier_generation` (transport lifetime), UI `InstanceKey` / `Owner` (`LLP 1191 S0`), `account_partition_epoch` (single writer: the account/session partition owner on sign-out, broadcast to sibling tabs via `BroadcastChannel` + persisted epoch check on web and Darwin/`NSFileCoordinator` on Apple; `LLP 1172.009 E15`), and runner-minted `DurableOpId` (`LLP 1172.005 E11` `Durable` capability class).
-   - Stateless one-shot modules remain strictly isolated (fresh execution realm per call, zero imports/effects; `LLP 1177.023 §5.2`); stateful actors opt in explicitly in their declaration.
+   - Stateless one-shot modules use a fresh realm per call (LLP 1177.023 §5.2). The only external import the native bundle may retain is `exact:http` for an engine-issued mutation (LLP 1209.001 D1). Stateful actors opt in explicitly in their declaration.
 2. **Stateful wire protocol v2 (`engine/wire/tables/actor_v2.toml`):**
    - Define frames for: stream open/resume (`stream_id`, monotonic `seq: u64`, `resume_cursor`), `Credit { stream_id, delta_items, max_bytes }` backpressure (bounding queued deltas and memory independently of frame rate), `Delta { stream_id, seq, ordering_key, shape_id, bytes }`, `StreamEnd { stream_id, outcome }`, actor `Prepare { op_id, target }`, and `Ack { op_id, fate }`.
    - Enforce duplicate (`seq ≤ last_seq`) drop, gap (`seq > last_seq + 1`) refusal/resync, per-frame `VersionDisagreement` refusal on version mismatch (never retiring a healthy carrier on an unauthenticated version byte), actor restart/resume from persisted cursor, and `DecodeBudget` on every decoded frame.
@@ -146,7 +146,7 @@ named `Intl` and a bare `typeof Intl` probe need no catalogue. Reading
 
 The `timers` grant is for stateful actors (LLP 1209.001 D1). Native builds and `exact test` reject it on a stateless app entry even if the code never calls `setTimeout`. Mobile and strict preview checks point to the grant declaration. A Contract task can schedule a delayed action with `after(ms, action)`.
 
-A `net.fetch` grant cannot enable `fetch` in a stateless TypeScript source (LLP 1209.001 D1). Check and build warn at the `app.ts` grant declaration and direct the author to declare a Contract `source` with a `url` (LLP 1162.001). Omit the warning for a grant that covers a declared source's origin or that a native module operation in use requires.
+A `net.fetch` grant cannot enable a global `fetch`. Check and build warn at an unused `app.ts` grant and direct the author to a Contract `source` with a `url` (LLP 1162.001). Omit the warning when the grant covers a declared source's origin, a native operation in use requires it, or the entry or a relative dependency imports `exact:http` as a value (LLP 1209.001 D1).
 
 The Ibex host also provides `crypto.subtle.digest`. A direct call (including optional chaining and static member chains, matching `crypto.randomUUID()`) under the `crypto.random` grant uses the same classification as `crypto.randomUUID()`. The grant leaves aliases of `crypto.subtle` and other methods unavailable.
 

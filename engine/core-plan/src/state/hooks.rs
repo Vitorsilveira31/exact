@@ -3,6 +3,7 @@
 #![cfg(not(exact_core_no_std))]
 
 use super::*;
+use crate::sites::{node_bindings, BindingKey};
 use alloc::rc::Rc;
 use core::cell::RefCell;
 use exact_core_eval::ResourcePart;
@@ -16,6 +17,24 @@ pub(super) use geometry::Geometry;
 pub trait RootSettings: Send + Sync {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value>;
     fn save(&self, plan: &Plan, id: SlotsId, value: &Value);
+}
+
+/// Visit each mounted slot in document order, including rows without a plan site.
+fn preorder<'a>(
+    reader: &'a exact_core::scene_delta::ReaderProjection,
+    roots: &[SlotId],
+) -> impl Iterator<Item = (u32, SlotId)> + 'a {
+    let mut stack: Vec<_> = roots.iter().rev().map(|&slot| (0, slot)).collect();
+    core::iter::from_fn(move || {
+        let (depth, slot) = stack.pop()?;
+        let order = reader.child_order(slot);
+        stack.extend(
+            (0..order.len())
+                .rev()
+                .filter_map(|i| Some((depth + 1, order.get(i)?))),
+        );
+        Some((depth, slot))
+    })
 }
 
 impl State {
@@ -291,6 +310,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((pending, placeholder, flag(Current), value, failure))
     }
 
+    #[cfg(not(exact_core_product))]
+    pub fn sent(&self, source: StrId) -> Option<(u64, &[Value])> {
+        let (count, args) = self.state.as_ref()?.sent.as_ref()?.get(&source.0)?;
+        Some((*count, args))
+    }
+
     /// Return `(pending, failure_value)` for mutation `name` from the committed state graph.
     pub fn mutation_snapshot(&self, name: &str) -> Option<(bool, Value)> {
         if !DATA {
@@ -384,6 +409,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .collect()
     }
 
+    fn mounted_context(
+        &self,
+        slot: SlotId,
+    ) -> Option<(exact_plan::NodesId, Option<&Context<Value>>)> {
+        if let Some((id, ctx)) = self.occurrence(slot) {
+            return Some((exact_plan::NodesId(*id), Some(ctx)));
+        }
+        let id = self
+            .mounted
+            .node(slot)
+            .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))?;
+        Some((id, None))
+    }
+
     /// Evaluate all currently mounted `Canvas` nodes whose declared surface is in `drawers`,
     /// returning `(slot_id, surface_name, arg_names, arg_values)` in document preorder.
     pub fn evaluate_canvas_surfaces(
@@ -395,76 +434,40 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if p.surfaces.is_empty() || drawers.is_empty() {
             return Vec::new();
         }
-        let reader = self.core.reader();
         let changes = BTreeMap::new();
-        let mut out = Vec::new();
-        let mut stack: Vec<SlotId> = roots.iter().copied().rev().collect();
-        while let Some(slot) = stack.pop() {
-            let (node_id, ctx) = if let Some((id, ctx)) = self.occurrence(slot) {
-                (Some(exact_plan::NodesId(*id)), Some(ctx))
-            } else {
-                (
-                    self.mounted
-                        .node(slot)
-                        .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId)),
-                    None,
-                )
-            };
-            if let Some(id) = node_id {
+        let reader = self.core.reader();
+        preorder(&reader, roots)
+            .filter_map(|(_, slot)| {
+                let (id, ctx) = self.mounted_context(slot)?;
                 let row = p.node(id);
-                if row.node_type == crate::vocab::NodeType::Canvas as u8 {
-                    if let Some(sid) = row.surface {
-                        let surface = p.surface(sid);
-                        let name = p.str(surface.name);
-                        if drawers.contains(name) {
-                            let mut names = Vec::with_capacity(surface.args.len as usize);
-                            let mut values = Vec::with_capacity(surface.args.len as usize);
-                            let mut ok = true;
-                            for arg_id in surface.args.iter() {
-                                let arg = p.surface_arg(arg_id);
-                                names.push(p.str(arg.name).to_owned());
-                                let evaluated = if let Some(state) = self.state.as_ref() {
-                                    exact_core_eval::lower(&p.code_at(arg.expr)).ok().and_then(
-                                        |steps| {
-                                            let mut image = Image::<DATA>::new(state, &changes);
-                                            if let Some(ctx) = ctx {
-                                                image.context = ctx.clone();
-                                            }
-                                            exact_core_eval::run(&steps, p, &mut image).ok()
-                                        },
-                                    )
-                                } else {
-                                    crate::code::Scan::scalar(&p.code_at(arg.expr)).map(|lit| {
-                                        match lit {
-                                            crate::code::Value::Bool(b) => Value::Bool(b),
-                                            crate::code::Value::Number(n) => Value::Number(n),
-                                            crate::code::Value::Str(s) => Value::str(p.str(s)),
-                                        }
-                                    })
-                                };
-                                match evaluated {
-                                    Some(val) => values.push(val),
-                                    None => {
-                                        ok = false;
-                                        break;
-                                    }
-                                }
-                            }
-                            if ok {
-                                out.push((slot, name.to_owned(), names, values));
-                            }
+                if row.node_type != crate::vocab::NodeType::Canvas as u8 {
+                    return None;
+                }
+                let surface = p.surface(row.surface?);
+                let name = p.str(surface.name);
+                if !drawers.contains(name) {
+                    return None;
+                }
+                let mut names = Vec::with_capacity(surface.args.len as usize);
+                let mut values = Vec::with_capacity(surface.args.len as usize);
+                for arg_id in surface.args.iter() {
+                    let arg = p.surface_arg(arg_id);
+                    let value = if let Some(state) = self.state.as_ref() {
+                        let steps = exact_core_eval::lower(&p.code_at(arg.expr)).ok()?;
+                        let mut image = Image::<DATA>::new(state, &changes);
+                        if let Some(ctx) = ctx {
+                            image.context = ctx.clone();
                         }
-                    }
+                        exact_core_eval::run(&steps, p, &mut image).ok()?
+                    } else {
+                        crate::computed::scalar_value(p, arg.expr)?
+                    };
+                    names.push(p.str(arg.name).to_owned());
+                    values.push(value);
                 }
-            }
-            let order = reader.child_order(slot);
-            for i in (0..order.len()).rev() {
-                if let Some(child) = order.get(i) {
-                    stack.push(child);
-                }
-            }
-        }
-        out
+                Some((slot, name.to_owned(), names, values))
+            })
+            .collect()
     }
 
     /// Replace only the design/theme publication of the running plan while preserving all
@@ -520,48 +523,43 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             Vec::new()
         };
-        let mut mounted_slots: Vec<(SlotId, exact_plan::NodesId, Option<Context<Value>>)> =
-            Vec::new();
-        {
-            let reader = self.core.reader();
-            let mut stack: Vec<SlotId> = roots.iter().copied().rev().collect();
-            while let Some(slot) = stack.pop() {
-                if let Some((id, ctx)) = self.occurrence(slot) {
-                    mounted_slots.push((slot, exact_plan::NodesId(*id), Some(ctx.clone())));
-                } else if let Some(id) = self.mounted.node(slot) {
-                    mounted_slots.push((slot, id, None));
-                } else if let Some(id) = self
-                    .core
-                    .declaration(slot)
-                    .filter(|&id| id != crate::lists::VIEW)
-                {
-                    mounted_slots.push((slot, exact_plan::NodesId(id), None));
-                } else if !stateful && slot.generation == 0 {
-                    if let Some(id) = order.get(slot.slot as usize) {
-                        mounted_slots.push((slot, *id, None));
-                    }
-                }
-                let order = reader.child_order(slot);
-                for i in (0..order.len()).rev() {
-                    if let Some(child) = order.get(i) {
-                        stack.push(child);
-                    }
-                }
-            }
-        }
+        let mut mounted_slots = Vec::new();
         let p = &*plan;
         let lower = links.body.lower;
         let run = links.run;
         let changes = BTreeMap::new();
-        let mut updates: Vec<(
-            SlotId,
-            exact_core::style_ir::StylePropId,
-            Option<exact_core::style_ir::StyleOperand>,
-        )> = Vec::new();
+        let mut updates = Vec::new();
         let mut dynamic = Vec::new();
+        let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
-        for (slot, node_id, ctx) in &mounted_slots {
-            let node = p.node(*node_id);
+        #[cfg(exact_positions)]
+        let moving = self.state.as_ref().and_then(|s| s.moving_region());
+        // Limit the reader to the walk so the turn can reclaim the old projection.
+        for (_, slot) in preorder(&self.core.reader(), roots) {
+            // Replay moving leaves together so their expressions have an item scope.
+            #[cfg(exact_positions)]
+            if moving.is_some_and(|(_, _, _, base)| {
+                (slot.slot.wrapping_sub(base.first) as usize) < base.values.len()
+            }) {
+                continue;
+            }
+            let resolved = self
+                .mounted_context(slot)
+                .filter(|(id, _)| id.0 != crate::lists::VIEW);
+            let (node_id, ctx) = match resolved {
+                Some(site) => site,
+                None if !stateful && slot.generation == 0 => {
+                    let Some(&id) = order.get(slot.slot as usize) else {
+                        continue;
+                    };
+                    (id, None)
+                }
+                None => continue,
+            };
+            if next_styles.is_some() {
+                mounted_slots.push((slot, node_id));
+            }
+            let node = p.node(node_id);
             for b_id in node.bindings.iter() {
                 let b = p.binding(b_id);
                 if let Some(sites) = changed {
@@ -584,23 +582,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if let Some(translated) = translate::binding::<SELECT>(p, &b, rule, lit, links)
                     {
                         match translated {
-                            translate::Binding::Text(text) => labels.push((*slot, text)),
+                            translate::Binding::Text(text) => labels.push((slot, text)),
                             translate::Binding::Style(id, v)
                             | translate::Binding::Linked(id, v) => {
                                 updates.push((
-                                    *slot,
+                                    slot,
                                     id,
                                     Some(exact_core::style_ir::StyleOperand::Value(v)),
                                 ));
                             }
                             translate::Binding::Clear(id) => {
-                                updates.push((*slot, id, None));
+                                updates.push((slot, id, None));
                             }
                             _ => {}
                         }
                     }
                 } else if matches!(rule.style(), Some(P::GRID_COLUMNS | P::DISPLAY))
                     || crate::presentation::rotates(&b)
+                    || b.is_style(crate::vocab::StyleId::Filter)
                 {
                     // Design edits preserve the mounted choices and their operands.
                     // Replaying a guard here would lose its caller or item scope.
@@ -618,18 +617,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         v => Some(v.map_err(|e| format!("binding {}: {e:?}", b_id.0))?),
                     };
                     let forms = if SELECT & crate::BOUND_STYLE != 0
-                        && self.core.declaration(*slot).is_none()
+                        && self.core.declaration(slot).is_none()
                     {
                         let paint = matches!(field, Field::HostStyle(_));
-                        links.styles.and_then(|u| u.prepare(p, &b, paint))
+                        let at = Some(crate::Mounted {
+                            node: &node,
+                            datasets: &datasets,
+                        });
+                        links.styles.and_then(|u| u.prepare(p, &b, paint, at))
                     } else {
                         None
                     };
                     let value = match links.theme {
-                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, field, v)),
+                        Some(t) if forms.is_none() => value.map(|v| (t.themed)(p, &[], field, v)),
                         _ => value,
                     };
-                    dynamic.push((*slot, field, value, forms));
+                    dynamic.push((slot, field, value, forms));
                 }
             }
         }
@@ -637,16 +640,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let columns = links.selected_columns::<SELECT>();
         let mounted = &mut self.mounted;
         let mut journal = Vec::new();
+        #[cfg(exact_positions)]
+        let mut replacement = None;
         self.core
             .turn(|turn| {
                 turn.with_baked_styles(baked, |turn| {
-                    if next_styles.is_some() {
-                        for (slot, id, _) in &mounted_slots {
-                            turn.set_body_paint(
-                                *slot,
-                                next_paint.is_some_and(|paint| paint.reads_body(p, id.0)),
-                            )?;
-                        }
+                    for (slot, id) in mounted_slots {
+                        turn.set_body_paint(
+                            slot,
+                            next_paint.is_some_and(|paint| paint.reads_body(p, id.0)),
+                        )?;
                     }
                     for (slot, text) in labels {
                         turn.set_text(slot, p.str(text))?;
@@ -657,14 +660,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     for (slot, field, val, forms) in dynamic {
                         match forms {
                             Some(forms) => forms.publish(
-                                p,
-                                next_paint,
-                                turn,
-                                slot,
-                                field,
                                 val.as_ref().ok_or(CoreFault::TypeMismatch)?,
-                                &mut journal,
-                                slot.slot + 1,
+                                crate::StyleWrite {
+                                    plan: p,
+                                    paint: next_paint,
+                                    turn,
+                                    site: slot,
+                                    field,
+                                    journal: &mut journal,
+                                    view: slot.slot + 1,
+                                },
                             )?,
                             None => crate::field::publish::<SELECT>(
                                 p,
@@ -677,6 +682,40 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                                 None,
                             )?,
                         }
+                    }
+                    #[cfg(exact_positions)]
+                    if let Some((state, region, kept, _)) = moving {
+                        let refused = crate::field::RefusedStyle::default();
+                        let publish = crate::field::repeated::<SELECT>(
+                            p,
+                            columns,
+                            styles,
+                            region.descriptions,
+                            &refused,
+                        );
+                        let program = rows::Program::new::<SELECT>(
+                            state,
+                            kept,
+                            region.program::<SELECT>(),
+                            region.positions,
+                            &publish,
+                        );
+                        let mut image = Image::<DATA>::new(state, &changes);
+                        let (change, _) = region
+                            .render_whole::<DATA, SELECT>(
+                                p,
+                                Some(&program),
+                                &mut image,
+                                &LocalWrites::new(),
+                                turn,
+                                None,
+                                &publish,
+                            )
+                            .map_err(|e| match e {
+                                rows::Failure::Fault(f) => f,
+                                rows::Failure::Trap(_) => CoreFault::InvalidPlan,
+                            })?;
+                        replacement = Some(change);
                     }
                     Ok(())
                 })
@@ -693,8 +732,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             self.styles = styles;
         }
         if let Some(state) = self.state.as_mut() {
-            state.theme = links.theme;
+            state.theme = crate::theme::SessionTheme::of(links.theme, &self.plan);
             if let Some(region) = &mut state.region {
+                #[cfg(exact_positions)]
+                if let Some(change) = replacement {
+                    region.install_region(change);
+                }
                 region.reads.invalidate();
             }
         }
@@ -731,28 +774,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let changes = BTreeMap::new();
         for &slot in slots {
-            let (node_id, ctx) = if let Some((id, ctx)) = self.occurrence(slot) {
-                (exact_plan::NodesId(*id), Some(ctx))
-            } else if let Some(id) = self
-                .mounted
-                .node(slot)
-                .or_else(|| self.core.declaration(slot).map(exact_plan::NodesId))
-            {
-                (id, None)
-            } else {
+            let Some((node_id, ctx)) = self.mounted_context(slot) else {
                 continue;
+            };
+            let reads = |uses: &[u32], code| {
+                eval_reads_failure::<DATA>(p, state, &changes, ctx, uses, code, target)
             };
             let use_chain = self.component_use_chain(slot);
             let node = p.node(node_id);
-            for b_id in node.bindings.iter() {
-                let b = p.binding(b_id);
-                if b.kind == exact_plan::BindingKind::Prop
-                    && b.id == crate::vocab::PropId::TestId as u16
-                {
-                    continue;
-                }
-                if eval_reads_failure::<DATA>(p, state, &changes, ctx, &use_chain, b.expr, target)?
-                {
+            for b in node_bindings(p, &node) {
+                if !b.is_prop(crate::vocab::PropId::TestId) && reads(&use_chain, b.expr)? {
                     return Ok(true);
                 }
             }
@@ -772,15 +803,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                         break;
                     }
                     let region = p.region(region_id);
-                    if eval_reads_failure::<DATA>(
-                        p,
-                        state,
-                        &changes,
-                        ctx,
-                        active_uses,
-                        region.subject,
-                        target,
-                    )? {
+                    if reads(active_uses, region.subject)? {
                         return Ok(true);
                     }
                     cur_node = region.parent;
@@ -798,34 +821,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Enclosing `component_uses` chain (outermost to innermost) encoded in `slot`'s occurrence
     /// address (`:len:u<use_idx>` segments), respecting `slot` caller-context pops (`s<slot_idx>`).
     pub fn component_use_chain(&self, slot: SlotId) -> Vec<u32> {
-        let Some(row) = self.core.repeated_row(slot) else {
+        let key = self.core.repeated_row(slot).and_then(|row| row.key(0));
+        let Some(exact_core::keyed::Scalar::Utf8(address)) = key else {
             return Vec::new();
         };
-        let Some(exact_core::keyed::Scalar::Utf8(address)) = row.key(0) else {
-            return Vec::new();
-        };
-        let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
         let mut chain = Vec::new();
         for ident in exact_core_regions::template::occurrences(address) {
-            if let Some(u) = ident
-                .strip_prefix('u')
-                .filter(|u| !u.is_empty() && digits(u) == u.len())
-            {
-                if let Ok(use_id) = u.parse::<u32>() {
-                    chain.push(use_id);
+            let index = |prefix: char| {
+                let digits = ident.strip_prefix(prefix)?;
+                if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
                 }
-            } else if let Some(s) = ident
-                .strip_prefix('s')
-                .filter(|s| !s.is_empty() && digits(s) == s.len())
+                digits.parse::<u32>().ok()
+            };
+            if let Some(id) = index('u') {
+                chain.push(id);
+            } else if let Some(sl) =
+                index('s').and_then(|i| self.plan.component_slots.get(i as usize))
             {
-                if let Ok(slot_idx) = s.parse::<u32>() {
-                    if let Some(sl) = self.plan.component_slots.get(slot_idx as usize) {
-                        while let Some(top) = chain.pop() {
-                            let u = self.plan.component_use(exact_plan::ComponentUsesId(top));
-                            if u.def == sl.def {
-                                break;
-                            }
-                        }
+                while let Some(top) = chain.pop() {
+                    let caller = self.plan.component_use(exact_plan::ComponentUsesId(top));
+                    if caller.def == sl.def {
+                        break;
                     }
                 }
             }
@@ -844,6 +861,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         _boundary_violations: &mut Vec<&'static str>,
         work_items: &mut usize,
     ) -> (BTreeMap<u64, u64>, BTreeMap<u64, u64>) {
+        fn blob(out: &mut Vec<u8>, bytes: &[u8]) {
+            out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            out.extend_from_slice(bytes);
+        }
+        fn timer(out: &mut Vec<u8>, slot: &timers::TimerSlot) {
+            out.push(u8::from(slot.armed));
+            if slot.armed {
+                out.extend_from_slice(&slot.next_ms.to_bits().to_le_bytes());
+            }
+        }
         if options.force_opaque_seed {
             opaque.push("Core.seed_opaque");
         }
@@ -875,142 +902,102 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     if Some(i) == router_slot {
                         continue;
                     }
-                    let val = &state.graph.slots[i].value;
-                    let bytes = val.to_bytes();
                     out.extend_from_slice(&(i as u32).to_le_bytes());
-                    out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-                    out.extend_from_slice(&bytes);
+                    blob(out, &state.graph.slots[i].value.to_bytes());
                 }
-                if let (Some((routes, _)), Some(r_slot)) = (state.routing(), router_slot) {
-                    if let Some(router) = routes.router(&state.graph.slots[r_slot].value) {
-                        out.push(1);
-                        out.extend_from_slice(&(router.tab.len() as u64).to_le_bytes());
-                        out.extend_from_slice(router.tab.as_bytes());
-                        if options.include_raw_epoch_seed {
-                            out.extend_from_slice(&router.next.to_le_bytes());
+                let router = state
+                    .routing()
+                    .zip(router_slot)
+                    .and_then(|((routes, _), slot)| routes.router(&state.graph.slots[slot].value));
+                if let Some(router) = router {
+                    out.push(1);
+                    blob(out, router.tab.as_bytes());
+                    if options.include_raw_epoch_seed {
+                        out.extend_from_slice(&router.next.to_le_bytes());
+                    }
+                    out.extend_from_slice(&(router.tabs.len() as u64).to_le_bytes());
+                    for tab in &router.tabs {
+                        blob(out, tab.name.as_bytes());
+                        out.extend_from_slice(&(tab.stack.len() as u64).to_le_bytes());
+                        for entry in &tab.stack {
+                            let next = visit_map.len() as u64;
+                            let mapped = *visit_map.entry(entry.id).or_insert(next);
+                            out.extend_from_slice(&mapped.to_le_bytes());
+                            blob(out, entry.url.as_bytes());
+                            blob(out, entry.fragment.as_bytes());
                         }
-                        out.extend_from_slice(&(router.tabs.len() as u64).to_le_bytes());
-                        for tab in &router.tabs {
-                            out.extend_from_slice(&(tab.name.len() as u64).to_le_bytes());
-                            out.extend_from_slice(tab.name.as_bytes());
-                            out.extend_from_slice(&(tab.stack.len() as u64).to_le_bytes());
-                            for entry in &tab.stack {
-                                let next = visit_map.len() as u64;
-                                let mapped = *visit_map.entry(entry.id).or_insert(next);
-                                out.extend_from_slice(&mapped.to_le_bytes());
-                                out.extend_from_slice(&(entry.url.len() as u64).to_le_bytes());
-                                out.extend_from_slice(entry.url.as_bytes());
-                                out.extend_from_slice(&(entry.fragment.len() as u64).to_le_bytes());
-                                out.extend_from_slice(entry.fragment.as_bytes());
-                            }
-                        }
-                    } else {
-                        out.push(0);
                     }
                 } else {
                     out.push(0);
                 }
-                if DATA {
-                    if let Some(data) = &state.data {
-                        out.push(1);
-                        let res_count = p.resources.len();
-                        out.extend_from_slice(&(res_count as u64).to_le_bytes());
-                        for i in 0..res_count {
-                            *work_items += 1;
-                            // The page book encodes its committed prefix, which
-                            // already determines the counts in its graph cell.
-                            if !options.omit_cached_resources_seed
-                                && p.pagination(exact_plan::ResourcesId(i as u32)).is_none()
-                            {
-                                let bytes = state.resource_cell(i).to_bytes();
-                                out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-                                out.extend_from_slice(&bytes);
-                            }
-                            for part in [
-                                exact_core_eval::ResourcePart::Pending,
-                                exact_core_eval::ResourcePart::Failed,
-                                exact_core_eval::ResourcePart::Current,
-                            ] {
-                                let cell = data.cell(i, part);
-                                out.push(u8::from(
-                                    state.graph.slots[cell].value == Value::Bool(true),
-                                ));
-                            }
+                if let Some(data) = state.data.as_ref().filter(|_| DATA) {
+                    out.push(1);
+                    let res_count = p.resources.len();
+                    out.extend_from_slice(&(res_count as u64).to_le_bytes());
+                    for i in 0..res_count {
+                        *work_items += 1;
+                        // The page book encodes its committed prefix, which
+                        // already determines the counts in its graph cell.
+                        if !options.omit_cached_resources_seed
+                            && p.pagination(exact_plan::ResourcesId(i as u32)).is_none()
+                        {
+                            blob(out, &state.resource_cell(i).to_bytes());
                         }
-                        let mut_count = p.mutations.len();
-                        out.extend_from_slice(&(mut_count as u64).to_le_bytes());
-                        for i in 0..mut_count {
-                            *work_items += 1;
-                            let base = state.mutation_start + i * 2;
-                            out.push(u8::from(state.graph.slots[base].value == Value::Bool(true)));
-                            out.push(u8::from(matches!(
-                                state.graph.slots[base + 1].value,
-                                Value::Option(Some(_))
-                            )));
+                        for part in [
+                            ResourcePart::Pending,
+                            ResourcePart::Failed,
+                            ResourcePart::Current,
+                        ] {
+                            let cell = data.cell(i, part);
+                            out.push(u8::from(state.graph.slots[cell].value == Value::Bool(true)));
                         }
-                        ticket_map = data.canonical_encode(options.omit_cached_resources_seed, out);
-                    } else {
-                        out.push(0);
                     }
+                    let mut_count = p.mutations.len();
+                    out.extend_from_slice(&(mut_count as u64).to_le_bytes());
+                    for i in 0..mut_count {
+                        *work_items += 1;
+                        let base = state.mutation_start + i * 2;
+                        out.push(u8::from(state.graph.slots[base].value == Value::Bool(true)));
+                        out.push(u8::from(matches!(
+                            state.graph.slots[base + 1].value,
+                            Value::Option(Some(_))
+                        )));
+                    }
+                    ticket_map = data.canonical_encode(options.omit_cached_resources_seed, out);
                 } else {
                     out.push(0);
                 }
                 out.extend_from_slice(&(state.open_modals.len() as u64).to_le_bytes());
                 for id in &state.open_modals {
-                    out.extend_from_slice(&(id.len() as u64).to_le_bytes());
-                    out.extend_from_slice(id.as_bytes());
+                    blob(out, id.as_bytes());
                 }
                 out.extend_from_slice(&(state.timers.len() as u64).to_le_bytes());
                 for t in &state.timers {
-                    out.push(u8::from(t.armed));
-                    if t.armed {
-                        out.extend_from_slice(&t.next_ms.to_bits().to_le_bytes());
-                    }
+                    timer(out, t);
                 }
                 if !state.instance_timers.is_empty() {
                     out.extend_from_slice(&(state.instance_timers.len() as u64).to_le_bytes());
                     for ((i, address), t) in &state.instance_timers {
                         out.extend_from_slice(&(*i as u64).to_le_bytes());
-                        out.extend_from_slice(&(address.len() as u64).to_le_bytes());
-                        out.extend_from_slice(address.as_bytes());
-                        out.push(u8::from(t.slot.armed));
-                        if t.slot.armed {
-                            out.extend_from_slice(&t.slot.next_ms.to_bits().to_le_bytes());
-                        }
+                        blob(out, address.as_bytes());
+                        timer(out, &t.slot);
                     }
                 }
             }
         }
         let reader = self.core.reader();
-        let mut stack: Vec<(usize, SlotId)> = roots.iter().copied().rev().map(|s| (0, s)).collect();
-        while let Some((depth, slot)) = stack.pop() {
+        for (depth, slot) in preorder(&reader, roots) {
             *work_items += 1;
-            out.extend_from_slice(&(depth as u32).to_le_bytes());
-            if let Some(node_id) = self.node_site(slot) {
-                out.extend_from_slice(&node_id.0.to_le_bytes());
-            } else {
-                out.extend_from_slice(&u32::MAX.to_le_bytes());
-            }
-            if let Some(row) = reader.get(slot) {
-                if let Ok(text) = row.text.try_string() {
-                    if !text.is_empty() {
-                        out.push(1);
-                        out.extend_from_slice(&(text.len() as u64).to_le_bytes());
-                        out.extend_from_slice(text.as_bytes());
-                    } else {
-                        out.push(0);
-                    }
-                } else {
-                    out.push(0);
-                }
-            } else {
-                out.push(0);
-            }
-            let order = reader.child_order(slot);
-            for i in (0..order.len()).rev() {
-                if let Some(c) = order.get(i) {
-                    stack.push((depth + 1, c));
-                }
+            out.extend_from_slice(&depth.to_le_bytes());
+            let site = self.node_site(slot).map_or(u32::MAX, |id| id.0);
+            out.extend_from_slice(&site.to_le_bytes());
+            let text = reader
+                .get(slot)
+                .and_then(|row| row.text.try_string().ok())
+                .filter(|s| !s.is_empty());
+            out.push(u8::from(text.is_some()));
+            if let Some(text) = text {
+                blob(out, text.as_bytes());
             }
         }
         (visit_map, ticket_map)
@@ -1083,15 +1070,9 @@ impl<S: Scope> Scope for FailureObserver<'_, S> {
         }
         self.inner.component_prop(plan, derive, pc, _depth)
     }
-    fn routes(&self) -> Option<&exact_core_eval::routes::Routes> {
-        self.inner.routes()
-    }
-    fn clock(&mut self) -> Option<f64> {
-        self.inner.clock()
-    }
-    fn slot(&mut self, slot: SlotsId, pc: usize) -> Result<Value, Trap> {
-        self.inner.slot(slot, pc)
-    }
+    exact_core_eval::forward_scope!(inner;
+        routes, clock, slot, executable, cut, param, index, bound, item,
+    );
     fn derive(&mut self, index: u32, pc: usize) -> Result<Value, Trap> {
         if self.depth == 64 {
             return Err(Trap::CallDepth { pc });
@@ -1140,24 +1121,6 @@ impl<S: Scope> Scope for FailureObserver<'_, S> {
     fn mutation_failure(&mut self, index: usize, pc: usize) -> Result<Value, Trap> {
         self.hit |= self.target == FailureTarget::Mutation(index);
         self.inner.mutation_failure(index, pc)
-    }
-    fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>> {
-        self.inner.executable(id)
-    }
-    fn cut(&self, region: Option<u32>) -> Option<u16> {
-        self.inner.cut(region)
-    }
-    fn param(&self, index: u16, pc: usize) -> Result<Value, Trap> {
-        self.inner.param(index, pc)
-    }
-    fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.inner.index(depth, pc)
-    }
-    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.inner.bound(depth, pc)
-    }
-    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.inner.item(depth, pc)
     }
 }
 

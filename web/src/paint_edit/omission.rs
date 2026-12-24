@@ -14,16 +14,14 @@ pub(crate) fn direct(site: &Json) -> Option<(&str, &str)> {
     let applying = &record["applying"];
     let node = &site["site"]["source"];
     // A shared or imported declaration requires the full provenance publisher.
-    if applying["file"] != "app.contract"
-        || record["declaration"]["file"] != "app.forma"
-        || record["alias"]["file"] != "app.forma"
-        || site["file"] != applying["file"]
-        || applying["start"].as_u64()? < node["start"].as_u64()?
-        || applying["end"].as_u64()? > node["end"].as_u64()?
-        || site.get("selections").is_some()
-    {
-        return None;
-    }
+    (applying["file"] == "app.contract"
+        && record["declaration"]["file"] == "app.forma"
+        && record["alias"]["file"] == "app.forma"
+        && site["file"] == applying["file"]
+        && applying["start"].as_u64()? >= node["start"].as_u64()?
+        && applying["end"].as_u64()? <= node["end"].as_u64()?
+        && site.get("selections").is_none())
+    .then_some(())?;
     Some((record["dial"].as_str()?, record["token"].as_str()?))
 }
 
@@ -56,13 +54,11 @@ impl Publication {
             seed,
         )
         .ok_or("a first colour changed more than the omitted paint bindings")?;
-        if start.is_some() {
-            crate::edit_timing::finish(
-                start,
-                "compare paint plan",
-                serde_json::json!({"bindings":candidate.bindings.len(),"changes":added.len()}),
-            );
-        }
+        crate::finish_edit(
+            start,
+            "compare paint plan",
+            || serde_json::json!({"bindings":candidate.bindings.len(),"changes":added.len()}),
+        );
         let lowering = crate::edit_timing::start();
         let mut styles = BTreeMap::new();
         let mut paired_color = false;
@@ -106,14 +102,10 @@ impl Publication {
             .keys()
             .map(|&site| (site, COLOR.name()))
             .collect::<Vec<_>>();
-        if lowering.is_some() {
-            crate::edit_timing::finish(
-                lowering,
-                "lower paint declarations",
-                serde_json::json!({"style_records":styles.len(),"origin_patches":dial_sites.len(),
-                    "route_boots":0,"route_projections":0,"scratch_html":0,"ranges":0,"sites":0}),
-            );
-        }
+        crate::finish_edit(lowering, "lower paint declarations", || {
+            serde_json::json!({"style_records":styles.len(),"origin_patches":dial_sites.len(),
+                    "route_boots":0,"route_projections":0,"scratch_html":0,"ranges":0,"sites":0})
+        });
         Ok(Delta {
             styles,
             shift,
@@ -132,15 +124,12 @@ fn added_bindings(
     readers: &BTreeMap<usize, String>,
     #[cfg(test)] seed: super::Seed,
 ) -> Option<Added> {
-    if before.nodes.len() != after.nodes.len()
-        || before.bindings.len().checked_add(readers.len())? != after.bindings.len()
-        || !before.axes.is_empty()
-        || !after.axes.is_empty()
-        || !before.looks.is_empty()
-        || !after.looks.is_empty()
-    {
-        return None;
-    }
+    (before.nodes.len() == after.nodes.len()
+        && before.bindings.len().checked_add(readers.len())? == after.bindings.len()
+        && [before, after]
+            .iter()
+            .all(|p| p.axes.is_empty() && p.looks.is_empty()))
+    .then_some(())?;
     let mut masked = after.clone();
     let names = readers
         .values()
@@ -161,9 +150,7 @@ fn added_bindings(
             true
         }
     });
-    if themes != names {
-        return None;
-    }
+    (themes == names).then_some(())?;
     let mut added = BTreeMap::new();
     let mut accounted = HashMap::<Code, usize>::new();
     let same_strings = before.strings == after.strings;
@@ -196,32 +183,29 @@ fn added_bindings(
             }
             let token = value(after, next.expr)?;
             let following = old_rows.peek().map_or(usize::MAX, |(id, _)| *id);
-            if !super::eligible(&next)
-                || next.id != COLOR as u16
-                || token.as_str()? != readers.get(&site)?
-                || added.insert(site, (next, token, following)).is_some()
-            {
-                return None;
-            }
+            (super::eligible(&next)
+                && next.id == COLOR as u16
+                && token.as_str()? == readers.get(&site)?)
+            .then_some(())?;
+            added
+                .insert(site, (next, token, following))
+                .is_none()
+                .then_some(())?;
         }
-        if old_rows.next().is_some() {
-            return None;
-        }
+        old_rows.next().is_none().then_some(())?;
         masked.nodes.to_mut()[site].bindings = old_node.bindings;
     }
-    if added.len() != readers.len() || accounted.values().sum::<usize>() != before.bindings.len() {
-        return None;
-    }
+    (added.len() == readers.len() && accounted.values().sum::<usize>() == before.bindings.len())
+        .then_some(())?;
     masked.bindings.clone_from(&before.bindings);
-    if !same_tables(
+    same_tables(
         before.clone(),
         masked,
         same_strings,
         #[cfg(test)]
         seed,
-    ) {
-        return None;
-    }
+    )
+    .then_some(())?;
     // Existing non-binding programs keep their positions and meaning.
     let mut unchanged = true;
     before.each_code(&mut |code| {

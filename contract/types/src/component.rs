@@ -620,7 +620,7 @@ pub(crate) fn check_component_expanded(
     // section is checked with its uses (`check_root`), after expansion,
     // to preserve action invocation diagnostics (LLP 1006 §3).
     if owners.is_none() {
-        for b in &c.provides {
+        for b in c.provider_bindings() {
             sink.keep(infer(&b.expr, &scope, shapes));
         }
     }
@@ -694,7 +694,7 @@ fn hides_fn(c: &Component, p: &Param, ty: &Ty, kind: &str, shapes: &Shapes) -> O
 /// a node `for` or `match` still count.
 fn expression_call(c: &Component, name: &str) -> Option<Span> {
     fn in_expr(e: &Expr, name: &str) -> Option<Span> {
-        first_free(e, &|n| n == name, &mut |_| false).map(|(_, span)| span)
+        first_free(e, &|n, _| n == name, &mut |_| false).map(|(_, span)| span)
     }
     fn in_nodes(nodes: &[Node], name: &str) -> Option<Span> {
         Node::walk(nodes).find_map(|n| match n {
@@ -717,7 +717,7 @@ fn expression_call(c: &Component, name: &str) -> Option<Span> {
     c.derives
         .iter()
         .chain(&c.states)
-        .chain(&c.provides)
+        .chain(c.provider_bindings())
         .find_map(|b| in_expr(&b.expr, name))
         .or_else(|| in_nodes(&c.view, name))
 }
@@ -954,6 +954,7 @@ fn refine_element_handlers(
                     }
                     "change"
                     | "input"
+                    | "compositionend"
                     | "keydown"
                     | "key"
                     | "keycapture"
@@ -1223,7 +1224,7 @@ fn handed_on<'b>(body: &'b [Stmt], capture: &str) -> Option<(&'b str, Span)> {
 /// The first name in `e` the component declares: state a placeholder's
 /// arguments may not read (LLP 1048.003 D6).
 fn reads_state(e: &Expr, scope: &Scope) -> Option<(String, Span)> {
-    first_free(e, &|_| false, &mut |name| scope.lookup(name).is_some())
+    first_free(e, &|_, _| false, &mut |name| scope.lookup(name).is_some())
 }
 
 fn state_scope(c: &Component, ct: &ComponentTypes) -> Scope {
@@ -1330,11 +1331,12 @@ pub(crate) fn initializer_scope(
     // record's constructor and a file `fn` come before the component's
     // names, and of those only an action is callable; any other name a
     // call makes is the roster's (`state length = length("abc")`).
-    let calls = |name: &str| {
+    let calls = |name: &str, span: Span| {
         !contract_syntax::scope::STATUS_CALLS.contains(&name)
             && !crate::records::is_record_call(name, shapes)
             && !shapes.fns.contains_key(name)
             && c.actions.iter().any(|a| a.name == name)
+            && !shapes.default_calls.contains(&span)
             && scope.lookup(name).is_none()
     };
     let (name, span) = first_free(&c.states[i].expr, &calls, &mut |name| {

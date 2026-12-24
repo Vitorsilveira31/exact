@@ -3,9 +3,7 @@ use crate::{diagnostic, lowering, plan::Plan, provenance};
 use exact_data_seam::{DataError, DataSource};
 use exact_diag::Diagnostic;
 use exact_plan::bytecode::instructions;
-use exact_plan::{
-    asm::Asm, builder::PlanBuilder, DerivesId, Opcode, Operand, TypeKind, TypesId, Value,
-};
+use exact_plan::{asm::Asm, builder::PlanBuilder, DerivesId, Opcode, TypeKind, TypesId, Value};
 use std::path::Path;
 
 #[path = "app_data_esm.rs"]
@@ -97,6 +95,7 @@ pub(crate) fn specialize(
     manifest: &serde_json::Value,
     test_hooks: bool,
     resolve: &mut crate::ResolveInput,
+    private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
     let names = source_names(compiled);
     let Some(name) = names.first().map(String::as_str) else {
@@ -214,7 +213,7 @@ pub(crate) fn specialize(
         }
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
-    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve)
+    let (inputs, module) = esm::prepare(app, &path, bytes, &names, compiled, resolve, private)
         .map_err(|reason| ineligible(&reason))?;
     Ok(Some(Input::TypeScript(inputs, module)))
 }
@@ -239,7 +238,7 @@ fn seed_literals(
     Ok(builder)
 }
 
-fn source_names(plan: &exact_plan::Plan) -> Vec<String> {
+pub(crate) fn source_names(plan: &exact_plan::Plan) -> Vec<String> {
     plan.sources
         .iter()
         .map(|s| plan.str(s.name))
@@ -326,7 +325,7 @@ fn fixed_lifetime(row: &exact_plan::ResourcesRow) -> bool {
 }
 
 fn reads_page(plan: &Plan, step: &exact_plan::bytecode::Instruction) -> bool {
-    step.op.operands() == [Operand::Idx("resources")]
+    crate::active::uses_resource(step.op)
         && plan
             .pagination(exact_plan::ResourcesId(step.args[0] as u32))
             .is_some()
@@ -338,7 +337,7 @@ fn resource_steps(
     let mut reads = Vec::new();
     for step in instructions(&plan.code_bytes()) {
         let step = step.map_err(|error| format!("cannot read plan code ({error:?})"))?;
-        if step.op.operands() != [Operand::Idx("resources")] {
+        if !crate::active::uses_resource(step.op) {
             continue;
         }
         reads.push(step);

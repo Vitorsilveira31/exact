@@ -99,7 +99,7 @@ impl Lowerer<'_> {
         };
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
-        let cover = (tag == "list" || primary) && grouped::may_cover_viewport(&self.root.view);
+        let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
         let mut class_choices = std::collections::BTreeMap::new();
         let (class_label, mut expanded) = if attrs.iter().any(|a| a.name == "class") {
             // A class choice's side that sets no row leaves it as the node has
@@ -744,7 +744,7 @@ impl Lowerer<'_> {
             if let Err(e) = self.attr(
                 tag,
                 payload_control,
-                a,
+                (a, expanded),
                 scope,
                 locals,
                 &mut bindings,
@@ -1271,7 +1271,7 @@ impl Lowerer<'_> {
                 self.attr(
                     tag,
                     None,
-                    a,
+                    (a, attrs),
                     scope,
                     locals,
                     &mut bindings,
@@ -1398,6 +1398,8 @@ impl Lowerer<'_> {
                 );
             }
             let origins = origins.as_deref().expect("site origins");
+            crate::overflow::record_scroll_box(sites, id, &t, expanded);
+            sites.record_filter(&t, *span);
             sites.record_bindings(id, self.b.plan(), attrs, &bindings, origins);
             debug_assert_eq!(sites.nodes.len(), id.0 as usize);
             let mut site = sites::node_site(

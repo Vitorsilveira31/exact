@@ -4,6 +4,46 @@ use contract_syntax::Span;
 use exact_kernel_style::StyleId;
 
 impl SourceMap {
+    /// The authored attribute and its range, before shorthand expansion.
+    pub(crate) fn binding_location(
+        &self,
+        node: usize,
+        binding: &exact_plan::BindingsRow,
+    ) -> Option<(&str, exact_diag::Range)> {
+        let (file, span) = self.binding_source(node, binding.kind, binding.id)?;
+        let (_, text, _) = self.source_at(span)?;
+        let (start, end) = crate::edits::span_byte_range(text, span)?;
+        let file = file.strip_prefix(self.compiled_app_root()).ok()?.to_str()?;
+        let range = exact_diag::Range::in_text(file, text, start, end);
+        Some((text.get(start..end)?, range))
+    }
+
+    /// The spelling and source count for a style with its own longhand.
+    /// The parser records one extent per declaration before components and
+    /// classes expand, including declarations in imported editor buffers.
+    pub fn style_declaration_count(&self, row: StyleId) -> Option<(&'static str, usize)> {
+        use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
+        let &(name, _, _) = STYLE_NAMES
+            .iter()
+            .find(|(_, _, target)| matches!(target, AttrTarget::Styles([id]) if *id == row))?;
+        if !self.compiled_sources().any(|(_, text)| text.contains(name)) {
+            return Some((name, 0));
+        }
+        let mut lines = Default::default();
+        let count = self
+            .sites
+            .extents
+            .keys()
+            .filter_map(|&span| {
+                let (_, text, _) = self.source_at(span)?;
+                let [start, end] = self.source_range(span, span, &mut lines).ok()?;
+                text.get(start as usize..end as usize)
+            })
+            .filter(|&token| token == name)
+            .count();
+        Some((name, count))
+    }
+
     /// Style rows recorded for this node, including dial reads omitted from the plan.
     pub fn style_rows(&self, node: usize) -> impl Iterator<Item = StyleId> + '_ {
         self.sites.nodes.get(node).into_iter().flat_map(|site| {

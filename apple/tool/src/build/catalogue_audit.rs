@@ -49,9 +49,7 @@ pub(super) fn check_compiler_inputs(
             }
         }
     }
-    if records.is_empty() {
-        return Err("Cargo reported no compiler dependency records".into());
-    }
+    reject_if!(records.is_empty() => "Cargo reported no compiler dependency records");
     for message in messages
         .iter()
         .filter(|m| m["reason"] == "build-script-executed")
@@ -95,16 +93,11 @@ pub(super) fn check_compiler_inputs(
 }
 
 fn read_record(record: &Path, build: &Path) -> Result<String> {
-    if !record
+    let local = record
         .canonicalize()
-        .is_ok_and(|path| path.starts_with(build))
-    {
-        return Err(format!(
-            "Cargo record {} is missing or outside its build directory",
-            record.display()
-        )
-        .into());
-    }
+        .is_ok_and(|path| path.starts_with(build));
+    reject_if!(!local =>
+        "Cargo record {} is missing or outside its build directory", record.display());
     fs::read_to_string(record)
         .map_err(|error| format!("read Cargo record {}: {error}", record.display()).into())
 }
@@ -115,12 +108,8 @@ pub(super) fn check_build_environment(data: &str) -> Result<()> {
             .strip_prefix("cargo:rerun-if-env-changed=")
             .or_else(|| line.strip_prefix("cargo::rerun-if-env-changed="))
         {
-            if !super::declared_build_environment(variable) {
-                return Err(format!(
-                    "build script observes undeclared environment variable {variable}"
-                )
-                .into());
-            }
+            reject_if!(!super::declared_build_environment(variable) =>
+                "build script observes undeclared environment variable {variable}");
         }
     }
     Ok(())
@@ -153,7 +142,7 @@ fn dependency_record(file: &Path) -> Result<PathBuf> {
     Ok(file.with_extension("d"))
 }
 
-fn dependencies(data: &str) -> Result<impl Iterator<Item = PathBuf> + '_> {
+pub(in crate::build) fn dependencies(data: &str) -> Result<impl Iterator<Item = PathBuf> + '_> {
     let (_, sources) = data
         .lines()
         .next()
@@ -194,19 +183,14 @@ pub(super) fn normalize(path: &Path) -> PathBuf {
 
 fn check_path(path: &Path, build: &Path, covers: &impl Fn(&Path) -> bool) -> Result<()> {
     let normalized = normalize(path);
-    if path
+    reject_if!(path
         .components()
         .any(|part| part == std::path::Component::ParentDir)
-        && fs::canonicalize(path).ok().as_ref() != Some(&normalized)
-    {
-        return Err(format!("Cargo read an unresolved input {}", path.display()).into());
-    }
-    if covers(&normalized)
+        && fs::canonicalize(path).ok().as_ref() != Some(&normalized) =>
+        "Cargo read an unresolved input {}", path.display());
+    return_if!(covers(&normalized)
         || (normalized.starts_with(build)
-            && fs::canonicalize(&normalized).is_ok_and(|path| path.starts_with(build)))
-    {
-        return Ok(());
-    }
+            && fs::canonicalize(&normalized).is_ok_and(|path| path.starts_with(build))) => Ok(()));
     if normalized.is_dir()
         && !normalized
             .symlink_metadata()

@@ -29,18 +29,12 @@ impl ValidatedOrderFile {
                 path.display()
             ))
         })?;
-        if !meta.is_file() {
-            return Err(Failure::Internal(format!(
-                "order file {} is not a regular file; supply a regular UTF-8 order file",
-                path.display()
-            )));
-        }
-        if meta.len() as usize > MAX_ORDER_FILE_BYTES {
-            return Err(Failure::Internal(format!(
-                "order file {} exceeds {MAX_ORDER_FILE_BYTES} bytes; trim duplicate or cold symbols",
-                path.display()
-            )));
-        }
+        reject_if!(!meta.is_file() =>
+            "order file {} is not a regular file; supply a regular UTF-8 order file",
+            path.display());
+        reject_if!(meta.len() as usize > MAX_ORDER_FILE_BYTES =>
+            "order file {} exceeds {MAX_ORDER_FILE_BYTES} bytes; trim duplicate or cold symbols",
+            path.display());
         let bytes = fs::read(path).map_err(|e| {
             Failure::Internal(format!(
                 "cannot read order file {}: {e}; check permissions",
@@ -52,21 +46,12 @@ impl ValidatedOrderFile {
 
     /// Validates raw order-file bytes (UTF-8, non-empty, no NUL bytes, at least one symbol).
     pub fn parse_bytes(bytes: Vec<u8>, label: &str) -> Result<Self> {
-        if bytes.is_empty() {
-            return Err(Failure::Internal(format!(
-                "order file {label} is empty; record launch symbols before linking"
-            )));
-        }
-        if bytes.len() > MAX_ORDER_FILE_BYTES {
-            return Err(Failure::Internal(format!(
-                "order file {label} exceeds {MAX_ORDER_FILE_BYTES} bytes"
-            )));
-        }
-        if bytes.contains(&0) {
-            return Err(Failure::Internal(format!(
-                "order file {label} contains a NUL byte; supply plain UTF-8 symbol names"
-            )));
-        }
+        reject_if!(bytes.is_empty() =>
+            "order file {label} is empty; record launch symbols before linking");
+        reject_if!(bytes.len() > MAX_ORDER_FILE_BYTES =>
+            "order file {label} exceeds {MAX_ORDER_FILE_BYTES} bytes");
+        reject_if!(bytes.contains(&0) =>
+            "order file {label} contains a NUL byte; supply plain UTF-8 symbol names");
         let text = std::str::from_utf8(&bytes).map_err(|_| {
             Failure::Internal(format!(
                 "order file {label} is not valid UTF-8; supply UTF-8 symbol names"
@@ -80,18 +65,12 @@ impl ValidatedOrderFile {
             }
             // Strip optional `arch:` or `object.o:` prefixes supported by ld64 `-order_file`.
             let symbol = trimmed.rsplit(':').next().unwrap_or(trimmed).trim();
-            if symbol.is_empty() || symbol.chars().any(char::is_whitespace) {
-                return Err(Failure::Internal(format!(
-                    "order file {label} has malformed symbol line {trimmed:?}; list one symbol per line"
-                )));
-            }
+            reject_if!(symbol.is_empty() || symbol.chars().any(char::is_whitespace) =>
+                "order file {label} has malformed symbol line {trimmed:?}; list one symbol per line");
             symbols.push(symbol.to_owned());
         }
-        if symbols.is_empty() {
-            return Err(Failure::Internal(format!(
-                "order file {label} lists zero symbols; include at least one launch symbol"
-            )));
-        }
+        reject_if!(symbols.is_empty() =>
+            "order file {label} lists zero symbols; include at least one launch symbol");
         Ok(Self { bytes, symbols })
     }
 
@@ -106,7 +85,7 @@ impl ValidatedOrderFile {
     /// Stages the validated bytes into an invocation-private file inside `dir` that is
     /// automatically removed on drop (closing TOCTOU and concurrent-build overwrite races).
     pub fn stage_private(&self, dir: &Path) -> Result<StagedOrderFile> {
-        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(dir)?;
         let pid = std::process::id();
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
@@ -196,14 +175,9 @@ pub fn stage_optional(
     out: &Path,
     args: &mut Vec<String>,
 ) -> Result<Option<StagedOrderFile>> {
-    let Some(path) = path else {
-        return Ok(None);
-    };
-    if path.as_os_str().is_empty() {
-        return Err(Failure::Internal(format!(
-            "{ORDER_FILE_ENV} is set to an empty path; unset it or supply a valid order file"
-        )));
-    }
+    let_or_return!(Some(path) = path => Ok(None));
+    reject_if!(path.as_os_str().is_empty() =>
+        "{ORDER_FILE_ENV} is set to an empty path; unset it or supply a valid order file");
     let validated = ValidatedOrderFile::load(path)?;
     let staged = validated.stage_private(out)?;
     args.extend(staged.linker_args());
@@ -270,25 +244,20 @@ impl<'a> LiveSymbols<'a> {
             }
             return;
         }
-        if !self.in_symbols {
-            return;
-        }
+        return_if!(!self.in_symbols);
         let mut fields = line.split(|&b| b == b'\t');
         let (Some(address), Some(_), Some(rest)) = (fields.next(), fields.next(), fields.next())
         else {
             return;
         };
-        let Some(end) = rest.iter().position(|&b| b == b']') else {
-            return;
-        };
+        let_or_return!(Some(end) = rest.iter().position(|&b| b == b']'));
         let symbol = String::from_utf8_lossy(&rest[end + 1..]);
-        let Some(slot) = self
-            .addresses
-            .get_mut(symbol.trim())
-            .filter(|slot| slot.is_none())
-        else {
-            return;
-        };
+        let_or_return!(
+            Some(slot) = self
+                .addresses
+                .get_mut(symbol.trim())
+                .filter(|slot| slot.is_none())
+        );
         let address = String::from_utf8_lossy(address);
         if let Some(hex) = address.trim().strip_prefix("0x") {
             if let Ok(value) = u64::from_str_radix(hex, 16) {
@@ -307,11 +276,8 @@ impl<'a> LiveSymbols<'a> {
                 )));
             };
             if let Some((prev_sym, prev_addr)) = prev {
-                if addr < prev_addr {
-                    return Err(Failure::Internal(format!(
-                        "order file symbol `{sym}` landed at 0x{addr:x} before `{prev_sym}` at 0x{prev_addr:x}; verify ld64 -order_file application"
-                    )));
-                }
+                reject_if!(addr < prev_addr =>
+                    "order file symbol `{sym}` landed at 0x{addr:x} before `{prev_sym}` at 0x{prev_addr:x}; verify ld64 -order_file application");
             }
             prev = Some((sym.as_str(), addr));
         }

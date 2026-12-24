@@ -96,6 +96,47 @@ struct StdlibEntry {
     returns: String,
 }
 
+// The schema check limits a literal parameter to strings, a numeric range,
+// or strings followed by a numeric range. The stack only needs their kinds.
+fn fixed_signature(f: &StdlibEntry) -> Option<(String, &'static str)> {
+    let result = match f.returns.as_str() {
+        "bool" => "(Bool, Plain)",
+        "number" => "(Number, Plain)",
+        "string" => "(String, Plain)",
+        "Router" => "(Record, router(plan)?)",
+        "Entry" => "(Record, entry(plan)?)",
+        "list<Entry>" => "(List, entry(plan)?)",
+        "list<number>" => "(List, Scalar(Number))",
+        "list<string>" => "(List, Scalar(String))",
+        "option<number>" => "(Optional, Scalar(Number))",
+        "option<string>" => "(Optional, Scalar(String))",
+        _ => return None,
+    };
+    let mut guard = String::new();
+    let params = f
+        .params
+        .iter()
+        .map(String::as_str)
+        .chain(f.locale.then_some("string"));
+    for param in params.rev() {
+        let pattern = match param {
+            "bool" => "(Bool, _)",
+            "number | string" => "(Number | String, _)",
+            "Router" => "(Record, ty) if ty == router(plan)?",
+            "Entry" => "(Record, ty) if ty == entry(plan)?",
+            "list<number>" => "(List, Scalar(Number) | Empty)",
+            "list<string>" => "(List, Scalar(String) | Empty)",
+            _ if param == "string" || param.ends_with('"') => "(String, _)",
+            _ if param.starts_with('"') => "(Number | String, _)",
+            _ if param == "number" || param.contains("..=") => "(Number, _)",
+            _ => return None,
+        };
+        guard.push_str(if guard.is_empty() { " if " } else { " && " });
+        let _ = write!(guard, "matches!(pop()?, {pattern})");
+    }
+    Some((guard, result))
+}
+
 #[derive(Clone)]
 enum Codec {
     U8,
@@ -451,33 +492,41 @@ fn validate(schema: &Schema) {
 }
 
 #[path = "src/code_links.rs"]
+#[allow(dead_code)] // The engine reads the rest.
 mod code_links;
 
-fn flat_code() -> bool {
+fn code_selection() -> (bool, bool) {
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
     println!("cargo:rerun-if-changed=src/code_links.rs");
     if let Ok(storage) = std::env::var("EXACT_ORIGIN_CODE") {
-        return match storage.as_str() {
-            "flat" => true,
-            "paged" => false,
-            _ => panic!("regenerate the origin archive with flat or paged code"),
-        };
+        return (
+            match storage.as_str() {
+                "flat" => true,
+                "paged" => false,
+                _ => panic!("regenerate the origin archive with flat or paged code"),
+            },
+            true,
+        );
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        return false;
+        return (false, true);
     };
     let path = Path::new(&path);
     println!("cargo:rerun-if-changed={}", path.display());
     let links = std::fs::read_to_string(path).expect("read the generated core links");
-    links.starts_with(code_links::header(false))
+    (
+        links.starts_with(code_links::header(false)),
+        !links.ends_with(code_links::NO_URL),
+    )
 }
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    if flat_code() {
+    let (flat, url) = code_selection();
+    if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
     println!("cargo:rerun-if-changed={SCHEMA_PATH}");
@@ -580,6 +629,20 @@ fn main() {
         let _ = writeln!(w, "    /// From the declared name.");
         let _ = writeln!(w, "    pub fn from_name(s: &str) -> Option<Self> {{ Self::ALL.into_iter().find(|v| v.name() == s) }}");
         if name == "Stdlib" {
+            let _ = writeln!(
+                w,
+                "    pub(crate) fn fixed_result(self, plan: &Plan, mut pop: impl FnMut() -> Option<crate::bytecode::stack::Operand>) -> Option<crate::bytecode::stack::Operand> {{
+        use crate::bytecode::stack::{{entry, router, Detail::{{Empty, Plain, Scalar}}}};
+        use TypeKind::{{Bool, List, Number, Option as Optional, Record, String}};
+        match self {{"
+            );
+            for f in &schema.stdlib {
+                if let Some((guard, result)) = fixed_signature(f) {
+                    let name = pascal(&f.name);
+                    let _ = writeln!(w, "            Self::{name}{guard} => Some({result}),");
+                }
+            }
+            let _ = writeln!(w, "            _ => None,\n        }}\n    }}");
             let _ = writeln!(
                 w,
                 "    /// The plan's argument count: the declared parameters, then the\n    /// format locale of a [`Stdlib::localized`] entry."
@@ -996,6 +1059,14 @@ fn main() {
     let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
+    let body = if url { "$($item)*" } else { "" };
+    writeln!(
+        w,
+        "/// Link the native URL binding for a program that can use it.
+        #[macro_export]
+        macro_rules! link_ibex_url {{ ($($item:tt)*) => {{ {body} }} }}"
+    )
+    .unwrap();
     let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("format.rs");
     std::fs::write(out, w).unwrap();
 }

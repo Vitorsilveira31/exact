@@ -6,12 +6,16 @@
 mod android;
 #[path = "table/authored.rs"]
 mod authored;
+#[path = "../../contract/cli/tests/it/docs/examples.rs"]
+mod examples;
 #[path = "table/ios.rs"]
 mod ios;
 #[path = "table/macos.rs"]
 mod macos;
 #[path = "support/mobile.rs"]
 mod mobile;
+#[path = "table/recipes.rs"]
+mod recipes;
 #[path = "table/reference.rs"]
 mod reference;
 #[path = "table/signing.rs"]
@@ -160,16 +164,19 @@ fn macos_check_uses_appkit_for_pointer_handlers_and_text_fields() {
     let files: Files = &[("app.contract", app)];
     let (mac, _) = run("exact check macos", files);
     assert_eq!(mac.verdict, Verdict::Pass, "{:?}", mac.findings);
-    for cmd in ["exact check android", "exact check ios"] {
-        let (other, _) = run(cmd, files);
-        for (key, line) in [("handlers.event.pointerdown", 6), ("style.caret_color", 7)] {
-            assert_eq!(
-                finding_sites(&other, key),
-                [("app.contract", line)],
-                "{cmd}"
-            );
-        }
+    let (ios, _) = run("exact check ios", files);
+    let (android, _) = run("exact check android", files);
+    for other in [&ios, &android] {
+        assert_eq!(
+            finding_sites(other, "handlers.event.pointerdown"),
+            [("app.contract", 6)]
+        );
     }
+    assert_eq!(
+        finding_sites(&ios, "style.caret_color"),
+        [("app.contract", 7)]
+    );
+    assert!(finding(&android, "style.caret_color").is_none());
 }
 
 fn finding<'a>(out: &'a Envelope, key: &str) -> Option<&'a exact_diag::Diagnostic> {
@@ -237,7 +244,7 @@ component Panel:
         text "Press"
       button -exact-press-opacity=1:
         text "Inert"
-      box animation="show 200ms linear forwards":
+      box animation="show 200ms linear forwards, grow 200ms linear":
         text "Fade"
       box animation="none":
         text "Still"
@@ -248,7 +255,10 @@ component Panel:
         text "Exit"
 
 keyframes shrink:
-  to scale=0.5
+  to scale=0.5 background-color="red"
+
+keyframes grow:
+  from scale=0.5
 "#;
     let entry = b"use Panel from \"./Panel.contract\"\ncomponent App:\n  view:\n    Panel()\n";
     let (out, _) = run(
@@ -510,6 +520,7 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ("exact fix records.json --dry-run", fix_files),
         ("exact fix records.json", fix_files),
         ("exact governs src", governed),
+        ("exact cache stats", &[]),
         (
             "exact fmt app.contract --check",
             &[("app.contract", b"component Example\n  view\n    text \"hi\"\n")],
@@ -876,7 +887,9 @@ fn translated_text_guide_distinguishes_launch_from_switching() {
         ("strings/de.json", block(section, "json strings/de.json")),
     ]);
     let check = |host: &str| exact_cli::run(&["check".into(), host.into()], &app.0);
-    let hosts = ["ios", "android", "macos", "linux", "web", "--strict"];
+    let hosts = [
+        "ios", "android", "macos", "linux", "windows", "web", "--strict",
+    ];
     for host in hosts {
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
@@ -1133,6 +1146,7 @@ fn ios_style_findings_locate_only_refused_declarations() {
       text "Selectable" user-select="text"
       button "Act" user-select="none"
       button "Second" user-select="text"
+      input aria-label="Name" user-select="none"
 "#;
     let (out, _) = run("exact check ios", &[("app.contract", app)]);
     let finding = out
@@ -1149,8 +1163,8 @@ fn ios_style_findings_locate_only_refused_declarations() {
     assert_eq!(
         locations,
         [
-            (6, b"user-select".as_slice()),
-            (7, b"user-select".as_slice())
+            (7, b"user-select".as_slice()),
+            (8, b"user-select".as_slice())
         ]
     );
 }

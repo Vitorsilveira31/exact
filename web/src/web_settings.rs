@@ -1,5 +1,6 @@
 //! Standalone web pages persist root slots by plan digest or a declared settings key.
 use super::{slot_decoder, Plan};
+use crate::control_emission::optional;
 use crate::resource::quote;
 use crate::routes::select_template;
 use serde::Deserialize;
@@ -45,6 +46,7 @@ pub(crate) fn runtime(
     persisted: &[(usize, u32)],
     settings: Option<&Settings>,
 ) -> Result<String, String> {
+    let account = crate::admission::auth::declared(plan);
     let mut plain = 0;
     let mut windows = 0;
     let mut has_imports = false;
@@ -71,20 +73,17 @@ pub(crate) fn runtime(
             crate::sanitize::escape_inline_script(&serde_json::to_string(&imports).unwrap());
         rows.push(format!("[{index},{key},{decode},{imports}{window}]"));
     }
-    let prefix = if plain > 0 {
+    let prefix = optional(plain > 0, || {
         let digest = crate::web_keep::plan_digest12(plan);
         format!("PERSIST_PRE='exact:persist:v1:{digest}:',")
-    } else {
-        String::new()
-    };
-    let script = select_template(include_str!("web-settings.js"), "legacy", has_imports);
+    });
+    // A legacy value has no confirmed owner.
+    let script = select_template(include_str!("web-settings.js"), "account", account);
+    let script = select_template(&script, "legacy", has_imports && !account);
     let script = select_template(&script, "window", windows > 0);
     let script = select_template(&script, "origin", windows < rows.len());
-    let script: String = select_template(&script, "settings", plain < rows.len())
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.starts_with("//"))
-        .collect();
+    let script = select_template(&script, "settings", plain < rows.len());
+    let script = crate::events::compact_script(&script);
     Ok(format!(
         "const {prefix}PERSIST_SLOTS=[{}];\n{script}",
         rows.join(",")

@@ -561,8 +561,9 @@ internal object NativeViewHardeningTest {
         requireEquals(true, gate.take(permission, "camera"), "matching permission")
         requireEquals(false, gate.take(permission, "camera"), "duplicate permission answer")
         val first = gate.begin(1, null)
-        requireEquals(false, gate.release(2), "foreign cancellation")
-        requireEquals(true, gate.release(1), "cancel the presentation")
+        val closed = mutableListOf<Int>()
+        requireEquals(false, gate.release(2, closed::add), "foreign cancellation")
+        requireEquals(true, gate.release(1, closed::add), "cancel the presentation")
         requireEquals(false, gate.acquire(2, 1, 0), "spent activation")
         requireEquals(true, gate.acquire(3, 3, 0), "fresh activation")
         val second = gate.begin(3, null)
@@ -580,7 +581,8 @@ internal object NativeViewHardeningTest {
         work.single().invoke()
         gate.resume()
         requireEquals(0, successes, "queued command and buffered result lost their lease")
-        gate.release(3)
+        gate.release(3, closed::add)
+        requireEquals(listOf(first), closed, "finish only the outstanding activity on cancellation")
         requireEquals(false, gate.acquire(4, 4, 0), "queued intent must not cross foreground generation")
         val recreated = ExactPresentationGate()
         recreated.restore(gate.nextCode)
@@ -1257,7 +1259,7 @@ internal object NativeViewHardeningTest {
         )
         for ((x, y) in probes) {
             val base = CanvasAccessibility.hitVirtualAt(s, x, y, 300f, 400f, nativeViewsEnabled = false)
-            val nv = hitVirtualAtNativeViews(
+            val nv = hitVirtualAtWithTransforms(
                 scene = s,
                 xDp = x,
                 yDp = y,
@@ -1275,7 +1277,7 @@ internal object NativeViewHardeningTest {
             val baseDlg = CanvasAccessibility.hitVirtualAt(
                 s, x, y, 160f, 120f, renderRootOverride = 9, nativeViewsEnabled = false,
             )
-            val nvDlg = hitVirtualAtNativeViews(
+            val nvDlg = hitVirtualAtWithTransforms(
                 scene = s,
                 xDp = x,
                 yDp = y,

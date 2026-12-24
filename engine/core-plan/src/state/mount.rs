@@ -159,8 +159,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         let routes = table.as_ref().borrow();
         #[cfg(not(exact_core_product))]
         let initial = admitted
-            .reload_router
-            .as_deref()
+            .development
+            .as_ref()
+            .and_then(|d| d.router.as_ref())
             .map_or(initial, |r| (link.operations.reload_value)(routes, r));
         // The launch router is installed by the check every later router passes.
         if !link.admits(p, routes, &initial) {
@@ -191,7 +192,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mutations = delivered::mutations::<DATA, SELECT>(p);
     let (root_order, dependent_joins) = crate::code::derive_order::<DATA, SELECT>(
         p,
-        DATA && links.data.is_some_and(|d| d.members)
+        DATA && links
+            .data
+            .is_some_and(|d| d.members != exact_core_data::Members::None)
             && used.get("resources.each").is_some_and(|&n| n > 1),
     )?;
     // Owned slots live in their instances. A settled derive defines one cell
@@ -225,13 +228,19 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let mut state = State {
         #[cfg(not(exact_core_no_std))]
         settings: admitted.settings.clone(),
+        #[cfg(not(exact_core_product))]
+        sent: admitted
+            .development
+            .as_ref()
+            .filter(|d| d.watch_sends)
+            .map(|_| Box::default()),
         plan: Some(plan.clone()),
         settled_ms: now_ms,
         now_ms,
         routes,
         split_geometry: (p.router.is_some()).then_some(split_geom),
         run: Some(evaluator),
-        theme: links.theme,
+        theme: crate::theme::SessionTheme::of(links.theme, p),
         columns: links.selected_columns::<SELECT>(),
         derives: vec![None; settled_len],
         mutation_start: p.slots.len() + resource_slots,
@@ -594,7 +603,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         } else {
             None
         };
-        let program = (link.lower)(p, lower, links.styles, columns, template)?;
+        let program = (link.lower)(p, lower, links.region_styles::<SELECT>(), columns, template)?;
         let (mut link, program) = if select_lists {
             crate::lists::cells::select(p, &links, link, program)
         } else {
@@ -627,10 +636,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         } else {
             BTreeSet::new()
         };
-        let positions = (keyed.is_some() || !regions.is_empty())
-            && link.kept.is_some_and(|k| (k.fns.reads_index)(p));
+        let positions =
+            (keyed.is_some() || !regions.is_empty()) && used.contains_key("opcode.LoadIndex");
         let base = link.kept.map(|links| {
-            rows::Program::new(&state, links, program.as_ref(), positions, &publish_row)
+            rows::Program::new::<SELECT>(&state, links, program.as_ref(), positions, &publish_row)
         });
         let unwritten = LocalWrites::new();
         image.siblings = keyed.is_none().then(Box::default);
@@ -689,9 +698,15 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     let layout = PlanLoader::load(layout, &table).map_err(|e| format!("{e:?}"))?;
     let mut mounted = Sites::new(p, lower)?;
     let mut fields = Vec::with_capacity(order.len());
+    let datasets = core::cell::OnceCell::new();
     for &id in order {
         let mut bindings = Vec::new();
-        for index in p.node(id).bindings.iter() {
+        let node = p.node(id);
+        let at = Some(crate::Mounted {
+            node: &node,
+            datasets: &datasets,
+        });
+        for index in node.bindings.iter() {
             let b = p.binding(index);
             let Some(field) = crate::rule_of(&b, links.selected_columns::<SELECT>())
                 .or_else(|| {
@@ -705,7 +720,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         && (crate::theme::contextual(links)
                             || (SELECT & crate::PROPERTY_WORDS != 0
                                 && links.selected_columns::<SELECT>().is_some()
-                                && p.node(id).node_type == crate::vocab::NodeType::TextInput as u8))
+                                && node.node_type == crate::vocab::NodeType::TextInput as u8))
                     {
                         crate::theme::dynamic_control_field(p, &b)
                     } else {
@@ -738,7 +753,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     links
                         .styles
                         .ok_or("link the computed style")?
-                        .prepare(p, &b, paint)
+                        .prepare(p, &b, paint, at)
                         .ok_or_else(|| {
                             format!(
                                 "unrepresented style alternative for {}",
@@ -778,8 +793,8 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     style.publish(p, paint, turn, value.as_ref(), &mut journal, &refused_style)?;
                     Destination::Style(Box::new(style))
                 } else {
-                    let value = match links.theme {
-                        Some(t) => value.map(|v| (t.themed)(p, field, v)),
+                    let value = match &state.theme {
+                        Some(t) => value.map(|v| t.themed(p, field, v)),
                         None => value,
                     };
                     if let Err(err) = crate::field::publish::<SELECT>(
@@ -837,8 +852,13 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         .downcast::<(Windows, list::forest::Landing)>()
                         .expect("pending windows");
                     let kept = region_links.kept.ok_or(CoreFault::InvalidPlan)?;
-                    let row_program =
-                        rows::Program::new(&state, kept, program.as_ref(), positions, &publish_row);
+                    let row_program = rows::Program::new::<SELECT>(
+                        &state,
+                        kept,
+                        program.as_ref(),
+                        positions,
+                        &publish_row,
+                    );
                     let (unchanged, unwritten) = (BTreeSet::new(), LocalWrites::new());
                     let mut sites = windows
                         .sites(row_program, &unchanged, &unwritten, None)
@@ -869,6 +889,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                         &mut live,
                         None,
                         &publish_row,
+                        crate::baked::row_literals::<SELECT>(),
                     )?;
                     program
                 }

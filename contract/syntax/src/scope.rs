@@ -299,7 +299,8 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         sources,
         modules,
         view_events: _,
-        tests,
+        // Test operands are literals or paths in the running app.
+        tests: _,
         properties,
         launch: _,
         components,
@@ -409,13 +410,6 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
             }
         }
     }
-    for test in tests {
-        for step in &mut test.steps {
-            if let Step::ExpectState { value, .. } = step {
-                r.expr(value)?;
-            }
-        }
-    }
     for prop in properties {
         r.property(prop)?;
     }
@@ -481,6 +475,7 @@ impl<'a> Rewriter<'a> {
             props,
             injects,
             provides,
+            exposes,
             slot: _,
             states,
             persist: _,
@@ -527,7 +522,7 @@ impl<'a> Rewriter<'a> {
                 .chain(mutations.iter().map(|m| m.name.clone())),
         );
         self.bind_callable(actions.iter().map(|a| a.name.clone()));
-        for b in provides.iter_mut().chain(derives) {
+        for b in provides.iter_mut().chain(exposes).chain(derives) {
             self.expr(&mut b.expr)?;
         }
         for res in resources {

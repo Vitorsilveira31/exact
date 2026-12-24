@@ -1,7 +1,6 @@
 //! Bit-exact canonical projection of [`CoreEngine`] for exact-state verification deduplication
 //! (`Merge::ExactState`, LLP 1196 D1a). Compiled only when `feature = "development"` is active.
 use super::*;
-use std::collections::BTreeMap;
 
 /// Options controlling W1 seeded faults for [`CoreEngine::canonical`].
 #[doc(hidden)]
@@ -52,30 +51,24 @@ impl CoreEngine {
         bytes.extend_from_slice(&env.keyboard_height.to_bits().to_le_bytes());
         bytes.push(u8::from(self.window.rooted) | (u8::from(self.window.back_to_first_tab) << 1));
 
-        let (_visit_map, _ticket_map) = match self.session.as_ref() {
-            None => {
-                bytes.push(0);
-                (BTreeMap::new(), BTreeMap::new())
-            }
-            Some(session) => {
-                bytes.push(1);
-                let plan_opts = exact_core_plan::CanonicalPlanOptions {
-                    include_raw_epoch_seed: options.include_raw_epoch_seed,
-                    omit_first_slot_seed: options.omit_first_slot_seed,
-                    omit_cached_resources_seed: options.omit_cached_resources_seed,
-                    force_opaque_seed: options.force_opaque_seed,
-                    quadratic_rescan_seed: options.quadratic_rescan_seed,
-                };
-                session.canonical_encode(
-                    &self.view.sites.roots,
-                    plan_opts,
-                    &mut bytes,
-                    &mut opaque,
-                    &mut boundary_violations,
-                    &mut work_items,
-                )
-            }
-        };
+        bytes.push(u8::from(self.session.is_some()));
+        if let Some(session) = &self.session {
+            let plan_opts = exact_core_plan::CanonicalPlanOptions {
+                include_raw_epoch_seed: options.include_raw_epoch_seed,
+                omit_first_slot_seed: options.omit_first_slot_seed,
+                omit_cached_resources_seed: options.omit_cached_resources_seed,
+                force_opaque_seed: options.force_opaque_seed,
+                quadratic_rescan_seed: options.quadratic_rescan_seed,
+            };
+            session.canonical_encode(
+                &self.view.sites.roots,
+                plan_opts,
+                &mut bytes,
+                &mut opaque,
+                &mut boundary_violations,
+                &mut work_items,
+            );
+        }
 
         if options.include_raw_epoch_seed {
             bytes.extend_from_slice(&self.view.generation.to_le_bytes());

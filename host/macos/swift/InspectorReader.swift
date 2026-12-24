@@ -27,7 +27,7 @@ struct MacInspectorReader {
     let metrics = clip.scrollMetrics(insets: current)
     let y = metrics.position.y
     guard y > 0, y + band >= metrics.range.height else { return }
-    let next = inset ?? scroll.safeAreaInsets
+    let next = inset ?? scroll.scrollClearance
     let loss = band - (next.top + next.bottom)
     if loss > 0, y + loss >= metrics.range.height { _ = beforeResize(scroll) }
   }
@@ -47,7 +47,8 @@ struct MacInspectorReader {
         else { return false }
         return chrome.scroll == scroll.nodeId
       }),
-      let generation = snapshot.node(scroll.nodeId)?.generation
+      let generation = snapshot.node(scroll.nodeId)?.generation,
+      clip.animator().bounds.minY == clip.bounds.minY
     else { return nil }
     let limit = clip.scrollRange.height
     let saved = prior.flatMap { reader in
@@ -89,7 +90,9 @@ struct MacInspectorReader {
     let next = min(limit, held.distance)
     guard previous != nil || next != held.expected else { return nil }
     let y = previous ?? clip.scrollPosition.y
-    guard matches(clip, min(abs(y - held.expected), abs(y - limit))) else {
+    guard !scroll.isLiveScrolling, matches(clip, min(abs(y - held.expected), abs(y - limit))),
+      clip.animator().bounds.minY == clip.bounds.minY
+    else {
       self.held = nil
       return nil
     }

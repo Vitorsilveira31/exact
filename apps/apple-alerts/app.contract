@@ -50,7 +50,7 @@ component App:
         text "Closing is prevented."
         button commandfor="guarded" command="close":
           text "Done guarded"
-      dialog id="sheet" width=360 height=(expanded ? 288 : 240) close=closed testId="sheet":
+      dialog id="sheet" aria-label="Edit item" width=360 height=(expanded ? 288 : 240) close=closed testId="sheet":
         column:
           text "Edit item"
           input value="" aria-label="Item name" placeholder="Name"

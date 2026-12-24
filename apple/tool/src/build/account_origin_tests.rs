@@ -157,6 +157,7 @@ fn an_account_partition_without_a_sign_in_is_refused_at_build() {
     // Through the build's own admission, which the compiler's manifest check answers first.
     let app = account_app(false);
     let refused = origin::compile_for_build(
+        None,
         &app.path().join("app.contract"),
         origin::Target::Standalone(app.path(), false),
         false,
@@ -266,18 +267,21 @@ fn account_sources_require_the_selected_account_archive() {
     let source = app.path().join("app.contract");
     let compile = || {
         origin::compile_for_build(
+            None,
             &source,
             origin::Target::Standalone(app.path(), false),
             false,
             |errors| contract::format_compile_errors(&errors).into(),
         )
     };
-    let ((plan, _), origin) = compile().unwrap();
-    let missing = origin::admit_engine(&plan, None).unwrap_err();
+    let (mapped, origin) = compile().unwrap();
+    let missing = origin::admit_mapped(&mapped, None, Failure::Check)
+        .unwrap_err()
+        .to_string();
     for name in ["exactAccount", "exactSignIn", "exactSignOut"] {
         assert!(missing.contains(name), "{missing}");
     }
-    origin::admit_engine(&plan, origin.as_ref()).unwrap();
+    origin::admit_mapped(&mapped, origin.as_ref(), Failure::Check).unwrap();
     let origin = origin.unwrap();
     origin.check_view(false, true).unwrap();
     assert!(origin.check_view(false, false).is_err());
@@ -291,8 +295,10 @@ fn account_sources_require_the_selected_account_archive() {
             "  action signIn:\n    openURL(\"https://example.com/\", \"status\")",
         );
     fs::write(&source, text).unwrap();
-    let ((plan, _), origin) = compile().unwrap();
-    let error = origin::admit_engine(&plan, origin.as_ref()).unwrap_err();
+    let (mapped, origin) = compile().unwrap();
+    let error = origin::admit_mapped(&mapped, origin.as_ref(), Failure::Check)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("command.openURL.reply"), "{error}");
     let compiled = contract::compile_path_collection_mapped(&source).unwrap();
     let check = origin::admit_ios_collection(&source, compiled)
@@ -324,6 +330,7 @@ fn a_pkce_manifest_alone_explains_the_account_partition_requirement() {
 fn account_build() -> (exact_plan::Plan, contract::SourceMap, origin::Origin) {
     let app = root().join("contract/tests/fixtures/account");
     let ((plan, map), origin) = origin::compile_for_build(
+        None,
         &app.join("app.contract"),
         origin::Target::Standalone(&app, false),
         false,
@@ -530,6 +537,7 @@ fn an_account_app_using_what_the_account_archive_lacks_is_refused_at_build() {
             .err()
             .expect(named);
         let built = origin::compile_for_build(
+            None,
             &source,
             origin::Target::Standalone(app.path(), false),
             false,
@@ -872,4 +880,90 @@ fn account_sharing_and_copy_use_the_current_mount() {
     super::super::sharing::emit(None, commands, &mut vec![], &mut String::new(), &mut swift);
     assert!(swift.contains("= exact_account_view_acknowledge_host_commands"));
     assert!(swift.contains("= exact_account_view_take_host_commands"));
+}
+
+#[test]
+fn associated_domains_resident_refusal_names_a_supported_link() {
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path();
+    let manifest = serde_json::json!({"app":{"id":"org.example.test","name":"Test"},
+        "host":{"ios":{"associatedDomains":["applinks:example.org"]}}});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    for (view, command) in [
+        (r#"text "Test""#, "exact build ios --sdk simulator"),
+        (
+            r#"image "symbol:sf/star.fill" aria-label="Favourite""#,
+            "exact-apple-tool build simulator --app ./app.contract development core",
+        ),
+    ] {
+        fs::write(
+            dir.join("app.contract"),
+            format!("component Test:\n  view:\n    {view}\n"),
+        )
+        .unwrap();
+        let refusal = resident::Resident::preflight("domains", dir).unwrap_err();
+        assert!(refusal.to_string().contains(command), "{view}: {refusal}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn associated_domains_reach_the_simulator_and_device_signers() {
+    use exact_apple_stamp::SdkTarget::{Device, Simulator};
+    use serde_json::json;
+
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path();
+    let manifest = json!({"app":{"id":"org.example.test","name":"Test"},
+        "host":{"ios":{"associatedDomains":["applinks:example.org","webcredentials:example.org"]}}});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let app = contract::Manifest::read(dir).unwrap();
+    let packages = native_views::local::Packages::default();
+    let grants = |sdk, dev| packages.ios_entitlements(&app, "org.example.test", sdk, dev, false);
+    let simulator = grants(Simulator, true);
+    let mut args = Vec::new();
+    let sections =
+        swift_link::entitle_simulator(&mut args, &out.path().join("Test.app"), true, &simulator)
+            .unwrap();
+    let inputs = json!({
+        "manifest": app.json,
+        "link": args,
+        "simulator": simulator.plist(false),
+        "device": grants(Device, true),
+        "release": grants(Device, false).plist(false),
+    });
+    // Captured, because its test lines would otherwise split those of the tests beside this one.
+    let checked = std::process::Command::new("/usr/bin/python3")
+        .arg("-IB")
+        .arg(root().join("cli/tests/build_ios/development.py"))
+        .arg("domains")
+        .arg(inputs.to_string())
+        .output()
+        .unwrap();
+    sections.remove().unwrap();
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
+#[test]
+fn account_composition_selects_only_available_entries() {
+    for (from, to, name) in [
+        (
+            "typeTitle(v: string)",
+            "typeTitle(v: string, e: InputEvent)",
+            "InputEvent",
+        ),
+        (
+            "input=typeTitle",
+            "compositionend=typeTitle",
+            "compositionend",
+        ),
+    ] {
+        let app = account_app_with(&[(from, to)]);
+        let error = super::selected(app.path()).unwrap_err();
+        assert!(error.contains(name), "{error}");
+    }
 }

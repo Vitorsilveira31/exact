@@ -121,10 +121,12 @@ impl super::SizeIndex {
         )
     }
 
+    pub fn has_measured_height_at(&self, index: usize) -> bool {
+        index < self.len() && self.tree.leaf(index).epoch != 0
+    }
+
     pub fn is_measured_at(&self, index: usize) -> bool {
-        self.members
-            .get(index)
-            .is_some_and(|row| row.size.measured_epoch == self.epoch)
+        index < self.len() && self.tree.leaf(index).epoch == self.tree.pack_epoch(self.epoch)
     }
 
     pub fn window(
@@ -168,6 +170,42 @@ fn confirming_an_estimate_stops_at_the_first_unchanged_minimum() {
     assert!(index.set_measured_height_at(0, fresh, 0.).unwrap());
     assert_eq!(index.total_height(), 1023. * 48.);
     assert!(index.range_measured(0..1024));
+}
+
+#[test]
+fn window_band_detects_the_same_edges_as_mounted_rows() {
+    for count in 0..=7 {
+        for mask in 0..(1 << count) {
+            let mut index = super::SizeIndex::new(20.25).unwrap();
+            index
+                .replace_keys((0..count).map(|i| i.to_string().into()).collect(), None)
+                .unwrap();
+            index.set_padding(17.5, 81.);
+            for i in 0..count {
+                if mask & (1 << i) != 0 {
+                    let token = index.measurement_token_at(i).unwrap();
+                    index.set_measured_height_at(i, token, 0.).unwrap();
+                }
+            }
+            for raw in [-100., -0.5, 0., 20.25, 42., 150., 800.] {
+                for h in [0., 1., 20.25, 75., 500.] {
+                    for lead in [[0., 0.], [h, h], [8., 45.]] {
+                        let rows = index.window_band(raw, h, lead).unwrap();
+                        let window = index.window_led(raw, h, lead, [None, None]).unwrap();
+                        let includes = |i| window.segments.iter().any(|r| r.contains(&i));
+                        assert_eq!(rows.contains(&0), includes(0));
+                        assert_eq!(
+                            !rows.is_empty() && rows.end == count,
+                            count.checked_sub(1).is_some_and(includes)
+                        );
+                        if lead == [h, h] {
+                            assert_eq!(rows, index.host_band(raw + index.leading(), h).unwrap());
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -260,7 +298,7 @@ fn growing_either_end_keeps_the_membership_in_place() {
 #[test]
 fn compact_row_height_and_epoch_rebase_preserve_measurement_and_rollback() {
     assert!(core::mem::size_of::<super::RowHeight>() <= 24);
-    assert!(core::mem::size_of::<super::Row>() <= 40);
+    assert!(core::mem::size_of::<super::Row>() <= 24);
     let mut index = super::SizeIndex::new(32.).unwrap();
     index
         .replace_keys((0..16).map(|i| format!("r{i}").into()).collect(), None)
@@ -358,4 +396,83 @@ fn trimming_a_burst_preserves_measurements_and_can_roll_back() {
     assert_eq!(index.total_height(), 48.);
     index.rollback();
     assert_eq!(index.fingerprint(), before);
+}
+
+#[test]
+fn trimmed_leaves_restore_their_own_measurements_after_rebase() {
+    let mut index = super::SizeIndex::new(21.).unwrap();
+    index.push_back("a".into()).unwrap();
+    index.push_front("b".into()).unwrap();
+    index.epoch = u64::from(u32::MAX) - 1;
+    for (i, height) in [0., 33.25].into_iter().enumerate() {
+        let token = index.measurement_token_at(i).unwrap();
+        index.set_measured_height_at(i, token, height).unwrap();
+    }
+    let before = index.fingerprint();
+    index.arm();
+    index.pop(true);
+    index.invalidate_all().unwrap();
+    index.pop(false);
+    index.rollback();
+    assert_eq!(index.fingerprint(), before);
+    assert_eq!(index.height(0), Some(0.));
+    assert_eq!(index.height(1), Some(33.25));
+    assert_eq!(index.height(2), None);
+    assert!(index.range_measured(0..2));
+}
+
+#[test]
+fn replace_key_strs_tracks_only_measured_survivors_and_start_paging() {
+    let mut index = super::SizeIndex::new(32.).unwrap();
+    let initial: Vec<String> = (0..1000).map(|i| format!("s:row-{i}")).collect();
+    let s0 = index
+        .replace_key_strs(initial.iter().map(String::as_str), None)
+        .unwrap();
+    assert_eq!(s0.survived, 0);
+    assert!(s0.survived_measured.is_empty());
+    assert!(!s0.start_paged);
+
+    // Measure only a small window [0..6]; rows 6..1000 remain unmeasured.
+    for i in 0..6 {
+        let tok = index.measurement_token_at(i).unwrap();
+        assert!(index
+            .set_measured_height_at(i, tok, 40. + i as f64)
+            .unwrap());
+    }
+
+    // Filter to every third row (334 rows): only measured survivors (0, 3) are reported.
+    let filtered: Vec<&str> = initial
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 3 == 0)
+        .map(|(_, k)| k.as_str())
+        .collect();
+    let s1 = index
+        .replace_key_strs(filtered.iter().copied(), None)
+        .unwrap();
+    assert_eq!(s1.survived, 334);
+    assert_eq!(s1.survived_measured, vec![(0, 0), (3, 1)]);
+    assert!(!s1.start_paged);
+
+    // Restoring the full list preserves measured rows (0->0, 1->3) and detects start_paged
+    // because old row 0 stayed at 0 and new rows (row-1, row-2) were inserted strictly before old row 1 (at index 3).
+    let s2 = index
+        .replace_key_strs(initial.iter().map(String::as_str), None)
+        .unwrap();
+    assert_eq!(s2.survived, 334);
+    assert_eq!(s2.survived_measured, vec![(0, 0), (1, 3)]);
+    assert!(s2.start_paged);
+
+    // Prepending new rows before old row 0 sets start_paged; placing a surviving row before old row 0 does not.
+    let prepended = ["s:new-a", "s:new-b", "s:row-0", "s:row-1"];
+    let s3 = index
+        .replace_key_strs(prepended.iter().copied(), None)
+        .unwrap();
+    assert!(s3.start_paged);
+
+    let reordered = ["s:row-1", "s:new-a", "s:new-b", "s:row-0"];
+    let s4 = index
+        .replace_key_strs(reordered.iter().copied(), None)
+        .unwrap();
+    assert!(!s4.start_paged);
 }

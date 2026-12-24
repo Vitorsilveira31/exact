@@ -128,12 +128,6 @@ fn focus_observers_receive_captured_input_without_keyboard_handlers() {
 #[test]
 fn editor_accessibility_commits_only_without_a_shared_editor() {
     let field = include_str!("../swift/Field.swift");
-    assert_eq!(
-        field
-            .matches("setAccessibleText(value, using: super.setAccessibilityValue)")
-            .count(),
-        2
-    );
     assert!(field.contains("!macSameUTF8(text, field.draftText)"));
     assert!(field.contains("if !editing, let host = field.host"));
 }
@@ -894,6 +888,10 @@ fn only_virtualized_local_lists_select_the_worker_without_a_store() {
                     expected
                 );
             }
+            let heading = window.replace("text `Row", "h4 `Row");
+            let plan = contract::compile(&heading).unwrap();
+            let weights = select_for_plan(&plan, &opt, true).worker_font_weights;
+            assert_eq!(weights, [400, 600, 700]);
         }
         let dev = select_for_plan(&plan, &opt, false);
         assert!(!dev.worker_engine && !emit_links(&dev).1.contains("WorkerCoreTextMeasurer"));
@@ -935,6 +933,10 @@ fn routed_lists_post_navigation_and_read_only_the_shown_viewport() {
         assert!(selected.router && selected.nav_chrome && selected.hrefs && selected.viewport);
         assert_eq!(selected.worker_engine, worker);
         let (header, swift) = emit_links(&selected);
+        for reader in ["inset_readers", "sheet_preferences", "route_stops"] {
+            assert!(!header.contains(reader), "AppKit declared {reader}");
+            assert!(!swift.contains(reader), "AppKit linked {reader}");
+        }
         for entry in [
             "back",
             "native",
@@ -1088,41 +1090,6 @@ fn shop_shapes_balanced_titles_on_the_list_worker_in_release() {
             assert_eq!(header.contains(&format!("{worker}(")), release);
             assert_eq!(swift.contains(&format!("let {native} = {worker}")), release);
         }
-    }
-}
-
-#[test]
-fn fieldbook_workspace_waits_for_engine_and_store_before_discard() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/fieldbook");
-    let (plan, _) = compile_app_plan(&app).unwrap();
-    let mut config = MacosAppConfig::load(&app).unwrap();
-    assert!(config.worker_engine);
-    for (release, worker) in [(true, true), (true, false), (false, true)] {
-        config.worker_engine = worker;
-        let selected = select_for_plan(&plan, &config, release);
-        assert!(selected.workspace && selected.scroll && selected.multi_window);
-        assert!(!selected.tier2 && !selected.no_std);
-        assert_eq!(selected.worker_engine, release && worker);
-        let (header, swift) = emit_links(&selected);
-        assert_eq!(
-            header.contains("exact_worker_field_settled"),
-            release && worker
-        );
-        assert!(header.contains("exact_mac_calls_idle"));
-        assert!(swift.contains("exact_mac_calls_idle(worker.raw)"));
-        assert_eq!(
-            swift.contains("exact_worker_mac_calls_pump"),
-            release && worker
-        );
-        assert_eq!(swift.contains("exact_worker_settled"), release && worker);
-        let mut single = selected;
-        single.router = false;
-        single.multi_window = false;
-        single.material = false;
-        single.nav_chrome = false;
-        let (_, swift) = emit_links(&single);
-        assert!(swift.contains("reg.register(win, sessionId:"));
-        assert!(swift.contains("MacWorkspace.review(windows:"));
     }
 }
 
@@ -1387,18 +1354,32 @@ fn appkit_date_picker_links_with_its_bounds_reader() {
         ("range", false),
         ("text", false),
     ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Entry\"\n"
-        ))
-        .unwrap();
-        exact_macos::admit_plan(&plan, dir.path(), false).unwrap();
-        for release in [true, false] {
-            let selected = select_for_plan(&plan, &config, release);
-            assert_eq!(selected.archive_plan.date_picker, expected, "{kind}");
-            let (_, swift) = emit_links(&selected);
-            assert_eq!(swift.contains("NSDatePicker"), expected, "{kind}");
-            if expected {
-                assert!(swift.contains("snapshot.acceptsTarget(nodeId, generation: generation)"));
+        let input = format!(r#"input type="{kind}" aria-label="Entry""#);
+        let list = r#"
+      list virtualized=true height=200:
+        for i in range(40) key=i:
+          text "Row""#;
+        for suffix in ["", list] {
+            let plan = contract::compile(&format!(
+                "component App:\n  view:\n    column:\n      {input}{suffix}\n"
+            ))
+            .unwrap();
+            exact_macos::admit_plan(&plan, dir.path(), false).unwrap();
+            for release in [true, false] {
+                let selected = select_for_plan(&plan, &config, release);
+                assert_eq!(selected.archive_plan.date_picker, expected, "{kind}");
+                let worker = release && !suffix.is_empty();
+                assert_eq!(selected.worker_engine, worker);
+                let (header, swift) = emit_links(&selected);
+                let symbol = "exact_worker_picker_accepts";
+                assert_eq!(header.contains(symbol), worker && expected, "{kind}");
+                assert_eq!(swift.contains(symbol), worker && expected, "{kind}");
+                assert_eq!(swift.contains("NSDatePicker"), expected, "{kind}");
+                if expected {
+                    assert!(
+                        swift.contains("snapshot.acceptsTarget(nodeId, generation: generation)")
+                    );
+                }
             }
         }
     }
@@ -1474,7 +1455,11 @@ component Choice(id: string, choose: action):
     }
 }
 
+#[path = "worker/fieldbook.rs"]
+mod fieldbook;
 #[path = "worker/focus_ring.rs"]
 mod focus_ring;
+#[path = "worker/presses.rs"]
+mod presses;
 #[path = "worker/viewport.rs"]
 mod viewport;

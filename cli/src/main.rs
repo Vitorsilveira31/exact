@@ -59,7 +59,9 @@ fn parts() -> exact_toolchain::Result<()> {
     let usage = if (args.first().is_some_and(|s| s == "--static-web")
         && static_web::parse(&args[1..]).is_ok())
         || opening.as_ref().is_some_and(|(_, r)| {
-            (r.verb == "dev" && r.host != Some("macos"))
+            (r.verb == "dev"
+                && r.host != Some("macos")
+                && !(r.host == Some("ios") && r.flag("once")))
                 || (r.verb == "build" && matches!(r.host, None | Some("web")))
         }) {
         Use::WebBuild
@@ -105,7 +107,7 @@ fn refused(error: exact_toolchain::Refusal) -> i32 {
             argv: exact_cli::parse::CommandLine::new(&args).argv,
             input: parsed
                 .as_ref()
-                .map(|(_, r)| r.input())
+                .map(|(op, r)| op.receipt_input(r))
                 .unwrap_or(serde_json::Value::Null),
             elapsed_ms: 0,
         },

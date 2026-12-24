@@ -55,7 +55,7 @@ const dialogSource = `component App:
         text "Open Modal"
       text \`\${covered}\` testId="covered-count"
       text \`\${modal}\` testId="modal-count"
-      dialog id="cover-dialog" position="absolute" left=320 top=200 margin=0 testId="cover-dialog":
+      dialog id="cover-dialog" aria-label="Cover" position="absolute" left=320 top=200 margin=0 testId="cover-dialog":
         column width=220 height=120:
           button press=hitModal width=140 height=44 testId="modal-action":
             text "Inside Modal"

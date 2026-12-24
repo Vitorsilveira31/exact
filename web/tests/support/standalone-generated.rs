@@ -425,7 +425,14 @@ fn generated_standalone_handlers_match_the_runner() {
             .iter()
             .position(|node| node.handlers.len != 0)
             .unwrap() as u32;
-        active.node(&plan, NodesId(input_node), false, false, false, &mut census);
+        active.node(
+            &plan,
+            NodesId(input_node),
+            "input",
+            None,
+            false,
+            &mut census,
+        );
         let probes: Vec<_> = (0..4).map(|i| input_node + 1 + i).collect();
         for (id, node) in probes.iter().copied().enumerate() {
             active

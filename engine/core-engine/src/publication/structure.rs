@@ -313,7 +313,6 @@ impl Built {
         &mut self,
         last: &Projection,
         pushed: &BTreeSet<u64>,
-        plan: &exact_plan::Plan,
         scene: &exact_scene::Snapshot,
     ) -> bool {
         let Some(nav) = &last.nav else { return false };
@@ -323,14 +322,12 @@ impl Built {
         {
             return false;
         }
-        let has_tab_routes = plan.routes.iter().filter(|r| r.tab).nth(1).is_some();
         let rebuilt: Vec<u32> = self.rebuilt.iter().map(|&(_, n, ..)| n).collect();
         self.nav_unchanged = nav.unchanged(
             &self.removed,
             &rebuilt,
             &self.nav_updates,
             pushed,
-            has_tab_routes,
             &last.tables.sides,
             scene,
         );
@@ -532,6 +529,7 @@ impl Built {
                         numbers,
                         &last.rows,
                         &core.reader(),
+                        core,
                     )?;
                 }
             }
@@ -558,14 +556,14 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 
     #[cfg(exact_tier2_text)]
-    pub(super) fn with_text_ancestors(
+    pub(super) fn add_text_ancestors(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
-        mut updates: Vec<TextNode>,
-    ) -> Vec<TextNode> {
+        updates: &mut Vec<TextNode>,
+    ) {
         let reader = core.reader();
         let mut extras: Vec<TextNode> = Vec::new();
-        for row in &updates {
+        for row in updates.iter() {
             let mut cur = row.layout.and_then(|l| l.parent);
             while let Some(pid) = cur {
                 if !self.site(core, pid).is_some_and(|(k, _)| k == Kind::Text) {
@@ -579,20 +577,19 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         updates.extend(extras);
-        updates
     }
 
     #[cfg(exact_native)]
-    pub(super) fn with_button_parents(
+    pub(super) fn add_button_parents(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
-        mut updates: Vec<TextNode>,
-    ) -> Vec<TextNode> {
+        updates: &mut Vec<TextNode>,
+    ) {
         let reader = core.reader();
         let mut extras: Vec<TextNode> = Vec::new();
-        for row in &updates {
+        for row in updates.iter() {
             let Some(pid) = row.layout.and_then(|l| l.parent) else {
                 continue;
             };
@@ -609,7 +606,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .and_then(|cid| self.site(core, cid))
                     .is_some_and(|(_, s)| s.node_type == NodeType::Image as u8)
             });
-            let text_face_styled = (SELECT & exact_core_plan::STYLED != 0)
+            let text_face_styled = (SELECT & exact_core_plan::STYLE_MASK != 0)
                 && core.computed_style(row.id).is_some_and(|s| {
                     use exact_core::style_ir::StylePropId as P;
                     s.written(P::TEXT_ALIGN)
@@ -627,7 +624,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
         }
         updates.extend(extras);
-        updates
     }
 
     /// The revision `change` makes against `last`, or `None` for a change only a walk can
@@ -968,48 +964,42 @@ impl<const SELECT: u32> Sites<SELECT> {
             return Ok(None);
         }
         built.removed.sort_unstable();
-        let mut rows = last.rows.changes(change.updated).map_err(fault)?;
-        rows.sort_unstable_by_key(|(_, row)| row.id);
+        let mut rows = change.updated;
+        let by_id = |row: &TextNode| row.id;
+        rows.sort_unstable_by_key(by_id);
         let updated = rows.len();
         for &(x, _) in &parents {
-            if rows[..updated]
-                .binary_search_by_key(&x, |(_, row)| row.id)
-                .is_err()
-            {
-                let row = reader.get(x).ok_or("a changed parent is not mounted")?;
-                rows.push((at(x)?, row));
+            if rows[..updated].binary_search_by_key(&x, by_id).is_err() {
+                rows.push(reader.get(x).ok_or("a changed parent is not mounted")?);
             }
         }
+        // A paragraph owns the glyphs of its runs, including runs added or removed below it.
+        #[cfg(exact_tier2_text)]
+        self.add_text_ancestors(core, &mut rows);
         #[cfg(test)]
         if self.rebuild_siblings {
             for &(x, _) in &parents {
                 let order = reader.child_order(x);
                 for c in (0..order.len()).filter_map(|i| order.get(i)) {
-                    if let (false, Some(row), Ok(i)) = (is_created(&c), reader.get(c), at(c)) {
-                        if !rows.iter().any(|(_, r)| r.id == c) {
-                            rows.push((i, row));
-                        }
+                    if !is_created(&c) && !rows.iter().any(|row| row.id == c) {
+                        rows.extend(reader.get(c));
                     }
                 }
             }
         }
         if rows.len() != updated {
-            rows.sort_unstable_by_key(|(_, row)| row.id);
+            rows.sort_unstable_by_key(by_id);
         }
         parents.sort_unstable_by_key(|(id, _)| *id);
         let mut parents = parents.into_iter().peekable();
         let mut scratch_sides = Sides::default();
-        for (i, row) in rows {
+        for row in rows {
             let id = row.id;
+            let i = at(id)?;
             let node = numbers.stage(&reader, &mut staged, id).map_err(fault)?;
             // A back action added to or removed from a node that stays moves the outlet of
             // every keyed node below it: only a walk finds them.
-            if row
-                .properties
-                .string(StringProperty::NavigationBack)
-                .is_some()
-                != last.keyed.backs.contains(&node)
-            {
+            if helpers::has_back_action(&row) != last.keyed.backs.contains(&node) {
                 return Ok(None);
             }
             let key = key_of(&row);
@@ -1053,7 +1043,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         built: &mut Built,
     ) -> Result<(), String> {
         if self.navigation {
-            let (_, site) = self.site(core, host.row.id).ok_or("missing mounted site")?;
+            let site = self.site(core, host.row.id).ok_or("missing mounted site")?;
             let update = crate::native::Navigation::extract(
                 node,
                 &host.row,
@@ -1118,11 +1108,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 pending.extend(ids.iter().copied().zip(children.iter().copied()).rev());
                 children
             };
-            if row
-                .properties
-                .string(StringProperty::NavigationBack)
-                .is_some()
-            {
+            if helpers::has_back_action(&row) {
                 built.backs.push((node, true));
             }
             if let Some(key) = key_of(&row) {
@@ -1271,6 +1257,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
             }
             (row.node, row.outlet) = first.map_or((0, 0), |(_, n, o)| (n, o));
+            if lookup_key == exact_route::PLACEHOLDER_VISIT_BIT {
+                unstack_if_absent(row);
+            }
         }
         built.entries = entries;
         if self.back_guards && !built.entries.is_empty() {
@@ -1375,6 +1364,14 @@ fn entry_back_guarded(
     false
 }
 
+/// An app can remove the empty pane of a split without a route change. The pane is then no
+/// visit that waits for its outlet, and on the selected stack it would hold back the root.
+pub(super) fn unstack_if_absent(pane: &mut Entry) {
+    if pane.node == 0 {
+        pane.presented_stack = 0;
+    }
+}
+
 /// Update `Entry::back_guarded` on every entry when `back_guards` is enabled.
 pub(crate) fn apply_back_guards(
     reader: &exact_core::scene_delta::ReaderProjection,
@@ -1414,11 +1411,7 @@ fn outlet(
     let mut parent = row.layout.and_then(|l| l.parent);
     while let Some(id) = parent {
         let above = reader.get(id).ok_or("an ancestor is not mounted")?;
-        if above
-            .properties
-            .string(StringProperty::NavigationBack)
-            .is_some()
-        {
+        if helpers::has_back_action(&above) {
             return numbers.stage(reader, staged, id).map(Some).map_err(fault);
         }
         parent = above.layout.and_then(|l| l.parent);

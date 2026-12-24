@@ -507,6 +507,47 @@ fn automatic_hyphenation_requires_a_literal_on_the_paragraph_owner() {
 }
 
 #[test]
+fn paragraph_styles_follow_the_call_that_supplied_each_fill() {
+    use exact_apple_stamp::classify::uikit_style_refusals;
+    for (style, key) in [
+        (r#"hyphens="auto""#, "hyphens"),
+        (r#"text-box-trim="trim-start""#, "text_box_trim"),
+    ] {
+        let mut plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      Panel():
+        text "First" {style}
+      column:
+        Panel():
+          text "Second" {style}
+component Panel:
+  slot
+  view:
+    column:
+      children
+"#
+        ))
+        .unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        assert_eq!(style_refusals(&plan), []);
+        assert_eq!(uikit_style_refusals(&plan), []);
+        let parent = plan.component_uses[1].parent.unwrap();
+        plan.nodes.to_mut()[parent.0 as usize].node_type = exact_schema::NodeType::Text as u8;
+        let plan = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        let fill = plan
+            .use_frame(exact_plan::ComponentUsesId(1))
+            .unwrap()
+            .slot_arm
+            .unwrap();
+        let second = plan.nodes.iter().position(|n| n.arm == Some(fill)).unwrap() as u32;
+        assert_eq!(style_refusals(&plan), [(second, key)]);
+        assert_eq!(uikit_style_refusals(&plan), [(second, key)]);
+    }
+}
+
+#[test]
 fn a_sheet_binds_its_ancestor_and_preserves_each_transition() {
     let source = r#"component App:
   state h = 200

@@ -410,6 +410,20 @@ final class AppearanceChecks {
       return
     }
     let start = middleSection.minY + middleSlot.minY
+    if pins {
+      let inset = scroll.contentInset
+      scroll.contentInset.top += start - bottom + 8
+      for from in [bottom + 5, middleSection.maxY + 90] {
+        scroll.contentOffset.y = from - scroll.adjustedContentInset.top
+        sample(start + 1, bottom, "outgoing header under the bar")
+        check(scroll.bounds.minY < bottom, "outgoing header outside the clip")
+        let pinned = box.convert(box.bounds, to: scroll).minY
+        check(abs(pinned - start - 1) < 0.5, "incoming header missed the edge")
+        host.refreshAppearance()
+        sample(start + 1, bottom, "outgoing header after refresh")
+      }
+      scroll.contentInset = inset
+    }
     let hover = box.gestureRecognizers?.contains { $0 is UIHoverGestureRecognizer && $0.isEnabled }
     check(hover == true, "native header hover")
     scroll.contentOffset.y = start + 60 - scroll.adjustedContentInset.top
@@ -542,7 +556,7 @@ final class AppearanceChecks {
           "nested link ink at \(offset)")
       }
       let guide = host.views.values.first { $0.accessibilityIdentifier == "guide" }
-      let title = (guide as? LinkTextControl)?.label.attributedText
+      let title = (guide as? TextControl)?.label.attributedText
       let base =
         title?.string == "Park guide"
         ? title?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor : nil
@@ -956,6 +970,10 @@ final class AppearanceChecks {
           }
         }
       }
+      for id in host.views.keys where host.layers[id] == nil {
+        guard let layer = host.directBoxPaint(id), layer.superlayer != nil else { continue }
+        read(snapshot.name(id), layer.backgroundColor)
+      }
       samples[stage] = reads
     }
     window.overrideUserInterfaceStyle = .light
@@ -1063,7 +1081,9 @@ final class AppearanceChecks {
     #endif
     for id in snapshot.all {
       let name = snapshot.name(id)
-      let mounted = name == "Clipped content" ? host.views[id]?.layer : host.layers[id]
+      let mounted =
+        name == "Clipped content"
+        ? host.views[id]?.layer : host.layers[id] ?? host.directBoxPaint(id)
       if let layer = mounted,
         !name.isEmpty, layer.superlayer != nil
       {
@@ -1113,6 +1133,10 @@ final class AppearanceChecks {
         let previous = mountedPaintLayers()
         let started = CACurrentMediaTime()
         for id in repeated.prefix(count) {
+          // Exercise layer reuse on repaint even when the style inputs are identical.
+          if let layer = host.layers[id] {
+            host.paintCache.removeValue(forKey: ObjectIdentifier(layer))
+          }
           host.style(id)
           if host.seeded("replaces-mounted-paint-root"), let original = host.layers[id],
             let parent = original.superlayer
@@ -1175,6 +1199,11 @@ final class AppearanceChecks {
 
 #if APPEARANCE
   extension SessionView {
+    func directBoxPaint(_ id: UInt32) -> CALayer? {
+      guard let box = views[id] as? SceneBox, box.layer.backgroundColor != nil else { return nil }
+      return box.layer
+    }
+
     #if DEVELOPMENT
       func paintLayers(_ roots: [CALayer]) -> [CALayer] {
         var pending = roots
@@ -1190,7 +1219,8 @@ final class AppearanceChecks {
       }
 
       func paintCensus(_ roots: [CALayer]) -> [String: Int] {
-        let painted = Set(layers.values.map(ObjectIdentifier.init))
+        var painted = Set(layers.values.map(ObjectIdentifier.init))
+        painted.formUnion(views.keys.compactMap(directBoxPaint).map(ObjectIdentifier.init))
         let clipped = Set(
           views.compactMap { (id, view) -> ObjectIdentifier? in
             let clip: ExactSceneClipRect? = snapshot?.row(id, .cliprect)

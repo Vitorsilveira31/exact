@@ -1,6 +1,72 @@
 use super::*;
 
 #[test]
+fn a_collapsed_serif_space_can_wrap_a_baseline_aligned_inline_block() {
+    let row = r#"<div id="t" style="position:relative;width:154px"><canvas
+        width="100" height="100"></canvas>
+        <div style="display:inline-block;border:10px solid;padding:15px;margin:20px 0"
+             data-offset-x="104" data-offset-y="30"></div></div>"#;
+    admit(row, CHECK);
+    let short = row.replace("154px", "153px");
+    let run = fixture(&short, CHECK, crate::seeds::HARNESS);
+    assert!(matches!(
+        run.outcome, Outcome::Differs(d) if d.attribute == "data-offset-x" && d.got == "0"
+    ));
+    admit(
+        &short
+            .replace("\"104\"", "\"0\"")
+            .replace("\"30\"", "\"124\""),
+        CHECK,
+    );
+    let adjacent = short.replace("</canvas>\n        ", "</canvas>");
+    admit(&adjacent.replace("\"104\"", "\"100\""), CHECK);
+    refuse(
+        r#"<div id="t" style="position:relative;width:61px">
+           <canvas width="57" height="29" style="margin-left:1px"></canvas>
+           <canvas width="1" height="20" style="margin:0 -4px 4px 2px" data-offset-x="2"></canvas>
+           </div>"#,
+        CHECK,
+        "font",
+    );
+}
+
+#[test]
+fn the_last_line_or_the_margin_edge_sets_the_inline_block_baseline() {
+    let row = r#"<div id="t" style="position:relative;width:164px"><canvas
+        width="100" height="100"></canvas> <div style="display:inline-block;border:5px solid"
+        data-offset-y="5"><div style="display:inline-block;padding:25px;margin:20px 0"
+        data-offset-y="30"></div></div></div>"#;
+    admit(row, CHECK);
+    let block = row
+        .replace("inline-block;padding", "block;padding")
+        .replace("y=\"5\"", "y=\"0\"")
+        .replace("y=\"30\"", "y=\"25\"");
+    admit(&block, CHECK);
+    for change in ["font-size:13px", "font-weight:bold", "overflow:clip"] {
+        let changed = row.replace("5px solid", &format!("5px solid;{change}"));
+        refuse(&changed, CHECK, "font");
+    }
+}
+
+#[test]
+fn a_nested_block_scroll_container_needs_its_own_baseline() {
+    let row = |height, child: &str| {
+        format!(
+            r#"<div id="t" style="position:relative;width:200px" data-expected-height="{height}">
+            <canvas width="100" height="100"></canvas> <div
+            style="display:inline-block;border:5px solid;height:100px">{child}</div></div>"#
+        )
+    };
+    let block = r#"<div style="width:50px;height:20px;overflow:hidden"></div>"#;
+    refuse(&row(185, block), CHECK, "font");
+    let rule = r#"<hr style="width:50px;height:20px;margin:0">"#;
+    refuse(&row(183, rule), CHECK, "font");
+    admit(&row(114, &block.replace("hidden", "clip")), CHECK);
+    let inline = block.replace("width:", "display:inline-block;width:");
+    admit(&row(185, &inline), CHECK);
+}
+
+#[test]
 fn flex_items_blockify_hyphenated_elements_but_keep_their_inline_children() {
     let page = r#"<style>
         flex-stack { display:flex; flex-direction:column; height:120px; line-height:0 }
@@ -39,6 +105,71 @@ fn flex_items_blockify_hyphenated_elements_but_keep_their_inline_children() {
         "<script>customElements.define('word-box',class extends HTMLElement{});checkLayout('#t')</script>",
         "script",
     );
+}
+
+#[test]
+fn a_rule_can_separate_fixed_offset_parents_without_moving_their_children() {
+    let cell = r#"<div style="display:inline-block;position:relative;width:24px;height:32px">
+            <div class="item" style="position:absolute;width:12px;height:14px;
+                margin:auto;inset:21px 17px 15px 14px" data-offset-x="14" data-offset-y="14"></div>
+        </div>"#;
+    let page = format!("{cell} {cell}<hr>{cell} <br> {cell}");
+    let check = "<script>checkLayout('.item')</script>";
+    let read = fixture(&page, check, crate::seeds::HARNESS);
+    assert!(
+        matches!(read.outcome, Outcome::Matched),
+        "{:?}",
+        read.outcome
+    );
+    assert_eq!((read.reading.elements, read.reading.expectations), (4, 8));
+    assert!(read.html.unwrap().contains("<hr"));
+    let moved = page.replacen("21px", "22px", 1);
+    let result = fixture(&moved, check, crate::seeds::HARNESS);
+    assert!(matches!(result.outcome, Outcome::Differs(d)
+        if d.attribute == "data-offset-y" && d.got == "15"));
+    for other in [
+        page.replacen("position:absolute", "position:static", 1),
+        page.replace("position:absolute", "position:fixed"),
+        page.replace("position:relative", "position:static"),
+        page.replace("width:24px", "width:auto"),
+        page.replace("inset:21px", "inset:auto"),
+        page.replace("data-offset-x", "data-total-x"),
+        page.replace("<hr>", "<hr><hr style='float:left'>"),
+        page.replace("display:inline-block", "display:inline-flex"),
+    ] {
+        refuse(&other, check, "font");
+    }
+}
+
+#[test]
+fn crossed_insets_distinguish_center_from_unsafe_center() {
+    let item = r#"<div style="display:inline-block;position:relative;width:24px;height:32px">
+        <div class="item" style="position:absolute;inset:28px;width:12px;height:14px;
+             place-self:unsafe center" data-offset-x="22" data-offset-y="21"></div></div>"#;
+    let check = "<script>checkLayout('.item')</script>";
+    let table = r#"<div style="position:absolute;display:table;inset:0;margin:auto"></div>"#;
+    for other in ["<hr>", table] {
+        let page = format!("{item} {item}{other}");
+        admit(&page, check);
+        let safe = page
+            .replace("unsafe center", "safe center")
+            .replace("22", "28")
+            .replace("21", "28");
+        admit(&safe, check);
+        // Without a keyword, a box that overflows moves back towards its container.
+        for (alignment, x, y) in [
+            ("center", "16", "18"),
+            ("stretch", "16", "18"),
+            ("start", "16", "18"),
+            ("end", "16", "14"),
+        ] {
+            let default = page
+                .replace("unsafe center", alignment)
+                .replace("22", x)
+                .replace("21", y);
+            admit(&default, check);
+        }
+    }
 }
 
 #[test]
@@ -369,6 +500,55 @@ fn fixed_grid_tracks_place_labels_without_font_metrics() {
         READY,
         "font missing glyph",
     );
+}
+
+#[test]
+fn a_floated_grid_counts_percentage_columns_against_its_minimum() {
+    let page = r#"<div id="log"></div><div style="width:600px">
+        <div id="t" style="display:inline-grid;float:left;position:relative;
+            min-width:50%;grid-template-columns:repeat(auto-fill,25%);grid-auto-rows:30px"
+            data-expected-width="300" data-expected-height="60">
+          <div data-expected-width="75">Cell 1</div><div>WWWW</div>
+          <div>Two</div><div>3</div><div data-expected-width="75">Four</div>
+        </div></div>"#;
+    let run = fixture(page, CHECK, crate::seeds::HARNESS);
+    assert!(matches!(run.outcome, Outcome::Matched), "{:?}", run.outcome);
+    assert_eq!((run.reading.elements, run.reading.expectations), (3, 4));
+    assert!(run.html.unwrap().contains(">Cell 1</div>"));
+    let narrower = page.replace("width:600px", "width:576px");
+    assert!(
+        matches!(fixture(&narrower, CHECK, crate::seeds::HARNESS).outcome,
+        Outcome::Differs(d) if d.attribute == "data-expected-width" && d.got == "288")
+    );
+    let two = page
+        .replace("25%", "50%")
+        .replace(r#"height="60""#, r#"height="90""#)
+        .replace(r#"width="75""#, r#"width="150""#);
+    admit(&two, CHECK);
+    for dependent in [
+        page.replace(r#"<div id="log"></div>"#, "")
+            .replace("<div>Two", r#"<div id="log">Two"#),
+        page.replace("WWWW", "WWWWW"),
+        page.replace("Cell 1", "Cell &#x2603;"),
+        page.replace("min-width:50%", "min-width:25%"),
+        page.replace("width:600px", "width:auto"),
+        page.replace("25%", "30%"),
+        page.replace("auto-fill", "auto-fit"),
+        page.replace("grid-auto-rows:30px", "grid-auto-rows:auto"),
+        page.replace("float:left", "float:left;gap:3px"),
+        page.replace("float:left", "float:left;grid-auto-flow:column"),
+        page.replace("float:left", "float:left;font-weight:bold"),
+        page.replace("float:left", "float:left;justify-items:start"),
+        page.replace("float:left", "float:left;white-space:pre"),
+        page.replace("<div>Two", "<div style='padding:10px'>Two"),
+        page.replace("<div>Two", "<div style='grid-column:5'>Two"),
+        page.replace("<div>Two", "<div style='justify-self:start'>Two"),
+        page.replace("Two", "<span>Two</span>"),
+        page.replace("data-expected-height", "data-expected-scroll-height"),
+        format!("<style>#t::before {{content:'';display:block}}</style>{page}"),
+    ] {
+        refuse(&dependent, CHECK, "font");
+    }
 }
 
 #[test]
@@ -859,6 +1039,199 @@ fn labels_can_set_the_intrinsic_width_of_the_body() {
         CHECK,
         "font",
     );
+}
+
+#[test]
+fn normal_blocks_follow_legacy_text_alignment_after_justify_self_resolves() {
+    let page = r#"<style>
+        .row { position:relative; width:180px; text-align:-webkit-right; justify-items:center }
+        .item { width:60px; height:30px }
+        </style>
+        <div class="row">
+          <div class="item" style="justify-self:normal" data-offset-x="120">One</div>
+          <div class="item" style="justify-self:auto" data-offset-x="60">Two</div>
+          <div class="item" style="justify-self:left" data-offset-x="0">Three</div>
+        </div>"#;
+    let check = "<script>checkLayout('.item')</script>";
+    let run = fixture(page, check, crate::seeds::HARNESS);
+    assert!(matches!(run.outcome, Outcome::Matched), "{:?}", run.outcome);
+    assert_eq!((run.reading.elements, run.reading.expectations), (3, 3));
+    let html = run.html.unwrap();
+    assert!(html.contains("text-align:-webkit-right") && html.contains(">Two<"));
+    for (from, to, offset) in [
+        ("-webkit-right", "right", "0"),
+        ("-webkit-right", "-webkit-center", "60"),
+        ("justify-items:center", "justify-items:right", "120"),
+        ("justify-self:left", "justify-self:normal", "120"),
+        ("120", "119", "120"),
+    ] {
+        let changed = page.replace(from, to);
+        assert!(
+            matches!(
+                fixture(&changed, check, crate::seeds::HARNESS).outcome,
+                Outcome::Differs(d) if d.attribute == "data-offset-x" && d.got == offset
+            ),
+            "{changed}"
+        );
+    }
+    for dependent in ["auto", "max-content", "fit-content"] {
+        refuse(
+            &page.replace("width:60px", &format!("width:{dependent}")),
+            check,
+            "font",
+        );
+    }
+    refuse(
+        &page.replace("-webkit-right", "-webkit-start"),
+        check,
+        "value text-align",
+    );
+}
+
+#[test]
+fn legacy_text_alignment_is_inherited_and_safe_in_both_inline_directions() {
+    for (mode, axis, size) in [
+        ("horizontal-tb", "x", "width"),
+        ("vertical-rl", "y", "height"),
+        ("vertical-lr", "y", "height"),
+    ] {
+        let page = format!(
+            r#"<div style="text-align:-webkit-left;direction:rtl;writing-mode:{mode}">
+            <div id="t" style="position:relative;{size}:90px">
+                <div style="{size}:30px" data-offset-{axis}="0"></div>
+                <div style="{size}:110px" data-offset-{axis}="-20"></div>
+                <div style="{size}:30px;margin:auto" data-offset-{axis}="30"></div>
+                <div style="{size}:30px;justify-self:stretch" data-offset-{axis}="60"></div>
+            </div></div>"#
+        );
+        admit(&page, CHECK);
+        let right = page.replace("-webkit-left", "-webkit-right").replace(
+            &format!("data-offset-{axis}=\"0\""),
+            &format!("data-offset-{axis}=\"60\""),
+        );
+        admit(&right, CHECK);
+        admit(&right.replace("-webkit-right", "left"), CHECK);
+    }
+}
+
+#[test]
+fn html_tables_reset_legacy_text_alignment_before_cells_inherit_it() {
+    for (direction, parent, table, cell, x) in [
+        ("ltr", "-webkit-right", "", "", 0),
+        ("ltr", "start", "text-align:-webkit-center", "", 0),
+        ("rtl", "-webkit-left", "", "", 160),
+        ("ltr", "-webkit-right", "", "text-align:-webkit-right", 160),
+        ("ltr", "right", "", "", 0),
+    ] {
+        let page = format!(
+            r#"<div style="position:relative;width:200px;direction:{direction};text-align:{parent}">
+            <table style="width:200px;border-spacing:0;{table}"><tr><td style="padding:0;{cell}">
+            <div id="t" style="width:40px;height:10px" data-offset-x="{x}"></div>
+            </td></tr></table></div>"#
+        );
+        admit(&page, CHECK);
+        let wrong = page.replace(&format!("data-offset-x=\"{x}\""), "data-offset-x=\"80\"");
+        assert!(matches!(
+            fixture(&wrong, CHECK, crate::seeds::HARNESS).outcome,
+            Outcome::Differs(d) if d.attribute == "data-offset-x" && d.got == x.to_string()
+        ));
+    }
+}
+
+#[test]
+fn anonymous_table_cells_inherit_legacy_alignment() {
+    for (direction, parent, table, x) in [
+        ("ltr", "-webkit-right", "", 160),
+        ("ltr", "start", "text-align:-webkit-center", 80),
+        ("rtl", "-webkit-left", "", 0),
+        ("ltr", "-webkit-right", "text-align:right", 0),
+    ] {
+        let page = format!(
+            r#"<div style="position:relative;width:200px;direction:{direction};text-align:{parent}">
+            <div style="display:table;width:200px;{table}">
+            <div id="t" style="width:40px;height:10px" data-offset-x="{x}"></div>
+            </div></div>"#
+        );
+        admit(&page, CHECK);
+        let wrong = if x == 0 { 160 } else { 0 };
+        let seed = page.replace(
+            &format!("data-offset-x=\"{x}\""),
+            &format!("data-offset-x=\"{wrong}\""),
+        );
+        assert!(matches!(
+            fixture(&seed, CHECK, crate::seeds::HARNESS).outcome,
+            Outcome::Differs(d) if d.attribute == "data-offset-x" && d.got == x.to_string()
+        ));
+    }
+}
+
+#[test]
+fn a_nested_flow_root_uses_the_inherited_alignment_beside_a_float() {
+    let page = r#"<div id="t" style="position:relative;display:flow-root;width:200px;text-align:-webkit-right">
+        <div style="float:left;width:50px;height:50px"></div>
+        <div style="width:40px"><div style="display:flow-root;width:30px;height:20px"
+            data-offset-x="170" data-offset-y="0"></div></div></div>"#;
+    admit(page, CHECK);
+    let right = page.replace("float:left", "float:right");
+    assert!(matches!(
+        fixture(&right, CHECK, crate::seeds::HARNESS).outcome,
+        Outcome::Differs(d) if d.attribute == "data-offset-y" && d.got == "50"
+    ));
+    admit(
+        &right.replace("data-offset-y=\"0\"", "data-offset-y=\"50\""),
+        CHECK,
+    );
+}
+
+#[test]
+fn aligned_blocks_collapse_margins_only_where_the_flow_root_fits() {
+    let right = "text-align:-webkit-right";
+    for (alignment, sizing, x) in [
+        (right, "width:30%", 140),
+        (right, "max-width:60px", 140),
+        (right, "width:max-content", 170),
+        (right, "height:10px;aspect-ratio:2/1", 170),
+        ("direction:rtl", "width:60px", 140),
+    ] {
+        for (side, margin, outer, inner) in [
+            ("left", 5, 17, 17),
+            ("left", -4, 13, 13),
+            ("right", 5, 5, 55),
+        ] {
+            let page = format!(
+                r#"<div id="t" style="position:relative;display:flow-root;width:200px">
+                <div style="{alignment}">
+                <div style="float:{side};width:50px;height:50px"></div>
+                <div style="{sizing};margin-top:{margin}px" data-offset-x="{x}" data-offset-y="{outer}">
+                <div style="display:flow-root;width:30px;height:20px;margin-top:17px"
+                    data-offset-x="170" data-offset-y="{inner}"></div>
+                </div></div></div>"#
+            );
+            admit(&page, CHECK);
+        }
+    }
+}
+
+#[test]
+fn a_cleared_aligned_block_can_collapse_past_the_opposite_float() {
+    for (side, left, right, margin, outer, height, inner) in [
+        ("left", 30, 70, 69, 30, 60, 70),
+        ("left", 30, 70, 70, 70, 20, 70),
+        ("left", 30, 70, 80, 80, 20, 80),
+        ("right", 70, 30, 40, 40, 20, 40),
+    ] {
+        let page = format!(
+            r#"<div id="t" style="position:relative;display:flow-root;width:200px;text-align:-webkit-right">
+            <div style="float:left;width:50px;height:{left}px"></div>
+            <div style="float:right;width:50px;height:{right}px"></div>
+            <div style="clear:{side};width:40px" data-offset-x="160"
+                data-offset-y="{outer}" data-expected-height="{height}">
+            <div style="display:flow-root;width:30px;height:20px;margin-top:{margin}px"
+                data-offset-x="170" data-offset-y="{inner}"></div>
+            </div></div>"#
+        );
+        admit(&page, CHECK);
+    }
 }
 
 #[test]

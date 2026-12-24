@@ -80,6 +80,39 @@ pub(crate) fn numeric(b: &BindingsRow) -> Option<StyleId> {
     .then_some(id)
 }
 
+// Fixed routes use the runner's markup. Check the same result alternatives
+// as the live writer without selecting any script for the page.
+pub(crate) fn static_route_lengths(plan: &Plan, node: &exact_plan::NodesRow, census: &mut Census) {
+    use exact_plan::Opcode;
+    let Some(router) = plan.router else { return };
+    let reads_router =
+        |code| crate::active::access(plan, code, Opcode::LoadSlot).contains(&router.0);
+    for id in node.bindings.iter() {
+        let b = plan.binding(id);
+        if !super::length(&b) || exact_plan::bytecode::is_literal(plan, plan.code(b.expr)) {
+            continue;
+        }
+        if !reads_router(b.expr)
+            && !plan.arm_path(node.arm).any(|(_, region)| {
+                let region = plan.region(region);
+                matches!(
+                    region.kind,
+                    exact_plan::RegionKind::Each | exact_plan::RegionKind::Match
+                ) && reads_router(region.subject)
+            })
+        {
+            continue;
+        }
+        let mut scope = Scope::at_arm(plan, node.arm);
+        scope.string_choices = true;
+        scope.optional_style = true;
+        scope.numeric_style = StyleId::from_bit(b.id.into());
+        if let Err(why) = crate::expr::finite(plan, b.expr, &scope, &mut |_| Ok(String::new())) {
+            census.refuse(format!("binding:{}", id.0), why);
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Parts {
     pub static_css: Vec<String>,
@@ -175,7 +208,12 @@ impl Site<'_> {
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             return Ok(());
         }
-        if tag == "pattern" && crate::projection::styles::pattern_length(style) {
+        if crate::projection::styles::region_length(style)
+            && exact_kernel_style::NodeType::from_wire(
+                plan.node(exact_plan::NodesId(node_site as u32)).node_type,
+            )
+            .is_some_and(crate::projection::styles::svg_region)
+        {
             let row = style;
             style_scope.svg_length = Some(row);
             let name = crate::projection::styles::css_name(row);
@@ -185,19 +223,14 @@ impl Site<'_> {
                     if !style.mask.has(row) {
                         return Ok(String::from("0"));
                     }
-                    crate::projection::styles::value(
-                        &style,
-                        row,
-                        crate::projection::styles::Printer::Length,
-                        plan,
-                    )
+                    crate::projection::styles::region_value(tag, &style, row, plan)
                 };
                 let mut values = tuples.iter().copied().map(length);
                 let first = values.next().expect("a style has a tuple")?;
                 for other in values {
                     if other? != first {
                         return Err(format!(
-                            "SVG pattern {name} needs the same tile length in each theme mode or an explicit state binding"
+                            "SVG {tag} {name} needs the same length in each theme mode or an explicit state binding"
                         ));
                     }
                 }
@@ -231,6 +264,9 @@ impl Site<'_> {
                     live_styles.push((b.id, css_expr));
                     return Ok(());
                 }
+            }
+            if matches!(disposition(style), Disposition::IgnoredMotion) {
+                return Ok(());
             }
             return Err(crate::projection::styles::unsupported(style));
         }
@@ -330,7 +366,9 @@ impl Site<'_> {
             if themed {
                 tokens.insert(style.name(), value.text().to_string());
             }
-            let css = if style == StyleId::TextColor {
+            let css = if style == StyleId::Display {
+                census.frame_sizing.display(node_site, css.text)
+            } else if style == StyleId::TextColor {
                 demand.color(plan, ink, css.text, themed.then_some((b, value)))?
             } else {
                 css.text

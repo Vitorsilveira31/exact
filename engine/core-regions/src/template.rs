@@ -2,7 +2,7 @@
 use super::Budget;
 use alloc::rc::Rc;
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
-use core::cell::RefCell;
+use core::cell::{Cell, OnceCell, RefCell};
 use exact_core::keyed::{
     instances::{Context, Instances, LocalWrites},
     schedule::{Group, Place, Site, Topology},
@@ -14,9 +14,10 @@ use exact_plan::{BindingsId, NodesId, Opcode, Plan, RegionKind, SlotsId, Value};
 
 mod components;
 mod leaves;
+mod selectors;
 mod store;
 pub use components::{component_fills, component_scopes, Call, ComponentScope};
-pub use leaves::{LeafBinding, LeafBindingPlan};
+pub use leaves::{LeafBinding, LeafBindingPlan, RetainedLabel};
 pub(crate) use store::{eval_literal, ExecBody};
 
 type Body = Vec<Step>;
@@ -43,11 +44,42 @@ pub struct Forest {
     bodies: RefCell<store::StepArena>,
     nodes: RefCell<Declarations<BindingsId>>,
     regions: RefCell<Sparse<crate::Region<u32>>>,
-    scopes: Vec<u32>,
+    selectors: OnceCell<Box<selectors::Cache>>,
+    scopes: Box<[u32]>,
     calls: RefCell<Sparse<Rc<Call>>>,
     initializers: Vec<(u32, SlotsId)>,
-    scoped_arms: Vec<u64>,
+    arms: ArmFlags,
+    unread: Option<fn(&exact_plan::BindingsRow) -> bool>,
 }
+
+// Two bits per arm. A small forest keeps both sets in the first word.
+struct ArmFlags {
+    first: Cell<u64>,
+    rest: Box<[Cell<u64>]>,
+}
+
+impl ArmFlags {
+    const SCOPED: u64 = 1;
+    const CHECKED: u64 = 2;
+
+    fn word(&self, arm: usize) -> &Cell<u64> {
+        match arm / 32 {
+            0 => &self.first,
+            i => &self.rest[i - 1],
+        }
+    }
+
+    fn has(&self, arm: usize, flag: u64) -> bool {
+        self.word(arm).get() & (flag << (2 * (arm % 32))) != 0
+    }
+
+    fn mark(&self, arm: usize, flag: u64) -> bool {
+        let word = self.word(arm);
+        let mask = flag << (2 * (arm % 32));
+        word.replace(word.get() | mask) & mask == 0
+    }
+}
+
 type Lower = fn(&[u8]) -> Result<Body, String>;
 /// An occurrence of a keyed region: its identity among the region's keys, its item, the
 /// bytes its key charges to the render's budget, and whether its key read nothing but its
@@ -59,6 +91,17 @@ pub struct Keyed {
     pub item: Value,
     pub bytes: usize,
     pub own: bool,
+}
+
+/// The inputs shared by each link that renders one keyed row.
+pub struct Occurrence<'a> {
+    pub plan: &'a Plan,
+    pub at: (u32, &'a str, &'a Context<Value>),
+    pub depth: u16,
+    pub previous: &'a Instances<Value>,
+    pub writes: &'a LocalWrites<Value>,
+    pub keyed: &'a Keyed,
+    pub index: usize,
 }
 
 /// What an earlier render kept of a keyed region's occurrences, by index.
@@ -151,7 +194,7 @@ impl<'a> ScopePath<'a> {
         Some((link.context, arm, link.caller))
     }
 
-    fn site(self, region: u32, node: String, context: &Context<Value>) -> SoleSite {
+    fn site(self, region: u32, node: String, context: &Context<Value>, depth: u16) -> SoleSite {
         let mut frames = Vec::new();
         for link in core::iter::successors(self.chain, |link| link.up) {
             frames.push(link.frame.clone());
@@ -159,6 +202,7 @@ impl<'a> ScopePath<'a> {
         frames.reverse();
         SoleSite {
             region,
+            depth,
             path: format!("{node}/0"),
             node,
             frames,
@@ -193,27 +237,7 @@ impl Scope for CallerScope<'_> {
         super::read_slot(self.context, self.base, self.track_owned, id, pc)
     }
     crate::forward_reads!(base);
-    fn cut(&self, region: Option<u32>) -> Option<u16> {
-        self.context.cut(region)
-    }
-    fn bound(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .bound(depth)
-            .cloned()
-            .ok_or(Trap::BadScope { pc, depth })
-    }
-    fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .item(depth)
-            .map(|(v, _)| v.clone())
-            .ok_or(Trap::BadScope { pc, depth })
-    }
-    fn index(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        self.context
-            .item(depth)
-            .map(|(_, i)| Value::Number(i as f64))
-            .ok_or(Trap::BadScope { pc, depth })
-    }
+    exact_core_eval::context_reads!();
 }
 
 /// The frame of an enclosing arm: its region, item, index and lexical context.
@@ -236,6 +260,8 @@ pub struct Link<'a> {
 #[derive(Clone)]
 pub struct SoleSite {
     pub region: u32,
+    /// Levels below the interval parent, including the node holding these rows.
+    pub depth: u16,
     pub node: String,
     pub path: String,
     pub frames: Vec<Enclosing>,
@@ -244,6 +270,18 @@ pub struct SoleSite {
 }
 
 impl SoleSite {
+    pub fn root(region: u32) -> Self {
+        Self {
+            region,
+            depth: 0,
+            path: "/0".into(),
+            node: String::new(),
+            frames: Vec::new(),
+            context: Context::default(),
+            call: None,
+        }
+    }
+
     pub fn literal_argument(&self, p: &Plan, derive: u32) -> bool {
         let Some(id) = self.call else { return false };
         let caller = p.component_use(id);
@@ -286,24 +324,6 @@ pub trait Sole {
         None
     }
     fn selects_panels(&self) -> bool;
-    fn placed(&mut self, key: &str, id: exact_core::SlotId) -> bool;
-    fn replaced(&mut self, ids: &[exact_core::SlotId]);
-    fn retiring(&mut self, ids: &[exact_core::SlotId]);
-    /// The nodes of occurrences about to render again: their kept regions' charges are
-    /// spent before any of them renders.
-    fn released(&mut self, _: &[exact_core::SlotId]) {}
-    /// Whether kept regions wait to be visited in document order.
-    fn schedules(&self) -> bool {
-        false
-    }
-    fn before_kept(
-        &mut self,
-        plan: &Plan,
-        node: exact_core::SlotId,
-        scope: &mut dyn Scope,
-        turn: &exact_core::Turn<'_>,
-    ) -> Result<(), Trap>;
-
     fn render(
         &mut self,
         forest: &Forest,
@@ -514,7 +534,10 @@ fn build_topology(
         .map(|id| id.0);
     let root = p.node(NodesId(span.parent));
     if root.arm.is_some()
-        || root_kind(&root).is_none_or(|k| k.is_leaf() || k == LayoutKind::Metadata)
+        || root_kind(&root).is_none_or(|k| {
+            k == LayoutKind::Metadata
+                || (k.is_leaf() && !matches!(k, LayoutKind::Text | LayoutKind::AbsentText))
+        })
     {
         return Err("regions.container");
     }
@@ -614,7 +637,6 @@ impl Template {
     }
 
     pub fn lower_forest(self, p: &Plan, lower: Lower) -> Result<Forest, String> {
-        store::validate_bodies(&self, p, lower)?;
         let root_rows_region = sole(&self.tree, p, self.tree.root);
         let mut initializers: Vec<(u32, SlotsId)> = p
             .slots
@@ -624,27 +646,33 @@ impl Template {
             .collect();
         // Slots of different owners can be interleaved. Each arm reads in slot order.
         initializers.sort_unstable_by_key(|&(arm, slot)| (arm, slot));
-        let scoped_arms = scoped_arms(p, &self.scopes, &initializers);
-        Ok(Forest {
+        let arms = arm_flags(p, &self.scopes, &initializers);
+        let forest = Forest {
             tree: self.tree,
             root_rows_region,
             resolver: self.resolver,
             bodies: RefCell::new(store::StepArena::new(lower)),
             nodes: RefCell::default(),
             regions: RefCell::default(),
+            selectors: OnceCell::new(),
             scopes: self.scopes.into_iter().map(ComponentScope::pack).collect(),
             calls: RefCell::default(),
             initializers,
-            scoped_arms,
-        })
+            arms,
+            unread: self.unread,
+        };
+        forest.validate_bodies(p, forest.tree.root)?;
+        Ok(forest)
     }
 }
 
 // Arms that own local slots, enclose a handler, pass a slot fill, or curry an action prop
 // need a retained frame in `Context`; stateless read-only arms skip frame allocation.
-fn scoped_arms(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)]) -> Vec<u64> {
-    let mut marked = Vec::new();
-    let len = p.arms.len();
+fn arm_flags(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsId)]) -> ArmFlags {
+    let arms = ArmFlags {
+        first: Cell::new(0),
+        rest: vec![Cell::new(0); p.arms.len().saturating_sub(1) / 32].into_boxed_slice(),
+    };
     let roots = p
         .nodes
         .iter()
@@ -665,16 +693,16 @@ fn scoped_arms(p: &Plan, scopes: &[ComponentScope], initializers: &[(u32, SlotsI
         );
     for start in roots {
         for arm in core::iter::successors(Some(start), |&a| p.region(p.arm(a).region).arm) {
-            if !store::mark_bit(&mut marked, len, arm.0 as usize) {
+            if !arms.mark(arm.0 as usize, ArmFlags::SCOPED) {
                 break;
             }
         }
     }
     // Mark local owners last so an owner cannot stop a handler's ancestor walk.
     for &(arm, _) in initializers {
-        store::mark_bit(&mut marked, len, arm as usize);
+        arms.mark(arm as usize, ArmFlags::SCOPED);
     }
-    marked
+    arms
 }
 
 fn only_site(tree: &Topology, group: Group) -> Option<Site> {
@@ -701,9 +729,11 @@ fn sole(tree: &Topology, p: &Plan, group: Group) -> Option<u32> {
 
 impl Forest {
     pub(super) fn scoped(&self, arm: usize) -> bool {
-        self.scoped_arms
-            .get(arm >> 6)
-            .is_some_and(|w| (w >> (arm & 63)) & 1 != 0)
+        self.arms.has(arm, ArmFlags::SCOPED)
+    }
+
+    fn checked(&self, id: u32) -> bool {
+        self.arms.has(id as usize, ArmFlags::CHECKED)
     }
 
     pub fn render(
@@ -788,37 +818,16 @@ impl Forest {
             .map_err(|e| e.at(ReadSite::Region(region)))
     }
 
-    /// One occurrence of the keyed region `region` at `index`, the region's site at `path`
-    /// in the enclosing `context`: its nodes at the region's parent, the cells it read and
-    /// the bytes it charged. Its live frames and handler sites go into `live`; a keyed
-    /// region can render through `hook` when it can replay its enclosing scope.
-    #[allow(clippy::too_many_arguments)]
+    /// Render a row at its enclosing site and record its frames and handlers in `live`.
+    /// A nested region can render through `hook` when it can replay its enclosing scope.
     pub fn occurrence(
         &self,
-        region: u32,
-        path: &str,
-        context: &Context<Value>,
-        p: &Plan,
+        row: &Occurrence<'_>,
         scope: &mut dyn Scope,
-        previous: &Instances<Value>,
-        writes: &LocalWrites<Value>,
         live: &mut Instances<Value>,
-        keyed: &Keyed,
-        index: usize,
         hook: &mut Hook<'_>,
     ) -> Result<Rendered, Trap> {
-        gated::occurrence(
-            self,
-            (region, path),
-            context,
-            p,
-            scope,
-            (previous, writes),
-            live,
-            (keyed, index),
-            &mut gated::Ungated,
-            hook,
-        )
+        gated::occurrence(self, row, scope, live, &mut gated::Ungated, hook)
     }
 }
 

@@ -105,11 +105,7 @@ impl Writer {
     }
 
     pub(crate) fn arguments(writers: &BTreeSet<Self>) -> String {
-        writers
-            .iter()
-            .map(|writer| writer.name())
-            .collect::<Vec<_>>()
-            .join(",")
+        crate::resource::comma(writers.iter().map(|writer| writer.name()))
     }
 
     pub(crate) fn emit(js: &mut String, writers: &BTreeSet<Self>, arguments: &str) {

@@ -141,6 +141,80 @@ fn android_links_both_colours_of_a_grouped_button_with_bound_disabled() {
 }
 
 #[test]
+fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
+    let app = |scheme: &str, paint: &str| {
+        let src = format!(
+            r##"component App:
+  state tint = "#16a34a"
+  state mode = "dark"
+  state on = false
+  action set(colour: string, scheme: string):
+    tint = colour
+    mode = scheme
+    on = !on
+  view:
+    column color-scheme={scheme}:
+      button "Red" press=set("#dc2626", "light")
+      svg viewBox="0 0 24 24" width=48 height=48:
+        path d="M4 12 L20 12" {paint}
+"##
+        );
+        contract::compile(&src).unwrap()
+    };
+    let closed_fill = r##"fill=(on ? "#dc2626" : "#16a34a")"##;
+    let closed_stroke = r##"stroke=(on ? "#dc2626" : "#16a34a")"##;
+    let closed_scheme = r#"(on ? "light" : "dark")"#;
+    for (scheme, paint, open) in [
+        (r#""dark""#, "fill=tint", Some(true)),
+        (r#""dark""#, "stroke=tint", Some(true)),
+        ("mode", closed_fill, Some(false)),
+        (closed_scheme, closed_fill, None),
+        (closed_scheme, closed_stroke, None),
+    ] {
+        let plan = app(scheme, paint);
+        for target in android_targets() {
+            let (links, _) =
+                emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
+            assert_eq!(
+                links.contains("dynamic_bound_with"),
+                open.is_some(),
+                "{scheme} {paint}"
+            );
+            for srgb in [false, true] {
+                let reader = format!("parse_scalar_open_with::<{srgb}>");
+                let linked = open == Some(srgb);
+                assert_eq!(
+                    links.contains(&reader),
+                    linked,
+                    "{scheme} {paint}: {reader}"
+                );
+            }
+        }
+    }
+    for (paint, id) in [
+        ("fill=tint", StyleId::Fill),
+        ("stroke=tint", StyleId::Stroke),
+    ] {
+        let plan = app(r#""dark""#, paint);
+        let binding = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
+        for colour in [
+            "blue",
+            "#abc",
+            "rgb(255 0 0 / 50%)",
+            "light-dark(blue, #16a34a)",
+            "none",
+            "currentcolor",
+        ] {
+            let value = exact_plan::Value::str(colour);
+            let expected = crate::parse_style(&plan, &binding, &value);
+            assert!(expected.is_some(), "{paint}: {colour}");
+            let open = exact_core_plan::parse_scalar_open(&plan, &binding, &value);
+            assert_eq!(open, expected, "{paint}: {colour}");
+        }
+    }
+}
+
+#[test]
 fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
     let plan = contract::compile(
         r#"component App:
@@ -210,22 +284,24 @@ component App:
 }
 
 #[test]
-fn android_links_refuse_either_refresh_attribute_and_suggest_a_button() {
+fn links_without_a_refresh_presenter_refuse_either_attribute_and_suggest_a_button() {
     for owner in [
         "scroll height=120 refresh=reload",
         "list height=120 refreshing=false",
     ] {
         let plan = feedback_plan(owner);
-        for target in android_targets() {
+        let [canvas, hybrid] = android_targets();
+        for target in [Some(canvas), Some(hybrid), None] {
             let error =
-                emit_for(&plan, false, false, false, Some(target), false, false).expect_err(owner);
+                emit_for(&plan, false, false, false, target, false, false).expect_err(owner);
+            if target.is_none() {
+                assert!(error.contains("Table::Refresh"), "{error}");
+            }
             assert!(
-                error.contains("refresh") && error.contains("button"),
+                error.contains("Remove `refresh` and `refreshing`") && error.contains("button"),
                 "{error}"
             );
         }
-        let refused = require_presenters(&plan, None).unwrap_err();
-        assert!(refused.contains("Table::Refresh"), "{refused}");
     }
 }
 
@@ -290,6 +366,47 @@ fn android_placement_keeps_the_screen_and_clipboard_providers() {
 }
 
 #[test]
+fn only_a_heading_beside_a_named_family_links_its_text_style_weight() {
+    use exact_plan::code_links::FAMILY_HEADINGS;
+    for (body, linked) in [
+        (r#"h2 "Title" font-family="monospace""#, true),
+        (
+            r#"column font-family="monospace":
+      input role="heading" aria-label="Title""#,
+            true,
+        ),
+        (
+            r#"text "Title" role=(narrow ? "heading" : "status") font-family="monospace""#,
+            true,
+        ),
+        (
+            r#"h2 "Title" font-family=(narrow ? "monospace" : "system-ui")"#,
+            true,
+        ),
+        (r#"h2 "Title" font-weight=500"#, false),
+        (r#"h2 "Title" font-family="system-ui""#, false),
+        (r#"h2 "Title" font-family="inherit""#, false),
+        (r#"h2 "Title" font-family="unset""#, false),
+        (r#"button "Go" font-family="monospace" press=go"#, false),
+        (
+            r#"text "Note" font-family="monospace" font-weight=500"#,
+            false,
+        ),
+    ] {
+        let source = format!(
+            "component App:\n  state narrow = true\n  action go:\n    narrow = false\n  view:\n    {body}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(FAMILY_HEADINGS), linked, "{body}");
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(FAMILY_HEADINGS).count(), 1, "{body}");
+        }
+    }
+}
+
+#[test]
 fn runtime_translations_select_the_place_without_a_data_source() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (file, localized) in [
@@ -302,4 +419,61 @@ fn runtime_translations_select_the_place_without_a_data_source() {
         assert!(links.contains("data: None,"));
         assert_eq!(exact_origin_state::time::reads_wall_clock(&plan), localized);
     }
+}
+
+#[test]
+fn grouped_link_badges_resolve_default_and_supplied_fills() {
+    use exact_kernel_style::style::roles;
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
+
+    let source = r#"use Badge from "exact:content"
+
+component Inbox:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/inbox":
+          text "Inbox" flex=1 min-width=0
+          Badge(label="128", tint=none)
+          image "symbol:forward-chevron"
+        link href="/sent":
+          text "Sent" flex=1 min-width=0
+          Badge(label="0", tint=some("-exact-system-green"))
+          image "symbol:forward-chevron"
+"#;
+    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
+    let mut missing = Vec::new();
+    for (label, host) in [
+        ("iOS", UIKit),
+        ("macOS", AppKit),
+        ("Android", AndroidCanvas),
+        ("hybrid", AndroidHybrid),
+    ] {
+        let apple = matches!(host, UIKit | AppKit);
+        let target = NativeTarget {
+            host,
+            scene_admission: apple.then_some(true),
+        };
+        let (links, _) = emit_for(&plan, false, true, false, Some(target), apple, false).unwrap();
+        // Orange occurs only in the test for a light fill.
+        assert!(!links.contains("-exact-system-orange"));
+        for name in ["-exact-tertiary-fill", "-exact-system-green"] {
+            let id = roles::role(name).unwrap();
+            let op = if apple {
+                let role = roles::role_of(id).unwrap();
+                format!("background({:?})", [role.light, role.dark])
+            } else {
+                format!(
+                    "role(exact_core_plan::paint::PaintField::Background, {})",
+                    id + 1
+                )
+            };
+            let arm =
+                format!("Some({name:?}) => Some(Paint(exact_core_plan::paint::PaintOp::{op}))");
+            if !links.contains(&arm) {
+                missing.push((label, name));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?}");
 }

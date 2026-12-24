@@ -54,6 +54,76 @@ fn product_module_name_derives_unicode_xid_swift_module_and_avoids_collisions() 
     assert_eq!(product_module_name("ExactVectors"), "ExactVectorsApp");
     assert_eq!(product_module_name("_Concurrency"), "_ConcurrencyApp");
     assert_eq!(product_module_name("@Concurrency"), "_ConcurrencyApp");
+    assert_eq!(product_module_name("BackgroundTasks"), "BackgroundTasksApp");
+    assert_eq!(
+        product_module_name("ExactBackgroundAdapter"),
+        "ExactBackgroundAdapterApp"
+    );
+}
+
+/// Swift ignores imports that match the app's own module name.
+#[test]
+fn every_module_the_apple_host_sources_import_is_reserved() {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn swift_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || matches!(&*name, "tests" | "test" | "fixtures" | "target") {
+                continue;
+            }
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                swift_files(&entry.path(), out);
+            } else if kind.is_file() && name.ends_with(".swift") && !name.ends_with("Tests.swift") {
+                out.push(entry.path());
+            }
+        }
+    }
+
+    fn imported_module(line: &str) -> Option<&str> {
+        let mut words = line.split_whitespace().skip_while(|word| {
+            word.starts_with('@')
+                || matches!(
+                    *word,
+                    "public" | "package" | "internal" | "fileprivate" | "private"
+                )
+        });
+        if words.next()? != "import" {
+            return None;
+        }
+        let path = match words.next()? {
+            "class" | "struct" | "enum" | "func" | "protocol" | "typealias" | "var" | "let" => {
+                words.next()?
+            }
+            path => path,
+        };
+        path.split('.').next()
+    }
+
+    assert_eq!(
+        imported_module("public import struct ExactModules.CallContext"),
+        Some("ExactModules")
+    );
+    let apple = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut files = Vec::new();
+    swift_files(apple, &mut files);
+    let mut imports: BTreeMap<String, BTreeSet<&Path>> = BTreeMap::new();
+    for file in &files {
+        let source = fs::read_to_string(file).unwrap();
+        for module in source.lines().filter_map(imported_module) {
+            imports
+                .entry(module.to_owned())
+                .or_default()
+                .insert(file.strip_prefix(apple).unwrap());
+        }
+    }
+    assert!(imports.contains_key("UIKit") && imports.contains_key("BackgroundTasks"));
+    imports.retain(|module, _| product_module_name(module) == *module);
+    assert!(imports.is_empty(), "unreserved Swift imports: {imports:?}");
 }
 
 #[test]
@@ -98,6 +168,56 @@ fn manifest_display_name_skips_blank_short_name() {
         options_from_manifest(&manifest, BundleOverrides::default(), "Hello", None).unwrap_err();
     assert_eq!(bad_native.code, "stamp.invalid-manifest");
     assert!(bad_native.message.contains("`app.name`") && bad_native.message.contains("U+0001"));
+}
+
+fn ios_options(ios: Value) -> Result<PlistOptions, StampError> {
+    PlistOptions::minimal("org.example.music", "Music").with_manifest(&contract::Manifest {
+        json: serde_json::json!({"host": {"ios": ios}}),
+        ..Default::default()
+    })
+}
+
+#[test]
+fn seeded_manifest_checks_device_families_and_local_network_text() {
+    use serde_json::json;
+
+    assert_eq!(ios_options(json!({})).unwrap().device_family, [1, 2]);
+    for (family, id) in [("iphone", 1), ("ipad", 2)] {
+        let opts = ios_options(json!({"deviceFamily": [family]})).unwrap();
+        assert_eq!(opts.device_family, [id]);
+    }
+    let bad = ios_options(json!({"deviceFamily": ["phone"]})).unwrap_err();
+    assert!(bad.message.contains("host.ios.deviceFamily"));
+    let bad = ios_options(json!({"localNetworking": "Bad\u{1}"})).unwrap_err();
+    assert!(bad.message.contains("host.ios.localNetworking") && bad.message.contains("U+0001"));
+}
+
+#[test]
+fn seeded_local_network_description_preserves_explicit_transport_settings() {
+    use serde_json::json;
+
+    let render = |ats| {
+        let opts = ios_options(json!({
+            "localNetworking": "Sync music & photos.",
+            "appTransportSecurity": ats
+        }))
+        .unwrap();
+        let xml = render_info_plist(&opts);
+        assert!(xml.contains(
+            "<key>NSLocalNetworkUsageDescription</key><string>Sync music &amp; photos.</string>"
+        ));
+        xml
+    };
+    assert!(render(json!({})).contains("<key>NSAllowsLocalNetworking</key><true/>"));
+    assert!(!render(json!({"allowsLocalNetworking": false})).contains("NSAppTransportSecurity"));
+    for ats in [
+        json!({"allowsArbitraryLoads": true}),
+        json!({"allowsArbitraryLoads": true, "allowsLocalNetworking": true}),
+    ] {
+        let xml = render(ats);
+        assert!(xml.contains("<key>NSAllowsArbitraryLoads</key><true/>"));
+        assert!(!xml.contains("NSAllowsLocalNetworking"), "{xml}");
+    }
 }
 
 #[test]

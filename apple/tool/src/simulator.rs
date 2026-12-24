@@ -55,12 +55,8 @@ impl Events {
                     .map_err(|e| format!("app event is not JSON ({e}): {message}"))?;
                 return Ok(Seen::App(value, pid));
             }
-            if message.starts_with("Exact refused") {
-                return Ok(Seen::Refusal(message.into()));
-            }
-            if message.contains("alertItem") {
-                return Ok(Seen::SystemAlert(message.into()));
-            }
+            return_if!(message.starts_with("Exact refused") => Ok(Seen::Refusal(message.into())));
+            return_if!(message.contains("alertItem") => Ok(Seen::SystemAlert(message.into())));
         }
     }
 }
@@ -96,8 +92,8 @@ fn simctl_until(mut command: Command, stage: &str, limit: Duration) -> Result<Ou
     let mut stdout = capture()?;
     let mut stderr = capture()?;
     let mut child = command
-        .stdout(stdout.try_clone().map_err(|e| e.to_string())?)
-        .stderr(stderr.try_clone().map_err(|e| e.to_string())?)
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
         .spawn()
         .map_err(|e| {
             Failure::environment(format!("cannot start simctl {stage}: {e}; check Xcode"))
@@ -141,9 +137,8 @@ fn wait_for_simctl(child: &mut Child, stage: &str, limit: Duration) -> Result<Ex
                     return Err(format!("inspect simctl {stage}: {error}").into());
                 }
                 if let Err(error) = killed {
-                    if error.kind() != std::io::ErrorKind::InvalidInput {
-                        return Err(format!("stop stalled simctl {stage}: {error}").into());
-                    }
+                    reject_if!(error.kind() != std::io::ErrorKind::InvalidInput =>
+                        "stop stalled simctl {stage}: {error}");
                 }
                 return Err(Failure::environment(format!(
                     "simctl {stage} exceeded its {limit:?} deadline. Check the command and CoreSimulator logs."
@@ -186,11 +181,8 @@ impl<'de> serde::Deserialize<'de> for InventoryValue {
             fn visit_map<M: MapAccess<'de>>(self, mut entries: M) -> Result<Value, M::Error> {
                 let mut map = serde_json::Map::new();
                 while let Some(key) = entries.next_key::<String>()? {
-                    if map.contains_key(&key) {
-                        return Err(M::Error::custom(format!(
-                            "duplicate JSON object key {key:?}"
-                        )));
-                    }
+                    reject_if!(map.contains_key(&key) =>
+                        M::Error::custom(format!("duplicate JSON object key {key:?}")));
                     map.insert(key, entries.next_value::<InventoryValue>()?.0);
                 }
                 Ok(Value::Object(map))
@@ -280,13 +272,11 @@ impl SimulatorPin<'_> {
             let version = field(row, "version")?;
             let supported = includes_device(row, "supportedDeviceTypes")?;
             let info = (version, supported);
-            if !builds.insert(field(row, "buildversion")?)
+            reject_if!(!builds.insert(field(row, "buildversion")?)
                 || selection
                     .replace(info)
-                    .is_some_and(|previous| previous != info)
-            {
-                return Err(format!("duplicate or conflicting builds for {id}").into());
-            }
+                    .is_some_and(|previous| previous != info) =>
+                "duplicate or conflicting builds for {id}");
         }
         let Some((version, supported)) = selection else {
             if let Some(detail) = unavailable {
@@ -301,12 +291,8 @@ impl SimulatorPin<'_> {
                 self.runtime,
             )));
         };
-        if !installed || !supported {
-            return Err(Failure::environment(format!(
-                "simulator requires {} on {}; install Xcode and the simulator components that support it",
-                self.device_type, self.runtime,
-            )));
-        }
+        reject_if!(!installed || !supported =>
+            Failure::environment(format!("simulator requires {} on {}; install Xcode and the simulator components that support it", self.device_type, self.runtime)));
         Ok(format!(
             "Simulator iOS {version} ({}) on {}",
             builds.into_iter().collect::<Vec<_>>().join(", "),
@@ -324,12 +310,8 @@ impl SimulatorPin<'_> {
                         && row["deviceTypeIdentifier"] == self.device_type
                 })
             });
-        if !booted {
-            return Err(Failure::environment(format!(
-                "test simulator {id} must be a booted {} on {}; point EXACT_TEST_BOOTED_SIMULATOR at that device",
-                self.device_type, self.runtime
-            )));
-        }
+        reject_if!(!booted =>
+            Failure::environment(format!("test simulator {id} must be a booted {} on {}; point EXACT_TEST_BOOTED_SIMULATOR at that device", self.device_type, self.runtime)));
         Ok(())
     }
 }
@@ -397,6 +379,12 @@ pub struct Simulator {
     pin: SimulatorPin<'static>,
 }
 
+pub(crate) fn log_stream(udid: &str, style: &str) -> Command {
+    let mut command = tool_command("xcrun");
+    command.args(["simctl", "spawn", udid, "log", "stream", "--style", style]);
+    command
+}
+
 impl Simulator {
     pub fn create() -> Result<Self> {
         Self::named(&format!("applier-{}", std::process::id()))
@@ -449,7 +437,7 @@ impl Simulator {
         let id = match allow_borrowed.then(|| std::env::var("EXACT_TEST_BOOTED_SIMULATOR")) {
             Some(Ok(id)) => {
                 let raw = simctl(&["list", "devices", "-j"])?;
-                let inventory: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let inventory: Value = serde_json::from_str(&raw)?;
                 pin.validate_booted(&inventory, &id)?;
                 id
             }
@@ -480,14 +468,10 @@ impl Simulator {
             self.id = simctl(&["create", &self.name, self.pin.device_type, self.pin.runtime])?;
             self.owns_device = true;
             eprintln!("created {} ({})", self.name, self.id);
-            let Err(error) = boot(self) else {
-                return Ok(());
-            };
+            let_or_return!(Err(error) = boot(self) => Ok(()));
             self.discard()
                 .map_err(|cleanup| format!("{error}; cleanup failed: {cleanup}"))?;
-            if attempt == attempts {
-                return Err(error);
-            }
+            reject_if!(attempt == attempts => error);
         }
         unreachable!("the last attempt returns")
     }
@@ -531,17 +515,15 @@ impl Simulator {
         Ok(())
     }
 
+    fn query(&self, command: &str, arguments: &[&str]) -> Result<String> {
+        let mut args = vec!["simctl", command, self.id.as_str()];
+        args.extend_from_slice(arguments);
+        sdk_tool("xcrun", &strings(&args))
+    }
+
     fn install_bundle(&self, bundle: &std::path::Path) -> Result<()> {
-        sdk_tool(
-            "xcrun",
-            &strings(&[
-                "simctl",
-                "install",
-                &self.id,
-                bundle.to_str().ok_or("bundle path is not UTF-8")?,
-            ]),
-        )?;
-        Ok(())
+        let path = bundle.to_str().ok_or("bundle path is not UTF-8")?;
+        self.query("install", &[path]).map(drop)
     }
 
     /// Launches with these arguments and records the PID; it does not wait for the app.
@@ -549,29 +531,18 @@ impl Simulator {
         let mut args = strings(&["simctl", "launch", &self.id, &product.identifier]);
         args.extend(arguments.iter().map(|s| s.to_string()));
         let answer = run("xcrun", &args)?;
-        let pid: i32 = answer
-            .rsplit(':')
-            .next()
-            .ok_or("launch returned no PID")?
-            .trim()
-            .parse()
-            .map_err(|_| "launch returned an invalid PID")?;
-        self.pids.push(pid);
+        let pid = answer
+            .strip_prefix(product.identifier.as_str())
+            .and_then(|reply| reply.strip_prefix(':')?.trim().parse().ok())
+            .filter(|pid| *pid > 0)
+            .ok_or("launch returned an invalid PID")?;
+        self.adopt(pid);
         Ok(pid)
     }
 
     /// The app's Documents directory, where it writes its tree documents.
     pub fn documents(&self, product: &Product) -> Result<PathBuf> {
-        let directory = sdk_tool(
-            "xcrun",
-            &strings(&[
-                "simctl",
-                "get_app_container",
-                &self.id,
-                &product.identifier,
-                "data",
-            ]),
-        )?;
+        let directory = self.query("get_app_container", &[&product.identifier, "data"])?;
         Ok(PathBuf::from(directory).join("Documents"))
     }
 
@@ -583,17 +554,43 @@ impl Simulator {
         arguments: &[&str],
     ) -> Result<(Value, i32)> {
         let documents = self.documents(product)?;
-        for stale in [
-            name.to_string(),
-            format!("after-{name}"),
-            format!("{name}.free"),
-        ] {
-            if documents.join(&stale).exists() {
-                fs::remove_file(documents.join(&stale)).map_err(|e| e.to_string())?;
+        for stale in [name, &format!("after-{name}"), &format!("{name}.free")] {
+            let path = documents.join(stale);
+            if path.exists() {
+                fs::remove_file(path)?;
             }
         }
         let pid = self.start(product, &[&["--tree", name], arguments].concat())?;
-        Ok((self.tree(product, name, pid)?, pid))
+        Ok((self.tree_in(&documents, name, pid)?, pid))
+    }
+
+    /// Read one report and retire the app through CoreSimulator before its next launch.
+    pub fn launch_once(
+        &mut self,
+        product: &Product,
+        name: &str,
+        arguments: &[&str],
+    ) -> Result<Value> {
+        reject_if!(std::path::Path::new(name).file_name() != Some(name.as_ref()) =>
+            "expected a report file name".into());
+        let docs = self.documents(product)?;
+        let report = docs.join(name);
+        if report.exists() {
+            fs::remove_file(report)?;
+        }
+        let pid = self.start(product, arguments)?;
+        let identity = || exact_session_host::lease::process_identity(pid as u32);
+        let launched = identity()?;
+        let row = self.tree_in(&docs, name, pid);
+        if launched.is_none() || identity()? != launched {
+            self.pids.retain(|owned| *owned != pid);
+            return Err(format!("PID {pid} exited before collecting {name}").into());
+        }
+        // CoreSimulator can refuse relaunch even after a signaled PID disappears.
+        simctl(&["terminate", &self.id, &product.identifier])?;
+        self.pids.retain(|owned| *owned != pid);
+        reject_if!(identity()? == launched => "stopped simulator PID {pid} is still live");
+        row
     }
 
     /// Waits for the tree document `name` from this PID and keeps a copy as evidence.
@@ -607,10 +604,10 @@ impl Simulator {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(30) {
             if let Ok(bytes) = fs::read(&path) {
-                let value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                let value = serde_json::from_slice(&bytes)?;
                 let out = root().join("target/skelios/evidence");
-                fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-                fs::write(out.join(name), bytes).map_err(|e| e.to_string())?;
+                fs::create_dir_all(&out)?;
+                fs::write(out.join(name), bytes)?;
                 return Ok(value);
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -629,19 +626,12 @@ impl Simulator {
 
     /// Sets the preferred content size category, which a running app receives as a trait change.
     pub fn content_size(&self, category: &str) -> Result<()> {
-        sdk_tool(
-            "xcrun",
-            &strings(&["simctl", "ui", &self.id, "content_size", category]),
-        )
-        .map(|_| ())
+        self.query("ui", &["content_size", category]).map(drop)
     }
 
     /// Streams the app's and the system's events; returns once the stream is filtering.
     pub fn events(&self) -> Result<Events> {
-        let mut child = tool_command("xcrun")
-            .args([
-                "simctl", "spawn", &self.id, "log", "stream", "--style", "ndjson",
-            ])
+        let mut child = log_stream(&self.id, "ndjson")
             .args(["--level", "default", "--predicate", EVENTS])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -686,14 +676,10 @@ impl Simulator {
 
     /// Stops recorded PIDs and reboots this simulator, dismissing any system alert.
     pub fn restart(&mut self) -> Result<()> {
-        if !self.owns_device {
-            return Err("restart needs a simulator this check created".into());
-        }
+        reject_if!(!self.owns_device => "restart needs a simulator this check created".into());
         self.stop_all();
         simctl(&["shutdown", &self.id])?;
-        let Err(error) = self.boot() else {
-            return Ok(());
-        };
+        let_or_return!(Err(error) = self.boot() => Ok(()));
         self.discard()
             .map_err(|cleanup| format!("{error}; cleanup failed: {cleanup}"))?;
         self.fresh_boot(1, Self::boot)?;
@@ -721,16 +707,7 @@ impl Simulator {
 
     pub fn screenshot(&self, name: &str) -> Result<PathBuf> {
         let path = root().join("target/skelios/evidence").join(name);
-        sdk_tool(
-            "xcrun",
-            &strings(&[
-                "simctl",
-                "io",
-                &self.id,
-                "screenshot",
-                &path.display().to_string(),
-            ]),
-        )?;
+        self.query("io", &["screenshot", &path.display().to_string()])?;
         Ok(path)
     }
 }

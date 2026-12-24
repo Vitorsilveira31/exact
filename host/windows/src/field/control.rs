@@ -1,5 +1,7 @@
 mod access;
 mod menu;
+#[cfg(feature = "field-drop")]
+pub(super) mod receive;
 use super::{Face, Keyboard};
 use crate::clipboard;
 #[cfg(feature = "field-markdown")]
@@ -47,6 +49,12 @@ pub unsafe fn wheel_lines(remainder: &Cell<i32>, w: WPARAM, page: i32) -> Result
 /// The window owns focus traversal, presentation and the ordered edit queue.
 pub trait FieldHost {
     fn closing(&self) -> bool;
+    /// Maximum document bytes after insertion. Refuse while the host
+    /// cannot accept an edit or the field is no longer mounted.
+    #[cfg(feature = "field-drop")]
+    fn text_drop_limit(&self, _field: &Control) -> Option<usize> {
+        None
+    }
     fn edit(&self, edit: Edit) -> Result<()>;
     fn submit(&self, field: Field, displayed: u64, revision: u64) -> Result<()>;
     unsafe fn focused(&self, hwnd: HWND) -> Result<()>;
@@ -183,6 +191,8 @@ pub struct Control {
     drag_point: Cell<Option<LPARAM>>,
     drag_timer: Cell<usize>,
     gesture: Cell<Option<Drag>>,
+    #[cfg(feature = "field-drop")]
+    marker: Cell<Option<RECT>>,
     pub line: Line,
 }
 
@@ -265,8 +275,10 @@ impl Control {
             drag_point: Cell::default(),
             drag_timer: Cell::default(),
             gesture: Cell::default(),
+            #[cfg(feature = "field-drop")]
+            marker: Cell::default(),
             line: match &face.placeholder {
-                Some((text, color)) if !face.secure => line.with_placeholder(text, *color)?,
+                Some((text, color)) => line.with_placeholder(text, *color)?,
                 _ => line,
             },
         })
@@ -315,6 +327,34 @@ impl Control {
         Ok(())
     }
 
+    #[cfg(feature = "range-text")]
+    pub(crate) unsafe fn replace_range(
+        &self,
+        window: &dyn FieldHost,
+        revision: u64,
+        edit: &display::TextReplacement,
+    ) -> Result<bool> {
+        use display::ReplacementSelection;
+        use exact_windows_editor::tsf::AfterReplacement;
+        self.resume(window, true)?;
+        let mode = match edit.selection {
+            ReplacementSelection::Start => AfterReplacement::Start,
+            ReplacementSelection::End => AfterReplacement::End,
+            ReplacementSelection::Select => AfterReplacement::Select,
+            ReplacementSelection::Preserve => AfterReplacement::Preserve,
+        };
+        if self.private.is_some()
+            || !self
+                .store()
+                .replace_range(revision, edit.range, &edit.text, mode)?
+        {
+            return Ok(false);
+        }
+        self.flush(window)?;
+        self.paint()?;
+        Ok(true)
+    }
+
     fn flush(&self, window: &dyn FieldHost) -> Result<()> {
         let store = self.store();
         let edits = store.take_edits();
@@ -345,9 +385,42 @@ impl Control {
             self.post(window, edit)?;
         }
         let display = private.password.borrow().display(self.hwnd)?;
+        self.mirror(display)
+    }
+
+    fn mirror(&self, display: ComObject<Store>) -> Result<()> {
         display.set_text_scale(self.store().text_scale())?;
+        display.set_typeface(self.store().typeface())?;
         self.store.replace(display);
         Ok(())
+    }
+
+    /// Whether no text service is changing the text.
+    #[cfg(feature = "forms")]
+    pub fn writable(&self) -> bool {
+        let store = self.store();
+        store.edit_target().is_some() && !store.has_pending_edits()
+    }
+
+    /// Show the app's text in place of the person's. Check `writable` first,
+    /// and set the limit again afterwards.
+    #[cfg(feature = "forms")]
+    pub unsafe fn rewrite(&self, text: &str, caret: usize) -> Result<()> {
+        if let Some(private) = &self.private {
+            let mut password = Password::new(self.id, self.revision.get(), text, i32::MAX as usize)
+                .map_err(|_| E_INVALIDARG)?;
+            // A caret inside a grapheme stays at the end.
+            let _ = password.select(caret..caret);
+            let display = password.display(self.hwnd)?;
+            private.password.replace(password);
+            self.mirror(display)?;
+        } else {
+            self.store().rewrite(text, caret)?;
+        }
+        if let Some(access) = &self.access {
+            access.changed();
+        }
+        self.paint()
     }
 
     unsafe fn take_pending(&self, store: &Store) -> Option<Pending> {
@@ -517,6 +590,8 @@ impl Control {
     }
 
     unsafe fn draw(&self, request: Draw<'_>) -> Result<()> {
+        #[cfg(feature = "field-drop")]
+        self.marker.set(None);
         let mut rect = RECT::default();
         GetClientRect(self.hwnd, &mut rect)?;
         if rect.right <= 0 || rect.bottom <= 0 {
@@ -536,6 +611,10 @@ impl Control {
         };
         content.right -= unit(HORIZONTAL_PADDING);
         content.bottom -= if self.multiline { content.top } else { 2 };
+        if store.typeface().is_some() {
+            // The page draws the border and padding around this window.
+            content = rect;
+        }
         let visible = content.right > content.left && content.bottom > content.top;
         if matches!(request, Draw::Full) {
             let dc = GetDC(Some(self.hwnd));
@@ -899,6 +978,7 @@ impl Control {
         if let Some(style) = match (ctrl, shift, key) {
             (true, false, VK_B) => Some(Format::Bold),
             (true, false, VK_I) => Some(Format::Italic),
+            (true, false, VK_K) => Some(Format::Link),
             (true, true, VK_T) => Some(Format::Task),
             (true, true, VK_RETURN) => Some(Format::ToggleTask),
             _ => None,
@@ -910,6 +990,13 @@ impl Control {
                 return Ok(true);
             }
         }
+        let ctrl_enter = key == VK_RETURN
+            && self.multiline
+            && self.submit
+            && ctrl
+            && !shift
+            && GetKeyState(VK_LWIN.0.into()) >= 0
+            && GetKeyState(VK_RWIN.0.into()) >= 0;
         match key {
             #[cfg(feature = "field-markdown")]
             VK_S if ctrl && !shift && self.multiline && self.private.is_none() => {
@@ -942,11 +1029,16 @@ impl Control {
             VK_RETURN if self.multiline && first_enter && !shift && !ctrl && count == 1 => {
                 self.edit_key(window, EditKey::Enter, count)?;
             }
-            VK_RETURN if self.multiline => {
+            VK_RETURN if self.multiline && !ctrl_enter => {
                 self.edit_key(window, EditKey::Break, count)?;
             }
             VK_RETURN if self.submit => {
-                if !first_enter || ctrl || shift {
+                let valid = if self.multiline {
+                    count == 1
+                } else {
+                    !ctrl && !shift
+                };
+                if !first_enter || !valid {
                     return Ok(true);
                 }
                 self.flush(window)?;
@@ -955,7 +1047,7 @@ impl Control {
                     return Ok(true);
                 }
                 let store = self.store();
-                if let Some((field, revision)) = store.submit_target() {
+                if let Some((field, revision)) = store.command_target() {
                     store.stop_group();
                     window.submit(field, displayed, revision)?;
                 }

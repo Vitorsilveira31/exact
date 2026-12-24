@@ -202,7 +202,7 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
         };
     let Some(entry) = entries.get(kind) else {
         let message = format!(
-            "app.json declares no widget `{kind}`; its kinds are {:?}",
+            "app.json declares no entry `{kind}`. Choose a declared entry from {:?} or add it to app.json.",
             entries.keys().collect::<Vec<_>>()
         );
         return report(
@@ -211,6 +211,18 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
             1,
         );
     };
+    let module = dir.join("app.ts");
+    if !matches!(entry.declaration, contract::snapshot::Declaration::Watch(_)) && module.exists() {
+        return report(
+            &error(
+                "contract-typescript-unsupported",
+                format!("The {kind} entry does not support TypeScript data modules. Build the main app without `--entry` to use `app.ts`."),
+                module.to_str(),
+            ),
+            json,
+            1,
+        );
+    }
     let warnings = if options.errors_only {
         Vec::new()
     } else {
@@ -331,19 +343,6 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         );
     };
     if let (Some(kind), Some(output)) = (options.entry, options.output) {
-        let dir = parent(Path::new(options.input));
-        let module = dir.join("app.ts");
-        if module.exists() {
-            return report(
-                &error(
-                    "contract-typescript-unsupported",
-                    format!("The {kind} entry does not support TypeScript data modules. Build the main app without `--entry` to use `app.ts`."),
-                    module.to_str(),
-                ),
-                options.json,
-                1,
-            );
-        }
         return build_entry(&options, kind, output);
     }
     let mut session = contract::CompileSession::new();
@@ -440,7 +439,7 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
     if errors_only {
         warnings.clear();
     }
-    let (plan, map) = match compiled {
+    let (mut plan, map) = match compiled {
         Ok(_) if !refused.is_empty() => {
             let errors = contract::cap_diagnostics(refused);
             return report_all(session, &errors, &warnings, json, 1);
@@ -476,6 +475,9 @@ fn build(session: &mut contract::CompileSession, options: &Options) -> ExitCode 
     let refresh_local = !stdin && Path::new(&declaration).is_file();
     let has_module = module.exists();
     let source_map = map.as_ref().expect("build captures its source map");
+    if let Some(host @ ("ios" | "macos" | "android")) = target {
+        source_map.select_native_scroll_views(&mut plan, host, |_, _| ());
+    }
     let declarations = if has_module || refresh_local || output.is_some() {
         match source_map.publication_declarations(&plan, has_module || refresh_local, false) {
             Ok(types) => types,

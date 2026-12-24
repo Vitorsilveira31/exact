@@ -130,17 +130,13 @@ pub(crate) fn simple_patch(
     template: &str,
     census: &crate::census::Census,
 ) -> Result<String, String> {
-    use crate::active::events::replace_once;
-    let patch = replace_once(template, "/*head.patch-end*/", patch_end(plan, census))?;
-    if !census.sdui_document {
-        return Ok(patch);
+    use crate::events::{replace_once, Template};
+    let mut patch = replace_once(template, "/*head.patch-end*/", patch_end(plan, census))?;
+    if census.sdui_document {
+        let guard = "if(node.getAttribute(name)!==String(value))";
+        patch.before(guard, crate::sdui::publish::STYLE_WRITE)?;
     }
-    let guard = "if(node.getAttribute(name)!==String(value))";
-    replace_once(
-        &patch,
-        guard,
-        &format!("{}{guard}", crate::sdui::publish::STYLE_WRITE),
-    )
+    Ok(patch)
 }
 fn query_independent(plan: &Plan) -> bool {
     if !plan.resources.is_empty() || !plan.mutations.is_empty() {
@@ -292,6 +288,15 @@ pub(crate) fn entry_documents(
         serde_json::from_slice(table).map_err(|e| e.to_string())?;
     for value in entries {
         let url = value.as_str().ok_or("web_entries needs URL strings")?;
+        // The notfound route can preserve escapes that the host rejects in a concrete row.
+        let path = url.split(['?', '#']).next().unwrap();
+        for (at, _) in path.match_indices('%') {
+            if let Some(escape @ ("%00" | "%2F" | "%2f" | "%5C" | "%5c")) = path.get(at..at + 3) {
+                return Err(format!(
+                    "Remove {escape} from the path of {url} in web_entries. A path segment cannot contain a separator or NUL"
+                ));
+            }
+        }
         if crate::routes::address(plan, url)? != url {
             return Err(format!("Noncanonical web entry {url}"));
         }

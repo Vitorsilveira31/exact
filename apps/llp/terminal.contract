@@ -262,7 +262,7 @@ component Reader:
           text "[q]Quit" white-space="nowrap" color="light-dark(#cf222e, #ff5f5f)"
 
       // Corpus tree overlay
-      dialog id="tree" width="70ch" height="18lh" border="thin solid light-dark(#005faf, #87afff)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
+      dialog id="tree" aria-label="Corpus" width="70ch" height="18lh" border="thin solid light-dark(#005faf, #87afff)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
         column width="100%" height="100%" gap="1lh":
           row width="100%" justify-content="space-between":
             text `Corpus (${idx.shown}/${idx.total})` font-weight=700
@@ -286,7 +286,7 @@ component Reader:
                     text e.title flex=1
 
       // Outline overlay
-      dialog id="outline" width="60ch" height="16lh" border="thin solid light-dark(#b25f00, #ffaf5f)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
+      dialog id="outline" aria-label="Outline" width="60ch" height="16lh" border="thin solid light-dark(#b25f00, #ffaf5f)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
         column width="100%" height="100%" gap="1lh":
           text "Outline" font-weight=700 color="light-dark(#9a4f00, #ffaf5f)" testId="outline-title"
           scroll flex=1 width="100%":
@@ -296,7 +296,7 @@ component Reader:
                   text h.text
 
       // Links overlay
-      dialog id="links" width="70ch" height="16lh" border="thin solid light-dark(#005faf, #5fafff)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
+      dialog id="links" aria-label="Links" width="70ch" height="16lh" border="thin solid light-dark(#005faf, #5fafff)" padding="1lh 1ch" background-color="light-dark(#f4f4f8, #1c1c1c)":
         column width="100%" height="100%" gap="1lh":
           text "Links" font-weight=700 color="light-dark(#005faf, #5fafff)" testId="links-title"
           scroll flex=1 width="100%":

@@ -564,6 +564,7 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Dragend,
         EventKind::Dragover,
         EventKind::Pancancel,
+        EventKind::Compositionend,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -956,11 +957,10 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
 #[test]
 fn a_count_is_bounded_by_max_count_and_the_bytes_left() {
     use exact_plan::bytes::MAX_COUNT;
-    // A pool over 16 MiB, as a large app's code pool is, reads; a count over
-    // `MAX_COUNT` is refused even when the bytes are there.
-    let at = |n: usize| {
-        let mut bytes = (n as u32).to_le_bytes().to_vec();
-        bytes.resize(4 + MAX_COUNT + 1, 0);
+    // Leave enough bytes for every count so only the format limit can reject it.
+    let mut bytes = vec![0; 4 + MAX_COUNT + 1];
+    let mut at = |n: usize| {
+        bytes[..4].copy_from_slice(&(n as u32).to_le_bytes());
         Reader::new(&bytes).count()
     };
     assert_eq!(at((1 << 24) + 1908), Ok((1 << 24) + 1908));
@@ -1265,7 +1265,7 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0x9b9df4f7f2bff7fe,
+        FORMAT_DIGEST, 0x1623085673a6e018,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }

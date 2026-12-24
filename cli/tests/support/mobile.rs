@@ -395,7 +395,7 @@ component App:
     assert!(neutral.findings[0]
         .message
         .contains("secret.keep app.session"));
-    for host in ["macos", "ios", "android", "linux", "web"] {
+    for host in ["macos", "ios", "android", "linux", "windows", "web"] {
         let (out, _) = super::run(&format!("exact check {host}"), &files);
         assert_eq!(out.verdict, Verdict::Findings);
         let [finding] = out.findings.as_slice() else {
@@ -730,4 +730,309 @@ fn ios_delivery_check_requires_signed_delivery_and_takes_no_origin() {
             .exit_code,
         1
     );
+}
+
+fn ios_fixture() -> (Fixture, Vec<u8>) {
+    use serde_json::json;
+    let mut f = Fixture::new();
+    let mut boot = linux_bootstrap(&mut f);
+    f.envelope.target = "ios-arm64".into();
+    f.envelope.plan_format = exact_plan::FORMAT_VERSION;
+    f.envelope.runtime_abi = 1;
+    f.envelope.grants.clear();
+    f.envelope.linked_capabilities.clear();
+    boot["target"] = json!(f.envelope.target);
+    boot["origin"] = json!("https://updates.example/live/ios.json");
+    let bootstrap = boot.to_string().into_bytes();
+    (f, bootstrap)
+}
+
+fn expression_record(
+    plan: &[u8],
+    bootstrap: &[u8],
+) -> exact_apple_tool::build::delivery::LinkedExpressions {
+    use exact_apple_tool::build::delivery::{linked_bodies, LinkedExpressions};
+    let plan = exact_plan::Plan::decode(plan).unwrap();
+    exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+    let bodies = linked_bodies(&plan, false).unwrap();
+    LinkedExpressions::new(b"release", Some(bootstrap), bodies)
+}
+
+fn selected_build(raw: &[u8]) -> String {
+    format!("--ios-build {}:App.app/App", encode_hex(blob(raw).sha256))
+}
+
+#[test]
+fn seeded_ios_expression_coverage_follows_the_release_linker() {
+    use super::{run, Scratch};
+    use serde_json::json;
+    let (f, bootstrap) = ios_fixture();
+    let source = r#"component App:
+  state count = 1
+  view:
+    column:
+      text t("greeting")
+      text t("greeting")
+"#;
+    for translated in [true, false] {
+        let dir = Scratch::new(&[("strings/en.json", br#"{"greeting":"Hello"}"#)]);
+        if translated {
+            fs::write(dir.0.join("strings/fr.json"), br#"{"greeting":"Bonjour"}"#).unwrap();
+        }
+        let compile = |text: &str| {
+            let path = dir.0.join("app.contract");
+            fs::write(&path, text).unwrap();
+            contract::compile_path(&path).unwrap().encode()
+        };
+        let prior = compile(source);
+        let next = compile(&source.replace("t(\"greeting\")", "\"Hello\""));
+        let pair = Pair::signed(
+            &f,
+            f.root.issued_at + 15,
+            bootstrap.clone(),
+            [
+                (1, &[("evolution.json", STATE), ("hello.plan", &prior)]),
+                (2, &[("evolution.json", STATE), ("hello.plan", &next)]),
+            ],
+        );
+        let record = expression_record(&prior, &bootstrap);
+        let exe = b"release";
+        let raw = serde_json::to_vec(&record).unwrap();
+        let mut files = pair.inputs();
+        files.push(("App.app/App", exe));
+        let select = selected_build(&raw);
+        let check = format!("{CHECK} {select}");
+        let (unchecked, _) = run(CHECK, &files);
+        assert_eq!(unchecked.verdict, Verdict::Pass);
+
+        let refused = |cmd: &str, files: super::Files, reason: &str| {
+            let (out, dir) = run(cmd, files);
+            assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+            assert!(out.findings[0].message.contains(reason), "{out:?}");
+            assert_eq!(out.result["plan_decoding"], "pending");
+            let detail = &out.result["ios_expressions"];
+            if reason.contains("body-unlinked") {
+                assert_eq!(detail["status"], "refused");
+                assert_eq!(detail["missing_uses"], 3);
+            } else {
+                assert_eq!(detail["status"], "not checked");
+            }
+            assert!(!dir.0.join("stage").exists() && !dir.0.join("origin").exists());
+        };
+        refused(&check, &files, "not checked");
+        let sidecar = files.len();
+        files.push(("linked-expressions.json", &raw));
+        if translated {
+            let mut edited = serde_json::to_value(&record).unwrap();
+            let keys = edited["bodies"].as_array_mut().unwrap();
+            keys.insert(3, json!([2, 4, 0, 0, 0, 40]));
+            keys.insert(5, json!([2, 6, 0, 0, 0, 40]));
+            let bytes = serde_json::to_vec(&edited).unwrap();
+            let mut tampered = files.clone();
+            tampered[sidecar].1 = &bytes;
+            refused(&check, &tampered, "Record digest mismatch");
+        }
+        let mut damaged = files.clone();
+        let mut bad = next.clone();
+        bad[0] ^= 1;
+        damaged
+            .iter_mut()
+            .find(|(path, bytes)| path.starts_with("next/") && *bytes == next)
+            .unwrap()
+            .1 = &bad;
+        refused(&check, &damaged, "blob SHA-256 mismatch");
+        let count = "evaluator.body-unlinked: 3 uses";
+        if translated {
+            refused(&check, &files, count);
+            refused(
+                &format!(
+                    "{STAGE} {select} --expect {}",
+                    unchecked.result["comparison"].as_str().unwrap()
+                ),
+                &files,
+                count,
+            );
+        } else {
+            let (out, _) = run(&check, &files);
+            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            assert_eq!(out.result["plan_decoding"], "pending");
+            let detail = &out.result["ios_expressions"];
+            assert_eq!(detail["status"], "checked");
+            assert_eq!(detail["builds"], 1);
+            assert_eq!(detail["executable_sha256"], encode_hex(blob(exe).sha256));
+            assert_eq!(
+                detail["not_checked"],
+                json!([
+                    "styles (including CSS keyframes)",
+                    "native providers",
+                    "imported modules",
+                    "bytecode execution (app.ibc)",
+                    "origin collection writes",
+                    "other installed builds",
+                    "Android",
+                    "update safety"
+                ])
+            );
+            let stage = format!(
+                "{STAGE} --expect {}",
+                out.result["comparison"].as_str().unwrap()
+            );
+            assert_eq!(
+                run(&format!("{stage} {select}"), &files).0.verdict,
+                Verdict::Pass
+            );
+            assert_ne!(run(&stage, &files).0.verdict, Verdict::Pass);
+        }
+
+        #[cfg(unix)]
+        {
+            files.push((
+                "fleet.json",
+                br#"[{"route":"ios","bootstrap":"delivery.json","recovery":"prior/update.json"}]"#,
+            ));
+            files.push(("set.json",br#"{"fleet":"fleet.json","changes":[{"route":"ios","candidate":"next/update.json"}],"exclude":[]}"#));
+            let set = format!("exact push --set set.json --out origin {select}");
+            let check = format!("{set} --check");
+            if translated {
+                refused(&check, &files, count);
+                refused(
+                    &format!("{set} --publish --expect {}", "0".repeat(64)),
+                    &files,
+                    count,
+                );
+            } else {
+                let (out, _) = run(&check, &files);
+                let cmd = format!(
+                    "{set} --publish --expect {}",
+                    out.result["comparison"].as_str().unwrap()
+                );
+                assert_ne!(
+                    run(&cmd.replace(&select, ""), &files).0.verdict,
+                    Verdict::Pass
+                );
+                let (out, dir) = run(&cmd, &files);
+                assert_eq!(out.result["ios_expressions"]["status"], "checked");
+                assert!(dir.0.join("origin/current/ios.json").is_file());
+            }
+        }
+
+        let mut other = record;
+        other.executable_sha256 = encode_hex(blob(b"other release").sha256);
+        let wrong_exe = serde_json::to_vec(&other).unwrap();
+        files[sidecar].1 = &wrong_exe;
+        refused(
+            &format!("{CHECK} {}", selected_build(&wrong_exe)),
+            &files,
+            "Executable digest mismatch",
+        );
+        other.executable_sha256 = encode_hex(blob(exe).sha256);
+        other.bootstrap_sha256 = Some(encode_hex(blob(b"other origin").sha256));
+        let wrong_boot = serde_json::to_vec(&other).unwrap();
+        files[sidecar].1 = &wrong_boot;
+        refused(
+            &format!("{CHECK} {}", selected_build(&wrong_boot)),
+            &files,
+            "Bootstrap digest mismatch",
+        );
+    }
+}
+
+#[test]
+fn unselected_build_preserves_the_mobile_receipt() {
+    let pair = Pair::valid();
+    let (out, _) = super::run(CHECK, &pair.inputs());
+    assert_eq!(out.verdict, Verdict::Pass);
+    assert!(out.result.get("ios_expressions").is_none());
+    assert!(out.receipt.input["args"].get("ios-build").is_none());
+    assert!(!out.text.contains("expression coverage"));
+}
+
+#[test]
+fn large_plan_keeps_its_linked_expressions() {
+    let (f, bootstrap) = ios_fixture();
+    let mut plan =
+        contract::compile("component App:\n  state n = 1\n  view:\n    text n\n").unwrap();
+    let small = plan.encode();
+    let mut raw = serde_json::to_vec(&expression_record(&small, &bootstrap)).unwrap();
+    // An authenticated record can also exceed the release document limit.
+    raw.resize((64 << 20) + 1, b' ');
+    plan.strings.push("x".repeat(64 << 20));
+    let large = plan.encode();
+    assert!(large.len() > 64 << 20);
+    let pair = Pair::signed(
+        &f,
+        f.root.issued_at + 15,
+        bootstrap,
+        [
+            (1, &[("evolution.json", STATE), ("hello.plan", &small)]),
+            (2, &[("evolution.json", STATE), ("hello.plan", &large)]),
+        ],
+    );
+    let mut files = pair.inputs();
+    files.extend([
+        ("App.app/App", b"release".as_slice()),
+        ("linked-expressions.json", &raw),
+    ]);
+    let (out, _) = super::run(&format!("{CHECK} {}", selected_build(&raw)), &files);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+}
+
+#[cfg(unix)]
+#[test]
+fn android_first_cannot_stage_a_set_before_ios_coverage() {
+    use super::run;
+    use serde_json::json;
+    let mut android = Pair::valid();
+    let mut boot: serde_json::Value = serde_json::from_slice(&android.files[0].1).unwrap();
+    boot["origin"] = json!("https://updates.example/live/android.json");
+    android.files[0].1 = boot.to_string().into_bytes();
+    for (name, _) in &mut android.files {
+        *name = format!("android/{name}");
+    }
+    let (f, bootstrap) = ios_fixture();
+    let plan = contract::compile("component App:\n  state n = 1\n  view:\n    text n\n")
+        .unwrap()
+        .encode();
+    let assets = [("evolution.json", STATE), ("hello.plan", &plan)];
+    let ios = Pair::signed(
+        &f,
+        f.root.issued_at + 15,
+        bootstrap.clone(),
+        [(1, &assets), (2, &assets)],
+    );
+    let mut record = expression_record(&plan, &bootstrap);
+    record.bodies.clear();
+    let raw = serde_json::to_vec(&record).unwrap();
+    let mut files = ios.inputs();
+    files.extend(android.inputs());
+    files.push(("App.app/App", b"release"));
+    files.push(("linked-expressions.json", &raw));
+    files.push(("fleet.json", br#"[
+        {"route":"android","bootstrap":"android/delivery.json","recovery":"android/prior/update.json"},
+        {"route":"ios","bootstrap":"delivery.json","recovery":"prior/update.json"}
+    ]"#));
+    files.push((
+        "set.json",
+        br#"{"fleet":"fleet.json","changes":[
+        {"route":"android","candidate":"android/next/update.json"},
+        {"route":"ios","candidate":"next/update.json"}
+    ],"exclude":[]}"#,
+    ));
+    let cmd = "exact push --set set.json --out origin";
+    let (check, _) = run(&format!("{cmd} --check"), &files);
+    assert_eq!(check.verdict, Verdict::Pass, "{:?}", check.findings);
+    let expected = check.result["comparison"].as_str().unwrap();
+    let (out, dir) = run(
+        &format!(
+            "{cmd} --publish --expect {expected} {}",
+            selected_build(&raw)
+        ),
+        &files,
+    );
+    assert!(
+        out.findings[0].message.contains("body-unlinked"),
+        "{:?}",
+        out.findings
+    );
+    assert!(!dir.0.join("origin").exists());
 }

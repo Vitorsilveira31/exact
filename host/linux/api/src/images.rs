@@ -127,6 +127,24 @@ fn row_images(
     }
 }
 
+/// Every source an image can name, or `None` when data supplies it.
+pub fn sources(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    source: &exact_plan::BindingsRow,
+) -> Option<BTreeSet<String>> {
+    if let Some(id) = direct(plan.code(source.expr), Opcode::Str) {
+        return Some([plan.str(exact_plan::StrId(id)).to_owned()].into());
+    }
+    let mut values = BTreeSet::new();
+    let closed = exact_core_plan::closed_string_words(plan, source, |s| {
+        values.insert(s.to_owned());
+    });
+    (closed && !values.is_empty())
+        .then_some(values)
+        .or_else(|| row_images(plan, node, source))
+}
+
 fn charge(remaining: &mut usize, name: &str, len: usize) -> Result<(), String> {
     if len > 8 * MIB {
         return Err(format!("{name} exceeds 8 MiB"));
@@ -243,13 +261,7 @@ impl Images {
                     }
                     continue;
                 }
-                let mut values = BTreeSet::new();
-                let closed = exact_core_plan::closed_string_words(plan, &item, |s| {
-                    values.insert(s.to_owned());
-                });
-                let domain = (closed && !values.is_empty())
-                    .then_some(values)
-                    .or_else(|| row_images(plan, &node, &item));
+                let domain = sources(plan, &node, &item);
                 let remote = |keys: &BTreeSet<String>| keys.iter().any(|s| read_url(s));
                 if domain.as_ref().is_none_or(remote) {
                     // Only an authored fetch can authorize a computed URL.
@@ -461,6 +473,62 @@ pub struct Raster {
 }
 
 impl Raster {
+    /// Try a reduced local JPEG only above the ordinary raster limit.
+    /// Return the oriented pixels and the original oriented dimensions.
+    #[cfg(feature = "local-photos")]
+    pub fn reduced_jpeg(bytes: &[u8], edge: u16) -> Option<(Self, u32, u32)> {
+        use image::{metadata::Orientation, DynamicImage, GrayImage, RgbImage};
+        use jpeg_decoder::{CodingProcess, Decoder, PixelFormat};
+
+        if !(1..=1024).contains(&edge)
+            || bytes.len() > 8 * MIB
+            || !bytes.starts_with(&[0xff, 0xd8])
+            || !bytes.ends_with(&[0xff, 0xd9])
+        {
+            return None;
+        }
+        let mut decoder = Decoder::new(bytes);
+        decoder.read_info().ok()?;
+        let info = decoder.info()?;
+        let (mut width, mut height) = (u32::from(info.width), u32::from(info.height));
+        // Progressive decoding can retain coefficients for the entire source.
+        if info.coding_process != CodingProcess::DctSequential
+            || !matches!(info.pixel_format, PixelFormat::L8 | PixelFormat::RGB24)
+            || width.max(height) > 8192
+            || valid_dimensions(width, height)
+            || width * height > 16 * MIB as u32
+        {
+            return None;
+        }
+        // The first supported scale that covers either axis covers the long edge.
+        let (w, h) = decoder.scale(edge, edge).ok()?;
+        let (w, h) = (u32::from(w), u32::from(h));
+        if !valid_dimensions(w, h) {
+            return None;
+        }
+        decoder.set_max_decoding_buffer_size(12 * MIB);
+        let data = decoder.decode().ok()?;
+        let orientation = decoder.exif_data().and_then(Orientation::from_exif_chunk);
+        drop(decoder);
+        let mut pixels = match info.pixel_format {
+            PixelFormat::L8 => DynamicImage::ImageLuma8(GrayImage::from_raw(w, h, data)?),
+            PixelFormat::RGB24 => DynamicImage::ImageRgb8(RgbImage::from_raw(w, h, data)?),
+            _ => return None,
+        };
+        if let Some(orientation) = orientation {
+            pixels.apply_orientation(orientation);
+            if orientation.to_exif() >= 5 {
+                std::mem::swap(&mut width, &mut height);
+            }
+        }
+        let raster = Self {
+            width: pixels.width(),
+            height: pixels.height(),
+            rgba: pixels.into_rgba8().into_raw(),
+        };
+        Some((raster, width, height))
+    }
+
     /// Accept only contiguous, opaque rows at an eligible reduction.
     pub fn rgb_rows(bytes: &[u8], w: u32, h: u32) -> Option<PngReader<'_>> {
         let reader = png_reader(bytes).ok()?;

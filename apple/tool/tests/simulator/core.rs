@@ -2,7 +2,7 @@
 //! core product's recipe (LLP 1190 C8): one first frame and the same presented ink, one
 //! frame after a text size change, and launch to the first frame by the reading a phone's
 //! launch shares (`src/launch.rs`), which the core must not lengthen.
-use super::{check, geometry, ink, label_region, named, presented_screenshot, rect, Check};
+use super::{check, first_label, geometry, ink, label_region, named, presented_screenshot, Check};
 use exact_apple_tool::{
     build::{self, Options, Product},
     launch::{self, Arm, Mark},
@@ -11,21 +11,6 @@ use exact_apple_tool::{
     Result,
 };
 use serde_json::{json, Value};
-
-/// The first session's label is on screen where its scene puts it, at the first revision.
-fn label(tree: &Value) -> Check {
-    let session = &tree["sessions"][0];
-    let node = &session["nodes"][0];
-    check(
-        node["class"] == "UILabel" && node["text"] == "Hello world",
-        "tree has no hello label",
-    )?;
-    check(
-        node["sceneFrame"] == node["frame"],
-        "label frame differs from the scene",
-    )?;
-    check(session["revision"] == 1, "first revision is not 1")
-}
 
 #[test]
 #[ignore = "launches a release through the deferred session constructor on a simulator"]
@@ -58,15 +43,8 @@ fn applier_fixtures_literal_with_web_hatch_opens_on_first_layout() -> Result<()>
         device.install(&product)?;
         let (tree, pid) = device.launch(&product, &format!("{name}.json"), &[])?;
         device.stop(pid)?;
-        let session = &tree["sessions"][0];
-        let node = &session["nodes"][0];
-        assert_eq!(session["revision"], 1, "{name} {session}");
-        assert_eq!(node["class"], "UILabel");
-        assert_eq!(node["text"], "Hello world");
-        let scale = tree["scale"].as_f64().unwrap();
-        let mut frame = rect(&node["sceneFrame"])?;
-        frame[3] = (frame[3] * scale).ceil() / scale;
-        assert_eq!(rect(&node["frame"])?, frame);
+        first_label(&tree)?;
+        let node = &tree["sessions"][0]["nodes"][0];
         if let Some(expected) = first.replace(node.clone()) {
             assert_eq!(node, &expected);
         }
@@ -137,7 +115,11 @@ fn hello_on_the_core_presents_and_launches_as_the_current_engines_hello() {
     device.install(&current).unwrap();
     let mut cases = Vec::new();
     let (tree, shot) = first_frame(&mut device, &core, "core").unwrap();
-    named("the_cores_label_is_its_scenes", label(&tree), &mut cases);
+    named(
+        "the_cores_label_is_its_scenes",
+        first_label(&tree),
+        &mut cases,
+    );
     let (current_tree, current_shot) = first_frame(&mut device, &current, "current").unwrap();
     named(
         "both_engines_present_one_first_frame",

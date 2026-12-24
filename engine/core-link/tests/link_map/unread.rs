@@ -22,6 +22,27 @@ fn a_row_with_no_unit_is_held_only_where_it_is_selected() {
         "seeded state: {} B of rows with no unit",
         seeded.family(ROWS)
     );
+    // Collection cleanup can retain the component path after the walk is inlined.
+    let calls: u64 = seeded
+        .sections
+        .iter()
+        .filter(|s| {
+            s.names_item("ComponentDefsId")
+                || s.names_item("mounts")
+                    && ["Branches", "Calls", "Entries", "ComponentCache"]
+                        .iter()
+                        .any(|name| s.names_item(name))
+        })
+        .map(|s| s.size)
+        .sum();
+    assert_eq!(calls, 0, "text selection alone holds component paths");
+    for lookup in ["component_scopes", "use_frames", "reachable_outlets"] {
+        assert_eq!(
+            seeded.family(&["exact_core_regions", "template", "components", lookup]),
+            0,
+            "text selection without components holds {lookup}"
+        );
+    }
     let refused = refusals("state", &seeded);
     let rows = [
         "content_visibility",

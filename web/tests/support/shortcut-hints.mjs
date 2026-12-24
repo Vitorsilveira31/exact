@@ -13,7 +13,7 @@ const source = `component App:
       button "Open" press=open
       button "Read help" aria-controls="instructions"
       text "${'Use the preview controls to zoom in or out. '.repeat(12)}" id="instructions" role="tooltip" popover="manual" max-width=160
-      dialog id="settings":
+      dialog id="settings" aria-label="Settings":
         button "Zoom out" testId="zoom" aria-controls="visual" aria-keyshortcuts="Control+Z Meta+Z" press=zoom
         text "Zoom out" id="visual" role="tooltip" popover="manual"
         button "Help" testId="help" aria-describedby="detail"
@@ -341,7 +341,7 @@ export async function dialogHints(build, visit) {
   view:
     column:
       button "Open" aria-keyshortcuts="Control+O" press=open
-      dialog id="settings":
+      dialog id="settings" aria-label="Settings":
         button "Close" width=200 height=40 aria-controls="hint"
         text "Close" id="hint" role="tooltip" popover="manual"
 `;

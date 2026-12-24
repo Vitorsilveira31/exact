@@ -1,4 +1,167 @@
 #[test]
+fn a_publication_resolves_its_own_colors_in_reused_plan_buffers() {
+    use exact_kernel_style::style::theme;
+    use exact_plan_kernel_helpers::bridge;
+
+    let (_temp, request) = crate::regressions_tests::fixture(
+        "component App\n  view\n    text \"Token\" color=\"matrix.mode\"\n",
+    );
+    std::fs::write(
+        request.app.join("app.forma"),
+        "forma matrix\naxes\n  mode = normal | compact\ntheme\n  matrix.mode = #123456 scheme=fixed\n    when mode=compact: #654321\n",
+    )
+    .unwrap();
+    let (mut plan, map) =
+        contract::compile_path_mapped_with_omissions(&request.app.join("app.contract"), false)
+            .unwrap();
+    // Seed both cached modes at the same addresses without relying on allocator reuse.
+    let name = plan.theme[0].name.0 as usize;
+    plan.strings.set(name, "matrix.ink");
+    for tuple in [0, 1] {
+        bridge::theme_table_at(&plan, tuple);
+    }
+    plan.strings.set(name, "matrix.mode");
+    crate::lower_plan(&mut plan, map.admitted_manifest().unwrap().0, true).unwrap();
+    for (tuple, expected) in [(0, "#123456ff"), (1, "#654321ff")] {
+        let _scope = theme::bind(&bridge::theme_table_at(&plan, tuple));
+        assert_eq!(theme::declared("matrix.mode").as_deref(), Some(expected));
+        assert_eq!(theme::declared("matrix.ink"), None);
+    }
+}
+
+#[test]
+fn cold_viewport_answers_only_open_gates() {
+    let source = include_str!("../tests/fixtures/viewport/gated.contract");
+    for (threshold, expected) in [("640", "0"), ("390", "390")] {
+        let html = crate::expr_tests::build(&source.replace("640", threshold)).unwrap();
+        let markup = html.rsplit_once("<script>").unwrap().0;
+        assert!(markup.contains(r#"data-testid="window">390<"#));
+        assert!(markup.contains(&format!(r#"data-testid="measured">{expected}<"#)));
+    }
+}
+
+#[test]
+fn only_unnamed_symbols_in_controls_are_decorative_by_default() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  view:
+    column:
+      text#label "More"
+      button aria-label="Add":
+        image#labelled "symbol:add"
+      button aria-labelledby="label":
+        image#referenced "symbol:more"
+      link href="https://example.com/":
+        row:
+          image#nested "symbol:add"
+          text "New"
+      row role="button" aria-label="Open":
+        image#widget "symbol:add"
+      button:
+        image#caption "symbol:add" alt="Add"
+      button:
+        image#reference "symbol:more" aria-labelledby="label"
+      button aria-label="Options":
+        image#authored "symbol:more" role="presentation" alt=""
+        image#title "symbol:more" title="More" alt="More"
+        image#visible "symbol:more" aria-hidden=false alt="More"
+      image#named "symbol:add" alt="Add"
+"#,
+    )
+    .unwrap();
+    let symbol = |id: &str| {
+        let target = format!(r#"id="{id}""#);
+        html.split("<svg ")
+            .skip(1)
+            .map(|svg| svg.split_once('>').unwrap().0)
+            .find(|attrs| attrs.contains(&target))
+            .unwrap()
+    };
+    for id in ["labelled", "referenced", "nested", "widget"] {
+        assert!(symbol(id).contains(r#"aria-hidden="true""#), "{id}");
+    }
+    for id in ["caption", "reference", "authored", "title", "named"] {
+        assert!(!symbol(id).contains("aria-hidden"), "{id}");
+    }
+    assert!(symbol("visible").contains(r#"aria-hidden="false""#));
+    assert!(symbol("named").contains(r#"role="img""#));
+    assert!(symbol("named").contains(r#"aria-label="Add""#));
+}
+
+#[test]
+fn symbol_needs_a_named_widget_to_hide() {
+    use crate::projection::props::artwork::{symbol_control, SymbolControl};
+    let raw = contract::compile(
+        r#"component App:
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    column:
+      if on:
+        text "Changed"
+      button "Toggle" press=toggle
+      row role=(on ? "group" : "region") aria-label="Tools":
+        image "symbol:add"
+      row role=(on ? "group" : "button"):
+        image "symbol:add"
+      button aria-label="Options":
+        image "symbol:more" role="presentation"
+        image "symbol:more" title="More"
+        image "symbol:more" aria-hidden=false
+        image "symbol:add" tabindex=0
+      image "symbol:add"
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let mut images = 0;
+    for (site, node) in plan.view_nodes() {
+        if node.node_type == exact_kernel_style::NodeType::Image as u8 {
+            let context = symbol_control(&plan, exact_plan::NodesId(site as u32));
+            assert!(matches!(context, SymbolControl::Outside));
+            images += 1;
+        }
+    }
+    assert_eq!(images, 7);
+}
+
+#[test]
+fn symbol_visibility_uses_each_initial_role() {
+    let source = r#"component App:
+  view:
+    column:
+      for kind in ["group", "button", "link"] key=kind:
+        row role=kind aria-label="Add":
+          image "symbol:add"
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let entry = request.app.join("app.contract");
+    let (raw, map) = contract::compile_path_mapped(&entry).unwrap();
+    let runner = crate::projection::boot(raw, "/").unwrap();
+    let mut census = crate::census::Census::default();
+    let page =
+        crate::projection::project(&runner, &map, &request.app, &[], &mut census, false, false)
+            .unwrap()
+            .html;
+    let hidden: Vec<_> = page
+        .split("<svg ")
+        .skip(1)
+        .map(|svg| {
+            svg.split_once('>')
+                .unwrap()
+                .0
+                .contains(r#"aria-hidden="true""#)
+        })
+        .collect();
+    assert_eq!(hidden, [false, true, true]);
+    // The group exposes its symbol, so the shared declaration needs an alternative.
+    let findings = crate::check_source(&entry, source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].message.contains("no text alternative"));
+}
+
+#[test]
 fn native_shell_props_publish_the_authored_tree() {
     use crate::expr_tests::build;
 
@@ -367,6 +530,157 @@ component App:
 }
 
 #[test]
+fn seeded_external_exact_refuses_generated_files_before_writing() {
+    let (_tmp, request) = crate::regressions_tests::fixture(
+        r#"routes nav:
+  lookup "/de/whois-lookup" render=build
+  notfound render=build
+component App:
+  view:
+    text "Search"
+"#,
+    );
+    for file in [
+        "/provenance.json",
+        "/de/whois-lookup/index.html",
+        "/DE/WHOIS-LOOKUP",
+    ] {
+        let manifest = serde_json::json!({
+            "app":{"id":"dev.exact.search","name":"Search"},
+            "web_routes":{"external_exact":[file]}
+        });
+        std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+        let refused = crate::build_unmeasured(&request);
+        assert!(
+            refused
+                .findings
+                .iter()
+                .any(|d| d.message.contains("external_exact") && d.message.contains(file)),
+            "{:?}",
+            refused.findings
+        );
+        assert!(!request.out.exists());
+    }
+}
+
+#[test]
+fn seeded_external_paths_refuse_the_path_a_redirect_serves() {
+    // Each row holds an option, its entry, a redirect and a request under the entry.
+    let statistics = "/domain-extensions/statistics";
+    let rows = [
+        ("external_exact", "/de", "/old/../de", "/de"),
+        ("external_exact", "/", "/.", "/"),
+        (
+            "external_exact",
+            statistics,
+            "/old/../domain-extensions/statistics",
+            statistics,
+        ),
+        ("external_exact", "/de/one", "/old/../de/:id", "/de/one"),
+        ("external_paths", "/whois", "/old/../whois/x", "/whois/x"),
+    ];
+    let redirects: String = rows
+        .iter()
+        .map(|(_, _, source, _)| format!("  redirect \"{source}\" -> lookup\n"))
+        .collect();
+    let source = format!(
+        r#"routes nav:
+  lookup "/de/whois-lookup" render=build
+  domain "/domain-extensions/:tld" render=build pages=["com"]
+{redirects}  notfound render=build
+component App:
+  view:
+    text "Search"
+"#
+    );
+    let app = serde_json::json!({"app":{"id":"dev.exact.search","name":"Search"}});
+    // Without either option the static host answers each request with the redirect.
+    check_publication(
+        &app,
+        &source,
+        &format!(
+            "for(const row of {})assert.equal((await serve(row[3])).redirect,'/de/whois-lookup',row[3]);",
+            serde_json::json!(rows)
+        ),
+    );
+    let mut accepted = Vec::new();
+    for (key, entry, redirect, _) in rows {
+        let mut manifest = app.clone();
+        manifest["web_routes"] = serde_json::json!({key:[entry]});
+        let (dir, refused) = crate::tests::build_app(&manifest.to_string(), &source, false);
+        // The prefix refusal names the redirect alone.
+        let named = |d: &crate::Diagnostic| {
+            d.message.contains(key)
+                && d.message.ends_with(redirect)
+                && (key == "external_paths" || d.message.contains(&format!("Remove {entry} from")))
+        };
+        if !refused.findings.iter().any(named) || dir.path().join("out").exists() {
+            accepted.push((entry, redirect, refused.findings));
+        }
+    }
+    assert!(accepted.is_empty(), "{accepted:#?}");
+}
+
+/// Route admission decides which path a redirect serves with the Rust
+/// canonicalizer, and the static host serves it with its JavaScript port.
+#[test]
+fn seeded_static_host_canonicalizes_like_route_admission() {
+    let parts = [
+        "/", "/", "\\", ".", "..", "%2e", "%2E", ".%2e", "%2E.", "%2e%2E", "?", "#", " ", "\t",
+        "\n", "\r", "\0", "\x7f", "%", "%64", "%2F", "%2f", "%5C", "é", "\"", "<", "^", "`", "{",
+        "|", "'", "+", ":id", "de", "old", "a.b",
+    ];
+    let mut seed = 7067u32;
+    let mut next = |n| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as usize % n
+    };
+    let mut cases: Vec<_> = ["/old/../de", "/.", "/old/../de/:id", "/old/%2E./de#top"]
+        .map(str::to_owned)
+        .into();
+    for _ in 0..100_000 {
+        let mut raw = String::new();
+        for _ in 0..1 + next(12) {
+            if next(4) != 0 {
+                raw.push('/');
+            }
+            raw.push_str(parts[next(parts.len())]);
+        }
+        cases.push(raw);
+    }
+    let pairs: Vec<_> = cases
+        .iter()
+        .map(|raw| (raw, exact_route::canonical(raw)))
+        .collect();
+    let output = crate::tests::bun::run(&format!(
+        r#"
+import {{canonical}} from './serve/route-pattern.js';
+for (const [raw, rust] of {}) {{
+  if (canonical(raw) !== rust) throw Error(JSON.stringify([raw, canonical(raw), rust]));
+}}
+"#,
+        serde_json::to_string(&pairs).unwrap()
+    ));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The reviewed cases and the first generated rows of the differential check;
+/// the hourly run covers 100,000 pairs (`external_paths_tests`).
+#[test]
+fn seeded_external_entries_are_refused_as_the_static_host_serves_them() {
+    use crate::external_paths_tests::{cases, differential};
+    let counts = differential(&cases(1_000));
+    assert!(
+        counts.refused >= 100 && counts.accepted >= 100 && counts.exception >= 2,
+        "{counts:?}"
+    );
+}
+
+#[test]
 fn seeded_external_paths_do_not_publish_cold_documents() {
     let source = r#"routes nav:
   home "/" render=build
@@ -411,6 +725,7 @@ fn seeded_external_paths_skip_only_sibling_markdown_links_in_discovery() {
     plan.facts
         .route_options
         .external_paths
+        .prefixes
         .push("/outside".into());
     let mut census = crate::census::Census::default();
     census.split_regions = true;
@@ -440,9 +755,25 @@ fn seeded_external_paths_stay_on_origin_in_chromium() {
 
 fn external_cases(browser: bool) {
     use contract_types::routes::external_link;
-    let paths = ["/docs", "/app/page/docs", "/api/v1.0_~-"].map(str::to_owned);
+    let paths = contract_syntax::ExternalPaths {
+        prefixes: ["/docs", "/app/page/docs", "/api/v1.0_~-"]
+            .map(str::to_owned)
+            .into(),
+        exact: ["/", "/de", "/domain-extensions/statistics"]
+            .map(str::to_owned)
+            .into(),
+    };
     let mut cases = Vec::new();
     for (name, raw, expected) in [
+        ("root", "/?q=%20#top", true),
+        ("localized root", "/de#top", true),
+        ("static sibling", "/domain-extensions/statistics", true),
+        ("trailing slash", "/de/", false),
+        ("descendant", "/de/whois-lookup", false),
+        ("different case", "/DE", false),
+        ("escaped spelling", "/d%65", false),
+        ("backslash", r"/de\", false),
+        ("relative", "de", false),
         ("deferred startup", "/docs/intro", true),
         ("cross-origin window", "https://other.example/docs", false),
         ("leading backslash", r"\docs?q=1#start", false),
@@ -476,7 +807,14 @@ fn external_cases(browser: bool) {
         (seed >> 8) as usize % n
     };
     let starts = [
-        "", "/", "/doc", "/docs", "/docs/", "/docs/..", &paths[1], &paths[2],
+        "",
+        "/",
+        "/doc",
+        "/docs",
+        "/docs/",
+        "/docs/..",
+        &paths.prefixes[1],
+        &paths.prefixes[2],
     ];
     let alphabet = b"/\\.%?#: \t\n\x00\x7f/./abcdefghijklmnopqrstuvwxyz";
     for _ in 0..100_000 {
@@ -490,7 +828,7 @@ fn external_cases(browser: bool) {
     let script = format!(
         r#"
 function check(pairs) {{
-  const external = {}, prefixes = {};
+  const external = {}, prefixes = {}, exact = {};
   const routes = ['', '/app/page', '/app/docs', '/local', '/old', '/order', '/about', '/catering', '/detail', '/other'];
   const bases = new Set(routes.flatMap(p => [p||'/',p+'/',p+'/index.html']).concat('/404.html'));
   const origin = 'https://app.example';
@@ -502,7 +840,8 @@ function check(pairs) {{
     const prefix = prefixes.find(p=>s.startsWith(p));
     for (const base of bases) {{
       const u = new URL(s,origin+base);
-      if (!prefix || u.origin!==origin || !(u.pathname===prefix || u.pathname.startsWith(prefix+'/')))
+      const inPrefix = prefix && (u.pathname===prefix || u.pathname.startsWith(prefix+'/'));
+      if (u.origin!==origin || !(inPrefix || (exact.includes(u.pathname) && u.pathname===s.split(/[?#]/,1)[0])))
         throw Error(JSON.stringify([s,base,u.href]));
     }}
   }}
@@ -520,7 +859,8 @@ if ({browser}) {{
 }} else console.log(check(pairs));
 "#,
         crate::routes::external_test(&paths).unwrap(),
-        serde_json::json!(paths),
+        serde_json::json!(paths.prefixes),
+        serde_json::json!(paths.exact),
         serde_json::to_string(&cases).unwrap()
     );
     let output = crate::tests::bun::run(&script);
@@ -761,6 +1101,41 @@ const out={}, serve=staticPublication(out);
 }
 
 #[test]
+fn seeded_web_entries_reject_escaped_separators_and_nul_in_paths() {
+    let source = r#"routes nav:
+  home "/" render=build
+  item "/items/:a" render=request
+  notfound render=build
+component App:
+  view:
+    text searchParam(top(nav), "q")
+"#;
+    let valid = "/gone//%2500%252F%255C/?q=%00%2F%5C";
+    let escapes = ["%00", "%2F", "%5C", "%2f", "%5c"];
+    let manifest = |url: &str| serde_json::json!({"app":{"id":"test.paths","name":"Paths"},"web_entries":[url]});
+    let js = format!(
+        r#"import {{decodedPath}} from './serve/route-pattern.js';
+assert.equal((await serve('{valid}')).status, 200);
+for (const escape of {}) assert.equal(decodedPath('/gone/a' + escape + 'b'), null);"#,
+        serde_json::json!(escapes)
+    );
+    check_publication(&manifest(valid), source, &js);
+    for escape in escapes {
+        let url = format!("/gone/a{escape}b");
+        let (dir, built) = crate::tests::build_app(&manifest(&url).to_string(), source, false);
+        assert_eq!(built.exit_code, 1, "{url}");
+        assert!(!dir.path().join("out").exists());
+        let finding = &built.findings[0];
+        assert_eq!(finding.id, "web.input-invalid");
+        let message = &finding.message;
+        assert!(
+            message.contains(&url) && message.contains(&format!("Remove {escape}")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn escaped_paths_agree_across_web_readers() {
     let source = r#"routes nav:
   root "/"
@@ -840,6 +1215,33 @@ assert.equal(routeURL('/a%252Fb/search').params.ws,'a%2Fb');
 }
 
 #[test]
+fn seeded_capture_redirect_escapes_fail_check_and_publication() {
+    let manifest = r#"{"app":{"id":"test.paths","name":"Paths"}}"#;
+    for pattern in [
+        "/%zz/:a",
+        "/old/:a/%",
+        "/%FF/:a",
+        "/%2F/:a",
+        "/%5C/:a",
+        "/%00/:a",
+    ] {
+        let row = format!(r#"redirect "{pattern}" -> lookup"#);
+        let source = crate::external_paths_tests::source(&row, None);
+        let (dir, built) = crate::tests::build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 1, "{pattern}");
+        assert!(!dir.path().join("out").exists());
+        let checked = contract::check_path(&dir.path().join("app.contract"));
+        let error = &checked.diagnostics[0].error;
+        assert_eq!(error.id, "route-pattern", "{error:?}");
+        let line = source.lines().nth(error.span.line as usize - 1).unwrap();
+        assert_eq!(line.trim(), row);
+        let name = format!("redirect {pattern}");
+        assert!(error.message.contains(&name), "{error:?}");
+        assert!(built.findings[0].message.contains(&error.message));
+    }
+}
+
+#[test]
 fn static_redirects_match_the_source_spelling_before_route_decoding() {
     let source = r#"routes nav:
   root "/" render=build:
@@ -851,6 +1253,10 @@ fn static_redirects_match_the_source_spelling_before_route_decoding() {
   redirect "/old%00path" -> home
   redirect "/old%FF" -> home
   redirect "/old%zz" -> home
+  redirect "/kept%zz/:id/.." -> home
+  redirect "/%25zz/:id" -> item
+  redirect "/old%20name//:x" -> home
+  redirect "/raw space//:a" -> home
   redirect "/old%2Bpath" -> home
   redirect "/old|path" -> home
 component App:
@@ -862,7 +1268,7 @@ component App:
         &manifest,
         source,
         r#"
-for (const path of ['/old%2Fpath', '/old%5Cpath', '/old%00path', '/old%FF', '/old%zz',
+for (const path of ['/old%2Fpath', '/old%5Cpath', '/old%00path', '/old%FF', '/old%zz', '/kept%zz/',
     '/old%2Bpath', '/old|path', '/old%7Cpath']) {
   assert.deepEqual(await serve(path+'?from=old'), {status:302, redirect:'/home?from=old'}, path);
 }
@@ -870,6 +1276,11 @@ for (const path of ['/old%2fpath', '/old+path', '/old%2bpath', '/old%7cpath',
     '/a/%2e%2e/old%2Fpath', '/a/%2e%2e/routes.json']) {
   assert.equal((await serve(path)).status, 404, path);
 }
+assert.equal((await serve('/home')).status, 200);
+assert.equal((await serve('/%zz/book')).status, 404);
+assert.deepEqual(await serve('/%25zz/book?q=1'), {status:302, redirect:'/items/book?q=1'});
+assert.deepEqual(await serve('/old%20name//book?q=1'), {status:302, redirect:'/home?q=1'});
+assert.deepEqual(await serve('/raw%20space//book?q=1'), {status:302, redirect:'/home?q=1'});
 assert.deepEqual(await serve('/%61%20%62/%78'), {status:308, redirect:'/a%20b/x'});
 "#,
     );
@@ -1065,96 +1476,4 @@ component App:
             );
         }
     }
-}
-
-#[test]
-fn development_documents_share_the_inspector_and_activation() {
-    let mut source = String::from(
-        "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
-         component App:\n  view:\n    column:\n      text top(nav).url\n",
-    );
-    let (_temp, small) = crate::regressions_tests::fixture(&source);
-    let inline = crate::prepare(&small).unwrap();
-    for file in ["index.html", "about/index.html", "404.html"] {
-        let html = std::str::from_utf8(&inline.files[file]).unwrap();
-        assert!(html.contains("r.sessionHost="));
-        assert!(!html.contains(r#"src="/regions/"#));
-    }
-
-    source.push_str(&"      text \"Row\"\n".repeat(1024));
-    let (_temp, request) = crate::regressions_tests::fixture(&source);
-    let mut census = crate::census::Census::default();
-    let site = crate::prepare_recorded(&request, &mut census).unwrap();
-    let copies = |bytes: &[u8]| {
-        std::str::from_utf8(bytes)
-            .unwrap()
-            .matches(r#""origins":"#)
-            .count()
-    };
-    let rows = census.sites.len();
-    assert_eq!(rows, 1026);
-    assert_eq!(site.files.values().map(|b| copies(b)).sum::<usize>(), rows);
-    let (path, script) = site.files.iter().find(|(_, b)| copies(b) == rows).unwrap();
-    assert_eq!(
-        path,
-        &format!("regions/{}.js", crate::chunk_api::digest(script))
-    );
-    let documents = ["index.html", "about/index.html", "404.html"];
-    let retained: usize = documents.iter().map(|file| site.files[*file].len()).sum();
-    assert!(retained < 256 * 1024, "{retained} bytes of HTML");
-    let mut scripts = site.files.iter().filter(|(_, bytes)| {
-        std::str::from_utf8(bytes)
-            .unwrap()
-            .contains("let hostSites=")
-    });
-    let (activation, body) = scripts.next().unwrap();
-    assert!(scripts.next().is_none());
-    assert_eq!(
-        activation,
-        &format!("regions/{}.js", crate::chunk_api::digest(body))
-    );
-    for file in documents {
-        let html = std::str::from_utf8(&site.files[file]).unwrap();
-        let (_, after) = html.split_once(&format!(r#"src="/{path}""#)).unwrap();
-        let sri = crate::regions::sri_of(activation);
-        let (_, recovery) = after
-            .split_once(&format!(r#"src="/{activation}" integrity="{sri}""#))
-            .unwrap();
-        assert!(recovery.contains("<script data-exact-retry src="));
-    }
-}
-
-#[test]
-fn constant_launch_shares_its_activation_and_keeps_the_request_marker() {
-    let (_temp, request) = crate::regressions_tests::fixture(include_str!(
-        "../../apps/web-fixture/turn-shop/app.contract"
-    ));
-    let entries: Vec<_> = (1..=8).map(|id| format!("/products/{id}")).collect();
-    let manifest = serde_json::json!({
-        "app": {"id": "dev.exact.shop", "name": "Shop"},
-        "web_entries": entries,
-    });
-    std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
-    let site = crate::prepare(&request).unwrap();
-    let routes: Vec<serde_json::Value> =
-        serde_json::from_slice(&site.files["routes.json"]).unwrap();
-    let mut scripts = std::collections::BTreeSet::new();
-    for entry in entries {
-        let row = routes.iter().find(|row| row["url"] == entry).unwrap();
-        let html = std::str::from_utf8(&site.files[row["document"].as_str().unwrap()]).unwrap();
-        let (_, tag) = html
-            .split_once("<script data-exact-route-requests")
-            .unwrap();
-        let path = tag
-            .strip_prefix(" src=\"/")
-            .expect("shared launch")
-            .split_once('"')
-            .unwrap()
-            .0;
-        scripts.insert(path);
-    }
-    assert_eq!(scripts.len(), 1);
-    let body = std::str::from_utf8(&site.files[*scripts.first().unwrap()]).unwrap();
-    assert!(body.contains("r.sessionHost="));
-    assert!(body.contains("exactLaunchScript=document.currentScript"));
 }

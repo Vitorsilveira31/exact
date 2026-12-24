@@ -19,6 +19,9 @@ fn compile_ios_plan(source: &str) -> (tempfile::TempDir, exact_plan::Plan) {
     (dir, plan)
 }
 
+#[path = "blur_tests.rs"]
+mod blur;
+
 #[test]
 fn uikit_optional_gesture_keeps_the_translation_presenter() {
     let (app, plan) = compile_ios_plan(
@@ -73,6 +76,7 @@ fn uikit_rotation_checks_the_box_of_a_vector_root() {
     for (style, expected) in [
         (r#"scale=2 transform-origin="left""#, &[][..]),
         (r#"rotate=(on ? "90deg" : "none")"#, &[]),
+        (r#"rotate=(angle.trim().isEmpty() ? "none" : "90deg")"#, &[]),
         ("rotate=angle", &[(0, "rotate"), (0, "rotate_axis")]),
         (
             r#"rotate=(on ? "90deg" : "none") transform-origin="left""#,
@@ -666,6 +670,27 @@ fn ios_accepts_dialog_sheet_options_and_refuses_plain_columns() {
 }
 
 #[test]
+fn a_panel_can_request_adaptive_sheet_heights_without_a_route() {
+    let panel = r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="detail"
+      column id="detail" popover="manual" navigationDetent="medium large" navigationGrabber="visible":
+        button "Close" popovertarget="detail" popovertargetaction="hide"
+"#;
+    let (dir, plan) = compile_ios_plan(panel);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for bad in [
+        panel.replace("medium large", "fit-content"),
+        panel.replace("medium large", ""),
+        panel.replace(r#"popovertarget="detail""#, r#"popovertarget="absent""#),
+    ] {
+        let (dir, plan) = compile_ios_plan(&bad);
+        admit_ios_plan(&plan, dir.path(), false).expect_err(&bad);
+    }
+}
+
+#[test]
 fn a_button_opener_cannot_mask_an_invalid_popover_command() {
     for command in [
         r#"showPopover("details", source="absent")"#,
@@ -927,85 +952,8 @@ fn file_picker_selects_only_uikit_and_delivers_a_typed_list() {
     assert!(!crate::selection::file_picker(&plain, false, false));
 }
 
-#[test]
-fn bar_menu_needs_a_local_target_and_actionable_rows() {
-    let source = r#"routes nav:
-  home "/"
-component App:
-  state checked = false
-  action toggle:
-    checked = !checked
-  view:
-    main:
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}`:
-          header:
-            h2 "Page"
-            row role="group":
-              button popovertarget="choices" testId="open":
-                text "Collections"
-          column id="choices" popover="auto" role="menu" testId="menu":
-            for i in ["Lake", "City"] key=i:
-              button role="menuitemcheckbox" aria-checked=checked press=toggle popovertarget="choices" popovertargetaction="hide" testId=i:
-                text i
-"#;
-    let (dir, plan) = compile_ios_plan(source);
-    admit_ios_plan(&plan, dir.path(), false).unwrap();
-    let history = source.replace("header:", "head title=\"History\"\n          header:");
-    let conditional = source.replace(
-        "h2 \"Page\"",
-        "if checked:\n              head title=\"Checked\"\n            h2 \"Page\"",
-    );
-    let search = source.replace(
-        "h2 \"Page\"",
-        "h2 \"Page\"\n            if checked:\n              input type=\"search\" aria-label=\"Search\"",
-    );
-    for fixture in [history, conditional, search] {
-        let (dir, plan) = compile_ios_plan(&fixture);
-        admit_ios_plan(&plan, dir.path(), false).unwrap();
-    }
-    let radio = source.replace("menuitemcheckbox", "menuitemradio");
-    let (dir, plan) = compile_ios_plan(&radio);
-    admit_ios_plan(&plan, dir.path(), false).unwrap();
-    for invalid in [
-        radio.replace("aria-checked=checked ", ""),
-        radio.replace(
-            "role=\"menu\"",
-            "role=\"group\" position-area=\"right span-bottom\"",
-        ),
-        radio.replace("action=\"hide\"", "action=\"show\""),
-    ] {
-        let (dir, plan) = compile_ios_plan(&invalid);
-        assert!(admit_ios_plan(&plan, dir.path(), false).is_err());
-    }
-    for (from, to) in [
-        ("popover=\"auto\"", "popover=\"manual\""),
-        ("press=toggle ", ""),
-        (
-            "popovertarget=\"choices\" testId",
-            "popovertarget=\"other\" testId",
-        ),
-        ("action=\"hide\"", "action=\"show\""),
-        ("header:", "column:"),
-        ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"More\" display=(checked ? \"flex\" : \"none\")"),
-        ("h2 \"Page\"", "for name in [\"Lake\", \"City\"] key=name:\n              h2 name"),
-        ("h2 \"Page\"", "h2 \"Page\"\n            h2 \"Second\""),
-        ("main:", "main:\n      column contextmenu=toggle contextPopover=\"choices\":\n        text \"Context\""),
-        ("navigationKey=", "navigationBar=\"none\" navigationKey="),
-        ("header:", "header display=\"none\":"),
-        (
-            "button popovertarget=",
-            "button press=toggle popovertarget=",
-        ),
-        ("text i", "text i\n                text i"),
-    ] {
-        let (dir, plan) = compile_ios_plan(&source.replace(from, to));
-        assert!(
-            admit_ios_plan(&plan, dir.path(), false).is_err(),
-            "{from} -> {to}"
-        );
-    }
-}
+#[path = "bar_menu_tests.rs"]
+mod bar_menu;
 
 #[test]
 fn context_popover_refusal_locates_the_button_even_without_a_menu() {
@@ -1274,5 +1222,265 @@ fn page_button_opens_the_menu_beside_it() {
             admit_ios_plan(&plan, dir.path(), false).is_err(),
             "{from} -> {to}"
         );
+    }
+}
+
+#[test]
+fn uikit_admits_popover_panels_alongside_disjoint_dynamic_template_ids_and_refuses_collisions() {
+    // Disjoint template ids (tab panels, per-visit dialogs) cannot shadow constant popover or source ids
+    let disjoint = r#"component App:
+  state tab = "status"
+  state visit = 1
+  state prefix = "session-"
+  state on = true
+  action edit(v: string):
+    tab = v
+    prefix = v
+  action openFromAnchor:
+    showPopover("sync-details", source="anchor-status")
+  action dismiss:
+    on = false
+  view:
+    main:
+      input aria-label="Tab" value=tab input=edit
+      column role="tabpanel" id=`panel-${tab}`:
+        button id=`trigger-${visit}` "Info" popovertarget="sync-details"
+        button id="anchor-status" "Show" press=openFromAnchor
+      dialog id=`confirm-${tab}-${visit}` role="alertdialog" aria-label="Confirm":
+        text "Proceed?"
+        button commandfor=`confirm-${tab}-${visit}` command="close":
+          text "OK"
+      dialog id=`${prefix}maps-chooser` role="alertdialog" aria-label="Maps":
+        text "Choose"
+        button commandfor=`${prefix}maps-chooser` command="close":
+          text "OK"
+      column id=`a-${tab}-b`:
+        text "Suffix"
+      column id="sync-details" popover="auto":
+        text "Sync details"
+      column id="a-foo-c" popover="auto":
+        text "Suffix-disjoint"
+      button "Open C" popovertarget="a-foo-c"
+      column id="warn" popover="auto" role="alertdialog":
+        text "Warn"
+        button press=dismiss popovertarget="warn" popovertargetaction="hide":
+          text "Dismiss"
+"#;
+    let (dir, plan) = compile_ios_plan(disjoint);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+
+    // Mutually exclusive if/else alertdialog popovers sharing a constant id are admitted alongside disjoint open ids
+    let mutex_alerts = r#"component App:
+  state tab = "status"
+  state alt = false
+  action edit(v: string):
+    tab = v
+  action dismiss:
+    alt = !alt
+  view:
+    main:
+      input aria-label="Tab" value=tab input=edit
+      row id=`row-${tab}`:
+        text "Row"
+      if alt:
+        column id="warn" popover="auto" role="alertdialog":
+          text "Alt"
+          button press=dismiss popovertarget="warn" popovertargetaction="hide":
+            text "OK"
+      else:
+        column id="warn" popover="auto" role="alertdialog":
+          text "Main"
+          button press=dismiss popovertarget="warn" popovertargetaction="hide":
+            text "OK"
+"#;
+    let (dir_m, plan_m) = compile_ios_plan(mutex_alerts);
+    admit_ios_plan(&plan_m, dir_m.path(), false).unwrap();
+
+    // Colliding with panel, named source, alert hide, suffix literal, duplicate sibling alerts, or open id must refuse
+    let dup_alerts = r#"component App:
+  state tab = "status"
+  action edit(v: string):
+    tab = v
+  action dismiss:
+    tab = "done"
+  view:
+    main:
+      input aria-label="Tab" value=tab input=edit
+      row id=`row-${tab}`:
+        text "Row"
+      column id="warn" popover="auto" role="alertdialog":
+        text "First"
+        button press=dismiss popovertarget="warn" popovertargetaction="hide":
+          text "OK"
+      column id="warn" popover="auto" role="alertdialog":
+        text "Second"
+        button press=dismiss popovertarget="warn" popovertargetaction="hide":
+          text "OK"
+"#;
+    let renamed_alerts = dup_alerts
+        .replacen("id=\"warn\"", "id=\"warn-a\"", 1)
+        .replacen("popovertarget=\"warn\"", "popovertarget=\"warn-a\"", 1);
+    let (dir_r, plan_r) = compile_ios_plan(&renamed_alerts);
+    admit_ios_plan(&plan_r, dir_r.path(), false).unwrap();
+
+    for colliding in [
+        disjoint.replace("sync-details", "panel-status"),
+        disjoint.replace("sync-details", "confirm-lock-1"),
+        disjoint.replace("sync-details", "session-maps-chooser"),
+        disjoint.replace("a-foo-c", "a-foo-b"),
+        disjoint.replace("anchor-status", "panel-anchor"),
+        disjoint
+            .replace("id=\"warn\"", "id=\"panel-warn\"")
+            .replace("popovertarget=\"warn\"", "popovertarget=\"panel-warn\""),
+        disjoint.replace(
+            "      column id=\"sync-details\"",
+            "      row id=tab:\n        text \"Open\"\n      column id=\"sync-details\"",
+        ),
+        dup_alerts.to_owned(),
+    ] {
+        let (dir, plan) = compile_ios_plan(&colliding);
+        let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
+            "colliding, duplicate, or open dynamic id must be refused: {errors:?}"
+        );
+    }
+
+    // Repeated component slot and duplicated slot outlet must refuse ambiguous alert targets
+    let slot_in_loop = r#"component App:
+  state tab = "status"
+  action edit(v: string):
+    tab = v
+  action dismiss:
+    tab = "done"
+  view:
+    main:
+      input aria-label="Tab" value=tab input=edit
+      row id=`row-${tab}`:
+        text "Row"
+      for i in [1, 2] key=i:
+        Wrapper():
+          column id="warn" popover="auto" role="alertdialog":
+            text "Warn"
+            button press=dismiss popovertarget="warn" popovertargetaction="hide":
+              text "OK"
+        Wrapper():
+          text "Other"
+
+component Wrapper:
+  slot
+  view:
+    column:
+      children
+"#;
+    let (dir_loop, plan_loop) = compile_ios_plan(slot_in_loop);
+    fn framed_slot_use(plan: &exact_plan::Plan) -> Option<&exact_plan::ComponentUsesRow> {
+        plan.nodes.iter().enumerate().find_map(|(i, n)| {
+            let id = exact_plan::NodesId(i as u32);
+            let is_warn =
+                exact_apple_stamp::popovers::last_prop(plan, &n, exact_schema::PropId::Id)
+                    .and_then(|b| exact_apple_stamp::popovers::single_constant_word(plan, &b))
+                    .as_deref()
+                    == Some("warn");
+            if !is_warn {
+                return None;
+            }
+            let (_, arms) = exact_apple_stamp::popovers::node_scope(plan, id)?;
+            arms.into_iter().find_map(|arm| {
+                plan.component_use_frames
+                    .iter()
+                    .find(|f| f.slot_arm == Some(arm))
+                    .map(|f| plan.component_use(f.use_id))
+            })
+        })
+    }
+    let loop_use = framed_slot_use(&plan_loop).expect("expected alert in framed shared slot");
+    assert!(
+        loop_use.arm.is_some_and(
+            |a| plan_loop.region(plan_loop.arm(a).region).kind == exact_plan::RegionKind::Each
+        ),
+        "expected Each region directly above looped Wrapper call"
+    );
+    let loop_errs = admit_ios_plan(&plan_loop, dir_loop.path(), false).unwrap_err();
+    assert!(
+        loop_errs
+            .iter()
+            .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
+        "alert inside looped component slot must be refused: {loop_errs:?}"
+    );
+    let slot_single = r#"component App:
+  state tab = "status"
+  action edit(v: string):
+    tab = v
+  action dismiss:
+    tab = "done"
+  view:
+    main:
+      input aria-label="Tab" value=tab input=edit
+      row id=`row-${tab}`:
+        text "Row"
+      Wrapper():
+        column id="warn" popover="auto" role="alertdialog":
+          text "Warn"
+          button press=dismiss popovertarget="warn" popovertargetaction="hide":
+            text "OK"
+      Wrapper():
+        text "Other"
+
+component Wrapper:
+  slot
+  view:
+    column:
+      children
+"#;
+    let (dir_single, plan_single) = compile_ios_plan(slot_single);
+    assert!(
+        framed_slot_use(&plan_single).is_some(),
+        "expected framed shared slot outside loop"
+    );
+    admit_ios_plan(&plan_single, dir_single.path(), false).unwrap();
+    let slot_dup_outlet =
+        slot_single.replace("      children\n", "      children\n      children\n");
+    let (dir_dup_out, plan_dup_out) = compile_ios_plan(&slot_dup_outlet);
+    let dup_use = framed_slot_use(&plan_dup_out).expect("expected framed shared slot for dup");
+    assert_eq!(
+        plan_dup_out
+            .component_slots
+            .iter()
+            .filter(|s| s.def == dup_use.def)
+            .count(),
+        2
+    );
+    let dup_out_errs = admit_ios_plan(&plan_dup_out, dir_dup_out.path(), false).unwrap_err();
+    assert!(
+        dup_out_errs
+            .iter()
+            .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")),
+        "alert inside duplicated slot outlet must be refused: {dup_out_errs:?}"
+    );
+}
+
+#[test]
+fn popover_commands_use_the_panel_opener_rules() {
+    let source = r#"component App
+  view
+    column
+      button "Show" commandfor="m" command="show-popover"
+      button "Toggle" commandfor="m" command="toggle-popover"
+      column id="m" popover="auto"
+        button "Done" commandfor="m" command="hide-popover"
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for bad in [
+        source
+            .replace("show-popover", "hide-popover")
+            .replace("toggle-popover", "hide-popover"),
+        source.replace("commandfor=\"m\"", "commandfor=\"missing\""),
+    ] {
+        let (dir, plan) = compile_ios_plan(&bad);
+        assert!(admit_ios_plan(&plan, dir.path(), false).is_err());
     }
 }

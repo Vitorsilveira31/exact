@@ -513,7 +513,7 @@ fn refused_web_styles_point_to_each_attribute_across_components() {
 component App:
   view:
     column:
-      text "Café" testId="first" -exact-press-opacity=0.5 -exact-layout-transition="500ms ease-in-out"
+      text "Café" testId="first" -exact-press-opacity=0.5 -exact-translate-velocity="10 0"
       Other()
 "#;
     let other = r#"component Other:
@@ -547,8 +547,8 @@ component App:
         assert_eq!(
             actual,
             [
-                ("app.contract", "-exact-layout-transition"),
                 ("app.contract", "-exact-press-opacity"),
+                ("app.contract", "-exact-translate-velocity"),
                 ("other.contract", "-exact-press-opacity"),
             ]
         );
@@ -1211,14 +1211,14 @@ fn reads_given_facts(lower: impl Fn(&crate::plan::Plan, &mut census::Census)) ->
     let proof = plan.selection().unselected();
     let mut census = census::Census::default();
     lower(&plan, &mut census);
-    let (slots, writable) = (plan.facts.slots.get(), plan.facts.writable.get());
-    slots.is_some_and(|s| std::ptr::eq(crate::resource::slots(&plan), s.as_slice()))
+    let (slots, writable) = (plan.facts.reached.get(), plan.facts.writable.get());
+    slots.is_some_and(|s| std::ptr::eq(crate::resource::slots(&plan), s.slots.as_slice()))
         && writable.is_some_and(|w| std::ptr::eq(crate::active::writable(&plan), w))
         && plan.facts.transactional.get().is_some()
         && plan.facts.joined.get().is_some()
         && plan.facts.indexed.get().is_some()
         && proof.facts.indexed.get() == plan.facts.indexed.get()
-        && proof.facts.slots.get().is_none()
+        && proof.facts.reached.get().is_none()
 }
 #[test]
 #[ignore = "hourly: lowering reads plan facts computed once"]
@@ -1245,11 +1245,11 @@ fn keyboard_dismiss_mode_is_inert_on_static_and_live_web() {
     ));
     assert_eq!(
         projection::props::attribute(
+            None,
             PropId::KeyboardDismissMode,
             &PropValue::Str("interactive".into()),
             "div",
             projection::nodes::HTML,
-            &[],
         )
         .unwrap(),
         ""

@@ -102,6 +102,55 @@ fn signed_local_updates_check_the_linked_provider_and_restore_the_last_good_plan
     assert_ne!(saved, plan.encode());
 }
 
+#[test]
+fn signed_map_update_requires_the_linked_mapkit_view() {
+    use super::signed::{Fixture, SCHEMA};
+    use exact_delivery::{DeliveryBootstrap, Error};
+    use exact_module_schema::{local, Target};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = root().join("modules/packages/maps/tests/places");
+    for file in ["app.contract", "app.json"] {
+        fs::copy(source.join(file), app.join(file)).unwrap();
+    }
+    fs::write(
+        app.join("delivery.json"),
+        bootstrap(&signed_root()).to_string(),
+    )
+    .unwrap();
+    let map = contract::compile_path(&app.join("app.contract")).unwrap();
+    let plain = contract::compile("component App:\n  view:\n    text \"Places\"\n").unwrap();
+    let candidate = local::inspect(app, &map, Target::Ios).unwrap();
+    let mut fixture = Fixture::new();
+    fixture.envelope.plan_format = exact_plan::FORMAT_VERSION;
+    let mut manifest = fixture.manifest(&[("hello.plan", &map.encode())]);
+    manifest.linked_capabilities = candidate.delivery_capabilities();
+    let update = fixture.signed(1, &manifest);
+    for (plan, linked) in [(&plain, false), (&map, true)] {
+        let packages = native_views::local::ios(plan, app).unwrap();
+        let bytes = prepare(app, &mut String::new(), &mut vec![], &packages)
+            .unwrap()
+            .unwrap();
+        let cfg: DeliveryBootstrap = serde_json::from_slice(&bytes).unwrap();
+        fixture.envelope.linked_capabilities = cfg.linked_capabilities;
+        let result = fixture.open().stage_update(update.input(), SCHEMA);
+        if linked {
+            result.unwrap();
+            assert_eq!(
+                fixture.envelope.linked_capabilities,
+                manifest.linked_capabilities
+            );
+        } else {
+            assert!(matches!(result, Err(Error::Envelope(_))), "{result:?}");
+        }
+    }
+    let view = candidate.surface.entries.first().unwrap();
+    assert_eq!(view.package_id, local::MAPS);
+    assert_eq!(view.symbol_name, "Map");
+    assert!(candidate.implementations.contains_key(local::MAPS));
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -141,6 +190,42 @@ fn bootstrap(root_text: &str) -> serde_json::Value {
         "plan_format": 1,
         "schema_version": 1
     })
+}
+
+#[test]
+fn mac_builds_record_their_host_features_and_authors_cannot() {
+    use exact_delivery::{DeliveryBootstrap, MAC_HOST, MAC_PLAN};
+    let mut config = bootstrap(&signed_root());
+    config["linked_capabilities"] = serde_json::json!(["host.macos.v1.tooltips"]);
+    let err = record_mac_host(config.to_string().as_bytes(), [], b"plan").unwrap_err();
+    assert!(
+        err.to_string().contains("cannot declare host.macos"),
+        "{err}"
+    );
+
+    config["linked_capabilities"] = serde_json::json!(["scanner"]);
+    let bytes = record_mac_host(
+        config.to_string().as_bytes(),
+        ["field", "tooltips"],
+        b"plan",
+    )
+    .unwrap();
+    let (cfg, _) = DeliveryBootstrap::parse_and_validate(&bytes).unwrap();
+    let plan = format!("{MAC_PLAN}{}", hex(&Sha256::digest(b"plan")));
+    let expected = [
+        "scanner",
+        MAC_HOST,
+        "host.macos.v1.field",
+        "host.macos.v1.tooltips",
+        &plan,
+    ];
+    assert_eq!(cfg.linked_capabilities, expected.map(String::from).into());
+
+    // The bootstrap limit applies to the generated file.
+    let many: Vec<_> = (0..2_000).map(|i| format!("feature_{i:04}")).collect();
+    let names = many.iter().map(String::as_str);
+    let err = record_mac_host(config.to_string().as_bytes(), names, b"plan").unwrap_err();
+    assert!(err.to_string().contains("exceeds"), "{err}");
 }
 
 #[test]
@@ -257,4 +342,146 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
         ["libexact_apple_session.a"],
         "no delivery, no link unit"
     );
+}
+
+#[test]
+fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
+    use core_product::{Own, Selected};
+    let plan =
+        contract::compile("component App:\n  state n = 1\n  view:\n    text \"Count\"\n").unwrap();
+    let mut linked = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    linked
+        .register(
+            &plan,
+            None,
+            false,
+            false,
+            false,
+            false,
+            &mut String::new(),
+            &mut String::new(),
+        )
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("App.app");
+    fs::create_dir(&bundle).unwrap();
+    let executable = bundle.join("App");
+    fs::write(&executable, b"release").unwrap();
+    let product = Product {
+        bundle,
+        executable,
+        identifier: "app".into(),
+        executable_bytes: 7,
+        bundle_bytes: 7,
+        ledger: BTreeMap::new(),
+    };
+    let path = dir.path().join(EXPRESSION_RECORD);
+    fs::hard_link(&product.executable, &path).unwrap();
+    record_expressions(&product, Some(b"bootstrap"), linked.bodies.as_deref()).unwrap();
+    let record: LinkedExpressions = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(!record.bodies.is_empty());
+    assert_eq!(
+        record.executable_sha256,
+        format!("{:x}", Sha256::digest(b"release"))
+    );
+    assert_eq!(
+        record.bootstrap_sha256.unwrap(),
+        format!("{:x}", Sha256::digest(b"bootstrap"))
+    );
+    assert_eq!(fs::read(&product.executable).unwrap(), b"release");
+    assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
+    record_expressions(&product, None, None).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn archive_forces_its_own_evaluator_even_with_inherited_core_links() {
+    let plan = CoreArchivePlan {
+        catalogue: "rust".into(),
+        piece: "session".into(),
+        target: "aarch64-apple-ios".into(),
+        ..Default::default()
+    };
+    let args = core_archive_recipe("out", &plan, Some("Single.rs")).unwrap();
+    for setting in [
+        r#"env.EXACT_CORE_LINKS.value="Single.rs""#,
+        "env.EXACT_CORE_LINKS.force=true",
+    ] {
+        assert!(
+            args.windows(2).any(|pair| pair == ["--config", setting]),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn world_archive_does_not_claim_the_generated_body_table() {
+    use core_product::{Own, Selected};
+    let plan = contract::compile("component App:\n  state n = 1\n  view:\n    text n\n").unwrap();
+    let mut world = Selected::of(&BuildAction::LinkOwn(Own::Core));
+    world.set_worlds(true);
+    world
+        .register(
+            &plan,
+            None,
+            false,
+            false,
+            false,
+            false,
+            &mut String::new(),
+            &mut String::new(),
+        )
+        .unwrap();
+    assert!(world.bodies.is_none());
+}
+
+#[test]
+fn expression_records_match_the_apple_builder_fixtures() {
+    let mut dirs = vec![root().join("apple/tool/tests")];
+    let mut checked = 0;
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "contract") {
+                continue;
+            }
+            // Fragments, templates and refusal cases have no standalone release links.
+            let Ok(plan) = contract::compile_path(&path) else {
+                continue;
+            };
+            let Ok(links) = exact_core_link::emit_uikit(&plan, true, true, true, true) else {
+                continue;
+            };
+            let keys = linked_bodies(&plan, true).unwrap();
+            launch_link_tests::check_expression_record(&links, &keys);
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 110,
+        "only {checked} fixtures emitted UIKit links"
+    );
+}
+
+#[test]
+fn expression_record_matches_generated_links_with_an_empty_row() {
+    let mut plan = contract::compile(
+        "component App:\n  state a = 1\n  state b = 1\n  view:\n    text a + b\n",
+    )
+    .unwrap();
+    let links = exact_core_link::emit_uikit(&plan, false, false, false, false).unwrap();
+    let usage = exact_core_link::admit_ios(&plan, false).unwrap().used;
+    // Admission rejects empty ranges. Replace one duplicate after admission
+    // so the set of nonempty keys still matches the generated source.
+    plan.slots[0].init = Default::default();
+    let mut keys = std::collections::BTreeSet::new();
+    each_expression(&plan, &usage, exact_core_link::DYNAMIC.opcodes, |_, key| {
+        keys.insert(key.to_vec());
+    });
+    launch_link_tests::check_expression_record(&links, &keys.into_iter().collect::<Vec<_>>());
 }

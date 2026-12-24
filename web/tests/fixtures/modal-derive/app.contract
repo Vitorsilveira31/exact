@@ -14,6 +14,6 @@ component App:
         text "Reveal"
       button press=refuse testId="refuse":
         text "Refuse"
-      dialog id="confirm" testId="dialog":
+      dialog id="confirm" aria-label="Confirm" testId="dialog":
         button commandfor="confirm" command="close" testId="close":
           text "Close"

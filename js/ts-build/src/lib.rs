@@ -7,6 +7,10 @@ mod check;
 mod collected;
 mod define;
 mod local;
+mod maps;
+pub use maps::{MapWriter, SourceMap};
+mod native;
+pub use native::{native_product, native_product_with_map};
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
@@ -15,7 +19,7 @@ pub use define::{define_args, PublicEnv};
 pub use exact_js_admit::{app_grant_export, check_app_grants, GrantedCapabilities};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
-pub use web::{bundle_app_sources, AppBundleCache};
+pub use web::{account_esm, bundle_app_sources, AppBundleCache};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,6 +32,7 @@ pub const TOOLS_DIR_ENV: &str = "EXACT_TS_TOOLS_DIR";
 pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
+const MAP: &str = "app.bundle.mjs.map";
 pub const MANIFEST_FILENAME: &str = "app.bundle.json";
 pub const BYTECODE_FILENAME: &str = "app.ibc";
 
@@ -179,6 +184,8 @@ pub struct AdmitCounts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltBundle {
     grants: GrantedCapabilities,
+    // A retained import can have no grants. Its carrier will refuse to load it.
+    fetch: Option<Vec<String>>,
     pub bundle_mjs: BundleSource,
     pub manifest: BundleManifest,
     pub manifest_json: String,
@@ -301,14 +308,8 @@ fn app_bytecode_with_env(
         grants: Default::default(),
         mode,
     };
-    build_app(&request, env)
-        .and_then(|bundle| {
-            if actor {
-                exact_js_admit::check_actor_globals(&bundle.bundle_mjs)
-                    .map_err(|why| BuildError::new("contract-ts-admission", why))?;
-            }
-            compile_to_ibc(&bundle)
-        })
+    native_product(&request, env, actor)
+        .map(|(_, _, bytes)| bytes)
         .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
 }
 
@@ -340,21 +341,41 @@ fn build_snapshot(
         Some(roots) => snapshot::copy_hoisted(req, roots)?,
         None => snapshot::copy(req)?,
     };
+    build_staged(tools, req, public_env, output, roots.as_ref(), &snapshot)
+}
+
+fn build_staged(
+    tools: &Tools,
+    req: &BuildRequest<'_>,
+    public_env: &PublicEnv,
+    output: &ToolOutput<'_>,
+    roots: Option<&snapshot::PackageRoots>,
+    snapshot: &snapshot::Snapshot,
+) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
-    let source = fs::read_to_string(&entry)?;
-    let (mut source, grants) = exact_js_admit::entry_source(&entry, &source, req.grants)
+    let original = fs::read_to_string(&entry)?;
+    let (mut source, grants) = exact_js_admit::entry_source(&entry, &original, req.grants)
         .map_err(|message| BuildError::new("contract-ts-grants", message))?;
     if local::enabled(&stage) {
         source.push_str(local::REEXPORT);
     }
     fs::write(&entry, &source)?;
-    let types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
-    fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
     let skip = req.mode
         == (BuildMode::Development {
             skip_typecheck: true,
         });
+    let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
+    if snapshot.work.http && !skip {
+        fs::write(
+            stage.join("exact-http.d.ts"),
+            include_str!("exact-http.d.ts"),
+        )?;
+        types
+            .to_mut()
+            .insert_str(0, "/// <reference path=\"./exact-http.d.ts\" />\n");
+    }
+    fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
     let checker = (!skip)
         .then(|| {
             check::types(
@@ -363,12 +384,18 @@ fn build_snapshot(
                 req,
                 &source,
                 output,
-                roots.as_ref(),
+                roots,
                 &snapshot.work,
             )
         })
         .transpose()?;
-    bundle(tools, &snapshot, req, public_env, grants, checker, output)
+    let mut built = bundle(tools, &snapshot, req, public_env, grants, checker, output)?;
+    if let Some(lines) = &mut built.fetch {
+        *lines = exact_js_admit::check_app_grants(&original)
+            .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
+            .map_or_else(Vec::new, |export| export.fetch);
+    }
+    Ok(built)
 }
 
 pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {
@@ -381,12 +408,15 @@ pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
         return Err(err.clone());
     }
     let compiled = if let Some(export) = built.bundle_mjs.export() {
-        let input = exact_js_ibex_compile::BundleInput::admit(
+        let mut input = exact_js_ibex_compile::BundleInput::admit(
             &built.bundle_mjs,
             export.range.clone(),
             &export.bindings,
         )
         .map_err(|e| BuildError::new("contract-ts-bytecode", e.to_string()))?;
+        if built.fetch.is_some() {
+            input = input.with_http();
+        }
         exact_js_ibex_compile::compile_bundle(
             BUNDLE_FILENAME,
             &input,
@@ -399,6 +429,7 @@ pub fn compile_to_ibc(built: &BuiltBundle) -> Result<Vec<u8>, BuildError> {
         .map(|module| {
             module
                 .with_grants(exact_js_prelude::stateless_grants(built.grants))
+                .with_fetch_grants(built.fetch.as_deref().unwrap_or_default())
                 .bytes
         })
         .map_err(|e| BuildError::new("contract-ts-bytecode", e.to_string()))
@@ -478,6 +509,9 @@ fn checked_metafile(stage: &Path) -> Result<Metafile, BuildError> {
     Ok(meta)
 }
 
+/// The virtual capability whose import stays in the bundle for ibex to bind.
+pub const HTTP_CAPABILITY: &str = "exact:http";
+
 fn run_bundler(
     tools: &Tools,
     stage: &Path,
@@ -485,7 +519,6 @@ fn run_bundler(
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<(Metafile, Output), BuildError> {
-    const MAP: &str = "app.bundle.mjs.map";
     let out = output(
         Command::new(&tools.bundler)
             .arg(format!("./{}", req.entry_file))
@@ -502,6 +535,9 @@ fn run_bundler(
                 "--sources-content=false",
                 "--metafile=meta.json",
                 "--tsconfig-raw={}",
+                // The one virtual capability app code may import; ibex binds it
+                // under the app's net.fetch grants (LLP 1209.001 D1).
+                "--external:exact:http",
             ])
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
@@ -521,7 +557,11 @@ fn run_bundler(
     }
     let out: Output = serde_json::from_value(meta.outputs.remove(BUNDLE_FILENAME).unwrap())
         .map_err(|e| bundle_error(format!("invalid bundle metadata: {e}")))?;
-    if !out.imports.is_empty() {
+    if out
+        .imports
+        .iter()
+        .any(|import| import.path != HTTP_CAPABILITY)
+    {
         let paths: Vec<_> = out
             .imports
             .iter()
@@ -543,7 +583,6 @@ fn bundle(
     checker: Option<ToolDigest>,
     output: &ToolOutput<'_>,
 ) -> Result<BuiltBundle, BuildError> {
-    const MAP: &str = "app.bundle.mjs.map";
     let stage = snapshot.path();
     let (mut meta, mut out) = run_bundler(tools, stage, req, public_env, output)?;
     let mut local = local::enabled(stage);
@@ -632,6 +671,7 @@ fn bundle(
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| bundle_error(e.to_string()))?;
     Ok(BuiltBundle {
         grants,
+        fetch: (!out.imports.is_empty()).then(Vec::new),
         bundle_mjs,
         manifest,
         manifest_json: format!("{json}\n"),

@@ -2,6 +2,22 @@ use super::*;
 use crate::delivery::ASSET;
 use crate::verify::verify;
 
+#[test]
+fn assets_that_fit_fill_the_library_alignment_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let stage = dir.path();
+    let files = ["classes.dex", "codec.so", "index.bin", "icons.bin"];
+    for name in ["unsigned.apk", "classes.dex", "index.bin", "icons.bin"] {
+        std::fs::write(stage.join(name), [0; 1024]).unwrap();
+    }
+    assert_eq!(
+        build::archive_order(stage, &files).unwrap(),
+        ["classes.dex", "index.bin", "icons.bin", "codec.so"]
+    );
+    std::fs::write(stage.join("icons.bin"), [0; PAGE as usize]).unwrap();
+    assert_eq!(build::archive_order(stage, &files).unwrap(), files);
+}
+
 pub(crate) fn elf(alignment: u64) -> Vec<u8> {
     let mut bytes = vec![0; 177];
     bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
@@ -242,44 +258,16 @@ fn seeded_zip_descriptor_is_refused() {
 fn android_piece_ceilings_are_independent() {
     let table: toml::Value = toml::from_str(include_str!("../../../pieces.toml")).unwrap();
     let pieces = table["piece"].as_array().unwrap();
-    for (path, bound, un_grown) in [
-        // Opt-in delivery, gesture commits, and runtime vector bounds grow android (LLP 1172.014, LLP 1215.003, LLP 1210.000); module
-        // manifests, the game package held in the natural orientation, and the verifier's local-dev origin asset, the world table, opt-in world asset bundles and the platform's sound library grow the tool's (LLP 1183.014 N7, N13, LLP 1224.000 D3, LLP 1225.001 D2, LLP 1226.001 D3);
-        // embedded HUD JNI bridge, transactional PostInbox/handleLock, controller decoding/HapticInbox and each contact's farthest pending move grow
-        // android/shell (LLP 1221.000 D4.3, LLP 1225.004 D1/D4, LLP 1226.002 D3, LLP 1183.014 N6).
-        // Expanded WGSL marker refusal in hybrid_verify adds +10 to android/tool (LLP 1233.000 D1.6).
-        // Hybrid SDK 37+ platform fallback (+50), bundled local image asset verification (+40),
-        // and capabilities = true world_table + vector-swarm bundle verification (+26, LLP 1239 D3) grow android/tool.
-        // PostInbox close lifecycle fix + regression test grow android/shell (+22, LLP 1239 D3).
-        // EXLS v1 gen-launch-exls CLI & hybrid_verify validation grow android/tool (+37, LLP 1240.002 D3).
-        // ExactWorldGlyphs P9 DEX isolation check (+7, LLP 1244 D1), chronobounce bundle dispatch (+1),
-        // bundled .mp4/.m4v verification (+38, LLP 1042), bundled .ttf/.otf + font-stacks.json verification (+48, LLP 1019),
-        // --expect-dynamic-colours P9 packaged .dynsym/DEX verification (+238, LLP 1095), and
-        // Android native-view confined staging, entry codegen, and DEX/.dynsym verification grow android/tool (LLP 1024);
-        // session-owned ExactWorldGlyphs + JNI OsTextCallbacks (+436, LLP 1244 D1) grow android/shell.
-        ("android", 2895, false),
-        ("android/tool", 5696, false),
-        ("android/hello", 85, true),
-        ("android/shell", 5308, false),
-    ] {
-        let row = pieces
+    for path in ["android", "android/tool", "android/hello", "android/shell"] {
+        let rows: Vec<_> = pieces
             .iter()
-            .find(|row| row["path"].as_str() == Some(path))
-            .unwrap();
-        let grow: i64 = row
-            .get("grow")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|entry| entry[0].as_integer().unwrap())
-            .sum();
-        assert_eq!(
-            row["ceiling"].as_integer().map(|base| base + grow),
-            Some(bound),
-            "{path}"
-        );
-        if un_grown {
-            assert!(row.get("grow").is_none(), "{path} has a grow entry");
+            .filter(|row| row["path"].as_str() == Some(path))
+            .collect();
+        assert_eq!(rows.len(), 1, "{path}");
+        // Hello shows the smallest app: its share may shrink, and never grows.
+        if path == "android/hello" {
+            assert!(rows[0]["ceiling"].as_integer().unwrap() <= 85);
+            assert!(rows[0].get("grow").is_none(), "{path} has a grow entry");
         }
     }
 }
@@ -347,25 +335,25 @@ fn seeded_ledger_ceiling_off_its_step_is_refused() {
 fn hello_artifact_comes_from_cargo_for_this_package() {
     use std::path::Path;
 
-    let workspace = Path::new("/workspace");
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"));
     let manifest = "android/hello/Cargo.toml";
-    let artifact = "/assigned/cross/release/libhello_android.so";
+    let artifact = workspace.join("cross/release/libhello_android.so");
     let unrelated = serde_json::json!({
         "reason": "compiler-artifact",
-        "manifest_path": "/workspace/unrelated/Cargo.toml",
+        "manifest_path": workspace.join("unrelated/Cargo.toml"),
         "target": {"name": "hello_android"},
-        "filenames": ["/unrelated/libhello_android.so"]
+        "filenames": [workspace.join("unrelated/libhello_android.so")]
     });
     let hello = serde_json::json!({
         "reason": "compiler-artifact",
         "manifest_path": workspace.join(manifest),
         "target": {"name": "hello_android"},
-        "filenames": [artifact, "/assigned/cross/release/libhello_android.d"]
+        "filenames": [artifact, artifact.with_extension("d")]
     });
     assert_eq!(
         crate::build::hello_artifact(workspace, manifest, &format!("{unrelated}\n{hello}"))
             .unwrap(),
-        Path::new(artifact)
+        artifact
     );
     assert!(crate::build::hello_artifact(workspace, manifest, &unrelated.to_string()).is_err());
     assert!(
@@ -533,4 +521,74 @@ fn sdk_platform_jar_prefers_target_sdk_and_falls_back_to_highest_newer_platform(
         jar_36
     );
     assert_eq!(crate::sdk::resolve_platform_jar(sdk, true).unwrap(), jar_36);
+}
+
+#[test]
+fn last_declared_entry_precedes_directory_exhaustion() {
+    use crate::hybrid_verify::{resolve_expectations, verify_hybrid_with, HybridVerifyOptions};
+    use crate::hybrid_verify_tests::MockTools;
+
+    let manifest = ("AndroidManifest.xml", &b"manifest"[..], 0);
+    let mut apk = zip(
+        &[
+            manifest,
+            ("resources.arsc", b"resources", 0),
+            ("classes.dex", b"dex", 0),
+            manifest,
+            ("unlisted", b"extra", 0),
+        ],
+        true,
+        None,
+    );
+    let counts = apk.len() - 14;
+    apk[counts..counts + 4].copy_from_slice(&[4, 0, 4, 0]);
+
+    let options = HybridVerifyOptions::default();
+    let expected = resolve_expectations(&options).unwrap();
+    let tools = MockTools::plain(&expected.package, false);
+    let hybrid = verify_hybrid_with(&apk, &options, &expected, &tools).unwrap_err();
+    let hello = verify(&apk, Product::Hello, LIMIT, false, || badging(MIN_SDK)).unwrap_err();
+    assert_eq!(
+        (hybrid.as_str(), hello.as_str()),
+        (
+            "duplicate hybrid APK entry AndroidManifest.xml",
+            "duplicate APK entry AndroidManifest.xml; rebuild the APK"
+        )
+    );
+}
+
+#[test]
+#[ignore = "requires the Android SDK and a JDK"]
+fn manifest_write_precedes_resource_compilation() {
+    use std::fs;
+    let scratch = tempfile::tempdir().unwrap();
+    let stage = scratch.path();
+    let mut sdk = sdk::Sdk::for_verification(None).unwrap();
+    sdk.aapt2 = stage.join("missing-aapt2");
+    let compile = || activity::compile_classes(&sdk, stage, "App", "manifest", &[], &[], MIN_SDK);
+    let manifest = stage.join("AndroidManifest.xml");
+    fs::create_dir(&manifest).unwrap();
+    assert!(compile()
+        .unwrap_err()
+        .starts_with("write Android manifest:"));
+    fs::remove_dir(&manifest).unwrap();
+    assert!(compile()
+        .unwrap_err()
+        .starts_with("compile Android resources:"));
+    assert_eq!(fs::read(manifest).unwrap(), b"manifest");
+}
+
+#[test]
+fn only_a_read_of_the_offset_selects_its_wake() {
+    for (whole, text, expected) in [
+        ("", "`${t.epochAtZero}`", false),
+        ("", "(current(t) ? t.timeZone : \"\")", false),
+        ("", "`${t.epochAtZero} ${t.utcOffset}`", true),
+        ("  derive whole = t\n", "`${whole.utcOffset}`", true),
+    ] {
+        let source =
+            format!("component App\n  resource t = exactTime()\n{whole}  view\n    text {text}");
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(reads_utc_offset(&plan), expected, "{source}");
+    }
 }

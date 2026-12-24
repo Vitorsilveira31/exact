@@ -37,11 +37,10 @@ pub(crate) fn collect_native_props(
                 if let Ok(map) =
                     serde_json::from_str::<std::collections::BTreeMap<String, String>>(raw)
                 {
-                    let fields = map
-                        .into_iter()
-                        .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v)))
-                        .collect::<Vec<_>>()
-                        .join(",");
+                    let fields = crate::resource::comma(
+                        map.into_iter()
+                            .map(|(k, v)| format!("{}:{}", quote(&k), quote(&v))),
+                    );
                     return Ok(format!("({{{fields}}})"));
                 }
             }
@@ -312,38 +311,40 @@ fn layout_words(plan: &Plan, code: Code, mut scope: super::Scope) -> Checked<Vec
     .data_words)
 }
 
-/// Reserved part colors are literal, even beside live authored data words.
-pub(crate) fn surface_colors<'a>(
+/// Reserved CSS declarations stay literal beside live data words.
+pub(crate) fn surface_parts<'a>(
     plan: &'a Plan,
     code: Code,
 ) -> Checked<Vec<(&'static str, &'a str)>> {
+    use contract_lower::dataset::{FRAME_SIZING, FRAME_SIZING_KEY};
     use exact_plan::{Opcode, StrId};
+    let property = |key: &str| match key {
+        FRAME_SIZING_KEY => Some(FRAME_SIZING),
+        _ => contract_lower::part_colors::property(key),
+    };
     let bytes = plan.code(code);
     let string = |i: Instruction| (i.op == Opcode::Str).then(|| plan.str(StrId(i.args[0] as u32)));
     if !exact_plan::bytecode::instructions(bytes)
         .flatten()
         .filter_map(&string)
-        .any(|s| contract_lower::part_colors::property(s).is_some())
+        .any(|s| property(s).is_some())
     {
         return Ok(Vec::new());
     }
-    let mut colors = Vec::new();
+    let mut parts = Vec::new();
     for Word { name, range } in layout_words(plan, code, Default::default())? {
-        if let Some(prop) = name
-            .strip_prefix("data-")
-            .and_then(contract_lower::part_colors::property)
-        {
+        if let Some(prop) = name.strip_prefix("data-").and_then(property) {
             let mut ops = exact_plan::bytecode::instructions(&bytes[range]);
             let text = ops
                 .next()
                 .and_then(Result::ok)
                 .and_then(&string)
                 .filter(|_| ops.next().is_none())
-                .ok_or_else(|| format!("{prop} needs literal colors"))?;
-            colors.push((prop, text));
+                .ok_or_else(|| format!("{prop} needs a literal value"))?;
+            parts.push((prop, text));
         }
     }
-    Ok(colors)
+    Ok(parts)
 }
 
 pub(crate) fn snapshot_words(plan: &Plan, code: Code, scope: super::Scope) -> Checked<Vec<String>> {
@@ -369,10 +370,8 @@ pub(crate) fn guard_resource_turn(
     mut runtime: String,
     finite: bool,
 ) -> Checked<String> {
-    let values = (0..crate::resource::slots(plan).len())
-        .map(|i| format!("s{i}"))
-        .collect::<Vec<_>>()
-        .join(",");
+    let values =
+        crate::resource::comma((0..crate::resource::slots(plan).len()).map(|i| format!("s{i}")));
     js.push_str(&format!(
         "const read=()=>[{values}],restore=v=>{{[{values}]=v}};"
     ));
@@ -388,7 +387,9 @@ pub(crate) fn guard_resource_turn(
     } else {
         js.push_str(turn);
     }
-    let mark_failed = "resource.pending=false;resource.failed=true;resource.failure=['error',turn.error.message,'']";
+    let handled =
+        crate::resource::sources::handle_length(plan, "resources.indexOf(resource)", false);
+    let mark_failed = format!("{handled}resource.pending=false;resource.failed=true;resource.failure=['error',turn.error.message,'']");
     let fail = format!("const fail=()=>{{{mark_failed}}};turn(fail)==='CommitRefused'&&fail()");
     let recover = if plan.resources.is_empty() {
         format!("{{{fail}}}return verdict;")
@@ -398,7 +399,7 @@ pub(crate) fn guard_resource_turn(
         format!("{{{fail};}}return verdict=result;")
     };
     let settle = format!("if(!kind)resource.value=value;}});if(result==='CommitRefused'){recover}");
-    for (anchor, replacement) in [
+    runtime.patch_all(&[
         (
             "entry.status='Consumed';resource.pending=false;",
             "entry.status='Consumed';const result=turn(()=>{resource.pending=false;",
@@ -412,9 +413,7 @@ pub(crate) fn guard_resource_turn(
             "effects.push(()=>{if(resource.enabled)ask(index,before===false);else cancel(resource);});",
         ),
         ("gates();render();", "turn(()=>{});"),
-    ] {
-        runtime.patch(anchor, replacement)?;
-    }
+    ])?;
     Ok(runtime)
 }
 

@@ -29,7 +29,7 @@ component App:
       button "Open editor" press=open
       text `Counts ${phase}|${original}|${replacement}|${marker}|${done}`
       text `Location ${top(nav).url}`
-      dialog id="editor" closedby="none" width="100%" height=300:
+      dialog id="editor" aria-label="Editor" closedby="none" width="100%" height=300:
         column:
           button "Arm" press=arm
           button "Retire" press=retire

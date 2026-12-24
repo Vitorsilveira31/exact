@@ -1,5 +1,6 @@
 //! The session's carrier (LLP 1172.005 E20) starts on the first call and restarts on the
 //! first call after the session hears its end. Replies go back through the delivery door.
+use crate::test_faults::Faults;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Reply, Ticket};
 use exact_engine_carrier::{Answered, Asked, Carrier, Heard};
 use exact_session_host::HostWake;
@@ -72,15 +73,14 @@ impl AppCarriers {
         F: FnOnce(&Path, Vec<u8>, ModuleNotice) -> Result<M, String> + Send + 'static,
         M: FnMut(Asked) + Send + 'static,
     {
-        let module = Box::new(move |app: &Path, plan, hear| {
-            module(app, plan, hear).map(|ask| Box::new(ask) as ModuleAsk)
-        });
         Self {
             process,
             build: None,
             origin: None,
             prepare_collection: None,
-            module: Some(module),
+            module: Some(Box::new(move |app, plan| {
+                module_carrier(|hear| module(app, plan.encode(), hear))
+            })),
         }
     }
 
@@ -92,8 +92,7 @@ impl AppCarriers {
     }
 }
 
-pub(crate) type ModuleFactory =
-    Box<dyn FnOnce(&Path, Vec<u8>, ModuleNotice) -> Result<ModuleAsk, String> + Send>;
+type ModuleFactory = Box<dyn FnOnce(&Path, &exact_plan::Plan) -> Result<Hostless, String> + Send>;
 type ModuleAsk = Box<dyn FnMut(Asked) + Send>;
 
 /// Development observation of successful starts by a session's carrier launcher.
@@ -539,13 +538,11 @@ impl AppCarriers {
     }
 }
 
-pub(crate) fn module_carrier(
-    app: &Path,
-    plan: Vec<u8>,
-    module: ModuleFactory,
+fn module_carrier<M: FnMut(Asked) + Send + 'static>(
+    start: impl FnOnce(ModuleNotice) -> Result<M, String>,
 ) -> Result<Hostless, String> {
     let (mut carried, hear) = module_inbox();
-    carried.running = Some(Running::Module(module(app, plan, hear)?));
+    carried.running = Some(Running::Module(Box::new(start(hear)?)));
     Ok(carried)
 }
 
@@ -627,6 +624,7 @@ impl crate::startup::SuiteBuild {
         app: &Path,
         plan: &exact_plan::Plan,
         map: &contract::SourceMap,
+        faults: Option<&Faults>,
     ) -> Result<Option<ModuleWorker>, String> {
         let compile = || compile_module(app, plan, map, self.bundle);
         let module = match &self.cache {
@@ -643,16 +641,48 @@ impl crate::startup::SuiteBuild {
                 }
             })),
             Module::TypeScript(bytes) => {
-                let worker = exact_js_ibex::IbexCarrierWorker::start(
-                    plan.encode(),
-                    bytes,
-                    exact_js_api::EngineConfig::default(),
-                    "exact-test-ibex",
-                )?;
+                let worker = script_worker(plan, bytes, faults)?;
                 Some(Box::new(move |source, args| worker.call(source, args)))
             }
         })
     }
+}
+
+fn script_worker(
+    plan: &exact_plan::Plan,
+    bytes: Vec<u8>,
+    _faults: Option<&Faults>,
+) -> Result<exact_js_ibex::IbexCarrierWorker, String> {
+    use exact_js_ibex::IbexCarrierWorker;
+    let config = exact_js_api::EngineConfig::default();
+    let thread = "exact-test-ibex";
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some(table) = _faults {
+        let mut names = HashMap::new();
+        for m in crate::test_faults::local_modules(plan).filter(|m| m.send) {
+            let key = (
+                plan.str(m.package).to_owned(),
+                plan.str(m.declared).to_owned(),
+            );
+            names.insert(key, plan.str(plan.source(m.source).name).to_owned());
+        }
+        if !names.is_empty() {
+            let table = table.clone();
+            return IbexCarrierWorker::start_with_local_replies(
+                plan.encode(),
+                bytes,
+                config,
+                thread,
+                move |request| {
+                    let name = names
+                        .get(&(request.package, request.operation))
+                        .ok_or("undeclared local operation")?;
+                    table.lock().local_reply(name)
+                },
+            );
+        }
+    }
+    IbexCarrierWorker::start(plan.encode(), bytes, config, thread)
 }
 
 pub(super) fn inline_carrier(

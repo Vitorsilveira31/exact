@@ -1,0 +1,495 @@
+#[test]
+fn appending_tab_keys_does_not_double_a_large_document() {
+    let size = 256 * 1024;
+    let mut html = vec![b'x'; size];
+    let script = crate::tab_keys::Script {
+        keys: Some(crate::tab_keys::Keys::Tabs),
+        menu: false,
+    };
+    crate::tab_keys::emit(&mut html, None, script);
+    html.extend_from_slice(super::DOCUMENT_END.as_bytes());
+    assert!(html.capacity() < 2 * size);
+}
+
+#[test]
+fn web_open_reports_publication_progress_without_measuring_compression() {
+    use exact_session_host::stage;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("web");
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
+    let mut design = crate::Design::read_session(
+        app.canonicalize().unwrap(),
+        std::fs::read_to_string(app.join("app.contract")).unwrap(),
+        None,
+        String::new(),
+        Default::default(),
+    );
+    stage::write(&dir, "compile").unwrap();
+    let result = design.publish(&dir.join("publication"));
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    assert_eq!(result.result["compression_work"]["bytes"], 0);
+    assert_eq!(stage::read(&dir).unwrap().name, "publish");
+}
+
+#[test]
+fn identical_artifacts_share_brotli_measurement() {
+    use super::{brotli_bytes, publish};
+    let output = tempfile::tempdir().unwrap();
+    let out = output.path().join("site");
+    let one = b"home and the other route render the same HTML".to_vec();
+    let two = b"different route bytes".to_vec();
+    let files = [
+        ("a.html".into(), one.clone()),
+        ("b.html".into(), one.clone()),
+        ("c.html".into(), two.clone()),
+    ];
+    let result = publish(&out, files.clone().into()).unwrap();
+    assert_eq!(result.result["compression_work"]["artifacts"], 2);
+    assert_eq!(
+        result.result["compression_work"]["bytes"],
+        one.len() + two.len()
+    );
+    for ((file, bytes), measured) in files.iter().zip(result.result["files"].as_array().unwrap()) {
+        assert_eq!(std::fs::read(out.join(file)).unwrap(), *bytes);
+        assert_eq!(measured["brotli"], brotli_bytes(bytes).unwrap());
+    }
+    assert_eq!(result.artifacts[0].revision, result.artifacts[1].revision);
+    assert_ne!(result.artifacts[0].revision, result.artifacts[2].revision);
+}
+
+#[test]
+fn unmeasured_publication_compresses_nothing() {
+    use super::{publish_with_measure, Measure};
+    let output = tempfile::tempdir().unwrap();
+    let out = output.path().join("site");
+    let a = b"<html><body>dev page A</body></html>".to_vec();
+    let b = b"<html><body>dev page B</body></html>".to_vec();
+    let files = [("a.html".into(), a.clone()), ("b.html".into(), b.clone())];
+    let result = publish_with_measure(&out, files.into(), Measure::RawOnly).unwrap();
+    assert_eq!(result.result["compression_work"]["artifacts"], 0);
+    assert_eq!(result.result["compression_work"]["bytes"], 0);
+    for row in result.result["files"].as_array().unwrap() {
+        assert!(
+            row.get("brotli").is_none(),
+            "RawOnly must omit `brotli` instead of fabricating 0: {row}"
+        );
+        assert!(row["raw"].as_u64().unwrap() > 0);
+    }
+    assert_eq!(std::fs::read(out.join("a.html")).unwrap(), a);
+    assert_eq!(std::fs::read(out.join("b.html")).unwrap(), b);
+}
+
+#[test]
+fn parallel_measure_matches_sequential() {
+    use super::{brotli_bytes, measure_brotli_parallel};
+    let payloads: Vec<(String, Vec<u8>)> = (0..12)
+        .map(|i| {
+            let text = format!(
+                "route-{i}: {}",
+                "exact3 static web payload ".repeat(100 + i * 73)
+            );
+            (format!("rev-{i:02}"), text.into_bytes())
+        })
+        .collect();
+    let seq: std::collections::BTreeMap<String, usize> = payloads
+        .iter()
+        .map(|(rev, bytes)| (rev.clone(), brotli_bytes(bytes).unwrap()))
+        .collect();
+    let (par, total) = measure_brotli_parallel(
+        payloads
+            .iter()
+            .map(|(rev, bytes)| (rev.clone(), bytes.as_slice()))
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(
+        par, seq,
+        "parallel Brotli-11 must match sequential byte-for-byte"
+    );
+    assert_eq!(total, payloads.iter().map(|(_, b)| b.len()).sum::<usize>());
+}
+
+#[test]
+fn hello_and_notes_build_without_a_runtime_on_path() {
+    const CHILD: &str = "EXACT_BROTLI_NO_RUNTIME_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let empty = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "output::tests::hello_and_notes_build_without_a_runtime_on_path",
+                "--nocapture",
+            ])
+            .env("PATH", empty.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    assert_eq!(
+        std::process::Command::new("bun")
+            .status()
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::NotFound
+    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    for app in ["hello", "notes"] {
+        let temp = tempfile::tempdir().unwrap();
+        let result = crate::build(&crate::Build {
+            app: root.join("apps").join(app),
+            out: temp.path().join("site"),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, 0, "{app}: {:?}", result.findings);
+        let files = result.result["files"].as_array().unwrap();
+        // Notes publishes three documents, its route table and four shared modules.
+        assert_eq!(files.len(), if app == "hello" { 2 } else { 8 });
+        for file in files {
+            assert!(file["brotli"].as_u64().unwrap() > 0, "{app}: {file}");
+        }
+    }
+}
+
+#[test]
+fn development_documents_share_the_inspector_and_activation() {
+    let mut source = String::from(
+        "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\
+         component App:\n  view:\n    column:\n      text top(nav).url\n",
+    );
+    let (_temp, small) = crate::regressions_tests::fixture(&source);
+    let inline = crate::prepare(&small).unwrap();
+    for file in ["index.html", "about/index.html", "404.html"] {
+        let html = std::str::from_utf8(&inline.files[file]).unwrap();
+        assert!(html.contains("r.sessionHost="));
+        assert!(!html.contains(r#"src="/regions/"#));
+    }
+
+    source.push_str(&"      text \"Row\"\n".repeat(1024));
+    let (_temp, request) = crate::regressions_tests::fixture(&source);
+    let mut census = crate::census::Census::default();
+    let site = crate::prepare_recorded(&request, &mut census).unwrap();
+    let copies = |bytes: &[u8]| {
+        std::str::from_utf8(bytes)
+            .unwrap()
+            .matches(r#""origins":"#)
+            .count()
+    };
+    let rows = census.sites.len();
+    assert_eq!(rows, 1026);
+    assert_eq!(site.files.values().map(|b| copies(b)).sum::<usize>(), rows);
+    let (path, script) = site.files.iter().find(|(_, b)| copies(b) == rows).unwrap();
+    assert_eq!(
+        path,
+        &format!("regions/{}.js", crate::chunk_api::digest(script))
+    );
+    let documents = ["index.html", "about/index.html", "404.html"];
+    let retained: usize = documents.iter().map(|file| site.files[*file].len()).sum();
+    assert!(retained < 256 * 1024, "{retained} bytes of HTML");
+    let mut scripts = site.files.iter().filter(|(_, bytes)| {
+        std::str::from_utf8(bytes)
+            .unwrap()
+            .contains("let hostSites=")
+    });
+    let (activation, body) = scripts.next().unwrap();
+    assert!(scripts.next().is_none());
+    assert_eq!(
+        activation,
+        &format!("regions/{}.js", crate::chunk_api::digest(body))
+    );
+    for file in documents {
+        let html = std::str::from_utf8(&site.files[file]).unwrap();
+        let (_, after) = html.split_once(&format!(r#"src="/{path}""#)).unwrap();
+        let sri = crate::regions::sri_of(activation);
+        let (_, recovery) = after
+            .split_once(&format!(r#"src="/{activation}" integrity="{sri}""#))
+            .unwrap();
+        assert!(recovery.contains("<script data-exact-retry src="));
+    }
+}
+
+#[test]
+fn constant_launch_shares_its_activation_and_keeps_the_request_marker() {
+    let (_temp, request) = crate::regressions_tests::fixture(include_str!(
+        "../../apps/web-fixture/turn-shop/app.contract"
+    ));
+    let entries: Vec<_> = (1..=8).map(|id| format!("/products/{id}")).collect();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.shop", "name": "Shop"},
+        "web_entries": entries,
+    });
+    std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+    let site = crate::prepare(&request).unwrap();
+    let routes: Vec<serde_json::Value> =
+        serde_json::from_slice(&site.files["routes.json"]).unwrap();
+    let mut scripts = std::collections::BTreeSet::new();
+    for entry in entries {
+        let row = routes.iter().find(|row| row["url"] == entry).unwrap();
+        let html = std::str::from_utf8(&site.files[row["document"].as_str().unwrap()]).unwrap();
+        let (_, tag) = html
+            .split_once("<script data-exact-route-requests")
+            .unwrap();
+        let path = tag
+            .strip_prefix(" src=\"/")
+            .expect("shared launch")
+            .split_once('"')
+            .unwrap()
+            .0;
+        scripts.insert(path);
+    }
+    assert_eq!(scripts.len(), 1);
+    let body = std::str::from_utf8(&site.files[*scripts.first().unwrap()]).unwrap();
+    assert!(body.contains("r.sessionHost="));
+    assert!(body.contains("exactLaunchScript=document.currentScript"));
+}
+
+#[test]
+fn markdown_publication_selects_marker_styles_once_per_document() {
+    let publish = |text: &str| {
+        crate::expr_tests::build(&format!(
+            "component App:\n  view:\n    text {text:?} markup=\"markdown\""
+        ))
+        .unwrap()
+    };
+    assert!(!publish("## Title").contains("::marker"));
+    let ordinary = publish("- one\n- two\n\n1. three\n2. four");
+    assert_eq!(ordinary.matches("::marker").count(), 1);
+    assert!(!ordinary.contains("<li style="));
+    assert!(!ordinary.contains("<li value="));
+    assert!(!ordinary.contains("<script"));
+    let quoted = publish("> - one\n> - two");
+    assert!(quoted.contains("list-style-position:inside"));
+    assert!(!quoted.contains("color-mix("));
+}
+
+#[test]
+fn the_body_takes_the_opaque_background_of_the_root() {
+    let publish = |root: &str| {
+        crate::expr_tests::build(&format!(
+            r##"keyframes appear:
+  from opacity=0
+  to opacity=1
+
+style Faint:
+  :hover:
+    opacity=0.5
+
+style Pressed:
+  :active:
+    background-color="#00000000"
+
+component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    {root}
+"##
+        ))
+        .unwrap()
+    };
+    let choice = |other: &str| format!("background-color=(on ? \"{other}\" : \"#f0b429\")");
+    let fixed = r##"background-color="#102a43""##;
+    let check = |root: &str, body: &str, follows: bool| {
+        let page = publish(&format!(
+            "column {root}:\n      button \"Flip\" press=flip\n      text (on ? \"On\" : \"Off\")"
+        ));
+        let sheet = page.split_once("</style>").unwrap().0;
+        assert_eq!(
+            sheet.matches("body{").count(),
+            1 + usize::from(!body.is_empty()),
+            "{root}"
+        );
+        assert!(sheet.contains(&format!("body{{{body}")), "{root}: {sheet}");
+        assert_eq!(page.contains("new MutationObserver("), follows, "{root}");
+    };
+    check(fixed, "background-color:#102a43ff", false);
+    check(
+        &format!(r#"width="100%" margin=0 position="relative" top=0 resize="vertical" {fixed}"#),
+        "background-color:#102a43ff",
+        false,
+    );
+    check(
+        r#"color-scheme="dark" background-color="light-dark(#fff, #000)""#,
+        "color-scheme:dark;background-color:light-dark(#ffffffff, #000000ff)",
+        false,
+    );
+    // A root that clears its color or scheme also clears the variable, so neither is a fallback.
+    let chosen = "--exact-ground:#f0b429ff;background-color:var(--exact-ground)}";
+    for other in ["#102a43", "#00000000", "unset", ""] {
+        check(&choice(other), chosen, true);
+    }
+    check(
+        &format!(r#"color-scheme=(on ? "light" : "dark") {fixed}"#),
+        "--exact-scheme:dark;color-scheme:var(--exact-scheme);background-color:#102a43ff}",
+        true,
+    );
+    // The body would show through these, or show where they end.
+    check(&choice("#102a4380"), "", false);
+    check(&choice("color(--rec709 1 0 0 / 0.5)"), "", false);
+    let platform =
+        r#""-exact-platform-color(ios systemBackgroundColor, web rgb(0 0 0 / 50%), #fff)""#;
+    check(&format!("background-color={platform}"), "", false);
+    check(
+        &format!(r##"background-color=(on ? {platform} : "#f0b429")"##),
+        "",
+        false,
+    );
+    let fading = format!(
+        r#"transition="background-color 1s" {}"#,
+        choice("#00000000")
+    );
+    check(&fading, "", false);
+    check(r##"background-color="#102a4380""##, "", false);
+    check(r#"background-color="transparent""#, "", false);
+    check(r#"background-color="light-dark(#fff, #0008)""#, "", false);
+    check("padding=8", "", false);
+    for panel in [
+        r#"popover="manual""#,
+        r#"position="absolute" inset=16"#,
+        r#"position="absolute""#,
+        r#"position="relative" left=8"#,
+        r#"aspect-ratio="2 / 1""#,
+        r#"position="relative" inset-inline-start=8"#,
+        r#"background-clip="content-box" padding=8"#,
+        r#"width="50%""#,
+        r#"width=(on ? "50%" : "100%")"#,
+        r#"display="none""#,
+        r#"display="unset""#,
+        r#"display=(on ? "unset" : "flex")"#,
+        r#"overflow="auto" resize="horizontal""#,
+        r#"overflow="auto" resize="both""#,
+        r#"overflow="auto" resize="inline""#,
+        "margin=8",
+        r#"margin="1em" font-size=(on ? 16 : 0)"#,
+        "border-radius=8",
+        "opacity=0.5",
+        r#"filter="opacity(0.5)""#,
+        r#"animation="appear 1s""#,
+        "class=Faint",
+        "class=Pressed",
+    ] {
+        check(&format!("{panel} {fixed}"), "", false);
+    }
+    // The browser gives a picture a size of its own, a list a margin above and below, and a
+    // margin in `em` a width that the publisher computes as zero.
+    for page in [
+        format!("svg viewBox=\"0 0 4 4\" {fixed}:\n      path d=\"M0 0h4v4z\""),
+        format!("ul {fixed}:\n      li:\n        text \"Page\""),
+        format!("ol {fixed}:\n      li:\n        text \"Page\""),
+        format!("column font-size=\"4vw\" margin=\"1em\" {fixed}:\n      text \"Page\""),
+    ] {
+        assert_eq!(publish(&page).matches("body{").count(), 1, "{page}");
+    }
+}
+
+#[test]
+fn a_media_query_can_change_the_root_background_or_coverage() {
+    for (props, follows) in [
+        (
+            r##"background-color=(device.pointer == "coarse" ? "#102a43" : "#f0b429")"##,
+            false,
+        ),
+        (
+            r##"width=(device.pointer == "coarse" ? "50%" : "100%") background-color="#f0b429""##,
+            false,
+        ),
+        (
+            r##"padding=(device.pointer == "coarse" ? 20 : 8) background-color="#f0b429""##,
+            true,
+        ),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Device = {{ pointer: string }}
+component App:
+  resource device = exactViewport() as shape Device
+  view:
+    column {props}:
+      text "Page"
+"#
+        ))
+        .unwrap();
+        assert!(page.contains("@media (pointer: coarse)"));
+        assert_eq!(page.contains("body{background-color:"), follows, "{props}");
+    }
+}
+
+#[test]
+fn server_driven_documents_do_not_copy_the_hoisted_background() {
+    let html = crate::expr_tests::build(
+        r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column background-color=(on ? "#102a43" : "#f0b429"):
+      button "Flip" press=flip
+      remote-surface:
+        text "Waiting"
+"##,
+    )
+    .unwrap();
+    assert!(html.contains("x3s-0"));
+    assert!(!html.contains("body{background-color:"));
+    assert!(!html.contains("new MutationObserver("));
+}
+
+#[test]
+fn a_match_that_joins_string_cases_publishes() {
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state kind: enum<"new", "top", "old"> = "top"
+  action next:
+    kind = "old"
+  view:
+    column:
+      button "Next" press=next
+      text(match kind { case "new" | "top" => "First", case "old" => "Last" })
+      match kind:
+        "new" | "top":
+          text "Shown"
+        "old":
+          text "Hidden"
+"#,
+    )
+    .unwrap();
+    assert!(html.contains(">First</") && html.contains(">Shown</"));
+}
+
+#[test]
+fn each_string_of_a_match_case_takes_one_test() {
+    for (case, tests) in [
+        (r#""new""#, 1),
+        (r#""new" | "top""#, 2),
+        (r#""new" | "top" | "old""#, 3),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state kind = "top"
+  action next:
+    kind = "old"
+  view:
+    column:
+      button "Next" press=next
+      text(match kind {{ case {case} => "First", case _ => "Last" }})
+"#
+        ))
+        .unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let code = plan.bindings.iter().map(|row| row.expr).collect();
+        let jumps = crate::active::walk(&plan, code)
+            .iter()
+            .filter(|step| step.op == exact_plan::Opcode::JumpIfFalse)
+            .count();
+        assert_eq!(jumps, tests, "{case}");
+    }
+}

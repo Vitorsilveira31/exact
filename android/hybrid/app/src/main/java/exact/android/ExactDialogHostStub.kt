@@ -26,7 +26,7 @@ internal class ExactDialogHost(
     @Suppress("UNUSED_PARAMETER") onCreateSheetNativeViewHost: ((FrameLayout, ExactCanvasView) -> NativeViewHostSlot?)? = null,
     @Suppress("UNUSED_PARAMETER") onSheetLocalScroll: () -> Unit,
     @Suppress("UNUSED_PARAMETER") onCaptureHostFieldFocus: () -> ExactFieldHost.SavedFieldFocus? = { null },
-    @Suppress("UNUSED_PARAMETER") onCaptureHostAxFocus: () -> Long = { 0L },
+    @Suppress("UNUSED_PARAMETER") hostCanvas: () -> ExactCanvasView,
     @Suppress("UNUSED_PARAMETER") onRestoreHostFocus: (ExactFieldHost.SavedFieldFocus?, Long) -> Unit = { _, _ -> },
     @Suppress("UNUSED_PARAMETER") onDrainOwnerAndSettle: ((() -> Unit) -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") onSurfaceActivityChanged: () -> Unit = {},
@@ -37,6 +37,7 @@ internal class ExactDialogHost(
     fun hasDesiredOpenDialog(): Boolean = false
     fun hasOpenDialog(): Boolean = false
     fun topFields(): ExactFieldHost? = null
+    fun topWindow(): android.view.Window? = null
     fun topCanvas(): ExactCanvasView? = null
     fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}
     @Suppress("UNUSED_PARAMETER") fun sync(darkMode: Boolean, commands: ByteBuffer?) {}

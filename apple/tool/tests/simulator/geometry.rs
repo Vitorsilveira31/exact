@@ -74,13 +74,7 @@ pub fn text_size(
             made["nodes"][0]["fontSize"],
             first["sessions"][0]["nodes"][0]["frame"]
         );
-        check(
-            label["sceneFrame"] == label["frame"],
-            &format!(
-                "after the resize the label's frame {} differs from the scene's {}",
-                label["frame"], label["sceneFrame"]
-            ),
-        )?;
+        super::label_frame(label, &first["scale"])?;
         check(
             session["revision"].as_u64() > Some(1),
             "the resize applied no new revision",

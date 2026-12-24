@@ -21,7 +21,7 @@ fn publish(attrs: &str, stateful: bool) -> Result<String, String> {
     std::fs::write(
         dir.path().join("app.contract"),
         format!(
-            "component Hints\n{state}  view\n    column\n      image {source} {attrs}{button}\n"
+            "component Hints\n{state}  view\n    column\n      image {source} alt=\"Hero\" {attrs}{button}\n"
         ),
     )
     .unwrap();
@@ -125,7 +125,7 @@ fn seeded_eager_hero_emitted_lazy_and_unsaid_priority_are_refused() {
         .unwrap();
         std::fs::write(
             dir.path().join("app.contract"),
-            "routes nav\n  home \"/\" render=build\ncomponent LiveHero\n  state show: bool = true\n  action toggle\n    show = !show\n  view\n    column\n      if show\n        image \"/hero.png\" fetchpriority=\"high\"\n      button press=toggle\n        text \"Toggle\"\n",
+            "routes nav\n  home \"/\" render=build\ncomponent LiveHero\n  state show: bool = true\n  action toggle\n    show = !show\n  view\n    column\n      if show\n        image \"/hero.png\" alt=\"Hero\" fetchpriority=\"high\"\n      button press=toggle\n        text \"Toggle\"\n",
         )
         .unwrap();
         let res = crate::build_unmeasured(&crate::Build {
@@ -193,4 +193,170 @@ fn image_decoding_and_native_edges_preserve_source_and_loading() {
         let error = publish(&format!(r#"-exact-safe-area-extend="{bad}""#), false).unwrap_err();
         assert!(error.contains("safe-area-extend"), "{error}");
     }
+}
+
+#[test]
+fn image_alternatives_are_required_before_publication() {
+    let source = r#"component App:
+  view:
+    main:
+      image "/image.svg"
+      image "symbol:add"
+      image "/photo.png" aria-hidden=false
+      Badge()
+      Badge()
+component Badge:
+  view:
+    image "symbol:star"
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    let expected = [(4, 7), (5, 7), (6, 7), (11, 5)];
+    assert_eq!(findings.len(), expected.len(), "{findings:?}");
+    for (location, finding) in expected.into_iter().zip(findings) {
+        assert_eq!(finding.id, "web.input-invalid");
+        if location == (11, 5) {
+            let uses: Vec<_> = finding
+                .related
+                .iter()
+                .map(|r| (r.range.file.as_str(), r.range.line))
+                .collect();
+            assert_eq!(uses, [("app.contract", 7), ("app.contract", 8)]);
+        }
+        let range = finding.range.unwrap();
+        assert_eq!(range.file, "app.contract");
+        assert_eq!((range.line, range.column), location);
+        assert!(source[range.start..range.end].starts_with("image"));
+        let fix = &finding.fixes[0].title;
+        assert!(fix.contains(r#"alt="…""#) && fix.contains(r#"alt="""#));
+    }
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 1, "{:?}", built.findings);
+    assert!(!request.out.exists());
+}
+
+#[test]
+fn image_alternatives_can_be_decorative_or_bound() {
+    let source = r#"component App:
+  state label = "Sunrise"
+  action change:
+    label = "Sunset"
+  view:
+    main:
+      image "/image.svg" alt=""
+      image "symbol:add" alt=""
+      image "/sky.png" alt=label
+      image "symbol:star" aria-label="Favorite"
+      image "symbol:close" aria-hidden=true
+      text "Sunset" id="caption"
+      image "/sunset.png" aria-labelledby="caption"
+      button press=change buttonStyle="bordered-prominent" aria-label="Change":
+        image "symbol:checkmark"
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    let images = |tag| {
+        html.split(tag)
+            .skip(1)
+            .map(|s| s.split('>').next().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let files = images("<img ");
+    let symbols = images("<svg ");
+    assert!(files[0].contains(r#"alt="""#));
+    assert!(files[1].contains(r#"alt="Sunrise""#));
+    assert!(symbols[0].contains(r#"aria-hidden="true""#));
+    assert!(symbols[1].contains(r#"aria-label="Favorite""#));
+    assert!(symbols[2].contains(r#"aria-hidden="true""#));
+    assert!(symbols[3].contains(r#"aria-hidden="true""#));
+    assert!(images("<button ")[0].contains(r#"aria-label="Change""#));
+}
+
+#[test]
+fn decorative_images_cannot_request_focus_or_exposure() {
+    let source = r#"component App:
+  view:
+    column:
+      image "symbol:add" alt="   "
+      image "symbol:star" alt="" role="img"
+      image "symbol:star" alt="" aria-hidden=false
+      image "/image.svg" alt="" tabindex=0
+      image "symbol:add" alt="" tabindex=-1
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let mut findings = crate::check_source(&request.app.join("app.contract"), source);
+    findings.sort_by_key(|f| f.range.as_ref().unwrap().line);
+    let repairs = ["whitespace", "role", "aria-hidden", "tabindex", "tabindex"];
+    assert_eq!(findings.len(), repairs.len(), "{findings:?}");
+    for (index, (finding, remove)) in findings.iter().zip(repairs).enumerate() {
+        assert_eq!(finding.id, "web.input-invalid");
+        assert_eq!(finding.range.as_ref().unwrap().line as usize, index + 4);
+        assert!(finding.fixes[0].title.contains(remove), "{finding:?}");
+    }
+    let built = crate::build_unmeasured(&request);
+    assert_eq!(built.exit_code, 1);
+    assert!(!request.out.exists());
+}
+
+#[test]
+fn named_buttons_hide_only_their_decorative_symbols() {
+    let source = r#"component App:
+  view:
+    column:
+      button aria-label="Save":
+        image "symbol:star"
+      button appearance="none" aria-label="Save":
+        image ("symbol:" + "star")
+      for name in ["symbol:add", "symbol:star"] key=name:
+        button aria-label="Save":
+          image name
+      button:
+        text "Save"
+        image "symbol:star"
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    assert_eq!(html.matches(r#"aria-hidden="true""#).count(), 5);
+    let files = r#"component App:
+  state photo = "/image.svg"
+  action clear:
+    photo = ""
+  view:
+    column:
+      button aria-label="Save":
+        image "/image.svg"
+        image photo
+        image (photo == "" ? "symbol:star" : "/image.svg")
+        image (photo == "" ? "/image.svg" : "symbol:star")
+      for name in ["symbol:star", "/image.svg"] key=name:
+        button aria-label="Save":
+          image name
+      button "Clear" press=clear
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(files);
+    let findings = crate::check_source(&request.app.join("app.contract"), files);
+    assert_eq!(findings.len(), 5, "{findings:?}");
+    assert!(findings
+        .iter()
+        .all(|f| f.message.contains("no text alternative")));
+}
+
+#[test]
+fn a_symbol_that_can_leave_a_control_needs_its_own_name() {
+    let source = r#"component App:
+  state on = true
+  action toggle:
+    on = !on
+  view:
+    column:
+      button "Toggle" press=toggle
+      if on:
+        text "Changed"
+      row role=(on ? "button" : "group") aria-label="Save":
+        image "symbol:add"
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(source);
+    let findings = crate::check_source(&request.app.join("app.contract"), source);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(findings[0].message.contains("no text alternative"));
+    let always_named = source.replace("\"group\"", "\"link\"");
+    crate::expr_tests::build(&always_named).unwrap();
 }

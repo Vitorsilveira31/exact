@@ -1,5 +1,5 @@
 {
-  "version": 222,
+  "version": 312,
   "paint_styles": [
     "BackgroundColor",
     "BorderWidthTop",
@@ -794,7 +794,7 @@
     },
     {
       "name": "toolbar",
-      "uikit": null,
+      "uikit": "",
       "appkit": "",
       "name_from": "author",
       "control": false
@@ -929,6 +929,22 @@
       "name": "customRadioGroup",
       "uikit": "",
       "source": "A radio group with appearance: none keeps its individual buttons even when each button has a platform face."
+    },
+    {
+      "name": "sortAscending",
+      "prop": "accessibilitySort",
+      "feature": "mac_table",
+      "word": "ascending",
+      "uikit": "",
+      "source": "The AppKit workspace header indicates ascending order (LLP 1115.002)."
+    },
+    {
+      "name": "sortDescending",
+      "prop": "accessibilitySort",
+      "feature": "mac_table",
+      "word": "descending",
+      "uikit": "",
+      "source": "The AppKit workspace header indicates descending order (LLP 1115.002)."
     }
   ],
   "relations": [
@@ -1688,11 +1704,8 @@
         "backGuarded": 31,
         "presenterLive": 30
       },
+      "default_fields": [["presented_stack"]],
       "native_fields": [
-        [
-          "presented_stack",
-          "u32"
-        ],
         [
           "back_withheld",
           "u32",
@@ -1750,6 +1763,10 @@
             3
           ],
           "adaptive split column ordinal (0..=3); distinct from outlet (scene container NodeId) and modal_group (LLP 1212.000 D2)"
+        ],
+        [
+          "presented_stack",
+          "u32"
         ]
       ],
       "rules": {
@@ -1777,8 +1794,8 @@
         [
           "grouped_edges",
           "u32",
-          [0, 31],
-          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete."
+          [0, 255],
+          "LLP 1263.004. Bit 0 requests a grouped row separator. Bits 1 and 2 reserve the top and bottom edges for the author. Bit 3 requests the native list size on an image. Bit 4 marks a generated swipe to delete. Bits 5 and 6 select the UIKit grouped ground and card fill. Bit 7 selects the system separator at the card edges."
         ]
       ],
       "key": [
@@ -2402,10 +2419,10 @@
           "LLP 1253.000 D5. 0 for plain source, 1 for Markdown, 2 for Markdown with paragraph breaks on Return."
         ],
         [
-          "selection_change",
+          "editor_events",
           "u32",
-          [0, 1],
-          "Report the multiline editor's UTF-16 selection with its source text."
+          [0, 3],
+          "Report UTF-16 selection and source text (bit 0) or composition completion (bit 1), independently."
         ],
         [
           "content_sizing",
@@ -3024,7 +3041,7 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
+        "flags": "bit 0 trailing (0 = leading, 1 = trailing), bit 1 disabled, bit 2 detail placement for a field, bit 3 authored inputmode, bit 4 authored autocorrect, bit 5 passive readout, bit 6 bottom toolbar (header names the toolbar), bit 7 flexible space; results is the controlled direct child of the route or zero; spec is UTF-8 length-prefixed <tlen>:<title><slen>:<symbol><llen>:<accessibilityLabel>"
       }
     },
     {
@@ -3105,6 +3122,9 @@
           ],
           "0 platform default, otherwise kernel ObjectFit discriminant plus one"
         ],
+        ["volume", "f32", [0.0, 1.0]],
+        ["rate", "f32", [0.25, 4.0]],
+        ["position", "f32", "finite", "Seconds. Each new value seeks the player. -1 without a currentTime."],
         [
           "src",
           "str"
@@ -3154,7 +3174,7 @@
           "u32",
           [
             0,
-            36
+            37
           ],
           "0 none, otherwise 1 + index in kernel MATERIALS"
         ],
@@ -3195,6 +3215,12 @@
         [
           "tint_dark",
           "u32"
+        ],
+        [
+          "blur_radius",
+          "f32",
+          "finite_nonneg",
+          "progressive-blur maximum radius in points at the top; 0 draws no blur"
         ]
       ],
       "raises": {
@@ -3343,6 +3369,7 @@
     {
       "name": "Transform",
       "rows": "transforms",
+      "exclusive_arena": "positions",
       "feature": "native",
       "presented": false,
       "key": [
@@ -3501,12 +3528,13 @@
         ]
       ],
       "rules": {
-        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection and the node text for its accept list."
+        "flags": "bit 0 checked, bit 1 indeterminate, bit 2 has_range_bounds. Date and Time use bit 3 for min and bit 4 for max. Date counts whole days since 1970-01-01. Time counts whole minutes from midnight. File uses bit 5 for multiple selection, bit 6 for a cancel handler and the node text for its accept list. Switch uses bit 7 for a press handler."
       }
     },
     {
       "name": "Shortcut",
       "rows": "shortcuts",
+      "standalone": "shortcuts",
       "feature": "native",
       "presented": true,
       "key": [
@@ -3817,6 +3845,8 @@
     {
       "name": "AdvisoryTitle",
       "rows": "advisory_titles",
+      "standalone": "advisory",
+      "source": "UIKit builds with control hints publish aria-description on buttons (including projected tabs), pressables, links, switches, text fields and images. Other native builds publish title.",
       "feature": "native",
       "presented": true,
       "key": [
@@ -4349,7 +4379,7 @@
           "u32",
           [
             0,
-            11
+            27
           ]
         ],
         [
@@ -4358,7 +4388,7 @@
         ]
       ],
       "rules": {
-        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space."
+        "flags": "Bit 0 marks an explicit Tab rank, including zero. Bit 1 retains focus on a click. Bits 2 and 3 govern Return on descendants, with 0 for inheritance, 1 for platform handling and 2 for activation as with Space. Bit 4 marks a field with a `paste` handler."
       }
     },
     {
@@ -4632,6 +4662,18 @@
     {
       "name": "ControllerMargins",
       "rows": "controller_margins",
+      "native_fields": [
+        [
+          "ignores_bottom",
+          "u32",
+          [0, 1],
+          "A fitted route takes the container’s bottom edge independently of keyboard clearance (LLP 1123 D4)."
+        ],
+        ["additional_top", "f32"],
+        ["additional_right", "f32"],
+        ["additional_bottom", "f32"],
+        ["additional_left", "f32"]
+      ],
       "feature": "native",
       "presented": true,
       "key": [
@@ -4698,6 +4740,7 @@
     {
       "name": "MarkdownRuns",
       "rows": "markdown_runs",
+      "standalone": "markdown_labels",
       "feature": "native",
       "presented": true,
       "key": [
@@ -5174,9 +5217,35 @@
       "swift": "ExactSceneReplace",
       "sparse": true,
       "doc": "List row roots the engine paired (LLP 1078, LLP 1251.000): each created `node` may take the views of the removed `from`, and matching descendants in preorder take those of `from`'s (exact preorder match, or matching non-leaf skeleton with bounded optional leaf differences handled by the consumer's child subsequence walk; neither subtree holds a field). Complete for the revision: read it before the revision's removals and node records. Each `from` is a node the consumer holds and this revision removes, each `node` one it creates. A whole revision carries none; a reader that ignores it reads the revision as without it."
+    },
+    {
+      "name": "positions",
+      "feature": "native",
+      "rust": "Position",
+      "swift": "ExactScenePosition",
+      "sparse": true,
+      "doc": "Plain translations in ascending mounted node order. Zero clears the transform."
     }
   ],
   "records": [
+    {
+      "name": "Position",
+      "feature": "native",
+      "fields": [
+        [
+          "node",
+          "u32"
+        ],
+        [
+          "tx",
+          "f32"
+        ],
+        [
+          "ty",
+          "f32"
+        ]
+      ]
+    },
     {
       "name": "GradientStop",
       "fields": [
@@ -5456,6 +5525,7 @@
     },
     {
       "name": "MarkdownRun",
+      "standalone": "markdown_labels",
       "feature": "native",
       "fields": [
         [
@@ -5636,8 +5706,8 @@
       ]
     }
   ],
-  "core_version": 241,
-  "typography_version": 242,
+  "core_version": 309,
+  "typography_version": 311,
   "uikit_decoration": {
     "none": [],
     "underline": [
@@ -5653,8 +5723,11 @@
   },
   "audio_version_bit": 65536,
   "hatches_version_bit": 131072,
-  "native_version": 295,
-  "admission_version": 296,
+  "shortcuts_version_bit": 262144,
+  "advisory_version_bit": 524288,
+  "markdown_labels_version_bit": 1048576,
+  "native_version": 313,
+  "admission_version": 314,
   "field_traits": {
     "content": [
       [
@@ -6133,6 +6206,22 @@
     [
       "history-swipe",
       47
+    ],
+    [
+      "file-cancel",
+      48
+    ],
+    [
+      "paste",
+      49
+    ],
+    [
+      "marked-input",
+      50
+    ],
+    [
+      "composition-end",
+      51
     ]
   ],
   "geometry_events": [
@@ -6310,10 +6399,10 @@
       }
     ]
   },
-  "vector_version": 225,
-  "typography_vector_version": 226,
-  "native_vector_version": 297,
-  "admission_vector_version": 298,
+  "vector_version": 307,
+  "typography_vector_version": 308,
+  "native_vector_version": 315,
+  "admission_vector_version": 316,
   "vector_kinds": [
     {
       "name": "Svg",

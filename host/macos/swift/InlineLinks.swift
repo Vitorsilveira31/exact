@@ -10,6 +10,7 @@ struct MacInlineHits {
     size = view.bounds.size
     fragments.removeAll(keepingCapacity: true)
     guard let label = view.label, label.runs.hasLinks else { return [] }
+    let content = label.contentRect(view.bounds)
     let (lines, origins) = view.textLines(label, view.readerText(label))
     for (line, origin) in zip(lines, origins) {
       for run in CTLineGetGlyphRuns(line) as! [CTRun] where CTRunGetGlyphCount(run) > 0 {
@@ -22,7 +23,8 @@ struct MacInlineHits {
         let width = CTRunGetTypographicBounds(run, CFRange(), &ascent, &descent, nil)
         let rect = CGRect(
           x: origin.x + start.x, y: origin.y - ascent, width: width, height: ascent + descent)
-        fragments.append((rect.intersection(view.bounds), id))
+        let visible = rect.intersection(content)
+        if !visible.isEmpty { fragments.append((visible, id)) }
       }
     }
     return fragments

@@ -1,7 +1,10 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 #[cfg(any(windows, test))]
-fn app() -> Result<(exact_plan::Plan, exact_windows::LocalForm), String> {
+mod service;
+
+#[cfg(any(windows, test))]
+fn app() -> Result<(exact_plan::Plan, service::Session), String> {
     let plan =
         exact_plan::Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/local-chat.plan")))
             .map_err(|e| format!("Cannot load Local Chat: {e:?}"))?;
@@ -9,13 +12,12 @@ fn app() -> Result<(exact_plan::Plan, exact_windows::LocalForm), String> {
         url: "http://127.0.0.1:11434/api/tags".into(),
         manifest: include_str!("../../../apps/local-chat/app.json").into(),
     };
-    Ok((
-        plan,
-        exact_windows::LocalForm {
-            read,
-            post: "http://127.0.0.1:11434/api/chat".into(),
-        },
-    ))
+    let form = exact_windows::LocalForm {
+        read,
+        post: "http://127.0.0.1:11434/api/chat".into(),
+    };
+    let endpoint = service::Session::new(&plan, form)?;
+    Ok((plan, endpoint))
 }
 
 #[cfg(windows)]

@@ -41,7 +41,9 @@ import AppKit
       view.needsDisplay = true
       return
     }
-    let text = old ?? MacParagraph(frame: view.bounds)
+    let rect = view.label?.contentRect(view.bounds) ?? view.bounds
+    let text = old ?? MacParagraph(frame: rect)
+    if text.frame != rect { text.frame = rect }
     if old == nil {
       text.enabledTextCheckingTypes = 0
       text.drawsBackground = false

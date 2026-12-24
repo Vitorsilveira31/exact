@@ -1,6 +1,70 @@
 use super::*;
 use serde_json::json;
 
+pub(super) fn plist(identifier: &str, high_refresh: bool, multiple_scenes: bool) -> String {
+    let opts = publication::plist_options(
+        identifier,
+        "Hello",
+        high_refresh,
+        multiple_scenes,
+        Vec::new(),
+        &contract::Manifest::default(),
+    )
+    .unwrap();
+    exact_apple_stamp::plist::render_info_plist(&opts)
+}
+
+#[test]
+fn host_floor_comes_from_minos_not_the_sdk() {
+    use dev_host::linked_minimum;
+    for version in ["16.0", "17.0", "18.2.1"] {
+        let build = format!("  cmd LC_BUILD_VERSION\n    minos {version}\n      sdk 27.3");
+        assert_eq!(linked_minimum(&build).unwrap(), version);
+    }
+    for invalid in ["sdk 27.3", "minos unknown", "minos 16.0\nminos 17.0"] {
+        assert!(linked_minimum(invalid).is_err());
+    }
+}
+
+#[test]
+fn only_the_stamped_simulator_links_live_transport_and_gestures() {
+    use prebuilt::Recipe;
+    use ResidentKind::*;
+    let template = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let notes = contract::compile_path(&root().join("apps/notes/app.contract")).unwrap();
+    assert!(transport::should_link(true, false, &notes));
+    assert!(!transport::should_link(false, false, &notes));
+    let pack = Recipe::SIMULATOR_PACK;
+    assert_ne!(pack.cache_recipe(), Recipe::new(Core).cache_recipe());
+    assert!(pack.cache_recipe().contains(pack.rust_features().unwrap()));
+    assert!(!transport::should_link(true, false, &template));
+    for (recipe, live) in [
+        (pack, true),
+        (Recipe::new(Core), false),
+        (Recipe::new(Calls), false),
+        (Recipe::new(Canvas), false),
+        (Recipe::new(CanvasCalls), false),
+    ] {
+        assert_eq!(
+            transport::should_link(recipe.stampable, true, &template),
+            live
+        );
+        assert_eq!(
+            recipe.rust_features() == Some("exact-apple-session/gestures"),
+            live
+        );
+        let flags: Vec<_> = recipe.swift_defines().collect();
+        assert_eq!(flags.windows(2).any(|w| w == ["-D", "TRANSPORT"]), live);
+    }
+    let mut links = String::new();
+    swift_hooks::SwiftHooks {
+        resident: true,
+        ..Default::default()
+    }
+    .emit(&mut links);
+    assert!(links.contains("if argument(\"--host-socket\") != nil { return false }"));
+}
+
 #[test]
 fn manifest_launch_link_defaults_and_refuses_wrong_values() {
     for (manifest, expected) in [
@@ -239,9 +303,9 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
     assert_eq!(schema["properties"]["worlds"]["type"], "object");
 
     // Info.plist emits CADisableMinimumFrameDurationOnPhone ONLY when high_refresh is true.
-    let hello_plist = plist_for_world("org.exact.hello", false, false);
+    let hello_plist = plist("org.exact.hello", false, false);
     assert!(!hello_plist.contains("CADisableMinimumFrameDurationOnPhone"));
-    let world_plist = plist_for_world("org.exact.plant-life", false, true);
+    let world_plist = plist("org.exact.plant-life", true, false);
     assert!(world_plist.contains("<key>CADisableMinimumFrameDurationOnPhone</key><true/>"));
 
     // Info.plist registers a unique per-app URL scheme before the fallback `exact3` scheme
@@ -276,8 +340,7 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
 
     // LLP 1212.003 D2 / P9: UIApplicationSupportsMultipleScenes flips true ONLY on multi-window plans.
     assert!(hello_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><false/>"));
-    let multi_plist =
-        publication::plist_with_network("org.exact.notes", "Hello", false, false, true);
+    let multi_plist = plist("org.exact.notes", false, true);
     assert!(multi_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><true/>"));
 
     let hello_plan = contract::compile("component App\n  view\n    text \"Hello\"\n").unwrap();
@@ -299,27 +362,159 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
 }
 
 #[test]
-fn declared_ios_url_schemes_open_the_app_after_its_own() {
-    let manifest = |json| contract::Manifest {
+fn only_a_plan_that_can_request_a_uikit_scene_supports_several() {
+    let supports = |routed: bool, main: &str, child: &str| {
+        let routes = if routed {
+            "routes nav\n  home \"/\"\n    note \"/note\"\n"
+        } else {
+            ""
+        };
+        let source = format!(
+            "{routes}component App\n  state place = \"_blank\"\n  action open()\n    {}\n  action follow(url: string)\n    place = url\n  view\n    main {main}\n      {child}\n",
+            if child.starts_with("button") { "openWindow(\"/note\")" } else { "place = \"\"" },
+        );
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{source}\n{e:?}"));
+        publication::supports_multiple_scenes(&plan)
+    };
+    for (child, expected) in [
+        // The text of a call is not a call.
+        (r#"text "openWindow""#, false),
+        (r#"button "Open" press=open"#, true),
+        (r#"link "Note" href="/note""#, false),
+        (r#"link "Note" href="/note" target="""#, false),
+        (r#"link "Note" href="/note" target="_self""#, false),
+        (r#"link "Note" href="/note" target="_TOP""#, false),
+        // UIKit opens a named target in place.
+        (r#"link "Note" href="/note" target="editor""#, false),
+        (r#"link "Note" href="/note" target="_BLANK""#, true),
+        (r#"link "Note" href="/note" window="reuse""#, true),
+        (r#"link "Note" href="/note" target=place"#, true),
+        (r#"link "Note" href=place target="_blank""#, true),
+        // UIKit hands an external link to the system.
+        (
+            r#"link "Site" href="https://example.org/" target="_blank""#,
+            false,
+        ),
+        (
+            r#"link "Site" href="//example.org/" target="_blank""#,
+            false,
+        ),
+    ] {
+        assert_eq!(supports(true, "", child), expected, "{child}");
+    }
+    let blank = r#"link "Note" href="/note" target="_blank""#;
+    assert!(!supports(
+        true,
+        "navigationKey=`${top(nav).id}` navigate=follow",
+        blank
+    ));
+    // An app without routes has no second screen to open.
+    assert!(!supports(false, "", blank));
+}
+
+#[test]
+fn the_navigation_root_handles_links_in_shared_components() {
+    for (handler, opens) in [("navigate=follow", false), ("", true)] {
+        let source = format!(
+            r#"routes nav
+  home "/"
+  note "/note"
+component App
+  action follow(url: string)
+    nav = push(nav, url)
+  view
+    main navigationKey=`${{top(nav).id}}` {handler}
+      ReadNote()
+      ReadNote()
+component ReadNote
+  view
+    link "Read" href="/note" target="_blank"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        assert_eq!(publication::supports_multiple_scenes(&plan), opens);
+    }
+}
+
+fn linked_plist(json: serde_json::Value) -> Result<String> {
+    let manifest = contract::Manifest {
         json,
         ..contract::Manifest::default()
     };
-    let render = |json: serde_json::Value| {
-        let manifest = manifest(json);
-        let opts = publication::plist_options(
-            "org.exact.hello",
-            "Hello",
-            false,
-            false,
-            false,
-            Vec::new(),
-            &manifest,
-        )
-        .unwrap();
-        exact_apple_stamp::plist::render_info_plist(&opts)
+    let opts = publication::plist_options(
+        "org.exact.hello",
+        "Hello",
+        false,
+        false,
+        Vec::new(),
+        &manifest,
+    )?;
+    Ok(exact_apple_stamp::plist::render_info_plist(&opts))
+}
+
+#[test]
+fn seeded_linked_device_family_controls_ipad_orientations() {
+    let render = |family| {
+        linked_plist(json!({
+            "orientation": "portrait", "host": {"ios": {"deviceFamily": [family]}}
+        }))
+        .unwrap()
     };
+    let phone = render("iphone");
+    assert!(phone.contains("<key>UIDeviceFamily</key><array><integer>1</integer></array>"));
+    assert!(!phone.contains("UISupportedInterfaceOrientations~ipad"));
+    let tablet = render("ipad");
+    assert!(tablet.contains("<key>UIDeviceFamily</key><array><integer>2</integer></array>"));
+    assert!(tablet.contains("UISupportedInterfaceOrientations~ipad"));
+}
+
+#[test]
+fn seeded_linked_local_networking_respects_explicit_transport_settings() {
+    let render = |ios| linked_plist(json!({"host": {"ios": ios}})).unwrap();
+    let usage =
+        "<key>NSLocalNetworkUsageDescription</key><string>Sync music &amp; photos.</string>";
+    let local =
+        "<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>";
+    let plain = render(json!({}));
+    assert!(plain.contains(
+        "<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>"
+    ));
+    assert!(!plain.contains("NSAppTransportSecurity"));
+    assert!(!plain.contains("NSLocalNetworkUsageDescription"));
+    let implied = render(json!({"localNetworking": "Sync music & photos."}));
+    assert!(implied.contains(usage) && implied.contains(local));
+    let explicit = render(json!({"appTransportSecurity": {"allowsLocalNetworking": true}}));
+    assert!(explicit.contains(local));
+    assert!(!explicit.contains("NSLocalNetworkUsageDescription"));
+    let disabled = render(json!({
+        "localNetworking": "Sync music & photos.",
+        "appTransportSecurity": {"allowsLocalNetworking": false}
+    }));
+    assert!(disabled.contains(usage));
+    assert!(!disabled.contains("NSAppTransportSecurity"));
+    let overridden = render(json!({
+        "localNetworking": "Sync music & photos.",
+        "appTransportSecurity": {"allowsArbitraryLoads": true}
+    }));
+    assert!(overridden.contains(usage));
+    assert!(!overridden.contains("NSAllowsLocalNetworking"));
+    assert!(overridden.contains("<key>NSAllowsArbitraryLoads</key><true/>"));
+}
+
+#[test]
+fn seeded_linked_local_networking_refuses_invalid_plist_text() {
+    let error = linked_plist(json!({"host": {"ios": {"localNetworking": "Bad\u{1}"}}}))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("host.ios.localNetworking") && error.contains("U+0001"));
+}
+
+#[test]
+fn declared_ios_url_schemes_open_the_app_after_its_own() {
+    let render = |json| linked_plist(json).unwrap();
     // An app that declares no scheme of its own keeps exactly the Info.plist it had.
-    let plain = plist("org.exact.hello", false);
+    let plain = plist("org.exact.hello", false, false);
     assert_eq!(render(json!({})), plain);
     // open_url.schemes names other apps' schemes to open, never schemes this app answers.
     // The opener reads them back from LSApplicationQueriesSchemes, as in a stamped host.
@@ -337,4 +532,63 @@ fn declared_ios_url_schemes_open_the_app_after_its_own() {
         "{declared}"
     );
     assert_eq!(declared.matches("CFBundleURLTypes").count(), 1);
+}
+
+/// Compare the record with the evaluator's actual match arms or membership index.
+pub(super) fn check_expression_record(links: &str, bodies: &[Vec<u8>]) {
+    let (source, admits) = links.split_once("fn admits_body").unwrap();
+    if let Some(line) = admits.lines().find(|s| s.contains("bodies::contains")) {
+        let keys = bodies.iter().map(Vec::as_slice).collect();
+        let index = exact_core::vm::bodies::encode(&keys).unwrap();
+        let lookup = format!(
+            "exact_core::vm::bodies::contains::<{}>(&{:?}, b\"{}\", wire)",
+            index.hashed,
+            index.directory,
+            index.data.escape_ascii()
+        );
+        assert_eq!(line.trim(), lookup);
+        return;
+    }
+    assert!(admits.contains("linked(wire).is_some()"));
+    let indexed = source.contains("static BODIES:");
+    let mut arms = source
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.ends_with("&[") && !line.starts_with("static "));
+    for key in bodies {
+        let arm = if indexed {
+            format!("(b\"{}\", &[", key.escape_ascii())
+        } else if key.len() > 256 {
+            format!("_ if wire == b\"{}\" => Some(&[", key.escape_ascii())
+        } else {
+            format!("{key:?} => Some(&[")
+        };
+        assert_eq!(arms.next(), Some(arm.as_str()));
+    }
+    assert_eq!(arms.next(), None);
+}
+
+#[test]
+fn expression_record_matches_generated_links() {
+    use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+    let check = |plan: &exact_plan::Plan| {
+        let links = exact_core_link::emit_uikit(plan, false, false, false, false).unwrap();
+        let keys = delivery::linked_bodies(plan, false).unwrap();
+        check_expression_record(&links, &keys);
+        keys.len()
+    };
+    let text = contract::compile("component App:\n  view:\n    text \"hi\"\n").unwrap();
+    assert_eq!(check(&text), 0);
+    let mut builder = PlanBuilder::from_plan(text);
+    let number = builder.primitive(TypeKind::Number);
+    for i in 0..4097 {
+        let value = builder.constant(&Value::Number(i as f64));
+        builder.derive(&format!("n{i}"), number, value);
+    }
+    let mut plan = builder.finish().unwrap();
+    assert_eq!(check(&plan), 4098);
+    plan.derives.truncate(300);
+    assert_eq!(check(&plan), 301);
+    plan.derives.truncate(2);
+    assert_eq!(check(&plan), 3);
 }

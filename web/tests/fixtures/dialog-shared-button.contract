@@ -22,5 +22,5 @@ component App:
               column:
                 button press=reveal testId="open-two":
                   text label
-              dialog id="confirm" testId="confirmation":
+              dialog id="confirm" aria-label="Confirm" testId="confirmation":
                 text "Confirmation"

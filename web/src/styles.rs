@@ -7,6 +7,8 @@
 //! `web/tests/styles-browser.test.mjs`; its recorded verdicts are
 //! `web/tests/styles-chrome.json`.
 
+use crate::control_emission::{choose, when};
+use crate::events::Template;
 use contract_lower::{style_names::STYLE_NAMES, tags::AttrTarget};
 use cssparser::{Parser, ParserInput, Token};
 use exact_kernel_style::style::env::{Edge, InlineInset, Region, KEYBOARD_BOTTOM, LOCAL_PREFIX};
@@ -191,9 +193,12 @@ fn comparison_css(
     Ok(css)
 }
 
+// The browser lifts these elements out of a container that may have cleared its edges.
+const TOP_LAYER: &str = ":where(:modal,:popover-open)";
+
 pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, sheets: bool) {
     use std::fmt::Write;
-    write!(css, "{selector}{{").unwrap();
+    write!(css, "{selector},{TOP_LAYER}{{").unwrap();
     for edge in Edge::ALL.map(Edge::name) {
         write!(css, "{LOCAL_PREFIX}{edge}:env(safe-area-inset-{edge});").unwrap();
     }
@@ -223,9 +228,7 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
 fn inline_insets(css: &mut String, root: &str, selected: u32, sheets: bool) {
     use std::fmt::Write;
     let mut boundaries = root.to_string();
-    if sheets {
-        boundaries.push_str(",[data-route-modal][navigationpresentation=modal]");
-    }
+    boundaries.push_if(sheets, ",[data-route-modal][navigationpresentation=modal]");
     for style in [false, true] {
         for (dir, rtl) in [("ltr", 0), ("rtl", 1)] {
             let selector = if style {
@@ -237,7 +240,7 @@ fn inline_insets(css: &mut String, root: &str, selected: u32, sheets: bool) {
             write!(boundaries, ",{selector}").unwrap();
         }
     }
-    write!(css, ":where({boundaries}){{").unwrap();
+    write!(css, ":where({boundaries}),{TOP_LAYER}{{").unwrap();
     for source in std::iter::once(InlineInset::SafeArea).chain(Region::ALL.map(InlineInset::Region))
     {
         if selected & inline_bit(source) == 0 {
@@ -351,14 +354,24 @@ pub(crate) fn control_paint(
         Ok(None)
     };
     for look in plan.looks.iter() {
+        let site = look.node.0 as usize;
         let selector = match look.state {
             1 => ":hover",
             2 => ":focus-visible",
-            _ => return Err((look.node.0 as usize, "a supported control state".into())),
+            _ => return Err((site, "a supported control state".into())),
         };
+        // After a tap, a touch screen leaves `:hover` on the control until the next one.
+        let hover = when(selector == ":hover");
+        let open = hover("@media (any-hover:hover){");
+        census.control_paint.entry(site).or_default().push_str(open);
         for id in look.bindings.iter() {
-            paint(census, look.node.0 as usize, selector, plan.binding(id))?;
+            paint(census, site, selector, plan.binding(id))?;
         }
+        census
+            .control_paint
+            .entry(site)
+            .or_default()
+            .push_str(hover("}"));
     }
     for (site, node) in plan.view_nodes() {
         let mut slop = std::collections::BTreeMap::new();
@@ -388,8 +401,12 @@ pub(crate) fn control_paint(
                 }
             } else if super::props::dataset(&b) {
                 for (property, value) in
-                    crate::expr::dataset::surface_colors(plan, b.expr).map_err(|why| (site, why))?
+                    crate::expr::dataset::surface_parts(plan, b.expr).map_err(|why| (site, why))?
                 {
+                    if property == contract_lower::dataset::FRAME_SIZING {
+                        census.frame_sizing.record(plan, site, &node);
+                        continue;
+                    }
                     super::props::surface_paint(plan, census, site, b, property, value)
                         .map_err(|why| (site, why))?;
                 }
@@ -414,12 +431,32 @@ pub(crate) fn control_paint(
     Ok(())
 }
 
-/// SVG pattern tiles take geometry from XML length attributes.
-pub(crate) fn pattern_length(id: StyleId) -> bool {
+/// SVG tiles and filter regions take their bounds from XML attributes.
+pub(crate) fn svg_region(kind: exact_kernel_style::NodeType) -> bool {
+    use exact_kernel_style::NodeType::*;
+    matches!(kind, SvgPattern | SvgFilter | SvgFe)
+}
+
+pub(crate) fn region_length(id: StyleId) -> bool {
     matches!(
         id,
         StyleId::X | StyleId::Y | StyleId::Width | StyleId::Height
     )
+}
+
+pub(crate) fn region_value(
+    tag: &str,
+    style: &StyleProps,
+    id: StyleId,
+    plan: &crate::plan::Plan,
+) -> Result<String, String> {
+    // A numeric filter binding writes SVG user units on each update.
+    if tag != "pattern" && style.relative.get(id).is_none() {
+        if let RowValue::Dimension(Dimension::Points(n)) = style.get(id) {
+            return Ok(crate::css_sheet::fmt_css_num(n));
+        }
+    }
+    value(style, id, Printer::Length, plan)
 }
 
 pub(crate) fn node_styles(
@@ -451,7 +488,7 @@ pub(crate) fn node_styles(
         census.want(key.clone());
         if part(id).is_some()
             || census.pointer.supplies_default(site, id)
-            || (node.node_type == exact_kernel_style::NodeType::SvgPattern && pattern_length(id))
+            || (svg_region(node.node_type) && region_length(id))
         {
             census.record(key, "markup");
             continue;
@@ -474,6 +511,7 @@ pub(crate) fn node_styles(
             declaration(node.style, id, plan)
         };
         let declaration = match declaration {
+            Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
             Ok(css) => css,
             Err(reason) => {
                 let owner =
@@ -511,6 +549,7 @@ pub(crate) fn node_styles(
 /// Collected from cold elements and live templates for one publication.
 #[derive(Default)]
 pub(crate) struct LayoutDefaults {
+    pub(crate) markdown: crate::markup::Markers,
     heading: bool,
     button: bool,
     rule: bool,
@@ -545,25 +584,31 @@ impl LayoutDefaults {
     }
 
     pub fn css(&self) -> String {
-        let heading = if self.heading {
-            ":where([data-exact-layout=h]){margin-block:0}"
+        let mut css = String::new();
+        css.push_if(
+            self.heading,
+            ":where([data-exact-layout=h]){margin-block:0}",
+        );
+        css.push_if(
+            self.button,
+            ":where([data-exact-layout=b]){box-sizing:content-box}",
+        );
+        css.push_if(self.rule, ":where([data-exact-layout=r]){width:100%}");
+        css.push_if(self.markdown.outside, "[data-exact-layout=m]>li::marker{font-variant-numeric:inherit;color:color-mix(in srgb,currentColor 62%,transparent)}");
+        // An outside marker stays at the margin when the line is centred.
+        // Hang one marker on the line, sharing the item's existing counter.
+        if self.markdown.inside {
+            css.push_str(
+            "[data-exact-layout=i]{text-indent:-40px}\
+             [data-exact-layout=i]::marker{content:none}\
+             [data-exact-layout=i]>span:first-child{display:inline-block;text-align:end;width:40px;white-space:pre;text-indent:0;opacity:.62}\
+             [data-exact-layout=i]>span>[role=none]{display:inline list-item;counter-increment:list-item 0;list-style-position:inside}\
+             [data-exact-layout=i]>span>[role=none]::marker{font-variant-numeric:inherit}");
+        }
+        if css.is_empty() {
+            css
         } else {
-            ""
-        };
-        let button = if self.button {
-            ":where([data-exact-layout=b]){box-sizing:content-box}"
-        } else {
-            ""
-        };
-        let rule = if self.rule {
-            ":where([data-exact-layout=r]){width:100%}"
-        } else {
-            ""
-        };
-        if self.heading || self.button || self.rule {
-            format!("@layer{{{heading}{button}{rule}}}")
-        } else {
-            String::new()
+            format!("@layer{{{css}}}")
         }
     }
 }
@@ -649,6 +694,8 @@ pub(crate) enum Disposition {
     Print(Printer),
     /// Printing it would not reproduce what it does; the reason says what does.
     Behaviour(&'static str),
+    /// Accepted on ordinary elements without playback during the beta.
+    IgnoredMotion,
     /// Part of the declaration printed by another row.
     MergedInto(StyleId),
     /// Not printed yet; the reason says what printing it waits on.
@@ -691,7 +738,8 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionArea => Print(Keyword),
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
-        S::ExitAnimation | S::LayoutTransition | S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
+        S::ExitAnimation | S::LayoutTransition => IgnoredMotion,
+        S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
         S::HoverEffect | S::ScrollEdgeEffect | S::ScrollEdgeEffectHidden | S::SmartInvert | S::ContentTransition | S::GlassTint | S::TintAdjustment
@@ -773,9 +821,6 @@ pub(crate) const fn css_name(id: StyleId) -> &'static str {
         StyleId::TextStrokeWidth => return "-webkit-text-stroke-width",
         StyleId::TextStrokeColor => return "-webkit-text-stroke-color",
         StyleId::ColumnRuleWidth => return "column-rule-width",
-        StyleId::OutlineWidth => return "outline-width",
-        StyleId::OutlineOffset => return "outline-offset",
-        StyleId::OutlineColor => return "outline-color",
         _ => {}
     }
     // Resolve each row once at compile time. The first
@@ -818,13 +863,14 @@ pub(crate) fn unsupported(id: StyleId) -> String {
 }
 
 /// Row `id` of `style` as one declaration, `name:value;`. `plan` resolves a
-/// font stack. A row the table does not print is refused by name.
+/// font stack. Unsupported rows are refused by name.
 pub(crate) fn declaration(
     style: &StyleProps,
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    if matches!(disposition(id), Disposition::MergedInto(_)) {
+    use Disposition::{IgnoredMotion, MergedInto};
+    if matches!(disposition(id), MergedInto(_) | IgnoredMotion) {
         return Ok(String::new());
     }
     let Disposition::Print(printer) = disposition(id) else {
@@ -891,12 +937,7 @@ pub(crate) fn value(
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
     if !style.mask.has(id) {
-        return Ok(if id == StyleId::PressHaptic {
-            "none"
-        } else {
-            "unset"
-        }
-        .into());
+        return Ok(choose(id == StyleId::PressHaptic, "none", "unset").into());
     }
     if let Some((relative, value)) = style.relative.get(id) {
         let mut out = String::new();

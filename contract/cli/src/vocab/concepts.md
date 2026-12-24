@@ -255,9 +255,10 @@ component App
   over the screen is a sheet (`contract vocab modal`).
 - A fragment names a place on a screen, never another screen: `path("recipe", name) +
   "#steps"`, a `link href="#steps"` on the screen shown, or a deep link's `#steps` is the
-  same visit with `fragment(e) == "steps"`. Once the route's data has arrived each host
-  scrolls the route to its `id="steps"` (`top`, or no such id: its top; `logs` name a missing id); a
-  return by Back or a tab keeps its place. A test opens there with `at "/recipe/Ramen#steps"`.
+  same visit with `fragment(e) == "steps"`. A web session that reads `fragment(e)` looks
+  for `id="steps"` as content arrives. If the target is missing, a jump on the same visit
+  leaves the web page in place. Native hosts fall back to the top and log a missing id.
+  Back restores the reading position. A test opens there with `at "/recipe/Ramen#steps"`.
 - A welcome shown at first launch only is not a second route: the main screen is the root
   route and shows the welcome while a `persist` flag is unset (docs/recipes/first-launch.md).
   A stack's first visit keeps its root route: `replace` to another route is refused there.
@@ -689,8 +690,11 @@ component App
   `code` and `reason`. Add `refusal "error"` to try `error` second. An `api` sets a default
   that a source can override or clear with `refusal none`. Without a matching string,
   `code` is `"error"` and `reason` is `""`.
-- `failure(now)` can also report `offline`, `timeout`, `refused`, a GraphQL error
-  (`extensions.code` supplies `reason`) or `shape` for an answer outside the shape.
+- For a GraphQL error in a 2xx reply, check the first error's `extensions.code`,
+  then `extensions.errorCode`. The first nonempty string supplies both `code` and
+  `reason`. The same defaults apply if neither qualifies.
+- `failure(now)` can also report `offline`, `timeout`, `refused` or `shape` for an
+  answer outside the shape.
   Custom transforms, token refresh, pagination, and offline queues use named
   exports in `app.ts`, or Rust when TypeScript cannot express the work well.
 - A `send` may use one with `method "POST"` and `body json`; rename a field in a `derive`.
@@ -838,6 +842,12 @@ handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))
 the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
 the caller indents under the use, as `Card` does. Props are read-only.
 
+A `slot:` block can list bindings such as `groupValue = current` and `groupSelect = select`
+for matching `inject:` declarations in the default fill. Write the action parameter types
+in the group. A plain `slot` keeps only the caller's providers. A slot cannot replace a
+provider or a different component's slot binding. Nested uses of the same group read the
+nearest group.
+
 ```contract
 component App
   state chosen = ""
@@ -912,30 +922,34 @@ component App
 - `state name = value` is what actions write; `persist` keeps it across launches.
 - An action reads the state it started with: bind a value with `let` to read it after writing it.
 
-## stepper: a count with plus and minus (a number field)
+## stepper: an editable count with plus and minus buttons
 names: UIStepper, NSStepper, quantity, spin-button, increment, counter
 
-`input type="number"` with `min`, `max` and `step` is a field with the platform's stepper
-(UIStepper, NSStepper, the browser's spin buttons); the field stays editable;
-`appearance="textfield"` drops the stepper. A count 1-99:
+On iOS and macOS, `input type="number"` is an editable field without a stepper.
+Width, `min`, `max` and `step` do not add buttons.
+On the web, browsers may show spin buttons that change the value by `step`
+(default 1). Use `appearance="textfield"` to hide them.
+
+For steps of 5 without opening the keyboard, add buttons. Enable them
+only for multiples of 5 and stop at 5 and 30.
 
 ```contract
-component App
-  state qty = "1"
-  action edit(v: string)
-    qty = v
-  view
-    input type="number" min=1 max=99 value=qty input=edit aria-label="Quantity" testId="qty"
+component App:
+  state qty = "10"
+  derive n = match parseNumber(qty) { case some(v) => v, case none => 0 }
+  derive valid = n >= 5 && n <= 30 && n % 5 == 0
+  action adjust(by: number):
+    qty = `${n + by}`
+  view:
+    row gap=8:
+      button press=adjust(-5) disabled=(!valid || n == 5) aria-label="Decrease" testId="less":
+        text "−"
+      input bind=qty inputmode="numeric" aria-label="Quantity" testId="qty" flex=1 min-width=0
+      button press=adjust(5) disabled=(!valid || n == 30) aria-label="Increase" testId="more":
+        text "+"
 ```
 
-- The value is text, as any field's: a step is an `input` and a `change` with the new text, which a
-  derive parses with `parseNumber` (`number-field`).
-- A press adds `step` (1 unsaid), the value's unit: `step=50` for millilitres. A freely typed
-  amount has no stepper: a plain `input` with `inputmode`.
-- On iOS the stepper needs the field about 130 pt wide (`flex=1` in a row), else the field shows alone.
-- A test types the value (`type "qty" "5"`); `agent … layout qty` gives `native.stepper`'s
-  `increment` point, and `tap qty at <x> <y>` presses it.
-
+In a test, `tap "more"` changes 10 to 15.
 
 ## gradients: CSS backgrounds and masks
 names: background-image, mask-image, repeating-linear-gradient
@@ -1248,7 +1262,7 @@ component App
   a child (a `text`, an `image`).
 
 ## glass: Liquid Glass, a material or a blur behind a box
-names: Liquid Glass, liquid-glass, liquidGlass, material, materials, vibrancy, blur, frosted, UIVisualEffectView, UIGlassEffect, BlurView, GlassView, tintColor, glass tint, tinted glass, isInteractive, UIBlurEffect, dark blur, blur tint, blur intensity, intensity
+names: Liquid Glass, liquid-glass, liquidGlass, material, materials, vibrancy, blur, frosted, UIVisualEffectView, UIGlassEffect, BlurView, GlassView, tintColor, glass tint, tinted glass, isInteractive, UIBlurEffect, dark blur, blur tint, blur intensity, intensity, progressive blur, variable blur, fading blur
 
 Bars, tab bars, sheets and menus are the platform's, glass included: leave them unsaid. A
 surface of your own takes `backgroundMaterial`: `"glass"` or `"glass-clear"` is
@@ -1285,6 +1299,14 @@ component App
   box's own `background-color` is no way to do it, as each host differs: iOS paints it under
   the blur, so it colours what is blurred; the Mac's material covers it; the web and Linux
   paint it in place of the material's tint.
+- `backgroundMaterial="progressive-blur"` blurs what is behind the box most at its top edge and
+  not at all at its bottom, with no tint: a header that floats over a scrolling list.
+  `progressiveBlurRadius` is the blur at the top, a length as in `blur(16px)`, from 0 (none) to
+  100, and 16 when unset. iOS, Android 12 and later, and the web draw it; macOS and Linux refuse it, so choose a
+  uniform material there. System glass behind the box shows through it as a flat tint on iOS.
+  On the web the radius is a number or a choice between numbers, and the material goes on a box
+  around a control or image, not on the element itself. iOS and the web refuse it on a box that
+  scrolls: put it on a box around that one or over it.
 - A navigation bar's buttons share one glass capsule on iOS 26; `buttonStyle="glass"` on
   each gives it a capsule of its own (`contract vocab bar-buttons`).
 - `-exact-glass-tint="rgba(10,12,16,0.55)"` tints the glass itself (`UIGlassEffect.tintColor`);
@@ -1356,20 +1378,21 @@ Use `exact check web`, `exact check ios` or `exact check android` to check the a
 ## status-bar: the phone's status bar icons, and hiding the system bars
 names: status bar, statusbar, setStatusBarStyle, UIStatusBarStyle, preferredStatusBarStyle, system-bars-hidden, statusBarHidden, prefersStatusBarHidden, prefersHomeIndicatorAutoHidden, autoHideHomeIndicator, immersive
 
-`status-bar-style="light-content"` (light text, for a dark surface), `"dark-content"` or
-`"auto"` on any node, bound to state if it changes, sets the status bar on iOS and Android;
-of what the bar sits over, the declaration painted on top wins. `auto` follows the winner's
-scheme; no valid declaration follows the page's scheme. Android's navigation bar icons
-follow the page's scheme independently (LLP 1105 D7). Android's modal routes are covering
-pages, with no native sheet detent or transition completion; see host/android/README.md,
-Edge to edge. `status-bar-animation="fade"` fades a change on iOS alone. Other hosts ignore
-both properties.
+`status-bar-style="light-content"` requests light text on a dark surface.
+Use `"dark-content"` on a light surface or `"auto"` to follow the local
+colour scheme. Bind the value to state to change it with a header.
 
-`system-bars-hidden=true` (or `=toyOpen`) hides the status bar and auto-hides the home
-indicator on iOS, and hides the status and navigation bars on Android (a swipe from the edge
-shows them for a moment), while that node's screen is under them, resolved the same way: a
-`fullscreen` route's wins over the stack, a `medium` sheet's does not (iOS), and a
-descendant's `false` shows them again.
+On Android 11 and later, the last styled box painted at the status bar
+wins. On a page inside the safe area, the first row of content decides.
+The icons keep their contrast during predictive Back. Navigation icons
+follow the system theme, as do both bars on Android 10.
+
+On iOS, the top page controls the icons. A fullscreen presentation
+takes over from the stack. A medium sheet leaves the presenter in
+control. Two more options apply only on iOS (LLP 1105).
+`status-bar-animation="fade"` fades a change. `system-bars-hidden=true`
+requests status bar hiding and home indicator auto-hiding. A descendant’s
+`false` requests visibility.
 
 More: docs/contract-for-agents.md (`status-bar-style`, `system-bars-hidden`)
 
@@ -1446,45 +1469,32 @@ component App
 - Nothing moves the traffic lights or sets the row's height: the title bar is AppKit's.
 - More: docs/contract-grammar.md (lengths).
 
-## share: the share sheet, with a link, words, a file or a picture of an element
+## share: share text, a link or a picture of an element
 names: share-sheet, sharesheet, UIActivityViewController, NSSharingServicePicker, navigator.share, Share.share, Sharing.shareAsync, shareAsync, share-card, share-image, share-png
 
-`share(title=, text=, url=, files=)` opens the system share sheet with the Web Share API's
-arguments. Each `text`, `url` and file is its own item: the sheet's header counts them ("1
-Link and 1 Image") and every target receives all of them. Pass what the button names: a
-Share Card button the picture alone, a Share Link button the `url`. A `files` entry `"#id"`
-is a PNG of that element as drawn now, named by `title` (else by the id), so `title` names
-the file a person receives; `title` is otherwise the subject Mail takes.
+`share(title=, text=, url=, files=)` opens the system share sheet. Pass
+`text=` for a message or `url=` for a link. On iOS and macOS, each
+`"#id"` in `files=` shares a picture of that element as it appears on
+screen. The web rejects `files=`.
 
 ```contract
-type Page = {
-  canSharePictures: bool,
-}
-
-component App
-  state name = "untitled"
-  resource page = exactPage() as shape Page
-  action shareCard
-    share(title=`sample-${name}`, files=["#card"])
-  action shareLink
-    share(url=`https://example.com/p/${name}`)
-  view
-    column padding=16 gap=12
-      column id="card" padding=16 border-radius=12 background-color="#111111"
-        text name color="#ffffff"
-      if page.canSharePictures
-        button press=shareCard testId="share-card"
-          text "Share Card"
-      button press=shareLink testId="share-link"
-        text "Share Link"
+component App:
+  action shareCard:
+    share(title="Sample", files=["#card"])
+  action shareLink:
+    share(url="https://example.com/sample")
+  view:
+    column padding=16 gap=12:
+      column id="card" padding=16:
+        text "Sample"
+      button "Share Card" press=shareCard
+      button "Share Link" press=shareLink
 ```
 
-- The PNG above is `sample-untitled.png`, the one item in the sheet, as a ported app's
-  `Sharing.shareAsync(file)` shares it.
-- A picture is iOS's and the Mac's; the web refuses one by name, so offer it where
-  `exactPage().canSharePictures` holds. An `app:/` file needs the `fs.read` grant
-  (`contract vocab files-and-grants`).
-- More: docs/contract-grammar.md (host commands), LLP 1125 D12.
+On iOS and macOS, `exactPage().canShareFiles` is false even with an
+`fs.read` grant. The host check rejects a literal `app:/` path in
+`files=`. If a computed entry is a path, the host refuses the whole
+request at run time.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split
@@ -1809,8 +1819,10 @@ component NotFoundPage:
       h1("Missing")
 ```
 
-- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates,
-  collisions with literal routes or redirects, and values exceeding 4,096 per route / 16,384 per app.
+- The app can list up to 32,768 pages across all static `pages=` expressions.
+  One route can use the entire limit. Literal routes do not count.
+- Refuses impure expressions, invalid segments (`""`, `".."`, `"a/b"`), NFD case-folded duplicates
+  and collisions with literal routes or redirects.
 - Recorded builds with `--previous` enforce URL continuity (`web.url-continuity`): add a `redirect`
   before removing a previously published slug.
 

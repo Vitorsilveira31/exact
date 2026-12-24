@@ -71,6 +71,9 @@ extension ExactMacAppDelegate {
         abs(list.mainAxis().offset - 1200) < 1
       else { fatalError("lost list position \(list.mainAxis().offset)") }
     }
+    let symbol = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)!
+    let systemBack = NSButton(image: symbol, target: nil, action: nil).accessibilityLabel()!
+    precondition(systemBack == (expectsWorker ? "رجوع" : "戻る"), "system Back was \(systemBack)")
     for visit in 0..<2 {
       guard host.performAccessiblePress(find("open-30")!) else { fatalError("link refused") }
       until("conversation") {
@@ -192,6 +195,37 @@ extension ExactMacAppDelegate {
         }), item.isEnabled
       else { fatalError("missing native Back") }
       checkProjection("previous")
+      func checkBack(_ name: String) {
+        let items = window.toolbar!.items.filter { $0.itemIdentifier == item.itemIdentifier }
+        let toolbar = window.accessibilityChildren()?.compactMap { $0 as? NSAccessibilityProtocol }
+          .first { $0.accessibilityRole() == .toolbar }
+        let buttons = toolbar?.accessibilityChildren()?.compactMap {
+          $0 as? NSAccessibilityProtocol
+        }
+        .filter { $0.accessibilityRole() == .button }
+        guard items.count == 1, items.first === item, item.label == name,
+          item.image?.accessibilityDescription == name,
+          buttons?.map({ $0.accessibilityLabel() }) == [name]
+        else { fatalError("Expected one \(name), got \(items.map(\.label))") }
+      }
+      checkBack(systemBack)
+      func pixels(_ image: NSImage, _ direction: NSUserInterfaceLayoutDirection) -> Data {
+        let cg = image.cgImage(
+          forProposedRect: nil, context: nil,
+          hints: [.userInterfaceLayoutDirection: direction.rawValue])!
+        return cg.dataProvider!.data! as Data
+      }
+      let image = item.image!
+      precondition(pixels(image, .leftToRight) == pixels(symbol, .leftToRight))
+      precondition(pixels(image, .rightToLeft) == pixels(symbol, .rightToLeft))
+      precondition(pixels(image, .leftToRight) != pixels(image, .rightToLeft))
+      for ranked in [true, false] {
+        precondition(host.performAccessiblePress(find("reorder")!))
+        until("Back label") {
+          host.snapshot?.text(find("order")!) == (ranked ? "Ranked" : "Natural")
+        }
+        checkBack(ranked ? "Return to Library" : systemBack)
+      }
       let origin = pane.flippedDoc.convert(NSPoint.zero, to: nil).y
       guard let pause = find("pause"), let header = find("detail-header")
       else { fatalError("missing header") }
@@ -302,6 +336,37 @@ extension ExactMacAppDelegate {
       click(badge, "B", at: current)
       previous = current
     }
+    func checkBadgeScroll() {
+      guard let strip = mounted("earned") as? NSScrollView, let last = mounted("last-badge")
+      else { fatalError("missing badge strip or last item") }
+      var short = original
+      short.bottom += host.safeAreaRect.height - 196
+      host.additionalSafeAreaInsets = short
+      until("short badge strip") {
+        let rect = host.safeAreaRect
+        return rect.height == 196 && frame(strip).minY == rect.minY + 16
+          && frame(strip).maxY == frame(badge).minY - 20 && frame(badge).maxY == rect.maxY - 16
+      }
+      precondition(last.bounds.size == NSSize(width: 76, height: 76))
+      precondition(!last.visibleRect.intersects(last.bounds))
+      let area = frame(strip)
+      let point = host.convert(NSPoint(x: area.midX, y: area.midY), to: nil)
+      guard let hit = host.contentHit(at: point), hit.isDescendant(of: strip) else {
+        fatalError("map took the badge scroll")
+      }
+      let wheel = CGEvent(
+        scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -500, wheel2: 0,
+        wheel3: 0)!
+      hit.scrollWheel(with: NSEvent(cgEvent: wheel)!)
+      until("last earned badge") { last.visibleRect.contains(last.bounds) }
+      precondition(frame(strip) == area && frame(badge).maxY == host.safeAreaRect.maxY - 16)
+      click(surface, "M", at: NSPoint(x: area.minX - 16, y: area.midY))
+      host.additionalSafeAreaInsets = original
+      until("restored badge strip") {
+        frame(strip).height == 436 && frame(safe) == host.safeAreaRect
+      }
+    }
+    checkBadgeScroll()
     backToInbox(from: "badge")
     if !window.isKeyWindow { window.becomeKey() }
     func conversation() {
@@ -648,7 +713,7 @@ extension ExactMacAppDelegate {
     checkPresentation(host.performAccessiblePress(find("open-page")!))
     until("push within proof") { mounted("page")?.bounds.size == proofSize }
     checkPresentation(proof.isHidden && editor.isHidden && mounted("page")?.superview === pane)
-    checkPresentation(labels() == ["Back"] && appToolbarBack(host)?.id == find("proof-back"))
+    checkPresentation(labels() == [systemBack] && appToolbarBack(host)?.id == find("proof-back"))
     checkPresentation(host.performAccessiblePress(find("open-options")!))
     until("options over proof page") { mounted("options")?.window?.sheetParent === paneWindow }
     let options = mounted("options")!.window!
@@ -849,7 +914,7 @@ extension ExactMacAppDelegate {
     precondition(attached == pixel.frame, "wrong initial sheet origin")
     until("address allocation") { address.bounds.size == pane.bounds.size }
     precondition(editor.isHidden && editor.superview === pane)
-    precondition(labels().contains("Back"))
+    precondition(labels().contains(systemBack))
     let lock = mounted("lock")!
     precondition(paneWindow.makeFirstResponder(lock), "Lock focus refused")
     sendKey("j", code: 38, to: paneWindow)
@@ -983,7 +1048,7 @@ extension ExactMacAppDelegate {
     sendKey(" ", code: 49, to: paneWindow)
     until("disabled modal Back") { appToolbarBack(host)?.enabled == false }
     paneWindow.toolbar?.validateVisibleItems()
-    guard let item = paneWindow.toolbar?.items.first, item.label == "Back", !item.isEnabled,
+    guard let item = paneWindow.toolbar?.items.first, item.label == systemBack, !item.isEnabled,
       appToolbarBack(host)?.id == find("cancel"), !host.performNavigationBack()
     else { fatalError("disabled modal Back left the address picker") }
     precondition(host.performAccessiblePress(find("lock")!))

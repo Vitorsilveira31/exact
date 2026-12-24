@@ -45,11 +45,11 @@ component App:
       text selected testId="selection"
       text (failed(reply) ? "retry" : status) testId="status"
       text notified.toString() testId="notifications"
-      dialog id="first" closedby="any" cancel=cancelRequest close=dismissed:
+      dialog id="first" aria-label="Edit draft" closedby="any" cancel=cancelRequest close=dismissed:
         input aria-label="Draft" value=draft input=edit
         button "Guard" press=guardOnce testId="guard"
         button "Done" testId="done" command="close" commandfor="first"
         button "Save" press=save testId="save"
         button "Next" press=next testId="next"
-      dialog id="second":
+      dialog id="second" aria-label="Second":
         button "Finish" command="close" commandfor="second"

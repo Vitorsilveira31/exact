@@ -30,7 +30,7 @@ fn seeded_collection_calls_settle_once_even_if_the_worker_stops() {
 
     let (mut current, queue) = window();
     current.dispatch(vec![request(2), request(3)]);
-    late.give(Ok(Value::Bool(true)));
+    late.give(Ok(exact_plan::Value::Bool(true)));
     let mut failed = Vec::new();
     let mut drain = |calls: &mut CollectionCalls<_>| {
         calls.drain(|key, reply| {

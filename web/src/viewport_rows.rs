@@ -5,7 +5,7 @@ use super::{
     keyed, platform, platforms, topology, value, viewport_placeholder, viewport_size, Checked,
     Plan, VIEWPORT_PLACEHOLDER_REFUSAL,
 };
-use crate::control_emission::pick;
+use crate::control_emission::{choose, pick};
 use crate::events::Template;
 use exact_plan::TypeKind;
 use exact_plan_analysis::viewport_reads::Reads;
@@ -358,11 +358,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         "Array.isArray(v)&&v.length==={}&&{value_valid}",
         names.len()
     );
-    let inputs = if projected {
-        "(facts=platformFacts)"
-    } else {
-        "()"
-    };
+    let inputs = choose(projected, "(facts=platformFacts)", "()");
     Ok(format!(
         "{{platform:{{read:{inputs}=>[{body}],key:v=>{key},valid:v=>{validation}}},value:{initial},enabled:{enabled},pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}"
     ))
@@ -377,14 +373,13 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     let gated = gated_viewport(plan);
     let projected = projected_viewport(plan, read_fields, gated);
     let transactional_sample = projected && gated;
-    let replace = crate::active::events::replace_once;
     runtime.patch(
         "resources:resources.map(r=>({...r}))",
         "resources:resources.map(r=>({...r,...(r.platform?{platform:{...r.platform}}:{})}))",
     )?;
-    runtime.patch(
+    runtime.before(
         "if(hidden)return 'OwnerGone';if(entry.status!==",
-        "if(entry.platform)return platformDeliver(entry,reply);if(hidden)return 'OwnerGone';if(entry.status!==",
+        "if(entry.platform)return platformDeliver(entry,reply);",
     )?;
     // Replay the clock and its loaded catalog in one transaction, including on retry.
     let mut gates = String::from("function gates(){platformReplay();");
@@ -393,9 +388,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     }
     runtime.patch("function gates(){", &gates)?;
     if keyed(plan) {
-        runtime.patch(
-            "do{changed=false;",
-            "do{changed=false;for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
+        runtime.after("do{changed=false;", "for(const i of platformRows){const row=resources[i],before=row.enabled;platformGate(row,forced.has(i));if(row.enabled!==before)changed=true;}",
         )?;
     }
     let lists = crate::viewport_list::enabled(plan);
@@ -409,10 +402,10 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.patch("const saved=snapshot();", &save)?;
     }
     if transactional_sample {
-        runtime.patch("commitView();", "commitView();platformTurnFacts=undefined;")?;
-        runtime.patch(
+        runtime.after("commitView();", "platformTurnFacts=undefined;")?;
+        runtime.before(
             "putBack(saved);forced.clear();",
-            "platformTurnFacts=undefined;platformNeedsProjection=savedProjection;putBack(saved);forced.clear();",
+            "platformTurnFacts=undefined;platformNeedsProjection=savedProjection;",
         )?;
         runtime.push_str(
             "let platformNeedsProjection=false,platformSampling=false,platformTurnFacts;\n",
@@ -440,10 +433,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         } else {
             "snapshot()"
         };
-        let ranges = pick(
-            crate::viewport_list::enabled(plan),
-            "viewportRegions.clear();",
-        );
+        let ranges = pick(lists, "viewportRegions.clear();");
         let cached = pick(plan.facts.cache_journal.get(), "bindingCache.clear();regionCache.clear();if(typeof deriveCache!=='undefined')deriveCache.clear();");
         use std::fmt::Write;
         writeln!(runtime, "let platformBeforeAdoption={snapshot};function platformFirst(){{putBack(platformBeforeAdoption);platformBeforeAdoption=null;{ranges}{cached}platformSample(true);}}").unwrap();
@@ -487,11 +477,11 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.push_str(")return;platformFacts=facts;");
         runtime.push_if(gated, "platformNeedsProjection=false;");
     }
-    runtime.push_str(if scalar_resize {
-        PLATFORM_SAMPLE_SINGLE
-    } else {
-        PLATFORM_SAMPLE_ROWS
-    });
+    runtime.push_str(choose(
+        scalar_resize,
+        PLATFORM_SAMPLE_SINGLE,
+        PLATFORM_SAMPLE_ROWS,
+    ));
     // A shared carrier publishes a new value only when that row's key changes.
     // Replaying equal comparisons would dirty the row on a sibling's turn.
     runtime.push_if(!projected && !gated, "platformLatest.set(index,value);");
@@ -502,11 +492,11 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         runtime.push_str("platformAttempted.get(index)");
     }
     runtime.push_str(")values.push([index,value]);}if(first||values.length)");
-    runtime.push_if(projected && gated, "{platformSampling=true;try{");
+    runtime.push_if(transactional_sample, "{platformSampling=true;try{");
     runtime.push_str(
         "complete(platformCapability,{first,kind:'Platform',sequence:++platformSequence,values});",
     );
-    runtime.push_if(projected && gated, "}finally{platformSampling=false;}}");
+    runtime.push_if(transactional_sample, "}finally{platformSampling=false;}}");
     runtime.push_str("}\n");
     if topology.is_empty() {
         runtime.push_str(PLATFORM_CHANGED);
@@ -569,11 +559,11 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     } else {
         "commitView();"
     };
-    replace(
-        &runtime,
+    runtime.patch(
         "putBack(saved);forced.clear();",
         &format!("putBack(saved);prepared=view();{repaint}forced.clear();"),
-    )
+    )?;
+    Ok(runtime)
 }
 const PLATFORM_SAMPLE_COUNT: &str = "$work.viewportSamples=($work.viewportSamples||0)+1;";
 
@@ -613,7 +603,7 @@ fn platform_helpers(
     scalar_resize: bool,
 ) -> Checked<String> {
     let mut source = source.to_owned();
-    for (anchor, hook) in [
+    source.patch_all(&[
         (
             "/*platform.sample*/",
             pick(development && !projected, PLATFORM_SAMPLE_COUNT),
@@ -650,11 +640,11 @@ fn platform_helpers(
         ),
         (
             "/*platform.index-invalid*/",
-            if scalar_resize {
-                "v[0]!==platformRows[0]"
-            } else {
-                "!platformIndices.has(v[0])"
-            },
+            choose(
+                scalar_resize,
+                "v[0]!==platformRows[0]",
+                "!platformIndices.has(v[0])",
+            ),
         ),
         (
             "/*platform.replay*/",
@@ -672,9 +662,7 @@ fn platform_helpers(
                 "platformLatest.set(resources.indexOf(row),value);"
             },
         ),
-    ] {
-        source.patch(anchor, hook)?;
-    }
+    ])?;
     Ok(source)
 }
 // The latest validated platform observation survives a refused publication.

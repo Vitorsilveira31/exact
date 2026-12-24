@@ -1,8 +1,10 @@
 //! Hostless unit and W1 seeded failure tests for `hybrid_verify` (`LLP 1224.000` D3).
 
+use crate::game::check_platform_needed;
+pub(crate) use crate::hybrid_fixture::{build_zip, compile_android_plan_bytes, minimal_plan_bytes};
 use crate::hybrid_verify::{
-    check_cleartext, check_platform_needed, no_naga_symbols, no_wgsl_payload, resolve_expectations,
-    verify_hybrid_with, HybridExpectation, HybridTools, HybridVerifyOptions,
+    check_cleartext, no_naga_symbols, no_wgsl_payload, resolve_expectations, verify_hybrid_with,
+    HybridExpectation, HybridTools, HybridVerifyOptions,
 };
 use crate::tests::elf;
 use crate::world_table::WorldPackage;
@@ -169,87 +171,6 @@ pub(crate) fn valid_shader_bundle() -> Vec<u8> {
     out
 }
 
-pub(crate) fn build_zip(entries: &[(&str, &[u8], u16)], signed: bool) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut records = Vec::new();
-    for &(name, data, method) in entries {
-        let offset = out.len() as u32;
-        out.extend_from_slice(b"PK\x03\x04");
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&method.to_le_bytes());
-        out.extend_from_slice(&[0u8; 8]);
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(data);
-
-        let mut central = Vec::new();
-        central.extend_from_slice(b"PK\x01\x02");
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&method.to_le_bytes());
-        central.extend_from_slice(&[0u8; 8]);
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u32.to_le_bytes());
-        central.extend_from_slice(&offset.to_le_bytes());
-        central.extend_from_slice(name.as_bytes());
-        records.push(central);
-    }
-    if signed {
-        let block_size = 32u64;
-        out.extend_from_slice(&block_size.to_le_bytes());
-        out.extend_from_slice(&[0u8; 8]);
-        out.extend_from_slice(&block_size.to_le_bytes());
-        out.extend_from_slice(b"APK Sig Block 42");
-    }
-    let cd_offset = out.len() as u32;
-    let cd_start = out.len();
-    for rec in &records {
-        out.extend_from_slice(rec);
-    }
-    let cd_size = (out.len() - cd_start) as u32;
-    out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
-    out.extend_from_slice(&(records.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(records.len() as u16).to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
-}
-
-pub(crate) fn compile_android_plan_bytes(source: &str) -> Vec<u8> {
-    let dir = tempfile::tempdir().unwrap();
-    let entry = dir.path().join("app.contract");
-    std::fs::write(&entry, source).unwrap();
-    std::fs::write(
-        dir.path().join("app.json"),
-        r#"{"app":{"id":"com.exact.test","name":"Test"}}"#,
-    )
-    .unwrap();
-    match contract::compile_path_ported_for_target(&entry, "android").unwrap() {
-        contract::PortCompiled::Ordinary(plan, _) => plan.encode(),
-        contract::PortCompiled::Collection(_) => panic!("expected ordinary plan"),
-    }
-}
-
-pub(crate) fn minimal_plan_bytes() -> &'static [u8] {
-    static PLAN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    PLAN.get_or_init(|| {
-        compile_android_plan_bytes("component App:\n  view:\n    main:\n      text(\"Hello\")\n")
-    })
-    .as_slice()
-}
-
 #[test]
 fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
     let so = elf(PAGE);
@@ -281,8 +202,27 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
     assert!(verify(overflow, minimal_plan_bytes())
         .unwrap_err()
         .contains("SceneOverflowIndex"));
+    let cards = r#"component App:
+  view:
+    scroll overflow-x="auto" overflow-y="hidden":
+      row gap=12:
+        for label in ["One", "Two", "Three", "Four"] key=label:
+          column width=240 height=100 flex-shrink=0:
+            text label
+"#;
+    let list = r#"component App:
+  view:
+    list listStyle="none":
+      for label in ["One", "Two"] key=label:
+        text label
+"#;
     let reveal = include_str!("../../../engine/core-engine/tests/fixtures/nested-reveal.contract");
-    verify(overflow, &compile_android_plan_bytes(reveal)).unwrap();
+    for source in [cards, list, reveal] {
+        let plan = compile_android_plan_bytes(source);
+        let missing = verify("Lexact/android/ExactActivity;", &plan).unwrap_err();
+        assert!(missing.contains("SceneOverflowIndex"), "{missing}");
+        verify("Lexact/android/SceneOverflowIndex;", &plan).unwrap();
+    }
     let sizes = verify("Lexact/android/ExactActivity;", minimal_plan_bytes()).unwrap();
     assert_eq!(sizes.surface_library, 0);
     assert_eq!(sizes.shaders, 0);
@@ -322,7 +262,7 @@ fn hybrid_verify_accepts_plain_and_asset_backed_world_apks() {
 }
 
 #[test]
-fn hybrid_verify_app_json_normalizes_hyphens_and_respects_package_override() {
+fn hybrid_verify_package_override_preserves_the_declared_world_and_minimum() {
     let dir = tempfile::tempdir().unwrap();
     let mut manifest = serde_json::json!({
         "app": {"id":"org.exact3.plant-life", "name":"Plant Life"},
@@ -350,6 +290,23 @@ fn hybrid_verify_app_json_normalizes_hyphens_and_respects_package_override() {
     let exp_override = resolve(&manifest, Some("com.custom.plant-demo".into())).unwrap();
     assert_eq!(exp_override.package, "com.custom.plant_demo");
     assert_eq!(exp_override.world, exp.world);
+
+    manifest["host"]["android"]["minSdkVersion"] = 33.into();
+    assert_eq!(resolve(&manifest, None).unwrap().min_sdk, 33);
+    for bad in [30, 34] {
+        manifest["host"]["android"]["minSdkVersion"] = bad.into();
+        assert!(resolve(&manifest, None).unwrap_err().contains("33"));
+    }
+    manifest["host"]["android"]["minSdkVersion"] = 30.into();
+    manifest.as_object_mut().unwrap().remove("worlds");
+    let plain = resolve(&manifest, Some("org.example.override".into())).unwrap();
+    assert_eq!(plain.min_sdk, 30);
+    for bad in ["28", "37", "30.5", "null", "true", r#""30""#] {
+        manifest["host"]["android"]["minSdkVersion"] = serde_json::from_str(bad).unwrap();
+        assert!(resolve(&manifest, None)
+            .unwrap_err()
+            .contains("host.android.minSdkVersion"));
+    }
 
     for bad in [
         serde_json::json!({"id":"org.bad"}),
@@ -1170,137 +1127,79 @@ fn seeded_hybrid_verify_admits_uncompressed_videos_and_refuses_compressed_or_ove
 fn seeded_hybrid_verify_validates_launch_exls_and_enforces_p9_1240_002() {
     let so = elf(PAGE);
     let dex = minimal_dex("Lexact/android/ExactActivity;");
-    let plan = minimal_plan_bytes();
+    let plan = compile_android_plan_bytes(
+        r#"type Item = { id: string }
+source list() -> Item[]:
+  url "https://example.test/items"
+source saved() -> Item[]:
+  url "https://example.test/saved"
+component App:
+  resource items = list() as shape Item[] else empty()
+  resource favorites = saved() as shape Item[] else empty()
+  view:
+    text "ok"
+"#,
+    );
     let exp = HybridExpectation {
         package: "com.exact.shop".into(),
         world: None,
         min_sdk: 29,
         allow_cleartext: false,
     };
-    let valid_exls = exact_loader::exls::encode(&exact_loader::exls::ExlsManifest {
-        flags: 0,
-        plan_sha256_prefix: exact_loader::exls::sha256_prefix_8(plan),
-        pre_url_rows: vec![exact_loader::exls::ExlsRow {
-            method: "POST".into(),
-            url: "https://shop.example/api".into(),
-            headers: vec![("Content-Type".into(), "application/json".into())],
-            body: br#"{"query":"query Home{id}"}"#.to_vec(),
-        }],
-    })
-    .unwrap();
-    let ok_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
+    let verify = |plan: &[u8], method, asset: Option<(&[u8], u16)>| {
+        let mut entries = vec![
+            ("AndroidManifest.xml", &b"manifest"[..], 0),
             ("resources.arsc", b"res", 0),
             ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &valid_exls, 0),
+            ("assets/app.plan", plan, method),
             ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
+        ];
+        if let Some((bytes, compression)) = asset {
+            entries.push(("assets/launch.exls", bytes, compression));
+        }
+        verify_hybrid_with(
+            &build_zip(&entries, true),
+            &HybridVerifyOptions::default(),
+            &exp,
+            &MockTools::plain(&exp.package, false),
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let decoded = exact_plan::Plan::decode(&plan).unwrap();
+    let stage = crate::windows_host::stage(dir.path(), dir.path(), &decoded).unwrap();
+    let valid = std::fs::read(stage.join("assets/launch.exls")).unwrap();
+    assert_eq!(
+        Some(&valid),
+        exact_loader::exls::encode_for_plan(&plan).as_ref()
     );
-    verify_hybrid_with(
-        &ok_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .expect("valid uncompressed EXLS matching app.plan must pass");
+    let mut manifest = exact_loader::exls::decode(&valid, Some(&plan), false).unwrap();
+    assert_eq!(manifest.pre_url_rows.len(), 2);
+    verify(&plan, 0, Some((&valid, 0))).unwrap();
+    verify(minimal_plan_bytes(), 0, None).unwrap();
 
-    // Seed 1: mismatched plan digest (stale EXLS) refused!
-    let other_plan =
-        compile_android_plan_bytes("component App:\n  view:\n    main:\n      text(\"Other\")\n");
-    let stale_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", &other_plan, 0),
-            ("assets/launch.exls", &valid_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &stale_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(minimal_plan_bytes(), 0, Some((&valid, 0))).unwrap_err();
     assert!(err.contains("exls.plan-digest"), "{err}");
-
-    // Seed 2: empty EXLS (zero rows, P9 violation) refused!
-    let empty_exls = exact_loader::exls::encode(&exact_loader::exls::ExlsManifest {
-        flags: 0,
-        plan_sha256_prefix: exact_loader::exls::sha256_prefix_8(plan),
-        pre_url_rows: vec![],
-    })
-    .unwrap();
-    let empty_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &empty_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &empty_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
-    assert!(err.contains("zero launch rows"), "{err}");
-
-    // Seed 3: compressed EXLS (method != 0) refused!
-    let comp_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", plan, 0),
-            ("assets/launch.exls", &valid_exls, 8),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &comp_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(&plan, 0, Some((&valid, 8))).unwrap_err();
     assert!(err.contains("uncompressed"), "{err}");
-
-    // Seed 4: compressed app.plan (method != 0) must be refused instead of bypassing exls.plan-digest!
-    let comp_plan_apk = build_zip(
-        &[
-            ("AndroidManifest.xml", b"manifest", 0),
-            ("resources.arsc", b"res", 0),
-            ("classes.dex", &dex, 0),
-            ("assets/app.plan", b"TAMPERED-PLAN", 8),
-            ("assets/launch.exls", &valid_exls, 0),
-            ("lib/arm64-v8a/libexact_android.so", &so, 0),
-        ],
-        true,
-    );
-    let err = verify_hybrid_with(
-        &comp_plan_apk,
-        &HybridVerifyOptions::default(),
-        &exp,
-        &MockTools::plain("com.exact.shop", false),
-    )
-    .unwrap_err();
+    let err = verify(b"TAMPERED-PLAN", 8, Some((&valid, 0))).unwrap_err();
     assert!(
         err.contains("assets/app.plan") && err.contains("uncompressed"),
         "{err}"
     );
+
+    manifest.pre_url_rows.pop();
+    let partial = exact_loader::exls::encode(&manifest).unwrap();
+    let err = verify(&plan, 0, Some((&partial, 0))).unwrap_err();
+    assert!(err.contains("missing launch rows"), "{err}");
+    manifest.pre_url_rows.clear();
+    let empty = exact_loader::exls::encode(&manifest).unwrap();
+    let err = verify(&plan, 0, Some((&empty, 0))).unwrap_err();
+    assert!(err.contains("zero launch rows"), "{err}");
+    manifest.flags |= exact_loader::exls::EXLS_FLAG_HAS_ROUTE_DEPENDENT;
+    let marker = exact_loader::exls::encode(&manifest).unwrap();
+    verify(&plan, 0, Some((&marker, 0))).unwrap();
+    let err = verify(&plan, 0, None).unwrap_err();
+    assert!(err.contains("missing assets/launch.exls"), "{err}");
 }
 
 #[test]
@@ -1492,3 +1391,47 @@ fn seeded_hybrid_verify_admits_uncompressed_fonts_and_refuses_compressed_or_empt
 mod dynamic_colour_tests;
 #[path = "hybrid_verify_path_tests.rs"]
 mod project_path_tests;
+
+#[test]
+fn hybrid_entry_diagnostics() {
+    let expected = plant_life_expectation();
+    let tools = MockTools::world(&expected.package, false);
+    let refusal = |name, data: &[u8], method, descriptor| {
+        let entry = (name, data, method);
+        let apk = crate::tests::zip(&[entry; 4], true, descriptor);
+        verify_hybrid_with(&apk, &HybridVerifyOptions::default(), &expected, &tools).unwrap_err()
+    };
+    let manifest = "AndroidManifest.xml";
+    assert_eq!(
+        refusal(manifest, b"xml", 0, Some(manifest)),
+        "hybrid APK ZIP data descriptors are unsupported; rebuild with the SDK pipeline"
+    );
+    for (name, error) in [
+        (
+            "resources.arsc",
+            "resources.arsc must be stored uncompressed",
+        ),
+        (
+            "assets/ExactResources.json",
+            "ExactResources.json must be uncompressed",
+        ),
+        (
+            "assets/world.name",
+            "assets/world.name must be stored uncompressed",
+        ),
+        (
+            "assets/ExactModules.json",
+            "assets/ExactModules.json must be nonempty and stored uncompressed",
+        ),
+    ] {
+        assert_eq!(refusal(name, b"data", 8, None), error);
+    }
+    assert_eq!(
+        refusal("assets/ExactModules.json", b"", 0, None),
+        "assets/ExactModules.json must be nonempty and stored uncompressed"
+    );
+    assert_eq!(
+        refusal("assets/launch.exls", b"", 0, None),
+        "assets/launch.exls is empty (violates P9)"
+    );
+}

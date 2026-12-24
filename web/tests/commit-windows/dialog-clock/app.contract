@@ -31,7 +31,7 @@ component App:
         text "Repaint"
       if editor:
         input input=edit value=draft aria-label="Draft" testId="editor"
-      dialog id="dialog" testId="dialog":
+      dialog id="dialog" aria-label="Focus" testId="dialog":
         input focus=focusDialog autofocus=true aria-label="Dialog focus" testId="child"
       text `${focused}` testId="focused"
       text `${beats}` testId="beats"

@@ -18,11 +18,32 @@ impl LayoutJob {
     > {
         Box::pin(async move {
             finished!(self, "txn_revalidate_roots", "turn");
+            self.state.placed.get_mut().clear();
             self.state.txn.validating = true;
             let result = self.validate(roots, slices).await;
             self.state.txn.validating = false;
             result
         })
+    }
+
+    /// Queues the box `above` that asked `node`, whose answer may be another now.
+    async fn queue_above(
+        &mut self,
+        (depth, node): (usize, NodeKey),
+        above: NodeKey,
+        heap: &mut BinaryHeap<(usize, NodeKey)>,
+        slices: &LayoutCheckpoints,
+    ) {
+        self.child_changed(node);
+        self.touch_local_with_undo(above);
+        if self.state.txn.scratch_queued.insert(above) {
+            let depth = if self.tree.parent(node) == Some(above) {
+                depth - 1
+            } else {
+                self.depth_of(above, slices).await
+            };
+            heap.push((depth, above));
+        }
     }
 
     async fn validate(
@@ -47,16 +68,19 @@ impl LayoutJob {
             if !self.tree.contains(r) {
                 continue;
             }
-            let deps = self.tree.deps(r);
-            let hints = self.tree.hints(r);
-            let mut root_space = space.clone();
-            root_space.layout_root = true;
-            let space_id = self.state.arena.intern_space_for(&root_space, deps, hints);
             let changed = match self.state.accepted_roots.get(&r) {
                 None => true,
-                Some(&(old_space, old_solver, _)) => old_space != space_id || old_solver != solver,
+                Some(&(old_space, old_solver, _)) => {
+                    if old_solver != solver {
+                        true
+                    } else {
+                        let mut root_space = *space;
+                        root_space.layout_root = true;
+                        root_space.normalize_in_place(self.tree.deps(r), self.tree.hints(r));
+                        self.state.arena.space(old_space) != root_space
+                    }
+                }
             };
-            self.state.arena.release_space(space_id);
             if changed {
                 self.state.txn.mark_dirty(r);
             }
@@ -67,76 +91,96 @@ impl LayoutJob {
         self.ensure_txn_turn();
         let mut heap = core::mem::take(&mut self.state.txn.scratch_heap);
         heap.clear();
-        // The queue takes its room once, a place for each edited box, so a box queued
-        // moves none before it.
-        heap.reserve(self.state.txn.dirty.len());
-        // The edited boxes are read from the last: the queue orders them by depth and
-        // box, whatever order they enter it in.
         // Only a turn of distinct source replacements has a saved source for each
         // dirty node in the same order. A repeated post or another edit takes the full path.
         let posts =
             !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
-        while let Some(node) = self.state.txn.dirty.pop() {
-            if self.state.txn.dirty.len() % 32 == 0 {
-                slices.charge().await;
-            }
-            if !self.tree.contains(node) {
-                continue;
-            }
-            if posts && self.isolates(node, slices).await {
-                let leaves = self.tree.leaves.as_ref().unwrap();
-                let old = leaves.saved(self.state.txn.dirty.len());
-                if let Some(size) = old.text_offer(None).map_err(LayoutRefusal::Leaf)? {
-                    slices.charge().await;
-                    let new = self.tree.measured_leaf(node).unwrap();
-                    if new.text_offer(Some(size[0])).map_err(LayoutRefusal::Leaf)? == Some(size) {
-                        continue;
-                    }
+        self.state.txn.walked = None;
+        let mut single_root = None;
+        let mut resized = false;
+        if self.state.txn.dirty.len() == 1 && !posts {
+            let node = self.state.txn.dirty.pop().unwrap();
+            if self.tree.contains(node) {
+                if roots.iter().any(|(r, ..)| *r == node) {
+                    single_root = Some(node);
+                    resized = self.tree.parent(node).is_none()
+                        && self.state.accepted_roots.contains_key(&node)
+                        && !self.state.deferred.roots.contains(&node);
+                } else if self.state.txn.scratch_queued.insert(node) {
+                    let depth = self.depth_of(node, slices).await;
+                    heap.push((depth, node));
                 }
             }
-            // A newly mounted child has no accepted question to revalidate.
-            // Its dirty parent will ask for the first answer in source order.
-            if self.state.txn.inserted(node)
-                && self.tree.epoch(node) == self.tree.turn()
-                && self.state.caches.observation(&node).is_none()
-                && self.tree.parent(node).is_some_and(|p| {
-                    self.state.txn.dirty_set.contains(&p) && self.tree.epoch(p) == self.tree.turn()
-                })
-                && !roots.iter().any(|(r, ..)| *r == node)
-            {
-                continue;
-            }
-            // Every push marks the node for the whole flush, even after it
-            // leaves the heap. Rollback or retirement clears abandoned marks.
-            if self.state.txn.scratch_queued.insert(node) {
-                let depth = self.depth_of(node, slices).await;
-                heap.push((depth, node));
+        } else {
+            // The queue takes its room once, a place for each edited box, so a box queued
+            // moves none before it.
+            heap.reserve(self.state.txn.dirty.len());
+            // The edited boxes are read from the last: the queue orders them by depth and
+            // box, whatever order they enter it in.
+            while let Some(node) = self.state.txn.dirty.pop() {
+                if self.state.txn.dirty.len() % 32 == 0 {
+                    slices.charge().await;
+                }
+                if !self.tree.contains(node) {
+                    continue;
+                }
+                if posts && self.isolates(node, slices).await {
+                    self.state.txn.walked = Some(node);
+                    let leaves = self.tree.leaves.as_ref().unwrap();
+                    let old = leaves.saved(self.state.txn.dirty.len());
+                    if let Some(size) = old.text_offer(None).map_err(LayoutRefusal::Leaf)? {
+                        slices.charge().await;
+                        let new = self.tree.measured_leaf(node).unwrap();
+                        if new.text_offer(Some(size[0])).map_err(LayoutRefusal::Leaf)? == Some(size)
+                        {
+                            continue;
+                        }
+                    }
+                }
+                // A newly mounted child has no accepted question to revalidate.
+                // Its dirty parent will ask for the first answer in source order.
+                if self.state.txn.inserted(node)
+                    && self.tree.epoch(node) == self.tree.turn()
+                    && self.state.caches.observation(&node).is_none()
+                    && self.tree.parent(node).is_some_and(|p| {
+                        self.state.txn.dirty_set.contains(&p)
+                            && self.tree.epoch(p) == self.tree.turn()
+                    })
+                    && !roots.iter().any(|(r, ..)| *r == node)
+                {
+                    continue;
+                }
+                // Every push marks the node for the whole flush, even after it
+                // leaves the heap. Rollback or retirement clears abandoned marks.
+                if self.state.txn.scratch_queued.insert(node) {
+                    let depth = self.depth_of(node, slices).await;
+                    heap.push((depth, node));
+                }
             }
         }
         self.state.txn.dirty_set.reclaim(&self.state.arena);
         let result: Result<(), LayoutRefusal> = async {
-            while let Some((_, node)) = heap.pop() {
+            while let Some((depth, node)) = single_root.take().map(|n| (0, n)).or_else(|| heap.pop()) {
                 slices.charge().await;
+                let walked_here = self.state.txn.walked.take() == Some(node);
                 if !self.tree.contains(node) {
                     continue;
                 }
                 // If this node is a root:
-                if let Some((_, space, solver)) = roots.iter().find(|(k, ..)| *k == node) {
+                if let Some(&(_, ref space, solver)) = roots.iter().find(|(k, ..)| *k == node) {
                     self.touch_local_with_undo(node);
                     let old_root = self.state.accepted_roots.get(&node).map(|&(_, _, f)| f);
-                    let mut root_space = space.clone();
-                    root_space.layout_root = true;
-                    let solver = *solver;
-                    let new_frag = match self
-                        .run_isolated(
-                            node,
-                            solver,
-                            QuestionKind::Layout(root_space.clone()),
-                            slices,
-                            &mut out,
-                        )
-                        .await?
-                    {
+                    let root_space = || ConstraintSpace {
+                        layout_root: true,
+                        ..*space
+                    };
+                    self.state.deferred.collecting = resized.then_some(node);
+                    let kind = QuestionKind::Layout(root_space());
+                    let answer = self
+                        .run_isolated(node, solver, kind, None, slices, &mut out)
+                        .await;
+                    self.state.deferred.collecting = None;
+                    let new_frag = match answer? {
                         FrameAnswer::Layout(id) => id,
                         FrameAnswer::Intrinsic(_) => unreachable!(),
                     };
@@ -149,16 +193,25 @@ impl LayoutJob {
                         new_frag,
                         &self.state.patched_live,
                         &self.state.patched_above,
+                        resized,
                         slices,
                     )
                     .await;
-                    consumed.push(node);
-                    self.consume_patched_live(consumed, slices).await;
-                    let space_id = self.state.arena.intern_space_for(
-                        &root_space,
-                        self.tree.deps(node),
-                        self.tree.hints(node),
-                    );
+                    if !self.state.patched_live.is_empty() {
+                        consumed.push(node);
+                        self.consume_patched_live(consumed, slices).await;
+                    }
+                    let space_id = if !self.tree.has_measured_leaf(node)
+                        && !(solver == Solver::Grid && space.available[1] == Available::MinContent)
+                    {
+                        self.state.arena.retain_fragment_space(new_frag)
+                    } else {
+                        self.state.arena.intern_space_for(
+                            &root_space(),
+                            self.tree.deps(node),
+                            self.tree.hints(node),
+                        )
+                    };
                     self.save_accepted_root_for_txn(node);
                     self.state.arena.retain(new_frag);
                     if let Some((old_s, _, old_f)) = self
@@ -176,15 +229,7 @@ impl LayoutJob {
                             self.state.arena.release(old);
                         }
                     }
-                    self.record_observation(
-                        None,
-                        node,
-                        solver,
-                        CacheInput::Box(CacheKind::Layout, space_id, self.tree.epoch(node)),
-                        FrameAnswer::Layout(new_frag),
-                        (self.state.last_root_run_serial != 0)
-                            .then_some(self.state.last_root_run_serial),
-                    );
+                    self.record_root(node, solver, space_id, new_frag);
                     out.receive(heap.len(), (node, true, receipt));
                     continue;
                 }
@@ -192,36 +237,37 @@ impl LayoutJob {
                 // Non-root node: check if we can revalidate in isolation at this boundary.
                 let isolated = self.state.caches.observation(&node).and_then(|obs| {
                     let parent = obs.parent()?;
-                    let refused = obs.ineligible
+                    let refused = obs.missed != Missed::Nothing
                         || obs.questions.is_empty()
                         || !self.tree.contains(parent)
                         || self.tree.style(node).display == Display::None
                         || self.state.txn.scratch_queued.contains(&parent)
                         // A flex parent may consume sizing keywords that are
                         // invalid when this child is asked as a root.
-                        || self.tree.has_unread_keywords(node);
+                        || self.tree.has_unread_keywords(node)
+                        // The parent asks for it at a given height as well, now that its
+                        // content can be another there.
+                        || breaks_at_content_height(&self.tree, &self.state.arena, node)
+                            && !obs.questions.iter().any(|q| {
+                                matches!(q, ObservedEntry::Box(_, _, space, _)
+                                    if self.state.arena.space(*space).fixed[1].is_some_and(|f| f.1.0))
+                            });
+                    debug_assert!(!walked_here || self.asked_by_accepted_layout(node, obs, true));
                     (!refused).then_some(parent)
                 });
                 let parent = match isolated {
-                    Some(parent) if self.isolates(node, slices).await => Some(parent),
+                    Some(parent) if walked_here || self.isolates(node, slices).await => {
+                        Some(parent)
+                    }
                     _ => None,
                 };
-
                 let Some(parent) = parent else {
-                    let parent = self
-                        .state
-                        .caches
-                        .observation(&node)
-                        .and_then(ObservedNode::parent)
-                        .or_else(|| self.tree.parent(node));
+                    let obs = self.state.caches.observation(&node);
+                    let asked_by = obs.and_then(ObservedNode::parent);
+                    let parent = asked_by.or_else(|| self.tree.parent(node));
                     self.touch_local_with_undo(node);
                     if let Some(p) = parent.filter(|&p| self.tree.contains(p)) {
-                        self.child_changed(node);
-                        self.touch_local_with_undo(p);
-                        if self.state.txn.scratch_queued.insert(p) {
-                            let depth = self.depth_of(p, slices).await;
-                            heap.push((depth, p));
-                        }
+                        self.queue_above((depth, node), p, &mut heap, slices).await;
                     }
                     continue;
                 };
@@ -230,10 +276,18 @@ impl LayoutJob {
                 self.touch_local_with_undo(node);
                 out.nodes_revalidated += 1;
                 let node_epoch = self.tree.epoch(node);
-                let mut all_equal = true;
                 let mut layout_diff: Option<(FragmentId, FragmentId)> = None;
                 let mut layout_run_serial: u64 = 0;
                 let obs = self.state.caches.observation(&node).expect("read above");
+                let accepted = obs.accepted();
+                let above = self.state.caches.observation(&parent);
+                let several = obs.several_layouts() || above.is_some_and(|o| o.several_layouts());
+                // The runs of several questions share a serial: the children's records
+                // then hold what they all ask.
+                let joins = (obs.questions.len() > 1).then(|| {
+                    self.state.pass_serial = self.state.pass_serial.wrapping_add(1).max(1);
+                    self.state.pass_serial
+                });
                 let mut updated = HeldAnswers::new(&self.state.arena, &obs.questions);
                 for ans in updated.answers.iter_mut().flatten() {
                     let solver = ans.solver();
@@ -241,7 +295,7 @@ impl LayoutJob {
                         ObservedEntry::Box(CacheKind::Layout, _, space, _) => {
                             QuestionKind::Layout(self.state.arena.space(space))
                         }
-                        ObservedEntry::Box(CacheKind::Measure, _, space, _) => {
+                        ObservedEntry::Box(_, _, space, _) => {
                             QuestionKind::Measure(self.state.arena.space(space))
                         }
                         ObservedEntry::Intrinsic(_, ref old) => {
@@ -251,7 +305,7 @@ impl LayoutJob {
                         }
                     };
                     let new_ans = self
-                        .run_isolated(node, solver, qkind, slices, &mut out)
+                        .run_isolated(node, solver, qkind, joins, slices, &mut out)
                         .await?;
                     let style = self.tree.style(node);
                     *ans = match (&*ans, new_ans) {
@@ -263,25 +317,25 @@ impl LayoutJob {
                             let equal = self.state.arena.with_pair(*old_frag, new_frag, |a, b| {
                                 parent_summary_eq(style, a, b)
                             });
-                            let serial = self.state.last_root_run_serial;
-                            if !equal {
-                                if layout && serial != 0 && !self.tree.children(node).is_empty() {
-                                    self.state.txn.isolated.insert(node, (new_frag, serial));
-                                }
+                            if layout && self.state.last_root_run_serial != 0 {
+                                layout_run_serial = self.state.last_root_run_serial;
+                            }
+                            // One layout answered two questions, and now two do. The parent
+                            // knows which it places.
+                            let placed = layout && Some(*old_frag) == accepted;
+                            let differs = placed && layout_diff.is_some_and(|d| d.1 != new_frag);
+                            if !equal || differs {
                                 self.state.arena.release(new_frag);
-                                all_equal = false;
                                 break;
                             }
                             self.state.arena.retain_space(*space);
-                            if layout {
+                            if placed {
                                 layout_diff = Some((*old_frag, new_frag));
-                                layout_run_serial = serial;
                             }
                             ObservedEntry::Box(*ck, solver, *space, new_frag)
                         }
                         (ObservedEntry::Intrinsic(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
                             if new_sizes != old.sizes {
-                                all_equal = false;
                                 break;
                             }
                             let mut input = old.input();
@@ -293,18 +347,14 @@ impl LayoutJob {
                         }
                         (_, FrameAnswer::Layout(id)) => {
                             self.state.arena.release(id);
-                            all_equal = false;
                             break;
                         }
-                        _ => {
-                            all_equal = false;
-                            break;
-                        }
+                        _ => break,
                     };
                     updated.held += 1;
                 }
 
-                if all_equal {
+                if updated.held == updated.asked {
                     // Boundary holds! Nothing outside `node` can move or resize.
                     out.short_circuits += 1;
                     let has_patched_inside = self.state.patched_above.contains_key(&node);
@@ -331,6 +381,7 @@ impl LayoutJob {
                                 new_frag,
                                 &self.state.patched_live,
                                 &self.state.patched_above,
+                                false,
                                 slices,
                             )
                             .await;
@@ -341,6 +392,7 @@ impl LayoutJob {
                             let keep = emitted
                                 || !consumed.is_empty()
                                 || self.state.patched_live.contains_key(&node)
+                                || several
                                 || !self.tree.has_measured_leaf(node);
                             if emitted {
                                 out.receive(heap.len(), (node, false, receipt));
@@ -352,12 +404,13 @@ impl LayoutJob {
                             }
                         }
                     }
-                    self.save_observed_for_txn(node);
+                    self.state.save_observed_for_txn(node);
                     let obs = self.state.caches.observation_mut(&node).unwrap();
                     // Replay replaces each answer in order, including the standing prefix.
                     updated.install_into(&mut obs.questions);
                     if layout_run_serial != 0 {
                         obs.run_serial = layout_run_serial;
+                        obs.set_mixed(false);
                     }
                     if let Some((_, new_frag)) = layout_diff {
                         self.state.arena.retain(new_frag);
@@ -369,12 +422,12 @@ impl LayoutJob {
                         .await;
                 } else {
                     drop(updated);
-                    self.child_changed(node);
-                    self.touch_local_with_undo(parent);
-                    if self.state.txn.scratch_queued.insert(parent) {
-                        let depth = self.depth_of(parent, slices).await;
-                        heap.push((depth, parent));
+                    if layout_run_serial != 0 && !self.tree.children(node).is_empty() {
+                        self.state.txn.isolated.insert(node, layout_run_serial);
                     }
+                    self.queue_above((depth, node), parent, &mut heap, slices)
+                        .await;
+                    self.state.txn.walked = Some(parent);
                 }
             }
             Ok(())
@@ -406,7 +459,8 @@ impl Drop for HeldFragment {
 struct HeldAnswers {
     arena: FragmentArena,
     answers: [Option<ObservedEntry>; MAX_QUESTIONS],
-    held: usize,
+    asked: u32,
+    held: u32,
 }
 impl HeldAnswers {
     fn new(arena: &FragmentArena, questions: &ObservedQuestions) -> Self {
@@ -415,12 +469,13 @@ impl HeldAnswers {
         Self {
             arena: arena.clone(),
             answers: core::array::from_fn(|i| entries.get(i).cloned()),
+            asked: entries.len() as u32,
             held: 0,
         }
     }
     fn install_into(mut self, target: &mut ObservedQuestions) {
-        debug_assert_eq!(self.held, target.len());
-        for (i, slot) in self.answers[..self.held].iter_mut().enumerate() {
+        debug_assert_eq!(self.held as usize, target.len());
+        for (i, slot) in self.answers[..self.held as usize].iter_mut().enumerate() {
             target
                 .replace_at(i, slot.take().unwrap())
                 .release(&self.arena);
@@ -429,7 +484,7 @@ impl HeldAnswers {
 }
 impl Drop for HeldAnswers {
     fn drop(&mut self) {
-        for answer in self.answers[..self.held].iter().flatten() {
+        for answer in self.answers[..self.held as usize].iter().flatten() {
             answer.release(&self.arena);
         }
     }

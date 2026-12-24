@@ -1,0 +1,4 @@
+forma fine
+
+icons
+  icon.triangle = icon(svg "triangle.svg")

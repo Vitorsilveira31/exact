@@ -65,6 +65,39 @@ fn warnings_follow_the_refusals_and_never_fail_the_build() {
 }
 
 #[test]
+fn clock_warnings_point_to_each_module_argument() {
+    let app = App::new("module-clock-warnings");
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"org.example.clock","name":"Clock"},"packages":["local/timer"]}"#,
+    );
+    app.write(
+        "modules/timer/module.contract",
+        "module:\n  async save(start: number, end: number, elapsed: number) -> string\n",
+    );
+    let source = r#"use save from "local/timer"
+component App:
+  mutation result as shape string
+  action commit:
+    let reading = performanceNow()
+    send result = save(start=reading, end=performanceNow(), elapsed=performanceNow() - reading)
+  view:
+    button "Save" press=commit
+"#;
+    let path = app.write("app.contract", source);
+    let report = contract::check_path(&path);
+    assert!(report.ok, "{:?}", report.diagnostics);
+    let mut locations: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.error.id == "type-performance-now-persisted")
+        .map(|d| (d.error.span.line, d.error.span.col))
+        .collect();
+    locations.sort_unstable();
+    assert_eq!(locations, [(6, 30), (6, 43)]);
+}
+
+#[test]
 fn imports_at_the_same_coordinates_each_report_a_clock_warning() {
     let app = App::new("import-clock-warnings");
     app.write(

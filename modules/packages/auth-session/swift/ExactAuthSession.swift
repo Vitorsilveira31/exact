@@ -220,7 +220,6 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
           guard st.activeSession?.requestId == requestId else { return nil }
           let current = st.activeSession
           st.activeSession = nil
-          st.inFlight = false
           return current
         }
         active?.session.cancel()
@@ -231,93 +230,91 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
           let gate = OSAllocatedUnfairLock<CheckedContinuation<String, Error>?>(
             initialState: continuation
           )
-          let resumeOnce: @Sendable (Result<String, Error>) -> Void = { result in
+          let resumeOnce: @Sendable (Result<String, Error>) -> Void = { [weak self] result in
             let pending = gate.withLock { current -> CheckedContinuation<String, Error>? in
               let taken = current
               current = nil
               return taken
             }
             guard let pending else { return }
-            switch result {
-            case .success(let value):
-              pending.resume(returning: value)
-            case .failure(let error):
-              pending.resume(throwing: error)
+            // A late reply must not release the sheet that replaced this one.
+            self?.lock.withLock { st in
+              st.inFlight = false
+              st.activeSession = nil
             }
+            pending.resume(with: result)
           }
 
           let webSession = ASWebAuthenticationSession(
             url: authUrl,
             callbackURLScheme: callbackScheme
-          ) { [weak self] returned, error in
-          self?.clearInFlight()
-          if let returned {
-            resumeOnce(.success(returned.absoluteString))
-          } else if let nsErr = error as NSError?,
-            nsErr.domain == ASWebAuthenticationSessionErrorDomain,
-            nsErr.code == ASWebAuthenticationSessionError.canceledLogin.rawValue
-          {
-            resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
-          } else {
-            resumeOnce(
-              .failure(
-                ModuleCallError.custom(
-                  code: "AuthSessionFailed",
-                  message: error?.localizedDescription ?? "authentication session failed"
+          ) { @Sendable returned, error in
+            if let returned {
+              resumeOnce(.success(returned.absoluteString))
+            } else if let nsErr = error as NSError?,
+              nsErr.domain == ASWebAuthenticationSessionErrorDomain,
+              nsErr.code == ASWebAuthenticationSessionError.canceledLogin.rawValue
+            {
+              resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
+            } else {
+              resumeOnce(
+                .failure(
+                  ModuleCallError.custom(
+                    code: "AuthSessionFailed",
+                    message: error?.localizedDescription ?? "authentication session failed"
+                  )
                 )
               )
-            )
+            }
           }
-        }
-        webSession.prefersEphemeralWebBrowserSession = ephemeral
-        #if os(iOS) || os(macOS)
-          if let provider = providerAnchor?() as? ASWebAuthenticationPresentationContextProviding {
-            webSession.presentationContextProvider = provider
-          }
-        #endif
-        let sessionBox = ActiveSessionBox(
-          requestId: requestId,
-          session: webSession,
-          cancelContinuation: {
-            resumeOnce(
-              .failure(
-                ModuleCallError.custom(
-                  code: "SESSION_DESTROYED",
-                  message: "@exact/auth-session session is destroyed"
+          webSession.prefersEphemeralWebBrowserSession = ephemeral
+          #if os(iOS) || os(macOS)
+            if let provider = providerAnchor?() as? ASWebAuthenticationPresentationContextProviding
+            {
+              webSession.presentationContextProvider = provider
+            }
+          #endif
+          let sessionBox = ActiveSessionBox(
+            requestId: requestId,
+            session: webSession,
+            cancelContinuation: {
+              resumeOnce(
+                .failure(
+                  ModuleCallError.custom(
+                    code: "SESSION_DESTROYED",
+                    message: "@exact/auth-session session is destroyed"
+                  )
                 )
               )
-            )
-          },
-          cancelForTask: {
-            resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
-          }
-        )
-        let shouldStart = lock.withLock { st -> Bool in
-          guard !st.destroyed else { return false }
-          st.activeSession = sessionBox
-          return true
-        }
-        guard shouldStart else {
-          webSession.cancel()
-          clearInFlight()
-          sessionBox.cancelContinuation()
-          return
-        }
-        if Task.isCancelled {
-          cancelOnTaskCancel()
-          return
-        }
-        if !webSession.start() {
-          clearInFlight()
-          resumeOnce(
-            .failure(
-              ModuleCallError.custom(
-                code: "AuthSessionStartFailed",
-                message: "ASWebAuthenticationSession failed to start"
-              )
-            )
+            },
+            cancelForTask: {
+              resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
+            }
           )
-        }
+          let shouldStart = lock.withLock { st -> Bool in
+            guard !st.destroyed else { return false }
+            st.activeSession = sessionBox
+            return true
+          }
+          guard shouldStart else {
+            webSession.cancel()
+            sessionBox.cancelContinuation()
+            return
+          }
+          if Task.isCancelled {
+            cancelOnTaskCancel()
+            return
+          }
+          if !webSession.start() {
+            resumeOnce(
+              .failure(
+                ModuleCallError.custom(
+                  code: "AuthSessionStartFailed",
+                  message: "ASWebAuthenticationSession failed to start"
+                )
+              )
+            )
+          }
         }
       } onCancel: {
         cancelOnTaskCancel()
@@ -347,15 +344,6 @@ public final class ExactAuthSessionSlice: ExactAuthSessionCoreSlice, Sendable {
       return
     }
     cancelAllInternal()
-  }
-
-  private func clearInFlight() {
-    lock.withLock { st in
-      st.inFlight = false
-      #if canImport(AuthenticationServices) && !os(tvOS)
-        st.activeSession = nil
-      #endif
-    }
   }
 
   private func cancelAllInternal() {

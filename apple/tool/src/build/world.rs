@@ -11,18 +11,6 @@ pub(super) fn header() -> &'static str {
     include_str!("../../../world/include/exact_world.h")
 }
 
-pub(super) fn swift_source(root: &Path) -> PathBuf {
-    root.join("apple/world/swift/WorldView.swift")
-}
-
-pub(super) fn audio_swift_source(root: &Path) -> PathBuf {
-    root.join("apple/world/swift/WorldAudio.swift")
-}
-
-pub(super) fn session_bridge_header() -> &'static str {
-    "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
-}
-
 fn contact_range(app_dir: &Path, index: usize) -> Option<Range> {
     use serde_json::value::RawValue;
     let file = if app_dir.join(".shells/app.json").is_file()
@@ -62,9 +50,7 @@ fn contact_surfaces(
     manifest: &serde_json::Value,
     worlds: &BTreeMap<String, String>,
 ) -> std::result::Result<Vec<String>, (usize, String)> {
-    let Some(value) = manifest.pointer("/apple/twoFingerWorlds") else {
-        return Ok(vec![]);
-    };
+    let_or_return!(Some(value) = manifest.pointer("/apple/twoFingerWorlds") => Ok(vec![]));
     let names = value.as_array().ok_or_else(|| {
         (
             0,
@@ -79,12 +65,10 @@ fn contact_surfaces(
                 format!("Declare {name} in worlds or remove it from apple.twoFingerWorlds."),
             ));
         };
-        if !surfaces.insert(surface.to_owned()) {
-            return Err((
-                index,
-                format!("Declare {name} only once in apple.twoFingerWorlds."),
-            ));
-        }
+        reject_if!(!surfaces.insert(surface.to_owned()) => (
+            index,
+            format!("Declare {name} only once in apple.twoFingerWorlds."),
+        ));
     }
     Ok(surfaces.into_iter().collect())
 }
@@ -101,18 +85,17 @@ pub(super) fn attach(
     bridge: &mut String,
     sources: &mut Vec<PathBuf>,
 ) {
-    if !worlds.is_empty() {
-        *bridge += header();
-        if !captured {
-            *bridge += session_bridge_header();
-        }
-        if two_contacts {
-            *bridge += contact_header();
-            sources.push(root.join("apple/world/swift/TwoContactWorldView.swift"));
-        }
-        sources.push(swift_source(root));
-        sources.push(audio_swift_source(root));
-        sources.push(root.join("apple/world/swift/WorldGamepads.swift"));
+    return_if!(worlds.is_empty());
+    *bridge += header();
+    if !captured {
+        *bridge += "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n";
+    }
+    if two_contacts {
+        *bridge += contact_header();
+        sources.push(root.join("apple/world/swift/TwoContactWorldView.swift"));
+    }
+    for name in ["WorldView", "WorldAudio", "WorldGamepads"] {
+        sources.push(root.join(format!("apple/world/swift/{name}.swift")));
     }
 }
 
@@ -124,11 +107,10 @@ pub(super) fn link_if_selected(
     out: &Path,
     args: &mut Vec<String>,
 ) -> Result<()> {
-    if worlds.is_empty() {
-        return Ok(());
-    }
+    return_if!(worlds.is_empty() => Ok(()));
     let rust_target = catalogue::target(simulator);
-    let world_archive = build_archive(root, app_dir, worlds, rust_target, out)?;
+    let world_archive =
+        build_archive_with_options(root, app_dir, worlds, rust_target, out, false, false)?;
     args.push(world_archive.display().to_string());
     args.extend(swift_args(
         "-framework",
@@ -367,9 +349,8 @@ fn bake_and_verify_world_shaders(
         if world_audit::world_requires_assets(dir, package)? {
             let asset_file = world_audit::asset_bundle_filename(index);
             let path = crate_dir.join(&asset_file);
-            if !run(bake_command("--bake-assets").arg(&path))? {
-                return Err(format!("baking multi-family assets for {package} failed").into());
-            }
+            reject_if!(!run(bake_command("--bake-assets").arg(&path))? =>
+                "baking multi-family assets for {package} failed");
             let bytes = fs::read(&path)
                 .map_err(|e| format!("cannot read asset bundle {}: {e}", path.display()))?;
             world_audit::verify_asset_bundle_magic(&bytes, package, &path)?;
@@ -380,11 +361,7 @@ fn bake_and_verify_world_shaders(
             }
         }
 
-        if !run(&mut bake)? {
-            return Err(
-                format!("baking Metal shaders for {package} ({bake_target}) failed").into(),
-            );
-        }
+        reject_if!(!run(&mut bake)? => "baking Metal shaders for {package} ({bake_target}) failed");
         world_audit::require_verifier_success(run(&mut verify)?, package, bake_target, &dest)?;
 
         let bytes = fs::read(&dest)
@@ -468,19 +445,13 @@ fn table_crate_with_dirs(
             let candidate = game_dir.join(rel);
             let text = fs::read_to_string(candidate.join("Cargo.toml")).ok()?;
             let doc: toml::Value = toml::from_str(&text).ok()?;
-            if package_name(&doc) == Some(package) {
-                return Some(candidate);
-            }
+            return_if!(package_name(&doc) == Some(package) => Some(candidate));
         }
         None
     };
     for (surface, package) in worlds {
-        if package == TABLE_PACKAGE || package == "exact-apple-world" {
-            return Err(format!(
-                "worlds.{surface} names {package}, which is reserved for the generated world table; fix: name the world's own Cargo package"
-            )
-            .into());
-        }
+        reject_if!(package == TABLE_PACKAGE || package == "exact-apple-world" =>
+            "worlds.{surface} names {package}, which is reserved for the generated world table; fix: name the world's own Cargo package");
         let dir = if own == Some(package.as_str()) {
             app_dir.to_path_buf()
         } else {
@@ -544,8 +515,8 @@ fn table_crate_with_dirs(
     let dir = out.join("world-table");
     fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let written = toml::to_string(&manifest).map_err(|e| e.to_string())?;
-    fs::write(dir.join("Cargo.toml"), written).map_err(|e| e.to_string())?;
-    fs::write(dir.join("lib.rs"), table_source(worlds)?).map_err(|e| e.to_string())?;
+    fs::write(dir.join("Cargo.toml"), written)?;
+    fs::write(dir.join("lib.rs"), table_source(worlds)?)?;
     // Start resolution from the app's own lockfile when present so its world
     // packages resolve offline; fall back to the game workspace's lockfile (LLP 1221.000 D1.2, D3.3).
     let lock = [app_dir.join("Cargo.lock"), root.join("game/Cargo.lock")]
@@ -553,7 +524,7 @@ fn table_crate_with_dirs(
         .find(|p| p.is_file());
     if let Some(lock) = lock {
         if !dir.join("Cargo.lock").exists() {
-            fs::copy(&lock, dir.join("Cargo.lock")).map_err(|e| e.to_string())?;
+            fs::copy(&lock, dir.join("Cargo.lock"))?;
         }
     }
     Ok((dir.join("Cargo.toml"), world_dirs))
@@ -612,23 +583,18 @@ fn xcrun(args: &[impl AsRef<std::ffi::OsStr>], paths: &[&Path]) -> Result<String
         .args(paths)
         .output()
         .map_err(|e| Failure::environment(format!("cannot run xcrun {tool:?}: {e}")))?;
-    if !output.status.success() {
-        return Err(format!(
-            "xcrun {tool:?} failed for the world build ({}) on {paths:?}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )
-        .into());
-    }
+    reject_if!(!output.status.success() =>
+        "xcrun {tool:?} failed for the world build ({}) on {paths:?}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim());
     String::from_utf8(output.stdout)
         .map_err(|e| format!("invalid xcrun {tool:?} output: {e}").into())
 }
 
 #[cfg(target_os = "macos")]
 fn prelink(archive: &Path, target: &str, out_dir: &Path) -> Result<(PathBuf, BTreeSet<String>)> {
-    let Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) else {
-        return Err(format!("unsupported Darwin platform target: {target}").into());
-    };
+    let_or_return!(Some((arch, platform, min_version, sdk_name)) = darwin_platform(target) =>
+        Err(format!("unsupported Darwin platform target: {target}").into()));
     let sdk_version = xcrun(&["--sdk", sdk_name, "--show-sdk-version"], &[])
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -694,19 +660,6 @@ fn isolate_symbols(
     Ok(isolated)
 }
 
-/// Builds the app's world archive (prelinked to an `_exact_world_*`-isolated
-/// relocatable Mach-O object on Darwin per LLP 1221.000 D3.3, LLP 1225.002) for
-/// the requested Apple target triple into an isolated target directory under `out_dir`.
-pub(super) fn build_archive(
-    root: &Path,
-    app_dir: &Path,
-    worlds: &BTreeMap<String, String>,
-    target: &str,
-    out_dir: &Path,
-) -> Result<PathBuf> {
-    build_archive_with_options(root, app_dir, worlds, target, out_dir, false, false)
-}
-
 // macOS releases keep line tables for dsymutil. Run LTO before ld -r
 // force-loads the archive so unused crate code never reaches the prelink.
 fn world_release_cargo_configs(target: &str, debug_info: bool) -> &'static [&'static str] {
@@ -738,8 +691,7 @@ pub(super) fn build_archive_with_options(
         fs::write(
             crate_dir.join("lib.rs"),
             table_source_with_shaders(worlds, &baked, &baked_assets)?,
-        )
-        .map_err(|e| e.to_string())?;
+        )?;
     }
     let manifest_path = app_dir.join("app.json");
     let two_contacts = if target.contains("apple-ios") && manifest_path.is_file() {
@@ -792,12 +744,8 @@ pub(super) fn build_archive_with_options(
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("failed to spawn cargo for the world table: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "the world table for {target} did not build (Cargo's output is above); fix: each package a worlds row names exports `pub fn {ENTRY}`, an `exact_apple_world::WorldMake`"
-        )
-        .into());
-    }
+    reject_if!(!output.status.success() =>
+        "the world table for {target} did not build (Cargo's output is above); fix: each package a worlds row names exports `pub fn {ENTRY}`, an `exact_apple_world::WorldMake`");
     // Cargo names the archive it wrote, so no path inside the target directory is assumed.
     let name = TABLE_PACKAGE.replace('-', "_");
     let archive = core_product::archives(&String::from_utf8_lossy(&output.stdout), &name)
@@ -825,9 +773,7 @@ pub fn link_swift_product(
     executable: &Path,
     worlds: bool,
 ) -> Result<()> {
-    if cfg!(target_os = "macos") || !worlds {
-        return run_swift(args, out).map(drop);
-    }
+    return_if!(cfg!(target_os = "macos") || !worlds => run_swift(args, out).map(drop));
     args.extend(world_link_flags());
     run_swift(args, out)?;
     let globals = xcrun(&["llvm-nm", "-gU", "-j"], &[executable])?;
@@ -846,12 +792,8 @@ fn verify_world_link(globals: &str) -> Result<()> {
     if let Some(leak) = globals.lines().find(|s| s.starts_with(PRIVATE_PREFIX)) {
         return Err(format!("linked app exports private world symbol {leak}. Check that the linker honors -unexported_symbol.").into());
     }
-    if !globals.lines().any(|s| s == "_exact_world_mount") {
-        return Err(
-            "linked app is missing _exact_world_mount. Check the world archive and link flags."
-                .into(),
-        );
-    }
+    reject_if!(!globals.lines().any(|s| s == "_exact_world_mount") =>
+        "linked app is missing _exact_world_mount. Check the world archive and link flags.");
     Ok(())
 }
 
@@ -874,11 +816,8 @@ fn parse_archive_globals(archive: &str, defined: &str) -> Result<BTreeSet<String
             .and_then(|rest| rest.split_once(": "))
             .map(|(_, name)| name)
             .ok_or_else(|| format!("unexpected llvm-nm line for the world archive: {line:?}"))?;
-        if name.is_empty() || name.contains(char::is_whitespace) || name.contains('#') {
-            return Err(
-                format!("world archive symbol {name:?} cannot be renamed for isolation").into(),
-            );
-        }
+        reject_if!(name.is_empty() || name.contains(char::is_whitespace) || name.contains('#') =>
+            "world archive symbol {name:?} cannot be renamed for isolation");
         names.insert(name.to_owned());
     }
     Ok(names)
@@ -923,11 +862,8 @@ fn public_exports(
         renamed.clear();
         renamed.push_str(PRIVATE_PREFIX);
         renamed.push_str(name);
-        if !actual.remove(&renamed) {
-            return Err(
-                format!("missing renamed world symbol {name}. Check llvm-objcopy output.").into(),
-            );
-        }
+        reject_if!(!actual.remove(&renamed) =>
+            "missing renamed world symbol {name}. Check llvm-objcopy output.");
     }
     Ok(actual)
 }

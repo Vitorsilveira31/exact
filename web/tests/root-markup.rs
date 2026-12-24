@@ -52,6 +52,9 @@ fn constant_markdown_lowers_to_existing_rows() {
         .props
         .str(exact_kernel_style::PropId::Text)
         .unwrap();
+    // Plain export includes marker text. A browser selection of the same
+    // list contains its items without their generated markers.
+    assert!(exact_markdown::plain(text).contains("• one\n• two\n\n3. first\n4. second"));
     let pieces = exact_markdown::pieces(text)
         .into_iter()
         .map(|p| {

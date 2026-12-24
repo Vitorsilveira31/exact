@@ -459,7 +459,7 @@ component App
     column gap="space" testId="reader"
       button "Popover" popovertarget="notice" testId="popover"
       button "Dialog" press=flip testId="flip"
-      dialog id="notice" popover="manual" background-color="transparent" testId="dialog"
+      dialog id="notice" aria-label="Notice" popover="manual" background-color="transparent" testId="dialog"
         text "Notice"
       column -exact-mode=(shown ? "tone=soft" : "tone=strong") gap="space" testId="pin"
 "#;
@@ -580,9 +580,9 @@ fn window_order_publications() {
       button "Outer" press=flip testId="flip"
       button "Inner" press=tone testId="tone"
       text `${count}` testId="count"
-      dialog id="notice" background-color="transparent" testId="dialog"
+      dialog id="notice" aria-label="Notice" background-color="transparent" testId="dialog"
         input aria-label="Focus" testId="focus"
-      dialog id="fail" popover="manual" background-color="transparent" testId="fail"
+      dialog id="fail" aria-label="Final" popover="manual" background-color="transparent" testId="fail"
         text "Second"
 "#;
     let focus = r#"input aria-label="Focus" testId="focus""#;
@@ -605,7 +605,7 @@ component App:
   view:
     column gap="space" testId="reader":
       button "Dialog" press=flip testId="flip"
-      dialog id="notice" popover="manual" background-color="transparent" testId="dialog":
+      dialog id="notice" aria-label="Notice" popover="manual" background-color="transparent" testId="dialog":
         text "Notice"
       text `${viewport.width}`
       if shown:
@@ -652,11 +652,11 @@ component App:
       button "Sibling" press=sibling testId="sibling"
       text `${count}` testId="count"
       text `${outside}` testId="outside"
-      dialog id="notice" background-color="transparent"
+      dialog id="notice" aria-label="Notice" background-color="transparent"
         input aria-label="Outer focus" testId="focus"
-      dialog id="middle" background-color="transparent"
+      dialog id="middle" aria-label="Middle" background-color="transparent"
         input aria-label="Middle focus" testId="middle-focus"
-      dialog id="fail" popover="manual" background-color="transparent" testId="fail"
+      dialog id="fail" aria-label="Final" popover="manual" background-color="transparent" testId="fail"
         text "Final"
 "#;
     let one_axis = r#"component App
@@ -673,7 +673,7 @@ component App:
     column gap="space" testId="reader"
       button "Dialog" press=flip testId="flip"
       button "Early refusal" press=early testId="early"
-      dialog id="notice" popover="manual" background-color="transparent" testId="dialog"
+      dialog id="notice" aria-label="Notice" popover="manual" background-color="transparent" testId="dialog"
         text "Notice"
       column -exact-mode=(shown ? "density=roomy" : "density=compact") gap="space" testId="pin"
 "#;

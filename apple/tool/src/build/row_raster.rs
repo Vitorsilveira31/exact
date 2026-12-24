@@ -1,4 +1,4 @@
-use super::SwiftHooks;
+use super::{SwiftFiles, SwiftHooks, SwiftSource};
 use std::path::{Path, PathBuf};
 
 /// C header declarations for the opt-in `ibex3` app carrier (`exact-apple-session --features ibex-carrier`).
@@ -212,20 +212,30 @@ impl SwiftHooks {
         &mut self,
         app_dir: &Path,
         simulator: bool,
+        plan: &exact_plan::Plan,
+        reloadable: bool,
         header: &mut String,
         sources: &mut Vec<PathBuf>,
     ) {
-        let root = crate::root();
-        if self.layout_pan {
-            sources.push(root.join("apple/transform/LayoutPan.swift"));
+        if let Some(pan) = self.layout_pan {
+            sources.swift(true, "transform/LayoutPan");
+            sources.swift(pan.axis, "transform/AxisLayoutPan");
+            sources.swift(pan.selection, "transform/PanSelection");
         }
-        if self.ibex_carrier {
-            header.push_str(IBEX_CARRIER_C_HEADER);
-            sources.push(root.join("apple/swift/IbexCarrier.swift"));
-        }
+        header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
+        sources.swift(self.ibex_carrier, "native-views/AppWorker");
+        sources.swift(self.ibex_carrier, "swift/IbexCarrier");
+        header.when(self.app_http, super::super::APP_HTTP_HEADER);
+        sources.swift(self.app_http, "native-views/HttpSender");
+        header.when(self.gestures, super::GESTURE_BRIDGE_C_HEADER);
         if self.gestures {
-            header.push_str(super::GESTURE_BRIDGE_C_HEADER);
-            sources.push(root.join("apple/swift/GestureBridge.swift"));
+            sources.swift(true, "motion/GestureEvents");
+            if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
+                sources.group("motion", &["AppleReorder", "ReorderGesture"]);
+            } else {
+                sources.swift(true, "motion/NoReorder");
+            }
+            sources.swift(true, "swift/GestureBridge");
         }
         self.row_raster = self.row_recycle
             && enabled(
@@ -235,6 +245,7 @@ impl SwiftHooks {
                 !self.development && !simulator,
             );
         if self.row_raster {
+            let root = crate::root();
             sources.extend([
                 root.join("apple/row-raster/RowRasterShelf.swift"),
                 root.join("apple/row-raster/RowRasterPainter.swift"),
@@ -251,14 +262,14 @@ pub fn emit_row_raster_list_links(row_raster: bool) -> String {
     out += "func appLinks(_ openAtCreation: Bool) -> UnsafeMutableRawPointer? { nil }\n";
     out += "func installAppInputs(_ session: UnsafeMutableRawPointer) -> Bool { true }\n";
     out += &super::create_app_session("exact_session_create", "measureText", false);
-    super::window_hooks::select_menus(&mut out, &mut Vec::new(), false, false, false, false);
-    super::SwiftHooks {
+    let mut hooks = SwiftHooks {
         row_recycle: true,
         row_raster,
         scroll: true,
         ..Default::default()
-    }
-    .emit(&mut out);
+    };
+    hooks.select_menus(&mut out, &mut Vec::new(), false, false, false, false);
+    hooks.emit(&mut out);
     out
 }
 
