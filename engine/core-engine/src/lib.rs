@@ -415,13 +415,21 @@ where
     ) -> Result<Self, String> {
         // Explicit product metrics can differ from the host's typography.
         links.style_column.get_or_insert(host.column);
-        let column = exact_core_plan::vocab::column_index(host.column);
         routing::link::<ROUTES>(&mut links);
+        Self::with_admission(|| admit(shared, links), id, host)
+    }
+
+    fn with_admission(
+        admit: impl FnOnce() -> Result<Admitted<DATA, SELECT>, String>,
+        id: u64,
+        host: HostInputs,
+    ) -> Result<Self, String> {
+        let column = exact_core_plan::vocab::column_index(host.column);
         let sample = sample(host.viewport)
             .map_err(LayoutRefusalKey::key)?
             .ok_or("use a representable viewport and body font")?;
         Self::build_shell(
-            admit(shared, links)?,
+            admit()?,
             id,
             |used| {
                 let points = (DATA && used.contains_key("resource.exactViewport"))
@@ -762,7 +770,7 @@ where
     /// Sample Unix milliseconds, UTC offset and place at open and on host refresh.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn set_wall_clock(&mut self, sample: WallClock) {
-        if !self.plan.texts.is_empty()
+        if self.plan.locale.is_some()
             || (DATA && self.admitted.used().contains_key("resource.exactTime"))
         {
             self.timing.wall_clock = Some(sample);

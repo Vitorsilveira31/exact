@@ -82,6 +82,8 @@ pub(super) struct Sites<const SELECT: u32> {
     #[cfg(exact_native)]
     pub snap: bool,
     #[cfg(exact_native)]
+    snap_spacing: bool,
+    #[cfg(exact_native)]
     pub reorder: bool,
     #[cfg(exact_native)]
     pub refresh: bool,
@@ -142,7 +144,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let hidden_text = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
             && exact_core_plan::visibility::selected(_uses);
-        let order = exact_core_plan::mount_order(plan, links.regions);
+        let order = if links.mounts_scene() {
+            exact_core_plan::mount_order(plan, links.regions)
+        } else {
+            Vec::new()
+        };
         let mut authored = Vec::with_capacity(order.len());
         let mut roots = Vec::new();
         for id in order {
@@ -239,6 +245,11 @@ impl<const SELECT: u32> Sites<SELECT> {
             pointer: crate::carried::uses_pointer(_uses),
             #[cfg(exact_native)]
             snap,
+            #[cfg(exact_native)]
+            snap_spacing: snap
+                && _uses.keys().any(|k| {
+                    k.starts_with("style.scroll_margin_") || k.starts_with("style.scroll_padding_")
+                }),
             #[cfg(exact_native)]
             reorder,
             #[cfg(exact_native)]
@@ -415,10 +426,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             #[cfg(exact_native)]
             if self.snap {
-                let snap = reader.extended(host.row.id).map_or(0, |e| e.snap);
-                if snap != 0 {
-                    self.publish_snap(core, &reader, &host.row, snap, &mut tables.sides);
-                }
+                self.snap_row(core, &reader, &host.row, &mut tables.sides);
             }
             tables
                 .items
@@ -589,7 +597,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let mut fresh = exact_scene::Sides::default();
         #[cfg(exact_native)]
-        if self.scene_wide() && !self.same_dependent_rows(core, numbers, last, &mut fresh) {
+        if self.scene_wide() && !self.stage_dependent_rows(core, numbers, last, updates, &mut fresh)
+        {
             return Ok(None);
         }
         // `keeps_bars` has refused every visit and every node around one.

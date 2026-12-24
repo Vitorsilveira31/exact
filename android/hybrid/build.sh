@@ -348,6 +348,7 @@ child_order=$(provider_flag child_order)
 material_backdrop=$(provider_flag material_backdrop)
 text_root=$(provider_flag text_root)
 gestures=$(provider_flag gestures)
+field_length=$(provider_flag field_length)
 api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 : "${api_level:?Update exact-android-tool to report the app minimum API}"
 clang="$ndk/toolchains/llvm/prebuilt/$ndk_host/bin/aarch64-linux-android${api_level}-clang"
@@ -745,6 +746,10 @@ if [ "$profile" != host-dev ] && [ "$gestures" = 0 ]; then
     stub_gestures=1
     rustflags="--cfg exact_no_gestures $rustflags"
 fi
+[ "$profile" != host-dev ] || field_length=1
+if [ "$field_length" = 1 ]; then
+    rustflags="--cfg exact_field_length $rustflags"
+fi
 sysroot=""
 if [ "$profile" = web ] && [ "$installed" = 0 ]; then sysroot=$(rustc --print sysroot 2>/dev/null || true); fi
 # All packages build and copy the same Cargo cdylib.
@@ -827,6 +832,9 @@ for f in "$host_dir"/*.kt; do
         BoxShadowStub.kt) [ "$has_shadows" = 0 ] || f="$host_dir/paint/BoxShadow.kt" ;;
         TextBoxStub.kt) [ "$has_text_box" = 0 ] || f="$host_dir/text/TextBox.kt" ;;
         TextDecorationStub.kt) [ "$has_text_decoration" = 0 ] || f="$host_dir/text/TextDecoration.kt" ;;
+        WheelScrollStub.kt)
+            [ "$profile" != host-dev ] && [ "$has_scene_overflow" = 0 ] || f="$host_dir/scroll/WheelScroll.kt"
+            ;;
         ScrollSnapStub.kt) [ "$has_scroll_snap" = 0 ] || f="$host_dir/scroll/ScrollSnap.kt" ;;
         PopoverStub.kt) [ "$has_popovers" = 0 ] || f="$host_dir/dialogs/Popover.kt" ;;
     esac
@@ -934,6 +942,7 @@ for f in "$host_dir"/*.kt; do
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
         "$has_backdrop_blur:backdrop/ExactBackdropBlur.kt" \
+        "$field_length:fields/FieldLength.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
         "$has_video:ExactVideoHostStub.kt" \
@@ -1187,27 +1196,26 @@ compile_host() {
     if [ "$has_image_sizes" = 0 ]; then
         rm -f "$stage/classes/exact/android/images/ImageSizesStubKt.class" "$stage/classes/exact/android/images/ImageSizesStub.class"
     fi
-    rm -f "$stage/classes/exact/android/ImageEventsStubKt.class" \
-        "$stage/classes/exact/android/images/ImageResultsStubKt.class"
-    # The listener-free layout pan facade is inlined before D8.
-    rm -f "$stage/classes/exact/android/LayoutPanStubKt.class"
-    # The default activity base is a compile-time Kotlin type alias.
-    rm -f "$stage/classes/exact/android/SettingsStubKt.class" "$stage/classes/exact/android/ScrollSnapStubKt.class"
-    rm -f "$stage/classes/exact/android/orientation/ScreenActivityStubKt.class" \
-        "$stage/classes/exact/android/power/WakeActivityStubKt.class"
-    rm -f "$stage/classes/exact/android/StatusBarStubKt.class" "$stage/classes/exact/android/BoxShadowStubKt.class"
-    rm -f "$stage/classes/exact/android/PopoverStubKt.class"
-    rm -f "$stage/classes/exact/android/RoundedClipsStubKt.class" "$stage/classes/exact/android/VirtualHitTestStubKt.class" \
-        "$stage/classes/exact/android/InlineControlsStubKt.class"
-    rm -f "$stage/classes/exact/android/OpenUrlStubKt.class"
-    rm -f "$stage/classes/exact/android/ExactGradientsStubKt.class" \
-        "$stage/classes/exact/android/ExactBackdropBlurStubKt.class" \
-        "$stage/classes/exact/android/CanvasEffectsKt.class"
+    # These hold only constants, inlined functions or type aliases: no DEX needs them.
+    (
+        cd "$stage/classes/exact/android"
+        rm -f ImageEventsStubKt.class images/ImageResultsStubKt.class LayoutPanStubKt.class \
+            SettingsStubKt.class ScrollSnapStubKt.class orientation/ScreenActivityStubKt.class \
+            power/WakeActivityStubKt.class StatusBarStubKt.class BoxShadowStubKt.class \
+            PopoverStubKt.class RoundedClipsStubKt.class VirtualHitTestStubKt.class \
+            InlineControlsStubKt.class OpenUrlStubKt.class ExactGradientsStubKt.class \
+            ExactBackdropBlurStubKt.class CanvasEffectsKt.class SceneOverflowStubKt.class \
+            TextBoxStubKt.class TextDecorationStubKt.class TextDecorationKt.class CaretStubKt.class \
+            ExactPickerHostStubKt.class FieldCommandsStubKt.class ListRevealsStubKt.class \
+            ExactLocalCallsStubKt.class OffsetWakeStubKt.class ExactWallClockStubKt.class \
+            ExactPageStubKt.class MotionPreferenceStubKt.class KeyboardMotionStubKt.class \
+            MaterialBackdropStubKt.class ChildOrderStubKt.class ExactControlsStubKt.class \
+            InputEditTextStubKt.class GrowingFieldStubKt.class FieldLengthStubKt.class \
+            WheelScrollStubKt.class
+    )
     if [ "$has_field_commands$has_list_reveals" = "00" ]; then
         rm -f "$stage/classes/exact/android/SceneCommandsKt.class"
     fi
-    rm -f "$stage/classes/exact/android/SceneOverflowStubKt.class" "$stage/classes/exact/android/TextBoxStubKt.class"
-    rm -f "$stage/classes/exact/android/TextDecorationStubKt.class" "$stage/classes/exact/android/TextDecorationKt.class"
     if [ "$has_placement" = 0 ]; then
         rm -f "$stage/classes/exact/android/PlacementStubKt.class" \
             "$stage/classes/exact/android/PlacementStub.class" \
@@ -1218,21 +1226,6 @@ compile_host() {
         # facade class so D8 fallback builds also ship zero native-view or stub classes (P9).
         rm -f "$stage/classes/exact/android/ExactNativeViewHostStubKt.class"
     fi
-    rm -f "$stage/classes/exact/android/CaretStubKt.class" \
-        "$stage/classes/exact/android/ExactPickerHostStubKt.class" \
-        "$stage/classes/exact/android/FieldCommandsStubKt.class" \
-        "$stage/classes/exact/android/ListRevealsStubKt.class" \
-        "$stage/classes/exact/android/ExactLocalCallsStubKt.class" \
-        "$stage/classes/exact/android/OffsetWakeStubKt.class" \
-        "$stage/classes/exact/android/ExactWallClockStubKt.class" \
-        "$stage/classes/exact/android/ExactPageStubKt.class" \
-        "$stage/classes/exact/android/MotionPreferenceStubKt.class" \
-        "$stage/classes/exact/android/KeyboardMotionStubKt.class" \
-        "$stage/classes/exact/android/MaterialBackdropStubKt.class" \
-        "$stage/classes/exact/android/ChildOrderStubKt.class" \
-        "$stage/classes/exact/android/ExactControlsStubKt.class" \
-        "$stage/classes/exact/android/InputEditTextStubKt.class" \
-        "$stage/classes/exact/android/GrowingFieldStubKt.class"
     (cd "$stage/classes" && zip -q -r "$stage/app-classes.jar" .)
 }
 
