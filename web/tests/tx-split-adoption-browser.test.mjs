@@ -1123,8 +1123,10 @@ test('Request/resource tx_split (control-free Home -> PDP + live resource + muta
           document.querySelector('a:not([href="${href}"])').focus({preventScroll: true})`);
         await fixtureReady({evaluate}, href, `document.getElementById('second') && Math.abs(${target}.getBoundingClientRect().top) < 1`);
         expect(await evaluate(`document.querySelector('[data-testid="shared"]').innerText`)).toBe('One\nTwo');
-        await evaluate('history.back()');
+        // The page returns with another link before the block of the one that left it.
+        await evaluate(`document.querySelector('[data-testid="add"]').click(); history.back()`);
         await fixtureReady({evaluate}, `Back from ${href}`, "location.pathname === '/' && document.getElementById('home')");
+        expect(await evaluate('document.querySelector("a").getAttribute("href")')).toBe('/second#cart');
         expect(await evaluate('document.activeElement.getAttribute("href")')).toBe(href);
         // Back shows the first visit again, and adds none.
         expect(await evaluate('JSON.stringify(navigation.currentEntry.getState().router.stack.map((visit) => visit[2]))')).toBe('["/?campaign=mail"]');

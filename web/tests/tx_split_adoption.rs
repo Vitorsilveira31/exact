@@ -449,10 +449,15 @@ component App:
   home "/"
   second "/second"
 component App:
+  state added = false
+  action add():
+    added = true
   action follow(url: string):
     nav = go(nav, url)
   view:
     column navigationKey=`${top(nav).id}` navigate=follow:
+      if added:
+        link "Cart" href="/second#cart"
       column:
         column:
           link "Second" href="/second"
@@ -463,7 +468,8 @@ component App:
 "#;
     let views = format!(
         "      if top(nav).name == \"home\":\n        text#home \"Home\"\n{pad}      \
-         if top(nav).name == \"second\":\n        text#second \"Second\"\n{pad}        \
+         if top(nav).name == \"second\":\n        text#second \"Second\"\n        \
+         button \"Add\" press=add testId=\"add\"\n{pad}        \
          text#end \"End\"\n{pad}"
     );
     std::fs::write(pages.join("app.contract"), source.to_owned() + &views).unwrap();
