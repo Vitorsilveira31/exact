@@ -665,6 +665,7 @@ grow = [
   [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
   [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [312, "An app with native modules for Windows gets one program of its own: the check reads the modules, the build compiles and stamps the program, and the plan names a missing tool."],
 ]
 
 [[piece]]
@@ -3872,6 +3873,7 @@ grow = [
   [118, "An iOS app can filter a file input without registering as a document opener and let a Swift provider read its selection for one cancellable operation."],
   [116, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
+  [59, "The generator writes the Windows interface of a module from the same declaration as the Linux one, and refuses what Windows cannot run yet."],
 ]
 
 [[piece]]
@@ -4362,14 +4364,14 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1065
+ceiling = 1089
 
 [[piece]]
 path = "host/windows/app"
 check = "cargo test -p exact-windows-app --features script"
 seeded = "cargo test -p exact-windows-app --features script seeded_"
 interface = "host/windows/app/src/lib.rs"
-ceiling = 445
+ceiling = 555
 
 [[piece]]
 path = "host/windows/raster"
@@ -4543,6 +4545,7 @@ grow = [
   [17, "The plan runner checks a plan, and a field's label, length limit and first value, without opening a window. A web picture that finishes loading wakes the window of an app without data requests."],
   [4, "Leave hidden text out of names and button captions. On Windows, a list row takes its name from the text inside it when it has no label."],
   [7, "Apps with translation catalogs select the first supported device language for messages and the clock while keeping regional formatting separate."],
+  [10, "The Windows host passes an app's calls to native modules, and cancels one that the page no longer waits for."],
 ]
 
 [[piece]]
@@ -4846,6 +4849,7 @@ grow = [
   [1, "An app with a `live` source is admitted with the decoder that reads it."],
   [198, "Linux apps with the delivery grant can post, replace and withdraw session reminders through the desktop portal while other apps keep their existing presenter and dependencies."],
   [74, "A setting’s visible title names and activates its native control, and grouped links show one directional disclosure."],
+  [29, "Linux and Windows run an app's native modules with the same code, and a call that its own action cancels never starts."],
 ]
 
 [[piece]]
