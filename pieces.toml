@@ -706,6 +706,7 @@ grow = [
   [10, "`exact check ios` warns at the source line about each text style that a standalone app draws and `exact dev ios` refuses."],
   [22, "Take the app's folder in `exact check` and `exact verify` as `exact test` does, refuse a folder without an app by name, and say where the replay commands of a false claim run."],
   [13, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
+  [87, "App authors can look up a compiler diagnostic in the terminal and read the same example and messages as in the reference."],
   [312, "An app with native modules for Windows gets one program of its own: the check reads the modules, the build compiles and stamps the program, and the plan names a missing tool."],
   [1, "Exact sizes vertical previews by the length of each column, remeasures them when the font or writing mode changes and identifies unsupported declarations on native hosts."],
   [684, "The editor checks unsaved Contract files together and uses compiler bindings to navigate and rename symbols across the app."],

@@ -980,7 +980,8 @@ fn style_entries<const EMIT: bool>(
                     record(index, "open number", None)?;
                 }
                 let srgb = native::uses_open_srgb(host, id, field);
-                if srgb {
+                // A shadow holds colours among its lengths, so it takes no colour arms below.
+                if srgb || field == Some(F::Shadows) {
                     open_srgb = true;
                     record(index, "open sRGB", None)?;
                 }

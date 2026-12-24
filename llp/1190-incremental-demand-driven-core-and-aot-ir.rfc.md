@@ -143,6 +143,8 @@ In plans without themes or state looks, Android also accepts a direct test on a 
 
 AppKit links the dynamic paint reader for open fill, stroke, caret colour, colour scheme and placeholder colour, even on a field with no other paint. An open shadow has at most eight layers. Each needs a colour and two to four consecutive lengths for offsets, blur and spread. The colour and optional `inset` may precede or follow the lengths. Commas inside a colour function stay in that layer (`appkit_open_paints_match_the_linked_values`).
 
+A product with an open shadow links the sRGB parser and reads each layer’s colour with it. Inside an open shadow, a system role or a theme colour that is not hex does not resolve (`an_open_shadow_reads_srgb_colours_as_a_literal_shadow_does`).
+
 Android links the dynamic paint reader for open SVG fill, stroke and colour scheme. Only fill and stroke also select the sRGB parser. A closed choice between literals needs neither reader (`android_links_the_reader_for_open_vector_paint_and_colour_scheme`).
 
 For `color-scheme=(match ink { case some(_) => none, case none => "dark" })`, the native product links both the clear and the literal scheme. Either arm may clear the scheme. The other supplies `"dark"` or `"light"`. If the binding reads a derive, the linker follows it to the match. Only products with this match select its paint reader (`optional_colour_scheme_links_only_the_closed_pair`, `optional_colour_scheme_follows_a_derive`).
