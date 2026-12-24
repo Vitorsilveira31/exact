@@ -194,6 +194,8 @@ impl Library {
         keep(&stage.join("worker.rs"), WORKER)?;
         let mut cargo = tool_command("cargo");
         let variables = std::env::vars_os();
+        let cache = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+        let flags = self.shorter_paths(std::env::home_dir(), cache)?;
         let target_dir = stage.with_file_name("target");
         let folder = toml::Value::String(target_dir.display().to_string());
         cargo
@@ -212,10 +214,7 @@ impl Library {
             .arg("--target-dir")
             .arg(&target_dir)
             // Cargo then takes no flag, compiler or wrapper from a configuration file.
-            .env(
-                "CARGO_ENCODED_RUSTFLAGS",
-                self.shorter_paths(std::env::home_dir())?,
-            )
+            .env("CARGO_ENCODED_RUSTFLAGS", flags)
             .env("RUSTC", "rustc")
             .env("RUSTC_WRAPPER", "")
             .env("RUSTC_WORKSPACE_WRAPPER", "")
@@ -255,13 +254,21 @@ impl Library {
 
     /// The flags that keep the developer's folders out of the app. Rust writes the path of a
     /// source beside each check that can panic.
-    fn shorter_paths(&self, home: Option<PathBuf>) -> Result<String, String> {
-        let sources = local::rust::home(&self.directory, &self.inputs)?;
-        // The crates that Cargo downloads and Rust's own sources are under the home folder.
-        let home = home.map(|home| (home, "~"));
-        let mut folders: Vec<_> = home.into_iter().chain([(sources, "")]).collect();
+    fn shorter_paths(
+        &self,
+        home: Option<PathBuf>,
+        cache: Option<PathBuf>,
+    ) -> Result<String, String> {
+        let mut folders: Vec<_> = home.into_iter().map(|path| (path, "~")).collect();
+        if let Some(cache) = cache.filter(|path| !path.as_os_str().is_empty()) {
+            let cache = self.directory.join(cache);
+            folders.extend(cache.canonicalize().map(|path| (path, "~/.cargo")));
+            folders.push((cache, "~/.cargo"));
+        }
+        folders.push((local::rust::home(&self.directory, &self.inputs)?, ""));
         // Rust uses the last match. Keep the source mapping last when the roots coincide.
         folders.sort_by(|a, b| a.0.cmp(&b.0));
+        folders.dedup();
         let flags = folders
             .iter()
             .map(|(from, to)| format!("--remap-path-prefix={}={to}", from.display()));

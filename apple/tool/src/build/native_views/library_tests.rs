@@ -270,9 +270,32 @@ int main(void) {
 fn rust_providers_join_an_app_with_other_unwinders() {
     const CHILD: &str = "EXACT_TEST_RUST_PROVIDERS";
     if std::env::var_os(CHILD).is_none() {
+        // An assertion in a downloaded crate must not reveal a custom Cargo cache.
+        let cache = tempfile::tempdir().unwrap();
+        let cache_path = cache.path().canonicalize().unwrap();
+        let config = format!(
+            "[source.crates-io]\nreplace-with = 'local'\n[source.local]\ndirectory = {:?}\n",
+            cache_path.join("registry/src/cache")
+        );
+        write(
+            &cache_path,
+            &[
+                ("config.toml", &config),
+                ("registry/src/cache/labels/Cargo.toml", &package("labels")),
+                (
+                    "registry/src/cache/labels/.cargo-checksum.json",
+                    r#"{"files":{}}"#,
+                ),
+                (
+                    "registry/src/cache/labels/src/lib.rs",
+                    "pub fn check(s: &str) { assert!(!s.is_empty()); }",
+                ),
+            ],
+        );
         // A provider sees settings from the app’s configuration and no shell override.
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .arg("rust_providers_join_an_app_with_other_unwinders")
+            .env("CARGO_HOME", cache_path)
             .env(CHILD, " from the developer")
             .env("EXACT_PROVIDER_VALUE", "17")
             .output()
@@ -300,10 +323,29 @@ rustflags = [\"-Cpanic=abort\"]
     );
     fs::create_dir(app.join(".cargo")).unwrap();
     fs::write(app.join(".cargo/config.toml"), settings).unwrap();
+    let manifest = package("first") + "[dependencies]\nlabels = '1'\n";
+    let lock = format!(
+        "version = 4\n{}dependencies = [\"labels\"]\n{}source = \"registry+https://github.com/rust-lang/crates.io-index\"\n",
+        locked("first"), locked("labels")
+    );
+    write(
+        app,
+        &[
+            ("modules/first/rust/Cargo.toml", &manifest),
+            ("modules/first/rust/Cargo.lock", &lock),
+        ],
+    );
     let mut header = String::new();
     let mut args = vec!["clang".to_owned(), "-O1".into(), "-lc++".into()];
     for (name, module) in [("first", "LocalFirst"), ("second", "LocalSecond")] {
-        let library = library(app, name, &PROVIDER.replace("NAME", name));
+        let mut source = PROVIDER.replace("NAME", name);
+        if name == "first" {
+            source = source.replace(
+                "assert_ne!",
+                "labels::check(&args.label);\n        assert_ne!",
+            );
+        }
+        let library = library(app, name, &source);
         let (archive, libraries) = library.archive(module, app, target, "13.0").unwrap();
         let object = app.join(name).with_extension("o");
         isolate(&archive, target, "13.0", module, &object).unwrap();
@@ -369,6 +411,8 @@ int objc(void) {
     let contains = |text: &str| host.windows(text.len()).any(|w| w == text.as_bytes());
     assert!(contains("modules/first/rust/lib.rs"));
     assert!(contains("modules/second/rust/lib.rs"));
+    assert!(contains("~/.cargo/registry/src/cache/labels/src/lib.rs"));
+    assert!(!contains(&std::env::var("CARGO_HOME").unwrap()));
     assert!(!contains(&app.file_name().unwrap().to_string_lossy()));
     assert!(!contains(&std::env::var("HOME").unwrap()));
 }
@@ -748,14 +792,14 @@ fn remapping_prefers_the_nearest_folder_and_the_sources_on_a_tie() {
         .unwrap()
         .to_owned();
     library.inputs.insert(home.join("words/Cargo.toml"));
-    let flags = library.shorter_paths(Some(home.clone())).unwrap();
+    let flags = library.shorter_paths(Some(home.clone()), None).unwrap();
     assert!(flags.ends_with(&format!("--remap-path-prefix={}=", home.display())));
     library.inputs.insert("/crates/words/Cargo.toml".into());
     let flags = format!(
         "--remap-path-prefix=/=\u{1f}--remap-path-prefix={}=~",
         home.display()
     );
-    assert_eq!(library.shorter_paths(Some(home)).unwrap(), flags);
+    assert_eq!(library.shorter_paths(Some(home), None).unwrap(), flags);
 }
 
 #[test]
