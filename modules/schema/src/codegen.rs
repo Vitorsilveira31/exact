@@ -937,7 +937,7 @@ pub fn generate_linux(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_linux::providers::Context;\n");
     out.push_str("use exact_linux::providers::{Fields, Json, Service};\n");
-    service::results("Linux", schema, &mut out)?;
+    service::results("Linux", false, schema, &mut out)?;
     linux::emit(schema, &mut out)?;
     linux::operations(schema, &mut out)?;
     Ok(out)
@@ -959,8 +959,8 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use exact_windows_app::modules::{windows_sys, Context};\n");
     out.push_str("use exact_windows_app::modules::{Fields, Json, Service};\n");
-    service::results(HOST, schema, &mut out)?;
-    service::operations(HOST, &operations, &mut out)?;
+    service::results(HOST, false, schema, &mut out)?;
+    service::operations(HOST, false, &operations, &mut out)?;
     Ok(out)
 }
 
@@ -974,8 +974,8 @@ pub fn generate_ios_rust(schema: &ModuleSchema) -> Result<String, String> {
     let mut out = rust_bindings(schema, "core", true)?.content;
     out.push_str("pub use super::worker::Context;\n");
     out.push_str("use super::worker::{Fields, Json, Service};\n");
-    service::results("Rust", schema, &mut out)?;
-    service::operations("Rust", &operations, &mut out)?;
+    service::results("Rust", true, schema, &mut out)?;
+    service::operations("Rust", true, &operations, &mut out)?;
     Ok(out)
 }
 

@@ -7,7 +7,7 @@ use std::{
         Mutex,
     },
 };
-use worker::{Context, Fields, Json, Reply, Service};
+use worker::{Context, Fields, Json, Reply, Service, Worker};
 
 #[allow(dead_code)]
 #[path = "../../../../native-views/module_worker.rs"]
@@ -21,20 +21,21 @@ unsafe extern "C" fn answer(owner: *mut c_void, status: u32, bytes: *const u8, l
     let _ = sender.send((status, String::from_utf8(text.to_vec()).unwrap()));
 }
 
-fn send(worker: u64, ticket: u64, operation: &str, fields: &str) -> Receiver<Answered> {
+fn send(worker: &Worker, ticket: u64, operation: &str, fields: &str) -> Receiver<Answered> {
     let (sender, receiver) = channel();
     let owner = Box::into_raw(Box::new(sender)).cast();
     let reply = unsafe { Reply::new(owner, answer) };
-    worker::call(worker, ticket, operation.into(), fields.into(), reply);
+    worker.call(ticket, operation.into(), fields.into(), reply);
     receiver
 }
 
-/// Tells the test that a call began, then waits until the test cancels it.
+/// Tells the test that "wait" began. The provider then keeps it, so the test hears its end too.
 static STARTED: Mutex<Option<Sender<()>>> = Mutex::new(None);
 
 #[derive(Default)]
 struct Provider {
     calls: u32,
+    started: Option<Sender<()>>,
 }
 
 impl Service for Provider {
@@ -55,12 +56,15 @@ impl Service for Provider {
                 Ok(record)
             }
             "wait" => {
-                STARTED.lock().unwrap().take().unwrap().send(()).unwrap();
+                let started = STARTED.lock().unwrap().take().unwrap();
+                started.send(()).unwrap();
+                self.started = Some(started);
                 while !context.cancelled() {
                     std::thread::yield_now();
                 }
                 Err("stopped".into())
             }
+            "list" => Ok(vec![Some(self.calls.to_string()), None].into()),
             "infinite" => Ok(f64::INFINITY.into()),
             "panic" => panic!("a provider's bug"),
             other => Err(format!("no {other}")),
@@ -70,14 +74,14 @@ impl Service for Provider {
 
 #[test]
 fn a_provider_keeps_its_state_and_answers_in_order() {
-    let worker = worker::open::<Provider>("/data/modules/meter".into());
-    let other = worker::open::<Provider>("/data/modules/meter".into());
-    let calls: Vec<_> = (1..=3).map(|n| send(worker, n, "count", "{}")).collect();
+    let worker = Worker::open::<Provider>("/data/modules/meter".into());
+    let other = Worker::open::<Provider>("/data/modules/meter".into());
+    let calls: Vec<_> = (1..=3).map(|n| send(&worker, n, "count", "{}")).collect();
     let answers: Vec<_> = calls.iter().map(|call| call.recv().unwrap().1).collect();
     assert_eq!(answers, ["1", "2", "3"]);
-    assert_eq!(send(other, 1, "count", "{}").recv().unwrap().1, "1");
+    assert_eq!(send(&other, 1, "count", "{}").recv().unwrap().1, "1");
     let echo = send(
-        worker,
+        &worker,
         4,
         "echo",
         r#" { "label" : "a\"\\\n\u00e9\ud83d\ude00é" , "n":-1.5e3, "b":true } "#,
@@ -90,9 +94,11 @@ fn a_provider_keeps_its_state_and_answers_in_order() {
         )
     );
     assert_eq!(
-        send(worker, 5, "erase", "{}").recv().unwrap(),
+        send(&worker, 5, "erase", "{}").recv().unwrap(),
         (worker::REFUSED, "no erase".into())
     );
+    let list = send(&worker, 5, "list", "{}").recv().unwrap().1;
+    assert_eq!(list, r#"["6",null]"#);
     for (operation, fields, reason) in [
         ("count", "{", "invalid module arguments"),
         (
@@ -102,28 +108,26 @@ fn a_provider_keeps_its_state_and_answers_in_order() {
         ),
         ("infinite", "{}", "invalid number in the result"),
     ] {
-        let refused = send(worker, 6, operation, fields).recv().unwrap();
+        let refused = send(&worker, 6, operation, fields).recv().unwrap();
         assert_eq!(refused, (worker::REFUSED, reason.into()));
     }
-    let absent = send(worker, 7, "echo", "{}").recv().unwrap().1;
+    let absent = send(&worker, 7, "echo", "{}").recv().unwrap().1;
     assert!(absent.ends_with(r#""label":null}"#), "{absent}");
-    worker::close(worker);
-    worker::close(other);
 }
 
 #[test]
-fn closing_cancels_the_running_call_and_refuses_the_rest() {
-    let worker = worker::open::<Provider>(PathBuf::new());
+fn cancelled_calls_stop_and_a_dropped_worker_finishes_the_rest() {
+    let worker = Worker::open::<Provider>(PathBuf::new());
     let (sender, started) = channel();
     *STARTED.lock().unwrap() = Some(sender);
-    let running = send(worker, 1, "wait", "{}");
+    let running = send(&worker, 1, "wait", "{}");
     started.recv().unwrap();
-    let waiting: Vec<_> = (2..=32).map(|n| send(worker, n, "count", "{}")).collect();
-    assert_eq!(
-        send(worker, 33, "count", "{}").recv().unwrap().0,
-        worker::BUSY
-    );
-    worker::close(worker);
+    let waiting: Vec<_> = (2..=31).map(|n| send(&worker, n, "count", "{}")).collect();
+    let last = send(&worker, 32, "count", "{}");
+    let refused = send(&worker, 33, "count", "{}").recv().unwrap();
+    assert_eq!(refused.0, worker::BUSY);
+    (1..=31).for_each(|ticket| worker.cancel(ticket));
+    drop(worker);
     assert_eq!(running.recv().unwrap(), (worker::REFUSED, "stopped".into()));
     for call in waiting {
         assert_eq!(
@@ -131,26 +135,28 @@ fn closing_cancels_the_running_call_and_refuses_the_rest() {
             (worker::REFUSED, "provider retired".into())
         );
     }
-    assert_eq!(
-        send(worker, 34, "count", "{}").recv().unwrap().0,
-        worker::REFUSED
-    );
+    assert_eq!(last.recv().unwrap(), (worker::ANSWERED, "2".into()));
+    assert!(started.recv().is_err());
 }
 
 #[test]
 fn a_panic_fails_its_call_and_every_later_one() {
-    let worker = worker::open::<Provider>(PathBuf::new());
-    let panicked = send(worker, 1, "panic", "{}").recv().unwrap();
+    let worker = Worker::open::<Provider>(PathBuf::new());
+    let panicked = send(&worker, 1, "panic", "{}").recv().unwrap();
     assert_eq!(panicked, (worker::REFUSED, "provider panicked".into()));
-    let later = send(worker, 2, "count", "{}").recv().unwrap();
+    let later = send(&worker, 2, "count", "{}").recv().unwrap();
     assert_eq!(later, (worker::REFUSED, "provider retired".into()));
-    worker::close(worker);
 }
 
-/// An app with one Rust module, `local/<name>`, whose only operation reads a label.
+/// An app with one Rust module, `local/<name>`, whose operations read a label and a page.
 fn library(app: &Path, name: &str, provider: &str) -> Library {
     let dir = app.join("modules").join(name);
-    let declaration = "module:\n  async read(label: string) -> string\n";
+    let declaration = "type Row = { id: string, note: string? }
+type Page = { title: string, rows: Row[], best: Row? }
+module:
+  async read(label: string) -> string
+  read page(title: string) -> Page
+";
     let manifest = format!(
         r#"{{"app":{{"name":"Meter","id":"org.example.meter"}},"packages":["local/{name}"]}}"#
     );
@@ -169,7 +175,7 @@ fn library(app: &Path, name: &str, provider: &str) -> Library {
 }
 
 const PROVIDER: &str = r#"
-use super::api::{Context, Operations, ReadArgs};
+use super::api::{Context, Operations, Page, PageArgs, ReadArgs, Row};
 
 #[derive(Default)]
 pub struct Provider;
@@ -178,6 +184,12 @@ impl Operations for Provider {
     fn read(&mut self, _: &Context, args: ReadArgs) -> Result<String, String> {
         assert_ne!(args.label, "panic");
         Ok(format!("NAME: {}", args.label))
+    }
+
+    fn page(&mut self, _: &Context, args: PageArgs) -> Result<Page, String> {
+        let row = |id: &str, note: Option<&str>| Row { id: id.into(), note: note.map(Into::into) };
+        let rows = vec![row("a", None), row("b", Some("new"))];
+        Ok(Page { title: args.title, rows, best: None })
     }
 }
 "#;
@@ -194,21 +206,23 @@ static void reply(void *done, uint32_t status, const uint8_t *text, size_t lengt
   printf("%u %.*s\n", status, (int)length, text);
   dispatch_semaphore_signal(done);
 }
-static void call(void (*call)(uint64_t, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t,
+typedef struct exact_module_worker Worker;
+static void call(void (*call)(Worker *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t,
                               void *, void (*)(void *, uint32_t, const uint8_t *, size_t)),
-                 uint64_t worker, const char *fields) {
+                 Worker *worker, const char *name, const char *fields) {
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  call(worker, 1, (const uint8_t *)"read", 4, (const uint8_t *)fields, strlen(fields), done, reply);
+  call(worker, 1, (const uint8_t *)name, strlen(name), (const uint8_t *)fields, strlen(fields),
+       done, reply);
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
 }
 int main(void) {
-  uint64_t first = exact_module_LocalFirst_open(NULL, 0);
-  uint64_t second = exact_module_LocalSecond_open(NULL, 0);
-  call(exact_module_LocalFirst_call, first, "{\"label\":\"a\"}");
-  call(exact_module_LocalSecond_call, second, "{\"label\":\"b\"}");
-  call(exact_module_LocalSecond_call, second, "{\"label\":\"panic\"}");
-  call(exact_module_LocalFirst_call, first, "{\"label\":\"c\"}");
-  call(exact_module_LocalFirst_call, first, "{\"label\":\"panic\"}");
+  Worker *first = exact_module_LocalFirst_open(NULL, 0);
+  Worker *second = exact_module_LocalSecond_open(NULL, 0);
+  call(exact_module_LocalFirst_call, first, "read", "{\"label\":\"a\"}");
+  call(exact_module_LocalSecond_call, second, "read", "{\"label\":\"b\"}");
+  call(exact_module_LocalSecond_call, second, "read", "{\"label\":\"panic\"}");
+  call(exact_module_LocalFirst_call, first, "page", "{\"title\":\"c\"}");
+  call(exact_module_LocalFirst_call, first, "read", "{\"label\":\"panic\"}");
   exact_module_LocalFirst_close(first);
   exact_module_LocalSecond_close(second);
   printf("%d %d\n", cpp(), objc());
@@ -218,10 +232,27 @@ int main(void) {
 #[cfg(target_os = "macos")]
 #[test]
 fn rust_providers_join_an_app_with_other_unwinders() {
+    const CHILD: &str = "EXACT_TEST_RUST_PROVIDERS";
+    if std::env::var_os(CHILD).is_none() {
+        // The developer's own compiler must not reach a provider.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("rust_providers_join_an_app_with_other_unwinders")
+            .env(CHILD, "1")
+            .env("RUSTC_WRAPPER", "false")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && log.contains("1 passed"), "{log}");
+        return;
+    }
     let app = tempfile::tempdir().unwrap();
     let app = app.path();
     let path = |name: &str| app.join(name).display().to_string();
     let target = "aarch64-apple-darwin";
+    // Such a flag would end the app at a panic and lose the short paths.
+    let flags = format!("[target.{target}]\nrustflags = [\"-Cpanic=abort\"]\n");
+    fs::create_dir(app.join(".cargo")).unwrap();
+    fs::write(app.join(".cargo/config.toml"), flags).unwrap();
     let mut header = String::new();
     let mut args = vec!["clang".to_owned(), "-O1".into(), "-lc++".into()];
     for (name, module) in [("first", "LocalFirst"), ("second", "LocalSecond")] {
@@ -283,7 +314,12 @@ int objc(void) {
     crate::run("xcrun", &args).unwrap();
     assert_eq!(
         crate::run(&path("host"), &[]).unwrap().trim_end(),
-        "0 \"first: a\"\n0 \"second: b\"\n1 provider panicked\n0 \"first: c\"\n1 provider panicked\n5 6"
+        r#"0 "first: a"
+0 "second: b"
+1 provider panicked
+0 {"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"c"}
+1 provider panicked
+5 6"#
     );
 }
 

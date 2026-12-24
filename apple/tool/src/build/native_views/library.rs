@@ -1,6 +1,6 @@
 //! Builds an app's Rust provider and connects it to the module's Swift (LLP 1172.008.003 D3).
 use super::local::Build;
-use crate::build::{core_product, world};
+use crate::build::{catalogue, core_product, world};
 use crate::tool_command;
 use exact_module_schema::{codegen, local, ModuleSchema};
 use sha2::{Digest, Sha256};
@@ -19,10 +19,11 @@ const WORKER: &str = include_str!("../../../../native-views/module_worker.rs");
 const HEADER: &str = "\
 #include <stddef.h>
 #include <stdint.h>
-uint64_t exact_module_ModuleName_open(const uint8_t *folder, size_t length);
-void exact_module_ModuleName_call(uint64_t worker, uint64_t ticket, const uint8_t *operation, size_t operation_length, const uint8_t *fields, size_t fields_length, void *owner, void (*reply)(void *owner, uint32_t status, const uint8_t *bytes, size_t length));
-void exact_module_ModuleName_cancel(uint64_t worker, uint64_t ticket);
-void exact_module_ModuleName_close(uint64_t worker);
+struct exact_module_worker;
+struct exact_module_worker *exact_module_ModuleName_open(const uint8_t *folder, size_t length);
+void exact_module_ModuleName_call(struct exact_module_worker *worker, uint64_t ticket, const uint8_t *operation, size_t operation_length, const uint8_t *fields, size_t fields_length, void *owner, void (*reply)(void *owner, uint32_t status, const uint8_t *bytes, size_t length));
+void exact_module_ModuleName_cancel(struct exact_module_worker *worker, uint64_t ticket);
+void exact_module_ModuleName_close(struct exact_module_worker *worker);
 ";
 
 /// The root of the crate that Cargo builds. The provider keeps its own path in diagnostics.
@@ -34,6 +35,7 @@ mod implementation;
 mod worker;
 
 use std::{ffi::c_void, slice};
+use worker::{Answer, Reply, Worker};
 
 unsafe fn text(bytes: *const u8, length: usize) -> String {
     if bytes.is_null() {
@@ -43,41 +45,38 @@ unsafe fn text(bytes: *const u8, length: usize) -> String {
 }
 
 #[unsafe(export_name = "exact_module_ModuleName_open")]
-unsafe extern "C" fn open(folder: *const u8, length: usize) -> u64 {
-    worker::open::<api::Provider>(unsafe { text(folder, length) }.into())
+unsafe extern "C" fn open(folder: *const u8, length: usize) -> Box<Worker> {
+    Box::new(Worker::open::<api::Provider>(unsafe { text(folder, length) }.into()))
 }
 
 #[unsafe(export_name = "exact_module_ModuleName_call")]
 unsafe extern "C" fn call(
-    worker: u64,
+    worker: &Worker,
     ticket: u64,
     operation: *const u8,
     operation_length: usize,
     fields: *const u8,
     fields_length: usize,
     owner: *mut c_void,
-    reply: worker::Answer,
+    reply: Answer,
 ) {
     unsafe {
-        worker::call(
-            worker,
+        worker.call(
             ticket,
             text(operation, operation_length),
             text(fields, fields_length),
-            worker::Reply::new(owner, reply),
+            Reply::new(owner, reply),
         )
     }
 }
 
 #[unsafe(export_name = "exact_module_ModuleName_cancel")]
-extern "C" fn cancel(worker: u64, ticket: u64) {
-    worker::cancel(worker, ticket)
+extern "C" fn cancel(worker: &Worker, ticket: u64) {
+    worker.cancel(ticket)
 }
 
 #[unsafe(export_name = "exact_module_ModuleName_close")]
-extern "C" fn close(worker: u64) {
-    worker::close(worker)
-}
+extern "C" fn close(_: Box<Worker>) {}
 "#;
 
 pub(super) struct Library {
@@ -183,26 +182,23 @@ impl Library {
         keep(&stage.join("api.rs"), &self.api)?;
         keep(&stage.join("worker.rs"), WORKER)?;
         let mut cargo = tool_command("cargo");
-        for name in [
-            "RUSTFLAGS",
-            "CARGO_ENCODED_RUSTFLAGS",
-            "RUSTC_WRAPPER",
-            "RUSTC_WORKSPACE_WRAPPER",
-            "RUSTUP_TOOLCHAIN",
-        ] {
-            cargo.env_remove(name);
+        // The release records the files that a provider builds from, but no variable.
+        for (name, _) in std::env::vars_os() {
+            if catalogue::build_environment(&name) || name == "RUSTUP_TOOLCHAIN" {
+                cargo.env_remove(name);
+            }
         }
         cargo
             .current_dir(&self.directory)
             .args(["rustc", "--lib", "--release", "--target", target])
             .args(["--message-format=json-render-diagnostics", "--config"])
             .arg("profile.release.panic=\"unwind\"")
-            .arg("--config")
-            .arg(format!("build.rustflags={}", self.shorter_paths()?))
             .arg("--manifest-path")
             .arg(stage.join("Cargo.toml"))
             .arg("--target-dir")
             .arg(stage.with_file_name("target"))
+            // Cargo then takes no flag from a configuration file.
+            .env("CARGO_ENCODED_RUSTFLAGS", self.shorter_paths()?)
             .env("IPHONEOS_DEPLOYMENT_TARGET", minimum)
             .stderr(Stdio::inherit());
         if self.directory.join("Cargo.toml").exists() {
@@ -242,13 +238,14 @@ impl Library {
 
     /// The flags that keep the developer's folders out of the app. Rust writes the path of a
     /// source beside each check that can panic.
-    fn shorter_paths(&self) -> Result<serde_json::Value, String> {
+    fn shorter_paths(&self) -> Result<String, String> {
         let sources = local::rust::home(&self.directory, &self.inputs)?;
         let flag = |from: &Path, to| format!("--remap-path-prefix={}={to}", from.display());
         // The crates that Cargo downloads and Rust's own sources are under the home folder.
         let home = std::env::var_os("HOME").map(|home| flag(Path::new(&home), "~"));
         // The last flag that fits wins.
-        Ok(home.into_iter().chain([flag(&sources, "")]).collect())
+        let flags: Vec<_> = home.into_iter().chain([flag(&sources, "")]).collect();
+        Ok(flags.join("\u{1f}"))
     }
 
     /// The app's release records what the provider builds from, so Cargo may read nothing else.

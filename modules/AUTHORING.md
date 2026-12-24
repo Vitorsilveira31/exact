@@ -883,6 +883,7 @@ To use other crates, add a `Cargo.toml` and its `Cargo.lock` to `rust/`.
 A dependency can name one of the app’s own crates by `path`. The build
 takes the dependencies, features, patches and `[profile.release]` settings
 from that manifest, and compiles the provider as a static library. It
+ignores `RUSTFLAGS` and the `rustflags` of a Cargo configuration, and
 refuses a build script in the provider’s own package. The provider compiles
 only inside the app, where `super::api` exists. Put logic that you want to
 test with `cargo test` in a crate of its own.
@@ -894,8 +895,10 @@ with the message `native provider declined the request`. After a panic, the
 module’s later calls in that session fail too. Save files under
 `context.data_dir()`. Create the directory first.
 
-Arguments and results are those of a Linux operation. Views, streams,
-published values and `present` operations need Swift. The build needs
+Arguments are those of a Linux operation. A result can also hold lists,
+optional fields and other records, as in
+`type Page = { rows: Row[], best: Row? }`, but no bytes or enums. Views,
+streams, published values and `present` operations need Swift. The build needs
 [Rust](https://rustup.rs) and the target `aarch64-apple-ios`, or
 `aarch64-apple-ios-sim` for the simulator. Each module in Rust brings its
 own copy of the standard library, so keep related operations in one module.

@@ -1721,7 +1721,7 @@ grow = [
   [5, "A virtualized iOS list of tall rows brings in one row at a time and lets the row the reader has passed hand its views to it, so that no scroll frame builds several cards."],
   [51, "The iOS builder requests HealthKit only for selected providers with approved health grants and validates and bundles named Home Screen icons before signing."],
   [26, "UIKit apps keep the current page usable after a refused turn, honor taps outside painted dialogs and adaptive sheets, and keep focus out of hidden editors."],
-  [813, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
+  [815, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
 [[piece]]
@@ -3882,7 +3882,7 @@ grow = [
   [116, "A Contract resource can repeat a local query when inputs change or a page advances, discard stale replies and reject a provider that would repeat a write."],
   [206, "The optional audio provider lets apps schedule overlapping samples on one playback clock and read the current take on standalone iOS, Android and web."],
   [59, "The generator writes the Windows interface of a module from the same declaration as the Linux one, and refuses what Windows cannot run yet."],
-  [333, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
+  [347, "An iOS app can answer the calls of its own module from Rust, with crates from Cargo or from the app."],
 ]
 
 [[piece]]

@@ -33,13 +33,13 @@ impl Context {
     }
 }
 
-/// A scalar, or a record of scalars.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {
     Null,
     Bool(bool),
     Number(f64),
     String(String),
+    List(Vec<Json>),
     Object(Fields),
 }
 
@@ -87,6 +87,16 @@ impl Json {
                 let _ = write!(out, "{value}");
             }
             Json::String(value) => quote(value, out),
+            Json::List(items) => {
+                out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    item.write(out)?;
+                }
+                out.push(']');
+            }
             Json::Object(fields) => {
                 out.push('{');
                 for (index, (name, value)) in fields.iter().enumerate() {
@@ -139,6 +149,18 @@ impl From<f64> for Json {
 impl From<String> for Json {
     fn from(value: String) -> Self {
         Json::String(value)
+    }
+}
+
+impl<T: Into<Json>> From<Option<T>> for Json {
+    fn from(value: Option<T>) -> Self {
+        value.map_or(Json::Null, Into::into)
+    }
+}
+
+impl<T: Into<Json>> From<Vec<T>> for Json {
+    fn from(items: Vec<T>) -> Self {
+        Json::List(items.into_iter().map(Into::into).collect())
     }
 }
 
@@ -305,99 +327,80 @@ impl Drop for Reply {
 }
 
 struct Job {
-    key: (u64, u64),
+    ticket: u64,
     context: Context,
     operation: String,
     fields: String,
     reply: Reply,
 }
 
-struct State {
-    last: u64,
-    workers: BTreeMap<u64, (Sender<Job>, Arc<Path>)>,
-    calls: BTreeMap<(u64, u64), Arc<AtomicBool>>,
+/// The calls that have no answer yet, by ticket.
+type Calls = Mutex<BTreeMap<u64, Arc<AtomicBool>>>;
+
+fn lock(calls: &Calls) -> MutexGuard<'_, BTreeMap<u64, Arc<AtomicBool>>> {
+    calls.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-static STATE: Mutex<State> = Mutex::new(State {
-    last: 0,
-    workers: BTreeMap::new(),
-    calls: BTreeMap::new(),
-});
-
-fn state() -> MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+/// One session's provider, on a thread of its own. When this is dropped, the thread finishes the
+/// calls that it has, drops the provider and ends.
+pub struct Worker {
+    jobs: Sender<Job>,
+    data_dir: Arc<Path>,
+    calls: Arc<Calls>,
 }
 
-impl State {
-    /// The calls of `worker` that have no answer yet.
-    fn pending(&self, worker: u64) -> impl Iterator<Item = &AtomicBool> {
-        let calls = self.calls.range((worker, 0)..=(worker, u64::MAX));
-        calls.map(|(_, cancelled)| &**cancelled)
+impl Worker {
+    /// Start the thread. The first call makes the provider itself.
+    pub fn open<P: Service + Default>(data_dir: PathBuf) -> Self {
+        let (jobs, queue) = channel();
+        let calls = Arc::<Calls>::default();
+        let answered = calls.clone();
+        // Without a thread the queue has no reader, which refuses each call.
+        let _ = thread::Builder::new()
+            .name("module".into())
+            .spawn(move || run::<P>(queue, &answered));
+        Self {
+            jobs,
+            data_dir: data_dir.into(),
+            calls,
+        }
+    }
+
+    /// Run one operation after those before it. `ticket` names the call to `cancel`.
+    pub fn call(&self, ticket: u64, operation: String, fields: String, mut reply: Reply) {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut calls = lock(&self.calls);
+        // Answer without the lock, because the answer runs Swift.
+        if calls.len() == CAPACITY {
+            drop(calls);
+            return reply.send(BUSY, "provider busy");
+        }
+        let sent = self.jobs.send(Job {
+            ticket,
+            context: Context {
+                data_dir: self.data_dir.clone(),
+                cancelled: cancelled.clone(),
+            },
+            operation,
+            fields,
+            reply,
+        });
+        if sent.is_ok() {
+            calls.insert(ticket, cancelled);
+        }
+        drop(calls);
+        drop(sent);
+    }
+
+    /// Tell a running call to stop, and refuse one that waits when its turn comes.
+    pub fn cancel(&self, ticket: u64) {
+        if let Some(cancelled) = lock(&self.calls).get(&ticket) {
+            cancelled.store(true, Ordering::Release);
+        }
     }
 }
 
-/// Start the thread of one session's provider. The first call makes the provider itself.
-pub fn open<P: Service + Default>(data_dir: PathBuf) -> u64 {
-    let (jobs, queue) = channel();
-    let thread = thread::Builder::new()
-        .name("module".into())
-        .spawn(move || run::<P>(queue));
-    let mut state = state();
-    state.last += 1;
-    let worker = state.last;
-    if thread.is_ok() {
-        state.workers.insert(worker, (jobs, data_dir.into()));
-    }
-    worker
-}
-
-/// Run one operation after those before it. `ticket` names the call to `cancel`.
-pub fn call(worker: u64, ticket: u64, operation: String, fields: String, mut reply: Reply) {
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let key = (worker, ticket);
-    let mut state = state();
-    // Answer without the lock, because the answer runs Swift.
-    let Some((jobs, data_dir)) = state.workers.get(&worker) else {
-        drop(state);
-        return drop(reply);
-    };
-    if state.pending(worker).count() == CAPACITY {
-        drop(state);
-        return reply.send(BUSY, "provider busy");
-    }
-    let sent = jobs.send(Job {
-        key,
-        context: Context {
-            data_dir: data_dir.clone(),
-            cancelled: cancelled.clone(),
-        },
-        operation,
-        fields,
-        reply,
-    });
-    if sent.is_ok() {
-        state.calls.insert(key, cancelled);
-    }
-    drop(state);
-    drop(sent);
-}
-
-pub fn cancel(worker: u64, ticket: u64) {
-    if let Some(cancelled) = state().calls.get(&(worker, ticket)) {
-        cancelled.store(true, Ordering::Release);
-    }
-}
-
-/// Refuse the calls that wait and cancel the one that runs. Its end drops the provider.
-pub fn close(worker: u64) {
-    let mut state = state();
-    state.workers.remove(&worker);
-    for cancelled in state.pending(worker) {
-        cancelled.store(true, Ordering::Release);
-    }
-}
-
-fn run<P: Service + Default>(queue: Receiver<Job>) {
+fn run<P: Service + Default>(queue: Receiver<Job>, calls: &Calls) {
     let mut provider = None;
     let mut retired = false;
     for mut job in queue {
@@ -422,7 +425,7 @@ fn run<P: Service + Default>(queue: Receiver<Job>) {
                 Err("provider panicked".into())
             })
         };
-        state().calls.remove(&job.key);
+        lock(calls).remove(&job.ticket);
         match result {
             Ok(text) => job.reply.send(ANSWERED, &text),
             Err(reason) => job.reply.send(REFUSED, &reason),

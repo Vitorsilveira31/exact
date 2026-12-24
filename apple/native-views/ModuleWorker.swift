@@ -7,44 +7,50 @@ internal import ModuleNameRust
 /// `ModuleClass` and `module-folder`. `module_worker.rs` runs the calls on a thread of its own.
 @MainActor
 final class ModuleClass: ExactModule {
-  private var worker: UInt64?
+  private var worker: RustWorker?
 
   fileprivate func run(_ operation: String, _ ticket: UInt64, _ fields: Data) async throws -> Data {
-    let worker = self.worker ?? open()
+    let worker = self.worker ?? RustWorker()
+    self.worker = worker
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         let reply = Unmanaged.passRetained(RustReply(continuation)).toOpaque()
         Data(operation.utf8).withUnsafeBytes { operation in
           fields.withUnsafeBytes { fields in
             exact_module_ModuleName_call(
-              worker, ticket, operation.bindMemory(to: UInt8.self).baseAddress, operation.count,
-              fields.bindMemory(to: UInt8.self).baseAddress, fields.count, reply, answer)
+              worker.pointer, ticket, operation.bindMemory(to: UInt8.self).baseAddress,
+              operation.count, fields.bindMemory(to: UInt8.self).baseAddress, fields.count, reply,
+              answer)
           }
         }
         // The handler below finds no call when the task ended before this line.
-        if Task.isCancelled { exact_module_ModuleName_cancel(worker, ticket) }
+        if Task.isCancelled { exact_module_ModuleName_cancel(worker.pointer, ticket) }
       }
     } onCancel: {
-      exact_module_ModuleName_cancel(worker, ticket)
+      exact_module_ModuleName_cancel(worker.pointer, ticket)
     }
-  }
-
-  private func open() -> UInt64 {
-    let folder = URL.applicationSupportDirectory.appending(path: "modules/module-folder")
-    let path = Data(folder.path(percentEncoded: false).utf8)
-    let worker = path.withUnsafeBytes {
-      exact_module_ModuleName_open($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-    }
-    self.worker = worker
-    return worker
   }
 
   override func destroy() {
-    if let worker { exact_module_ModuleName_close(worker) }
-    // The library gives no provider this number, so it refuses a later call.
-    worker = 0
+    // The session has cancelled its calls. The last one to end frees the worker.
+    worker = nil
     super.destroy()
   }
+}
+
+/// The worker in the library, which any thread may call.
+private final class RustWorker: @unchecked Sendable {
+  let pointer: OpaquePointer
+
+  init() {
+    let folder = URL.applicationSupportDirectory.appending(path: "modules/module-folder")
+    let path = Data(folder.path(percentEncoded: false).utf8)
+    pointer = path.withUnsafeBytes {
+      exact_module_ModuleName_open($0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+    }
+  }
+
+  deinit { exact_module_ModuleName_close(pointer) }
 }
 
 private final class RustReply: Sendable {

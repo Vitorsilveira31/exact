@@ -210,15 +210,21 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
     let repository = repository();
     let app = repository.0.join("apps/shop");
     let generate = |declaration: &str| {
-        let text = format!("module:\n{declaration}");
+        let text = format!(
+            "type Line = {{ id: string, note: string? }}\n\
+             type Codes = {{ lines: Line[], best: Line? }}\n\
+             type Image = {{ data: bytes }}\nmodule:\n{declaration}"
+        );
         repository.file("apps/shop/modules/barcode/module.contract", &text);
         crate::codegen::generate_ios_rust(&interface(&app, ID).unwrap())
     };
-    let api =
-        generate("  async decode(text: string) -> string\n  read last() -> string\n").unwrap();
+    let api = generate("  async decode(text: string) -> string\n  read last() -> Codes\n").unwrap();
     assert!(api.contains("use super::worker::{Fields, Json, Service};"));
     assert!(api.contains("pub trait Operations"));
     assert!(api.contains("fn decode(") && api.contains("fn last("));
+    for result in ["Line", "Codes"] {
+        assert_eq!(api.matches(&format!("From<{result}> for Json")).count(), 1);
+    }
     for (declaration, expected) in [
         (
             "  present decode(text: string) -> bool\n",
@@ -231,6 +237,7 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
             "native views",
         ),
         ("  async decode(image: bytes) -> string\n", "decode"),
+        ("  read image() -> Image\n", "field Image.data for image"),
     ] {
         let error = generate(declaration).unwrap_err();
         assert!(error.contains(expected), "{error}");
