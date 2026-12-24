@@ -38,7 +38,12 @@ async function storageChange(page, change) {
 }
 
 export function registerPublications(build, visit, read, cli) {
-  function splitPage(fields) {
+  function traceBoot(out) {
+    return readFileSync(join(out, 'index.html'), 'utf8')
+      .replace('api=_boot(1,iu)', 'window.booted=true;$&');
+  }
+
+  function splitPage(fields, home = '') {
     // The paragraphs split the publication. The item links make the home page start lazily.
     const fill = name => Array.from({length: 45}, (_, i) =>
       `        text "${name} paragraph ${i}, long enough for a separate document."`).join('\n');
@@ -53,6 +58,7 @@ component App:
     column navigationKey=top(nav).id.toString() navigate=follow:
       if top(nav).name == "home":
         link "Search" href="/search?q=shoes#results"
+${home}
 ${Array.from({length: 12}, (_, i) => `        link "Item ${i}" href="/item/${i}"`).join('\n')}
 ${fill('Home')}
       if top(nav).name == "item":
@@ -76,14 +82,12 @@ component Field(name: string):
           text "No results"
         text fragment(top(nav)) testId="section"
         Field(name="First")
-        Field(name="Last")`);
+        Field(name="Last")`, '        input type="email" aria-label="Email"');
     const {result, out} = build('split-address', source, false);
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     expect(JSON.parse(result.stdout).result.regions.single_session).toBe(true);
     const search = '/search?q=shoes#results';
-    const home = readFileSync(join(out, 'index.html'), 'utf8');
-    expect(home).toContain('function _boot(');
-    await visit(home, async (page, url) => {
+    await visit(traceBoot(out), async (page, url) => {
       await page.goto(new URL('/item/7', url).href);
       expect(await read(page, 'item')).toBe('7');
       const checkSearch = async () => {
@@ -109,10 +113,11 @@ component Field(name: string):
       page.on('pageerror', error => errors.push(error.message));
       await page.evaluate(() => {
         window.openingDocument = document;
-        // Autofill sends a keydown that is a plain event, here before the page has its script.
-        document.querySelector('a').dispatchEvent(new Event('keydown', {bubbles: true}));
+        document.querySelector('input').dispatchEvent(new Event('keydown', {bubbles: true}));
       });
+      expect(await page.evaluate(() => window.booted)).toBeUndefined();
       await page.getByRole('link', {name: 'Search'}).click();
+      expect(await page.evaluate(() => window.booted)).toBe(true);
       await page.waitForFunction(() => !navigation.transition);
       expect(await page.evaluate(() => window.openingDocument === document)).toBe(true);
       await checkSearch();
@@ -676,9 +681,7 @@ component App:
       const rows = dev ? '' : `      text ("${'x'.repeat(512)}" + keys)\n`.repeat(48);
       const {result,out} = build(`root-keys-${dev}`, source + rows, dev);
       expect(result.exitCode,result.stdout.toString()).toBe(0);
-      const pageSource = readFileSync(join(out,'index.html'),'utf8')
-        .replace('api=_boot(1,iu)', 'window.booted=true;$&');
-      await visit(pageSource, async (page,url) => {
+      await visit(traceBoot(out), async (page,url) => {
         await page.goto(url.href);
         expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
         const field = page.getByRole('textbox');
@@ -711,6 +714,9 @@ component App:
     item "/items/:id"
 component App:
   state last = ""
+  state releases = 0
+  action release(k: string):
+    releases = releases + 1
   action follow(url: string):
     nav = go(nav, url)
   action capture(k: string, event: KeyboardEvent):
@@ -727,8 +733,9 @@ component App:
   action choose:
     last = "selected"
   view:
-    main navigationKey=top(nav).id.toString() navigate=follow keycapture=capture keydown=write:
+    main navigationKey=top(nav).id.toString() navigate=follow keycapture=capture keydown=write keyup=release:
       text last testId="keys"
+      text releases.toString() testId="releases"
       button "Focus"
       column keyup=write:
         dialog id="options" aria-label="Options" keycapture=mark keydown=write:
@@ -741,9 +748,13 @@ component App:
       expect(result.exitCode,result.stdout.toString()).toBe(0);
       await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
         await page.goto(url.href);
-        await page.evaluate(() => document.body.dispatchEvent(new Event('keydown', {bubbles:true})));
+        await page.evaluate(() => {
+          for (const type of ['keydown','keyup']) document.body.dispatchEvent(new Event(type, {bubbles:true}));
+        });
         expect(await read(page,'keys')).toBe('');
+        expect(await read(page,'releases')).toBe('0');
         await page.keyboard.press('w');
+        expect(await read(page,'releases')).toBe('1');
         await page.keyboard.press('Escape');
         await page.getByRole('button').focus();
         await page.keyboard.press('z');
