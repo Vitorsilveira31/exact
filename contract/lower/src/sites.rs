@@ -118,6 +118,8 @@ pub struct Sites {
     pub atoms: Option<Span>,
     /// First applied dialog backdrop declaration.
     pub backdrop: Option<Span>,
+    /// First keyboard dismissal request on a multiline editor.
+    pub textarea_dismissal: Option<Span>,
     /// Authored uses of each inline SVG filter element, before component reuse.
     pub svg_filters: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<Span>>,
     /// Explicit iframe sizing declarations, including the default `auto`.
@@ -439,6 +441,7 @@ impl Sites {
             share_paths: Default::default(),
             atoms: None,
             backdrop: None,
+            textarea_dismissal: None,
             svg_filters: Default::default(),
             frame_sizing: Default::default(),
             interest: None,

@@ -1266,6 +1266,24 @@ fn a_script_refuses_a_key_no_binding_can_name() {
     }
 }
 
+#[test]
+fn a_script_refuses_travel_before_any_lock_line() {
+    for step in ["motion 40 0", "wheel 0 0.75"] {
+        let why = held::script(&format!(
+            "0 key KeyD down\n# look right\n5 {step}\n5 lock granted"
+        ))
+        .unwrap_err();
+        assert!(why.starts_with(&format!("script line 3: `5 {step}` does nothing")));
+        assert!(
+            why.contains("fix: write `5 lock granted` before it"),
+            "{why}"
+        );
+        for lock in ["lock granted", "lock lost"] {
+            assert!(held::script(&format!("5 {lock}\n5 {step}")).is_ok());
+        }
+    }
+}
+
 /// A display whose device compiles no source: it keeps each frame it is shown and
 /// the manifest it was given.
 /// What the display was shown, and the manifest it was given.
