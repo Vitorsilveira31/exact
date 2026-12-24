@@ -57,11 +57,20 @@ fn check_standalone(
     }
     if manifest.json.get("share_target").is_some() && !matches!(host, "web" | "preview") {
         if host != "ios" {
+            if manifest.json["share_target"].get("handle").is_some() {
+                return Err("Remove share_target, including share_target.handle, for this host. Only a standalone iOS extension runs share.ts.".into());
+            }
             return Err("Remove share_target for this host. Only the web and standalone iOS apps receive shares.".into());
         }
         if !release && (!standalone || !direct || arg("sign-identity").is_some()) {
             return Err("share_target needs a standalone iOS development build with the direct profile. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` from source and sign device bundles separately.".into());
         }
+        exact_apple_tool::build::check_share_handler(
+            &manifest.json,
+            map,
+            request.verb == "check",
+            !release,
+        )?;
     }
     manifest.admit_data_actor(standalone, !release && direct)?;
     manifest.admit_frame_health_host(
@@ -194,7 +203,8 @@ pub(super) fn configured(request: &Request, target: &str, stdin: bool) -> Option
     if hosts.is_empty()
         && (manifest.data_actor().is_some()
             || manifest.frame_health_core()
-            || manifest.json.get("controls").is_some())
+            || manifest.json.get("controls").is_some()
+            || manifest.json["share_target"].get("handle").is_some())
     {
         hosts.push("ios");
     }

@@ -128,6 +128,7 @@ mod session_archive;
 pub(crate) mod widgets;
 use session_archive::SessionArchive;
 pub(crate) mod share_target;
+pub use share_target::check_handler as check_share_handler;
 pub(crate) mod sharing;
 mod swift_flags;
 mod swift_hooks;
@@ -244,6 +245,7 @@ fn build_at(
         origin,
         haptics,
         app_bytecode,
+        share_bytecode,
         standalone_drawers,
     } = admission::admit(
         &mut own,
@@ -1247,6 +1249,7 @@ fn build_at(
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
     let result = swift_link::compile_and_link(
         &swift_link::SwiftLinkInputs {
+            share_bytecode: share_bytecode.as_deref(),
             flags,
             shared_host,
             manifest: &manifest,

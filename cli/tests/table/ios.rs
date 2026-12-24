@@ -1347,6 +1347,45 @@ component App:",
 }
 
 #[test]
+fn location_answers_on_supported_hosts() {
+    let entry = include_bytes!("../../../modules/packages/location/tests/nearby/app.contract");
+    let manifest = include_bytes!("../../../modules/packages/location/tests/nearby/app.json");
+    let tests = include_bytes!("../../../modules/packages/location/tests/nearby/app.test.contract");
+    let files = [
+        ("app.json", &manifest[..]),
+        ("app.contract", &entry[..]),
+        ("app.test.contract", &tests[..]),
+    ];
+    for op in [
+        "exact check ios",
+        "exact check android",
+        "exact check web",
+        "exact test",
+    ] {
+        let (out, _) = run(op, &files);
+        assert_eq!(out.exit_code, 0, "{op}: {:?}", out.findings);
+    }
+    for host in ["macos", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        let refusal = finding(&out, "[contract-module-target-unsupported]");
+        assert!(refusal.is_some(), "{host}: {:?}", out.findings);
+    }
+    let silent = String::from_utf8_lossy(manifest).replace(
+        "NSLocationWhenInUseUsageDescription",
+        "NSCameraUsageDescription",
+    );
+    let (out, _) = run(
+        "exact check ios",
+        &[("app.json", silent.as_bytes()), files[1]],
+    );
+    assert!(
+        finding(&out, "[manifest-usage-description-missing]").is_some(),
+        "{:?}",
+        out.findings
+    );
+}
+
+#[test]
 fn compositionend_requires_an_editor_with_a_commit_signal() {
     let app = include_bytes!("../../../apple/tool/tests/fields/composition.contract");
     for host in ["ios", "macos", "android", "linux", "web"] {
