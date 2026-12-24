@@ -127,7 +127,8 @@ fn cancelled_calls_stop_and_a_dropped_worker_finishes_the_rest() {
     // This refusal comes before `call` returns.
     let refused = send(&worker, 33, "count", "{}").try_recv().unwrap();
     assert_eq!(refused.0, worker::BUSY);
-    (1..=31).for_each(|ticket| worker.cancel(ticket));
+    // Cancel the running call last, or the next one could start before its own cancel.
+    (1..=31).rev().for_each(|ticket| worker.cancel(ticket));
     drop(worker);
     assert_eq!(running.recv().unwrap(), (worker::REFUSED, "stopped".into()));
     for call in waiting {
