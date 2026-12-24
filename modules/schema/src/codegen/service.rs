@@ -88,12 +88,13 @@ pub(super) fn results(
             .find(|s| s.name == *name)
             .ok_or_else(|| format!("unsupported {host} result {name}"))?;
         let ty = rust(name);
+        // A record inside another one can have the name of either trait.
         writeln!(
             out,
-            "impl From<{ty}> for Json {{ fn from(reply: {ty}) -> Self {{"
+            "impl ::core::convert::From<{ty}> for Json {{ fn from(reply: {ty}) -> Self {{"
         )
         .unwrap();
-        out.push_str("let mut record = Json::Object(Default::default());\n");
+        out.push_str("let mut record = Json::Object(::core::default::Default::default());\n");
         for f in &shape.fields {
             if (f.optional && !deep) || !carries(&f.ty, deep) {
                 let allowed = if deep {

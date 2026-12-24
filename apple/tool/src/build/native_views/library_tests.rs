@@ -151,8 +151,10 @@ fn a_panic_fails_its_call_and_every_later_one() {
 /// An app with one Rust module, `local/<name>`, whose operations read a label and a page.
 fn library(app: &Path, name: &str, provider: &str) -> Library {
     let dir = app.join("modules").join(name);
-    let declaration = "type Row = { id: string, note: string? }
-type Page = { title: string, rows: Row[], best: Row? }
+    // The generated code must not need the two names that these records take.
+    let declaration = "type Default = { id: string, note: string? }
+type From = { id: string }
+type Page = { title: string, rows: Default[], best: From? }
 module:
   async read(label: string) -> string
   read page(title: string) -> Page
@@ -175,7 +177,7 @@ module:
 }
 
 const PROVIDER: &str = r#"
-use super::api::{Context, Operations, Page, PageArgs, ReadArgs, Row};
+use super::api::{Context, Default, Operations, Page, PageArgs, ReadArgs};
 
 #[derive(Default)]
 pub struct Provider;
@@ -187,7 +189,9 @@ impl Operations for Provider {
     }
 
     fn page(&mut self, _: &Context, args: PageArgs) -> Result<Page, String> {
-        let row = |id: &str, note: Option<&str>| Row { id: id.into(), note: note.map(Into::into) };
+        let row = |id: &str, note: Option<&str>| {
+            Default { id: id.into(), note: note.map(Into::into) }
+        };
         let rows = vec![row("a", None), row("b", Some("new"))];
         Ok(Page { title: args.title, rows, best: None })
     }
