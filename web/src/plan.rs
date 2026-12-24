@@ -8,9 +8,9 @@ use exact_core_route::{RouteTables, Routes};
 use exact_kernel_style::{PropId, StyleId};
 use exact_location::url::web_path_key;
 use exact_plan::{
-    bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, HandlersId,
-    HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan, RegionKind, RegionsId, StrId,
-    TimersRow, TypeKind, TypesId, Value,
+    bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, ComponentDefsId,
+    ComponentUsesId, HandlersId, HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan,
+    RegionKind, RegionsId, StrId, TimersRow, TypeKind, TypesId, Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -184,6 +184,7 @@ pub(crate) fn style_literal(plan: &RawPlan, code: Code) -> Option<Value> {
 pub(crate) struct Plan<'p> {
     plan: &'p exact_plan::Plan,
     pub(crate) idref_sources: Option<&'p contract::SourceMap>,
+    pub(crate) event_fields: Option<&'p contract_lower::EventFields>,
     pub(crate) router_cache: Option<&'p RouterCache>,
     pub(crate) timers: Timers<'p>,
     pub(crate) locations: Option<&'p dyn crate::routes::LocationLookup>,
@@ -279,7 +280,8 @@ pub(crate) struct ViewIndex {
     route_table: OnceLock<exact_route::Table>,
     route_index: OnceLock<exact_route::PatternIndex>,
     children: OnceLock<ChildrenIndex>,
-    slot_callers: OnceLock<HashMap<ArmsId, Option<ArmsId>>>,
+    slot_callers: OnceLock<HashMap<ArmsId, ComponentUsesId>>,
+    keyed_fills: OnceLock<BTreeSet<ComponentDefsId>>,
     pub(crate) constant_guards: OnceLock<Vec<(u32, usize)>>,
     pub(crate) every_page_lists: OnceLock<bool>,
     pub(crate) dialog_rows: OnceLock<crate::commands::DialogRows>,
@@ -315,7 +317,9 @@ pub(crate) struct Facts {
     pub(crate) unscoped_dialog: Cell<bool>,
     pub(crate) authored_tab_keys: BTreeSet<u32>,
     pub(crate) action_clock: OnceCell<bool>,
+    focus_paths: OnceCell<BTreeSet<HandlersId>>,
     pub(crate) wall_fields: OnceCell<BTreeSet<String>>,
+    pub(crate) adoption: OnceCell<crate::viewport_list::Adoption>,
     pub(crate) viewport_bake: BTreeMap<u32, (exact_plan::Value, bool)>,
     pub(crate) derive_cache: Cell<bool>,
     pub(crate) styles: Rc<crate::expr::StyleFacts>,
@@ -396,14 +400,17 @@ pub(crate) struct Facts {
     pub(crate) slot_reads: RefCell<BTreeMap<(u32, u32), BTreeSet<u32>>>,
     pub(crate) derive_checks: OnceCell<Vec<crate::derive::BodyChecks>>,
     pub(crate) validation_writes: OnceCell<BTreeSet<u32>>,
+    pub(crate) failures: OnceCell<crate::resource::sources::Failures>,
     /// Whether any reachable code does arithmetic (`resource::guarded`).
     pub(crate) guarded: OnceCell<bool>,
+    pub(crate) finite_writes: OnceCell<Option<HashSet<crate::visit_writes::finite_writes::Site>>>,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
-    pub(crate) refused_action: OnceCell<bool>,
+    pub(crate) login_forms: OnceCell<BTreeMap<usize, usize>>,
+    pub(crate) scalar_fallback: OnceCell<bool>,
     mouse_record: OnceCell<bool>,
     pub(crate) derive_transaction: OnceCell<bool>,
     pub(crate) dynamic_setter: Cell<bool>,
@@ -415,7 +422,8 @@ pub(crate) struct Facts {
     pub(crate) window_regions: OnceCell<BTreeSet<usize>>,
     pub(crate) outlet_key: OnceCell<Option<exact_plan::Code>>,
     pub(crate) ink_boundaries: OnceCell<Result<Vec<crate::mode::Ink>, String>>,
-    pub(crate) live_style_choice: bool,
+    pub(crate) local_actions: bool,
+    pub(crate) mounted_turn: bool,
     pub(crate) live_length: bool,
     pub(crate) dead_length_arms: Rc<OnceCell<BTreeSet<exact_plan::ArmsId>>>,
     pub(crate) height_drag: OnceCell<crate::height_drag::Checked>,
@@ -545,7 +553,7 @@ impl Facts {
         target.modules = self.modules.clone();
         target.motion = self.motion.clone();
         target.media = self.media.clone();
-        target.live_style_choice = self.live_style_choice;
+        target.mounted_turn = self.mounted_turn;
         target.viewport_bake = self.viewport_bake.clone();
         target.route_arms = self.route_arms.clone();
         target.authored_tab_keys = self.authored_tab_keys.clone();
@@ -556,8 +564,8 @@ impl Facts {
         target.tx_constant_derives = self.tx_constant_derives.clone();
     }
 
-    pub(crate) fn local_style_turn(&self) -> bool {
-        self.live_style_choice || self.live_length
+    pub(crate) fn local_turn(&self) -> bool {
+        self.mounted_turn || self.live_length
     }
 
     /// A field can change the destination only in a turn that owns the router.
@@ -625,6 +633,7 @@ impl<'p> Plan<'p> {
             op if crate::active::reads_request_state(op) => (0, true),
             O::Field | O::Some | O::Unwrap | O::Map | O::Filter => (1, true),
             O::List => (id, true),
+            O::CallFn => (usize::from(self.functions.get(id)?.arity), true),
             O::NativeProps => (id * 2, true),
             O::Record => (self.types[id].fields.len as usize, true),
             op => (crate::expr::primitive_arity(op)?, true),
@@ -639,6 +648,7 @@ impl<'p> Plan<'p> {
         Plan {
             plan,
             idref_sources: None,
+            event_fields: None,
             router_cache: None,
             timers: Timers {
                 rows: &plan.timers,
@@ -681,6 +691,7 @@ impl<'p> Plan<'p> {
         let mut plan = self.unselected();
         self.facts.share_view_with(&mut plan.facts);
         plan.router_cache = self.router_cache;
+        plan.event_fields = self.event_fields;
         plan.timers = self.timers;
         plan.locations = self.locations;
         plan.facts.name_guards.clone_from(&self.facts.name_guards);
@@ -716,6 +727,28 @@ impl<'p> Plan<'p> {
             .delay_for_timer(exact_plan::TimersId(self.timers.original(index) as u32))
     }
 
+    pub(crate) fn external_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
+        self.module_events
+            .iter()
+            .map(|e| e.action)
+            .chain(self.tools.iter().map(|t| t.action))
+            .chain(self.sequences.iter().filter_map(|s| s.ended))
+    }
+
+    pub(crate) fn mutation_actions(&self) -> impl Iterator<Item = ActionsId> + '_ {
+        self.mutations
+            .iter()
+            .filter_map(|m| m.then)
+            .chain(self.mutation_failures.iter().map(|row| row.action))
+    }
+
+    pub(crate) fn mutation_arms(&self, index: usize) -> impl Iterator<Item = ActionsId> {
+        self.mutations[index]
+            .then
+            .into_iter()
+            .chain(self.failure_action(index))
+    }
+
     pub(crate) fn timer_inputs(&self, index: usize) -> impl Iterator<Item = exact_plan::Code> {
         let t = &self.timers[index];
         [t.gate, t.key].into_iter().chain(self.delay_code(index))
@@ -724,6 +757,28 @@ impl<'p> Plan<'p> {
     pub(crate) fn timer_codes(&self, index: usize) -> impl Iterator<Item = exact_plan::Code> {
         self.timer_inputs(index)
             .chain([self.action(self.timers[index].action).body])
+    }
+
+    /// Stop at the first matching instruction, including those in derives and source inputs.
+    pub(crate) fn any_instruction(
+        &self,
+        roots: Vec<Code>,
+        mut test: impl FnMut(&Instruction) -> bool,
+    ) -> bool {
+        let mut found = false;
+        crate::active::visit(self, roots, |ops, pending| {
+            if ops.iter().any(&mut test) {
+                found = true;
+                pending.clear();
+            }
+        });
+        found
+    }
+
+    pub(crate) fn all_resource_inputs(&self) -> impl Iterator<Item = Code> + '_ {
+        self.resources
+            .iter()
+            .flat_map(|r| crate::active::resource_inputs(self, r))
     }
 
     pub(crate) fn all_timer_codes(&self) -> impl Iterator<Item = exact_plan::Code> + '_ {
@@ -1021,20 +1076,61 @@ impl<'p> Plan<'p> {
         if arms.is_empty() || self.component_use_frames.is_empty() {
             return arms;
         }
+        while let Some(call) = arms.last().and_then(|(arm, _)| self.fill_call(*arm)) {
+            arms.pop();
+            arms.extend(self.arm_path(self.caller_arm(call)));
+        }
+        arms
+    }
+
+    /// The call whose children `arm` holds.
+    pub(crate) fn fill_call(&self, arm: ArmsId) -> Option<&exact_plan::ComponentUsesRow> {
         let callers = self.facts.view.slot_callers.get_or_init(|| {
             self.component_use_frames
                 .iter()
-                .filter_map(|frame| {
-                    let slot = frame.slot_arm?;
-                    Some((slot, self.caller_arm(self.component_use(frame.use_id))))
-                })
+                .filter_map(|frame| Some((frame.slot_arm?, frame.use_id)))
                 .collect()
         });
-        while let Some(&caller) = arms.last().and_then(|(arm, _)| callers.get(arm)) {
-            arms.pop();
-            arms.extend(self.arm_path(caller));
-        }
-        arms
+        callers.get(&arm).map(|id| self.component_use(*id))
+    }
+
+    /// Children need an occurrence key when a component shows them in a loop, at several
+    /// outlets, or through another component that repeats them.
+    pub(crate) fn keyed_fills(&self) -> &BTreeSet<ComponentDefsId> {
+        self.facts.view.keyed_fills.get_or_init(|| {
+            let mut seen = BTreeSet::new();
+            let mut repeated = BTreeSet::new();
+            let mut forwarded = HashMap::<_, Vec<_>>::new();
+            for slot in &self.component_slots {
+                if !seen.insert(slot.def) {
+                    repeated.insert(slot.def);
+                    continue;
+                }
+                let mut arm = slot.arm;
+                while let Some(id) = arm {
+                    let region = self.region(self.arm(id).region);
+                    if region.kind == RegionKind::Each {
+                        repeated.insert(slot.def);
+                        break;
+                    }
+                    arm = if let Some(call) = self.fill_call(id) {
+                        forwarded.entry(call.def).or_default().push(slot.def);
+                        self.caller_arm(call)
+                    } else {
+                        region.arm
+                    };
+                }
+            }
+            let mut pending: Vec<_> = repeated.iter().copied().collect();
+            while let Some(def) = pending.pop() {
+                for caller in forwarded.remove(&def).unwrap_or_default() {
+                    if repeated.insert(caller) {
+                        pending.push(caller);
+                    }
+                }
+            }
+            repeated
+        })
     }
 
     pub(crate) fn repeat_regions(
@@ -1086,6 +1182,58 @@ impl<'p> Plan<'p> {
     pub(crate) fn view_bindings(&self) -> impl Iterator<Item = exact_plan::BindingsRow> + '_ {
         self.view_nodes()
             .flat_map(move |(_, node)| bindings(self, &node))
+    }
+
+    /// A shared component reads the field only for callers that need it.
+    pub(crate) fn event_field_read(&self, action: ActionsId, field: &str) -> Option<String> {
+        let read = self.event_fields?.get(field)?;
+        if let Some(slots) = read.forwarded.get(&action) {
+            let (_, name) = field.split_once('.')?;
+            return Some(
+                slots
+                    .iter()
+                    .map(|slot| format!("$f[{slot}].{name}"))
+                    .collect::<Vec<_>>()
+                    .join("||"),
+            );
+        }
+        read.actions.contains(&action).then(|| "true".into())
+    }
+
+    /// Listeners below a reader of the same event, including through slot fills.
+    pub(crate) fn focus_paths(&self) -> &BTreeSet<HandlersId> {
+        self.facts.focus_paths.get_or_init(|| {
+            use exact_plan::EventKind::{Focusin, Focusout};
+            let mut paths = BTreeSet::new();
+            let Some(read) = self
+                .event_fields
+                .and_then(|fields| fields.get(crate::events::WITHIN))
+            else {
+                return paths;
+            };
+            for node in self.nodes.iter() {
+                for id in node.handlers.iter() {
+                    let event = self.handler(id).event;
+                    if !matches!(event, Focusin | Focusout) {
+                        continue;
+                    }
+                    let parents = exact_core_plan::ancestor_nodes(self, node.parent, node.arm);
+                    if parents.into_iter().any(|p| {
+                        self.node(p).handlers.iter().any(|ancestor| {
+                            let h = self.handler(ancestor);
+                            h.event == event && read.actions.contains(&h.action)
+                        })
+                    }) {
+                        paths.insert(id);
+                    }
+                }
+            }
+            paths
+        })
+    }
+
+    pub(crate) fn shared_focus_path(&self) -> bool {
+        !self.component_uses.is_empty() && !self.focus_paths().is_empty()
     }
 
     // An action prop has an empty body. Its callers supply the actions that run,
@@ -1151,6 +1299,22 @@ impl<'p> Plan<'p> {
     ) -> (&[usize], &[usize]) {
         let (nodes, regions, _, _) = self.children_all(parent, arm);
         (nodes, regions)
+    }
+
+    /// The nodes and regions under a parent, if they are all that it draws. A component use or a
+    /// slot beside them draws rows too.
+    pub(crate) fn sole_children(
+        &self,
+        parent: Option<exact_plan::NodesId>,
+        arm: Option<exact_plan::ArmsId>,
+    ) -> Option<(&[usize], &[usize])> {
+        let (nodes, regions, uses, slots) = self.children_all(parent, arm);
+        (uses.is_empty() && slots.is_empty()).then_some((nodes, regions))
+    }
+
+    /// Whether an element of the root view holds this region and nothing else.
+    pub(crate) fn only_region(&self, parent: exact_plan::NodesId, id: usize) -> bool {
+        self.sole_children(Some(parent), None) == Some((&[], &[id]))
     }
 
     pub(crate) fn empty_arm(&self, arm: ArmsId) -> bool {

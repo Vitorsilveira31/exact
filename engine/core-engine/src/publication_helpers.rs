@@ -64,6 +64,28 @@ pub(super) fn mount_view_reader(
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    #[cfg(exact_native)]
+    pub(super) fn publish_controls(
+        &self,
+        projection: &mut Projection,
+        core: &exact_core::CoreSession,
+        numbers: &NodeNumbers,
+        entries: &routing::Entries,
+    ) -> Result<(), String> {
+        projection.publish_bars_and_dialogs(
+            core,
+            numbers,
+            &entries.pushed,
+            &self.plan,
+            self.dialogs,
+            self.native.copied(),
+        )?;
+        if let Some(nav) = &projection.nav {
+            self.publish_tab_bars(&core.reader(), numbers, &mut projection.tables, nav.tabbed);
+        }
+        Ok(())
+    }
+
     pub(crate) fn repeated_site(&self, declaration: u32) -> Option<(Kind, Site)> {
         if const { SELECT & exact_core_plan::WINDOWS != 0 }
             && declaration == exact_core_plan::lists::VIEW
@@ -223,6 +245,16 @@ pub(crate) fn fault(e: exact_core::CoreFault) -> String {
 pub(super) fn sort_removals(removals: &mut [exact_scene::Removal]) {
     // The catalogue assigns table numbers in visitor order.
     removals.sort_unstable_by_key(|r| (r.table, r.key));
+}
+
+/// Whether `id` is one of `rows`, the updated rows in ascending slot order.
+#[cfg(any(exact_native, exact_tier2_text))]
+pub(super) fn is_updated(core: &exact_core::CoreSession, rows: &[TextNode], id: SlotId) -> bool {
+    let compare = |row: &TextNode| {
+        core.table_work().count(|c| c.entries_compared += 1);
+        row.id.cmp(&id)
+    };
+    rows.binary_search_by(compare).is_ok()
 }
 
 impl<const SELECT: u32> Sites<SELECT> {

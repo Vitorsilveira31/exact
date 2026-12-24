@@ -15,6 +15,11 @@ fn shadow_binding(b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style && b.id == StyleId::BoxShadow as u16
 }
 
+pub(crate) fn has_live_shadow(plan: &Plan, site: exact_plan::NodesId) -> bool {
+    let mut bindings = plan.node(site).bindings.iter();
+    bindings.any(|id| shadow_binding(&plan.binding(id)))
+}
+
 pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
     b.kind == exact_plan::BindingKind::Style
         && match StyleId::from_bit(b.id.into()) {
@@ -194,10 +199,7 @@ impl Site<'_> {
                     let rule = crate::projection::styles::state_paint(
                         plan, node_site, paint.id, &choice, selector, &css.text,
                     );
-                    let rules = census.control_paint.entry(node_site).or_default();
-                    if !rules.contains(&rule) {
-                        rules.push_str(&rule);
-                    }
+                    census.press_rule(node_site, &rule);
                     Ok(quote(&key))
                 })?;
                 let value = crate::bindings::value(plan, b.expr, scope, id, value, census)?;
@@ -265,7 +267,7 @@ impl Site<'_> {
                     return Ok(());
                 }
             }
-            if matches!(disposition(style), Disposition::IgnoredMotion) {
+            if matches!(disposition(style), Disposition::RemovalOrLayout) {
                 return Ok(());
             }
             return Err(crate::projection::styles::unsupported(style));
@@ -341,10 +343,17 @@ impl Site<'_> {
                 return Ok(());
             }
         }
+        let declares =
+            |id| mode::style(plan, &plan.node(exact_plan::NodesId(node_site as u32)), id).is_some();
         let mut leaf = |value: &exact_plan::Value| {
             // A choice can carry its option on each arm. Only a present arm sets a style.
             let value = match value {
-                exact_plan::Value::Option(None) => return Ok(quote("")),
+                exact_plan::Value::Option(None) => {
+                    let reread = style == StyleId::AccentColor
+                        && crate::tint::enabled(plan)
+                        && declares(StyleId::ColorScheme);
+                    return Ok(quote(if reread { crate::tint::AGAIN } else { "" }));
+                }
                 exact_plan::Value::Option(Some(payload)) => payload.as_ref(),
                 value => value,
             };
@@ -359,7 +368,13 @@ impl Site<'_> {
                     return Err("translate needs one or two lengths or percentages".into());
                 }
             }
-            let (css, themed) = crate::mode::leaf(plan, b, value, tuples, census)?;
+            let (mut css, themed) = crate::mode::leaf(plan, b, value, tuples, census)?;
+            if style == StyleId::ColorScheme
+                && crate::tint::enabled(plan)
+                && !declares(StyleId::AccentColor)
+            {
+                css.text.push_str(crate::tint::AGAIN);
+            }
             census.root_height |= document_root && css.root_height;
             census.paired_paint |=
                 css.paired && (!shadow_binding(b) || census.mounted_shadows.contains(&node_site));

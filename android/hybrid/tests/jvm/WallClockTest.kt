@@ -45,7 +45,7 @@ object WallClockTest {
         requireMissing("create") {
             createWithWallClock(
                 byteArrayOf(), 1L, 1L, true, false, "", null, null, null,
-                window, TextMeasurer(1f), waker, null,
+                window, true, TextMeasurer(1f), waker, null,
             )
         }
         requireMissing("refresh") {
@@ -178,6 +178,7 @@ object WallClockTest {
     }
 
     private fun testLocaleNormalization() {
+        requireHybridEquals("en-JP,de-DE,ja-JP", preferredLanguages("en-JP"), "display and ordered languages")
         requireHybridEquals("en-SG", ExactWallClock.normalizeLanguageTag(Locale.forLanguageTag("en-SG")), "en-SG tag")
         requireHybridEquals("en-US", ExactWallClock.normalizeLanguageTag(Locale.forLanguageTag("en-US")), "en-US tag")
         requireHybridEquals("zh-Hans-CN", ExactWallClock.normalizeLanguageTag(Locale.forLanguageTag("zh-Hans-CN")), "zh-Hans-CN tag")

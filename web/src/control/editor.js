@@ -1,6 +1,7 @@
 function controlEditor(n){
   /*control.ime*/
   if(n._editor)return;n._editor=true;
+  /*control.caret*/
   /*control.paste*/
   /*control.editor-input*/
   n.addEventListener('compositionstart',()=>{
@@ -10,7 +11,7 @@ function controlEditor(n){
   function finish(e){
     if(!n.composing)return;
     /*control.end-live*/
-    /*control.hold-end*//*control.commit*/
+    /*control.hold-end*//*control.commit*//*control.settled*/
     n.composing=false;
     /*control.debt*//*control.settle*//*control.end-mark*/
   }

@@ -13,6 +13,7 @@ status-bar = []
 box-shadows = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
 inline-text = []
+select = ["exact-core-engine/form-controls"]
 app-modules = ["exact-core-engine/app-modules"]
 back-to-first-tab = []
 material-tabs = []
@@ -77,9 +78,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_text_box)',
   'cfg(exact_scene_admission)',
   'cfg(exact_caret_color)',
+  'cfg(exact_field_scheme)',
   'cfg(exact_canvas_measure)',
   'cfg(exact_canvas_images)',
   'cfg(exact_canvas_pans)',
+  'cfg(exact_android_image_events)',
   'cfg(exact_android_image_sizes)',
   'cfg(exact_core_product)',
   'cfg(exact_tier2_text)',
@@ -92,7 +95,9 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_video)',
   'cfg(exact_dialogs)',
   'cfg(exact_popovers)',
+  'cfg(exact_route_sheets)',
   'cfg(exact_date_input)',
+  'cfg(exact_select_control)',
   'cfg(exact_vectors)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
@@ -111,13 +116,17 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_text_root)',
   'cfg(exact_field_commands)',
   'cfg(exact_hrefs)',
+  'cfg(exact_press_detail)',
   'cfg(exact_back_fence)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
   'cfg(exact_single_line_inputs)',
   'cfg(exact_field_length)',
   'cfg(exact_field_sizing)',
+  'cfg(exact_composition)',
   'cfg(exact_wall_clock)',
+  'cfg(exact_localized)',
   'cfg(exact_page)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_viewport_scheme)',
 ] }

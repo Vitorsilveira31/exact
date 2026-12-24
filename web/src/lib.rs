@@ -60,6 +60,7 @@ pub(crate) mod img_dims;
 mod keyframes;
 pub(crate) mod leaf_updates;
 mod list_maximum;
+mod live_reads;
 mod live_replies;
 pub(crate) mod lowering;
 pub(crate) mod markup;
@@ -101,6 +102,7 @@ mod static_pages;
 mod tab_keys;
 pub(crate) mod test_hooks;
 mod texts;
+mod tint;
 pub(crate) mod tokens;
 pub(crate) mod turn_work;
 pub(crate) mod tx_lazy;
@@ -446,10 +448,15 @@ fn prepare_inner(
         .into());
     }
     let manifest = &admitted.json;
-    if !compiled.mutation_failures.is_empty() {
-        return Err(invalid(
-            "Static web cannot run a mutation's `on failed(e)` handler",
-            "For a web build, use `failed(m)` to display the latest failure and offer a retry button",
+    if let Some(m) = compiled
+        .mutations
+        .iter()
+        .find(|m| compiled.slot(m.slot).owner.is_some())
+    {
+        let name = compiled.str(m.name).split('#').next().unwrap();
+        return Err(diagnostic::unsupported(
+            format!("Static web cannot keep mutation `{name}` running when its component unmounts"),
+            "Declare the mutation in the session root and keep explicit state for which editor observes it",
         ));
     }
     admission::authored_account(manifest)?;
@@ -462,15 +469,17 @@ fn prepare_inner(
         .as_str()
         .filter(|v| !v.is_empty())
         .unwrap_or(&admitted.name);
-    let lang = match manifest.get("lang") {
-        None => "en",
-        Some(value) => value.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
-            refusal(
+    census.lang = match manifest.get("lang") {
+        None => None,
+        Some(serde_json::Value::String(tag)) if !tag.is_empty() => Some(tag.clone()),
+        Some(_) => {
+            return Err(refusal(
                 INPUT,
                 "Manifest lang must be a nonempty string",
                 "Set lang to the document language",
             )
-        })?,
+            .into());
+        }
     };
     census.title = title.into();
     finish_edit(
@@ -613,6 +622,8 @@ fn prepare_inner(
     let locations = routes::CheckedLocations::new(&location_rows);
     let _theme_tables = exact_plan_kernel_helpers::bridge::hold_theme_tables(&compiled);
     let mut plan = plan::Plan::new(&compiled);
+    let standalone = options.fragment.is_none() && census.embed.is_none();
+    plan.event_fields = Some(map.event_fields());
     readers.check_baked(&plan, &mut replies, map, app)?;
     plan.facts.replies = replies;
     plan.locations = Some(&locations);
@@ -643,7 +654,7 @@ fn prepare_inner(
                 .map_err(input_error("Choose a cookie-safe app base path"))?,
         });
     }
-    let standalone = options.fragment.is_none() && census.embed.is_none();
+    routes::slide::admit(&plan, standalone)?;
     let collected = assets::collect(
         &plan,
         app,
@@ -713,13 +724,14 @@ fn prepare_inner(
     app_module.attach(&mut plan, &mut assets);
     motion::Motion::init(app, &mut plan, census, &mut assets, &mut external_inputs)
         .map_err(input_error(motion::WASM_FIX))?;
+    let motion_warning = motion::check(&plan, map, census);
     media::Media::init(&mut plan, census);
     texts::assets(&plan, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode =
         !options.development && options.fragment.is_none() && window_mode::bare(&plan).is_some();
-    let style_candidate = resource::has_live_style(&plan);
+    let turn_candidate = resource::has_live_style(&plan) || standalone && head::changing(&plan);
     let previews = preview::Previews::admit(&plan, manifest, map, app, standalone)?;
     let drag = height_drag::admit(&plan, map, app, snapshot.is_some())?;
     admission::admit(
@@ -728,7 +740,7 @@ fn prepare_inner(
         map,
         app,
         snapshot.is_some(),
-        style_candidate || drag,
+        turn_candidate || drag,
         census,
     )?;
     let preview_head = previews.document_head(&census.frame_sizing, &mut assets);
@@ -736,6 +748,7 @@ fn prepare_inner(
     let control_paired_paint = census.paired_paint;
     let base_live = (drag || resource::live(&plan, snapshot.is_some())) && !literal_mode;
     grouped::admit(&plan, map, app, census, &grouped_pointer);
+    route_scroll::admit(&plan, census);
     let viewport_meta = projection::props::viewport_meta(&plan, options.fragment.is_some())
         .map_err(|(site, why)| {
             let mut diagnostic = refusal(
@@ -922,8 +935,9 @@ fn prepare_inner(
     plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
     let client_shell = plan.facts.route_options.client_shell;
     // Live readers use a per-document policy. Split regions require a separate module policy.
-    let can_split = !client_shell && !plan.facts.replies.enabled();
-    let standalone = options.fragment.is_none() && census.embed.is_none();
+    let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !client_shell
+        && !plan.facts.replies.enabled();
     let cache_session =
         client_shell && standalone && !options.development && !plan.facts.replies.enabled();
     let full_documents =
@@ -980,8 +994,7 @@ fn prepare_inner(
     census.literal_regions = literal_regions;
     let baked_stack = census.split_regions && !regions::stack_views(&plan).is_empty();
     // Startup transports run before the document can fence a change of login.
-    census.route_launch =
-        !account && options.fragment.is_none() && census.embed.is_none() && snapshot.is_none();
+    census.route_launch = !account && standalone && snapshot.is_none();
     #[cfg(not(test))]
     let cache = true;
     #[cfg(test)]
@@ -1007,7 +1020,6 @@ fn prepare_inner(
         app_head: &collected.head,
         fonts: &fonts,
         title,
-        lang,
         pointer_local_insets,
         edit_measure,
         client_shell,
@@ -1016,7 +1028,7 @@ fn prepare_inner(
         drag,
         literal_mode,
         base_live,
-        style_candidate,
+        turn_candidate,
         development_view,
         snapshot_data,
         tx_split,
@@ -1062,7 +1074,14 @@ fn prepare_inner(
         mut region_scripts,
         long_list_hints,
         tx_docs,
+        colds,
+        local_sites,
     } = out;
+    for (selected, node) in local_sites.into_iter().zip(plan.nodes.iter()) {
+        if !selected {
+            census.unshown(&node);
+        }
+    }
     census.css_sheet.finalize_files(
         &document_files,
         &mut files,
@@ -1070,6 +1089,16 @@ fn prepare_inner(
         &mut activations,
         &mut census.boots,
     );
+    census.cold_documents = colds;
+    route_documents::project_again(
+        &shared,
+        &plan,
+        census,
+        snapshot.as_ref(),
+        without_drawing.as_ref(),
+        &mut files,
+        &mut activations,
+    )?;
     if cache_session && census.shell_codec.is_none() {
         census.data_regions = false;
         output::cache_session(&mut files, &activations);
@@ -1131,7 +1160,8 @@ fn prepare_inner(
         files.entry("404.html".into()).or_insert_with(|| {
             let mut page = projection::Page::default();
             page.html.push_str("<h1>Not found</h1>");
-            (output::open_document("Not found", lang, &page, ("", "", ""), "", false)
+            let lang = census.lang.as_deref().unwrap_or("en");
+            (output::open_document("Not found", (lang, false), &page, ("", "", ""), "", false)
                 + output::DOCUMENT_END)
                 .into_bytes()
         });
@@ -1151,12 +1181,16 @@ fn prepare_inner(
                 .map_err(|e| refusal(diagnostic::IO, e.to_string(), "Rebuild the site"))?,
         );
     }
-    if style_candidate && snapshot.is_none() && !base_live && !census.live_style {
+    if turn_candidate && snapshot.is_none() && !base_live && !census.local_turn {
         admission::admit_static(&plan, map, app, census)?;
+        head::settle_hidden(&plan, census);
     }
     admission::images(&plan, map, app, census);
+    if standalone && !census.unmapped_images.is_empty() {
+        assets::image_paths::check(&plan, routed, &files, census);
+    }
     if census.refusals.is_empty() {
-        census.finish(&plan, base_live || census.live_style)?;
+        census.finish(&plan, base_live || census.local_turn)?;
     }
     let mut ranges = provenance::NodeRanges::new(map);
     let mut warnings = collected.warnings;
@@ -1165,7 +1199,7 @@ fn prepare_inner(
     }
     warnings.extend(type_warning);
     if census.refusals.is_empty() {
-        warnings.extend(motion::check_ignored(&plan, map, census));
+        warnings.extend(motion_warning);
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {
         warnings.extend(routes::kept_values_note(&plan, map, app));

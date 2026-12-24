@@ -7,10 +7,21 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[path = "data_split_media_tests.rs"]
+mod media;
+
 const NOTES: &str = "apps/notes";
 const ROUTED: &str = "apps/web-fixture/routes";
 const READ: &str = "web/tests/route-loading/read-routes";
 const STACK_ROUTES: &str = "web/tests/route-loading/stack-routes";
+
+#[path = "data_split_tests/drawn_routes_tests.rs"]
+mod drawn_routes;
+#[path = "data_split_tests/fixture_tests.rs"]
+mod fixtures;
+#[path = "data_split_tests/publication_tests.rs"]
+mod publication;
+use fixtures::{IMPORTED, IMPORTING, SINGLE, STACK};
 
 #[test]
 fn the_activation_range_must_include_both_script_boundaries() {
@@ -28,13 +39,13 @@ fn only_a_moved_view_needs_the_arrival_guard() {
     let label = format!("const label={hook:?};");
     let source = format!("{label}{hook}()=>0;");
     for moved in [false, true] {
-        let read = super::select_waits(&source, moved).unwrap();
+        let read = super::select_parts(&source, moved, &[]).unwrap();
         let prefix = if moved { "turn.receive=" } else { "" };
         assert_eq!(read, format!("{label}{prefix}()=>0;"));
     }
     let broken = source.replace("/*}split-blur*/", "");
     assert_eq!(
-        super::select_waits(&broken, false).unwrap_err(),
+        super::select_parts(&broken, false, &[]).unwrap_err(),
         "Missing end of split-blur"
     );
 }
@@ -45,10 +56,10 @@ fn field_retries_survive_only_in_the_shared_runtime_of_a_moved_view() {
     let body = format!("function turn(){{{entry}}}");
     let plain = crate::routes::split_hooks(&body, false);
     let deferred = crate::routes::split_hooks(&body, true);
-    let inline = super::select_waits(&deferred, false).unwrap();
+    let inline = super::select_parts(&deferred, false, &[]).unwrap();
     assert_eq!(inline, plain);
     assert!(!inline.contains("routeBlur.pending"));
-    let moved = super::select_waits(&deferred, true).unwrap();
+    let moved = super::select_parts(&deferred, true, &[]).unwrap();
     assert!(moved.contains("routeBlur.pending"));
     assert!(moved.contains("routeBlur.steps.push"));
     for source in [inline, moved] {
@@ -141,7 +152,7 @@ fn library_of(runtime: &str) -> Option<&str> {
 
 /// The top-level statements of an activation body.
 fn statements(body: &str) -> Vec<String> {
-    let module = format!("export default function(regionScript){{{body}}}");
+    let module = format!("export default function(){{{body}}}");
     let activation = super::super::data_library::read(&module).unwrap();
     activation
         .statements
@@ -155,7 +166,7 @@ fn statements(body: &str) -> Vec<String> {
 fn unhandled(text: &str) -> String {
     let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut text = text.to_owned();
-    for handle in ["$c.", "$l.", "$a."] {
+    for handle in ["$c.", "$.", "$a."] {
         // Each name read through the handle, as `(before, name, after)` offsets.
         let reads = |text: &str| -> Vec<(usize, usize, usize)> {
             let mut found = vec![];
@@ -237,7 +248,7 @@ fn data_split_failures(result: &Envelope, out: &Path) -> Result<Reading, Vec<Str
                 let export = if name.starts_with("$group:") {
                     super::super::data_arms::ARM_EXPORT
                 } else {
-                    "export default function(regionScript,regionLibrary){"
+                    "export default function(r,regionLibrary){"
                 };
                 if !module.starts_with(export) {
                     failures.push(format!("{url} does not receive the shared library"));
@@ -348,6 +359,24 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
     temp.path().join("site")
 }
 
+#[test]
+fn boot_samples_only_opening_field_types() {
+    let boot = |markup| {
+        let drawings = super::Pressed::default();
+        super::boot(
+            "runtime",
+            &[("home", "home")],
+            false,
+            drawings,
+            Default::default(),
+            markup,
+        )
+    };
+    assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
+    assert!(boot(b"<input><input>").contains("querySelectorAll('input:not([type=file])')"));
+    assert!(boot(b"<textarea></textarea><select>").contains("querySelectorAll('select,textarea')"));
+}
+
 /// Each app's documents share authenticated modules, and each route whose view is worth a
 /// fetch of its own draws it from its module, not the runtime.
 #[test]
@@ -361,6 +390,30 @@ fn routed_data_apps_share_authenticated_modules() {
         let (result, temp) = publish(app, ColdEntries::Automatic, Default::default());
         let reading = data_split_failures(&result, &site(&temp))
             .unwrap_or_else(|failures| panic!("{app}: {}", failures.join("\n")));
+        if app == NOTES {
+            let regions = &result.result["regions"];
+            let script = |url: &Value| {
+                let path = site(&temp).join(url.as_str().unwrap().trim_start_matches('/'));
+                std::fs::read_to_string(path).unwrap()
+            };
+            let shared = script(&regions["continuation"]);
+            assert!(
+                shared.contains("exact:kept:v1:"),
+                "share the saved reply key"
+            );
+            assert!(
+                !shared.contains("keptHasAny"),
+                "adoption needs no storage scan"
+            );
+            for url in regions["templates"].as_object().unwrap().values() {
+                assert!(!script(url).contains("exact:kept:v1:"));
+            }
+            for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
+                let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
+                let boot = inline_scripts(&html).last().unwrap().1;
+                assert_eq!(boot.contains("querySelectorAll"), fields, "{file}");
+            }
+        }
         assert!(
             reading.documents >= documents && reading.modules >= 2,
             "{app}: {reading:?}"
@@ -536,108 +589,6 @@ fn one_authored_route_keeps_every_byte() {
     }
 }
 
-const SINGLE: &str = r#"// One authored route, published for two declared queries.
-routes nav:
-  home "/"
-
-type Item = {
-  id: string,
-  title: string,
-}
-
-source read(id: string) -> Item:
-  url "https://single.example/items/{id}"
-
-component Single:
-  derive query = searchParam(top(nav), "q")
-  resource item = read(query) when query != "" as shape Item else empty()
-  mutation saved as shape Item refreshes item
-  action save:
-    send saved = read(query)
-  view:
-    column:
-      text query testId="query"
-      text item.title testId="title"
-      button press=save testId="save":
-        text "Save"
-"#;
-
-const STACK: &str = r#"// One authored route drawn by a stack view, which the compiler gives a not-found route.
-routes nav:
-  home "/"
-
-type Item = {
-  id: string,
-  title: string,
-}
-
-source read(id: string) -> Item:
-  url "https://single.example/items/{id}"
-
-component Single:
-  derive query = searchParam(top(nav), "q")
-  resource item = read(query) when query != "" as shape Item else empty()
-  mutation saved as shape Item refreshes item
-  action save:
-    send saved = read(query)
-  action back:
-    nav = back(nav)
-  view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        if e.name == "home":
-          column navigationKey=`${e.id}` position="absolute" inset=0:
-            text query testId="query"
-            text item.title testId="title"
-            button press=save testId="save":
-              text "Save"
-            button press=back testId="back":
-              text "Back"
-"#;
-
-const IMPORTING: &str = r#"// One authored route drawn by a stack view whose screen is imported.
-use HomeScreen from "./ui.contract"
-
-routes nav:
-  home "/"
-
-type Item = {
-  id: string,
-  title: string,
-}
-
-source read(id: string) -> Item:
-  url "https://single.example/items/{id}"
-
-component Single:
-  derive query = searchParam(top(nav), "q")
-  resource item = read(query) when query != "" as shape Item else empty()
-  mutation saved as shape Item refreshes item
-  action save:
-    send saved = read(query)
-  action back:
-    nav = back(nav)
-  view:
-    main navigationKey=`${top(nav).id}` width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        if e.name == "home":
-          column navigationKey=`${e.id}` position="absolute" inset=0:
-            HomeScreen(query=query)
-            text item.title testId="title"
-            button press=save testId="save":
-              text "Save"
-            button press=back testId="back":
-              text "Back"
-"#;
-
-const IMPORTED: &str = r#"// The home screen's text, drawn inside the root file's stack view.
-component HomeScreen
-  props
-    query: string
-  view
-    text query testId="query"
-"#;
-
 /// Admission takes whether the compiler wrote the `notfound` route from the source map alone
 /// (LLP 1116.009 D2). The stack view's plan and documents, a home entry and one no route
 /// matches, are held fixed while the map changes: with the stack view's own map they serve one
@@ -741,6 +692,17 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 }
 
 #[test]
+fn shared_calls_keep_their_receiver_and_live_writes() {
+    let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
+    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let (library, routes) = super::super::data_library::share(&modules, &[])
+        .unwrap()
+        .unwrap();
+    assert!(library.contains("set n($v){n=$v}"));
+    assert!(routes["home"].contains("$.n++;return {read:$.read,value:(0,$.read)()}"));
+}
+
+#[test]
 fn seeded_client_shell_shares_one_session_and_splits_large_views() {
     let app = local_routes(true, 48);
     let (regions, files) = published(app.path(), Default::default());
@@ -814,87 +776,12 @@ component App:
 
 #[test]
 fn shared_start_keeps_global_reads_outside_the_loaders_scope() {
-    let start = "export default function(regionScript,regionLibrary){regionModule(regionScript)}";
+    let start = "export default function(r,regionLibrary){regionModule(r)}";
     let mut modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let mut library = String::new();
     super::share_start(&mut library, &mut modules).unwrap();
     assert!(library.is_empty());
     assert!(modules.values().all(|module| module == start));
-}
-
-/// A route drawn by two separate branches draws both from its module: neither is in what a
-/// cold `/` fetches. A seed that moves only one arm a route selects is refused.
-#[test]
-fn a_route_draws_every_branch_from_its_module() {
-    let markers = ["First item view", "Second item view"];
-    let (cold, modules) = cold_home(READ, Default::default());
-    for marker in markers {
-        assert!(!cold.contains(marker), "a cold / fetches {marker:?}");
-        assert!(
-            modules["item"].contains(marker),
-            "the item module draws {marker:?}"
-        );
-    }
-    let seeded = PublicationWork {
-        one_data_arm: true,
-        ..Default::default()
-    };
-    let (cold, _) = cold_home(READ, seeded);
-    assert!(
-        markers.iter().any(|marker| cold.contains(marker)),
-        "the seed that moves one arm was not refused"
-    );
-}
-
-/// In a stack view the compiler gives a `notfound` screen, each authored branch stands in the
-/// `else` of that screen and reads its entry one frame out (LLP 1116.009 D2). Both branches
-/// of the item route still draw from its module, and neither is in what a cold `/` fetches. A
-/// seed that reads the entry only from the `each` the branch stands in is refused.
-#[test]
-fn a_stack_route_behind_the_written_notfound_draws_from_its_module() {
-    let markers = ["First stack item view", "Second stack item view"];
-    let (cold, modules) = cold_home(STACK_ROUTES, Default::default());
-    for marker in markers {
-        assert!(!cold.contains(marker), "a cold / fetches {marker:?}");
-        assert!(
-            modules["item"].contains(marker),
-            "the item module draws {marker:?}"
-        );
-    }
-    let seeded = PublicationWork {
-        item_frame_zero: true,
-        ..Default::default()
-    };
-    let (cold, _) = cold_home(STACK_ROUTES, seeded);
-    assert!(
-        markers.iter().all(|marker| cold.contains(marker)),
-        "the seed that reads the entry at frame zero was not refused"
-    );
-}
-
-/// The home view's branch on `query == "about"` compares a query with a route's name and
-/// selects no route: it stays in what every document fetches, and no route module holds it.
-/// A seed that takes every comparison with a route's name for a selector is refused.
-#[test]
-fn a_query_compared_with_a_route_name_selects_no_route() {
-    let marker = "Asked about: the query names a route";
-    let (cold, modules) = cold_home(READ, Default::default());
-    assert!(cold.contains(marker), "a cold / lacks the query's branch");
-    for (route, module) in &modules {
-        assert!(
-            !module.contains(marker),
-            "the {route} module holds the query's branch"
-        );
-    }
-    let seeded = PublicationWork {
-        any_route_test: true,
-        ..Default::default()
-    };
-    let (_, modules) = cold_home(READ, seeded);
-    assert!(
-        modules["about"].contains(marker),
-        "the seed that takes any comparison for a selector was not refused"
-    );
 }
 
 #[test]
@@ -960,6 +847,14 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
         };
         let runtime = read(regions["continuation"].as_str().unwrap());
         assert_eq!(runtime.contains("v[2]=!v[2]"), app == READ, "{app}");
+        assert_eq!(
+            runtime
+                .matches("const r=regionScript.parentElement,")
+                .count(),
+            1
+        );
+        assert_eq!(runtime.matches("regionScript.remove();").count(), 1);
+        assert_eq!(runtime.matches("m.default(r,regionLibrary)").count(), 1);
         let library = unwrapped(statements(library_of(&runtime).unwrap()));
         let templates = regions["templates"].as_object().unwrap().values();
         let views = views(templates.map(|path| read(path.as_str().unwrap())));
@@ -979,7 +874,7 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .and_then(|rest| rest.strip_suffix("})();"))
                 .unwrap();
             let route_body = module
-                .strip_prefix("export default function(regionScript,regionLibrary){")
+                .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
             let mut route = statements(route_body);
@@ -989,26 +884,19 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 route[0]
             );
             route.remove(0);
-            let normal = |s: &String| {
-                unhandled(s)
-                    .replace(
-                        "regionScript.parentElement",
-                        "document.currentScript.parentElement",
-                    )
-                    .replace("regionScript.remove()", "document.currentScript.remove()")
-                    .trim_end_matches(';')
-                    .to_owned()
-            };
             let mut joined: Vec<String> = route
                 .iter()
                 .chain(&library)
                 .chain(&views)
-                .map(normal)
+                .map(|s| unhandled(s).trim_end_matches(';').to_owned())
                 .collect();
             let mut monolithic: Vec<String> = statements(body)
                 .iter()
                 .map(|s| s.trim_end_matches(';').to_owned())
                 .collect();
+            // The runtime performs these operations once for all routes.
+            joined.push("const r=document.currentScript.parentElement".into());
+            joined.push("document.currentScript.remove()".into());
             joined.sort();
             monolithic.sort();
             assert_eq!(joined, monolithic, "{app} {file}");
@@ -1029,171 +917,6 @@ fn publication_bytes(dir: &Path) -> usize {
             }
         })
         .sum()
-}
-
-/// The split publication transfers less in all than the monolithic one: the runtime is
-/// published once, not repeated in each route's module. A runtime repeated in each is refused.
-#[test]
-fn split_notes_publishes_fewer_bytes_than_the_monolithic_one() {
-    let (_, whole) = publish(NOTES, ColdEntries::Full, Default::default());
-    let whole = publication_bytes(&site(&whole));
-    for (work, smaller) in [
-        (PublicationWork::default(), true),
-        (
-            PublicationWork {
-                duplicate_data_runtime: true,
-                ..Default::default()
-            },
-            false,
-        ),
-    ] {
-        let (_, split) = publish(NOTES, ColdEntries::Automatic, work);
-        let split = publication_bytes(&site(&split));
-        assert_eq!(
-            split < whole,
-            smaller,
-            "split {split} B, monolithic {whole} B"
-        );
-        println!("split {split} B, monolithic {whole} B");
-    }
-}
-
-#[test]
-fn the_check_refuses_each_seed() {
-    let seeds = [
-        (
-            PublicationWork {
-                exclude_data_regions: true,
-                ..Default::default()
-            },
-            "the data split did not apply",
-        ),
-        (
-            PublicationWork {
-                omit_data_integrity: true,
-                ..Default::default()
-            },
-            "omits integrity for /regions/",
-        ),
-        (
-            PublicationWork {
-                evaluate_in_data_module: true,
-                ..Default::default()
-            },
-            "evaluates text",
-        ),
-        (
-            PublicationWork {
-                duplicate_data_runtime: true,
-                ..Default::default()
-            },
-            "repeats the shared runtime",
-        ),
-    ];
-    for (work, reason) in seeds {
-        let (result, temp) = publish(NOTES, ColdEntries::Automatic, work);
-        let failures = data_split_failures(&result, &site(&temp))
-            .expect_err("the check accepted a seeded publication");
-        assert!(
-            failures.iter().any(|failure| failure.contains(reason)),
-            "{reason}: {failures:?}"
-        );
-        println!("seed refused: {}", failures.join("; "));
-    }
-}
-
-/// `apps/shop` (tabbed app with `showModal("cart-alert")` in an async reply turn) splits cleanly
-/// into authenticated shared modules (`LLP 1243.001` D2/D4), with every tab route drawing its
-/// view from its own module and cold `/` well under 350 KB raw.
-#[test]
-fn shop_splits_into_authenticated_modules_and_stays_compact() {
-    let temp = tempfile::tempdir().unwrap();
-    let out = site(&temp);
-    let result = crate::build_unmeasured(&Build {
-        app: Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("apps/shop"),
-        out: out.clone(),
-        development: false,
-        fragment: None,
-    });
-    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
-    let reading = data_split_failures(&result, &out)
-        .unwrap_or_else(|failures| panic!("apps/shop: {}", failures.join("\n")));
-    assert_eq!(reading.documents, 5, "apps/shop: {reading:?}");
-    assert_eq!(reading.modules, 6, "apps/shop: {reading:?}");
-    let expected: BTreeSet<String> = ["home", "collection", "product", "search", "cart"]
-        .into_iter()
-        .map(String::from)
-        .collect();
-    assert_eq!(reading.views, expected, "apps/shop route views");
-    let regions = &result.result["regions"];
-    let runtime = out.join(
-        regions["continuation"]
-            .as_str()
-            .unwrap()
-            .trim_start_matches('/'),
-    );
-    let startup = std::fs::read_to_string(&runtime).unwrap();
-    assert!(
-        startup.contains("regionLibrary.start="),
-        "the route modules share one activation"
-    );
-    assert!(
-        startup.contains("__exactLoaded.has("),
-        "Shop must defer the unopened tab panels"
-    );
-    let home = out.join(
-        regions["templates"]["home"]
-            .as_str()
-            .unwrap()
-            .trim_start_matches('/'),
-    );
-    let html = std::fs::read_to_string(out.join("index.html")).unwrap();
-    let cold_bytes = html.len() as u64
-        + std::fs::metadata(&runtime).unwrap().len()
-        + std::fs::metadata(&home).unwrap().len();
-    assert!(
-        cold_bytes <= 350 * 1024,
-        "apps/shop cold / exceeded 350 KB: {cold_bytes} B"
-    );
-    // Also verify `apps/shop` emits compiled-once `_cN` factories and passes chunk ratchets.
-    let mut modules = Vec::new();
-    for entry in std::fs::read_dir(out.join("regions")).unwrap().flatten() {
-        let p = entry.path();
-        if matches!(p.extension().and_then(|e| e.to_str()), Some("mjs" | "js")) {
-            let text = std::fs::read_to_string(&p).unwrap();
-            let spans = crate::component_factories::tests::collect_function_spans(&text);
-            crate::chunk_api::check_chunk_ratchets(text.len(), &spans)
-                .unwrap_or_else(|e| panic!("ratchet failed on {}: {e:?}", p.display()));
-            modules.push((p, text));
-        }
-    }
-    assert!(
-        (0..10).any(|i| {
-            let name = format!("function _c{i}(");
-            modules.iter().any(|(_, text)| text.contains(&name))
-        }),
-        "expected compiled-once component factories (_cN) in apps/shop modules"
-    );
-    let in_script = |marker: &str| {
-        modules.iter().any(|(path, text)| {
-            path.extension().is_some_and(|ext| ext == "js") && text.contains(marker)
-        })
-    };
-    assert!(
-        !html.contains("exact:kept:v1:"),
-        "the inline document must omit the repeat-visit storage key"
-    );
-    for marker in ["exact:kept:v1:", "keptPersist(", "keptHydrate("] {
-        assert!(in_script(marker), "Shop modules omitted {marker}");
-    }
-    for hint in ["fetchpriority:\"high\"", "loading:\"eager\""] {
-        assert!(
-            html.contains(hint) || in_script(hint),
-            "Shop’s featured hero banner omitted {hint}"
-        );
-    }
 }
 
 /// Interactive `pages="@static"` apps share a single content-addressed module across all
@@ -1284,6 +1007,9 @@ component ArticlePage(slug: string):
         "shared module publication ({total} B) must be < half of monolithic ({whole} B)"
     );
 }
+
+#[path = "data_split_icon_tests.rs"]
+mod icons;
 
 #[test]
 fn nested_tab_stacks_read_the_tab_beyond_the_panel_and_condition() {

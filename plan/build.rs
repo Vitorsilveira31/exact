@@ -61,9 +61,13 @@ struct Table {
     #[serde(default)]
     refusal_extension: bool,
     #[serde(default)]
+    live_extension: bool,
+    #[serde(default)]
     timer_extension: bool,
     #[serde(default)]
     default_extension: bool,
+    #[serde(default)]
+    function_extension: bool,
     fields: Vec<Field>,
 }
 
@@ -339,10 +343,12 @@ fn validate(schema: &Schema) {
                 + usize::from(t.paginated_extension)
                 + usize::from(t.failure_extension)
                 + usize::from(t.refusal_extension)
+                + usize::from(t.live_extension)
                 + usize::from(t.timer_extension)
-                + usize::from(t.default_extension),
-            usize::from(i > base_len),
-            "list_maxima is the only extension in the base decoder"
+                + usize::from(t.default_extension)
+                + usize::from(t.function_extension),
+            usize::from(i > base_len && t.name != "page_targets"),
+            "only list_maxima and page_targets extend the base decoder"
         );
         assert!(!t.component_frames_extension || t.component_extension);
         assert!(
@@ -498,10 +504,15 @@ fn validate(schema: &Schema) {
 mod product;
 
 fn main() {
+    println!(
+        "cargo:rustc-env=EXACT_PLAN_OS={}",
+        std::env::var("CARGO_CFG_TARGET_OS").unwrap()
+    );
     println!("cargo:rustc-check-cfg=cfg(exact_literal_timers)");
     println!("cargo:rustc-check-cfg=cfg(exact_flat_code)");
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    let (flat, url, field_defaults) = product::selected(".");
+    println!("cargo:rustc-check-cfg=cfg(exact_no_page)");
+    let (flat, url, ibex_digest, page, field_defaults, functions, live) = product::selected(".");
     if flat {
         println!("cargo:rustc-cfg=exact_flat_code");
     }
@@ -519,6 +530,19 @@ fn main() {
     }
     if std::env::var_os("CARGO_CFG_EXACT_LITERAL_TIMERS").is_some() {
         schema.tables.retain(|t| !t.timer_extension);
+    }
+    if !page {
+        println!("cargo:rustc-cfg=exact_no_page");
+        schema.tables.retain(|t| t.name != "page_targets");
+    }
+    if !functions {
+        schema.tables.retain(|t| !t.function_extension);
+        // Only a trailing opcode can be removed without renumbering the rest.
+        let op = schema.opcodes.pop().unwrap();
+        assert_eq!(op.format_extension.as_deref(), Some("functions"));
+    }
+    if !live {
+        schema.tables.retain(|t| !t.live_extension);
     }
     // Leave the row type available to shared callers even in a product with no reader.
     let unlinked = if field_defaults {
@@ -948,6 +972,20 @@ fn main() {
     let _ = writeln!(w, "pub const MAGIC: &[u8; 4] = b\"EXPL\";");
     let _ = writeln!(w);
     let _ = writeln!(w, "impl Plan {{");
+    let sections = schema.tables.len() + 3;
+    w.push_str("    /// Admission counts for the linked tables and pools.\n");
+    let _ = writeln!(
+        w,
+        "    pub fn section_counts(&self) -> [(&'static str, usize); {sections}] {{ ["
+    );
+    for t in &schema.tables {
+        let name = &t.name;
+        writeln!(w, r#"("table.{name}", self.{name}.len()),"#).unwrap();
+    }
+    for key in ["strings", "code", "data"] {
+        writeln!(w, r#"("pool.{key}", self.{key}.len()),"#).unwrap();
+    }
+    writeln!(w, "    ] }}").unwrap();
     for t in &schema.tables {
         let p = pascal(&t.name);
         let _ = writeln!(w, "    /// One `{}` row by validated id.", t.name);
@@ -983,9 +1021,12 @@ fn main() {
     // one validated body at a time (LLP 1054.000.003 D8). Plain loops and a
     // `dyn` callback: this is in every web core, and an iterator chain or a
     // generic callback is compiled once per table.
-    let _ = writeln!(w, "    /// Call `f` with every code range a table row names, table by table: each one a validated body, so a walk of each is a walk of every instruction a run can reach.");
-    let _ = write!(w, "    pub fn each_code(&self, f: &mut dyn FnMut(Code)) {{");
-    for t in &schema.tables {
+    let _ = writeln!(w, "    /// Visit every body lowered to evaluator steps.");
+    let _ = write!(
+        w,
+        "    pub fn each_step_body(&self, f: &mut dyn FnMut(Code)) {{"
+    );
+    for t in schema.tables.iter().filter(|t| !t.function_extension) {
         for fl in t
             .fields
             .iter()
@@ -1047,6 +1088,7 @@ fn main() {
     let table_names: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
     check_code::write_check_code(&mut w, &all_enums, &table_names);
     let _ = writeln!(w, "}}");
+    writeln!(w, "pub const IBEX_DIGEST: bool = {ibex_digest};").unwrap();
     let body = if url { "$($item)*" } else { "" };
     writeln!(
         w,

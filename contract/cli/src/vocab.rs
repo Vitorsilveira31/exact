@@ -16,6 +16,7 @@
 mod card;
 mod concepts;
 mod frames;
+mod near;
 mod recipes;
 
 use concepts::Concept;
@@ -24,6 +25,7 @@ use contract_lower::tags::{self, AttrTarget, Tag};
 use contract_lower::vocab;
 use contract_syntax::HOST_COMMANDS;
 use exact_kernel_style::{PropId, StyleId};
+use near::{named_like, one_edit};
 use serde_json::{json, Value};
 use std::process::ExitCode;
 
@@ -229,7 +231,12 @@ fn event(name: &str) -> Option<Event> {
     if handlers.is_empty() {
         return None;
     }
-    let shapes = contract_syntax::parse("component G\n  view\n    column\n")
+    // The compiler declares TapEvent only for a handler that takes a position.
+    let probe = r#"component G(tap: action(TapEvent)):
+  view:
+    column gesture="tap(taps=2)" dblclick=tap
+"#;
+    let shapes = contract_syntax::parse(probe)
         .ok()
         .and_then(|f| contract_types::check_declarations(&f, None).ok());
     let fields = shapes
@@ -280,6 +287,7 @@ fn entry(name: &str) -> Option<Entry> {
         "scheduleLocal"
         | "subscribePush"
         | "unsubscribePush"
+        | "pushEvents"
         | "showNotification"
         | "closeNotification"
         | "notificationclick"
@@ -489,8 +497,8 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if name == "resize" {
             println!("  given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`");
         }
-        if matches!(name, "focusin" | "focusout") {
-            println!("  bubbles from the focused child without making this node a Tab stop; an action may take `FocusEvent(target: string, relatedTarget: option<string>)` on every host (`focusout` also fires on a move between descendants and on the focused node's removal)");
+        if matches!(name, "focus" | "blur" | "focusin" | "focusout") {
+            println!("  `focus` and `blur` apply to the control itself. `focusin` and `focusout` bubble without making ancestors Tab stops. Moving between descendants or removing the focused child also sends `focusout`.\n  On the web, `FocusEvent.within` tells whether the other element is this listener or a descendant, even without an ID. Native hosts supply `none` for `relatedTarget` and refuse reads of `within`.");
         }
         if matches!(name, "swiperight" | "swipeleft") {
             println!("  the node follows a sideways drag in that direction (a node may have both), 64 points freely and then a fifth of the finger's travel; its action runs once, when the finger lifts at or past 64 points. The direction is the screen's, in a right-to-left layout too. A finger reaches it only with `touch-action=\"pan-y\"`. A list row's Delete is `delete=` (the concept `swipe`). docs/contract-for-agents.md#swipe-to-reply");
@@ -714,69 +722,6 @@ const MEANS: &[(&[&str], &str)] = &[
     ),
 ];
 
-/// The recipes, patterns and concepts whose name is one edit from the name or
-/// has it as a word (`random`, `shuffle`: `random-and-shuffle`; `dates`: the
-/// concept `date`); a concept is also found by the names it answers to.
-fn named_like(name: &str) -> Vec<String> {
-    let q = name.to_lowercase();
-    let like = |candidate: &str| {
-        let whole = candidate.to_lowercase();
-        one_edit(&whole, &q)
-            || (q.len() >= 5 && whole.contains(&q))
-            || whole.split(['-', ':']).any(|w| {
-                !matches!(w, "and" | "that" | "the")
-                    && (w == q
-                        || (q.len() >= 5 && one_edit(w, &q))
-                        || (q.len() >= 4 && w.starts_with(&q))
-                        || (w.len() >= 4 && q.len() <= w.len() + 2 && q.starts_with(w)))
-            })
-    };
-    let recipes = recipes::RECIPES.iter().map(|(r, _)| (*r, "a recipe"));
-    let patterns = recipes::PATTERNS.iter().map(|(p, _)| (*p, "a pattern"));
-    let concepts = concepts::concepts()
-        .into_iter()
-        .filter(|c| like(c.name) || c.names.iter().any(|n| like(n)))
-        .map(|c| (c.name, "a concept"));
-    let mut found: Vec<(&str, &str)> = Vec::new();
-    for (name, kind) in recipes
-        .chain(patterns)
-        .filter(|(n, _)| like(n))
-        .chain(concepts)
-    {
-        // `tabs` is a recipe and a pattern, and one lookup prints both.
-        if !found.iter().any(|(n, _)| *n == name) && found.len() < 4 {
-            found.push((name, kind));
-        }
-    }
-    found
-        .into_iter()
-        .map(|(name, kind)| format!("`contract vocab {name}` ({kind})"))
-        .collect()
-}
-
-/// Whether two names differ by one insertion, deletion, substitution or
-/// swap of neighbours, or by case alone.
-fn one_edit(a: &str, b: &str) -> bool {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a == b {
-        return false;
-    }
-    if a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| x.eq_ignore_ascii_case(y)) {
-        return true;
-    }
-    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let (ra, rb) = (&a[prefix..], &b[prefix..]);
-    match ra.len() as isize - rb.len() as isize {
-        0 => {
-            ra[1..] == rb[1..]
-                || (ra.len() >= 2 && ra[0] == rb[1] && ra[1] == rb[0] && ra[2..] == rb[2..])
-        }
-        1 => ra[1..] == *rb,
-        -1 => *ra == rb[1..],
-        _ => false,
-    }
-}
-
 fn function_json(f: &Function) -> Value {
     let mut doc = json!({
         "name": f.name,
@@ -840,9 +785,12 @@ fn function_text(f: &Function) -> String {
 /// the notes an app sends are listed whether or not an output is connected.
 const MIDI_SOURCE: &str = "reserved source, `resource midi = exactMIDI() as shape MIDI`: `state`, `inputs` and `outputs` by Web MIDI's names, and `sent`, the last 128 messages that went out ({output, data, timeStamp}) by the runner's clock. `\"\"` is no output: a track's `output=\"\"` and `sendMIDI(\"\", …)` reach no device and need no access, and `sent` lists them with `output: \"\"`, so an activity log shows what plays with no device connected (filter on `output` for what reached one). A message to a named output that is not connected, or before access is granted, goes nowhere: `sendMIDI` and a sequence's notes drop it, the journal (`logs`) says so, and `sent` never lists it (LLP 1125 D6, D7)";
 
-/// `@exact/notifications`' names (LLP 1209.003 D1/D2), which a package declares
-/// in `modules/registry/declarations/notifications.json`.
-const NOTIFICATIONS: &str = "On the web and in standalone iOS and macOS apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. Standalone iOS apps can call `subscribePush` and `unsubscribePush` with the `notifications.push` grant and an APNs provisioning profile (LLP 1209.003 D1).";
+/// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
+const NOTIFICATIONS: &str = "On the web and in standalone iOS, macOS and Linux apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
+    On Linux, omit the app worker, `host.linux.updates` and `host.linux.drawing`. The desktop controls visibility without a permission prompt. \
+    Grant `notifications.push` for `subscribePush()` and `unsubscribePush()`. Standalone iOS apps need an APNs provisioning profile. \
+    On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
+    With the same grant, open web pages can read receipts and clicks through `resource alert = pushEvents() as shape PushEvent`.";
 
 /// A host command: an action statement, never a value.
 fn command_text(name: &str) -> String {
@@ -856,7 +804,7 @@ fn command_text(name: &str) -> String {
         "requestFullscreen" => ". On the web, call `requestFullscreen(id)` from a press. Bind `fullscreenchange` on that element to receive a boolean on entry and exit.",
         "exitFullscreen" => ". `exitFullscreen()` leaves full screen for the web app's element or the macOS window.",
         "setWindowOpacity" => "; `setWindowOpacity(opacity)` draws the session's window at that opacity, 0 (unseen, still key and still hearing keys) to 1, as `BrowserWindow.setOpacity`: what an app's own quit hold does before it quits. The Mac's; iOS, Linux, Windows and the web refuse it in the journal (LLP 1069.010)",
-        "setLocale" => ". On macOS, choose the language for this session or pass an empty string to follow the system again. On other targets, omit `setLocale` and let the host choose",
+        "setLocale" => ". On a live standalone web page, `setLocale(\"de\")` selects German for `t` and saves the choice for this app when local storage is available. On macOS, the choice lasts for the session. Use `setLocale(\"\")` to follow the browser or system language again. On other targets, omit `setLocale` and let the host choose",
         "hideWindow" => "; `hideWindow()` puts the session's window away and keeps the app running, as the person's ⌘W does under `host.macos.window.keepRunning` or while a status item is placed, and as `BrowserWindow.hide`: `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and bare `focus()`, a Dock click or the status item's own press shows it again as a restore (`restores`). For the menu-bar utility whose window goes once its work is done; `close()` still closes and ends the app. The Mac's, refused in the journal where the app would not keep running (no `keepRunning`, no status item placed, a `navigate-new` app); iOS, Linux, Windows, Android and the web refuse it in the journal (LLP 1133.025 D4)",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
         _ => frames::command(name).unwrap_or(""),

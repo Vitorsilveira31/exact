@@ -65,9 +65,11 @@ impl Parser<'_> {
         let mut c = Component {
             name,
             props: inline_props,
+            binding: None,
             injects: Vec::new(),
             provides: Vec::new(),
             slot: has_inline_slots,
+            unnamed_slot: false,
             exposes: Vec::new(),
             states: Vec::new(),
             persist: Vec::new(),
@@ -90,6 +92,7 @@ impl Parser<'_> {
             return self.err("syntax-empty-component", "a component needs a body");
         }
         self.bump();
+        let mut binding = None;
         let mut sections: Vec<(&'static str, Span)> = Vec::new();
         loop {
             match self.peek_kind() {
@@ -146,6 +149,7 @@ impl Parser<'_> {
                 }
                 TokenKind::Ident(w) => {
                     let section_kind: Option<&'static str> = match w.as_str() {
+                        "bind" => Some("bind"),
                         "props" => Some("props"),
                         "inject" => Some("inject"),
                         "provide" => Some("provide"),
@@ -174,6 +178,14 @@ impl Parser<'_> {
                         sections.push((sec, section_span));
                     }
                     match w.as_str() {
+                        "bind" => {
+                            let span = self.bump();
+                            let (value, _) = self.ident()?;
+                            self.expect_punct("=")?;
+                            let (edit, _) = self.ident()?;
+                            self.newline()?;
+                            binding = Some((value, edit, span));
+                        }
                         "props" | "inject" => {
                             let is_props = w == "props";
                             self.bump();
@@ -189,18 +201,13 @@ impl Parser<'_> {
                                             prop: name.clone(),
                                         },
                                     )?;
-                                    if p.eat_punct("=") {
-                                        let def = p.expr()?;
-                                        p.names
-                                            .vnext_mut()
-                                            .prop_defaults
-                                            .insert((comp_name.clone(), name.clone()), def);
-                                    }
-                                } else if p.at_punct("=") {
-                                    return p.err(
-                                        "syntax-expected-newline",
-                                        format!("an inject has no default: a component above `provide`s `{name}`"),
-                                    );
+                                }
+                                if p.eat_punct("=") {
+                                    let def = p.expr()?;
+                                    p.names
+                                        .vnext_mut()
+                                        .prop_defaults
+                                        .insert((comp_name.clone(), name.clone()), def);
                                 }
                                 p.item_end()?;
                                 Ok(Param {
@@ -228,6 +235,7 @@ impl Parser<'_> {
                                     self.newline()?;
                                     continue;
                                 }
+                                c.unnamed_slot = true;
                                 if !self.at_punct(":") && !matches!(self.peek2(), TokenKind::Indent)
                                 {
                                     self.newline()?;
@@ -404,6 +412,9 @@ impl Parser<'_> {
                     );
                 }
             }
+        }
+        if let Some((value, edit, span)) = binding {
+            c.binding = Some(Box::new(c.binding_pair(&value, &edit, span)?));
         }
         self.finish(cm, crate::cst::SyntaxKind::ComponentDecl);
         Ok(c)

@@ -34,6 +34,9 @@ struct HeightReaders {
     counted: bool,
     /// It is a growing item of a column: beside it, no other is excused.
     grows: bool,
+    /// A relative box whose offset is a percentage of that height. Another box's insets are
+    /// among its lengths too, though nothing is moved by them.
+    offset: bool,
 }
 
 pub(crate) enum TextFieldUndo {
@@ -432,6 +435,10 @@ impl SimpleTree {
             inside,
             counted: inside && !s.size[1].is_nonneg_finite_px(),
             grows: column.is_some() && s.flex_grow > 0.,
+            offset: s.position == Position::Relative
+                && [s.inset[0], s.inset[2]]
+                    .iter()
+                    .any(|v| v.reads_basis(&self.calc)),
         }
     }
 
@@ -482,6 +489,7 @@ impl SimpleTree {
         let began = now.own
             && (!before.own || before.excuse != Excuse::None && now.excuse != before.excuse)
             || now.inside && !before.counted
+            || now.offset && !before.offset
             || now.grows && !before.grows && self.may_be_beside_excused(k);
         if !began {
             return;
@@ -548,27 +556,6 @@ impl SimpleTree {
         );
         self.touch_mode(p, local);
         self.node_mut(k).parent = None;
-    }
-
-    /// Insert a node at the end of `parent`'s children without walking ancestor epochs.
-    /// Appends any ancestors whose normalized dependency mask changed to `crossed`.
-    pub fn insert_local(
-        &mut self,
-        parent: Option<NodeKey>,
-        style: BoxStyle,
-        crossed: &mut Vec<NodeKey>,
-    ) -> NodeKey {
-        self.insert_box(parent, Rc::new(style), Some(&mut |k| crossed.push(k)))
-    }
-    /// As [`Self::insert_local`], the node sharing a style other nodes may hold.
-    #[cfg(test)]
-    pub(crate) fn insert_shared(
-        &mut self,
-        parent: Option<NodeKey>,
-        style: alloc::rc::Rc<BoxStyle>,
-        crossed: &mut Vec<NodeKey>,
-    ) -> NodeKey {
-        self.insert_box(parent, style, Some(&mut |k| crossed.push(k)))
     }
 
     pub(crate) fn clear_shared_dependencies(&mut self) {
@@ -687,17 +674,6 @@ impl SimpleTree {
     /// direct parent (if any) because a parent reads its child's `BoxStyle` directly.
     pub fn set_style_local(&mut self, k: NodeKey, style: BoxStyle, crossed: &mut Vec<NodeKey>) {
         self.set_shared_style_inner(k, Rc::new(style), None, Some(&mut |a| crossed.push(a)));
-    }
-    /// As [`Self::set_style_local`], the node sharing a style other nodes may hold.
-    #[cfg(test)]
-    pub(crate) fn set_shared_style(
-        &mut self,
-        k: NodeKey,
-        style: alloc::rc::Rc<BoxStyle>,
-        prev_frag_size: Option<LayoutSize>,
-        crossed: &mut Vec<NodeKey>,
-    ) -> StyleChangeKind {
-        self.set_shared_style_inner(k, style, prev_frag_size, Some(&mut |a| crossed.push(a)))
     }
     /// What the tree holds of `k`'s own style must not depend on the pixels of its size.
     #[cfg(debug_assertions)]
@@ -1262,7 +1238,7 @@ impl SimpleTree {
             + u32::from(n.text.as_deref().is_some_and(|t| !t.bytes.is_empty()));
         h
     }
-    /// Undo `insert_local` in O(depth + siblings), restoring exact slot/free-list state
+    /// Undo `insert_box` in O(depth + siblings), restoring exact slot/free-list state
     /// without advancing generation.
     pub(crate) fn undo_insert(&mut self, k: NodeKey, grew_slots: bool, walk: &mut AncestorUndo) {
         self.undo_detach(k, walk);

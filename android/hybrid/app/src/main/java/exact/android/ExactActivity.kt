@@ -4,7 +4,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -20,13 +19,11 @@ import java.io.PrintWriter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(looper)
-
 /**
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
  * All native library loading, plan decoding, layout, and network work run off the UI thread (P2).
  */
-class ExactActivity : HapticActivity() {
+open class ExactActivity : HapticActivity() {
     // One FIFO for every owner result. A pending traversal can still draw a ready scene.
     private val presentations = presentationHandler(Looper.getMainLooper())
 
@@ -184,6 +181,7 @@ class ExactActivity : HapticActivity() {
         windowInsets = ExactWindowInsets(this, density, ::resizeWindow)
         val initialWindow = windowInsets.current
         val bootDark = darkMode
+        if (VIEWPORT_SCHEME) themeState.startScheme(bootDark)
         val launchSpec = resolveLaunchIntent(intent, savedInstanceState, appHost)
         isPrimaryWindow = launchSpec.isPrimary
         isRootedWindow = launchSpec.isRooted
@@ -237,7 +235,7 @@ class ExactActivity : HapticActivity() {
             val keptBytes = if (primaryArg && !rootedArg) keptStore.read() else null
             val h = ExactIbexBoot.createSessionHandle(
                 this@ExactActivity, sharedApp, sidArg, primaryArg, rootedArg, initialUrl, savedNav,
-                plan, keptBytes, initialWindow, measurer, waker,
+                plan, keptBytes, initialWindow, bootDark, measurer, waker,
             )
             if (EXACT_OPEN_URL) check(h != 0L) { "Could not open the URL app session" }
             if (h != 0L) {
@@ -249,9 +247,6 @@ class ExactActivity : HapticActivity() {
                 sized = initialWindow
                 // Before the first revision is taken: a plan without cover is laid out in the safe area.
                 syncViewportFit(h)
-                if (bootDark) {
-                    Native.setDark(h, true)
-                }
                 themeState.applyToSession(h)
                 val initialWorld = worldHost.latestRecord()
                 if (initialWorld != null) {
@@ -456,17 +451,15 @@ class ExactActivity : HapticActivity() {
         )
         scene.dialogTailHook = { buf -> dialogHost.applyTail(buf) }
         scene.dialogClearHook = { dialogHost.clear() }
-        if (videoHost.enabled) {
+        if (EXACT_VIDEO_ENABLED) {
             canvasView.videoAncestorCheck = { id -> videoHost.isVideoAncestor(id) }
             canvasView.videoPreLayerPunch = videoHost::punchVideoDescendants
+            canvasView.videoVisibleCheck = videoHost::isVideoVisible
             if (EXACT_NATIVE_VIEWS_ENABLED) {
-                canvasView.videoVisibleCheck = videoHost::isVideoVisible
                 canvasView.videoLiveSpecCheck = videoHost::hasLiveVideoSpec
                 canvasView.videoSpecAncestorCheck = videoHost::isAnyVideoSpecAncestor
             }
-            if (EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_CONTROLS_ENABLED) {
-                canvasView.setVideoTransformListener { videoHost.sync() }
-            }
+            canvasView.setVideoTransformListener { videoHost.sync() }
         }
         if (Build.VERSION.SDK_INT >= 31) {
             splashScreen.setOnExitAnimationListener { view ->
@@ -519,8 +512,8 @@ class ExactActivity : HapticActivity() {
         container: FrameLayout,
         targetCanvas: ExactCanvasView?,
         isSurfaceActive: () -> Boolean,
-    ): ExactFieldHost =
-        ExactFieldHost(
+    ): ExactFieldHost {
+        val host = ExactFieldHost(
             context = this,
             packageName = packageName,
             rootLayout = container,
@@ -565,11 +558,18 @@ class ExactActivity : HapticActivity() {
                 targetCanvas == canvasView && ::dialogHost.isInitialized && dialogHost.hasDesiredOpenDialog()
             },
         )
+        if (FIELD_SCHEME) host.fieldTheme = themeState
+        if (FIELD_COMPOSITION) host.bindCompletions({ task ->
+            checkInputFrame()
+            owner.post(task)
+        }, { sessionHandle }, ::nowMs, ::settleField)
+        return host
+    }
 
     private fun dispatchPressOnOwner(rev: Long, node: Int, gen: Int) {
         checkInputFrame()
-        if (DATE_PICKERS) {
-            val handled = scene.showPicker(this, node, gen, darkMode) { value ->
+        if (DATE_PICKERS || SELECT_MENUS) {
+            val commit = { value: String ->
                 checkInputFrame()
                 owner.execute {
                     val h = sessionHandle
@@ -578,7 +578,11 @@ class ExactActivity : HapticActivity() {
                     drainOwner()
                 }
             }
-            if (handled) return
+            if (DATE_PICKERS && scene.showPicker(this, node, gen, darkMode, commit)) return
+            if (SELECT_MENUS) {
+                val canvas = scene.nodes[node]?.let(dialogHost::sheetCanvasFor) ?: canvasView
+                if (scene.showMenu(this, node, gen, darkMode, canvas, commit)) return
+            }
         }
         owner.execute {
             val h = sessionHandle; if (h == 0L) return@execute
@@ -623,6 +627,11 @@ class ExactActivity : HapticActivity() {
         owner.execute {
             val h = sessionHandle
             if (h != 0L) {
+                if (PRESS_DETAIL && pointerPress(wireKind, payload)) {
+                    externalLink.dispatchPress(this, appHandle, h, rev, node, gen, nowMs(), payload)
+                    drainOwner()
+                    return@execute
+                }
                 val ok = Native.nativeEvent(h, rev, node, gen, wireKind, payload, nowMs())
                 if (wireKind == 17 && !ok) postOwnerResult { targetCanvas.rejectReorderHold() }
                 if (settled != null && (ok || wireKind == HEIGHT_HANDLE)) {
@@ -694,7 +703,10 @@ class ExactActivity : HapticActivity() {
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
-        syncDynamicPalette()
+        val paletteChanged = themeState.updateFrom(this)
+        if (VIEWPORT_SCHEME || paletteChanged) {
+            requestTheme(if (VIEWPORT_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)
+        }
         syncAuthFenceAsync()
     }
 
@@ -890,18 +902,26 @@ class ExactActivity : HapticActivity() {
         }
     }
 
-    private fun isNightMode(config: Configuration): Boolean =
-        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-
-    private fun syncDynamicPalette() {
-        if (themeState.updateFrom(this)) {
-            applyThemeUpdate(darkMode, paletteChanged = true)
+    private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
+        val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
+        if (!VIEWPORT_SCHEME) {
+            if (!darkChanged && !paletteChanged) return
+            showTheme(nextDark, syncingDialogs = false)
+        }
+        themeState.sampleScheme(nextDark, paletteChanged) { dark ->
+            owner.execute {
+                val h = sessionHandle
+                if (h == 0L) return@execute
+                val palette = paletteChanged && themeState.applyToSession(h)
+                val changed = if (VIEWPORT_SCHEME) themeState.requestScheme(dark, palette)
+                    else (darkChanged && Native.setDark(h, dark)) || palette
+                if (changed) drainOwner()
+            }
         }
     }
 
-    private fun applyThemeUpdate(nextDark: Boolean, paletteChanged: Boolean) {
+    private fun showTheme(nextDark: Boolean, syncingDialogs: Boolean) {
         val darkChanged = nextDark != darkMode
-        if (!darkChanged && !paletteChanged) return
         darkMode = nextDark
         if (::canvasView.isInitialized) {
             if (darkChanged) canvasView.isDarkMode = nextDark
@@ -911,27 +931,19 @@ class ExactActivity : HapticActivity() {
             window.decorView.setBackgroundColor(themeState.surfaceArgb(nextDark))
         }
         if (::dialogHost.isInitialized) {
-            dialogHost.onThemeChanged(nextDark)
+            dialogHost.onThemeChanged(nextDark, syncingDialogs)
         }
         if (darkChanged) window.applySystemBarAppearance(nextDark)
         windowInsets.padded?.let(::padSafeArea)
-        owner.execute {
-            val h = sessionHandle
-            if (h == 0L) return@execute
-            var changed = false
-            if (darkChanged && Native.setDark(h, nextDark)) changed = true
-            if (paletteChanged && themeState.applyToSession(h)) changed = true
-            if (changed) drainOwner()
-        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // Its button moves.
+        if (SELECT_MENUS) scene.dismissMenu()
         updateRefreshRate(displayChanged = true)
         windowInsets.resample()
-        val nextDark = isNightMode(newConfig)
-        val paletteChanged = themeState.updateFrom(this)
-        applyThemeUpdate(nextDark, paletteChanged)
+        requestTheme(isNightMode(newConfig), themeState.updateFrom(this))
         if (EXACT_WALL_CLOCK) wallClock?.onConfigurationChanged()
         scene.tier2.onConfigChanged(
             newConfig.fontScale,
@@ -1048,7 +1060,9 @@ class ExactActivity : HapticActivity() {
     private fun drainOwner(settledFlightSeq: Long = 0L, retry: Boolean = true): DrainOutcome {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
-        val delta = if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
+        val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
+            if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
+        }
         val flightSeq = if (delta != null) Native.inFlightSeq(h) else 0L
         if (flightSeq > lastIssuedFlightSeq) lastIssuedFlightSeq = flightSeq
         val err = Native.lastError(h)
@@ -1121,6 +1135,7 @@ class ExactActivity : HapticActivity() {
             val frameKind = if (delta.size >= 13) headerBuf.get().toInt() and 0xFF else 1
             val whole = frameKind == 1
             val isPosOnly = frameKind == 2
+            val scheme = if (VIEWPORT_SCHEME) themeState.takeScheme(whole) else null
             val layoutWindow = sized
             postOwnerResult {
                 if (activityDestroyed) return@postOwnerResult
@@ -1129,9 +1144,7 @@ class ExactActivity : HapticActivity() {
                 if (::dialogHost.isInitialized) dialogHost.syncAccessibilityTrackingBeforeDelta()
                 val nvHost = if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost else null
                 var applied = true
-                val commands = try {
-                    scene.applyDelta(delta)
-                } catch (e: Throwable) {
+                val commands = decodeScene(scheme, { scene.applyDelta(delta) }, ::showTheme) { e ->
                     android.util.Log.e("Exact", "scene applyDelta failed seq=$flightSeq rev=$rev gen=$gen whole=$whole", e)
                     if (e is PositionsRefused) {
                         // Nothing changed, so local scroll offsets stay while whole recovery runs.
@@ -1262,6 +1275,7 @@ class ExactActivity : HapticActivity() {
                         },
                     )
                 } else {
+                    if (IMAGE_EVENTS && scene.revision == 0L) images.suspendImageEvents()
                     owner.post {
                         val cur = sessionHandle
                         if (cur != 0L) {
@@ -1278,6 +1292,9 @@ class ExactActivity : HapticActivity() {
             return DrainOutcome.DELTA
         }
         val withheld = Native.hasPendingRevision(h)
+        if (VIEWPORT_SCHEME) themeState.takeScheme(!withheld)?.let { scheme ->
+            postOwnerResult { if (!activityDestroyed) showTheme(scheme, syncingDialogs = false) }
+        }
         if (!withheld && settledFlightSeq > 0L) {
             val releaseSeq = settledFlightSeq + 1L
             postOwnerResult {
@@ -1378,6 +1395,7 @@ class ExactActivity : HapticActivity() {
         }
         presentations.removeCallbacks(restOwner)
         if (DATE_PICKERS) scene.dismissPicker()
+        if (SELECT_MENUS) scene.dismissMenu()
         scene.layoutMotion.clear()
         deadlineWake.onDestroy()
         if (EXACT_WALL_CLOCK) wallClock?.onDestroy()
@@ -1385,7 +1403,7 @@ class ExactActivity : HapticActivity() {
         if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
         if (::videoHost.isInitialized) {
-            if (EXACT_NATIVE_VIEWS_ENABLED || EXACT_VIDEO_CONTROLS_ENABLED) canvasView.setVideoTransformListener(null)
+            if (EXACT_VIDEO_ENABLED) canvasView.setVideoTransformListener(null)
             videoHost.onDestroy()
         }
         worldHost.onDestroy()
@@ -1440,45 +1458,5 @@ class ExactActivity : HapticActivity() {
             currentText: String,
             nodeText: String,
         ): Boolean = !hasFocus && !composing && currentText != nodeText
-
-        /**
-         * Post-decode UI publication order shared by `ExactActivity` and JVM regression tests:
-         * synchronize images, video, gestures, dialogs, fields, commands, splash exit, and canvas
-         * before acknowledging the flight (`LLP 1247.000` D2).
-         */
-        internal inline fun publishAppliedScene(
-            isPosOnly: Boolean,
-            hasNativeViews: Boolean,
-            hasFields: Boolean,
-            hasCommands: Boolean,
-            commitPlacement: () -> Unit,
-            applyAuthoredScroll: () -> Unit,
-            syncImages: () -> Unit,
-            syncVideo: () -> Unit,
-            syncGestures: () -> Unit,
-            syncDialogs: () -> Unit,
-            syncFields: () -> Unit,
-            applyCommands: () -> Unit,
-            registerSplashExit: () -> Unit,
-            updateCanvas: () -> Unit,
-            finishAndAcknowledge: () -> Unit,
-        ) {
-            if (!isPosOnly) {
-                commitPlacement()
-                applyAuthoredScroll()
-            }
-            syncImages()
-            syncVideo()
-            if (!isPosOnly && !hasNativeViews) {
-                // Preserve plain-app publication order (images -> video -> gestures -> dialogs -> fields).
-                syncGestures()
-                syncDialogs()
-            }
-            if (hasFields) syncFields()
-            if (!isPosOnly && hasCommands) applyCommands()
-            registerSplashExit()
-            updateCanvas()
-            finishAndAcknowledge()
-        }
     }
 }

@@ -27,14 +27,14 @@ fn host_floor_comes_from_minos_not_the_sdk() {
 }
 
 #[test]
-fn only_the_stamped_simulator_links_live_transport_and_gestures() {
+fn only_hosts_a_person_runs_link_live_transport() {
     use prebuilt::Recipe;
     use ResidentKind::*;
     let template = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let notes = contract::compile_path(&root().join("apps/notes/app.contract")).unwrap();
     assert!(transport::should_link(true, false, &notes));
     assert!(!transport::should_link(false, false, &notes));
-    let pack = Recipe::SIMULATOR_PACK;
+    let pack = Recipe::LIVE;
     assert_ne!(pack.cache_recipe(), Recipe::new(Core).cache_recipe());
     assert!(pack.cache_recipe().contains(pack.rust_features().unwrap()));
     assert!(!transport::should_link(true, false, &template));
@@ -45,14 +45,10 @@ fn only_the_stamped_simulator_links_live_transport_and_gestures() {
         (Recipe::new(Canvas), false),
         (Recipe::new(CanvasCalls), false),
     ] {
-        assert_eq!(
-            transport::should_link(recipe.stampable, true, &template),
-            live
-        );
-        assert_eq!(
-            recipe.rust_features() == Some("exact-apple-session/gestures"),
-            live
-        );
+        assert_eq!(transport::should_link(recipe.live, true, &template), live);
+        let rust = recipe.rust_flags(true, None);
+        assert_eq!(rust.contains("exact_app_http"), live);
+        assert_eq!(rust.contains("exact_root_settings"), live);
         let flags: Vec<_> = recipe.swift_defines().collect();
         assert_eq!(flags.windows(2).any(|w| w == ["-D", "TRANSPORT"]), live);
     }
@@ -192,7 +188,7 @@ component Summary:
 }
 
 #[test]
-fn seeded_share_target_stops_standalone_ios_builds_before_prebuild() {
+fn seeded_ios_share_target_requires_a_routable_text_field() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");
     fs::write(
@@ -209,7 +205,7 @@ component Home:
     text "Ready"
 component Share:
   view:
-    text "Shared"
+    text searchParam(top(nav), "draft")
 "#,
     )
     .unwrap();
@@ -226,6 +222,23 @@ component Share:
     fs::write(&path, app.to_string()).unwrap();
     assert_missing_extension(&source, "share_target", "share extension");
 
+    app["share_target"] = json!({"action": "/share", "params": {"text": "draft"}});
+    fs::write(&path, app.to_string()).unwrap();
+    assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    app["worlds"] = json!({"world": "exact-game-plant-life"});
+    fs::write(&path, app.to_string()).unwrap();
+    assert_missing_extension(&source, "share_target", "worlds");
+    app.as_object_mut().unwrap().remove("worlds");
+    for params in [
+        json!({"text": "unknown"}),
+        json!({"text": "draft", "url": "link"}),
+        json!({"title": "draft"}),
+    ] {
+        app["share_target"]["params"] = params;
+        fs::write(&path, app.to_string()).unwrap();
+        assert_missing_extension(&source, "share_target", "share extension");
+    }
+
     app["share_target"]
         .as_object_mut()
         .unwrap()
@@ -237,6 +250,77 @@ component Share:
         invalid.to_string().contains("/share_target/params"),
         "{invalid}"
     );
+}
+
+#[test]
+fn unsigned_share_product_separates_app_and_extension_grants() {
+    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path();
+    let bundle = out.join("Sample.app");
+    let executable = bundle.join("Sample");
+    let extension = "PlugIns/ExactShare.appex";
+    fs::create_dir_all(bundle.join(extension)).unwrap();
+    for file in [
+        &executable,
+        &bundle.join("Info.plist"),
+        &out.join("link.map"),
+    ] {
+        fs::write(file, "sample").unwrap();
+    }
+    let id = "org.example.receiver";
+    let mut manifest = contract::Manifest::default();
+    manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}}});
+    let mut app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
+    app.enable_push(true);
+    app.enable_apple_sign_in();
+    app.associated_domains.push("applinks:example.org".into());
+    let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
+    let info = share_target::info(&opts, &app);
+    assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
+    assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");
+    assert_eq!(
+        info["NSExtension"]["NSExtensionPointIdentifier"],
+        "com.apple.share-services"
+    );
+    let product =
+        publication::record_product(out, bundle, executable, id.into(), Some(app.clone())).unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("product.json")).unwrap()).unwrap();
+    let signing = &receipt["signing_inputs"];
+    let mut expected = Entitlements::new(
+        &Default::default(),
+        "org.example.receiver.share",
+        SdkTarget::Device,
+        true,
+        false,
+        false,
+    );
+    let plain = expected.clone();
+    expected.application_groups = vec!["group.org.example.receiver.share".into()];
+    assert_eq!(signing["entitlements"], json!(app));
+    assert_eq!(signing["extensions"], json!({extension:expected}));
+    let artifacts = publication::outcome(&product).unwrap().artifacts;
+    for (file, grants) in [
+        ("entitlements.plist", app),
+        ("share-entitlements.plist", expected),
+    ] {
+        assert_eq!(
+            fs::read_to_string(out.join(file)).unwrap(),
+            grants.plist(false)
+        );
+        assert!(
+            artifacts.iter().any(|a| Path::new(&a.path).ends_with(file)),
+            "{file}"
+        );
+    }
+    publication::prepare_bundle(&product.bundle).unwrap();
+    assert!(!product.bundle.join(extension).exists());
+    assert!(share_target::signing_inputs(out, &plain)
+        .unwrap()
+        .is_empty());
+    assert!(!out.join("share-entitlements.plist").exists());
 }
 
 #[test]

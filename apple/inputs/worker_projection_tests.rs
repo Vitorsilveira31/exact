@@ -9,6 +9,37 @@ unsafe fn settle_ack(s: *mut c_void) {
     session.worker.as_ref().unwrap().turns(0).unwrap();
 }
 
+#[test]
+fn a_full_worker_wakes_protocol_delivery_after_a_quiet_turn() {
+    let plan = contract::compile("component App:\n  view:\n    text \"Ready\" width=\"100%\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        wait_revision(s, &wake);
+        settle_ack(s);
+        let (hold, _) = hold_full_queue(s, &wake);
+        let before = *hold;
+        let open = |out| exact_worker_protocol_open(s, b"/".as_ptr(), 1, out);
+        let mut waiting = 0;
+        let full = open(&mut waiting);
+        drop(hold);
+        settle_ack(s);
+        let wakes = *wake.count.lock().unwrap() - before;
+        assert_eq!(full, 0, "an open used the acknowledgement slot");
+        assert!(wakes >= 2, "missing retry wake after the held resize");
+        assert!(exact_worker_take(s).is_null());
+        assert_eq!(open(&mut waiting), 1);
+        assert_ne!(waiting, 0);
+        settle_ack(s);
+        let mut accepted = false;
+        assert!(exact_worker_take_protocol(s, &mut waiting, &mut accepted).is_null());
+        assert!(accepted && waiting == 0);
+    }
+}
+
 #[cfg(all(exact_mac_reader, exact_reader_links))]
 #[test]
 fn reader_link_retries_only_for_the_current_document() {
@@ -404,6 +435,61 @@ fn command_only_edits_settle_before_their_window_updates() {
         assert_eq!(commands(), selection);
         assert!(settled());
         assert!(exact_worker_take(s).is_null());
+    }
+}
+
+#[cfg(all(exact_host_appkit, exact_native, exact_composition))]
+#[test]
+fn composition_waits_for_its_projection_even_without_a_new_frame() {
+    let plan = contract::compile(
+        r#"component App:
+  state word = "server"
+  action accept(value: string):
+    word = value
+  view:
+    input value=word input=accept compositionend=accept aria-label="Word"
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 17, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let frame = take_unsettled(s, &wake);
+        let field = node(&frame, exact_scene::flag::FIELDINPUT);
+        let settled = || exact_worker_field_settled(s, field.node, field.generation);
+        let finish = |frame: &Revision| {
+            let target = Target::new(frame.header.revision, field.node, field.generation);
+            let value = "かなかな";
+            let mut queued = false;
+            assert!(exact_worker_native(
+                s,
+                &target,
+                ptr::null(),
+                exact_scene::NativeEvent::CompositionEnd as u32,
+                12,
+                value.as_ptr(),
+                value.len(),
+                &mut queued,
+            ));
+            settle_ack(s);
+            assert!(queued && !settled(), "the editor must retain its candidate");
+            assert!(exact_worker_acknowledge(s, &receipt(frame)));
+        };
+        finish(&frame);
+        let updated = take_unsettled(s, &wake);
+        assert!(revision_texts(&updated).contains(&"かな".into()));
+        assert!(settled());
+        settle_ack(s);
+        let before = *wake.count.lock().unwrap();
+        finish(&updated);
+        settle_ack(s);
+        assert!(
+            *wake.count.lock().unwrap() > before,
+            "release the held write"
+        );
+        assert!(settled() && exact_worker_take(s).is_null());
     }
 }
 

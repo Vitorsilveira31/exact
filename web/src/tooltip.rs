@@ -1,8 +1,4 @@
-use crate::{
-    plan::Plan,
-    projection::{props, Page},
-    routes::select_template,
-};
+use crate::{plan::Plan, projection::Page, routes::select_template};
 use exact_kernel_style::PropId;
 
 pub(crate) fn has_interest(plan: &Plan) -> bool {
@@ -12,12 +8,7 @@ pub(crate) fn has_interest(plan: &Plan) -> bool {
 pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     let settings = plan.facts.tooltips;
     let interest = has_interest(plan);
-    if !interest
-        && !plan.view_nodes().any(|(site, _)| {
-            props::literal(plan, site, PropId::AccessibilityRole).as_deref() == Some("tooltip")
-                && props::literal(plan, site, PropId::Popover).as_deref() == Some("manual")
-        })
-    {
+    if !interest && !page.tooltip {
         return;
     }
     let rules = &mut *plan.facts.part_rules.borrow_mut();
@@ -55,9 +46,5 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
             "/*centerWidth*/0",
             &settings.pointer_center_max_width.to_string(),
         );
-    page.html.push_str("<script>");
-    page.html
-        .push_str(&source.replace("/*inset*/0", &settings.viewport_inset.to_string()));
-    page.html.push_str("</script>");
-    page.has_inline_script = true;
+    page.run_once(&source.replace("/*inset*/0", &settings.viewport_inset.to_string()));
 }

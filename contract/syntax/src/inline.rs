@@ -5,9 +5,10 @@
 //! Purely syntactic, so both type inference (which needs to see a handler's
 //! real call site through a prop) and lowering run on the same expansion.
 //!
-//! Injects resolve at compile time. Each `children` renders a fresh instance
-//! in the caller's scope, plus the bindings the receiver lists under `slot`.
-//! The region around that outlet owns the instance (LLP 1243.002 D4).
+//! Injects resolve at compile time, from the nearest provider or their own
+//! default. Each `children` renders a fresh instance in the caller's scope,
+//! plus the bindings the receiver lists under `slot`. The region around that
+//! outlet owns the instance (LLP 1243.002 D4).
 
 use crate::ast::{
     Action, Attr, Binding, Component, Expr, File, MutationDecl, Node, Param, ResourceDecl, Stmt,
@@ -15,6 +16,7 @@ use crate::ast::{
 };
 use crate::notfound::{implicit_notfound, implicit_notfound_view};
 use crate::parser::SyntaxError;
+use crate::scope::local_ids;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use use_node::Provided;
@@ -30,6 +32,7 @@ mod use_node;
 mod vnext;
 
 pub use derives::resolved_derives;
+use owned::Gate;
 pub use owned::{inlines_shared_calls, or_shared};
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
@@ -93,6 +96,8 @@ pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {
 pub struct Expanded {
     /// The root, with the children's declarations appended.
     pub root: Component,
+    /// Keyed tasks with props substituted for clock analysis. Only their definitions emit timers.
+    pub framed_tasks: Vec<crate::ast::Task>,
     /// At-read instance expressions available for sharing during lowering.
     pub thunks: Vec<Thunk>,
     /// For each of `root.states`, what owns it.
@@ -458,9 +463,11 @@ fn expand_once(
     let mut root = Component {
         name: source.name.clone(),
         props: source.props.clone(),
+        binding: source.binding.clone(),
         injects: source.injects.clone(),
         provides: source.provides.clone(),
         slot: source.slot,
+        unnamed_slot: source.unnamed_slot,
         exposes: source.exposes.clone(),
         states: source.states.clone(),
         persist: source.persist.clone(),
@@ -534,6 +541,7 @@ fn expand_once(
         fill: None,
         arms: Vec::new(),
         gates: Vec::new(),
+        slot_keys: Vec::new(),
         row: None,
         row_blocked: false,
         binders: Vec::new(),
@@ -550,6 +558,7 @@ fn expand_once(
         extra_resources: Vec::new(),
         extra_mutations: Vec::new(),
         extra_tasks: Vec::new(),
+        framed_tasks: Vec::new(),
         owned: Vec::new(),
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
@@ -573,8 +582,9 @@ fn expand_once(
             span: None,
         }],
     };
-    let none = BTreeMap::new();
-    let mut subst = Subst::new(&none, &records);
+    let defaults = vnext::root_defaults(app_root, &mut root, &mut ctx);
+    let default_names = defaults.keys().cloned().collect();
+    let mut subst = Subst::new(&defaults, &records).with_value_only(&default_names);
     use_node::root_providers(&mut ctx, &mut subst, app_root);
     // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
     let outlet_view = routes::expand_outlets(file, &source.view);
@@ -610,13 +620,14 @@ fn expand_once(
         &mut ctx.curried_args,
         &mut ctx.errors,
     );
-    owned::check_task_actions(&root, &owners, &ctx.extra_tasks, &mut ctx.errors);
     root.tasks.extend(ctx.extra_tasks);
+    owned::check_task_actions(&root, &owners, &ctx.requests, &mut ctx.errors);
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
     let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
     let errors = ctx.errors;
     let expanded = Expanded {
         root,
+        framed_tasks: ctx.framed_tasks,
         thunks: ctx.thunks,
         owners,
         instances: ctx.instances,
@@ -663,13 +674,12 @@ struct Ctx<'a> {
     /// What fills `children` here: `Some` inside a slot view that can render
     /// the supplied nodes, `None` elsewhere.
     fill: Option<Rc<Fill>>,
+    /// Keys of rows in slot receivers, in the receivers' substituted scopes.
+    slot_keys: Vec<Expr>,
     /// The region arms enclosing the current site, outermost first.
     arms: Vec<Owner>,
-    /// Beside `arms`, what shows each arm, read in the root's scope: an
-    /// `if`'s condition or its negation, or a view `match` arm's pattern
-    /// ([`vnext::inline_match_arms`]). `None` for a row, an optional `match`
-    /// arm or a tab panel, whose showing no root expression states.
-    gates: Vec<Option<Expr>>,
+    /// One gate per enclosing arm, in the same order as `arms`.
+    gates: Vec<Gate>,
     /// A single enclosing loop can supply a keyed request's list and key.
     row: Option<Box<owned::Row>>,
     /// An enclosing list can omit a row while its key is still present.
@@ -700,6 +710,7 @@ struct Ctx<'a> {
     extra_mutations: Vec<MutationDecl>,
     /// Component-owned `task`s lifted into the root (`owned::lift_tasks`).
     extra_tasks: Vec<crate::ast::Task>,
+    framed_tasks: Vec<crate::ast::Task>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
     /// `Expanded::requests`.
@@ -743,6 +754,7 @@ struct RouteVisit {
 /// A slot fill expands at each yield in its caller's scope. Each copy
 /// inherits the arm around that yield, including its state lifetime.
 struct Fill {
+    local_ids: bool,
     nodes: Vec<Node>,
     named: BTreeMap<String, Vec<Node>>,
     subst: BTreeMap<String, Expr>,
@@ -777,20 +789,14 @@ impl Ctx<'_> {
 
     /// Inline under arm `arm` of the region tagged `tag`, which `gate`
     /// shows: what a child used there declares, that arm's instance owns.
-    fn in_arm<T>(
-        &mut self,
-        tag: u32,
-        arm: u8,
-        gate: Option<Expr>,
-        f: impl FnOnce(&mut Self) -> T,
-    ) -> T {
+    fn in_arm<T>(&mut self, tag: u32, arm: u8, gate: Gate, f: impl FnOnce(&mut Self) -> T) -> T {
         self.push_arm(tag, arm, gate);
         let out = f(self);
         self.pop_arm();
         out
     }
 
-    fn push_arm(&mut self, tag: u32, arm: u8, gate: Option<Expr>) {
+    fn push_arm(&mut self, tag: u32, arm: u8, gate: Gate) {
         self.arms.push(Owner::Arm { tag, arm });
         self.gates.push(gate);
     }
@@ -843,6 +849,14 @@ fn inline_fill(
     let mut site = Subst::new(&fill.subst, ctx.records)
         .with_value_only(&fill.value_only)
         .with_resources(&fill.resources);
+    let mut copy;
+    let nodes = if fill.local_ids {
+        copy = nodes.clone();
+        local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
+        &copy
+    } else {
+        nodes
+    };
     let body = inline_nodes(nodes, &mut site, ctx);
     ctx.provides.truncate(fill.provider_depth);
     ctx.provides.extend(hidden);
@@ -883,13 +897,13 @@ fn inline_when(
         Some(false) => (&[], otherwise),
         None => (then, otherwise),
     };
-    ctx.push_arm(tag, 0, Some(cond.clone()));
+    ctx.push_arm(tag, 0, Gate::Shown(cond.clone()));
     let then = inline_nodes(then, subst, ctx);
     ctx.pop_arm();
     if let Some(prev) = prev_route {
         ctx.route_entry = prev;
     }
-    ctx.push_arm(tag, 1, Some(negated));
+    ctx.push_arm(tag, 1, Gate::Shown(negated));
     let otherwise = inline_nodes(otherwise, subst, ctx);
     ctx.pop_arm();
     out.push(Node::When {
@@ -913,8 +927,8 @@ fn inline_match(
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
     let tag = ctx.tag();
-    let body = ctx.in_arm(tag, 0, None, |ctx| inline_nodes(&some.1, subst, ctx));
-    let none = ctx.in_arm(tag, 1, None, |ctx| inline_nodes(none, subst, ctx));
+    let body = ctx.in_arm(tag, 0, Gate::Local, |ctx| inline_nodes(&some.1, subst, ctx));
+    let none = ctx.in_arm(tag, 1, Gate::Local, |ctx| inline_nodes(none, subst, ctx));
     out.push(Node::Match {
         tag,
         subject: subst_expr(subject, subst),
@@ -955,7 +969,10 @@ fn inline_nodes(
                 args,
                 children,
                 span,
-            } if ctx.retained(name, *span, ctx.popover_child) && !ctx.lifts_state(children) => {
+            } if ctx.retained(name, *span, ctx.popover_child)
+                && !(Node::has_local_id_calls(children) && ctx.parts_fill(name))
+                && !ctx.lifts_state(children) =>
+            {
                 vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out)
             }
             Node::Use { .. } => {
@@ -1011,25 +1028,7 @@ fn inline_nodes(
                 span,
                 ..
             } => inline_when(cond, then, otherwise, *span, subst, ctx, &mut out),
-            Node::Each {
-                var,
-                index,
-                list,
-                key,
-                body,
-                span,
-                ..
-            } => owned::inline_each(
-                var,
-                index.as_ref(),
-                list,
-                key,
-                body,
-                *span,
-                subst,
-                ctx,
-                &mut out,
-            ),
+            Node::Each { .. } => owned::inline_each(n, subst, ctx, &mut out),
             Node::Match {
                 subject,
                 some,

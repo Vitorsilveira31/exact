@@ -520,22 +520,43 @@ component App:
       scanner-view id="camera" height=90
       button "Aim" press=aim
 "#;
-    app.write("app.contract", source);
-    app.run(BUILD, 0);
-    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+    let build = |src: &str| {
+        app.write("app.contract", src);
+        app.run(BUILD, 0);
+        let plan =
+            exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+        assert!(plan.strings.iter().any(|s| s == "@exact:id"));
+        plan
+    };
+    let plan = build(source);
     let [module] = plan.modules.as_slice() else {
         panic!("expected one command")
     };
     assert_eq!(plan.str(module.declared), "camera-view.focus");
     assert_eq!(plan.str(module.package), "local/one");
-    assert!(plan.strings.iter().any(|s| s == "@exact:id"));
     let sub: Value = serde_json::from_str(plan.str(module.substitute)).unwrap();
     assert_eq!(
         sub["viewCommand"],
         json!({"tag":"local-s3-one-camera-view","command":"focus","replay":"once"})
     );
     assert_eq!(sub["compiledEffect"], true);
+    let camera = r#"scanner-view id="camera" height=90"#;
+    let keyed = format!(
+        "{}\ncomponent Card:\n  view:\n    column:\n      {camera}\n",
+        source.replace(camera, "Card() key=1")
+    );
+    let via_prop = format!(
+        "{}\ncomponent Card(target: string):\n  view:\n    scanner-view id=target height=90\n",
+        source.replace(camera, r#"Card(target="camera") key=1"#)
+    );
+    build(&keyed);
+    build(&via_prop);
     for wrong in [
+        keyed.replace("Card() key=1", "Card() key=1\n      Card() key=2"),
+        keyed.replace(
+            "Card() key=1",
+            "for i in [1, 2] key=i:\n        Card() key=i",
+        ),
         source.replace("scale=2", "scale=\"two\""),
         source.replace("target=\"camera\"", "target=\"absent\""),
         source.replace("scanner-view.focus", "scanner-view.missing"),
@@ -700,4 +721,47 @@ fn a_package_imports_a_local_provider_the_app_lists() {
     app.manifest(&json!({"app":{"id":"example.meters","name":"Meters"},"packages":["local/two"]}));
     let errors = app.run(PREFLIGHT, 1);
     assert_eq!(errors[0]["id"], "contract-use-local", "{errors:?}");
+}
+
+#[test]
+fn local_effects_keep_list_action_slots_aligned() {
+    let app = meters();
+    let source = TWO
+        .replace(
+            "  view:",
+            r#"  mutation saved as shape string
+  mutation marked as shape string
+  action archive(e: ListActionEvent):
+    send saved = archiveCards(e.keys)
+  action flag(e: ListActionEvent):
+    send marked = archiveCards(e.keys)
+  view:"#,
+        )
+        .replace(
+            "      button \"Sample\" press=sample",
+            r#"      list:
+        for card in ["A"] key=card:
+          row:
+            button "Archive" press=archive
+            button "Flag" press=flag"#,
+        );
+    app.write("app.contract", &source);
+    let path = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_mapped(&path).unwrap();
+    assert_eq!(
+        plan.types
+            .iter()
+            .filter(|t| plan.str(t.name) == "@list")
+            .count(),
+        1
+    );
+    for slot in &plan.slots {
+        let name = plan.str(slot.name);
+        assert!(map.declared(name).is_some(), "{name}");
+    }
+    let extra = source.replace("    send saved", "    sample()\n    send saved");
+    assert!(contract::compile_path_source(&path, &extra)
+        .unwrap_err()
+        .message
+        .contains("one terminal"));
 }

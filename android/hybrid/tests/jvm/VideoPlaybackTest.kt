@@ -20,10 +20,10 @@ internal object VideoPlaybackTest {
     private const val CONTROLS = 1 shl 5
 
     private class Clip(beforeShown: Clip.() -> Unit = { row(PAUSED) }) {
-        private val scene = SceneState()
+        val scene = SceneState()
         val context = Context().apply { resources.displayMetrics.density = 1f }
         val layout = FrameLayout(context)
-        private val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
+        val canvas = ExactCanvasView(context).apply { setSizeForTest(200, 200) }
         val host = ExactVideoHost(context, layout, scene, canvas) { it }
         lateinit var player: MediaPlayer
             private set
@@ -80,13 +80,25 @@ internal object VideoPlaybackTest {
         whilePaused()
         whilePlaying()
         afterTheEnd()
+        replayFromTheEnd()
         beforePreparation()
         fromTheAppsFolders()
+        insideAList()
         if (ExactVideoControls.ENABLED) {
             fromTheControls()
             levelsFromTheControls()
         }
         println("VideoPlaybackTest passed")
+    }
+
+    /** A picture behind the canvas cannot stretch, so its list stays still while it shows one. */
+    private fun insideAList() {
+        val clip = Clip()
+        clip.scene.nodes.getValue(1).parentId = 2
+        clip.scene.nodes[2] = SceneNode(2).apply { children = intArrayOf(1) }
+        val still = clip.canvas.edges.behind.single()
+        check(still(2) && !still(3)) { "the list that shows the video, and no other, stays still" }
+        clip.leaveAndReturn { check(!still(2)) { "a list whose video is off screen stretches" } }
     }
 
     private fun whilePaused() {
@@ -169,6 +181,32 @@ internal object VideoPlaybackTest {
         clip.host.onResume()
         clip.player.prepare()
         clip.told("volume 1.0,1.0 start", "Play in the background before the surface is lost")
+    }
+
+    private fun replayFromTheEnd() {
+        val clip = Clip { row(PLAYING) }
+        clip.player.prepare()
+        clip.player.take()
+        for (millis in listOf(60_000, 75_000, 59_999)) {
+            val target = millis / 1000f
+            clip.player.complete()
+            clip.row(PAUSED, position = target)
+            clip.told("seek $millis closest", "seek after completion")
+            clip.row(PLAYING, position = target)
+            val replay = millis >= clip.player.duration
+            clip.told(if (replay) "seek 0 start" else "start", "Play after seeking to $target")
+        }
+        fun playOffScreen(target: Float, expected: String) {
+            clip.player.complete()
+            clip.leaveAndReturn(offScreen = {
+                clip.row(PAUSED, position = target)
+                clip.row(PLAYING, position = target)
+            })
+            clip.player.prepare()
+            clip.told("volume 1.0,1.0 $expected", "Play after seeking to $target off screen")
+        }
+        playOffScreen(75f, "start")
+        playOffScreen(5f, "seek 5000 closest start")
     }
 
     private fun beforePreparation() {
@@ -254,6 +292,11 @@ internal object VideoPlaybackTest {
         controls.onTogglePlayPause()
         clip.host.onResume()
         clip.told("seek 0 start", "a tap on Play that arrives after the app pauses")
+        clip.player.complete()
+        controls.onSeekTo(4_000)
+        controls.onSeekTo(60_000)
+        controls.onTogglePlayPause()
+        clip.told("seek 4000 seek 60000 seek 0 start", "scrub back to the end before Play")
     }
 
     private fun levelsFromTheControls() {

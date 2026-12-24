@@ -433,6 +433,20 @@ extension FrameObserver {
   @MainActor func moveWalkScroll(
     _ step: [String: String], _ scroll: UIScrollView?, _ h: SessionView
   ) {
+    if let width = step["window-width"].flatMap(Double.init), let window = h.window {
+      if #available(iOS 17.0, *) {
+        window.traitOverrides.horizontalSizeClass = width < 600 ? .compact : .regular
+      }
+      let height = step["window-height"].flatMap(Double.init) ?? window.bounds.height
+      window.frame.size = CGSize(width: width, height: height)
+      window.layoutIfNeeded()
+    }
+    if let y = step["sheet-offset"].flatMap(Double.init),
+      let sheet = h.modals.navigation.values.first,
+      let port = sheet.topViewController?.contentScrollView(for: .top)
+    {
+      port.contentOffset.y = y - port.adjustedContentInset.top
+    }
     if let change = step["guide-list"], let list = guideList(h) {
       exerciseList(change, list)
     }
@@ -450,10 +464,19 @@ extension FrameObserver {
         owner.additionalSafeAreaInsets.bottom = CGFloat(extra)
       }
     }
+    if step["check-search"] == "stacked",
+      let item = h.navigation.values.first?.topViewController?.navigationItem
+    {
+      // UIKit decides whether to use the bottom toolbar when search attaches.
+      item.preferredSearchBarPlacement = .stacked
+      if #available(iOS 26.0, *) { item.searchBarPlacementAllowsToolbarIntegration = false }
+    }
     if let value = step["scroll"], let scroll {
       let inset = scroll.adjustedContentInset
       let end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
-      if let y = value == "end" ? end : Double(value).map({ CGFloat($0) }) {
+      if value == "start" {
+        scroll.setContentOffset(CGPoint(x: 0, y: -inset.top), animated: false)
+      } else if let y = value == "end" ? end : Double(value).map({ CGFloat($0) }) {
         scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
       }
     }
@@ -600,9 +623,13 @@ extension FrameObserver {
       let nav = h.navigation.values.first(where: {
         $0.viewIfLoaded?.window === window && !$0.view.isHidden
       }),
-      let search = nav.topViewController?.navigationItem.searchController
+      let item = nav.topViewController?.navigationItem, let search = item.searchController
     {
       let field = search.searchBar.searchTextField
+      reading["searchStacked"] = item.searchBarPlacement == .stacked
+      reading["searchHides"] = item.hidesSearchBarWhenScrolling
+      reading["searchController"] = String(describing: ObjectIdentifier(search))
+      reading["searchEditor"] = String(describing: ObjectIdentifier(field))
       if field.window === window {
         reading["searchField"] = rect(field.convert(field.bounds, to: window))
       }

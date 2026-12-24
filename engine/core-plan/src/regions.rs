@@ -1,7 +1,7 @@
 use super::sites::{selected_layout_kind, BindingKey};
 use super::support::{Field, Lower};
 use crate::vocab::{NodeType, StyleId as S};
-use crate::{Admission, AdmissionHost, AdmissionSite};
+use crate::{Admission, AdmissionHost, AdmissionSite, StyleColumn};
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{any::Any, cell};
 use exact_core::keyed::{
@@ -13,7 +13,7 @@ use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::{component_scopes, Template};
 use exact_plan::{BindingCache, NodesId, Plan, Value};
 
-pub(crate) type RegionStyles<'a> = (&'a crate::StyleUnit, StyleOf<Value>);
+pub(crate) type RegionStyles<'a> = (&'a crate::StyleUnit, StyleOf<Value>, Option<StyleColumn>);
 
 pub(crate) type RegionTemplate = fn(
     &Plan,
@@ -87,6 +87,14 @@ pub(crate) fn in_forest(
     }
 }
 
+/// A computed border also needs the authored edge ordinal to select its reader.
+pub(crate) fn computed_field(ordinal: u16, field: Field) -> Field {
+    match field {
+        Field::Style(p, written) => Field::border(ordinal, p, written).unwrap_or(field),
+        _ => field,
+    }
+}
+
 fn unread<const ROWS: u32>(b: &exact_plan::BindingsRow) -> bool {
     ROWS & crate::UNREAD_ROWS != 0
         && b.kind == exact_plan::BindingKind::Style
@@ -109,7 +117,8 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             .then_some(None)
             .ok_or("regions.style-binding.computed");
     }
-    let unit = styles.map(|(unit, _)| unit);
+    let unit = styles.map(|(unit, ..)| unit);
+    let column = styles.and_then(|(_, _, column)| column);
     match crate::rule_of(b, columns) {
         Some(Lower::Metadata) => Ok(None),
         Some(Lower::ControlType) => {
@@ -119,7 +128,7 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
             if scalar {
                 return Ok(None);
             }
-            unit.and_then(|unit| unit.prepare(p, b, true, None))
+            unit.and_then(|unit| unit.prepare(p, b, true, None, column))
                 .map(|_| rule.field(b.written))
                 .ok_or("regions.style-binding.computed")
         }
@@ -136,14 +145,19 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
                     });
                     if closed.is_none()
                         && (super::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_some()
-                            // Regional line heights read live values through the mounted table.
-                            || (property == exact_core::style_ir::StylePropId::LINE_HEIGHT
-                                && unit.and_then(|u| u.baked).is_none())
-                            || unit.and_then(|u| u.prepare(p, b, false, None)).is_none())
+                            || unit
+                                .and_then(|u| {
+                                    if property == exact_core::style_ir::StylePropId::LINE_HEIGHT {
+                                        u.region_height(p, b, column)
+                                    } else {
+                                        u.prepare(p, b, false, None, column)
+                                    }
+                                })
+                                .is_none())
                     {
                         return Err("regions.style-binding.computed");
                     }
-                    f = Field::border(b.id, property, b.written).unwrap_or(f);
+                    f = computed_field(b.id, f);
                 }
             }
             Ok(Some(f))
@@ -169,6 +183,57 @@ fn classify_binding<const LISTS: bool, const ROWS: u32>(
         }
         None => Err("regions.arm-bindings"),
     }
+}
+
+// Standalone iOS sessions use the dynamic engine even when their menus are fixed.
+pub(super) const LIVE_OPTIONS: bool =
+    cfg!(exact_live_options) || !cfg!(any(exact_core_product, target_os = "ios"));
+
+/// Selects whose options can change without replacing the control.
+pub fn select_mounts(p: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    crate::mount_parents(p).filter(|&id| {
+        crate::sites::form_control(p, &p.node(id))
+            == Some(exact_core::layout_seam::LayoutKind::Select)
+    })
+}
+
+pub(super) fn check_options(
+    p: &Plan,
+    host: AdmissionHost,
+    admission: &mut crate::Admission,
+    site: &mut dyn FnMut(crate::AdmissionSite, &str),
+) {
+    use crate::vocab::{NodeType, PropId};
+    let selects: alloc::collections::BTreeSet<_> = select_mounts(p).collect();
+    if selects.is_empty() {
+        return;
+    }
+    let mut refuse = |id, key| {
+        site(crate::AdmissionSite::Node(id), key);
+        admission.count_str(key, 1, false);
+    };
+    if !matches!(
+        host.presenter(),
+        AdmissionHost::Portable | AdmissionHost::UIKit
+    ) {
+        for id in selects {
+            refuse(id, "select.options");
+        }
+        return;
+    }
+    // The outer interval can sit above the select. Check every attachment,
+    // including inactive arms and fills shared between component calls.
+    let mut index = crate::ComponentCache::default();
+    crate::Mounts::<{ u32::MAX }>::new(p, &mut index).visit_child_sites(|child, parent, _| {
+        if selects.contains(&parent) {
+            let n = p.node(child);
+            if n.node_type != NodeType::Text as u8
+                || crate::sites::literal_text(p, &n, PropId::SemanticTag) != Some("option")
+            {
+                refuse(child, "select.child");
+            }
+        }
+    });
 }
 
 fn scopes<const ROWS: u32>(p: &Plan) -> Vec<exact_core_regions::template::ComponentScope> {
@@ -242,11 +307,20 @@ pub(super) fn paragraphs<const ROWS: u32>(
 
 pub(super) fn check<const LISTS: bool, const ROWS: u32>(
     p: &Plan,
-    styles: Option<&(AdmissionHost, crate::StyleUnit, StyleOf<Value>)>,
+    styles: Option<&(
+        AdmissionHost,
+        crate::StyleUnit,
+        StyleOf<Value>,
+        Option<StyleColumn>,
+    )>,
     columns: Option<&'static crate::ColumnLink>,
 ) -> Result<(), &'static str> {
+    // An update can introduce a select mount below the outer region's root.
+    if !LIVE_OPTIONS && select_mounts(p).next().is_some() {
+        return Err("select.options");
+    }
     let uikit = matches!(styles, Some((AdmissionHost::UIKit, ..)));
-    let styles = styles.map(|(_, unit, read)| (unit, *read));
+    let styles = styles.map(|(_, unit, read, column)| (unit, *read, *column));
     let checked = cell::RefCell::new(BindingCache::new(p.bindings.cacheable_len()));
     Template::check(
         p,
@@ -313,7 +387,11 @@ impl crate::RegionLinks {
 
 impl crate::Links {
     pub fn region_styles<const SELECT: u32>(&self) -> Option<RegionStyles<'static>> {
-        self.styles.zip(crate::baked::row_literals::<SELECT>())
+        Some((
+            self.styles?,
+            crate::baked::row_literals::<SELECT>()?,
+            self.style_column,
+        ))
     }
 
     pub(super) fn selects_list_shape<const SELECT: u32>(&self, p: &Plan) -> bool {

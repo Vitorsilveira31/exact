@@ -44,9 +44,10 @@ internal class LocalCalls(context: Activity) {
     private val moduleContext = ExactModuleContext(androidContext = context)
     private val leases = ConcurrentHashMap<Long, ExactModuleContext>()
     private val worker = Executors.newSingleThreadExecutor()
-    private val entry by lazy {
+    private val provider = lazy {
         Class.forName("exact.android.app.GeneratedLocalCalls").getDeclaredConstructor().newInstance() as ExactOperationEntry
     }
+    private val entry by provider
     private var published: CommandTargets = emptyMap()
     private val deferred = ArrayList<(CommandTargets?) -> Unit>()
 
@@ -128,7 +129,13 @@ internal class LocalCalls(context: Activity) {
                         check(leases[id] === lease)
                         val code = presentation.begin(id, null)
                         activityReply = callback
-                        activity.startActivityForResult(intent, code)
+                        try {
+                            activity.startActivityForResult(intent, code)
+                        } catch (error: Exception) {
+                            // The request never started. Retirement has no activity to finish.
+                            presentation.take(code, null)
+                            throw error
+                        }
                     }.onFailure {
                         if (activityReply === callback) releasePresentation(id, activity)
                         else callback.resumeWith(Result.failure(it))
@@ -148,6 +155,7 @@ internal class LocalCalls(context: Activity) {
     }
     fun closeCalls() {
         worker.shutdownNow()
+        if (provider.isInitialized()) (entry as? AutoCloseable)?.close()
         moduleContext.close()
         for (lease in leases.values) lease.close()
         leases.clear()
@@ -167,7 +175,7 @@ internal class LocalCalls(context: Activity) {
 
     private fun retire(id: Long, expected: ExactModuleContext? = leases[id]): Boolean {
         if (expected == null || !leases.remove(id, expected)) return false
-        expected.postMain { expected.close() }
+        expected.retire()
         return true
     }
 
@@ -211,6 +219,7 @@ internal class LocalCalls(context: Activity) {
             // Back pressure crosses the owner lane. Resume the adapter only on its worker.
             val lease = ExactModuleContext(
                 androidContext = runCatching { moduleContext.requireAndroidContext() }.getOrNull() ?: return,
+                session = moduleContext,
                 publish = { bytes ->
                     suspendCoroutine { continuation ->
                         val posted = owner.post {

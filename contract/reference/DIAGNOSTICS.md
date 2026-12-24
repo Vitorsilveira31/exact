@@ -223,7 +223,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-empty-block`
@@ -540,6 +540,23 @@ component A:
 6:54 [syntax-resource-for-else] a resource over a list takes no `else`: each element shows its shape's zero until its answer
 ```
 
+### `syntax-local-id`
+
+```contract
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit
+```
+
+```text
+2:20 [syntax-local-id] Bind this localId to one element in this component with `id=fieldID`.
+```
+
 ## Types
 
 ### `type-unknown-name`
@@ -604,7 +621,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
 ```
 
 ### `type-literal-digits`
@@ -1076,7 +1093,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-handler-payload`
@@ -1784,6 +1801,35 @@ component A:
 9:32 [type-resource-for-key] `got`'s elements are `R`: add `key=r.<its id field>`, a string, number or bool no two elements share
 ```
 
+### `type-option-option`
+
+```contract
+type Reply = {
+  read: option<number?>,
+}
+component A:
+  view:
+    text "a"
+```
+
+```text
+2:9 [type-option-option] `option<option<number>>` holds `option<number>` directly inside an option, and `some(none)` would be `none` on the web: hold the inner option in a record field instead; declare `type Maybe = { value: option<number> }` and write `Maybe` for the inner `option<number>`
+```
+
+### `type-collection-shape`
+
+```contract
+collection notes: Note key id origin:
+  order (id)
+component A:
+  view:
+    text "a"
+```
+
+```text
+1:19 [type-collection-shape] `notes` needs a declared row shape; declare `type Note = { id: string }` and add the row's other fields
+```
+
 ## Analysis
 
 ### `analyze-unknown-action`
@@ -2114,6 +2160,27 @@ component A:
 
 ```text
 4:5 [lower-one-root] wrap the view's 2 top-level nodes (`text`, `text`) in one `column` to stack them, or one `row` to put them side by side, each node unchanged under it: the root view is exactly one node
+```
+
+### `lower-component-key`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1
+component Card:
+  state shown = false
+  action show:
+    shown = true
+  task hint mount:
+    after(3000, show, wait=idle)
+  view:
+    text (shown ? "Hint" : "Hidden")
+```
+
+```text
+4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
 ```
 
 ### `lower-timer-literal`
@@ -2790,6 +2857,20 @@ component A:
 
 ```text
 6:5 [contract-sequence-body] `every(…)` is not `play`: a sequence body is one `play(tracks, bpm=…)`: the tracks, then `bpm=` (or `clock=`), `from=`, `countIn=`, `clockOut=` and `ended=` by name
+```
+
+### `contract-timeline-unknown`
+
+```contract
+style Waiting:
+  animation-timeline=Pending
+component A:
+  view:
+    text "a" class=Waiting
+```
+
+```text
+2:3 [contract-timeline-unknown] `animation-timeline=Pending` in `style Waiting`: no `timeline Pending` is declared or used
 ```
 
 ## First frame

@@ -11,7 +11,7 @@ impl Platform for Measured {
         }
     }
 }
-fn presented(session: &mut Session) -> Revision {
+pub(crate) fn presented(session: &mut Session) -> Revision {
     let revision = session.take().unwrap();
     let h = revision.header;
     assert_eq!(
@@ -1388,7 +1388,8 @@ fn translations_use_the_device_place_without_exact_time() {
         Session::boot::<false>(&plan.encode(), 1, 390., 700., 17., Box::new(Measured)).unwrap();
     let loaded = session.engine().unwrap();
     loaded.engine.set_wall_clock(|facts| {
-        core_product::clock_place::apply(facts, "UTC", "fr_CA");
+        core_product::clock_place::apply(facts, "UTC", "de_DE");
+        facts.preferred_languages = vec!["de-DE".into(), "fr-CA".into()];
         Ok((0., 0.))
     });
     loaded.open("/").unwrap();
@@ -1398,7 +1399,8 @@ fn translations_use_the_device_place_without_exact_time() {
     );
     let engine = &mut session.engine().unwrap().engine;
     engine.set_wall_clock(|facts| {
-        core_product::clock_place::apply(facts, "UTC", "en_US");
+        core_product::clock_place::apply(facts, "UTC", "de_DE");
+        facts.preferred_languages = vec!["de-DE".into(), "en-US".into()];
         Ok((0., 0.))
     });
     engine.refresh_wall_clock().unwrap();

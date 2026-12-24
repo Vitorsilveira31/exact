@@ -1,4 +1,4 @@
-use crate::control_emission::{choose, pick};
+use crate::control_emission::{choose, optional, pick};
 use crate::events::Template;
 use crate::routes::back_or_select;
 use crate::{expr::Scope, mode::dom_parent, plan::Plan};
@@ -185,7 +185,7 @@ const waitAt=path=>{waiting=true;outside||=!listPath?.length||!listPath.every((k
 /*}else{*/;/*}split-top*//*direct-scroll{*/let [owner]=routeScrollers();/*}else{*/const reset=new Set(/*retained-scroll{*/selection&&!restore?routeScrollReset(selection/*split-top{*/,skip/*}else{*//*}split-top*/):/*}else{*//*}retained-scroll*/routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/));/*}direct-scroll*//*scroll-index{*/const index=saved&&new Map();/*}else{*//*}scroll-index*//*control.window-before*/for(/*control.scroll-binding*/ [path,x,y/*frame-record{*/,frame/*}else{*//*}frame-record*/]of saved?.nodes||[]){const node=routeNode(path/*frame-record{*/,saved.visit,frame/*}else{*//*}frame-record*//*split-top{*/,skip||true/*}else{*//*}split-top*//*scroll-index{*/,index/*}else{*//*}scroll-index*/);/*split-top{*/if(node===false)continue;/*}else{*//*}split-top*/if(routeShown(node)){/*direct-scroll{*/if(owner===node)owner=null;/*}else{*/reset.delete(node);/*}direct-scroll*//*scroll-peers{*/if(movedPanes?.has(node))continue;/*}else{*//*}scroll-peers*//*control.restore-row*/place(node,x,y);if(node.scrollLeft!==x||/*control.element-reached*/)/*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}else /*scroll-peers{*/if(!movedPanes||x||y)/*}else{*//*}scroll-peers*//*overlay-scroll{*/if(x||y||!node?.closest('dialog:not([open]),[popover]:not(:popover-open)'))/*}else{*//*}overlay-scroll*//*split-top{*/waitAt(path)/*}else{*/waiting=true/*}split-top*/;}/*direct-scroll{*/if(owner)place(owner/*}else{*/for(const node of reset)place(node/*}direct-scroll*//*bound-offsets{*//*}else{*/,0,0/*}bound-offsets*/);/*control.window-after*/if(saved||!restore)place(window,left,top);/*scroll-task{*/if(task)return;/*}else{*//*}scroll-task*/if(saved&&/*scroll-peers{*/!movedPanes&&/*}else{*//*}scroll-peers*/(scrollX!==/*control.window-reached*/))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){/*scroll-peers{*/
  if(event&&scrollWait()){
-   const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*/);
+   const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*//*own-boxes*/);
    if(pane){
      movedPanes??=new WeakSet();
      if(movedPanes.has(pane))return;
@@ -199,11 +199,40 @@ for(const type of ['wheel','touchmove','pointerdown','keydown'])
 r.addEventListener('load',retryScroll,true);
 "#;
 
+pub(crate) fn admit(plan: &Plan, census: &mut crate::census::Census) {
+    use crate::projection::props::{direct, has_prop};
+    use exact_kernel_style::PropId::ScrollRestoration;
+    for site in (0..plan.nodes.len()).filter(|&site| has_prop(plan, site, ScrollRestoration)) {
+        if !matches!(
+            direct(plan, site, ScrollRestoration),
+            Some("auto" | "manual")
+        ) {
+            census.refuse(format!("node:{site}"), "scroll-restoration is \"auto\" (Back and Forward put the box where it was) or \"manual\" (the app places it)");
+        }
+    }
+}
+
+/// Whether the view has a box that scrolls.
+pub(crate) fn scrolls(plan: &Plan) -> bool {
+    let mut nodes = plan.nodes.iter().enumerate();
+    nodes.any(|(site, node)| is_scroller(plan, site, &node))
+}
+
+/// The scroll boxes that a session saves and places.
 pub(crate) fn scroll_kinds(plan: &Plan) -> Vec<usize> {
-    plan.nodes
-        .iter()
-        .enumerate()
-        .filter_map(|(i, node)| is_scroller(plan, i, &node).then_some(i))
+    boxes(plan, false)
+}
+
+/// The scroll boxes that the app places itself, or the others.
+fn boxes(plan: &Plan, manual: bool) -> Vec<usize> {
+    let id = exact_kernel_style::PropId::ScrollRestoration;
+    let word = |site| crate::projection::props::direct(plan, site, id);
+    let nodes = plan.nodes.iter().enumerate();
+    nodes
+        .filter(|(site, node)| {
+            (word(*site) == Some("manual")) == manual && is_scroller(plan, *site, node)
+        })
+        .map(|(site, _)| site)
         .collect()
 }
 
@@ -226,14 +255,6 @@ pub(crate) fn is_scroller(plan: &Plan, site: usize, node: &exact_plan::NodesRow)
         _ => true,
     };
     scrolls(x.computed(y), PropId::ScrollLeft) || scrolls(y.computed(x), PropId::ScrollTop)
-}
-
-/// The first link remembers the entry it leaves. The router that comes with it reads the places
-/// of the scroll boxes, and records them there. A link that replaces that entry, at once or after
-/// a return to it, puts a page there that has places of its own.
-pub(crate) fn leave(plan: &Plan, event: &str) -> String {
-    let note = format!("const from=navigation.transition?.from,left=r._left??from;r._left=({event}.navigationType==='push'||left?.key!==from?.key)&&left;");
-    pick(!scroll_kinds(plan).is_empty(), note)
 }
 
 /// Who places the page that a first link opens. The browser goes to the part that the link names
@@ -283,28 +304,22 @@ fn shared_paths(plan: &Plan, kinds: &[usize]) -> bool {
             && !router_tabs(plan, id)
             && entry_tabs(plan, id).is_none()
     };
+    if let [site] = kinds {
+        let node = plan.node(NodesId(*site as u32));
+        return plan.arm_path(node.arm).any(|(_, id)| repeated(id));
+    }
+    // With several paths, also check repeated siblings under any shared parent.
     let mut parents = std::collections::HashSet::new();
     for &site in kinds {
-        let mut at = Some(NodesId(site as u32));
-        while let Some(id) = at {
-            let node = plan.node(id);
-            let (mut parent, mut arm) = (node.parent, node.arm);
-            while let (None, Some(id)) = (parent, arm) {
-                let region = plan.arm(id).region;
-                if repeated(region) {
-                    return true;
-                }
-                let row = plan.region(region);
-                (parent, arm) = (row.parent, row.arm);
-            }
-            if kinds.len() > 1 && !parents.insert(parent) {
+        let node = plan.node(NodesId(site as u32));
+        let path = crate::mode::ancestry(plan, crate::mode::parent(plan, &node));
+        for parent in path.map(Some).chain([None]) {
+            if !parents.insert(parent) {
                 break;
             }
-            at = parent;
         }
     }
-    // Several saved paths can scan the same siblings even outside a repeated arm.
-    kinds.len() > 1
+    !parents.is_empty()
         && plan.regions.iter().enumerate().any(|(i, row)| {
             repeated(RegionsId(i as u32))
                 && parents.contains(&dom_parent(plan, row.parent, row.arm))
@@ -431,11 +446,14 @@ pub(crate) fn scroll_session(
         && plan.route_guards.is_empty()
         && crate::routes::has_navigate_handler(plan);
     let commit = select_template(commit, "tabs", crate::routes::expanded(plan));
+    let slide = plan.facts.route_options.slide;
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::routes::session_template()?,
         r#"function routeCapture(/*startup{*/event/*}else{*//*shell-travel{*/event/*}else{*//*}shell-travel*//*}startup*/){/*startup{*/if(adoption&&event){if(!event.destination.sameDocument&&event.downloadRequest===null)adoption=event.signal;return;}/*}else{*//*}startup*/if(!published||traversing||publishing/*split-blur{*/||turn.waits?.arrival/*}else{*//*}split-blur*//*native-pop{*/||pending/*}else{*//*}native-pop*/||routeAddress()!==routeTop()[2])return;
-const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);"#,
+"#,
+        pick(slide, "if(slideUpdate?.arrival)return;"),
+        "const node=/*shell-travel{*/routeOpener(document.activeElement,event)/*}else{*/document.activeElement/*}shell-travel*/,focus=routePath(node);",
         &capture,
         r#"}
 function routeHeading(node=r,within=false){if(/*split-top{*/node.matches('[data-route-top=false]')||/*}else{*//*}split-top*/node.inert||node.hidden)return;within||=!!node.getAttribute('data-route-frame');if(within&&(/^h[1-6]$/i.test(node.tagName)||node.getAttribute('role')==='heading'))return routeVisible(node)?node:null;for(const child of node.children){const heading=routeHeading(child,within);if(heading)return heading;}}
@@ -451,8 +469,11 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
         if retained { "/*native-pop{*/if(!target)/*}else{*//*}native-pop*/routeScrollConfirm(tabChanged,top);" } else { "" },
         // A replacement can reuse the entry key while a restore still waits.
         pick(!kinds.is_empty(), choose(task, "if(changed&&!moved)scrollCancel();", "if(changed&&!moved)routeScrollCancel();")),
+        // The slide gets its type after its own commit. A later move interrupts it.
+        pick(slide, "if(changed&&slideAnimation?.types.size)slideCancel();"),
         &commit,
-        include_str!("route-receipt.js"),
+        &select_template(include_str!("route-receipt.js"), "slide", slide),
+        pick(slide, include_str!("route-slide.js")),
     ]
     .concat();
     let simple = !private && !shell_travel && plan.route_guards.is_empty() && back_or_select(plan);
@@ -471,7 +492,14 @@ function routeRestore(record=/*private-rows{*/entryPaths/*}else{*/current/*}priv
     let source = select_template(&source, "split-top", split);
     let shared = shared_paths(plan, kinds);
     let indexed = retained && (split || kinds.len() > 1) || shared;
-    let source = select_template(&source, "scroll-peers", kinds.len() > 1 || shared);
+    // A gesture on a box that the app places leaves the others to their restore.
+    let own = boxes(plan, true);
+    let more = optional(!own.is_empty(), || {
+        format!("+',{}'", scroll_selector(plan, &own, !split && !retained))
+    });
+    let source = source.replace("/*own-boxes*/", &more);
+    let peers = kinds.len() > 1 || shared || !own.is_empty();
+    let source = select_template(&source, "scroll-peers", peers);
     Ok(select_template(&source, "scroll-index", indexed))
 }
 
@@ -494,3 +522,7 @@ pub(crate) fn scalar_session(plan: &Plan) -> bool {
         && ((!plan.handlers.is_empty() && !crate::resource::slots(plan).is_empty())
             || (!plan.resources.is_empty() && !plan.facts.replies.sites.is_empty()))
 }
+
+#[cfg(test)]
+#[path = "route_scroll_tests.rs"]
+mod tests;

@@ -367,26 +367,9 @@ If no Swift file is in `modules/apple/`, or if `updateHatch` skips `name`, the a
 
 ## Websites
 
-### An `if` in an action passes on iOS and fails on the web
-
-For a simple page, the web build turns each action into a small script that can't write state inside an `if`. `exact check web` reports `web.static-required` with `write inside a conditional arm`. Move the choice into the value.
-
-```contract
-component App:
-  state count = 0
-  action add:
-    count = count < 3 ? count + 1 : count
-  view:
-    column:
-      button "Add" press=add
-      text `${count}`
-```
-
-The same `if` passes when the view shows or hides something with an `if`, because that page ships a fuller script. An unrelated edit to the view can make the error appear or go away.
-
 ### Buttons made by a loop are refused
 
-`web.repeated-active-site` means that a simple page has a `for` with a button in each row. For a short, fixed set, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if`, and the page ships the script that supports them.
+`web.repeated-active-site` means the page’s script can’t distinguish the buttons or changing text in a `for` loop. Pass the row to the action so each button selects its own value.
 
 ```contract
 component App:
@@ -395,14 +378,12 @@ component App:
     size = v
   view:
     column:
-      button "Small" press=pick("Small")
-      button "Large" press=pick("Large")
+      for s in ["Small", "Large"] key=s:
+        button s press=pick(s)
       text size
 ```
 
-### A button can't be disabled from state
-
-`exact check web` can refuse `disabled=(count >= 3)` on a simple page. Write the button twice with a literal `disabled` and choose one with `if`. [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) lists the attributes this affects.
+If the action needs nothing from the row, write each button out. For rows that come from data, change the list from an action or show part of the view with an `if` on state that changes. Move a text that is the same in each row out of the loop.
 
 ### A route has no page
 

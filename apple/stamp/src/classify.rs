@@ -165,6 +165,25 @@ pub fn classify_with_manifest(
     Ok((compiled.classification, compiled.manifest))
 }
 
+/// A second session owner could replace the call's play-and-record category.
+pub fn check_call_audio(plan: &Plan) -> Result<(), String> {
+    let recorder = plan.modules.iter().any(|op| {
+        local::provider_interface(plan.str(op.package)) == local::media::PACKAGE_ID
+            && matches!(
+                plan.str(op.declared),
+                local::media::START | local::media::STOP
+            )
+    });
+    let owner = if recorder {
+        local::media::PACKAGE_ID
+    } else if exact_core_link::plan_uses_video(plan) {
+        "UIKit video"
+    } else {
+        return Ok(());
+    };
+    Err(format!("{owner} also configures AVAudioSession. Remove it or the provider that requires device.calls."))
+}
+
 pub(crate) fn classify_and_compile(
     req: &ClassifyRequest<'_>,
 ) -> Result<ClassifiedCompiled, StampError> {
@@ -181,8 +200,9 @@ pub(crate) fn classify_and_compile(
         .admit_data_actor(false, true)
         .map_err(|why| StampError::new("stamp.manifest-invalid", why))?;
     let mut reasons = Vec::new();
-    let compiled =
-        contract::compile_path_ported_for_target(&contract_path, "ios").map_err(|errors| {
+    let compiled = contract::CompileSession::new()
+        .compile_path_ported_for_target(&contract_path, "ios")
+        .map_err(|errors| {
             let messages = contract::format_compile_errors(&errors);
             StampError::new(
                 "stamp.compile-failed",
@@ -206,6 +226,11 @@ pub(crate) fn classify_and_compile(
             (c.plan.plan().clone(), c.map, true, account)
         }
     };
+    let invalid = |why| StampError::new("stamp.manifest-invalid", why);
+    if local::ios_calls_requested(&manifest.json).map_err(invalid)? {
+        local::check_ios_calls(req.app_dir, &plan).map_err(invalid)?;
+        check_call_audio(&plan).map_err(invalid)?;
+    }
     if let Err(errors) = contract::check_plan_target(&plan, "ios", Some(&map), &contract_path) {
         for err in errors {
             contract_reason(&mut reasons, "target_unsupported", err.to_string());
@@ -346,6 +371,9 @@ pub(crate) fn classify_and_compile(
         if (needs_link || !host.gesture_bridge) && needs_gesture_readers(full) {
             unsupported("gesture_bridge_unsupported", "gesture and layout pan");
         }
+        if (needs_link || !host.has_materials()) && exact_core_link::plan_uses_material(full) {
+            unsupported("material_unsupported", "UIKit glass and blur");
+        }
         if (needs_link || !host.has_image_reader()) && exact_core_link::plan_uses_images(full) {
             unsupported("images_unsupported", "image");
         }
@@ -364,7 +392,14 @@ pub(crate) fn classify_and_compile(
             flavor,
             sdk: req.sdk,
             stampable,
-            module_link: module_link(&plan, &reasons, needs_link, local, &packages),
+            module_link: module_link(
+                &plan,
+                &reasons,
+                needs_link,
+                local,
+                &packages,
+                &manifest.json,
+            ),
             build_mode,
             plan_digest,
             host,
@@ -635,6 +670,7 @@ fn module_link(
     needs_link: bool,
     local: bool,
     packages: &BTreeMap<&str, &str>,
+    manifest: &serde_json::Value,
 ) -> bool {
     if !needs_link
         || packages.values().any(|id| {
@@ -643,7 +679,6 @@ fn module_link(
         || exact_core_link::admit_ios(plan, false).is_err()
         || exact_core_plan::native_tables::uses_audio(plan)
         || exact_core_link::plan_uses_video(plan)
-        || exact_core_link::plan_uses_material(plan)
         || exact_core_link::plan_uses_native_tab_bar(plan)
     {
         return false;
@@ -653,6 +688,9 @@ fn module_link(
         "manifest_native_binary" => match r.key.as_deref() {
             Some("/grants" | "/protocol_handlers") => true,
             Some("/apple" | "/packages") => local,
+            Some("/host/ios/backgroundModes") => {
+                local::ios_background_audio(manifest, packages.values().copied(), false) == Ok(true)
+            }
             _ => false,
         },
         "native_views_unsupported" => local,
@@ -686,11 +724,26 @@ pub fn unlinked_split_reader(plan: &Plan) -> Option<(&'static str, &'static str)
     ))
 }
 
-pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
-    exact_core_plan::native_tables::uses_audio(plan).then_some((
-        "node.Audio",
-        "Omit audio or build a standalone UIKit app for foreground playback.",
+pub fn unlinked_intersect(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.handlers.iter().any(|h| h.event == exact_plan::EventKind::Intersect).then_some((
+        "handlers.event.intersect",
+        "Build a standalone UIKit app for `intersect`. For paging alone use `reachend=` on a virtualized list.",
     ))
+}
+
+pub fn unlinked_video_policy(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(exact_schema::PropId::AudiovisualBackgroundPlaybackPolicy))
+        .then_some((
+            "prop.audiovisualBackgroundPlaybackPolicy",
+            "Remove audiovisualBackgroundPlaybackPolicy or build a standalone iOS app.",
+        ))
+}
+
+pub fn unlinked_audio(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::native_tables::uses_audio(plan)
+        .then_some(("node.Audio", "Omit audio or build a standalone UIKit app."))
 }
 
 /// A shared host has no session wake reader (LLP 1172.008.001 D2).
@@ -698,6 +751,13 @@ pub fn unlinked_wakelock(plan: &Plan) -> Option<(&'static str, &'static str)> {
     exact_core_plan::wakelock_required(plan).then_some((
         "prop.wakelock",
         "Omit `wakelock` or build a standalone UIKit app with a wake reader.",
+    ))
+}
+
+pub fn unlinked_field_decorations(plan: &Plan) -> Option<(&'static str, &'static str)> {
+    exact_core_plan::field_decorations(plan).then_some((
+        "prop.decorations",
+        "Omit `decorations` or build a standalone UIKit app with field decorations linked.",
     ))
 }
 
@@ -779,9 +839,12 @@ fn classify_plan(
     }
     for (kind, check) in [
         ("delivery_check_unlinked", unlinked_delivery(plan)),
+        ("intersect_unlinked", unlinked_intersect(plan)),
         ("audio_unlinked", unlinked_audio(plan)),
+        ("video_policy_unlinked", unlinked_video_policy(plan)),
         ("list_placement_unlinked", unlinked_list_placement(plan)),
         ("split_reader_unlinked", unlinked_split_reader(plan)),
+        ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("orientationlock_unlinked", unlinked_orientationlock(plan)),
         ("wakelock_unlinked", unlinked_wakelock(plan)),
     ] {
@@ -892,13 +955,6 @@ fn classify_plan(
     if exact_core_plan::needs_button_metrics(plan) {
         contract_reason(reasons, "button_metrics_required", "A literal -exact-control-size needs a per-app archive with the button metrics for this plan.");
     }
-    if exact_core_link::plan_uses_material(plan) && !linked("exact/material", "material") {
-        contract_reason(
-            reasons,
-            "material_unsupported",
-            link_error("native glass/material views"),
-        );
-    }
     if exact_core_link::plan_uses_native_tab_bar(plan) && !linked("exact/tab-bar", "tab-bar") {
         contract_reason(
             reasons,
@@ -914,39 +970,58 @@ fn classify_plan(
         );
     }
     check_surfaces(plan, template, reasons);
+    let binding_detail = |node: u32, id, detail: String| {
+        let b = plan.binding(id);
+        let Some((file, span)) = map.binding_source(node as usize, b.kind, b.id) else {
+            return ("app.contract", detail);
+        };
+        let path = file
+            .strip_prefix(map.compiled_app_root())
+            .ok()
+            .and_then(Path::to_str)
+            .unwrap_or("app.contract");
+        (path, format!("{path}:{}:{}: {detail}", span.line, span.col))
+    };
     for (node, style) in uikit_style_refusals(plan) {
-        let mut path = "app.contract";
-        let detail = if let Some((id, message)) = touch_action_refusal(plan, node, style) {
-            let b = plan.binding(id);
-            let detail = format!("{message} {TOUCH_ACTION_HINT}");
-            if let Some((file, span)) = map.binding_source(node as usize, b.kind, b.id) {
-                path = file
-                    .strip_prefix(map.compiled_app_root())
-                    .ok()
-                    .and_then(Path::to_str)
-                    .unwrap_or(path);
-                format!("{path}:{}:{}: {detail}", span.line, span.col)
-            } else {
-                detail
-            }
+        let (path, detail) = if let Some((id, message)) = touch_action_refusal(plan, node, style) {
+            binding_detail(node, id, format!("{message} {TOUCH_ACTION_HINT}"))
         } else {
-            format!("UIKit cannot present style `{style}` on plan node {node}")
+            (
+                "app.contract",
+                format!("UIKit cannot present style `{style}` on plan node {node}"),
+            )
         };
         push(reasons, "uikit_style_unsupported", detail, Some(path), None);
     }
     let column = template.parse_style_column()?;
     let links = exact_core_link::dynamic_window(column, template.has_image_reader());
-    // Only UIKit style values apply to the resident simulator's own engine.
+    // Both templates use the UIKit player and the same style values.
     let relevant = |key: &str| core || key.starts_with("value.style.");
     let mut style_sites = BTreeSet::new();
     let admission = links
         .admit_on(AdmissionHost::UIKit, plan, |site, key| {
-            if relevant(key) && contract::percentages::applies(key) {
+            if let Some(repair) = exact_core_plan::native_tables::video_repair(key, "ios") {
+                let (path, detail) = match site {
+                    exact_core_plan::AdmissionSite::NodeBinding(node, id) => {
+                        binding_detail(node.0, id, repair)
+                    }
+                    _ => ("app.contract", repair),
+                };
+                push(
+                    reasons,
+                    "video_setting_unsupported",
+                    detail,
+                    Some(path),
+                    Some(key.into()),
+                );
+            } else if relevant(key) && contract::percentages::applies(key) {
                 style_sites.insert(site);
             }
         })
         .and_then(|mut report| {
-            report.missing.retain(|key, _| relevant(key));
+            report
+                .missing
+                .retain(|key, _| relevant(key) && !key.starts_with("video."));
             exact_core_plan::require_supported::<
                 { exact_core_link::dynamic(exact_core_plan::StyleColumn::Web).selection() },
             >(&report)
@@ -1137,16 +1212,17 @@ pub fn uikit_node_style<'p, 'plan>(
         let id = binding.id.into();
         let (name, carried, heading_only, _) =
             exact_scene_images::uikit_style(id).expect("plan style row");
-        let eligible = if presentation::rotates(binding) {
+        let presented = if presentation::rotates(binding) {
             *rotation.get_or_insert_with(|| presentation::rotation_on_node::<true>(plan, &node))
         } else {
-            binding.id != StyleId::LayoutTransition as u16
-                || !presentation::may_have_gesture(plan, &node)
+            (binding.id != StyleId::LayoutTransition as u16
+                || !presentation::may_have_gesture(plan, &node))
+                && presentation::carries(plan, binding)
         };
         let carried = carried
             // UIKit chooses the side for menus and panels anchored to their invoker.
             || (id == StyleId::PositionArea as u32 && anchored(site))
-            || (eligible && presentation::carries(plan, binding))
+            || presented
             || presentation::scale_origin(plan, &node, binding)
             || exact_scene::uikit_style(id).is_some_and(|r| r.1)
             || row_default(mounts, &node, binding, glyph_conflict)

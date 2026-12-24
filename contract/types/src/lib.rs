@@ -24,7 +24,7 @@ pub use activities::option_type as activity_option_type;
 mod bounds;
 mod calls;
 mod checks;
-pub use checks::style_value;
+pub use checks::{can_unify, style_value};
 mod closed;
 mod collections;
 pub use collections::collection_count_error;
@@ -848,17 +848,18 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             if t == Ty::Unknown {
                 return Ok(Ty::Unknown);
             }
-            match (op, &t) {
-                (UnOp::Neg, Ty::Number) => Ty::Number,
-                (UnOp::Not, Ty::Bool) => Ty::Bool,
-                _ => {
-                    return err(
-                        "type-operand",
-                        format!("cannot apply `{op:?}` to `{t}`"),
-                        *span,
-                    )
-                }
+            let (sign, takes) = match op {
+                UnOp::Neg => ("-", Ty::Number),
+                UnOp::Not => ("!", Ty::Bool),
+            };
+            if t != takes {
+                return err(
+                    "type-operand",
+                    format!("cannot apply `{sign}` to `{t}`"),
+                    *span,
+                );
             }
+            t
         }
         Expr::Binary(op, a, b, span) => {
             // `==` and `!=` judge a string literal against an enum operand.
@@ -946,9 +947,10 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 }
                 BinOp::And | BinOp::Or => {
                     if ta != Ty::Bool || tb != Ty::Bool {
+                        let sign = if *op == BinOp::And { "&&" } else { "||" };
                         return err(
                             "type-operand",
-                            format!("`{op:?}` needs bools, given `{ta}` and `{tb}`"),
+                            format!("`{sign}` needs bools, given `{ta}` and `{tb}`"),
                             *span,
                         );
                     }
@@ -1211,7 +1213,7 @@ pub fn check_declarations(
     // Built-in host resource shapes (`LLP 1259.004`): registered after `file.shapes` so user
     // declarations shadow cleanly, and excluded from `shapes.declared` so apps cannot construct
     // fake host records.
-    selection::declare_host_shapes(&mut shapes);
+    selection::declare_host_shapes(file, &mut shapes);
     shapes.measure_shapes();
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
@@ -1460,7 +1462,7 @@ fn check_with_sites(
         sink.push(e);
     }
     // A comparison in the expanded root is judged where it was written.
-    if called.components.len() > 1 {
+    if called.components.len() > 1 || !called.components[0].injects.is_empty() {
         types.shapes.expanded_comparison = Some(Arc::default());
     }
     let independent = vnext::check_root(file, &mut types, &expanded, &mut sink);

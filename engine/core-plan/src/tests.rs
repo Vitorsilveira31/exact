@@ -19,7 +19,7 @@ mod paint_tests;
 
 /// The dynamic loader's links, for this crate's own tests.
 pub(crate) const DYNAMIC: Links = Links {
-    decoder: Decoder::with_timer_delays(u32::MAX, true, true),
+    decoder: Decoder::with_timer_delays(u32::MAX, true, true).with_functions(),
     product: None,
     clipboard: Some(admit_clipboard::<true>),
     opcodes: exact_core_eval::supports,
@@ -77,6 +77,7 @@ pub(crate) const DYNAMIC: Links = Links {
             .with_members()
             .with_visit_inputs()
             .with_failures()
+            .with_mutation_owners()
             .with_viewport()
             .with_host_facts()
             .with_page(),
@@ -296,7 +297,7 @@ fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     for f in Stdlib::ALL {
         assert!(keys.contains(&format!("stdlib.{}", f.name())));
     }
-    let sections = catalog::section_counts(&p);
+    let sections = p.section_counts();
     let known: BTreeSet<_> = keys
         .iter()
         .map(String::as_str)
@@ -543,14 +544,14 @@ component App:
         .admit_on(AdmissionHost::AppKit, &popover, |_, _| {})
         .unwrap();
     assert!(popover.missing.is_empty(), "{:?}", popover.missing);
-    let appkit_keys = [
+    let apple_keys = [
         "command.showPopover",
         "command.hidePopover",
         "handlers.event.toggle",
         "handlers.event.resize",
         "handlers.event.intersect",
     ];
-    for key in appkit_keys {
+    for key in apple_keys {
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
@@ -571,6 +572,8 @@ component App:
     );
     positive.insert("opcode.Call".into());
     positive.insert("table.mutation_failures".into());
+    positive.insert("table.page_targets".into());
+    positive.insert("table.functions".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -607,6 +610,14 @@ component App:
         let mut expected = positive.clone();
         if matches!(host, AdmissionHost::AppKit | AdmissionHost::Portable) {
             expected.extend(support::LOCALIZED.iter().copied().map(String::from));
+        }
+        if host == AdmissionHost::UIKit
+            && cfg!(any(
+                not(exact_core_product),
+                all(exact_native, exact_video_policy)
+            ))
+        {
+            expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
         if host == AdmissionHost::AndroidCanvas && cfg!(any(not(exact_core_product), exact_vectors))
@@ -676,15 +687,19 @@ component App:
         ) {
             assert!(expected.remove("style.caret_color"));
         }
+        if host == AdmissionHost::UIKit {
+            assert!(expected.insert("prop.decorations".into()));
+        }
         if host != AdmissionHost::AppKit {
             assert!(expected.remove("stdlib.rangeFrame"));
             assert!(lookup("stdlib.rangeFrame").is_none());
-            // UIKit also presents commanded popovers; the toggle event stays AppKit's.
-            let uikit = host == AdmissionHost::UIKit;
-            for key in appkit_keys
-                .into_iter()
-                .filter(|k| !uikit || !k.starts_with("command."))
-            {
+            let appkit_only = ["handlers.event.toggle", "handlers.event.resize"];
+            let missing = if host == AdmissionHost::UIKit {
+                &appkit_only[..]
+            } else {
+                &apple_keys[..]
+            };
+            for &key in missing {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }

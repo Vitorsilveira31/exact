@@ -87,7 +87,36 @@ pub(super) fn inspect<const SELECT: u32>(
         oversized += usize::from(!exact_core_data::stand_in_fits(p, r.ty));
     }
     for m in &p.mutations {
+        if p.slot(m.slot).owner.is_some()
+            && (SELECT & MUTATION_OWNERS == 0 || !links.data.is_some_and(|d| d.mutation_owners))
+        {
+            record("mutations.owner-unlinked", 1);
+        }
         oversized += usize::from(!exact_core_data::stand_in_fits(p, m.ty));
     }
     record("resources.stand-in", oversized);
+}
+
+/// The resources and completions of each kind of source.
+pub(super) fn completions(
+    p: &Plan,
+    sources: &Sources,
+    controls: bool,
+    site: &mut impl FnMut(AdmissionSite, &str),
+    record: &mut impl FnMut(&str, usize),
+) {
+    for (index, r) in p.resources.iter().enumerate() {
+        let res_id = exact_plan::ResourcesId(index as u32);
+        let kind = sources.kind(p.str(r.source));
+        for prefix in ["resource", "completion"] {
+            let key = format!("{prefix}.{kind}");
+            if matches!(kind, "modules" | "modules.live") {
+                site(AdmissionSite::Resource(res_id), &key);
+            }
+            record(&key, 1);
+        }
+        if p.str(p.type_(r.ty).name) == "Entry" && !controls {
+            record("resources.entry", 1);
+        }
+    }
 }

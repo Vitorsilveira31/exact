@@ -63,14 +63,23 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
         "web" => Target::Web,
         _ => return Err(format!("No app-owned provider host for {name:?}")),
     };
-    let plan = contract::compile_path(&app.join("app.contract")).map_err(|e| e.message)?;
-    let release = local::inspect(app, &plan, target)?;
+    let entry = app.join("app.contract");
+    let release = if target.is_apple() {
+        let plan = match contract::compile_path_ported_for_target(&entry, name)
+            .map_err(|e| e[0].to_string())?
+        {
+            contract::PortCompiled::Ordinary(plan, _) => plan,
+            contract::PortCompiled::Collection(c) => c.plan.into_plan(),
+        };
+        exact_apple_tool::build::native_views::local::inspect(app, &plan, target)?
+    } else {
+        let plan = contract::compile_path(&entry).map_err(|e| e.message)?;
+        local::inspect(app, &plan, target)?
+    };
     let manifest = contract::Manifest::read(app)?;
     let linked = manifest.linked_locals().collect::<Vec<_>>();
-    let mut text = format!(
-        "App modules for {} on {name}\n",
-        release.surface.artifact_id
-    );
+    let id = &release.surface.artifact_id;
+    let mut text = format!("App modules for {id} on {name}\n");
     for package in &linked {
         text.push_str(&format!("  {package} selected by app.json link\n"));
     }
@@ -88,6 +97,9 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
     }
     for (scheme, route) in &release.protocol_routes {
         text.push_str(&format!("  {scheme} opens {route}\n"));
+    }
+    if release.background_audio {
+        text.push_str("  UIBackgroundModes includes audio\n");
     }
     for grant in &release.grants {
         text.push_str(&format!("  requires {}\n", json!(grant)));

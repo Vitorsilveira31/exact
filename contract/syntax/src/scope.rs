@@ -4,16 +4,18 @@
 use crate::ast::*;
 use crate::parser::SyntaxError;
 use crate::Span;
+use exact_motion::word::split_top_level;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod calls;
+pub(crate) mod local_ids;
 mod motion;
 mod summary;
 pub(crate) use calls::fill_shape_field_defaults;
 pub use calls::record_call;
-use motion::{literal_roles, split_top, Part};
+use motion::{literal_roles, Part};
 pub use summary::{
     component_sources, component_sources_with_commands, sources, summary, FileRefSummary,
 };
@@ -451,6 +453,7 @@ struct Rewriter<'a> {
     seen: Option<&'a mut Seen>,
     defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
+    targets: Option<local_ids::Targets<'a>>,
 }
 
 /// The written types no declaration can be (`types` reads them first).
@@ -468,6 +471,7 @@ impl<'a> Rewriter<'a> {
             seen,
             defaults: None,
             command: None,
+            targets: None,
         }
     }
 
@@ -481,10 +485,12 @@ impl<'a> Rewriter<'a> {
         let Component {
             name,
             props,
+            binding: _,
             injects,
             provides,
             exposes,
             slot: _,
+            unnamed_slot: _,
             states,
             persist: _,
             derives,
@@ -914,6 +920,13 @@ impl<'a> Rewriter<'a> {
                     }
                     self.source(name, *span);
                     self.scope.rename_source(name);
+                    if self.targets.is_some()
+                        && name == "focus"
+                        && args.len() == 1
+                        && self.private_target(&args[0], false)?
+                    {
+                        continue;
+                    }
                     for arg in args {
                         if let Expr::Call(name, fields, at) = arg {
                             self.call(name, fields, *at, Some(*span))?;
@@ -1004,7 +1017,7 @@ impl<'a> Rewriter<'a> {
                         *tag = to.to_owned();
                     }
                     self.exprs(positional)?;
-                    self.element_attrs(tag == "canvas", attrs)?;
+                    self.element_attrs(Some(tag), attrs)?;
                     self.nodes(children)?;
                 }
                 Node::Use {
@@ -1019,7 +1032,7 @@ impl<'a> Rewriter<'a> {
                     for arg in args.iter_mut() {
                         self.expr(&mut arg.value)?;
                     }
-                    self.nodes(children)?;
+                    self.region_nodes(Some(name), children)?;
                 }
                 Node::Children { .. } => {}
                 Node::When {
@@ -1043,7 +1056,7 @@ impl<'a> Rewriter<'a> {
                     self.expr(list)?;
                     let mark = self.bind(std::iter::once(var.clone()).chain(index.clone()));
                     self.expr(key)?;
-                    self.nodes(body)?;
+                    self.region_nodes(None, body)?;
                     self.unbind(mark);
                 }
                 Node::Match {
@@ -1112,19 +1125,25 @@ impl<'a> Rewriter<'a> {
     }
 
     fn attrs(&mut self, attrs: &mut [Attr]) -> R {
-        self.element_attrs(false, attrs)
+        self.element_attrs(None, attrs)
     }
 
     /// `canvas` owns `surface` (lower/src/lib.rs): only there is a
     /// `surface=name(args)` head the drawing module's; on any other element
     /// or component argument it is a call like any other.
-    fn element_attrs(&mut self, canvas: bool, attrs: &mut [Attr]) -> R {
+    fn element_attrs(&mut self, tag: Option<&str>, attrs: &mut [Attr]) -> R {
         for a in attrs {
             let name = a
                 .name
                 .strip_prefix(crate::normalize_vnext::WIDTH_PREFIX)
                 .unwrap_or(&a.name);
             match name {
+                "id" if tag.is_some()
+                    && self.targets.is_some()
+                    && self.private_target(&a.value, true)? =>
+                {
+                    continue
+                }
                 "class" => self.class(&mut a.value)?,
                 STYLE_LIST_ATTR => {
                     self.style_list(&mut a.value)?;
@@ -1135,7 +1154,7 @@ impl<'a> Rewriter<'a> {
                 "animation-timeline" | "animationTimeline" => self.timeline(&mut a.value)?,
                 // `surface=name(args)`: the name is the drawing module's, not
                 // a function (types/checks.rs); only its arguments are Contract.
-                "surface" if canvas => {
+                "surface" if tag == Some("canvas") => {
                     if let Expr::Call(_, args, _) = &mut a.value {
                         self.exprs(args)?;
                         continue;
@@ -1221,12 +1240,8 @@ impl<'a> Rewriter<'a> {
     }
 
     /// Resolve and rename the keyframes names in a literal's text parts,
-    /// read with `motion`'s own [`Slots`], as its grammar reads the
-    /// shorthand: split at top-level commas and spaces, each animation's
-    /// parts taking, in turn, a time, an easing, a count, a direction, a fill
-    /// mode, a play state, and then the name — so a keyword whose slot is
-    /// full is the name, and a keyword in any case is the keyword. A computed
-    /// part's role is unknown until it runs; it fills no slot.
+    /// using the motion parser's rules for commas, CSS whitespace and
+    /// keywords. A keyword can be the name when its slot is already full.
     fn keyframes_in(&self, parts: &mut [Part<'_>], shorthand: bool, span: Span) -> R {
         const HOLE: char = '\u{1}';
         let combined: String = parts
@@ -1236,14 +1251,10 @@ impl<'a> Rewriter<'a> {
                 Part::Computed => "\u{1}",
             })
             .collect();
-        let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
-        for (at, decl) in split_top(&combined, ',', 0) {
-            // As `motion` reads it: each animation trimmed, then split at
-            // spaces alone.
-            let lead = decl.len() - decl.trim_start().len();
-            let tokens: Vec<(usize, &str)> = split_top(decl.trim(), ' ', at + lead)
-                .into_iter()
-                .filter(|(_, t)| !t.is_empty())
+        let mut edits = Vec::new();
+        for decl in split_top_level(&combined, ',') {
+            let tokens: Vec<_> = split_top_level(decl.trim(), ' ')
+                .filter(|t| !t.is_empty())
                 .collect();
             // A computed part's slot is known when its text says it
             // (`steps(${n}, …)`, `${d}ms`); otherwise it may be any. Every
@@ -1252,21 +1263,18 @@ impl<'a> Rewriter<'a> {
             // none, and where it is the name in some but not others and also
             // renamed keyframes, no rename is right, so the compile is
             // refused (LLP 1091 §20).
-            let names: Vec<(usize, &str)> = if shorthand {
+            let names = if shorthand {
                 let roles = literal_roles(&tokens, HOLE);
                 // A computed comma may make more than one animation here, each
                 // with its name: every literal that is always a name.
                 let mut names = Vec::new();
-                for (i, &(at, t)) in tokens.iter().enumerate() {
-                    if t.contains(HOLE) {
+                for (t, (can_name, can_other)) in tokens.into_iter().zip(roles) {
+                    if !can_name || t.contains(HOLE) {
                         continue;
                     }
-                    let (can_name, can_other) = roles[i];
-                    let all = can_name && !can_other;
-                    let some = can_name && can_other;
-                    if all {
-                        names.push((at, t));
-                    } else if some {
+                    if !can_other {
+                        names.push(t);
+                    } else {
                         let bare = t.trim_matches(|c| c == '"' || c == '\'');
                         if self
                             .scope
@@ -1287,19 +1295,16 @@ impl<'a> Rewriter<'a> {
             } else {
                 // In `animation-name` each item is one name; a computed comma
                 // may separate literals, so every literal is a name.
-                tokens
-                    .into_iter()
-                    .filter(|(_, t)| !t.contains(HOLE))
-                    .collect()
+                tokens.into_iter().filter(|t| !t.contains(HOLE)).collect()
             };
-            for (start, token) in names {
+            for token in names {
                 let quoted = token.len() >= 2
                     && ((token.starts_with('"') && token.ends_with('"'))
                         || (token.starts_with('\'') && token.ends_with('\'')));
-                let (name, start) = if quoted {
-                    (&token[1..token.len() - 1], start + 1)
+                let name = if quoted {
+                    &token[1..token.len() - 1]
                 } else {
-                    (token, start)
+                    token
                 };
                 // `none` is no name, in any case unquoted (`motion` drops it).
                 if name == "none" || (!quoted && name.eq_ignore_ascii_case("none")) {
@@ -1307,7 +1312,10 @@ impl<'a> Rewriter<'a> {
                 }
                 if let Some(to) = self.scope.resolve(Kind::Keyframes, name, span)? {
                     if to != name {
-                        edits.push((start..start + name.len(), to.to_owned()));
+                        let range = combined
+                            .substr_range(name)
+                            .expect("keyframes names borrow the animation text");
+                        edits.push((range, to.to_owned()));
                     }
                 }
             }
@@ -1396,6 +1404,9 @@ impl<'a> Rewriter<'a> {
     }
 
     fn expr(&mut self, e: &mut Expr) -> R {
+        if self.targets.is_some() && self.private_target(e, false)? {
+            return Err(local_ids::escape(e.span()));
+        }
         match e {
             Expr::Ident(name, span) => {
                 if !self.local(name) {

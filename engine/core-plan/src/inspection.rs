@@ -2,6 +2,7 @@
 use super::*;
 use crate::sites::{node_bindings, BindingKey};
 
+mod events;
 mod resources;
 mod selected;
 
@@ -18,7 +19,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     use alloc::collections::{BTreeMap, BTreeSet};
     use exact_core::style_ir::StylePropId as P;
     use exact_core::vm::KeyTable;
-    use exact_plan::{BindingsId, Code, EventKind as E, NodesId, ResourcesId, StrId};
+    use exact_plan::{BindingsId, Code, EventKind as E, NodesId, StrId};
     use vocab::{NodeType, PropId, StyleId};
     use AdmissionHost::{AndroidCanvas, AppKit, UIKit};
     use AdmissionSite::NodeBinding;
@@ -73,7 +74,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     } else {
         Default::default()
     };
-    for (key, n) in catalog::section_counts(p) {
+    for (key, n) in p.section_counts() {
         // The publisher handles control looks in CSS, outside the session.
         if theme::skips_table(links, key) || DOCUMENT && key == "table.looks" {
             continue;
@@ -147,7 +148,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut opcodes = [0; Opcode::ALL.len()];
     let mut calls = [0; Stdlib::ALL.len()];
     let mut code_counts = KeyTable::<usize>::new();
-    p.each_code(&mut |body| {
+    p.each_step_body(&mut |body| {
         if !keep_codes && pool.is_some() {
             let bytes = code_at(body);
             if code::Scan::scalar(&bytes).is_some() {
@@ -254,53 +255,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     // Custom font stacks and members (`plan.stacks`, `plan.stack_members`, `plan.families`,
     // `plan.faces`) are carried directly to hosts by stack ordinal (`LLP 1019`).
     if let (true, Some(sources)) = (DATA, sources.as_ref()) {
-        for (index, r) in p.resources.iter().enumerate() {
-            let res_id = ResourcesId(index as u32);
-            let kind = sources.kind(p.str(r.source));
-            for prefix in ["resource", "completion"] {
-                let key = format!("{prefix}.{kind}");
-                if matches!(kind, "modules" | "modules.live") {
-                    site(AdmissionSite::Resource(res_id), &key);
-                }
-                record(&key, 1);
-            }
-            if p.str(p.type_(r.ty).name) == "Entry" && !controls() {
-                record("resources.entry", 1);
-            }
-        }
+        resources::completions(p, sources, controls(), &mut site, &mut record);
     }
-    if SELECT & TIMERS == 0 || links.property_mask & TIMERS == 0 {
-        record("timers.unlinked", p.timers.len());
-    }
-    for timer in &p.timers {
-        let key = match (timer.frame, timer.change) {
-            (true, _) => "completion.timers.frame",
-            (_, true) => "completion.timers.change",
-            _ => "completion.timers.interval_ms",
-        };
-        record(key, 1);
-    }
-    record("completion.module_events", p.module_events.len());
-    if !theme::contextual(links) {
-        let ended = p.sequences.iter().filter(|r| r.ended.is_some()).count();
-        record("completion.sequences.ended", ended);
-    }
-    if let Some(router) = p.router {
-        record("routes.unlinked", usize::from(links.routes.is_none()));
-        let writes = p.writes.iter().filter(|r| r.slot == router).count();
-        record("routes.navigation-effect", writes);
-    }
-    for r in &p.routes {
-        let pattern = p.str(r.pattern);
-        record("routes.pattern.root", usize::from(pattern == "/"));
-        for seg in pattern.split('/').filter(|s| !s.is_empty()) {
-            let key = match seg.starts_with(':') {
-                true => "routes.pattern.parameter",
-                false => "routes.pattern.literal",
-            };
-            record(key, 1);
-        }
-    }
+    events::inspect::<SELECT>(p, links, &mut record);
     crate::admission_support::check_derives(p, scan, &code_at, &mut record);
     let (order, _) = code::derive_order::<DATA, SELECT>(p, false).unwrap_or_else(|reason| {
         record(reason, 1);
@@ -328,10 +285,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             record("regions.kept-unlinked", 1);
         }
         let columns = links.selected_columns::<SELECT>();
-        let region_styles = links.region_styles::<SELECT>().map(|(unit, read)| {
+        let region_styles = links.region_styles::<SELECT>().map(|(unit, read, column)| {
             let mut s = *unit;
             s.baked = s.baked.filter(|_| SELECT & MOUNTED_STYLE != 0);
-            (host, s, read)
+            (host, s, read, column)
         });
         if let Err(r) = links
             .region_shape::<SELECT>(p)
@@ -436,6 +393,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 slot_events.push((s, key.into()));
             }
         };
+        #[cfg(not(exact_core_no_std))]
+        if !apple && host != AdmissionHost::Portable && presentation::swipe_group(p, &b).is_some() {
+            emit("value.SwipeActions");
+        }
         missing_typography |= !missing_typography
             && styles.and_then(|u| u.typography).is_none()
             && style_selection::typography_style(&b);
@@ -471,11 +432,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             emit("value.style.safe_area");
         }
         #[cfg(not(exact_core_no_std))]
-        // Android checks the angle on the node because only a painted leaf can move.
-        if rule.is_some()
-            && presentation::rotates(&b)
-            && rotations.is_none_or(|check| host != AndroidCanvas && !(check.binding)(p, &b, host))
-        {
+        // The angle and axis are checked together in each mount's scope.
+        if rule.is_some() && presentation::rotates(&b) && rotations.is_none() {
             emit(&format!("value.{key}"));
         }
         #[cfg(not(exact_core_no_std))]
@@ -608,9 +566,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     let paint = matches!(rule, Lower::Paint(_) | Lower::PlaceholderColour);
                     let edge_missing = SELECT & BOUND_STYLE != 0
                         && links.product.is_some_and(|product| {
-                            style.is_some_and(|p| {
-                                p.border_width_side().is_some() || p.border_style_side().is_some()
-                            }) && !product.bound_edges.contains(&b.id)
+                            style.is_some_and(P::paints_edge)
+                                && !product.bound_edges.contains(&b.id)
                         });
                     // The entry's own selection reads the guard, whatever binder its links name.
                     let unchecked_environment = style.zip(styles).filter(|(prop, unit)| {
@@ -679,7 +636,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         && (style.is_some_and(|prop| {
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
-                        && styles.is_some_and(|unit| unit.prepare(p, &b, paint, None).is_some());
+                        && styles.is_some_and(|unit| {
+                            unit.prepare(p, &b, paint, None, links.style_column)
+                                .is_some()
+                        });
                     has_computed |= c.computed;
                     if c.computed && block {
                         has_block = true;
@@ -955,6 +915,11 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             }
             if sound && (host != UIKit || !native_tables::foreground_audio(p, &n)) {
                 a.count_str("node.Audio", 1, true);
+            }
+            // The linker checks player options before it emits a product.
+            #[cfg(not(exact_core_product))]
+            if !sound && SELECT & CARRIED != 0 {
+                native_tables::check_video(p, node_id, host, &mut a, &mut site);
             }
             if !preview && !matches!(host, UIKit | AppKit | AndroidCanvas) {
                 for id in n.bindings.iter() {

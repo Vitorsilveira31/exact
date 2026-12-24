@@ -177,6 +177,11 @@ This uses Xcode to package the prelinked arm64 app and compile the icon.
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
 
+A simple archive can include an [iOS call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios).
+The publisher checks the linked provider's grants, microphone purpose and
+the `audio` and `voip` background modes. Import a signed archive if you
+need other modes too.
+
 For App Store distribution with embedded frameworks, extensions or
 additional capabilities, use `ios-archive` to import a distribution-signed
 device `.xcarchive` from your trusted build. Include one signed
@@ -195,6 +200,50 @@ python3 -B toolchain/mobile_worker.py ios-archive "$app" \
 For the import only, the worker checks the existing signature. Select the
 embedded profile on both the importing worker and the publisher. Keep
 distribution credentials off the worker that builds unsigned archives.
+
+### Change a Live Activity label without relinking
+
+Use `ios-repack` on a trusted Mac if your release builder already produces
+an **unsigned** device archive with one WidgetKit extension for one Live
+Activity. The stock `ios` worker cannot build this extension. Both bundles
+must read the activity plan as a resource. Keep the same release settings
+and keep all app-owned inputs under the app directory.
+
+In the full release job, compile the entry by its `live_activities` kind.
+The main app can use `app.ts`. The activity reads supplied state.
+
+```sh
+cargo run --locked -p contract --bin contract -- build "$app/app.contract" \
+  --target ios --entry departure -o "$out/departure.plan"
+```
+
+Copy `departure.plan` to `plans/departure.plan` in the app and in the
+extension. Keep all `*.admission.json` files outside both bundles.
+Include both dSYMs in the archive. Before signing, run
+the worker with the Exact revision and SHA-256 of `hello.plan` from that
+build. Only use an archive whose production link you control.
+
+```sh
+python3 -B toolchain/mobile_worker.py ios-repack "$app" \
+  --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
+  --version 1.0.1 --build-number 1 --out "$out/base"
+```
+
+Approve the base and save its `expect` digest separately as `approval`.
+Change a plain `text "Next departure"` label in the activity component
+in `app.contract`. Keep the same checkout, version and build number.
+
+```sh
+python3 -B toolchain/mobile_worker.py ios-repack "$app" \
+  --base "$out/base" --expect "$approval" \
+  --version 1.0.1 --build-number 1 --out "$out/updated"
+```
+
+The worker replaces both plan files in `updated/App.xcarchive`. A longer
+label needs no reserved space. Changes to styles, bindings, state types,
+other files or the native build require a fresh archive. Review the new
+digest, sign the extension and app with your distribution workflow, then
+import the signed archive with `ios-archive`.
 
 ## Export on the Mac publisher
 

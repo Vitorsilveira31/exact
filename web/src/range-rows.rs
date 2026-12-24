@@ -22,6 +22,7 @@ fn single_read(plan: &Plan) -> bool {
             .mutations
             .iter()
             .all(|m| m.mode == exact_plan::MutationMode::Newest && m.then.is_none())
+        && plan.mutation_failures.is_empty()
         && plan.mutations.len() == 1
         && plan.resources.len() == 1
         && plan.resources[0].gate.is_empty()
@@ -168,7 +169,7 @@ pub(crate) fn viewport_text(plan: &Plan, id: usize) -> bool {
         && plan.regions.len() == 1
         && plan.facts.flat_view.get()
         && !crate::expr::indexed(plan)
-        && plan.children(r.parent, None) == (&[][..], &[id][..])
+        && plan.sole_children(r.parent, None) == Some((&[], &[id]))
         && matches!(eligible(plan, id), Some((_, Rows::Text(_))))
 }
 
@@ -318,7 +319,7 @@ fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<
     let kind = NodeType::from_wire(node.node_type)?;
     (matches!(kind, NodeType::Pressable | NodeType::Control) && !node.bindings.iter().any(text))
         .then_some(())?;
-    let (children, regions) = plan.children(Some(site), node.arm);
+    let (children, regions) = plan.sole_children(Some(site), node.arm)?;
     regions.is_empty().then_some(())?;
     let [child] = children.as_array()?;
     let child = NodesId(*child as u32);
@@ -326,7 +327,7 @@ fn sole_text(plan: &Plan, site: NodesId, node: &exact_plan::NodesRow) -> Option<
     (label.node_type == NodeType::Text as u8
         && label.handlers.len == 0
         && label.bindings.len == 1
-        && matches!(plan.children(Some(child), node.arm), ([], [])))
+        && plan.sole_children(Some(child), node.arm) == Some((&[], &[])))
     .then_some(())?;
     label.bindings.iter().find(|&id| text(id))
 }
@@ -417,7 +418,14 @@ pub(crate) fn split_ranges_only(app: &Plan) -> bool {
 pub(crate) fn root_cache(plan: &Plan) -> bool {
     // Qualified DOM keys still name the rows. If every cache entry belongs
     // to the root, the turn has no per-instance state to snapshot or retire.
-    !plan.facts.view_each.get() && root_data(plan)
+    // Two uses of a component draw the same nodes, which only their keys tell apart.
+    let mut drawn = std::collections::BTreeSet::new();
+    !plan.facts.view_each.get()
+        && root_data(plan)
+        && plan
+            .component_uses
+            .iter()
+            .all(|site| drawn.insert(site.def))
 }
 
 fn root_data(plan: &Plan) -> bool {
@@ -506,20 +514,20 @@ fn classify(plan: &Plan, id: usize) -> Option<(ArmsId, Rows)> {
                 && !plan.facts.modules.enabled()
                 && root_data(plan)
                 && plan.component_uses.is_empty()
-                && plan.children(Some(parent), None) == (&[][..], &[id][..]))
-                .then(|| {
-                    let live = inputs
-                        .iter()
-                        .flat_map(|&c| instructions(plan.code(c)).flatten())
-                        .any(|i| matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive));
-                    (arm, Rows::Buttons(live))
-                });
+                && plan.only_region(parent, id))
+            .then(|| {
+                let live = inputs
+                    .iter()
+                    .flat_map(|&c| instructions(plan.code(c)).flatten())
+                    .any(|i| matches!(i.op, Opcode::LoadSlot | Opcode::LoadDerive));
+                (arm, Rows::Buttons(live))
+            });
         }
         return text.then_some((arm, Rows::Text(inputs)));
     }
     (count.op == Opcode::LoadSlot
         && plan.node(parent).node_type == NodeType::View as u8
-        && plan.children(Some(parent), None) == (&[][..], &[id][..])
+        && plan.only_region(parent, id)
         && !crate::projection::nodes::controlled(plan))
     .then_some(())?;
     let mut selected = None;
@@ -575,14 +583,19 @@ pub(super) fn fields(
 ) -> String {
     let key = level.map_or_else(|| format!("'n{id}'+k"), |i| format!("'n'+s[{i}]+k"));
     let attrs = attrs.join(",");
-    if scope.shared_press && attrs.is_empty() {
+    let mut fields = if scope.shared_press && attrs.is_empty() {
         let empty = census.view_functions.constant("Object.freeze({})", None);
         format!("key:{key},attrs:{empty}")
     } else if scope.fixed_fields {
         format!("path:k,key:$prior?.key??{key},attrs:$prior?.attrs??{{{attrs}}}")
     } else {
         format!("key:{key},attrs:{{{attrs}}}")
+    };
+    if let Some(exit) = census.motion.exits.get(&id) {
+        fields.push_str(",exit:");
+        fields.push_str(&crate::resource::quote(exit));
     }
+    fields
 }
 
 pub(super) enum Output {
@@ -629,7 +642,12 @@ pub(super) fn emit(
             let render = census.view_functions.declare("v", &body);
             let rows = if let Rows::Selection(selected) = range {
                 plan.facts.range_selection.set(true);
-                format!("pickRange({count},s{selected},{render})")
+                let site = if plan.facts.tx_split {
+                    format!(",{id}")
+                } else {
+                    String::new()
+                };
+                format!("pickRange({count},s{selected},{render}{site})")
             } else {
                 let fixed = &plan.facts.fixed_buttons;
                 let live = matches!(range, Rows::Buttons(true));
@@ -818,6 +836,23 @@ pub(crate) fn unbound_dom(plan: &Plan, mut source: String) -> Checked<String> {
 
 // Direct rows never recur by descriptor identity. Keep the normal attribute,
 // event and placement writers, without pinning the prepared subtree on the DOM.
+/// The script of a loop with one selected row. Every route file of a split has its own renderer
+/// for this unconditional site, so there the site holds the accepted state.
+pub(crate) fn selection(plan: &Plan) -> String {
+    let lines = include_str!("range-selection.js").lines();
+    let source: String = lines
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
+        .collect();
+    if !plan.facts.tx_split {
+        return source;
+    }
+    source
+        .replace("selected,render){", "selected,render,site){")
+        .replace("render.accepted", "pickRange[site]")
+        .replace("{render,", "{site,")
+}
+
 pub(crate) fn dom(mut source: String) -> Result<String, String> {
     source.patch_all(&[
         ("function patch(parent,rows){", "function patch(parent,rows,direct){"),

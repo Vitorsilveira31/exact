@@ -196,7 +196,7 @@ fn comparison_css(
 // The browser lifts these elements out of a container that may have cleared its edges.
 const TOP_LAYER: &str = ":where(:modal,:popover-open)";
 
-pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, sheets: bool) {
+pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, sheet: Option<&str>) {
     use std::fmt::Write;
     write!(css, "{selector},{TOP_LAYER}{{").unwrap();
     for edge in Edge::ALL.map(Edge::name) {
@@ -204,9 +204,9 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
     }
     region_aliases(css, selected);
     write!(css, "{KEYBOARD_BOTTOM}:env(keyboard-inset-height,0px);}}").unwrap();
-    if sheets {
+    if let Some(sheet) = sheet {
         // The compact sheet starts below the unsafe band. The centered card clears all edges.
-        css.push_str(":where([data-route-modal][navigationpresentation=modal]){");
+        write!(css, ":where([data-route-modal]{sheet}){{").unwrap();
         write!(css, "{LOCAL_PREFIX}top:0px;").unwrap();
         for edge in ["right", "bottom", "left"] {
             write!(
@@ -219,16 +219,18 @@ pub(crate) fn local_insets(css: &mut String, selector: &str, selected: u32, shee
         css.push('}');
     }
     if selected >= INLINE {
-        inline_insets(css, selector, selected, sheets);
+        inline_insets(css, selector, selected, sheet);
     }
 }
 
 // A sheet may inherit direction but supply a different safe area. A child
 // can do the reverse. Rebind aliases only at those two kinds of boundary.
-fn inline_insets(css: &mut String, root: &str, selected: u32, sheets: bool) {
+fn inline_insets(css: &mut String, root: &str, selected: u32, sheet: Option<&str>) {
     use std::fmt::Write;
     let mut boundaries = root.to_string();
-    boundaries.push_if(sheets, ",[data-route-modal][navigationpresentation=modal]");
+    if let Some(sheet) = sheet {
+        write!(boundaries, ",[data-route-modal]{sheet}").unwrap();
+    }
     for style in [false, true] {
         for (dir, rtl) in [("ltr", 0), ("rtl", 1)] {
             let selector = if style {
@@ -510,7 +512,7 @@ pub(crate) fn node_styles(
         } else {
             declaration(node.style, id, plan)
         };
-        let declaration = match declaration {
+        let mut declaration = match declaration {
             Ok(css) if id == StyleId::Display => census.frame_sizing.display(site as usize, css),
             Ok(css) => css,
             Err(reason) => {
@@ -524,6 +526,12 @@ pub(crate) fn node_styles(
                 continue;
             }
         };
+        if id == StyleId::ColorScheme
+            && !node.style.written.has(StyleId::AccentColor)
+            && crate::tint::enabled(plan)
+        {
+            declaration.push_str(crate::tint::AGAIN);
+        }
         if split_dyn.is_some_and(|s| s.contains(&id)) {
             dyn_css.push_str(&declaration);
         } else {
@@ -546,8 +554,26 @@ pub(crate) fn node_styles(
     (css, dyn_css)
 }
 
+impl super::Page {
+    pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
+        use super::props;
+        use exact_kernel_style::PropId::*;
+        let node = plan.node(exact_plan::NodesId(site as u32));
+        self.tooltip |= props::literal(plan, site, AccessibilityRole).as_deref() == Some("tooltip")
+            && props::literal(plan, site, Popover).as_deref() == Some("manual");
+        self.dialog_popover |= props::direct(plan, site, SemanticTag) == Some("dialog");
+        // Clamped text, windowed rows and preview frames can supply their own display.
+        self.popover_display |= [StyleId::Display, StyleId::LineClamp]
+            .into_iter()
+            .any(|id| crate::plan::first_style(plan, &node, id).is_some())
+            || crate::preview::managed(plan, &node)
+            || super::nodes::plan_element(plan, &node)
+                .is_ok_and(|(tag, _)| crate::list_window::block_row(plan, site, &tag));
+    }
+}
+
 /// Collected from cold elements and live templates for one publication.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct LayoutDefaults {
     pub(crate) markdown: crate::markup::Markers,
     heading: bool,
@@ -556,6 +582,14 @@ pub(crate) struct LayoutDefaults {
 }
 
 impl LayoutDefaults {
+    pub(crate) fn include(&mut self, other: &Self) {
+        self.markdown.outside |= other.markdown.outside;
+        self.markdown.inside |= other.markdown.inside;
+        self.heading |= other.heading;
+        self.button |= other.button;
+        self.rule |= other.rule;
+    }
+
     pub fn mark(
         &mut self,
         tag: &str,
@@ -694,8 +728,8 @@ pub(crate) enum Disposition {
     Print(Printer),
     /// Printing it would not reproduce what it does; the reason says what does.
     Behaviour(&'static str),
-    /// Accepted on ordinary elements without playback during the beta.
-    IgnoredMotion,
+    /// Checked by motion admission. The row patcher plays eligible exits.
+    RemovalOrLayout,
     /// Part of the declaration printed by another row.
     MergedInto(StyleId),
     /// Not printed yet; the reason says what printing it waits on.
@@ -738,7 +772,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::PositionArea => Print(Keyword),
         S::PositionTryFallbacks => Print(Text),
         S::Transition | S::Animation => Print(Text),
-        S::ExitAnimation | S::LayoutTransition => IgnoredMotion,
+        S::ExitAnimation | S::LayoutTransition => RemovalOrLayout,
         S::DragTimeline | S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
@@ -869,8 +903,19 @@ pub(crate) fn declaration(
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    use Disposition::{IgnoredMotion, MergedInto};
-    if matches!(disposition(id), MergedInto(_) | IgnoredMotion) {
+    let mut css = own_declaration(style, id, plan)?;
+    crate::tint::apply(plan, id, &mut css);
+    Ok(css)
+}
+
+/// A single declaration before resolving the accent across modes.
+pub(crate) fn own_declaration(
+    style: &StyleProps,
+    id: StyleId,
+    plan: &crate::plan::Plan,
+) -> Result<String, String> {
+    use Disposition::{MergedInto, RemovalOrLayout};
+    if matches!(disposition(id), MergedInto(_) | RemovalOrLayout) {
         return Ok(String::new());
     }
     let Disposition::Print(printer) = disposition(id) else {

@@ -122,6 +122,11 @@ pub fn plan_uses_window_links(plan: &Plan) -> bool {
     window_links(plan, true)
 }
 
+/// Android sends a press, so Core resolves the window target before root navigation.
+pub fn plan_uses_android_window_links(plan: &Plan) -> bool {
+    window_links(plan, false)
+}
+
 /// Whether a tap on a UIKit link can request a scene. Contract admits `navigate` only on
 /// the navigation root. Core gives that handler every followed link before the link's target,
 /// also in a shared component, whose declaration has no parent chain back to the root.
@@ -130,7 +135,7 @@ pub fn plan_uses_scene_links(plan: &Plan) -> bool {
         && window_links(plan, false)
 }
 
-// Only internal links send Navigate to Core. A computed href or target can
+// Only internal links open app windows. A computed href or target can
 // start opening windows after launch, so only rule out known literals here.
 fn window_links(plan: &Plan, appkit: bool) -> bool {
     plan.nodes.iter().any(|node| {
@@ -462,7 +467,12 @@ pub(crate) fn binding(b: &BindingsRow) -> u8 {
 
 fn binding_for(b: &BindingsRow, reader: impl FnOnce(u16) -> u8) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::resolves_policy(b) || crate::presentation::grouped_row(b) {
+    if crate::presentation::resolves_policy(b)
+        || crate::presentation::grouped_row(b)
+        || (!b.written
+            && (b.is_prop(exact_schema::PropId::SwipeLeading)
+                || b.is_prop(exact_schema::PropId::SwipeTrailing)))
+    {
         return PRESENTATION;
     }
     use exact_schema::StyleId;
@@ -1006,6 +1016,73 @@ pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) ->
         })
 }
 
+/// A carried column alone cannot configure the native player (LLP 1258.003 D4).
+#[cfg(not(exact_core_product))]
+pub(crate) fn check_video(
+    plan: &Plan,
+    node: NodesId,
+    host: crate::AdmissionHost,
+    admission: &mut crate::Admission,
+    site: &mut impl FnMut(crate::AdmissionSite, &str),
+) {
+    use crate::AdmissionHost::{AndroidCanvas, AppKit, UIKit};
+    use PropId::*;
+    if !matches!(host, UIKit | AppKit | AndroidCanvas) {
+        return;
+    }
+    for id in plan.node(node).bindings.iter() {
+        let b = plan.binding(id);
+        if b.kind != BindingKind::Prop {
+            continue;
+        }
+        match PropId::from_wire(b.id) {
+            Some(Disablepictureinpicture)
+                if matches!(host, UIKit | AppKit)
+                    && crate::literal_value(plan, &b) == Some(exact_plan::Value::Bool(true)) =>
+            {
+                continue;
+            }
+            Some(
+                Poster
+                | Preload
+                | Crossorigin
+                | Controlslist
+                | Disableremoteplayback
+                | Disablepictureinpicture
+                | PreservesPitch
+                | PlaybackVisibilityThreshold
+                | PreferredPeakBitRate
+                | PreferredForwardBufferDuration
+                | AutomaticallyWaitsToMinimizeStalling
+                | RequiresLinearPlayback
+                | ShowsTimecodes
+                | AllowsVideoFrameAnalysis
+                | ExitsFullScreenWhenPlaybackEnds
+                | CanStartPictureInPictureAutomaticallyFromInline
+                | PreventsDisplaySleepDuringVideoPlayback,
+            ) => {
+                let key = crate::ordinal("video", crate::catalog::PROPS, b.id);
+                site(crate::AdmissionSite::NodeBinding(node, id), &key);
+                admission.count(key, 1, false);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Target checks and prebuilt hosts explain the same player restriction.
+#[cfg(not(exact_core_product))]
+pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
+    let name = key.strip_prefix("video.")?;
+    Some(
+        if name == "disablepictureinpicture" && matches!(host, "ios" | "macos") {
+            "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
+        } else {
+            alloc::format!("Remove `{name}` from the video.")
+        },
+    )
+}
+
 pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
     binding.is_prop(crate::vocab::PropId::Controls)
         && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
@@ -1031,14 +1108,14 @@ pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
 
 /// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
 /// projection. A table has a fixed header and one keyed row template.
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 #[derive(Default)]
 pub struct WorkspaceTable {
     pub columns: alloc::vec::Vec<alloc::string::String>,
     button: Option<NodesId>,
 }
 
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 impl WorkspaceTable {
     pub fn unsupported_type_select(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
         p.nodes.iter().enumerate().find_map(|(i, node)| {
@@ -1056,7 +1133,7 @@ impl WorkspaceTable {
     }
 }
 
-#[cfg(any(not(exact_core_product), exact_mac_table))]
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
 pub fn workspace_table(
     p: &Plan,
     table: NodesId,

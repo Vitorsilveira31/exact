@@ -1,5 +1,22 @@
 use super::*;
 
+/// A root background that covers the surface replaces the ground without filling it.
+#[test]
+fn seeded_the_ground_is_one_word_until_a_partial_draw() {
+    let mut frame = Frame {
+        width: 24,
+        height: 16,
+        pixels: Vec::new(),
+    };
+    let whole = frame.bounds();
+    ground(&mut frame, GROUND);
+    assert!(frame.pixels.capacity() >= 24 * 16, "one allocation");
+    frame.fill(whole, SQUARE, Clip::to(whole), 0x123456ff);
+    assert_eq!(frame.pixels, [0xff123456]);
+    frame.fill(Rect::new(3, 2, 4, 4), SQUARE, Clip::to(whole), INK);
+    assert_eq!(frame.pixels.len(), 24 * 16);
+}
+
 #[test]
 fn seeded_field_tail_stops_after_one_cell_of_overhang() {
     let tail = "Wi界é i";
@@ -38,12 +55,14 @@ fn seeded_distant_text_skips_wrap_but_keeps_visible_overflow() {
     let collect = |text: &str, white_space, scale, top, y, h| {
         let label = Label {
             id: 0,
+            face: 0,
             text,
             rect: Rect::new(0, top, 2, 1),
             width: 2,
             clip: Clip::to(Rect::new(0, y, 2, h)),
             ink: INK,
             button: false,
+            runs: &[],
             white_space,
             break_words: false,
         };
@@ -70,4 +89,19 @@ fn seeded_distant_text_skips_wrap_but_keeps_visible_overflow() {
     }
     assert_eq!(collect("\n\nA", Pre, 2, -3 * height + 1, 0, 1).len(), 3);
     assert!(!collect("x", Pre, u32::MAX, i32::MIN, i32::MAX, 1).is_empty());
+}
+
+#[test]
+fn seeded_a_caption_leaves_out_text_that_is_not_displayed() {
+    let source = r#"component App:
+  view:
+    button testId="save":
+      text "a draft" display="none"
+      text "Save"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host: crate::Host = crate::Host::boot(plan, "/", (), (), (120, 40)).unwrap();
+    host.frame().unwrap();
+    let save = host.find("save").unwrap();
+    assert_eq!(label(host.view().snapshot, save), "Save");
 }

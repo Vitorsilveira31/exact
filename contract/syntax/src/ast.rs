@@ -22,6 +22,10 @@ pub use collections::{
 mod extent_tests;
 mod spelling;
 pub use spelling::{edit_distance, one_spelling_edit, suggestion};
+/// Internal call encoding one row key as a segment of a private target path.
+pub const LOCAL_ID_KEY: &str = "local id key";
+/// Implicit component argument carrying the path to a private focus target.
+pub const LOCAL_ID_PATH: &str = "@mount";
 /// Authored source ranges beside the AST's diagnostic spans.
 /// Compiler tooling consumes these; they never enter an executable plan.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -506,6 +510,8 @@ pub struct Component {
     pub name: String,
     /// `props` (empty for the root).
     pub props: Vec<Param>,
+    /// The optional value and action props supplied by one `bind=` argument.
+    pub binding: Option<Box<BindingPair>>,
     /// `inject` declarations: typed names a use site does not pass — the
     /// nearest enclosing component's `provide` section fills them (LLP 1017
     /// P4a, LLP 1035.005.000 D9).
@@ -515,9 +521,10 @@ pub struct Component {
     /// unless a nearer component's section provides it too. A bare name is
     /// `name = name`; the span is the name's.
     pub provides: Vec<Binding>,
-    /// Whether the component declares `slot`: the nodes indented under a use
-    /// of it fill its `children` node (LLP 1017 P4b).
+    /// Whether the component accepts any slot content.
     pub slot: bool,
+    /// Whether `slot` declares unnamed children, with or without bindings (LLP 1017 P4b).
+    pub unnamed_slot: bool,
     /// Bindings for matching injects in the caller's default fill only.
     pub exposes: Vec<Binding>,
     /// `state` declarations.
@@ -1175,6 +1182,15 @@ pub enum Node {
 }
 
 impl Node {
+    /// A singleton keyed region has no author-visible row variable. Expansion
+    /// can append a fresh suffix to the binder when it renames a child's view.
+    pub(crate) const USE_BINDER: &str = "@componentKey";
+
+    /// Whether this region gives one component call an explicit identity.
+    pub fn is_keyed_use(&self) -> bool {
+        matches!(self, Self::Each { var, .. } if var.starts_with(Self::USE_BINDER))
+    }
+
     /// Where.
     pub fn span(&self) -> Span {
         match self {
@@ -1405,6 +1421,9 @@ impl Expr {
     pub fn span(&self) -> Span {
         self.site().token()
     }
+
+    /// `$` avoids authored names. An `@` prefix would exempt the payload from argument checks.
+    pub const BIND_PARAM: &str = "__bind$";
 
     /// Generated option binders contain `$`, which cannot occur in an authored
     /// identifier. Inlining can append a suffix without losing this distinction.

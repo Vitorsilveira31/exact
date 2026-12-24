@@ -286,10 +286,17 @@ fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
 #[test]
 fn android_links_refuse_missing_canvas_effects() {
     for (style, reason) in [
-        (r#"transition="translate -exact-spring()""#, "translate"),
+        (r#"transition="translate 1s, color 1s""#, "translate"),
+        (
+            r#"transform-origin="top left" scale=1.2 transition="translate 1s""#,
+            "translate",
+        ),
         (r#"transition="all 1s, translate 0s, rotate 0s""#, "opacity"),
         (r#"transition="all 1s, translate 0s, opacity 0s""#, "rotate"),
-        (r#"transition=(on ? "opacity 2s" : "none")"#, "opacity"),
+        (
+            r#"transition=(on ? "opacity 2s steps(2)" : "none")"#,
+            "opacity",
+        ),
         ("transition=timing", "literal"),
         (r#"border-right-style="dashed""#, "solid"),
     ] {
@@ -308,6 +315,28 @@ fn android_links_refuse_missing_canvas_effects() {
             let message = require_presenters(&plan, Some(target)).expect_err(style);
             assert!(message.contains(reason), "{style} received {message}");
         }
+    }
+}
+
+#[test]
+fn android_links_refuse_a_transition_on_a_dragged_photo() {
+    let plan = contract::compile(
+        r#"component App:
+  state width = 0
+  action measure(cw: number, ch: number, pw: number, ph: number):
+    width = cw
+  action place(x: number, y: number, scale: number, vx: number, vy: number, vs: number):
+    width = x
+  view:
+    column overflow="hidden":
+      column id="photo" transition="translate 1s":
+        column transformDragFor="photo" transformgeometry=measure transformrelease=place
+"#,
+    )
+    .unwrap();
+    for target in android_targets() {
+        let message = require_presenters(&plan, Some(target)).unwrap_err();
+        assert!(message.contains("translate"), "{message}");
     }
 }
 
@@ -564,4 +593,146 @@ component Inbox:
         }
     }
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn grouped_header_records_its_named_font_reader() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        header:
+          text "Card"
+        row:
+          text "Amount"
+"#,
+    )
+    .unwrap();
+    let mut named = false;
+    each_uikit_style(&plan, &mut |id, key| {
+        if key == "named font" {
+            let value = exact_core_plan::literal_value(&plan, &plan.binding(id)).unwrap();
+            named |= value.as_str() == Some("-exact-grouped-header-font");
+        }
+    })
+    .unwrap();
+    assert!(named);
+}
+
+#[test]
+fn non_hex_forma_tokens_reach_native_products() {
+    let src = r#"theme:
+  divider="light-dark(oklch(1 0 0 / 50%), oklch(0 0 0))"
+component App:
+  view:
+    view background-color="divider":
+      text "Label" color="divider"
+"#;
+    let mut plan = contract::compile(src).unwrap();
+    let update = |plan: &mut Plan, css: &str| {
+        plan.theme[0].value = exact_plan::StrId(plan.strings.len() as u32);
+        plan.strings.push(css);
+    };
+    let check = |plan: &Plan, pair: [u32; 2]| {
+        let css = plan.str(plan.theme[0].value);
+        for emit in [emit_uikit, emit_appkit] {
+            let links = emit(plan, false, false, true, false).unwrap();
+            assert!(links.contains(&format!("PaintOp::background({pair:?})")));
+            assert!(links.contains(&format!(
+                r#"theme_linked_colour(p, name, &[("divider", {css:?})])"#
+            )));
+            assert!(!links.contains("parse_scalar_open"));
+        }
+        let report = crate::dynamic(StyleColumn::Web)
+            .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
+            .unwrap();
+        assert!(report.missing.is_empty(), "{:?}", report.missing);
+        assert!(!crate::plan_uses_colour_roles(plan));
+    };
+    check(&plan, [0xffffff80, 0x000000ff]);
+    update(&mut plan, "rgba(1, 2, 3, .5)");
+    check(&plan, [0x01020380; 2]);
+    for bad in ["oklch(bad)", "-exact-label", "currentcolor", ""] {
+        update(&mut plan, bad);
+        assert!(emit_uikit(&plan, false, false, true, false)
+            .unwrap_err()
+            .contains("theme.contextual"));
+    }
+}
+
+#[test]
+fn open_colours_link_the_non_hex_palette() {
+    let src = r#"theme:
+  divider="light-dark(oklch(1 0 0 / 50%), oklch(0 0 0))"
+component App:
+  state ink = "divider"
+  action change(next: string):
+    ink = next
+  view:
+    view background-color=ink:
+      text "Label" color=ink
+"#;
+    let plan = contract::compile(src).unwrap();
+    for links in [
+        emit_uikit(&plan, false, false, true, true),
+        emit_appkit(&plan, false, false, true, true),
+        emit_android(&plan),
+    ] {
+        let links = links.unwrap();
+        for operand in ["PaintOp::background", "Set(ColorPair"] {
+            assert!(
+                links.lines().any(|line| line.contains(r#"Some("divider")"#)
+                    && line.contains(&format!("{operand}([4294967168, 255]"))),
+                "{links}"
+            );
+        }
+        assert!(links.contains("parse_scalar_open"));
+    }
+}
+
+#[test]
+fn transparent_theme_text_mounts_in_state_and_regions() {
+    let mut plan = contract::compile(
+        r#"theme:
+  ink="transparent"
+component App:
+  state visible = true
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      text "Always" testId="static" color="ink"
+      if visible:
+        text "Sometimes" testId="region" color="ink"
+"#,
+    )
+    .unwrap();
+    for css in ["transparent", "light-dark(transparent, #112233)"] {
+        plan.theme[0].value = exact_plan::StrId(plan.strings.len() as u32);
+        plan.strings.push(css);
+        let session = crate::boot(&plan, 1, Default::default(), StyleColumn::Ios).unwrap();
+        for key in ["static", "region"] {
+            let id = session.target(key).unwrap();
+            assert_eq!(session.reader().get(id).unwrap().layout.unwrap().color, 0);
+        }
+    }
+}
+
+#[test]
+fn linked_colours_reject_replacements_and_contextual_rows() {
+    let css = "oklch(1 0 0)";
+    for (value, role, slices, expected) in [
+        (css, "", &[][..], Some(css)),
+        ("#ff0000", "", &[], None),
+        ("rgba(1, 2, 3, .5)", "", &[], None),
+        (css, "AccentColor", &[], None),
+        (css, "", &["#112233"], None),
+    ] {
+        let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+        b.theme_token("divider", role, value, 0, slices);
+        let p = b.finish().unwrap();
+        let read = exact_core_plan::theme_linked_colour(&p, "divider", &[("divider", css)]);
+        assert_eq!(read, expected, "{value} {role} {slices:?}");
+    }
 }

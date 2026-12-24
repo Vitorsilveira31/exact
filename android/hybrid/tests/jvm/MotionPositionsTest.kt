@@ -359,16 +359,14 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     wrong[0] = wrong[0].copy(l = wrong[0].l + 1f)
     requireHybridTrue(wrong != cGen.ops) { "recording comparison must detect coordinate/shape divergence" }
 
-    // 6. Publication ordering (LLP 1247.000 D2): images (including empty image list), video,
-    //    gestures, dialogs, fields, commands, splash exit, and canvas update all complete
-    //    BEFORE acknowledgement, and a dialog.show() failure throws before acknowledgement.
+    // LLP 1247.000 D2. Publish the entire scene before acknowledging it, including empty image lists.
     fun runPublishOrder(
         isPosOnly: Boolean,
         hasNativeViews: Boolean,
         throwInDialog: Boolean = false,
     ): List<String> {
         val log = ArrayList<String>()
-        ExactActivity.publishAppliedScene(
+        publishAppliedScene(
             isPosOnly = isPosOnly,
             hasNativeViews = hasNativeViews,
             hasFields = true,
@@ -391,7 +389,7 @@ internal fun testPackedPositionsAndSimpleLeaf() {
         return log
     }
     requireHybridEquals(
-        listOf("placement", "scroll", "images", "video", "gestures", "dialogs", "fields", "commands", "splash", "canvas", "ack"),
+        listOf("placement", "scroll", "images", "gestures", "video", "dialogs", "fields", "commands", "splash", "canvas", "ack"),
         runPublishOrder(isPosOnly = false, hasNativeViews = false),
         "ordinary plain-app publication order (ack after images, video, dialogs, fields, commands, canvas)",
     )
@@ -407,7 +405,7 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     )
     val failedLog = ArrayList<String>()
     requireThrows("dialog.show() failure prevents acknowledgement") {
-        ExactActivity.publishAppliedScene(
+        publishAppliedScene(
             isPosOnly = false,
             hasNativeViews = false,
             hasFields = true,

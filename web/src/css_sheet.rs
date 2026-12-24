@@ -280,6 +280,7 @@ pub(crate) struct Sheet {
     mark: String,
     slot: String,
     finalized: bool,
+    named: bool,
     current_doc: usize,
     index: BTreeMap<Arc<str>, usize>,
     entries: Vec<Entry>,
@@ -505,9 +506,14 @@ impl Sheet {
         }
     }
 
+    /// Lets documents projected again take the classes of the finalized table.
+    pub(crate) fn resume(&mut self) {
+        self.finalized = false;
+    }
+
     pub(crate) fn finalize(&mut self) {
         self.finalized = true;
-        if !self.enabled {
+        if !self.enabled || std::mem::replace(&mut self.named, true) {
             return;
         }
         let mut candidates: Vec<(usize, usize)> = self
@@ -561,7 +567,7 @@ impl Sheet {
         self.entries.iter().map(|e| e.uses).collect()
     }
 
-    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(usize, usize)> {
+    pub(crate) fn diff_uses(&self, prev: &[usize]) -> Vec<(Arc<str>, usize)> {
         if !self.enabled || self.finalized {
             return Vec::new();
         }
@@ -570,19 +576,30 @@ impl Sheet {
             .enumerate()
             .filter_map(|(id, e)| {
                 let before = prev.get(id).copied().unwrap_or(0);
-                (e.uses > before).then_some((id, e.uses - before))
+                (e.uses > before).then(|| (e.css.clone(), e.uses - before))
             })
             .collect()
     }
 
-    pub(crate) fn replay_uses(&mut self, deltas: &[(usize, usize)]) {
+    pub(crate) fn replay_uses(&mut self, deltas: &[(Arc<str>, usize)]) {
         if !self.enabled || self.finalized {
             return;
         }
-        for &(id, count) in deltas {
-            if let Some(entry) = self.entries.get_mut(id) {
-                entry.uses += count;
-                entry.docs.insert(self.current_doc);
+        for (css, count) in deltas {
+            if let Some(&id) = self.index.get(css.as_ref()) {
+                self.entries[id].uses += count;
+                self.entries[id].docs.insert(self.current_doc);
+            } else if *count > 0 {
+                let id = self.entries.len();
+                let mut docs = BTreeSet::new();
+                docs.insert(self.current_doc);
+                self.entries.push(Entry {
+                    css: css.clone(),
+                    uses: *count,
+                    docs,
+                    class_name: None,
+                });
+                self.index.insert(css.clone(), id);
             }
         }
     }

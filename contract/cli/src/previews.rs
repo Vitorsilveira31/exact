@@ -491,10 +491,12 @@ fn build_preview_file(base_file: &File, base_types: Option<&Types>, p: &PreviewD
     let root = Component {
         name: "__PreviewRoot".to_string(),
         props: Vec::new(),
+        binding: None,
         injects: Vec::new(),
         provides,
         exposes: Vec::new(),
         slot: false,
+        unnamed_slot: false,
         states: Vec::new(),
         persist: Vec::new(),
         derives: Vec::new(),
