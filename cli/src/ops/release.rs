@@ -12,6 +12,7 @@ mod sets;
 #[path = "store.rs"]
 mod store;
 mod windows;
+pub(super) use windows::cargo_path;
 mod xcode;
 pub use store::publish;
 
@@ -139,17 +140,23 @@ pub fn setup(request: &Request) -> Outcome {
                         super::linux::probe(kind)?;
                     }
                 }
+                let mut note = None;
                 if platform == ReleasePlatform::Windows {
-                    super::windows::setup()?;
+                    note = super::windows::setup()?;
                 }
-                Ok(mode)
+                Ok((mode, note))
             });
         let row = match readiness {
-            Ok(mode) => {
+            Ok((mode, note)) => {
                 let mode = json!(mode);
                 let tag = mode.as_str().expect("string build mode");
                 lines.push(format!("  {name} ready ({tag})"));
-                json!({ "ready": true, "mode": mode, "remedy": null })
+                let mut row = json!({ "ready": true, "mode": mode, "remedy": null });
+                if let Some(note) = note {
+                    lines.push(format!("    {note}"));
+                    row["note"] = json!(note);
+                }
+                row
             }
             Err(reason) => {
                 lines.push(format!("  {name} unavailable — {reason}"));

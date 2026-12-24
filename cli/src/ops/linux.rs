@@ -218,13 +218,23 @@ pub(super) fn compile_script(
     native: &[String],
     release: bool,
 ) -> Result<Vec<u8>, String> {
+    compile_script_with(calls::compile, map, plan, native, release)
+}
+
+pub(super) fn compile_script_with(
+    compile: impl Fn(&Path, &str, &[String], bool, &PublicEnv) -> Result<Vec<u8>, String>,
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+    native: &[String],
+    release: bool,
+) -> Result<Vec<u8>, String> {
     let sources = calls::partition(exact_core_plan::app_sources(plan), native)?;
     if sources.is_empty() {
         return Err("Linux app.ts needs declared app sources".into());
     }
     let declarations = contract::typescript_exporting(plan, None, native)?;
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-    calls::compile(
+    compile(
         map.compiled_app_root(),
         &declarations,
         &sources,
