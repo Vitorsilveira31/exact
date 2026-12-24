@@ -426,6 +426,7 @@ grow = [
   [205, "A web app can shrink a departing composer independently on each axis while preserving its contents and native hosts with one scale track reject the first unequal stop."],
   [22, "Web pages keep styled menus hidden until opened and omit the rule when the browser already handles visibility."],
   [193, "The static web publisher checks computed image URLs against published assets and routes so an app can catch missing images at build time while keeping working redirects."],
+  [141, "Routed pages keep the first button press through script loading, including browser commands and presses on icons drawn by shared components."],
 ]
 
 [[piece]]
