@@ -355,6 +355,7 @@ final class SessionView: UIView {
     return true
   }
   func open(_ location: String, launching: Bool = false) {}
+  func flushWindowResize() {}
   func dispose() {}
   func exportWindowRestorationActivity() -> NSUserActivity? { nil }
   func restoreWindowActivity(_ activity: NSUserActivity) -> Bool { false }
@@ -721,6 +722,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
 const DISPOSE_HARNESS_SWIFT: &str = r#"
 import UIKit
 
+struct HistoryPops { func removeAll() {} }
+
 enum SceneTable: UInt32 { case dialog = 1, dialogpart = 2, invocation = 3, paint = 4 }
 struct ExactScenePaint {
   var background_light: UInt32 = 0
@@ -733,6 +736,7 @@ struct ExactSceneHeader { var session: UInt64 = 1; var revision: UInt64 = 1; var
 struct ExactSceneEntry { var node: UInt32 = 0; var visit: UInt64 = 0; var outlet: UInt32 = 0 }
 struct ExactSceneMetrics { var width: Float = 0; var height: Float = 0; var baseline: Float = 0 }
 struct ExactSceneTarget { var revision: UInt64 = 1; var node: UInt32 = 1; var generation: UInt32 = 1 }
+struct ExactSceneScrollExtent { var keyboard_dismissal: UInt32 = 0 }
 final class RadioGroups {
   private(set) var disposed = false
   func dispose() { disposed = true }
@@ -1379,3 +1383,13 @@ fn check_simulator_sources(sources: &[&str], success: &str) {
 
 #[path = "audio/playback.rs"]
 mod playback;
+
+#[test]
+fn swipe_actions_follow_the_current_row() {
+    let presenter = concat!(
+        include_str!("../../list-placement/SwipeRow.swift"),
+        include_str!("../../swift/SwipeActions.swift"),
+        include_str!("SwipeReuse.swift"),
+    );
+    check_simulator_probe(presenter, "swipe reuse passed");
+}

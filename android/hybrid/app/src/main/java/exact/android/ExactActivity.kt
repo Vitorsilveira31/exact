@@ -4,7 +4,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -19,8 +18,6 @@ import java.io.FileDescriptor
 import java.io.PrintWriter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-
-internal fun presentationHandler(looper: Looper): Handler = Handler.createAsync(looper)
 
 /**
  * Android Activity hosting the hybrid HWUI canvas and native platform primitives (LLP 1207 Q2).
@@ -562,6 +559,10 @@ open class ExactActivity : HapticActivity() {
             },
         )
         if (FIELD_SCHEME) host.fieldTheme = themeState
+        if (FIELD_COMPOSITION) host.bindCompletions({ task ->
+            checkInputFrame()
+            owner.post(task)
+        }, { sessionHandle }, ::nowMs, ::settleField)
         return host
     }
 
@@ -900,9 +901,6 @@ open class ExactActivity : HapticActivity() {
             backCallbackRegistered = false
         }
     }
-
-    private fun isNightMode(config: Configuration): Boolean =
-        (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private fun requestTheme(nextDark: Boolean, paletteChanged: Boolean) {
         val darkChanged = !VIEWPORT_SCHEME && nextDark != darkMode
@@ -1460,40 +1458,5 @@ open class ExactActivity : HapticActivity() {
             currentText: String,
             nodeText: String,
         ): Boolean = !hasFocus && !composing && currentText != nodeText
-
-        // All presenters must apply the scene before the owner acknowledges it (LLP 1247.000 D2).
-        internal inline fun publishAppliedScene(
-            isPosOnly: Boolean,
-            hasNativeViews: Boolean,
-            hasFields: Boolean,
-            hasCommands: Boolean,
-            commitPlacement: () -> Unit,
-            applyAuthoredScroll: () -> Unit,
-            syncImages: () -> Unit,
-            syncVideo: () -> Unit,
-            syncGestures: () -> Unit,
-            syncDialogs: () -> Unit,
-            syncFields: () -> Unit,
-            applyCommands: () -> Unit,
-            registerSplashExit: () -> Unit,
-            updateCanvas: () -> Unit,
-            finishAndAcknowledge: () -> Unit,
-        ) {
-            if (!isPosOnly) {
-                commitPlacement()
-                applyAuthoredScroll()
-            }
-            syncImages()
-            // The first video projection needs the same translation sample as the canvas.
-            val syncPlain = !isPosOnly && !hasNativeViews
-            if (syncPlain) syncGestures()
-            syncVideo()
-            if (syncPlain) syncDialogs()
-            if (hasFields) syncFields()
-            if (!isPosOnly && hasCommands) applyCommands()
-            registerSplashExit()
-            updateCanvas()
-            finishAndAcknowledge()
-        }
     }
 }

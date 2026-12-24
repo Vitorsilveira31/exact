@@ -68,6 +68,7 @@ pub mod expr;
 mod fetches;
 pub use fetches::{header_secrets, send_using};
 mod fields;
+mod fieldset;
 mod font_axes;
 mod fonts;
 pub mod formats;
@@ -331,6 +332,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
+    narrow_weekdays: bool,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -440,7 +442,7 @@ fn lower_with_sites(
         .iter()
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
-    cx.scene_names = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
+    cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
     let mut l = Lowerer {
         file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
@@ -450,7 +452,7 @@ fn lower_with_sites(
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture, cx.android_target)),
+        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
@@ -521,6 +523,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
+        narrow_weekdays: false,
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -1228,14 +1231,22 @@ impl<'a> Lowerer<'a> {
         let group = parent_tag == Some("dl") && tables::is_div(step.tag);
         let in_dl_group = std::mem::replace(&mut self.in_dl_group, group);
         let route_entry_var = self.route_entry_var.take();
-        let lowered = self.nodes_ordered(
-            step.children.as_ref(),
-            Some(step.id),
-            arm,
-            &mut 0,
+        let mut next = 0;
+        let lowered = fieldset::lower_children(
+            &step.children,
             scope,
-            locals,
-            Some(step.tag),
+            step.group.as_deref(),
+            |nodes, scope| {
+                self.nodes_ordered(
+                    nodes,
+                    Some(step.id),
+                    arm,
+                    &mut next,
+                    scope,
+                    locals,
+                    Some(step.tag),
+                )
+            },
         );
         self.route_entry_var = route_entry_var;
         self.site_parent = site_parent;

@@ -540,6 +540,23 @@ component A:
 6:54 [syntax-resource-for-else] a resource over a list takes no `else`: each element shows its shape's zero until its answer
 ```
 
+### `syntax-local-id`
+
+```contract
+component Entry:
+  derive fieldID = localId("field")
+  action edit:
+    focus(fieldID)
+  view:
+    column:
+      input aria-label="Title"
+      button "Edit" press=edit
+```
+
+```text
+2:20 [syntax-local-id] Bind this localId to one element in this component with `id=fieldID`.
+```
+
 ## Types
 
 ### `type-unknown-name`
@@ -604,7 +621,7 @@ component A:
 ```
 
 ```text
-4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, written as a string literal; given an expression
+4:27 [type-format-style] argument 3 of `formatDate` is one of `"medium"`, `"month-year"`, `"month-day"`, `"iso"`, `"weekday"`, `"weekday-narrow"`, written as a string literal; given an expression
 ```
 
 ### `type-literal-digits`

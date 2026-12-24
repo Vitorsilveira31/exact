@@ -919,6 +919,28 @@ fn decorations_select_the_encoder_and_drawing_paint_together() {
 }
 
 #[test]
+fn caret_selects_the_scope_and_cursor_but_only_a_role_needs_the_palette() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (style, caret, dynamic) in [
+        ("", false, false),
+        (r##" caret-color="#123456""##, true, false),
+        (r#" caret-color="AccentColor""#, true, true),
+    ] {
+        let body = format!(r#"input aria-label="Name"{style}"#);
+        let features = Features::for_plan(&hello_plan(dir.path(), &body));
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        assert_eq!(has("fields/Caret.kt"), caret, "{body}");
+        assert_eq!(has("CaretStub.kt"), !caret, "{body}");
+        assert_eq!(has("colours/ExactDynamicPalette.kt"), dynamic, "{body}");
+        for flag in ["--cfg=exact_caret_color", "--cfg=exact_scene_admission"] {
+            assert_eq!(features.link_flags.contains(&flag), caret, "{body}");
+        }
+    }
+}
+
+#[test]
 fn a_link_selects_inline_geometry_only_inside_the_paragraph() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -1343,4 +1365,36 @@ fn only_a_field_selects_keyboard_motion() {
         assert_eq!(has("FieldSchemeStub.kt"), !scheme);
         assert_eq!(has("fields/FieldScheme.kt"), scheme);
     }
+}
+
+#[test]
+fn source_catalog_selects_the_clock_and_language_list() {
+    let root = crate::workspace().unwrap();
+    let src = root.join(android::KOTLIN);
+    let dir = tempfile::tempdir().unwrap();
+    let file = root.join("semantics/corpus/localized/texts.contract");
+    let app = "component App:\n  view:\n    text \"Hello\"\n";
+    for plan in [
+        contract::compile(app).unwrap(),
+        contract::compile_path_source(&file, app).unwrap(),
+    ] {
+        check_resource_plan(None, &plan).unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&src, dir.path()).unwrap();
+        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+        let localized = plan.locale.is_some();
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_localized"),
+            localized
+        );
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_wall_clock"),
+            localized
+        );
+        assert_eq!(features.jni_map().contains("WallClockNative"), localized);
+        assert_eq!(has("clock/ExactWallClock.kt"), localized);
+        assert_eq!(has("ExactWallClockStub.kt"), !localized);
+        assert_eq!(has("clock/PreferredLanguages.kt"), localized);
+    }
+    assert!(compile_only_classes(&src).any(|name| name == "PreferredLanguagesStubKt"));
 }

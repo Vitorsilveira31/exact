@@ -17,6 +17,8 @@ mod android_url_tests;
 pub use android_url::android_open_url;
 mod appkit;
 pub use appkit::{appkit_presenter_refusals, appkit_scale_keyframes, appkit_workspace_refusal};
+mod decorations;
+pub use decorations::check_uikit_decorations;
 mod development;
 #[cfg(feature = "desktop")]
 mod dynamic_desktop;
@@ -44,7 +46,7 @@ pub use native::{
     emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
     refused_filter, uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps,
     IosArchive, PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal,
-    ProductGaps, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    ProductGaps, ANDROID_STYLES, COMPUTED, FILTER_VALUE, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod post_stream;
@@ -182,6 +184,19 @@ fn selected(enabled: bool, link: &str) -> &str {
     } else {
         "None"
     }
+}
+
+// Keep the CSS parser in the generator. A replacement plan must match
+// the fixed colours that supplied the generated paint operands.
+fn linked_theme(p: &Plan) -> String {
+    if p.theme.is_empty() {
+        return "None".into();
+    }
+    let colours: Vec<_> = exact_core_plan::theme_css_colours(p).collect();
+    if colours.is_empty() {
+        return "Some(exact_core_plan::THEME)".into();
+    }
+    format!("Some(exact_core_plan::ThemeLink {{ colour: |p, name| exact_core_plan::theme_linked_colour(p, name, &{colours:?}), ..exact_core_plan::THEME }})")
 }
 
 fn link_product<const EMIT: bool>(
@@ -421,7 +436,7 @@ fn link_product<const EMIT: bool>(
             )
         }
     };
-    let theme = selected(!p.theme.is_empty(), "Some(exact_core_plan::THEME)");
+    let theme = linked_theme(p);
     use exact_core_plan as plan;
     let (native_mask, property_words) = match native_target.and_then(|t| t.scene_admission) {
         Some(admission) => (
@@ -449,7 +464,12 @@ fn link_product<const EMIT: bool>(
         }
         format!("Some(const {{ &{tables} }})")
     };
+    let decorated;
     let columns = match (columns, panels) {
+        _ if host == AdmissionHost::UIKit && plan::field_decorations(p) => {
+            decorated = decorations::columns(p, panels)?;
+            decorated.as_str()
+        }
         (_, true) => "Some(&exact_core_plan::TAB_COLUMNS)",
         (true, false) => "Some(&exact_core_plan::COLUMNS)",
         _ => "None",
@@ -506,8 +526,6 @@ fn link_product<const EMIT: bool>(
     Ok((out, uses_data, property_mask))
 }
 
-const ANDROID_STYLES: Links = dynamic(StyleColumn::Web);
-
 fn style_entries<const EMIT: bool>(
     p: &Plan,
     used_overflows: &[bool],
@@ -530,6 +548,8 @@ fn style_entries<const EMIT: bool>(
         (record.borrow_mut())(index, key, math)
     };
     let styles = base_links.styles?;
+    let palette =
+        std::cell::LazyCell::new(|| exact_core_plan::theme_css_colours(p).collect::<Vec<_>>());
     let rect_dims = std::cell::LazyCell::new(|| {
         p.nodes
             .iter()
@@ -739,6 +759,7 @@ fn style_entries<const EMIT: bool>(
                         (F::AccentColor, V::Pair(p)) => {
                             format!("accent_color(exact_core_plan::paint::ScopeColor::Pair({p:?}))")
                         }
+                        (F::CaretColor, V::Role(role)) => format!("caret_role({role})"),
                         (F::CaretColor, V::None) => "caret_color(None)".into(),
                         (F::CaretColor, V::Pair(p)) => format!("caret_color(Some({p:?}))"),
                         (F::GlassTint, V::Pair(p)) => format!("glass_tint({p:?})"),
@@ -926,19 +947,28 @@ fn style_entries<const EMIT: bool>(
                     open_numbers = true;
                     record(index, "open number", None)?;
                 }
-                if id == StyleId::TextColor
-                    || matches!(
-                        field,
-                        Some(
-                            F::Background | F::PressBackgroundColor | F::CaretColor | F::Border(_)
-                        )
-                    )
-                    || host == AdmissionHost::AndroidCanvas
-                        && matches!(field, Some(F::Fill | F::Stroke))
-                {
+                let srgb = native::uses_open_srgb(host, id, field);
+                if srgb {
                     open_srgb = true;
                     record(index, "open sRGB", None)?;
-                    style::open_roles(p, &b, parse_fn, &mut arm)?;
+                }
+                let android = host == AdmissionHost::AndroidCanvas;
+                if srgb || android && matches!(field, Some(F::AccentColor | F::GlassTint | F::Tint))
+                {
+                    style::open_roles(p, &b, parse_fn, &mut arm, android)?;
+                }
+                // A token name may come from state or an argument, outside the binding's code.
+                if srgb
+                    || id == StyleId::PlaceholderColor
+                    || matches!(
+                        field,
+                        Some(F::Fill | F::Stroke | F::Tint | F::AccentColor | F::GlassTint)
+                    )
+                {
+                    for &(name, _) in palette.iter() {
+                        let value = Value::str(name);
+                        arm(&value, parse_fn(p, &b, &value)?)?;
+                    }
                 }
                 if native::supports_open_paint(host, id, field) {
                     // Identical alternatives also reach the open reader. Resolve border
