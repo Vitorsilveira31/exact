@@ -167,11 +167,19 @@ the watch reads it. watchOS delivers the latest value, also after the watch app 
 the first save on the phone, the watch shows its own initial value. The states together hold at
 most 60,000 bytes. An update can arrive at any time, so copy a value that must stay the same.
 
+A timer runs while the watch app is open. watchOS suspends the app some time after the wrist drops,
+and a timer that missed ticks fires once when the app wakes. For a rest or a countdown, save the
+Unix time at which it ends in a `persist` state, as the example does. After a sleep or a launch it
+then ends at the first tick past that time. watchOS plays no haptic while the app is inactive or in
+the background, so `haptic(kind)` waits until the app is active again.
+`"success"`, `"warning"` and `"error"` play the watchOS success, notification and failure haptics.
+Every other kind plays a click.
+
 The [workout example](../../host/trials/watchos/workout/) reads the same `routine.json` at
 build time in both entries. The phone computes the total in TypeScript and can add reps, which
 it sends. The watch advances through the rep targets on each Done press and keeps the targets that
-a workout started with. A watch call to an app source in a TypeScript project fails the build with
-the source name. The trial has no timers or haptics.
+a workout started with. Between two sets it counts down a 60-second rest and plays a haptic at the
+end. A watch call to an app source in a TypeScript project fails the build with the source name.
 
 From the checkout root on an Apple silicon Mac with Xcode, Python 3 and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools), build the simulator pair with

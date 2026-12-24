@@ -41,6 +41,7 @@ const SCRIPT_END: &str = "})();</script>";
 fn runtime(
     library: Option<&str>,
     enabled: &str,
+    arrow: &str,
     mouse: bool,
     drawings: Pressed,
     checkbox: bool,
@@ -145,7 +146,7 @@ fn runtime(
             "{change}}}}};",
             "r.removeEventListener('click',door,true);door.held=null;",
             "{rewind}{after}{redrawn}{early}",
-            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled})n.{click};}}",
+            "let last{initial};for(const[n,values{event}]of held){{{unclicked}put(values,last);last=values;{send}{closed}if(n.isConnected&&r.contains(n){enabled}){arrow}n.{click};}}",
             "if(last)put(now,last);{finish}}},error=>{{regionOpening=null;throw error;}});}}"
         ),
         finish = finish,
@@ -156,7 +157,8 @@ fn runtime(
             media,
             "const early=r._media;r._media=null;for(const[,send]of early??[])send();"
         ),
-        event = pick(mouse || media, ",e"),
+        event = pick(mouse || media || !arrow.is_empty(), ",e"),
+        arrow = arrow,
         // The activation can draw an icon again, under the same parent. The new icon has the
         // printed one's key with a prefix.
         // Find it before a media event or a press can change the image again.
@@ -238,7 +240,7 @@ pub(crate) fn tab_panel_active_expr(
 fn boot(
     runtime: &str,
     routes: &[(&str, &str)],
-    mouse: bool,
+    keep_event: bool,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -252,13 +254,13 @@ fn boot(
     let runtime = resource::quote(runtime);
     let open =
         format!("Promise.all([import({runtime}){imports}]).then(([m])=>m.default(s,{names},d))");
-    capture("", &open, mouse, drawings, cold, markup)
+    capture("", &open, keep_event, drawings, cold, markup)
 }
 
 fn capture(
     setup: &str,
     open: &str,
-    mouse: bool,
+    keep_event: bool,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -305,7 +307,7 @@ fn capture(
             "const t=e.target,a=t.click?t.matches('img')&&t:t.closest('svg[data-k]'),n=a&&a.closest('button,[role]:not([role=img])')||a||t;"
         ),
         pressed = if drawings.fallback { "n" } else { "e.target" },
-        event = match (drawings.redrawn, mouse) {
+        event = match (drawings.redrawn, keep_event) {
             (true, _) => ",e,n.parentNode",
             (_, true) => ",e",
             _ => "",
@@ -338,7 +340,7 @@ fn shell_boot(
     runtime: &str,
     manifest: &str,
     codec: &str,
-    mouse: bool,
+    keep_event: bool,
     drawings: Pressed,
     cold: ColdControls,
     markup: &[u8],
@@ -367,7 +369,7 @@ fn shell_boot(
         "return Promise.all([import(regionContinuation),...names.map(n=>import(regionPaths[n]))])",
         ".then(([m])=>m.default(s,names,d,regionPaths))})"
     );
-    capture(&setup, open, mouse, drawings, cold, markup)
+    capture(&setup, open, keep_event, drawings, cold, markup)
 }
 
 /// The routes a cold entry of `route` stands on, itself first: its parents, and the root under
@@ -624,6 +626,7 @@ pub(crate) fn split(
             enabled,
             mouse && !plan.disabled_fieldsets().is_empty(),
         ),
+        plan.facts.tab_keys.replay_arrow(),
         mouse,
         drawings,
         checkbox,
@@ -699,12 +702,13 @@ pub(crate) fn split(
             }
         }
         let markup = &html[..range.start];
+        let keep_event = mouse || plan.facts.tab_keys.menus();
         let boot = if let Some(codec) = &census.shell_codec {
             shell_boot(
-                plan, &runtime, &manifest, codec, mouse, drawings, cold, markup,
+                plan, &runtime, &manifest, codec, keep_event, drawings, cold, markup,
             )
         } else {
-            boot(&runtime, &routes, mouse, drawings, cold, markup)
+            boot(&runtime, &routes, keep_event, drawings, cold, markup)
         };
         map.attach(import_map, &file, range.start);
         html.splice(range, map.markup.bytes().chain(boot.bytes()));
