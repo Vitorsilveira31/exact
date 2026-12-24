@@ -1297,12 +1297,7 @@ pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     for r in &plan.resources {
         codes.extend(resource_inputs(plan, r));
     }
-    codes.extend(
-        plan.mutations
-            .iter()
-            .filter_map(|m| m.then)
-            .map(|id| plan.action(id).body),
-    );
+    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1339,6 +1334,9 @@ pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let mut bodies = handler_roots(plan, |_| true);
         bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
+        if !plan.mutation_failures.is_empty() {
+            bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+        }
         stores(plan, bodies, false)
     })
 }
@@ -1352,7 +1350,10 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
             } else if mutations && i.op == Opcode::Send {
                 let row = &plan.mutations[i.args[0] as usize];
                 slots.insert(row.slot.0);
-                pending.extend(row.then.map(|id| plan.action(id).body));
+                pending.extend(
+                    plan.mutation_arms(i.args[0] as usize)
+                        .map(|id| plan.action(id).body),
+                );
             }
         }
     });
@@ -1420,12 +1421,31 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
     if plan.regions.is_empty() || !can_hold_focus(plan) {
         return false;
     }
-    let inputs = plan
-        .regions
+    let mut changes = false;
+    view_inputs(plan, placement(plan), false, |op, id| match op {
+        Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
+        op => changes |= reads_request_state(op),
+    });
+    changes
+}
+
+pub(crate) fn placement(plan: &Plan) -> Vec<Code> {
+    plan.regions
         .iter()
         .filter(|r| crate::regions::included(plan, r.parent, r.arm))
         .flat_map(|r| [r.subject, r.key])
-        .collect();
+        .collect()
+}
+
+pub(crate) fn view_inputs(
+    plan: &Plan,
+    inputs: Vec<Code>,
+    initializers: bool,
+    mut read: impl FnMut(Opcode, u32),
+) {
+    if inputs.is_empty() {
+        return;
+    }
     // A shared component's prop reads the corresponding argument at each call.
     let mut args = BTreeMap::<_, Vec<_>>::new();
     for site in &plan.component_uses {
@@ -1436,18 +1456,19 @@ pub(crate) fn focus_placement(plan: &Plan) -> bool {
             }
         }
     }
-    let mut changes = false;
     visit(plan, inputs, |ops, pending| {
         for op in ops {
             let id = op.args[0] as u32;
             match op.op {
                 Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
-                Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
-                op => changes |= reads_request_state(op),
+                Opcode::LoadSlot if initializers => {
+                    read(op.op, id);
+                    pending.push(plan.slots[id as usize].init);
+                }
+                op => read(op, id),
             }
         }
     });
-    changes
 }
 
 // A static document settles its own route. Live navigation has a separate runtime.

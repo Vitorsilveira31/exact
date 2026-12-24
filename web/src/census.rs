@@ -53,6 +53,8 @@ pub(crate) struct Census {
     /// Every document's activation runs as a route module its inline boot opens
     /// (LLP 1191 D2.3, the data split).
     pub(crate) data_regions: bool,
+    /// A split client shell shares the opening URL reader with its activation.
+    pub(crate) shell_codec: Option<String>,
     /// A route module hands the loader a continuation after preparing its first view.
     pub(crate) cooperative_boot: bool,
     /// What the early input and media events of each document of a data split need.

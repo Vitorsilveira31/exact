@@ -335,8 +335,11 @@ fn prepare_for(
         )
     };
     let mut result = prepare(census, cold_entries);
-    if census.literal_regions
-        && (result.is_err() || census.regions.is_none() || !census.refusals.is_empty())
+    // A shell with no large route views keeps the ordinary cached script, byte for byte.
+    let unsplit_shell = result.is_ok() && census.shell_codec.is_some() && census.regions.is_none();
+    if unsplit_shell
+        || census.literal_regions
+            && (result.is_err() || census.regions.is_none() || !census.refusals.is_empty())
     {
         // The deferred draft has no publication effects. Re-emit through the
         // full session with a fresh census so a refusal cannot change its bytes.
@@ -363,7 +366,7 @@ fn prepare_for(
             census.scan_route_patterns = previous.scan_route_patterns;
         }
         result = prepare(census, ColdEntries::Full);
-        if let Ok(prepared) = &mut result {
+        if let (Ok(prepared), false) = (&mut result, unsplit_shell) {
             prepared.warnings.push(Diagnostic::new(
                 diagnostic::REGION_FALLBACK,
                 format!("The full route session is published because the cold emission was refused. {reason}"),
@@ -443,12 +446,6 @@ fn prepare_inner(
         .into());
     }
     let manifest = &admitted.json;
-    if !compiled.mutation_failures.is_empty() {
-        return Err(invalid(
-            "Static web cannot run a mutation's `on failed(e)` handler",
-            "For a web build, use `failed(m)` to display the latest failure and offer a retry button",
-        ));
-    }
     admission::authored_account(manifest)?;
     census.edit_scheme = match manifest["userInterfaceStyle"].as_str() {
         Some("light") => "light",
@@ -641,6 +638,7 @@ fn prepare_inner(
         });
     }
     let standalone = options.fragment.is_none() && census.embed.is_none();
+    routes::slide::admit(&plan, standalone)?;
     let collected = assets::collect(
         &plan,
         app,
@@ -919,7 +917,9 @@ fn prepare_inner(
     plan.facts.authored_tab_keys.clone_from(&all_tabs.authored);
     let client_shell = plan.facts.route_options.client_shell;
     // Live readers use a per-document policy. Split regions require a separate module policy.
-    let can_split = !client_shell && !plan.facts.replies.enabled();
+    let can_split = !matches!(cold_entries, ColdEntries::Full)
+        && !client_shell
+        && !plan.facts.replies.enabled();
     let standalone = options.fragment.is_none() && census.embed.is_none();
     let cache_session =
         client_shell && standalone && !options.development && !plan.facts.replies.enabled();
@@ -952,7 +952,9 @@ fn prepare_inner(
     census.tx_split = tx_split;
     let release_single_session = tx_opt::release_single_session(&plan, options, census, tx_split);
     let account = admission::auth::declared(&plan);
-    census.data_regions = full_documents
+    let split_shell =
+        cache_session && snapshot.is_none() && !uses_sdui && !routes::split::selected(&plan);
+    census.data_regions = (full_documents || split_shell)
         && !account
         && drawing::Drawings::can_share_data(&plan)
         && routed
@@ -1076,7 +1078,8 @@ fn prepare_inner(
         &mut files,
         &mut activations,
     )?;
-    if cache_session {
+    if cache_session && census.shell_codec.is_none() {
+        census.data_regions = false;
         output::cache_session(&mut files, &activations);
     }
     let document_statuses = head::apply_statuses(&mut files, statuses)

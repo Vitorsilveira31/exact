@@ -1237,6 +1237,11 @@ fn the_command_line_and_the_script_refuse_what_they_cannot_read() {
     assert!(held::script("9 draw 1\n3 draw 1")
         .unwrap_err()
         .contains("order lines by tick"));
+    assert_eq!(
+        held::script("3 args 0F").unwrap(),
+        [(3, held::Line::Args(vec![15]))]
+    );
+    assert!(held::script("3 args +F").unwrap_err().contains("line 1"));
     let script = held::script("# a comment\n0 size 200x100 2\n4 pointer 10 20 down # pixels\n5 focus lost\n6 button MouseLeft up").unwrap();
     assert_eq!(script.len(), 4);
     assert_eq!(
@@ -1258,6 +1263,24 @@ fn a_script_refuses_a_key_no_binding_can_name() {
         let refused =
             format!("script line 3: `0 {step}` refused; fix: use a case-sensitive key code");
         assert!(why.starts_with(&refused) && why.contains("`KeyA`"), "{why}");
+    }
+}
+
+#[test]
+fn a_script_refuses_travel_before_any_lock_line() {
+    for step in ["motion 40 0", "wheel 0 0.75"] {
+        let why = held::script(&format!(
+            "0 key KeyD down\n# look right\n5 {step}\n5 lock granted"
+        ))
+        .unwrap_err();
+        assert!(why.starts_with(&format!("script line 3: `5 {step}` does nothing")));
+        assert!(
+            why.contains("fix: write `5 lock granted` before it"),
+            "{why}"
+        );
+        for lock in ["lock granted", "lock lost"] {
+            assert!(held::script(&format!("5 {lock}\n5 {step}")).is_ok());
+        }
     }
 }
 

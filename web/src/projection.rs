@@ -5,11 +5,11 @@ use crate::{
     events::Template,
     grouped, provenance,
 };
-use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Row};
+use exact_core_engine::style_snapshot::SsrOccurrence::{Component, Fill, Row};
 use exact_core_engine::{project_static_snapshot_at, DevStyleSnapshot, SsrInstanceStep, SsrNode};
 use exact_diag::{Diagnostic, Range};
 use exact_kernel_style::{NodeType, PropId, StyleId};
-use exact_plan::{ArmsId, NodesId};
+use exact_plan::{ArmsId, NodesId, RegionKind::Each};
 use exact_plan_analysis::viewport_reads::Reads;
 use std::{collections::BTreeMap, path::Path};
 #[cfg(test)]
@@ -20,6 +20,8 @@ pub(crate) mod nodes;
 #[cfg(test)]
 #[path = "nodes_tests.rs"]
 mod nodes_tests;
+#[path = "painted_reads.rs"]
+mod painted_reads;
 #[path = "props.rs"]
 pub(crate) mod props;
 #[path = "styles.rs"]
@@ -28,6 +30,7 @@ pub(crate) mod styles;
 #[path = "styles_tests.rs"]
 mod styles_tests;
 pub(crate) use crate::sanitize::escape;
+use painted_reads::{mounted_live_style_choice, painted_viewport_reads};
 
 // The input keeps its place in the parent layout unless its form is itself a split pane.
 pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";
@@ -40,7 +43,7 @@ pub(crate) struct Page {
     pub app_head: String,
     pub activation: String,
     pub activation_view: Option<std::ops::Range<usize>>,
-    /// A route module binds its root through `regionScript` instead of `document.currentScript`.
+    /// The data split passes the document root to the route module.
     pub activation_module: bool,
     pub edit_activation: Option<String>,
     pub region_edits: Vec<crate::regions::Edit>,
@@ -66,6 +69,8 @@ pub(crate) struct Page {
     pub(crate) has_inline_script: bool,
     pub(crate) press_haptic: bool,
     pub(crate) window_baked: bool,
+    /// At least one published component or list row still needs its instance key.
+    pub(crate) stamp_keys: bool,
     pub viewport_reads: Option<Reads>,
     pub autofocus: bool,
     pub root_height: bool,
@@ -516,82 +521,6 @@ pub(crate) fn project_plan<'p>(
     Ok(page)
 }
 
-fn painted_viewport_reads(plan: &crate::plan::Plan, runner: &DevStyleSnapshot) -> Reads {
-    use std::collections::BTreeSet;
-
-    let mut sites = BTreeSet::new();
-    let mut arms = BTreeSet::new();
-    for (_, site, path) in runner.view_sites_all() {
-        sites.insert(site);
-        arms.extend(path.into_iter().filter_map(|step| match step {
-            SsrInstanceStep::Row { region, .. } => plan.region(region).arms.iter().next(),
-            SsrInstanceStep::Arm { region, arm } => {
-                arm.and_then(|index| plan.region(region).arms.iter().nth(index))
-            }
-        }));
-    }
-    for &(region, idx, _) in runner.active_regions() {
-        if let Some(arm) = plan.region(region).arms.iter().nth(idx) {
-            arms.insert(arm);
-        }
-    }
-    let mut codes = Vec::new();
-    // Handler bodies and arguments run at dispatch. The live subscription still uses the full plan.
-    for site in &sites {
-        let node = plan.node(*site);
-        codes.extend(crate::plan::bindings(plan, &node).map(|b| b.expr));
-    }
-    // The subject still decides membership for an empty list at a mounted site.
-    for region in &plan.regions {
-        if region.parent.is_none_or(|site| sites.contains(&site))
-            && region.arm.is_none_or(|arm| arms.contains(&arm))
-        {
-            codes.push(region.subject);
-            if region.arms.iter().any(|arm| arms.contains(&arm)) {
-                codes.push(region.key);
-            }
-        }
-    }
-    let mut slots = BTreeSet::new();
-    let mut resources = BTreeSet::new();
-    crate::active::visit(plan, codes.clone(), |ops, pending| {
-        for i in ops {
-            if i.op == exact_plan::Opcode::LoadSlot && slots.insert(i.args[0]) {
-                let init = plan.slots[i.args[0] as usize].init;
-                pending.push(init);
-                codes.push(init);
-            }
-            // The walk already follows gates. Count them as independent reads too.
-            if crate::active::uses_resource(i.op) && resources.insert(i.args[0]) {
-                let gate = plan.resources[i.args[0] as usize].gate;
-                codes.extend(gate.iter().map(|a| plan.arg(a).expr));
-            }
-        }
-    });
-    Reads::of_codes(plan, &codes, &[])
-}
-
-fn mounted_live_style_choice(
-    node: SsrNode<'_>,
-    runner: &DevStyleSnapshot,
-    plan: &crate::plan::Plan,
-) -> bool {
-    if node.node_type == NodeType::Head
-        || node.node_type == NodeType::List && node.props.bool(PropId::Virtualized) == Some(true)
-    {
-        // The live projection omits head nodes and substitutes a window mount for the list.
-        return false;
-    }
-    runner.view_site(node.id).is_some_and(|site| {
-        plan.node(site)
-            .bindings
-            .iter()
-            .any(|id| crate::bindings::styles::live_choice(plan, &plan.binding(id)))
-    }) || node
-        .child_nodes()
-        .any(|child| mounted_live_style_choice(child, runner, plan))
-}
-
 fn emit(
     node: SsrNode<'_>,
     index: usize,
@@ -713,18 +642,22 @@ fn open(
     let occurrences = || runner.view_occurrences(node.id);
     let suffix = if plan.facts.variable_address {
         // Match the qualified paths from component factories and keyed loops.
-        let step = |part| match part {
-            Component(id) => format!(r#"["u",{}]"#, id.0),
-            Row(region, key, ordinal) => {
-                let key = crate::resource::row_key(key);
-                serde_json::to_string(&(region.0, format!("{key}:{ordinal}"))).unwrap()
-            }
-        };
-        let path = crate::resource::comma(occurrences().map(step));
+        let path = crate::resource::comma(
+            occurrences().filter_map(|step| crate::component_factories::qualified_step(plan, step)),
+        );
         optional(!path.is_empty(), || escape(&format!("[{path}]")))
     } else if *resource_keys {
-        escape(&crate::resource::row_suffix(plan, occurrences()))
+        escape(&crate::resource::row_suffix(
+            plan,
+            String::new(),
+            occurrences(),
+        ))
     } else {
+        // The documents of a development app with routes and keyed content all remove the script
+        // before they count rows, so the scripts stay equal and can share one file.
+        let alike = plan.facts.development && plan.router.is_some();
+        let any = || !plan.component_uses.is_empty() || plan.regions.iter().any(|r| r.kind == Each);
+        page.stamp_keys |= *live && (alike && any() || occurrences().next().is_some());
         String::new()
     };
     let live_key = |prefix: char| {
@@ -1431,7 +1364,7 @@ fn emit_window(
             .rev()
             .find_map(|step| match step {
                 Row(_, key, _) => Some(crate::resource::row_key(key)),
-                Component(_) => None,
+                Component(_) | Fill(..) => None,
             })
             .ok_or_else(|| unsupported("A baked row needs its item key"))?;
         let ordinal = occurrences.entry(key.clone()).or_insert(0);

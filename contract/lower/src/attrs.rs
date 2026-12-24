@@ -649,6 +649,11 @@ impl Lowerer<'_> {
             }
             tags::AttrTarget::Prop(prop) => {
                 use exact_kernel_style::PropId;
+                if tag == "textarea" && prop == PropId::KeyboardDismissMode {
+                    if let Some(sites) = &mut self.sites {
+                        sites.textarea_dismissal.get_or_insert(a.span);
+                    }
+                }
                 if prop == PropId::LiftInset {
                     let Some((inset, radius)) = lift_geometry(a) else {
                         return err(

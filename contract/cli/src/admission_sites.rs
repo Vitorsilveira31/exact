@@ -55,6 +55,12 @@ impl SourceMap {
                 Plan::SPLIT_REMEDY.into(),
             ));
         }
+        if let Some(span) = sites.textarea_dismissal.filter(|_| target != "ios") {
+            errors.push(refusal(
+                "lower-attr-tag", span,
+                format!("`{target}` cannot dismiss the keyboard by dragging a `textarea`. Omit `keyboardDismissMode`. To dismiss explicitly, call `blur()` from a Done button."),
+            ));
+        }
         if target == "web" {
             return errors
                 .pop()
