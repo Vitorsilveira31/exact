@@ -223,7 +223,8 @@ impl Library {
             cargo.arg("--locked");
         }
         let libraries = stage.join("libraries.txt");
-        cargo.arg("--").arg(format!(
+        // Put the provider's own code in one member. The calls need it, so `isolate` takes it all.
+        cargo.args(["--", "-Ccodegen-units=1"]).arg(format!(
             "--print=native-static-libs={}",
             libraries.display()
         ));
@@ -399,7 +400,7 @@ fn keep(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// The app and each library have their own Rust standard library. Take the members that the four
-/// calls need, and hide every other name.
+/// calls need or that Rust marks, and hide every other name.
 #[cfg(target_os = "macos")]
 fn isolate(
     archive: &Path,
@@ -412,6 +413,13 @@ fn isolate(
     let mut select = vec!["-exported_symbol", UNWINDER];
     for call in &calls {
         select.extend(["-u", call, "-exported_symbol", call]);
+    }
+    // A program keeps these although no code names them, such as a function that runs as it opens.
+    // With `-force_load` instead, the app could not drop the unused code of the standard library.
+    let names = world::xcrun(&["nm", "-gUm", "--no-llvm-bc"], &[archive]);
+    let names = names.map_err(|e| e.to_string())?;
+    for line in names.lines().filter(|n| n.contains("[no dead strip]")) {
+        select.extend(["-u", line.rsplit(' ').next().unwrap_or_default()]);
     }
     world::prelink(archive, target, Some(minimum), &select, object).map_err(|e| e.to_string())?;
     let mut bytes = fs::read(object).map_err(|e| format!("{}: {e}", object.display()))?;

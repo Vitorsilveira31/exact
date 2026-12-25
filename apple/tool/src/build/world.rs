@@ -578,7 +578,7 @@ fn ld_r_args(
     args
 }
 
-fn xcrun(args: &[impl AsRef<std::ffi::OsStr>], paths: &[&Path]) -> Result<String> {
+pub(super) fn xcrun(args: &[impl AsRef<std::ffi::OsStr>], paths: &[&Path]) -> Result<String> {
     let tool = args[0].as_ref();
     let output = crate::tool_command("xcrun")
         .args(args)

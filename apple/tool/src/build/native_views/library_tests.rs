@@ -572,6 +572,49 @@ fn a_dependency_generates_code_from_its_own_files() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn an_app_keeps_what_rust_runs_as_it_opens() {
+    let app = tempfile::tempdir().unwrap();
+    let app = app.path();
+    // No code names the function of the crate, nor the one of the provider's own module.
+    let opens = "extern \"C\" fn open() { println!(\"opened\"); }
+#[used]
+#[unsafe(link_section = \"__DATA,__mod_init_func\")]
+static OPEN: extern \"C\" fn() = open;
+";
+    let manifest = package("notes")
+        + "[dependencies]\nwords = { path = \"../../../words\" }\n\
+           [profile.release]\ncodegen-units = 16\n";
+    let lock = format!(
+        "version = 4\n{}dependencies = [\"words\"]\n{}",
+        locked("notes"),
+        locked("words")
+    );
+    write(
+        app,
+        &[
+            ("modules/notes/rust/Cargo.toml", &manifest),
+            ("modules/notes/rust/Cargo.lock", &lock),
+            ("modules/notes/rust/opens.rs", opens),
+            ("words/Cargo.toml", &package("words")),
+            ("words/src/lib.rs", opens),
+            ("host.c", "int main(void) { return 0; }"),
+        ],
+    );
+    let provider = format!("mod opens;\nuse words as _;\n{PROVIDER}");
+    let library = library(app, "notes", &provider);
+    let target = "aarch64-apple-darwin";
+    let (archive, libraries) = library.archive("LocalNotes", app, target, "13.0").unwrap();
+    let path = |name: &str| app.join(name).display().to_string();
+    isolate(&archive, target, "13.0", "LocalNotes", &app.join("notes.o")).unwrap();
+    let mut args = strings(&["clang", "-Wl,-dead_strip", "-o", &path("host")]);
+    args.extend([path("host.c"), path("notes.o")]);
+    args.extend(libraries);
+    crate::run("xcrun", &args).unwrap();
+    assert_eq!(crate::run(&path("host"), &[]).unwrap(), "opened\nopened");
+}
+
 #[test]
 fn the_app_names_no_folder_of_the_developer() {
     let app = tempfile::tempdir().unwrap();

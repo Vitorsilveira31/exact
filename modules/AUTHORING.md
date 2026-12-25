@@ -889,15 +889,16 @@ impl Operations for Provider {
 }
 ```
 
-To use other crates, add a `Cargo.toml` and its `Cargo.lock` to `rust/`.
-A dependency can name one of the app’s own crates by `path`. Keep that
-crate in a folder of its own, because a change to a file there requires a
-new [native release](#check-an-update). The build compiles the provider as a
-static library, with the dependencies, features, patches and
-`[profile.release]` settings of its manifest. It ignores the `rustflags`,
-the compiler and the wrappers of a Cargo configuration. It refuses a build
-script in the provider’s own package, vendored crates, and a local crate
-that only a Cargo configuration names or only a downloaded crate uses.
+To use other crates, add a `Cargo.toml` and its `Cargo.lock` to `rust/`. A
+dependency can name one of the app’s own crates by `path`. Keep that crate
+in a folder of its own, because a change to a file there requires a new
+[native release](#check-an-update). The build compiles the provider as a
+static library in one codegen unit, with the dependencies, features,
+patches and `[profile.release]` settings of its manifest. It ignores the
+`rustflags`, the compiler and the wrappers of a Cargo configuration. It
+refuses a build script in the provider’s own package, vendored crates, and
+a local crate that only a Cargo configuration names or only a downloaded
+crate uses.
 
 The provider and its crates compile without your environment variables, such
 as `RUSTFLAGS` or one that `env!` names. Put a value that they need in the
@@ -927,6 +928,7 @@ streams, published values and `present` operations need Swift. The build needs
 [Rust](https://rustup.rs) and the target `aarch64-apple-ios`, or
 `aarch64-apple-ios-sim` for the simulator. Each module in Rust brings its
 own copy of the standard library, so keep related operations in one module.
+Two modules cannot use the same distributed slice, as in `linkme`.
 `exact dev ios` watches the app’s folder. Press `r` after an edit in a crate
 outside it.
 
