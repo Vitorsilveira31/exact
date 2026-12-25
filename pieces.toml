@@ -3208,6 +3208,7 @@ grow = [
   [8, "A macOS Origin app names the file input that it cannot serve."],
   [5, "A reader can select and copy a text on Android. The canvas draws its texts itself, so the word under the finger, the handles, the highlight and the menu need their own code. Only an app with a selectable text carries it."],
   [17, "The core admits the player events of a video and an audio on Android, and tells the host which players the app listens to."],
+  [3, "The check of an app without a video or an audio leaves the player events out on Android."],
 ]
 
 [[piece]]
