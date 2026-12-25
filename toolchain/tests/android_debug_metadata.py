@@ -67,8 +67,10 @@ class AndroidDebugMetadata:
     def test_play_carries_the_library_of_each_module_in_rust(self):
         root, meta = self.prepared("android")
         raw, proto, key = self.root / "raw", self.root / "resources.apk", "libexact_module_my_notes"
-        library = f"lib/arm64-v8a/{key}.so"
-        inputs = {"dex/classes.dex": b"dex"}
+        library, archive = f"lib/arm64-v8a/{key}.so", "lib/arm64-v8a/librender.so"
+        # The app also has an approved library of an Android archive, which has no symbols.
+        inputs = {"dex/classes.dex": b"dex", archive: b"render"}
+        keep = json.dumps(["digest", [], [], {"librender.so": release.digest(b"render")}])
         for lib, code in ((release.LIB, b"host"), (library, b"notes")):
             inputs.update({lib: code, "unstripped/" + Path(lib).name: code + b"-debug", release.debug_path(lib): b"lines"})
         for name, data in inputs.items():
@@ -77,6 +79,8 @@ class AndroidDebugMetadata:
         with ZipFile(proto, "w") as z:
             for name in ("AndroidManifest.xml", "resources.pb", "assets/app.plan"):
                 z.writestr(name, b"plan")
+            z.writestr("assets/ExactKeep.json", keep)
+            z.writestr("assets/ExactModules.json", b"release")
 
         def elf(data, symbols):
             self.assertEqual(symbols, data.endswith(b"-debug"))
@@ -86,6 +90,8 @@ class AndroidDebugMetadata:
         with patch.object(release, "elf", elf), patch.object(release, "check_debug_metadata"):
             worker.write_module(raw, proto, root, meta)
             self.assertEqual(self.preview(root, meta)[key], "c" * 40)
+            with ZipFile(root / "base.zip") as z:
+                self.assertEqual(z.read(archive), b"render")
             with self.assertRaisesRegex(ValueError, "plan or native"):
                 self.preview(root, dict(meta, **{key: "d" * 40}))
             with self.assertRaisesRegex(ValueError, key):
