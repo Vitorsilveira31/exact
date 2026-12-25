@@ -49,8 +49,10 @@ private class Session(name: String) {
 
     fun fail(how: String) = call("fail") { list(listOf(how), 1) { record(1) { text(it) } } }
 
-    fun close() {
+    /** The host closes the session's services before its calls. */
+    fun close(between: () -> Unit = {}) {
         context.close()
+        between()
         leases.forEach { it.close() }
     }
 
@@ -113,8 +115,12 @@ private fun aCancelledCallLeavesTheThreadToTheNext() {
     check(running.bytes().contentEquals(byteArrayOf(3)))
     check(waiting.map { it.number() } == (1..31).map { it.toDouble() })
 
-    session.call("wait")
-    session.close()
+    val last = session.call("wait")
+    val behind = session.call("count")
+    session.close {
+        last.lease.close()
+        check(behind.declined()) { "a waiting call ran after its session closed" }
+    }
     check(session.counted() == "31") { "the provider outlived its session" }
     check(session.call("count").declined()) { "a closed session answered" }
 }

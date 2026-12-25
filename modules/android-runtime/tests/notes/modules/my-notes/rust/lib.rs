@@ -1,4 +1,4 @@
-use super::api::{Context, FailArgs, KeepArgs, Note, Operations};
+use super::api::{Context, CountArgs, FailArgs, KeepArgs, Note, Operations, WaitArgs};
 use std::{fs, path::PathBuf};
 
 #[derive(Default)]
@@ -26,12 +26,12 @@ impl Operations for Provider {
         })
     }
 
-    fn count(&mut self, _: &Context) -> Result<f64, String> {
+    fn count(&mut self, _: &Context, _: CountArgs) -> Result<f64, String> {
         self.calls += 1;
         Ok(self.calls.into())
     }
 
-    fn wait(&mut self, context: &Context) -> Result<(), String> {
+    fn wait(&mut self, context: &Context, _: WaitArgs) -> Result<(), String> {
         self.open(context)?;
         fs::write(self.folder.join("waits"), "").map_err(|e| e.to_string())?;
         while !context.cancelled() {

@@ -57,6 +57,11 @@ unsafe extern "system" fn invoke(
     }
 }
 
+#[unsafe(export_name = "ModuleClass_cancel")]
+unsafe extern "system" fn cancel(env: Env, _: Object, cancelled: Object) {
+    unsafe { native::cancel(env, cancelled) }
+}
+
 #[unsafe(export_name = "ModuleClass_free")]
 unsafe extern "system" fn free(_: Env, _: Object, provider: i64) {
     unsafe { native::free::<api::Provider>(provider) }
@@ -106,6 +111,7 @@ internal class RustProvider : exact.android.app.RustModule(\"{slug}\") {{
     external override fun invoke(
         provider: Long, operation: ByteArray, arguments: ByteArray, cancelled: ByteBuffer,
     ): ByteArray?
+    external override fun cancel(cancelled: ByteBuffer)
     external override fun free(provider: Long)
 }}
 
@@ -221,7 +227,7 @@ pub(crate) fn check_libraries(
         let library = entries[&*entry];
         check_platform_needed(&entry, &tools.needed(&entry, library)?)?;
         let exports = tools.exported(&entry, library)?;
-        for call in ["open", "invoke", "free"] {
+        for call in ["open", "invoke", "cancel", "free"] {
             let name = format!("{}_{call}", native_class(slug));
             reject_if!(!verify::export_names(&exports).any(|export| export == name) =>
                 "{entry} does not export {name}. Rebuild the app.");

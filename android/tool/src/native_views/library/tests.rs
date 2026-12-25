@@ -107,7 +107,7 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
             let name = format!("Java_exact_android_LocalCalls_{call}");
             tools.android_symbols += &format!("0000000000001100 T {name}\n");
         }
-        for call in ["open", "invoke", export] {
+        for call in ["open", "invoke", "cancel", export] {
             let name = format!("Java_exact_local_my_1notes_RustProvider_{call}");
             tools.android_exports += &format!("{name} T 00001000 00000010\n");
         }

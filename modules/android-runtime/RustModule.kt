@@ -21,23 +21,30 @@ internal abstract class RustModule(private val slug: String) : AutoCloseable {
         }
     }
 
+    init {
+        System.loadLibrary("exact_module_${slug.replace('-', '_')}")
+    }
+
     protected abstract fun open(folder: ByteArray): Long
 
     /** The encoded result, or null if the provider declined. */
     protected abstract fun invoke(
         provider: Long, operation: ByteArray, arguments: ByteArray, cancelled: ByteBuffer,
     ): ByteArray?
+
+    /** Rust reads the byte while the call runs, so Rust writes it too. */
+    protected abstract fun cancel(cancelled: ByteBuffer)
     protected abstract fun free(provider: Long)
 
     suspend fun call(context: ExactModuleContext, operation: String, arguments: ByteArray): ByteArray {
         val files = checkNotNull(context.androidContext).filesDir
         val cancelled = ByteBuffer.allocateDirect(1)
-        context.onStop { cancelled.put(0, 1) }
+        context.onStop { cancel(cancelled) }
         return suspendCoroutine { answer ->
             calls.execute {
                 answer.resumeWith(runCatching {
+                    check(!calls.isShutdown)
                     if (provider == 0L) {
-                        System.loadLibrary("exact_module_${slug.replace('-', '_')}")
                         provider = open(File(files, "modules/$slug").path.encodeToByteArray())
                     }
                     checkNotNull(invoke(provider, operation.encodeToByteArray(), arguments, cancelled))
@@ -46,6 +53,6 @@ internal abstract class RustModule(private val slug: String) : AutoCloseable {
         }
     }
 
-    /** The calls that wait find themselves cancelled. The last one to end frees the provider. */
+    /** The session closes this before it cancels its calls. Those that wait end without running. */
     override fun close() = calls.shutdown()
 }

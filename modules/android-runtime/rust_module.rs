@@ -9,7 +9,7 @@ use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     ptr::null_mut,
-    sync::atomic::AtomicBool,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// Java's functions are in a table, each at the index that the JNI specification gives it.
@@ -39,7 +39,7 @@ pub unsafe fn open<P: Service + Default>(env: Env, folder: Object) -> i64 {
 }
 
 /// Null if the provider declined. `names` has the arguments of an operation in the order of the
-/// plan's encoding, and Java changes `cancelled` from 0 to 1 to cancel the call.
+/// plan's encoding, and `cancelled` is a byte of the call's own that `cancel` changes.
 pub unsafe fn invoke<P: Service + Default>(
     env: Env,
     provider: i64,
@@ -52,12 +52,7 @@ pub unsafe fn invoke<P: Service + Default>(
     let operation = unsafe { bytes(env, operation) };
     let operation = String::from_utf8_lossy(&operation);
     let arguments = unsafe { bytes(env, arguments) };
-    let cancelled = unsafe {
-        let address = *(*env).add(GET_DIRECT_BUFFER_ADDRESS);
-        let address: extern "system" fn(Env, Object) -> *const AtomicBool = transmute(address);
-        &*address(env, cancelled)
-    };
-    let context = Context::new(&provider.data_dir, cancelled);
+    let context = Context::new(&provider.data_dir, unsafe { flag(env, cancelled) });
     let fields = Reader(&arguments).fields(names(&operation));
     let result = provider.module.call(&context, &operation, fields);
     let mut reply = Vec::new();
@@ -65,6 +60,12 @@ pub unsafe fn invoke<P: Service + Default>(
         Some(()) => unsafe { array(env, &reply) },
         None => null_mut(),
     }
+}
+
+/// Any thread can cancel a call, before it runs and while it does.
+pub unsafe fn cancel(env: Env, cancelled: Object) {
+    let cancelled = unsafe { flag(env, cancelled) };
+    cancelled.store(true, Ordering::Release);
 }
 
 pub unsafe fn free<P>(provider: i64) {
@@ -87,6 +88,15 @@ fn log_panics() {
         let text = CString::new(panic.to_string().replace('\0', " ")).unwrap_or_default();
         unsafe { __android_log_write(6, b"Exact\0".as_ptr().cast(), text.as_ptr()) };
     }));
+}
+
+/// Java allocates the byte, which is zero, and leaves it to Rust.
+unsafe fn flag<'a>(env: Env, cancelled: Object) -> &'a AtomicBool {
+    unsafe {
+        let address = *(*env).add(GET_DIRECT_BUFFER_ADDRESS);
+        let address: extern "system" fn(Env, Object) -> *const AtomicBool = transmute(address);
+        &*address(env, cancelled)
+    }
 }
 
 unsafe fn bytes(env: Env, array: Object) -> Vec<u8> {
