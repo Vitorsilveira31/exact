@@ -90,6 +90,7 @@ const ANY: &[StyleId] = {
         RowGap,
         ColumnGap,
         GridTemplateColumns,
+        GridTemplateRows,
         PositionType,
         Top,
         Right,

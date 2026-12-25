@@ -308,6 +308,7 @@ pub(super) fn check_swift(
     plan: &exact_plan::Plan,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    exact_apple_stamp::clipboard_writer(plan, &manifest.json).map_err(Failure::check)?;
     let packages = plan.package_extensions();
     if manifest.json.get("protocol_handlers").is_some()
         || packages.values().any(|id| id.starts_with("local/"))

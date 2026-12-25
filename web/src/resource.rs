@@ -1376,10 +1376,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
     let mut template = runtime(simple_get, dependent, turned || sources::can_reask(plan));
     let embedded = census.fragment.is_some() || census.embed.is_some();
     active::keep_focused_row(plan, embedded, &mut template)?;
-    if census.fragment.is_some() && crate::tint::enabled(plan) {
-        js.push_str(crate::bindings::MODE_SHEET);
-        crate::bindings::skip_sheet(&mut template)?;
-        template.before("node.remove();", "if(node!==modeSheet)")?;
+    if census.fragment.is_some() {
+        crate::bindings::index_rows(&mut template, true, false)?;
     }
     let template = request_mount(&template, plan)?;
     let template = crate::head::simple_patch(plan, &template, census)?;

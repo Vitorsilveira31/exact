@@ -3,6 +3,9 @@ use super::*;
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
 
+/// Both doors take a traversal too: the entries before a reload belong to this document. One that
+/// comes before the door is there changes the address and not the page, so the door then loads the
+/// document of that address.
 pub(super) const LOADER: (&str, bool) = (include_str!("../region-loader.js"), false);
 pub(super) const PRESS_LOADER: (&str, bool) = (include_str!("../region-press.js"), true);
 pub(super) fn quote_rows(rows: &[[serde_json::Value; 3]]) -> String {

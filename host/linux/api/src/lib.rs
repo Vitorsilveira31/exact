@@ -963,6 +963,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | RowGap
                         | ColumnGap
                         | GridTemplateColumns
+                        | GridTemplateRows
                         | AspectRatio
                         | Display
                         | SafeArea

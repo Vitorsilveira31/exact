@@ -443,7 +443,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let lowered = b.kind == BindingKind::Style && !matches!(rule, Some(Lower::Metadata));
         let filter = matches!(rule, Some(Lower::Paint(id)) if id == StyleId::Filter as u16);
         let controls_need_style =
-            controls() && (filter || matches!(style, Some(P::GRID_COLUMNS | P::DISPLAY)));
+            controls() && (filter || selected::single_writer(style).is_some());
         let unlinked = if filter && (styled || controls()) && filters.is_none() {
             Some("paint.unlinked")
         } else if !styled && (lowered || style.is_some()) {
@@ -512,12 +512,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     let mut environment_gap = None;
                     // Explicit lines and spans can leave holes in an automatic row.
                     let grid_missing = SELECT & BOUND_STYLE != 0
-                        && style == Some(P::GRID_COLUMNS)
+                        && style.is_some_and(P::grid_template)
                         && (grid_guard.is_none()
                             || *placed_grid
-                            || styles
-                                .and_then(|unit| (unit.grid?.columns)(p, &b))
-                                .is_none());
+                            || styles.and_then(|unit| (unit.grid?.tracks)(p, &b)).is_none());
                     let (mut block, mut none, mut other_display) = (false, false, false);
                     closed = SELECT & BOUND_STYLE != 0
                         && code::guarded_values::<SELECT>(p, &b, |v| {
@@ -976,7 +974,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         let direct_child =
             !kind.image || layout_parent.is_none_or(|id| parent(&p.node(id)).is_none());
         let (mut fixed_border, mut any_node_check, mut has_percent) = (0u8, false, false);
-        let (mut display_count, mut grid_count) = (0u8, 0u8);
+        let mut writers = [0u8; 3];
         sig.clear();
         for id in n.bindings.iter() {
             let s = slot(id);
@@ -1022,8 +1020,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     refused_layout += 1;
                 }
             }
-            display_count = display_count.saturating_add(u8::from(style == Some(P::DISPLAY)));
-            grid_count = grid_count.saturating_add(u8::from(style == Some(P::GRID_COLUMNS)));
+            if let Some(i) = selected::single_writer(style) {
+                writers[i] = writers[i].saturating_add(1);
+            }
         }
         // A percentage offset needs the basis proved for this node's own parent.
         let summary = box_cache.inspect_or_cached(
@@ -1229,7 +1228,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 mark(location, &format!("value.{bname}"), true);
             }
             if SELECT & BOUND_STYLE != 0 && checked.computed && b.kind == BindingKind::Style {
-                let grid = b.id == StyleId::GridTemplateColumns as u16;
+                let grid = style_selection::grid_binding(&b);
                 let display = b.id == StyleId::Display as u16;
                 let filter = SELECT & GUARD_CALLS != 0 && b.id == StyleId::Filter as u16;
                 // The block reader checks its own narrower set of root guards and theme names.
@@ -1249,7 +1248,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     mark(location, "style-binding.computed", false);
                     refused_layout += 1;
                 }
-                if (grid && grid_count > 1) || (display && display_count > 1) {
+                if selected::single_writer(rule.and_then(Lower::style))
+                    .is_some_and(|i| writers[i] > 1)
+                {
                     mark(location, "style-binding.duplicate-computed", false);
                     duplicate_layout = true;
                 }

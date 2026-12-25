@@ -560,17 +560,16 @@ pub(crate) fn script(
         (shaped, offsets, focus, restore_controls, development),
     );
     let viewport_lists = crate::viewport_list::enabled(plan);
-    let mode_sheet = census.fragment.is_some()
-        && (!census.mode_css.is_empty() || crate::tint::enabled(plan))
-        && !viewport_lists;
+    // The viewport patch leaves every child without a key in place, the sheet included.
+    let sheet = census.fragment.is_some() && !viewport_lists;
     let ordered = root_only
         && plan.facts.fixed_buttons.get().is_none()
-        && !mode_sheet
+        && !sheet
         && (!platform || plan.regions.len() == 1 && plan.facts.fixed_text_range.get());
     let cold_rows = !development
         && !variable_address
         && !ordered
-        && !mode_sheet
+        && !sheet
         && !plan.facts.range_selection.get()
         && !(routed && crate::routes::split::active(plan, census))
         && crate::tx_opt::cold_rows(plan, census);
@@ -854,7 +853,6 @@ pub(crate) fn script(
         js.push_str(&crate::resource::each_runtime(plan, each, named)?);
         js.push('\n');
     }
-    js.push_if(mode_sheet, crate::bindings::MODE_SHEET);
     let count_platform = development && platform;
     let count_scans = count_platform && !viewport_lists;
     let pins = match (census.mode_children, window_pins) {
@@ -1021,8 +1019,10 @@ pub(crate) fn script(
         stages::continued_submit(page, &mut head, &mut event_helpers)?;
     }
     dom = event_helpers + &dom;
-    if plan.facts.binding_graph.get() || mode_sheet {
-        dom = crate::bindings::dom(&dom, mode_sheet, pins, count_scans, row_hooks.placement())?;
+    if plan.facts.binding_graph.get() {
+        dom = crate::bindings::dom(&dom, sheet, pins, count_scans, row_hooks.placement())?;
+    } else if sheet {
+        crate::bindings::index_rows(&mut dom, true, count_scans)?;
     }
     stages::retained_rows(plan, &mut dom, &row_hooks, split, retire)?;
     dom = crate::viewport_list::dom(plan, dom, &range_retire)?;
@@ -1061,7 +1061,7 @@ pub(crate) fn script(
         && row_hooks.mount.is_empty()
         && row_hooks.record.is_empty()
         && kinds.iter().all(|k| *k == E::Press);
-    let mixed = routed && no_requests && !cold && !split && !mode_sheet && !row_hooks.window_rows;
+    let mixed = routed && no_requests && !cold && !split && !sheet && !row_hooks.window_rows;
     if ordered || mixed && plain && !cold_patch && plan.facts.view_each.get() {
         dom = crate::resource::range_rows::ordered_dom(plan, &mut js, dom, plain, &row_hooks)?;
     }
@@ -1069,7 +1069,7 @@ pub(crate) fn script(
         js.push_str(&crate::resource::range_rows::selection(plan));
         dom = crate::resource::range_rows::dom(dom)?;
     }
-    let unbound = !cold_patch && !deferred_local && !mode_sheet && !retire;
+    let unbound = !cold_patch && !deferred_local && !sheet && !retire;
     if unbound && !census.list_windows.enabled() {
         dom = crate::resource::range_rows::unbound_dom(plan, dom)?;
     }

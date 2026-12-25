@@ -138,13 +138,23 @@ fn readers(plan: &str) -> Selection {
 
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn inline_sides() -> bool {
+pub fn style_readers() -> (bool, bool) {
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
-    let Some(path) = std::env::var_os("EXACT_CORE_LINKS").map(std::path::PathBuf::from) else {
-        return true;
+    let links = std::env::var_os("EXACT_CORE_LINKS").map(|path| {
+        let path = std::path::Path::new(&path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        std::fs::read_to_string(path).expect("read the generated core links")
+    });
+    let select = |flag: &str, marker: &str| {
+        println!("cargo:rustc-check-cfg=cfg({flag})");
+        let enabled = links.as_ref().is_none_or(|s| s.contains(marker));
+        if enabled {
+            println!("cargo:rustc-cfg={flag}");
+        }
+        enabled
     };
-    println!("cargo:rerun-if-changed={}", path.display());
-    std::fs::read_to_string(path)
-        .expect("read the generated core links")
-        .contains(code_links::INLINE_SIDES)
+    (
+        select("exact_inline_sides", code_links::INLINE_SIDES),
+        select("exact_grid_rows", code_links::GRID_ROWS),
+    )
 }

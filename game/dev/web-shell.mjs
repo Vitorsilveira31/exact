@@ -109,9 +109,12 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   if (options.keyTarget === window) options = { ...options, keyTarget: document };
   const ready = Promise.withResolvers();
   // Keep percentages and parent selectors on the original canvas. Only the
-  // presentation surface is out of flow.
+  // presentation surface is out of flow. Without CSS anchors, syncPicture
+  // reads the original in each animation frame.
   const anchor = CSS.supports('width: anchor-size(width)') && `--game-${crypto.randomUUID()}`;
   const previousAnchor = authorCanvas.style.anchorName;
+  const background = [];
+  let frame;
   if (anchor) {
     const names = getComputedStyle(authorCanvas).anchorName;
     authorCanvas.style.anchorName = names === 'none' ? anchor : `${names}, ${anchor}`;
@@ -184,17 +187,33 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     close: () => shell.close(),
   };
   const scale = () => Math.min(devicePixelRatio || 1, options.maxPixelRatio ?? Infinity) * (options.renderScale ?? 1);
+  // Read the whole box before writing. Local offsets and dimensions let the
+  // browser apply the canvas and ancestor transforms exactly once.
+  function syncPicture() {
+    frame = requestAnimationFrame(syncPicture);
+    const view = active;
+    const source = getComputedStyle(authorCanvas);
+    const next = {
+      display: source.display === 'none' ? 'none' : 'block',
+      left: authorCanvas.offsetLeft + 'px',
+      top: authorCanvas.offsetTop + 'px',
+    };
+    for (const key of [
+      'boxSizing', 'width', 'height', 'borderWidth', 'borderRadius', 'padding',
+      'transformOrigin', 'transform', 'translate', 'rotate', 'scale',
+      'visibility', 'zIndex', 'opacity', 'filter', 'clipPath', 'imageRendering',
+    ]) next[key] = source[key];
+    for (const key in next) {
+      if (next[key] !== view.style?.[key]) view.canvas.style[key] = next[key];
+    }
+    view.style = next;
+    resized();
+  }
   // Sample again on completion so a slow surface skips intermediate sizes.
   function resized() {
     const view = active;
     if (!view || hold || view.resizing) return;
     const { width, height } = authorCanvas.getBoundingClientRect();
-    if (!anchor) {
-      Object.assign(view.canvas.style, {
-        left: `${authorCanvas.offsetLeft}px`, top: `${authorCanvas.offsetTop}px`,
-        width: `${width}px`, height: `${height}px`,
-      });
-    }
     const size = { width, height, scale: scale() };
     if (!width || !height || JSON.stringify(size) === JSON.stringify(view.size)) return;
     view.size = size;
@@ -241,7 +260,6 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       resized();
     }
     ratioChanged();
-    if (!anchor) listen(window, 'resize', resized);
     bind({
       canvas: authorCanvas, options, keys: keyMap, BRIDGE: bridge,
       held: heldCodes, contacts, buttons, listen, request, failure,
@@ -283,20 +301,31 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     if (warmed.shapes) read();
     canvas.style.visibility = 'visible';
     if (old) {
+      cancelAnimationFrame(frame);
       old.canvas.remove();
       old.client.call('end').catch(() => {}).finally(() => old.client.terminate());
     } else {
+      // The copied opacity must composite only the picture over the page.
+      const style = authorCanvas.style;
+      for (const [key, value] of anchor ? [] : [['background-color', 'transparent'], ['background-image', 'none']]) {
+        background.push([key, style.getPropertyValue(key), style.getPropertyPriority(key)]);
+        style.setProperty(key, value, 'important');
+      }
       // Startup may span a failed build. Only live holds cross the first draw.
       for (const { action } of stillHeldActions()) send({ name: 'Pressed', 0: action }).catch(failure);
       for (const pointer of contacts.values()) {
         send({ name: 'Pointer', 0: { ...pointer, phase: { name: 'Down' } } }).catch(failure);
       }
     }
+    if (!anchor) syncPicture();
     ready.resolve(handle);
     resumeInput(true);
   }
 
-  authorCanvas.tabIndex = authorCanvas.tabIndex < 0 ? 0 : authorCanvas.tabIndex;
+  // close() spells its temporary -1 as -01 to tell it from an authored value.
+  let previousTabIndex = authorCanvas.getAttribute('tabindex');
+  if (previousTabIndex === '-01') previousTabIndex = null;
+  if (authorCanvas.tabIndex < 0) authorCanvas.tabIndex = 0;
 
   async function warmCandidate(genInfo) {
     const { gen, wasmUrl, schemaUrl } = genInfo;
@@ -304,14 +333,15 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     canvas.dataset.exactReloadGen = String(gen);
     Object.assign(canvas.style, {
       all: 'initial', position: 'absolute', pointerEvents: 'none', visibility: 'hidden',
-      zIndex: getComputedStyle(authorCanvas).zIndex,
     });
+    const { zIndex, imageRendering } = getComputedStyle(authorCanvas);
+    Object.assign(canvas.style, { zIndex, imageRendering });
     if (anchor) {
       canvas.style.positionAnchor = anchor;
       canvas.style.inset = 'anchor(top) auto auto anchor(left)';
       canvas.style.width = 'anchor-size(width)';
       canvas.style.height = 'anchor-size(height)';
-    }
+    } else canvas.style.border = '0 solid transparent';
     authorCanvas.after(canvas);
     const offscreen = canvas.transferControlToOffscreen();
     const client = createWorkerClient('/dev/web-worker.mjs');
@@ -493,6 +523,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       buttons.clear();
       contacts.clear();
       resize.disconnect();
+      cancelAnimationFrame(frame);
       listeners.abort();
       ready.reject(new Error('session closed; fix: open a new game'));
       sse.removeEventListener('generation', onGeneration);
@@ -503,6 +534,16 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       active = null;
       statusBar.remove();
       if (anchor) authorCanvas.style.anchorName = previousAnchor;
+      for (const saved of background) authorCanvas.style.setProperty(...saved);
+      if (authorCanvas.getAttribute('tabindex') !== '0' || previousTabIndex === '0') return;
+      if (previousTabIndex === null && document.activeElement === authorCanvas) {
+        // Removing the temporary tab stop immediately would also drop focus.
+        authorCanvas.setAttribute('tabindex', '-01');
+        authorCanvas.addEventListener('blur', () => {
+          if (authorCanvas.getAttribute('tabindex') === '-01') authorCanvas.removeAttribute('tabindex');
+        }, { once: true });
+      } else if (previousTabIndex === null) authorCanvas.removeAttribute('tabindex');
+      else authorCanvas.setAttribute('tabindex', previousTabIndex);
     },
   };
   return shell;

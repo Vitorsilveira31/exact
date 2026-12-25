@@ -558,7 +558,7 @@ component App:
 
 ## Components, providers and slots
 
-A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent.
+A component that another component uses is a child component. Its parameters (props) follow its name, and each use passes them by name. A parameter can have a default value. A parameter of type `action(T)` lets the child call an action of its parent. Give it the default `noop` if a use can leave it out.
 
 ```contract
 type Contact = {
@@ -884,7 +884,7 @@ component App:
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
-- On native hosts, the host's own limit still ends a request that reaches it first, so a longer `timeout` does not extend it yet.
+- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux.
 - The limit does not apply to an event stream, which uses `idle_ms`, or to a request that a server makes while it renders a page.
 
 ### Keep a resource up to date

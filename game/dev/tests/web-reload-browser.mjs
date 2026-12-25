@@ -866,6 +866,152 @@ try {
     document.body.style.height = '430px';
   });
   assert.deepEqual(await bounds(), [[300, 150], [300, 150]]);
+  // Without CSS anchors the picture follows a grid item's box and appearance each frame.
+  await hud.mouse.move(670, 420);
+  await hud.evaluate(async () => {
+    window.__exactReload.close();
+    const input = document.querySelector('canvas');
+    Object.assign(input, { id: 'player', width: 640, height: 360 });
+    input.style.cssText = 'anchor-name:--player; background-image:linear-gradient(magenta, magenta) !important';
+    document.body.style.cssText = 'display:grid;align-content:start;background:white';
+    const sheet = document.createElement('style');
+    sheet.textContent = `
+      body > #player { width:640px; height:auto; margin:auto; transform-origin:0 0;
+        background-color:lime; z-index:1; image-rendering:pixelated }
+      @media(max-width:500px) { body > #player { width:100% } }
+      .capped #player { width:100%; max-width:640px }
+      .framed #player { box-sizing:border-box; height:360px; border:20px solid white; padding:10px; border-radius:24px }
+      .small #player { transform:scale(.5) }
+      .moving #player { transition:width 1s linear, opacity 500ms linear }
+      .collapsed #player { display:none }
+      .covered { visibility:hidden }
+      .opening { transition:visibility 500ms 500ms }
+      [aria-hidden=true] #player { visibility:hidden; filter:blur(2px); clip-path:inset(5px) }
+      #player:focus { z-index:3 }
+      #player:hover { z-index:4; opacity:.35 }`;
+    document.head.append(sheet);
+    const { open } = await import('./host.mjs');
+    const supports = CSS.supports;
+    CSS.supports = () => false;
+    try { await open(input); } finally { CSS.supports = supports; }
+  });
+  const player = hud.locator('#player');
+  const panel = name => hud.evaluate(name => { document.body.className = name; }, name);
+  const checkPicture = async expected => {
+    await hud.evaluate(() => new Promise(requestAnimationFrame));
+    if (expected.width) await surfaceAt(expected.width * 2, expected.height * 2);
+    const [input, picture] = await hud.evaluate(() => [...document.querySelectorAll('canvas')].map(canvas => {
+      const { x, y, width, height } = canvas.getBoundingClientRect();
+      const { visibility, zIndex, opacity, imageRendering, filter, clipPath, paddingTop, borderRadius } = getComputedStyle(canvas);
+      return {
+        x, y, width, height, clientWidth: canvas.clientWidth, clientHeight: canvas.clientHeight,
+        boxes: canvas.getClientRects().length, visibility, zIndex, opacity, imageRendering, filter, clipPath,
+        paddingTop, borderRadius,
+      };
+    }));
+    for (const [key, value] of Object.entries(expected)) assert.equal(input[key], value, key);
+    assert.deepEqual(picture, input);
+  };
+  await player.focus();
+  await checkPicture({ zIndex: '3', imageRendering: 'pixelated' });
+  await player.blur();
+  await checkPicture({ zIndex: '1' });
+  await panel('collapsed');
+  await checkPicture({ boxes: 0 });
+  await hud.evaluate(() => { document.body.ariaHidden = 'true'; });
+  await panel('');
+  await checkPicture({ boxes: 1, visibility: 'hidden', filter: 'blur(2px)', clipPath: 'inset(5px)' });
+  await hud.evaluate(() => { document.body.ariaHidden = null; });
+  await checkPicture({ visibility: 'visible', filter: 'none', clipPath: 'none' });
+  await panel('covered');
+  await checkPicture({ visibility: 'hidden' });
+  await hud.evaluate(async () => {
+    document.body.className = 'opening';
+    const [reveal] = document.body.getAnimations();
+    await reveal.ready;
+    reveal.finish();
+  });
+  await checkPicture({ visibility: 'visible' });
+  const pixel = async () => {
+    const clip = { x: 200, y: 120, width: 1, height: 1, scale: 0.5 };
+    const { data } = await metrics.send('Page.captureScreenshot', { clip });
+    return [...decodePng(Buffer.from(data, 'base64')).rgba.slice(0, 3)];
+  };
+  const opaque = await pixel();
+  await player.hover();
+  await checkPicture({ zIndex: '4', opacity: '0.35' });
+  const hover = await pixel();
+  assert(opaque.some(c => c < 240) && hover.every((c, i) => Math.abs(c - (opaque[i] * .35 + 255 * .65)) <= 2),
+    `expected one layer at 35% over white, got ${hover} from ${opaque}`);
+  await hud.mouse.move(670, 420);
+  await checkPicture({ zIndex: '1', opacity: '1' });
+  const frame = (width, height) => checkPicture({ width, height });
+  for (const width of [680, 320, 800]) {
+    await metrics.send('Emulation.setDeviceMetricsOverride', { width, height: 430, deviceScaleFactor: 2, mobile: false });
+    await frame(Math.min(640, width), width === 320 ? 180 : 360);
+  }
+  await panel('capped');
+  await checkPicture({ width: 640, height: 360, x: 80 });
+  await panel('framed');
+  await checkPicture({ width: 640, height: 360, clientWidth: 600, clientHeight: 320, paddingTop: '10px', borderRadius: '24px' });
+  await panel('framed small');
+  await frame(320, 180);
+  await panel('small');
+  await frame(320, 180);
+  await hud.evaluate(() => { document.body.style.transform = 'scale(.5)'; });
+  await frame(160, 90);
+  await hud.evaluate(() => { document.body.style.transform = ''; });
+  await panel('moving');
+  const halfway = (key, value, time) => player.evaluate(async (input, [key, value, time]) => {
+    input.getBoundingClientRect();
+    input.style[key] = value;
+    const transition = input.getAnimations().find(a => a.transitionProperty === key);
+    transition.pause();
+    await transition.ready;
+    transition.currentTime = time;
+  }, [key, value, time]);
+  await halfway('width', '320px', 500);
+  await frame(480, 270);
+  await player.evaluate(input => input.getAnimations()[0].finish());
+  await frame(320, 180);
+  await halfway('opacity', '0', 250);
+  await checkPicture({ zIndex: '1', opacity: '0.5' });
+  await player.focus();
+  await checkPicture({ zIndex: '3', opacity: '0.5' });
+  const restored = await player.evaluate(input => {
+    window.__exactReload.close();
+    const focused = document.activeElement === input;
+    const index = input.tabIndex;
+    input.blur();
+    return [focused, index, input.hasAttribute('tabindex'), input.parentElement === document.body,
+      input.style.anchorName, document.querySelectorAll('canvas').length];
+  });
+  assert.deepEqual(restored, [true, -1, false, true, '--player', 1]);
+  await panel('');
+  await player.evaluate(input => { input.style.opacity = input.style.width = ''; });
+  assert.deepEqual(await pixel(), [255, 0, 255]);
+  // A blur in a reopened preview still restores the original tab order. CSS anchors keep fractional edges.
+  await metrics.send('Emulation.setDeviceMetricsOverride', { width: 681, height: 430, deviceScaleFactor: 2, mobile: false });
+  const edges = await player.evaluate(async input => {
+    const { open } = await import('./host.mjs');
+    await open(input);
+    input.focus();
+    window.__exactReload.close();
+    const pending = input.getAttribute('tabindex');
+    await open(input);
+    input.blur();
+    window.__exactReload.close();
+    const cleared = !input.hasAttribute('tabindex');
+    input.tabIndex = -1;
+    await open(input);
+    return { pending, cleared, boxes: [...document.querySelectorAll('canvas')].map(canvas => {
+      const { left, top, right, bottom } = canvas.getBoundingClientRect();
+      return [left, top, right, bottom];
+    }), rendering: getComputedStyle(input.nextElementSibling).imageRendering };
+  });
+  assert.deepEqual(edges.boxes[0], [20.5, 0, 660.5, 360]);
+  assert(edges.boxes[1].every((edge, i) => Math.abs(edge - edges.boxes[0][i]) <= 0.1), String(edges.boxes[1]));
+  assert.deepEqual([edges.pending, edges.cleared, edges.rendering], ['-01', true, 'pixelated']);
   // Closing while a replacement finishes its draw also cancels the navigation.
   await hud.evaluate(() => {
     const send = Worker.prototype.postMessage;
@@ -878,6 +1024,7 @@ try {
   server.broadcast('generation', { ...info, gen: 12, digest: 'closing', pageDigest: 'new' });
   await hud.waitForFunction(() => !window.original || window.__exactReload.events.some(e => e.gen === 12));
   assert(await hud.evaluate(() => window.original && !window.__exactReload.events.at(-1).ok));
+  assert.equal(await player.getAttribute('tabindex'), '-1');
   await hud.close();
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(consoleErrors, []);

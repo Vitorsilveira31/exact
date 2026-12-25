@@ -63,3 +63,6 @@ pub const FAMILY_HEADINGS: &str = "// family headings\n";
 
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";
+
+/// Fixed products only need the row cascade and resolver when a grid declares rows.
+pub const GRID_ROWS: &str = "// grid row templates\n";

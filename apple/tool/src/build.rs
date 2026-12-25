@@ -346,6 +346,8 @@ fn build_at(
     };
     let (mut delivery_json, mut auth) = (None, None);
     let dynamic_core = own.is_dynamic_core();
+    own.config.clipboard_writer |=
+        (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
     let mut typography = is_resident || dynamic_core;
     let mut catalogue = String::new();
     let mut piece = "session";
