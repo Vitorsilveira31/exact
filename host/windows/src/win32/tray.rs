@@ -15,7 +15,9 @@ use std::{
         Mutex,
     },
 };
-use windows_sys::Win32::{System::Registry::*, UI::Shell::*};
+use windows_sys::Win32::{
+    Globalization::GetUserDefaultUILanguage, System::Registry::*, UI::Shell::*,
+};
 
 /// The engine has new icons.
 const CHANGED: u32 = WM_APP + 48;
@@ -233,6 +235,12 @@ impl Tray {
         self.icons.replace(icons);
     }
 
+    /// Press a button of an icon or of its menu.
+    fn press(&self, port: &Port, row: &Row) {
+        let interval = port.targets.copies.lock().unwrap().press_outside();
+        press(port, row, interval);
+    }
+
     /// Open the menu of an icon, and press the row that the person picks.
     unsafe fn menu(&self, port: &Port, status: &Status, (x, y): (i32, i32)) -> Option<()> {
         let rows = match status.button.enabled {
@@ -257,7 +265,7 @@ impl Tray {
             if !rows.is_empty() {
                 popup.add(0, "", MF_SEPARATOR)?;
             }
-            popup.add(EXIT, "Exit", 0)?;
+            popup.add(EXIT, &exit(port.hwnd), 0)?;
         }
         // A press elsewhere closes the menu of the foreground window only.
         SetForegroundWindow(self.hwnd);
@@ -268,7 +276,7 @@ impl Tray {
         match picked {
             0 => (),
             EXIT => shell::Window::new(port.hwnd as usize).close(),
-            at => press(port, rows.get(at - 1)?.as_ref()?),
+            at => self.press(port, rows.get(at - 1)?.as_ref()?),
         }
         Some(())
     }
@@ -310,10 +318,24 @@ unsafe fn look() -> u32 {
     side | if light != 0 { LIGHT } else { 0 }
 }
 
-unsafe fn press(port: &Port, row: &Row) {
+/// The word that ends an app. Windows has one in the person's language, which is
+/// Close in the window's own menu.
+unsafe fn exit(hwnd: HWND) -> String {
+    let mut text = [0; 64];
+    let menu = GetSystemMenu(hwnd, 0);
+    let count = GetMenuStringW(menu, SC_CLOSE, text.as_mut_ptr(), 64, MF_BYCOMMAND);
+    // The low ten bits name the language, and 9 is English.
+    if count <= 0 || GetUserDefaultUILanguage() & 0x3ff == 9 {
+        return "Exit".into();
+    }
+    display::host::bar::plain(&String::from_utf16_lossy(&text[..count as usize]))
+}
+
+/// Press the button of a system menu. `interval` is the focus that allows it to write.
+pub(super) fn press(port: &Port, row: &Row, interval: u64) {
     let mut message = port.targets.capture(Input::Tick);
     message.status = Some((row.node, row.generation));
-    message.press = Some(port.targets.copies.lock().unwrap().press_outside());
+    message.press = Some(interval);
     // With a full queue the app is not answering, and the person presses again.
     let _ = port.tx.try_send(message);
 }
@@ -332,7 +354,7 @@ unsafe fn handle(hwnd: HWND, message: u32, w: usize, l: isize) -> Option<()> {
             let status = tray.icons.borrow().get(at)?.0.status.clone();
             let point = (w as i16 as i32, (w >> 16) as i16 as i32);
             match l as u16 as u32 {
-                NIN_SELECT | NIN_KEYSELECT if status.acts => press(port, &status.button),
+                NIN_SELECT | NIN_KEYSELECT if status.acts => tray.press(port, &status.button),
                 NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU => tray.menu(port, &status, point)?,
                 _ => (),
             }

@@ -31,6 +31,30 @@ fn android_host_pack_requires_plain_contract_during_admission() {
     }
 }
 
+/// Replacing the file would leave its second name with the old text.
+#[cfg(unix)]
+#[test]
+fn migration_refuses_a_file_with_a_second_hard_link() {
+    let old = "shape Entry\n  id: string\n\ncomponent App\n  view\n    text \"Hi\"\n";
+    let dir = tempfile::tempdir().unwrap();
+    let names = ["app.contract", "other.contract"].map(|name| dir.path().join(name));
+    std::fs::write(&names[0], old).unwrap();
+    let migrate = || {
+        let args = ["migrate", "app.contract", "--write"].map(String::from);
+        crate::run(&args, dir.path())
+    };
+    std::fs::hard_link(&names[0], &names[1]).unwrap();
+    let refused = migrate();
+    assert_eq!(refused.exit_code, 1, "{refused:?}");
+    assert!(refused.findings[0].message.contains("2 hard links"));
+    for name in &names {
+        assert_eq!(std::fs::read_to_string(name).unwrap(), old);
+    }
+    std::fs::remove_file(&names[1]).unwrap();
+    assert_eq!(migrate().exit_code, 0);
+    assert_ne!(std::fs::read_to_string(&names[0]).unwrap(), old);
+}
+
 #[test]
 fn migration_locates_only_child_tasks_that_need_a_root_timer() {
     let dir = tempfile::tempdir().unwrap();

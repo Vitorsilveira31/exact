@@ -1257,8 +1257,9 @@ supported shortcut.
 
 On Mac, the placement also accepts `dock` beside a menu id or alone. A `status` hint
 must stand alone (`lower-menu-status`, LLP 1133.025). iPad ignores these hints.
-Windows has no menu bar yet and refuses every placement except `status`, which puts
-the button in the notification area (LLP 1271.005 D7).
+Windows ignores `dock`. `status` puts the button in the notification area, and any
+menu adds the button to the window's menu bar, with `app` in File and `about` in Help
+(LLP 1271.005 D7, D8). Write `Mod` in the shortcut, because Windows keeps `Meta`.
 The agent taps the button. On Mac a root
 `-exact-menu-remove="show-tab-bar autofill close-all"` removes selected
 standard items and their menu equivalents. The fixed ids are `close-all`, `autofill`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,

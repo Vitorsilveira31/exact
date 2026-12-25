@@ -99,6 +99,36 @@ A hidden window has no taskbar button. Opening the app again shows it, and so do
 
 The check refuses `hideWindow()` in an app that has neither `keepRunning` nor an icon in the notification area.
 
+## Add a menu bar
+
+Write `-exact-menu` on a button to repeat it in the window's menu bar:
+
+```contract
+component App:
+  state draft = ""
+  state saved = ""
+  action edit(value: string):
+    draft = value
+  action save:
+    saved = draft
+  action discard:
+    draft = saved
+  view:
+    column gap=8:
+      input value=draft input=edit aria-label="Note"
+      button "Save" -exact-menu="file" aria-keyshortcuts="Mod+S" press=save
+      button "Discard" -exact-menu="file separator" disabled=(draft == saved) press=discard
+      text `Saved: ${saved}`
+```
+
+The values are `file`, `app`, `edit`, `view`, `go`, `window`, `help`, `about` and `menu(Title)` for a menu of your own. `app` puts the button in File and `about` puts it in Help. `separator` draws a line above it. The row shows the button's label, its `disabled` and `aria-checked` state and its shortcut.
+
+In an app with a text field, Edit also has Undo, Redo, Cut, Copy, Paste and Select All for the focused field. Alt and F10 move to the bar, and Windows underlines a letter of each row to choose it by.
+
+`aria-keyshortcuts` also works on a button without `-exact-menu`. Write `Mod` for Ctrl. Windows keeps the Windows key, and Alt with a letter opens a menu.
+
+The titles of the standard menus and the field's commands are in English. The bar is light in a dark window too.
+
 ## Put an icon in the notification area
 
 Write `-exact-menu="status"` on a button to show it beside the taskbar's clock instead of in the page:
@@ -126,7 +156,7 @@ component App:
         text "Done"
 ```
 
-A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row is **Exit**, which ends the app. Leave that row out with `-exact-menu-remove="status-quit"` on the root view.
+A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row ends the app. It reads **Exit**, or in another language the word that Windows uses for closing a window. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`.
 
 The icon is the button's first `image` or `svg`. A `symbol:` image takes the color of the taskbar's text. Pointing at the icon shows the button's `title`, or its label when it has none.
 

@@ -9,8 +9,7 @@ impl Popup {
     }
 
     pub(super) fn add(&self, id: usize, name: &str, flags: MENU_ITEM_FLAGS) -> Option<()> {
-        let text: Vec<_> = name.replace('&', "&&").encode_utf16().chain([0]).collect();
-        (unsafe { AppendMenuW(self.0, flags, id, text.as_ptr()) } != 0).then_some(())
+        append(self.0, id, &name.replace('&', "&&"), flags)
     }
 
     #[cfg(any(feature = "shortcut-menu", feature = "controls"))]
@@ -21,6 +20,12 @@ impl Popup {
         }
         Some(menu)
     }
+}
+
+/// Add a row whose text can mark an access key with `&`.
+pub(super) fn append(menu: HMENU, id: usize, text: &str, flags: MENU_ITEM_FLAGS) -> Option<()> {
+    let text: Vec<_> = text.encode_utf16().chain([0]).collect();
+    (unsafe { AppendMenuW(menu, flags, id, text.as_ptr()) } != 0).then_some(())
 }
 
 impl Drop for Popup {

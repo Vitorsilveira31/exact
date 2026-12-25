@@ -63,7 +63,7 @@ fn pick(display: &mut Display<Standard>, at: usize, row: Option<usize>) {
     let status = &display.host.statuses()[at];
     let row = row.map_or(&status.button, |row| status.menu[row].as_ref().unwrap());
     let (node, generation) = (row.node, row.generation);
-    display.host.press_status(node, generation).unwrap();
+    display.host.press_placed(node, generation).unwrap();
     show(display);
 }
 
@@ -119,11 +119,11 @@ fn seeded_a_button_that_changed_or_left_takes_no_press() {
     click(&mut display, "lock");
     click(&mut display, "place");
     assert_eq!(display.host.statuses().len(), 1);
-    display.host.press_status(old.node, old.generation).unwrap();
+    display.host.press_placed(old.node, old.generation).unwrap();
     click(&mut display, "place");
     let new = display.host.statuses()[0].button.clone();
     assert_ne!((new.node, new.generation), (old.node, old.generation));
-    display.host.press_status(old.node, old.generation).unwrap();
+    display.host.press_placed(old.node, old.generation).unwrap();
     show(&mut display);
     assert_eq!(display.host.text("said").as_deref(), Some("false false"));
 }

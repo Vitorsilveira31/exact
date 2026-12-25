@@ -43,6 +43,8 @@ pub mod pointing;
 mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
 pub(crate) use mount::Request;
+#[cfg(feature = "status-item")]
+pub mod bar;
 pub(crate) mod pointer;
 #[cfg(feature = "shortcut-menu")]
 pub mod shortcut;
@@ -315,9 +317,9 @@ pub struct Host<
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
-    /// The buttons placed outside the window, in a plan that has one.
+    /// The buttons placed outside the page, in a plan that has one.
     #[cfg(feature = "status-item")]
-    statuses: Option<Vec<status::Status>>,
+    placed: Option<status::Placed>,
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) media: Option<Box<Media>>,
     #[cfg(feature = "artwork")]
@@ -1339,7 +1341,7 @@ where
     /// As [`Self::follow_window`], for a window that the app keeps while it is hidden.
     #[cfg(feature = "kept-window")]
     pub fn follow_kept(&mut self, focused: bool, kept: bool, restores: u16) -> Result<(), String> {
-        let changed = self.engine.keep_window(focused, kept, restores);
+        let changed = self.engine.keep_window(focused, false, kept, restores);
         self.follow_page(changed)
     }
 

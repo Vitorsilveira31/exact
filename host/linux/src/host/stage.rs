@@ -200,7 +200,7 @@ where
                 && item.is_some_and(|i| i.node.generation == e.field.generation)
         });
         #[cfg(feature = "status-item")]
-        self.place_statuses();
+        self.place_buttons();
     }
 
     pub(super) fn command(&mut self, name: &str, arguments: &[Value]) {

@@ -262,8 +262,9 @@ const PROPS: &[PropId] = {
         ListStyle,
         GroupedAction,
         GroupedRowSeparator,
-        // A window has no menu bar. An icon's menu reads `status-quit`.
+        // Windows adds none of these items or keys, but an icon's menu reads `status-quit`.
         MenuRemove,
+        MenuKeys,
         // These describe a phone's surroundings and have no effect in a window.
         ViewportFit,
         KeyboardDismissMode,
@@ -299,7 +300,7 @@ const NODES: &[NodeType] = {
 const IMAGE: &[PropId] = &[PropId::ImageSource, PropId::Loading];
 const VECTOR: &[PropId] = &[PropId::ViewBox, PropId::PreserveAspectRatio];
 
-/// What a button in the notification area and its menu read (LLP 1271.005 D7).
+/// What a button outside the page and its menu read (LLP 1271.005 D7 and D8).
 const STATUS: &[PropId] = {
     use PropId::*;
     &[
@@ -352,7 +353,7 @@ const GRANTS: &[(&str, &str)] = &[
 
 /// Each rule for the standard program that no list above holds. A program built
 /// before the rule then has another digest.
-const STANDARD: &[&str] = &["translated"];
+const STANDARD: &[&str] = &["translated", "menu bar", "shortcuts"];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
 pub(crate) fn digest() -> String {
@@ -471,7 +472,8 @@ impl Report<'_> {
         let opens = |prop| text(prop).is_some_and(|id| self.menus.contains(id));
         let button = placed(self.plan, node);
         let (done, message) = match prop {
-            PropId::MenuPlacement => (button, PLACEMENT),
+            // The compiler accepts only a literal place that a system can have.
+            PropId::MenuPlacement => return,
             PropId::Title => (button, TITLE),
             PropId::Popover => (
                 opens(PropId::Id)
@@ -504,6 +506,22 @@ impl Report<'_> {
                             .into(),
                         Some(site),
                     )
+                }
+                Some(PropId::AccessibilityKeyShortcuts) => {
+                    // Windows takes its own key and F10, and Alt with a letter opens a menu.
+                    let sent = |chord: &str| {
+                        !chord.contains("Meta+")
+                            && (!chord.contains("Alt+") || chord.contains("Arrow"))
+                            && !chord.ends_with("F10")
+                    };
+                    let keys = |v: &Value| {
+                        let mut chords = v.as_str().unwrap_or("").split_whitespace().peekable();
+                        chords.peek().is_none() || chords.any(sent)
+                    };
+                    let values = exact_core_plan::literal_values(self.plan, b);
+                    if values.is_some_and(|all| !all.iter().all(keys)) {
+                        self.refuse(CHORD.into(), Some(site));
+                    }
                 }
                 Some(prop) if PROPS.contains(&prop) => (),
                 Some(prop) if on == NodeType::TextInput && FIELD.contains(&prop) => (),
@@ -630,8 +648,8 @@ const FONT: &str =
 const HEAD: &str =
     "Windows shows the title of one `head`, directly under the root view and outside any `if`.";
 
-const PLACEMENT: &str =
-    "Windows has no menu bar yet. It shows a button with `-exact-menu=\"status\"` as an icon in the notification area.";
+const CHORD: &str =
+    "Windows does not give an app these keys. Write `Mod` in place of `Meta` in `aria-keyshortcuts`, use `Alt` only with an arrow key and leave F10 out.";
 
 const TITLE: &str =
     "Windows shows a `title` only for a button with `-exact-menu=\"status\"`. Use `aria-label` to name an element.";
@@ -689,7 +707,9 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     // The plain program answers a press only inside the page.
-    let mut outside = status;
+    let commands = [PropId::MenuPlacement, PropId::AccessibilityKeyShortcuts];
+    let mut bindings = plan.bindings.iter();
+    let mut outside = bindings.any(|b| commands.iter().any(|prop| b.is_prop(*prop)));
     outside |= plan.bindings.iter().any(|b| {
         let href = b.kind == BindingKind::Prop && b.id == PropId::Href as u16;
         let inside = |v: &Value| v.as_str().is_some_and(|s| s.starts_with('/'));

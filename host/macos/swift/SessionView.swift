@@ -113,6 +113,7 @@ final class SessionView: SessionViewBase {
   var firstFrameTime: Double?
   private var localEventMonitor: Any?
   private var rootTrackingArea: NSTrackingArea?
+  let windowPage = MacWindowPage()
   var pageZoom = MacPageZoom()
   private(set) var viewport = AppViewport()
   private enum ViewportLayout { case ready, applying, pending }
@@ -143,6 +144,7 @@ final class SessionView: SessionViewBase {
   deinit { teardownForTermination() }
 
   private func retirePointerAndSheets() {
+    windowPage.stop()
     viewport.stop()
     retireAppPresentations(self)
     interest.dismiss(self)
@@ -336,7 +338,7 @@ final class SessionView: SessionViewBase {
     } else {
       _ = exact_session_run(raw)
     }
-    if isWindowKey { publishWindowPage(self) }
+    publishWindowPage(self)
     if isPrimaryWindow { startMacControlServerIfRequested(self) }
     take()
   }
@@ -350,7 +352,7 @@ final class SessionView: SessionViewBase {
       exact_session_open(raw, $0.baseAddress, $0.count)
     }
     guard opened else { return presentRefusal(sessionError()) }
-    if isWindowKey { publishWindowPage(self) }
+    publishWindowPage(self)
     startMacControlServerIfRequested(self)
     take()
   }
@@ -409,6 +411,7 @@ final class SessionView: SessionViewBase {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    windowPage.observe(self)
     syncMacWakelock(self)
     updateWindowTextScale()
     if session != nil { rearmAppClock(self) }

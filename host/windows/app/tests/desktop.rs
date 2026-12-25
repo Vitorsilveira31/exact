@@ -9,7 +9,7 @@ use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::{GetDC, GetPixel, ReleaseDC, CLR_INVALID},
     System::{Com::*, Threading::*},
-    UI::{Accessibility::*, WindowsAndMessaging::*},
+    UI::{Accessibility::*, HiDpi::GetDpiForWindow, WindowsAndMessaging::*},
 };
 use windows_core::{Interface, Result, BSTR, HSTRING};
 
@@ -668,6 +668,165 @@ fn seeded_a_burst_of_typing_arrives_whole_and_f4_opens_a_select() -> Result<()> 
             PostMessageW(Some(menu), WM_KEYDOWN, WPARAM(key), LPARAM(1))?;
         }
         window.shows("Size l");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
+
+/// Windows operates the menu bar. Its keys also work while a field has the focus.
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_the_menu_bar_answers_its_keys_and_edits_the_focused_field() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state name = ""
+  state said = "nothing"
+  state more = false
+  action rename(v: string):
+    name = v
+  action say(what: string):
+    said = what
+  action extend:
+    more = true
+  view:
+    column gap=8 align-items="start":
+      input value=name input=rename aria-label="Name"
+      button "Save" -exact-menu="file" aria-keyshortcuts="Control+S" press=say("save")
+      button "Save as" -exact-menu="file separator" disabled=(!more) press=say("as")
+      button "Redo move" -exact-menu="edit" aria-keyshortcuts="Control+Y" press=say("redo")
+      button "Cut out" -exact-menu="menu(Tools)" aria-keyshortcuts="Control+X" press=say("cut")
+      button "Clear" -exact-menu="edit" aria-keyshortcuts="F2" press=say("clear")
+      button "Extend" -exact-menu="menu(Tools)" press=extend
+      if more:
+        button "Index" -exact-menu="help" press=say("index")
+      text `Typed ${name}.`
+      text `Said ${said}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        const ALT: isize = 1 << 29;
+        let window = Window::open(desktop, program)?;
+        let titles = || taskbar::listed(GetMenu(window.hwnd));
+        // Until the first frame, the bar has every menu that the app can show.
+        until("the bar", || {
+            (titles() == ["&File", "&Edit", "&Tools"]).then_some(())
+        });
+        // The bar takes nothing from the page's own size.
+        let mut page = RECT::default();
+        GetClientRect(window.hwnd, &mut page)?;
+        let dpi = GetDpiForWindow(window.hwnd) as i32;
+        assert_eq!((page.right * 96 / dpi, page.bottom * 96 / dpi), (960, 720));
+
+        until("the field", || window.find("Name")).SetFocus()?;
+        let editor = until("the editor", || {
+            let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+            IsWindowVisible(child).as_bool().then_some(child)
+        });
+        let popup = || {
+            until("the menu", || {
+                let menu = FindWindowExW(None, None, windows_core::w!("#32768"), None).ok()?;
+                IsWindowVisible(menu).as_bool().then_some(menu)
+            })
+        };
+        // Alt with a letter, as the focused editor receives it.
+        let open = |letter: char| -> Result<_> {
+            PostMessageW(
+                Some(editor),
+                WM_SYSCHAR,
+                WPARAM(letter as usize),
+                LPARAM(ALT | 1),
+            )?;
+            Ok(popup())
+        };
+        let pick = |menu, letter: char| -> Result<()> {
+            PostMessageW(Some(menu), WM_CHAR, WPARAM(letter as usize), LPARAM(1))?;
+            until("the menu to close", || {
+                (!IsWindowVisible(menu).as_bool()).then_some(())
+            });
+            Ok(())
+        };
+
+        let menu = open('f')?;
+        assert_eq!(taskbar::rows(menu), ["&Save\tCtrl+S", "", "S&ave as off"]);
+        // A client reads the same menu.
+        let list = window.client.ElementFromHandle(menu)?;
+        let row = |name: &str| {
+            let name = BSTR::from(name).into();
+            let named = window
+                .client
+                .CreatePropertyCondition(UIA_NamePropertyId, &name)?;
+            list.FindFirst(TreeScope_Descendants, &named)
+        };
+        let save = row("Save as")?;
+        assert_eq!(save.CurrentControlType()?, UIA_MenuItemControlTypeId);
+        assert!(!save.CurrentIsEnabled()?.as_bool());
+        pick(menu, 's')?;
+        window.shows("Said save");
+
+        // F10 reaches the bar from the field, and Down opens its first menu.
+        const F10: usize = 0x79;
+        PostMessageW(Some(editor), WM_SYSKEYDOWN, WPARAM(F10), LPARAM(1))?;
+        PostMessageW(Some(editor), WM_KEYUP, WPARAM(F10), LPARAM(0xc000_0001))?;
+        PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(0x28), LPARAM(1))?;
+        assert_eq!(taskbar::rows(popup()).len(), 3);
+        PostMessageW(Some(window.hwnd), WM_CANCELMODE, WPARAM(0), LPARAM(0))?;
+
+        for letter in "ab".chars() {
+            PostMessageW(Some(editor), WM_CHAR, WPARAM(letter as usize), LPARAM(1))?;
+        }
+        window.shows("Typed ab.");
+        let menu = open('e')?;
+        let rows = taskbar::rows(menu);
+        let paste = rows[4].trim_end_matches(" off");
+        // The app's own Redo stands in place of the field's, and its Cut is elsewhere.
+        assert_eq!(
+            [&rows[0], &rows[1], &rows[2], &rows[3], paste],
+            [
+                "&Undo\tCtrl+Z",
+                "R&edo move\tCtrl+Y",
+                "",
+                "&Copy\tCtrl+C off",
+                "&Paste\tCtrl+V"
+            ]
+        );
+        assert_eq!(rows[5..], ["", "Select &All\tCtrl+A", "", "C&lear\tF2"]);
+        pick(menu, 'a')?;
+        // The letter replaces what the menu selected.
+        PostMessageW(Some(editor), WM_CHAR, WPARAM('c' as usize), LPARAM(1))?;
+        window.shows("Typed c.");
+        let menu = open('e')?;
+        pick(menu, 'u')?;
+        window.shows("Typed ab.");
+
+        // A menu that the page adds, and the Edit menu without a field.
+        let menu = open('t')?;
+        pick(menu, 'e')?;
+        until("the new menu", || {
+            (titles() == ["&File", "&Edit", "&Tools", "&Help"]).then_some(())
+        });
+        until("the button", || window.find("Clear")).SetFocus()?;
+        // The page's own button tells its keys too.
+        let save = until("the button", || window.find("Save"));
+        assert_eq!(save.CurrentAcceleratorKey()?.to_string(), "Control+S");
+        until("the editor to close", || {
+            (!IsWindow(Some(editor)).as_bool()).then_some(())
+        });
+        PostMessageW(
+            Some(window.hwnd),
+            WM_SYSCHAR,
+            WPARAM('e' as usize),
+            LPARAM(ALT | 1),
+        )?;
+        let menu = popup();
+        let rows = taskbar::rows(menu)
+            .into_iter()
+            .filter(|row| !row.is_empty());
+        let on: Vec<_> = rows.filter(|row| !row.ends_with(" off")).collect();
+        assert_eq!(on, ["R&edo move\tCtrl+Y", "C&lear\tF2"]);
+        pick(menu, 'e')?;
+        window.shows("Said redo");
+        const F2: usize = 0x71;
+        PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(F2), LPARAM(1))?;
+        window.shows("Said clear");
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)

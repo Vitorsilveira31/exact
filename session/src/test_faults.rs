@@ -299,8 +299,8 @@ pub(crate) struct Table {
     calls: HashMap<String, Armed>,
     /// Requests TypeScript made since the session last took them, in order.
     pub sent: Vec<Work<CapabilityInfo>>,
-    /// Why the last app call that failed did.
-    pub failed_call: Option<String>,
+    /// The target and error of the last failed app call, until that target succeeds.
+    pub failed_call: Option<(String, String)>,
     pub hits: Vec<Hit>,
     pub active_step: Span,
     pub unpresented_command: Option<String>,
@@ -402,9 +402,17 @@ impl Table {
         why
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub fn called(&mut self, target: String, result: &Result<Vec<u8>, CallFailure>) {
+        match result {
+            Err(failure) => self.failed_call = Some((target, failure.message.clone())),
+            Ok(_) => drop(self.failed_call.take_if(|(failed, _)| *failed == target)),
+        }
+    }
+
     /// Why an expected request may not have left: what stopped the last failed app call.
     pub fn unsent(&self) -> String {
-        let Some(message) = &self.failed_call else {
+        let Some((_, message)) = &self.failed_call else {
             return String::new();
         };
         let first = message.lines().next().unwrap_or_default();

@@ -475,7 +475,7 @@ fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
     // A second start has to find the hidden window.
     assert!(keeps(&app, &accepted));
     for (from, to, reason) in [
-        ("\"status\" aria", "\"file\" aria", "no menu bar"),
+        ("\"status\" aria", "\"file\" aria", "only for a button with"),
         ("-exact-menu=\"status\" ", "", "only for a button with"),
         (
             "popovertarget=\"tools\" press",
@@ -496,5 +496,35 @@ fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
         assert!(PAGE.contains(from), "{from}");
         let message = refused(&plan(&PAGE.replace(from, to)));
         assert!(message.contains(reason), "{to}: {message}");
+    }
+}
+
+/// The plain program has no menu bar, and no program receives the Windows key.
+#[test]
+fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
+    let app = App::default();
+    let page = |attributes: &str| {
+        let source = format!(
+            "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    column -exact-menu-keys=\"close-window=none\":\n      button \"Go\" {attributes} press=go\n"
+        );
+        plan(&source)
+    };
+    for (attributes, runner) in [
+        ("", Runner::Plain),
+        ("-exact-menu=\"file separator\"", Runner::Standard),
+        ("-exact-menu=\"menu(Tools)\"", Runner::Standard),
+        ("aria-keyshortcuts=\"Meta+S Control+S\"", Runner::Standard),
+        ("aria-keyshortcuts=\"Alt+ArrowLeft\"", Runner::Standard),
+    ] {
+        assert_eq!(admit(&page(attributes), &app).unwrap(), runner);
+    }
+    for keys in [
+        "\"Meta+S\"",
+        "\"Alt+S\"",
+        "\"F10\"",
+        "(n == 0 ? \"Control+S\" : \"Meta+S\")",
+    ] {
+        let message = refused(&page(&format!("aria-keyshortcuts={keys}")));
+        assert!(message.contains("Write `Mod`"), "{message}");
     }
 }

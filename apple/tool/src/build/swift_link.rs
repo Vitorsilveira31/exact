@@ -182,6 +182,7 @@ pub(super) fn text_sources(
         sources.push(root().join("apple/swift/Typography.swift"));
         sources.swift(markdown, "scene/MarkdownWire");
         sources.swift(markdown, "fonts/MarkdownText");
+        sources.swift(exact_core_plan::atom_faces(plan), "fonts/AtomText");
         sources.swift(reloadable || needs_ink_edges(plan), "fonts/LineHeight");
         sources.swift(trim, "swift/TextBox");
     }
@@ -1281,6 +1282,7 @@ fn link_and_finalize(
         hooks.select_control, "<select>", "Select.swift" => ["SceneSelect"];
         hooks.slider, "a range control", "Slider.swift" => ["SceneSlider"];
         hooks.field_decorations, "field decorations", "DecoratedTextArea.swift" => ["DecoratedTextArea", "ExactSceneFieldSpan", "ExactSceneFieldDecorations"];
+        ctx.own.config.inline_atoms, "atom faces", "AtomText.swift and AtomCopy.swift" => ["AtomPill"];
         hooks.switch_control, "a switch", "Switch.swift" => ["SceneSwitch"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];

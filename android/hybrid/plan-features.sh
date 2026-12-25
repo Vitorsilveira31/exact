@@ -57,6 +57,7 @@ plan_answers \
     --has-status-bar-style \
     --has-text-box \
     --has-text-decoration \
+    --has-toggles \
     --has-transforms \
     --has-vectors \
     --has-video \
@@ -123,6 +124,7 @@ read -r \
     has_status_bar \
     has_text_box \
     has_text_decoration \
+    has_toggles \
     has_transforms \
     has_vectors \
     has_video \

@@ -1,6 +1,6 @@
 //! Buttons that the system shows outside the window, each with its menu (LLP 1271.005 D7).
 use super::artwork::{Art, Subject};
-use super::*;
+use super::{bar::Command, *};
 use exact_scene::{state, Authored, Role};
 use std::rc::Rc;
 
@@ -25,6 +25,20 @@ pub struct Row {
     pub checked: bool,
 }
 
+/// The placed buttons of the applied revision.
+#[derive(Default)]
+pub(super) struct Placed {
+    status: Vec<Status>,
+    pub(super) bar: Vec<Command>,
+}
+
+/// Whether a plan places a button outside the page.
+pub fn uses(plan: &Plan) -> bool {
+    use exact_core_plan::{vocab::PropId, BindingKey};
+    let mut bindings = plan.bindings.iter();
+    bindings.any(|b| b.is_prop(PropId::MenuPlacement))
+}
+
 /// What a placed button shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Face {
@@ -45,36 +59,49 @@ where
     CoreEngine<DATA, EDITS, ROUTES, SELECT>: DataPath,
 {
     pub fn statuses(&self) -> &[Status] {
-        self.statuses.as_deref().unwrap_or_default()
+        self.placed.as_ref().map_or(&[], |placed| &placed.status)
     }
 
     /// Read the placed buttons of the applied revision. The page shows neither
-    /// them nor their menus.
-    pub(super) fn place_statuses(&mut self) {
-        if self.statuses.is_none() {
+    /// a status item nor its menu. It keeps the buttons of the menu bar.
+    pub(super) fn place_buttons(&mut self) {
+        if self.placed.is_none() {
             return;
         }
         let scene = &self.snapshot;
         let mut hidden = Vec::new();
-        let mut placed = Vec::new();
+        let mut placed = Placed::default();
         for command in self.commands(|_| None::<()>) {
             let node = command.node;
             // A drawing without a size gives the button none, and is still an icon.
             let mut path = std::iter::successors(Some(node), |n| scene.parent(*n));
-            if command.placement.trim() != "status" || path.any(|n| scene.display_none(n)) {
+            if path.any(|n| scene.display_none(n)) {
                 continue;
             }
             let Some(button) = self.row(node) else {
                 continue;
             };
+            let facts = self.companion.nodes.get(&node);
+            if command.placement.trim() != "status" {
+                let chords = facts.and_then(|m| m.aria_keyshortcuts.as_deref());
+                let chords = chords.unwrap_or("").split_ascii_whitespace();
+                let keys = chords.filter_map(bar::label).collect();
+                let place = bar::menu(&command.placement);
+                placed.bar.extend(place.map(|(menu, section)| Command {
+                    row: button,
+                    menu,
+                    section,
+                    keys,
+                }));
+                continue;
+            }
             let mut menu = Vec::new();
             hidden.push(node);
             if let Some(root) = self.status_menu(node) {
                 hidden.push(root);
                 self.rows(root, &mut menu);
             }
-            let facts = self.companion.nodes.get(&node);
-            placed.push(Status {
+            placed.status.push(Status {
                 tip: match command.help.is_empty() {
                     true => button.name.clone(),
                     false => command.help,
@@ -85,7 +112,7 @@ where
             });
         }
         self.navigation.hidden.extend(hidden);
-        self.statuses = Some(placed);
+        self.placed = Some(placed);
     }
 
     /// The `role="menu"` popover that the button names. A dialog in the page does
@@ -130,9 +157,11 @@ where
 
     /// Press a placed button or a row of its menu, unless it changed after the
     /// system showed it.
-    pub fn press_status(&mut self, node: u32, generation: u32) -> Result<(), String> {
+    pub fn press_placed(&mut self, node: u32, generation: u32) -> Result<(), String> {
         let enabled = self.statuses().iter().filter(|s| s.button.enabled);
-        let mut rows = enabled.flat_map(|s| s.menu.iter().flatten().chain([&s.button]));
+        let icons = enabled.flat_map(|s| s.menu.iter().flatten().chain([&s.button]));
+        let bar = self.bar();
+        let mut rows = icons.chain(bar.iter().map(|command| &command.row));
         let live = rows.any(|r| (r.node, r.generation, r.enabled) == (node, generation, true));
         drop(rows);
         match live {

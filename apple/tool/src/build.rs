@@ -496,6 +496,8 @@ fn build_at(
         hooks.field_decorations = own.config.field_decorations;
         hooks.decoration_checks =
             simulator && app == "field-decorations" && hooks.field_decorations;
+        hooks.atom_checks = simulator && app == "inline-atoms" && own.config.inline_atoms;
+        sources.swift(hooks.atom_checks, "tool/tests/fields/AtomChecks");
         hooks.growing_textarea = textarea && enabled(selection::growing_textarea);
         sources.swift(
             textarea && enabled(selection::textarea_dismissal),

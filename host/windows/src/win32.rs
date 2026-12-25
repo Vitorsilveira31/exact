@@ -54,6 +54,8 @@ pub(crate) mod forms;
 pub(crate) mod options;
 #[cfg(feature = "place")]
 pub use clock::place;
+#[cfg(feature = "tray")]
+pub(crate) mod bar;
 #[cfg(feature = "resident")]
 pub mod resident;
 #[cfg(feature = "shell")]
@@ -352,6 +354,8 @@ struct Port {
     keep: bool,
     #[cfg(feature = "tray")]
     tray: Option<tray::Tray>,
+    #[cfg(feature = "tray")]
+    bar: Option<bar::Bar>,
     #[cfg(feature = "shell")]
     moved: shell::Moved,
     #[cfg(feature = "global-shortcuts")]
@@ -427,6 +431,11 @@ unsafe fn position(hwnd: HWND, r: RECT, flags: SET_WINDOW_POS_FLAGS) -> Result<(
 }
 
 unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String> {
+    // The window's size leaves room for the bar.
+    #[cfg(feature = "tray")]
+    let bar = app.program.bar.clone();
+    #[cfg(feature = "tray")]
+    let bar = bar.map(|menus| bar::Bar::attach(hwnd, menus)).transpose()?;
     #[cfg(feature = "shell")]
     if let Some(shell) = &app.shell {
         shell.open(hwnd)?;
@@ -498,6 +507,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
             .tray
             .map(|exit| tray::Tray::open(&targets.tray, exit))
             .transpose()?,
+        #[cfg(feature = "tray")]
+        bar,
         #[cfg(feature = "shell")]
         moved: Default::default(),
         #[cfg(feature = "global-shortcuts")]
@@ -748,6 +759,12 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             PostQuitMessage(1);
             0
         });
+    }
+    #[cfg(feature = "tray")]
+    if let Some(bar) = (*sender).bar.as_ref().filter(|_| hwnd == (*sender).hwnd) {
+        if let Some(result) = bar.handle(&*sender, message, wparam, lparam) {
+            return result;
+        }
     }
     let tx = (*sender).tx.clone();
     let targets = (*sender).targets.clone();
@@ -1182,7 +1199,7 @@ fn engine<C: crate::Sources>(
         #[cfg(feature = "post-attention")]
         let mut minimized_at = 0;
         #[cfg(feature = "tray")]
-        let mut icons = tray::Painter::default();
+        let (mut icons, mut commands) = (tray::Painter::default(), None);
         let mut caption = String::new();
         #[cfg(not(feature = "shell"))]
         let untitled = "Exact".to_owned();
@@ -1230,7 +1247,7 @@ fn engine<C: crate::Sources>(
             press.set(input.press);
             #[cfg(feature = "tray")]
             if let Some((node, generation)) = input.status.take() {
-                display.host.press_status(node, generation)?;
+                display.host.press_placed(node, generation)?;
             }
             #[cfg(feature = "shortcut-menu")]
             let request = shortcut::receive(&mut display, &mut input)?;
@@ -1282,7 +1299,10 @@ fn engine<C: crate::Sources>(
             }
             // The window hides only once an icon can bring it back.
             #[cfg(feature = "tray")]
-            icons.publish(&display.host, &targets.tray);
+            {
+                icons.publish(&display.host, &targets.tray);
+                bar::publish(&display.host, &targets.bar, &mut commands, handle);
+            }
             #[cfg(feature = "resident")]
             if let Some(show) = display.host.take_window() {
                 resident::ask(handle, show);

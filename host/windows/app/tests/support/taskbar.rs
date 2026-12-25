@@ -145,21 +145,27 @@ impl Drop for Taskbar {
     }
 }
 
-/// The rows of an open menu. A line has no name, and a star marks a checked row.
+/// The rows of an open menu. A line has no name. A star marks a checked row, and
+/// `off` one that a person cannot pick.
 pub fn rows(menu: HWND) -> Vec<String> {
     const MN_GETHMENU: u32 = 0x01e1;
+    unsafe { listed(HMENU(SendMessageW(menu, MN_GETHMENU, None, None).0 as _)) }
+}
+
+pub unsafe fn listed(menu: HMENU) -> Vec<String> {
     unsafe {
-        let menu = HMENU(SendMessageW(menu, MN_GETHMENU, None, None).0 as _);
         let row = |at| {
             let mut name = [0; 64];
             let length = GetMenuStringW(menu, at, Some(&mut name), MF_BYPOSITION);
             let name = String::from_utf16_lossy(&name[..length as usize]);
-            let checked = GetMenuState(menu, at, MF_BYPOSITION) & MF_CHECKED.0 != 0;
-            if checked {
-                format!("* {name}")
+            let state = GetMenuState(menu, at, MF_BYPOSITION);
+            let on = |flag: MENU_ITEM_FLAGS, text| if state & flag.0 != 0 { text } else { "" };
+            let off = if name.is_empty() {
+                ""
             } else {
-                name
-            }
+                on(MF_GRAYED, " off")
+            };
+            format!("{}{name}{off}", on(MF_CHECKED, "* "))
         };
         (0..GetMenuItemCount(Some(menu)) as u32).map(row).collect()
     }
