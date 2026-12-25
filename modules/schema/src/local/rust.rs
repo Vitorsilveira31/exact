@@ -26,7 +26,7 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         return Ok(files);
     }
     let dir = absolute(&child(root, FOLDER)?)?;
-    tree(&dir, &mut files, 0, foreign)?;
+    tree(&dir, &mut files, 0, &foreign)?;
     let mut crates = Vec::new();
     if let Some(mut manifest) = provider_manifest(&dir)? {
         files.insert(child(&dir, "Cargo.lock").map_err(|_| {
@@ -49,10 +49,10 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         let lib = manifest.get("lib").map(Toml::to_string);
         // Cargo takes `proc-macro` as a key or as a crate type, also with an underscore.
         let runs = runs || lib.is_some_and(|lib| lib.replace('_', "-").contains("proc-macro"));
-        let skip = if runs || scripted(&dir, &manifest) {
-            generated
+        let skip: Skip = if runs || scripted(&dir, &manifest) {
+            &generated
         } else {
-            uncompiled
+            &uncompiled
         };
         tree(&dir, &mut files, 0, skip)?;
         // Cargo reads these of the provider alone.
@@ -99,11 +99,13 @@ fn configuration(file: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), Strin
     Ok(())
 }
 
-/// What a build script reads when it names `path`: the file, or the folder and all it holds.
-pub fn named(path: &Path) -> Result<BTreeSet<PathBuf>, String> {
+/// What a build script reads when it names `path`: the file, or the folder and all it holds. Only
+/// the build has files `inside` its own folders, so leave out nothing there.
+pub fn named(path: &Path, inside: impl Fn(&Path) -> bool) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
     if path.is_dir() {
-        tree(path, &mut files, 0, generated)?;
+        let skip = |path: &Path, name: &str, depth| generated(path, name, depth) && !inside(path);
+        tree(path, &mut files, 0, &skip)?;
     } else {
         files.insert(path.to_owned());
     }
@@ -313,7 +315,7 @@ fn inherits(value: &Toml) -> bool {
 }
 
 /// Whether a walk leaves out `path`, which is `depth` folders below its start.
-type Skip = fn(path: &Path, name: &str, depth: u8) -> bool;
+type Skip<'a> = &'a dyn Fn(&Path, &str, u8) -> bool;
 
 /// What no crate compiles in its folder: hidden files, another package, and the lock, which
 /// counts for the provider alone.

@@ -170,7 +170,8 @@ fn a_release_covers_what_a_build_script_can_read() {
         ("tests/words.txt", true, true),
         (".words", true, true),
         ("Cargo.lock", true, true),
-        ("optional/", true, true),
+        ("out/", true, true),
+        ("out/.exact/words.txt", false, true),
         ("macros/Cargo.toml", true, true),
         ("target/debug/out", false, false),
         (".git/HEAD", false, false),
@@ -183,7 +184,7 @@ fn a_release_covers_what_a_build_script_can_read() {
             repository.file(&format!("crates/reader/{file}"), "");
         }
         assert_eq!(before != record(&repository.0), covered, "{file}");
-        let named = named(&reader).unwrap();
+        let named = named(&reader, |path| path.starts_with(reader.join("out"))).unwrap();
         assert_eq!(named.contains(&reader.join(file)), checked, "{file}");
     }
     // The build asks this about a file that a script names before it exists.

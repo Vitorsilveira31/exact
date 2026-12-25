@@ -705,13 +705,13 @@ fn a_build_reads_nothing_else_through_its_own_folder() {
     let app = app.path().canonicalize().unwrap();
     let library = library(&app, "notes", PROVIDER);
     let out = app.join("target/out");
-    fs::create_dir_all(out.join("links")).unwrap();
+    fs::create_dir_all(out.join("links/.exact")).unwrap();
     write(&out, &[("words.rs", ""), ("folder/words.rs", "")]);
     for (link, to) in [
         ("target/out/notes", "../../modules/notes/rust"),
         ("target/out/later.rs", "../../absent.rs"),
         // The first of these leads out of the build's folder, and the other one back.
-        ("target/out/links/choice.rs", "../../../choice.rs"),
+        ("target/out/links/.exact/choice.rs", "../../../../choice.rs"),
         ("choice.rs", "target/out/words.rs"),
     ] {
         std::os::unix::fs::symlink(to, app.join(link)).unwrap();
@@ -733,7 +733,7 @@ fn a_build_reads_nothing_else_through_its_own_folder() {
         PathBuf::new(),
         out.join("notes/lib.rs"),
         out.join("later.rs"),
-        out.join("links/choice.rs"),
+        out.join("links/.exact/choice.rs"),
         out.join("links"),
         out.join("../..").join(source),
         out.join("absent/../../..").join(source),

@@ -355,7 +355,7 @@ impl Library {
                 && !local::rust::left_out(path)
         };
         for path in &read {
-            let named = local::rust::named(path)?;
+            let named = local::rust::named(path, inside)?;
             if let Some(file) = named.iter().find(|file| !made(file) && !covered(file)) {
                 return Err(format!(
                     "{} reads {}, which the release does not cover. Keep the file itself, not a link, in the crate that reads it, use a direct path to it, and name each local crate in Cargo.toml",
