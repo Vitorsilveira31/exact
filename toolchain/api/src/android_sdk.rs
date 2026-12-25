@@ -5,6 +5,25 @@ use std::path::{Path, PathBuf};
 
 pub const TARGET_SDK: u32 = 36;
 pub const NDK: &str = "27.1.12297006";
+/// The libraries of Android that native code from outside this repository can link.
+pub const NDK_LIBRARIES: [&str; 16] = [
+    "libc.so",
+    "libm.so",
+    "libdl.so",
+    "liblog.so",
+    "libandroid.so",
+    "libvulkan.so",
+    "libGLESv2.so",
+    "libGLESv3.so",
+    "libEGL.so",
+    "libOpenSLES.so",
+    "libaaudio.so",
+    "libmediandk.so",
+    "libjnigraphics.so",
+    "libz.so",
+    "libcamera2ndk.so",
+    "libnativewindow.so",
+];
 
 fn versions(dir: PathBuf, prefix: &'static str) -> impl Iterator<Item = (Vec<u32>, PathBuf)> {
     fs::read_dir(dir)

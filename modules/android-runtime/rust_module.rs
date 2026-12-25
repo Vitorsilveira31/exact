@@ -3,6 +3,7 @@
 //! only `std`.
 use super::module::{Context, Fields, Json, Module, Service};
 use std::{
+    any::Any,
     ffi::{c_void, OsString},
     mem::transmute,
     os::unix::ffi::OsStringExt,
@@ -28,8 +29,6 @@ struct Provider<P> {
 }
 
 pub unsafe fn open<P: Service + Default>(env: Env, folder: Object) -> i64 {
-    #[cfg(target_os = "android")]
-    log_panics();
     let folder = OsString::from_vec(unsafe { bytes(env, folder) });
     let provider = Provider {
         module: Module::<P>::default(),
@@ -55,6 +54,9 @@ pub unsafe fn invoke<P: Service + Default>(
     let context = Context::new(&provider.data_dir, unsafe { flag(env, cancelled) });
     let fields = Reader(&arguments).fields(names(&operation));
     let result = provider.module.call(&context, &operation, fields);
+    if let Some(panic) = provider.module.panic.take() {
+        log(&operation, &*panic);
+    }
     let mut reply = Vec::new();
     match result.ok().and_then(|value| write(&value, &mut reply)) {
         Some(()) => unsafe { array(env, &reply) },
@@ -70,25 +72,30 @@ pub unsafe fn cancel(env: Env, cancelled: Object) {
 
 pub unsafe fn free<P>(provider: i64) {
     let provider = unsafe { Box::from_raw(provider as *mut Provider<P>) };
-    let _ = catch_unwind(AssertUnwindSafe(|| drop(provider)));
+    if let Err(panic) = catch_unwind(AssertUnwindSafe(|| drop(provider))) {
+        log("drop", &*panic);
+    }
 }
 
-/// Android discards the standard error, where Rust reports a panic.
+/// Android discards the standard error, where Rust reports a panic with its line. The hook that
+/// makes this report is one for the whole library, so it stays as the provider's crates set it.
 #[cfg(target_os = "android")]
-fn log_panics() {
-    use std::{
-        ffi::{c_char, CString},
-        panic::set_hook,
-    };
+fn log(call: &str, panic: &(dyn Any + Send)) {
+    use std::ffi::{c_char, CString};
     #[link(name = "log")]
     unsafe extern "C" {
         fn __android_log_write(priority: i32, tag: *const c_char, text: *const c_char) -> i32;
     }
-    set_hook(Box::new(|panic| {
-        let text = CString::new(panic.to_string().replace('\0', " ")).unwrap_or_default();
-        unsafe { __android_log_write(6, b"Exact\0".as_ptr().cast(), text.as_ptr()) };
-    }));
+    let text = panic.downcast_ref::<&str>().copied();
+    let text = text.or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+    let text = text.unwrap_or("no text");
+    let text = format!("{call} panicked in {}: {text}", env!("CARGO_CRATE_NAME"));
+    let text = CString::new(text.replace('\0', " ")).unwrap_or_default();
+    unsafe { __android_log_write(6, b"Exact\0".as_ptr().cast(), text.as_ptr()) };
 }
+
+#[cfg(not(target_os = "android"))]
+fn log(_: &str, _: &(dyn Any + Send)) {}
 
 /// Java allocates the byte, which is zero, and leaves it to Rust.
 unsafe fn flag<'a>(env: Env, cancelled: Object) -> &'a AtomicBool {

@@ -1,5 +1,5 @@
 //! Builds an app's Rust providers and connects each one to Kotlin (LLP 1172.008.003 D3).
-use crate::game::check_platform_needed;
+use crate::game::check_needed;
 use crate::{verify, Result};
 use exact_module_schema::{
     codegen,
@@ -12,6 +12,7 @@ use exact_module_schema::{
     },
     ModuleSchema, Target,
 };
+use exact_toolchain_api::android_sdk::NDK_LIBRARIES;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashSet},
@@ -228,7 +229,7 @@ pub(crate) fn check_libraries<'a>(
             continue;
         }
         let [needed, exports] = read(&entry)?;
-        check_platform_needed(&entry, &needed)?;
+        check_needed(&entry, &needed, &NDK_LIBRARIES)?;
         for call in ["open", "invoke", "cancel", "free"] {
             let name = format!("{}_{call}", native_class(slug));
             reject_if!(!verify::export_names(&exports).any(|export| export == name) =>

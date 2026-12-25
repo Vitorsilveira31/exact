@@ -145,7 +145,7 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
     };
 
     let (class, library) = ("Lexact/local/my_notes/RustProvider;", (LIBRARY, 0));
-    let sizes = verify(tools("free", "liblog.so"), class, &[library]).unwrap();
+    let sizes = verify(tools("free", "libz.so"), class, &[library]).unwrap();
     assert_eq!(sizes.android_library, 2 * elf.len() as u64);
 
     let other = "lib/arm64-v8a/libexact_module_other.so";
@@ -185,7 +185,7 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
             &[library],
             "does not export Java_exact_local_my_1notes_RustProvider_free",
         ),
-        ("free", "libz.so", class, &[library], "needs libz.so"),
+        ("free", "libssl.so", class, &[library], "needs libssl.so"),
     ] {
         let refusal = verify(tools(export, needed), class, libraries).unwrap_err();
         assert!(
@@ -227,7 +227,7 @@ fn the_libraries_for_play_are_checked_as_in_an_apk() {
     fs::write(folder.join("libexact_android.so"), "core").unwrap();
     refused("liblog.so", "disagrees with the provider in the DEX");
     fs::write(stage.join(LIBRARY), "module").unwrap();
-    check("liblog.so").unwrap();
+    check("libmediandk.so").unwrap();
     refused("libc++_shared.so", "needs libc++_shared.so");
     fs::write(folder.join("libexact_module_other.so"), "another").unwrap();
     refused("liblog.so", "belongs to no module of the app");

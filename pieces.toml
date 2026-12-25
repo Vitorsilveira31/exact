@@ -3362,6 +3362,7 @@ grow = [
   [50, "A direct macOS release can bundle one arm64 helper whose signing mode, deployment target, loader and library dependencies are checked before the builder signs it with the app."],
   [4, "If the TypeScript tools cannot be installed or started, a web check or build says so and exits with the code for the environment, whether app data, a module or an account page needed them."],
   [3, "Repair daily checks that fail on a sound tree. Five daily rows failed for reasons of their own:"],
+  [1, "The check of an app's own Android library reads the list of the NDK's libraries, which the check of prebuilt packages had for itself."],
 ]
 
 [[piece]]
@@ -4293,7 +4294,7 @@ grow = [
   [194, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
   [175, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [9, "Draw translucent selection and module marks behind shaped text on macOS. The selection of a shaped label covered a coloured surface with an opaque colour."],
-  [597, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
+  [605, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
 ]
 
 [[piece]]
@@ -4515,7 +4516,7 @@ grow = [
   [2, "A switch and a checkbox show their state on Android, turn on a tap on them, beside them or on their label, and say the state to a screen reader."],
   [45, "Apps on iOS, macOS, Android and the web can follow the network and tell a reconnect from no change, so an offline edit can be checked again when a path returns."],
   [499, "Android apps can keep library classes used through reflection, preserve service discovery through shrinking and verify the selected classes and providers in the signed package."],
-  [260, "An Android app can answer the calls of its own module from Rust, and the checks of an APK and of a Play bundle refuse a library without its class."],
+  [264, "An Android app can answer the calls of its own module from Rust, and the checks of an APK and of a Play bundle refuse a library without its class."],
 ]
 
 [[piece]]

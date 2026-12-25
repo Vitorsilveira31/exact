@@ -1,6 +1,7 @@
 //! What a phone gives an app's Rust provider (LLP 1172.008.003 D3). The build compiles this file
 //! into the provider's own crate, whose lock belongs to the app, so it uses only `std`.
 use std::{
+    any::Any,
     collections::BTreeMap,
     panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
@@ -59,6 +60,8 @@ pub trait Service: Send {
 pub struct Module<P> {
     provider: Option<P>,
     retired: bool,
+    /// The panic that retired the provider, for a host that logs it.
+    pub panic: Option<Box<dyn Any + Send>>,
 }
 
 impl<P: Service + Default> Module<P> {
@@ -78,8 +81,9 @@ impl<P: Service + Default> Module<P> {
             let provider = provider.get_or_insert_with(P::default);
             provider.invoke(context, operation, &fields)
         });
-        catch_unwind(call).unwrap_or_else(|_| {
+        catch_unwind(call).unwrap_or_else(|panic| {
             self.retired = true;
+            self.panic = Some(panic);
             Err("provider panicked".into())
         })
     }

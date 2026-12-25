@@ -1005,8 +1005,10 @@ its own thread and answers one call at a time. Stop long work when
 `context.cancelled()` answers `true`. An `Err` or a panic fails the call
 with the message `native provider declined the request` on iOS and
 `Android module operation failed` on Android. The text of a panic goes to the
-standard error on iOS and to the log on Android, under the tag `Exact`. After
-a panic, the module’s later calls in that session fail too. Save files under
+standard error on iOS and to the log on Android, under the tag `Exact`. That
+log does not have the panic’s line. To log it, set a panic hook in the
+provider. After a panic, the module’s later calls in that session fail too.
+Save files under
 `context.data_dir()`. Create the directory first.
 
 Arguments are those of a Linux operation. A result can also hold lists,
@@ -1018,8 +1020,9 @@ The build needs [Rust](https://rustup.rs) and the target `aarch64-apple-ios`,
 `aarch64-apple-ios-sim` for the simulator or `aarch64-linux-android`. Android
 also needs the NDK, where the `cc` crate finds the compiler for C code. Of the
 system’s libraries, an Android module can link `libaaudio`, `libandroid`,
-`libc`, `libdl`, `liblog`, `libm` and `libvulkan`. Link any other library
-statically.
+`libc`, `libcamera2ndk`, `libdl`, `libEGL`, `libGLESv2`, `libGLESv3`,
+`libjnigraphics`, `liblog`, `libm`, `libmediandk`, `libnativewindow`,
+`libOpenSLES`, `libvulkan` and `libz`. Link any other library statically.
 
 Each module in Rust brings its own copy of the standard library, so keep
 related operations in one module. On iOS, two modules cannot use the same

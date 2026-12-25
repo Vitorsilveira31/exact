@@ -373,13 +373,18 @@ pub(crate) fn surface_links(exports: &str, dynamic: &str) -> Result<()> {
 }
 
 pub(crate) fn check_platform_needed(entry: &str, dynamic: &str) -> Result<()> {
+    check_needed(entry, dynamic, &PLATFORM)
+}
+
+/// `provided` has the libraries of Android that this one can link.
+pub(crate) fn check_needed(entry: &str, dynamic: &str, provided: &[&str]) -> Result<()> {
     let mut needed = dynamic
         .lines()
         .filter(|line| line.contains("(NEEDED)"))
         .filter_map(|line| line.split_once("Shared library: [")?.1.strip_suffix(']'))
         .peekable();
     reject_if!(needed.peek().is_none() => "{entry} names no needed library");
-    if let Some(name) = needed.find(|name| !PLATFORM.contains(name)) {
+    if let Some(name) = needed.find(|name| !provided.contains(name)) {
         bail!("{entry} needs {name}. Link it statically because Android does not provide it.");
     }
     Ok(())
