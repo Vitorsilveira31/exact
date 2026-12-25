@@ -622,9 +622,10 @@ fn an_app_keeps_what_rust_runs_as_it_opens() {
 #[unsafe(link_section = \"__DATA,__mod_init_func\")]
 static OPEN: extern \"C\" fn() = open;
 ";
+    // With this many units the compiler puts each module in its own member of the library.
     let manifest = package("notes")
         + "[dependencies]\nwords = { path = \"../../../words\" }\n\
-           [profile.release]\ncodegen-units = 16\n";
+           [profile.release]\ncodegen-units = 256\n";
     let lock = format!(
         "version = 4\n{}dependencies = [\"words\"]\n{}",
         locked("notes"),

@@ -236,7 +236,8 @@ fn a_release_covers_each_crate_whose_code_runs_in_the_build() {
     for (reader, words, covered) in [
         (library, "", false),
         (library, macros, true),
-        (library, "[lib]\ncrate_type = [\"proc-macro\"]\n", true),
+        (library, "[lib]\nproc_macro = true\n", true),
+        (library, "[lib]\ncrate-type = [\"proc-macro\"]\n", true),
         (script, "", true),
         (&format!("{library}{macros}"), "", true),
     ] {
