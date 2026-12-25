@@ -241,6 +241,3 @@ pub(crate) fn check_libraries<'a>(
     }
     Ok(())
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

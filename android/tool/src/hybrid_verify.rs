@@ -266,6 +266,10 @@ pub(crate) fn check_play_libraries(
         let name = file.map_err(|e| e.to_string())?.file_name();
         names.push(format!("{LIBRARIES}/{}", name.display()));
     }
+    for name in names.iter().filter(|name| library::is_library(name)) {
+        let data = fs::read(stage.join(name)).map_err(|e| format!("Cannot read {name}: {e}"))?;
+        elf(&data).map_err(|e| format!("{name}: {e}"))?;
+    }
     let names = names.iter().map(String::as_str);
     library::check_libraries(&app_modules(plan), names, dex, read)
 }

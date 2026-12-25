@@ -1,10 +1,12 @@
-use super::build_modules;
 use crate::{
     hybrid_verify::{
         check_play_libraries, verify_hybrid_with, HybridExpectation, HybridVerifyOptions,
     },
     hybrid_verify_tests::MockTools,
-    native_views::{check_manifests, release_class, stage_android_native_views, Services},
+    native_views::{
+        check_manifests, library::build_modules, release_class, stage_android_native_views,
+        Services,
+    },
     native_views_tests::multi_class_dex,
     tests::{elf, zip},
     PAGE,
@@ -256,9 +258,11 @@ fn the_libraries_for_play_are_checked_as_in_an_apk() {
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("libexact_android.so"), "core").unwrap();
     refused("liblog.so", "disagrees with the provider in the DEX");
-    fs::write(stage.join(LIBRARY), "module").unwrap();
+    fs::write(stage.join(LIBRARY), elf(4096)).unwrap();
+    refused("liblog.so", LIBRARY);
+    fs::write(stage.join(LIBRARY), elf(PAGE)).unwrap();
     check("libmediandk.so").unwrap();
     refused("libc++_shared.so", "needs libc++_shared.so");
-    fs::write(folder.join("libexact_module_other.so"), "another").unwrap();
+    fs::write(folder.join("libexact_module_other.so"), elf(PAGE)).unwrap();
     refused("liblog.so", "belongs to no module of the app");
 }

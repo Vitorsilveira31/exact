@@ -4,7 +4,8 @@ use crate::hybrid_verify::{
     parse_verify_hybrid_args, verify_hybrid_with, HybridExpectation, HybridVerifyOptions,
 };
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, MockTools};
-use crate::native_views::{library::tests::build_for_java, stage_android_native_views};
+use crate::native_views::stage_android_native_views;
+use crate::native_views_library_tests::build_for_java;
 use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;

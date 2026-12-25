@@ -142,7 +142,7 @@ private class Freed : RustModule("my-notes") {
     override fun open(folder: ByteArray) = 1L
     override fun invoke(provider: Long, operation: ByteArray, arguments: ByteArray, cancelled: ByteBuffer) = byteArrayOf()
     override fun cancel(cancelled: ByteBuffer) = Unit
-    override fun free(provider: Long) = on.set(Thread.currentThread())
+    override fun free(provider: Long) = check(on.compareAndSet(null, Thread.currentThread()))
 }
 
 /** The idle thread ends at the same time as `close` returns, so try both orders. */
