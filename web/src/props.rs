@@ -406,9 +406,7 @@ pub(crate) fn fixed_markup(
 pub(crate) fn live(plan: &Plan) -> bool {
     offsets(plan)
         || plan.view_nodes().any(|(id, node)| {
-            node.node_type == NodeType::Image as u8
-                && artwork::role_inputs(plan, exact_plan::NodesId(id as u32))
-                    .any(|code| crate::active::depends(plan, code))
+            artwork::redraws(plan, id, &node)
                 || crate::plan::bindings(plan, &node).any(|b| {
                     (b.kind == exact_plan::BindingKind::Prop
                         && matches!(
@@ -701,18 +699,23 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
 }
 
 pub(crate) fn literal(plan: &Plan, site: usize, id: PropId) -> Option<String> {
+    // A cached or instrumented derive stays a runtime read in the emitted property.
+    let inline = !plan.facts.derive_cache.get() && !plan.facts.development;
+    constant(plan, site, id, inline)
+}
+
+/// `derives` admits global derives whose bodies are constant.
+pub(crate) fn constant(plan: &Plan, site: usize, id: PropId, derives: bool) -> Option<String> {
     let code = binding(plan, site, id)?.expr;
     if let Some(text) = crate::plan::literal_string(plan, code) {
         return Some(text.to_owned());
     }
-    // Calls on literal arguments fold to literals too. A cached or instrumented
-    // derive stays a runtime read in the emitted property.
-    let inline = !plan.facts.derive_cache.get() && !plan.facts.development;
+    // Calls on literal arguments fold to literals too.
     for op in crate::active::walk(plan, vec![code]) {
         use exact_plan::Opcode::*;
         match op.op {
             Str | Number | Bool | Call | Return | BindLocal | LoadLocal | DropLocal => {}
-            LoadDerive if inline && plan.derives[op.args[0] as usize].owner.is_none() => {}
+            LoadDerive if derives && plan.derives[op.args[0] as usize].owner.is_none() => {}
             _ => return Option::None,
         }
     }
@@ -835,7 +838,9 @@ pub(crate) fn expression_scoped(
             };
         }
     }
-    if id == PropId::ImageSource && artwork::dynamic(plan, code) {
+    if id == PropId::ImageSource
+        && artwork::dynamic(plan, &plan.node(exact_plan::NodesId(site as u32)))
+    {
         plan.facts.live_rows.borrow_mut().symbols = true;
         return artwork::live_source(plan, site, code, scope, retained()?);
     }

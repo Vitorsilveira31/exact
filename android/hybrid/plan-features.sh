@@ -25,6 +25,7 @@ plan_answers \
     --has-frames \
     --has-gradients \
     --has-haptic-commands \
+    --has-head \
     --has-hit-slop \
     --has-hrefs \
     --has-image-events \
@@ -43,6 +44,7 @@ plan_answers \
     --has-paragraphs \
     --has-popovers \
     --has-press-detail \
+    --has-press-feedback \
     --has-progress \
     --has-reduced-motion \
     --has-root-settings \
@@ -93,6 +95,7 @@ read -r \
     has_frames \
     has_gradients \
     has_haptics \
+    has_head \
     has_hit_slop \
     has_hrefs \
     has_image_events \
@@ -111,6 +114,7 @@ read -r \
     has_paragraphs \
     has_popovers \
     has_press_detail \
+    has_press \
     has_progress \
     has_reduced_motion \
     has_root_settings \

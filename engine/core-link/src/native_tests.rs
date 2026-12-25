@@ -344,25 +344,20 @@ component Row
 }
 
 #[test]
-fn android_links_refuse_range_inputs_even_without_explicit_bounds() {
-    let plan = contract::compile(
-        r#"component App:
-  view:
-    input type="range" aria-label="Level"
-"#,
-    )
-    .unwrap();
-    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
-        let target = NativeTarget {
-            host,
-            scene_admission: None,
-        };
-        let error = emit_for(&plan, false, false, false, Some(target), false, false)
-            .expect_err("Android has no range presenter");
-        assert!(
-            error.contains("range") && error.contains("button"),
-            "{error}"
-        );
+fn android_links_refuse_range_and_radio_inputs() {
+    for kind in ["range", "radio"] {
+        let source =
+            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Level\"\n");
+        let plan = contract::compile(&source).unwrap();
+        for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
+            let target = NativeTarget {
+                host,
+                scene_admission: None,
+            };
+            let error = emit_for(&plan, false, false, false, Some(target), false, false)
+                .expect_err("Android has no presenter for this control");
+            assert!(error.contains(kind) && error.contains("button"), "{error}");
+        }
     }
 }
 
@@ -1050,6 +1045,35 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
             for marker in [GRID_ROWS, ITEM_ORDER] {
                 assert_eq!(links.matches(marker).count(), 1, "{attrs}");
             }
+        }
+    }
+}
+
+#[test]
+fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
+    use exact_plan::code_links::TEXT_FIT;
+    for (style, measures, shrinks) in [
+        ("", false, false),
+        (r#"white-space="nowrap""#, true, false),
+        (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Wednesday\" {style}\n"
+        ))
+        .unwrap();
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_FIT), shrinks);
+            assert_eq!(
+                links.contains("exact_core_layout::with_text_fit"),
+                shrinks,
+                "{links}"
+            );
+            // An update can bring a text that shrinks. A product that measures no typography
+            // refuses `white-space`, which such a text needs.
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_FIT).count(), 1);
+            assert_eq!(links.contains("exact_core_layout::with_text_fit"), measures);
         }
     }
 }

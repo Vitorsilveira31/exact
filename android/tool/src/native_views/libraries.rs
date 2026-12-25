@@ -1,8 +1,10 @@
 mod approvals;
+mod native;
 use super::resources::Resources;
 use crate::Result;
 use approvals::{Approvals, APP};
-use exact_module_schema::{local, BundleContribution, ModuleSchema};
+use exact_module_schema::local::{self, kotlin_package};
+use exact_module_schema::{BundleContribution, ModuleSchema};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +36,8 @@ pub(super) struct Runtime {
     classes: BTreeMap<String, Vec<String>>,
     rules: Vec<Rules>,
     pub(super) services: super::Services,
+    #[serde(skip)]
+    natives: BTreeMap<String, String>,
     #[serde(skip_serializing)]
     origins: BTreeMap<String, String>,
 }
@@ -88,7 +92,7 @@ impl Runtime {
         }
         // R8 resolves member, inheritance and conditional matches. A direct
         // unconditional keep also gives the verifier a required class name.
-        let mut required = BTreeSet::new();
+        let mut required = BTreeSet::<&str>::new();
         let mut flagged = BTreeMap::<_, Vec<_>>::new();
         for group in &self.rules {
             for (head, spec, condition, _) in &group.directives {
@@ -170,8 +174,10 @@ impl Runtime {
         }
         let rules = serde_json::to_vec(&self.rules).map_err(|e| e.to_string())?;
         let digest = format!("{:x}", sha2::Sha256::digest(rules));
-        let omitted: Vec<_> = self.rules.iter().flat_map(|r| &r.omitted).collect();
-        let bytes = serde_json::to_vec(&(digest, required, omitted)).map_err(|e| e.to_string())?;
+        let omitted = self.rules.iter().flat_map(|r| r.omitted.clone()).collect();
+        let required = required.into_iter().map(String::from).collect();
+        let receipt = super::Receipt(digest, required, omitted, self.natives.clone());
+        let bytes = serde_json::to_vec(&receipt).map_err(|e| e.to_string())?;
         super::write(dir, "ExactKeep.json", &bytes)?;
         Ok(Some(bytes))
     }
@@ -245,14 +251,22 @@ impl Runtime {
             if let Some(&(via, member, digest)) = owners.get(name) {
                 if matches!(
                     kind,
-                    "provider" | "receiver" | "initializer" | "service provider"
+                    "provider"
+                        | "receiver"
+                        | "service"
+                        | "component factory"
+                        | "initializer"
+                        | "service provider"
                 ) {
                     constructors
                         .entry((via, member, digest))
                         .or_default()
                         .push(name.clone());
                 }
-            } else if !kind.starts_with("service") {
+            } else if !matches!(
+                kind,
+                "service interface" | "service provider" | "module service"
+            ) {
                 errors.push(format!("Missing Android {kind} {name}. Supply its class in a selected library or remove its declaration."));
             }
             keep.push_str(&format!("-keep class {name} {{ public <init>(); }}\n"));
@@ -260,8 +274,17 @@ impl Runtime {
         for item in selected {
             match item {
                 BundleContribution::AndroidActivity { name, .. } => retain("activity", name),
-                BundleContribution::AndroidComponent(c) if c.element != "activity-alias" => {
-                    retain(&c.element, &c.name);
+                BundleContribution::AndroidApplication { attribute, value }
+                    if attribute == "appComponentFactory" =>
+                {
+                    retain("component factory", value);
+                }
+                BundleContribution::AndroidComponent(c)
+                    if !matches!(c.element.as_str(), "activity-alias" | "permission") =>
+                {
+                    // The class of a module's own service is compiled later, with the release class.
+                    let own = approvals::module_service(c);
+                    retain(if own { "module service" } else { &c.element }, &c.name);
                     if c.element == "provider" && c.name == approvals::STARTUP {
                         for (name, value) in &c.metadata {
                             if value == "androidx.startup" {
@@ -274,7 +297,7 @@ impl Runtime {
             }
         }
         for (service, providers) in &self.services {
-            retain("service", service);
+            retain("service interface", service);
             for name in providers {
                 retain("service provider", name);
             }
@@ -294,6 +317,28 @@ impl Runtime {
         }
         keep
     }
+}
+
+/// The release class. It creates each service of a module, so the compiler checks their classes.
+pub(super) fn release_source(marker: &str, selected: &[BundleContribution]) -> String {
+    let services: Vec<_> = selected
+        .iter()
+        .filter_map(|item| match item {
+            BundleContribution::AndroidComponent(c) if approvals::module_service(c) => {
+                Some(format!("`{}`()", c.name.replace(['.', '$'], "`.`")))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut source = format!("package exact.android.app\n\ninternal class {marker}");
+    if !services.is_empty() {
+        let services = services.join(", ");
+        source.push_str(&format!(
+            " {{\n    fun services() = listOf<android.app.Service>({services})\n}}"
+        ));
+    }
+    source.push('\n');
+    source
 }
 
 // JVMS 4.1, 4.4 and 4.6. Only a method declared on this concrete class
@@ -381,11 +426,13 @@ struct Contribution {
     refusals: Vec<String>,
     pins: Vec<Pin>,
     notices: Vec<String>,
+    natives: Vec<native::Native>,
 }
 
 #[derive(Default)]
 pub(super) struct Libraries {
     approvals: Approvals,
+    natives: native::Natives,
     pub(super) runtime: Runtime,
     pins: BTreeMap<String, Pin>,
     seen_notices: BTreeSet<String>,
@@ -421,6 +468,7 @@ impl Libraries {
         self.approvals.check(package, &mut self.refusals);
         if !self.approvals.pending_sdk {
             self.runtime.check_services(&mut self.refusals);
+            self.natives.check(&mut self.refusals);
         }
         self.report()
     }
@@ -433,7 +481,10 @@ impl Libraries {
     }
 
     pub(super) fn for_app(app: &Path, routes: &BTreeMap<String, String>) -> Result<Self> {
-        let mut libs = Self::default();
+        let mut libs = Self {
+            natives: native::Natives::for_app(app)?,
+            ..Self::default()
+        };
         if let Some(xml) = local::android_manifest(app)? {
             libs.approvals.protocols.extend(routes.keys().cloned());
             let mut requests = Requests::new();
@@ -481,10 +532,12 @@ impl Libraries {
         self.approvals
             .check(resolved.unwrap_or("${applicationId}"), &mut self.refusals);
         self.runtime.check_services(&mut self.refusals);
+        self.natives.check(&mut self.refusals);
         let keep = self
             .runtime
             .validate(dir, &self.approvals.selected, &mut self.refusals);
         self.report()?;
+        self.natives.publish(&mut self.runtime);
         if !keep.is_empty() {
             super::write(dir, "activities.pro", &keep)?;
         }
@@ -565,6 +618,7 @@ impl Libraries {
             }
         }
         let mut requests = Requests::new();
+        self.approvals.module = id.trim_start_matches("local/").into();
         for input in result.manifests {
             manifest(
                 input,
@@ -606,10 +660,17 @@ impl Libraries {
                 };
                 if let Err(e) = self.merge(owner, pin) {
                     self.refusals.push(format!("{e}. Align the locked versions and checksums or use compileOnly for the host runtime."));
+                    // Without it, every class of the second version would be reported too.
+                    continue;
                 }
             }
             artifact.via = format!("{owner} -> {}", artifact.via);
             self.runtime.artifacts.push(artifact);
+        }
+        for native in result.natives {
+            if let Err(e) = self.natives.add(id, native, out) {
+                self.refusals.push(e);
+            }
         }
         for pin in result.pins {
             if let Err(e) = self.merge(id, pin) {
@@ -692,6 +753,7 @@ fn manifest(
         ));
     }
     let mut check = |approvals: &mut Approvals, parent: &str, node: roxmltree::Node| {
+        let mut origin = source.clone();
         if source == "AndroidManifest.xml" && !node.has_tag_name("uses-permission") {
             // The provider itself speaks, so its query needs no library approval.
             if parent == "queries/" && tts_query(node) {
@@ -701,9 +763,21 @@ fn manifest(
                 return Ok(());
             }
             let name = node.attribute((ANDROID, "name")).unwrap_or("");
-            return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
+            if parent != "application/" || !node.has_tag_name("service") {
+                return Err(format!("unsupported Android contribution {parent}{:?} {name}. Remove this element from the module manifest (LLP 1172.008.003 D2–D3).", node.tag_name()));
+            }
+            origin = format!("modules/{}/android/{source}", approvals.module);
+            let package = kotlin_package(&approvals.module).replace('`', "");
+            if !name
+                .strip_prefix(&package)
+                .is_some_and(|class| class.starts_with('.'))
+            {
+                return Err(format!(
+                    "Declare the service {name} in the module's package, as {package}.<Class> (LLP 1172.008.003 D2–D3)."
+                ));
+            }
         }
-        approvals.element(&source, archive.as_deref(), parent, node, requests)
+        approvals.element(&origin, archive.as_deref(), parent, node, requests)
     };
     for node in root.children().filter(roxmltree::Node::is_element) {
         let tag = node.tag_name();
@@ -742,13 +816,16 @@ fn manifest(
                     "queries/"
                 };
                 for attr in node.attributes() {
-                    if parent == "application/"
-                        && source != "AndroidManifest.xml"
-                        && attr.namespace() == Some(ANDROID)
-                        && attr.name() == "supportsRtl"
-                        && attr.value() == "true"
-                    {
-                        if let Err(error) = approvals.rtl(&source) {
+                    let known = attr.namespace() == Some(ANDROID)
+                        && match attr.name() {
+                            "supportsRtl" => attr.value() == "true",
+                            "appComponentFactory" => approvals::component_name(attr.value()),
+                            _ => false,
+                        };
+                    if parent == "application/" && source != "AndroidManifest.xml" && known {
+                        if let Err(error) =
+                            approvals.application(&source, attr.name(), attr.value())
+                        {
                             refuse(&error);
                         }
                     } else {
@@ -789,6 +866,7 @@ manifests = []
 refusals = []
 pins = []
 artifacts = []
+natives = []
 classes = {}
 kotlin, host = sys.argv[2:4]
 notices = []
@@ -855,7 +933,11 @@ def consumer(source, data):
             # These filters name missing types, which have no program class owner.
             result.append((rule, '', None, number))
         elif not condition and kept and all(map(attribute, re.findall(r'[\w*]+', kept[2]))):
-            result.append((kept[1] + re.sub(r'[\w*]+', lambda m: attribute(m[0]), kept[2]), '', None, number))
+            names = re.sub(r'[\w*]+', lambda m: attribute(m[0]), kept[2])
+            if 'EnclosingMethod' in names and 'InnerClasses' not in names:
+                # R8 needs both. Libraries count on Android's default rules for the second one.
+                names += ',InnerClasses'
+            result.append((kept[1] + names, '', None, number))
         else:
             refuse(line, 'unsupported consumer rule ' + rule.split()[0], 'Remove it or use a library-scoped keep rule')
             condition = None
@@ -988,6 +1070,19 @@ def library(source, data, via, module=None, version=None, digest=None, product=F
     stage(source, data, jars, digest, product or module)
     return jars
 
+# Archives repeat a library for each ABI. An app has the arm64-v8a one.
+def native(source, entry, data):
+    name = entry.rpartition('/')[2]
+    if not re.fullmatch(r'jni/arm64-v8a/lib[\w.+-]+\.so', entry, re.ASCII) or name.lower().startswith('libexact_'):
+        return refuse(source + '!/' + entry, 'unsupported native library name', 'Use a library with files named jni/arm64-v8a/lib<name>.so. The prefix libexact_ is reserved')
+    owner = artifacts[-1]
+    key = f"{owner['module']}:{owner['version']}" if owner['module'] else owner['via']
+    natives.append(dict(source=source + '!/' + entry, owner=key, entry=entry, digest=hashlib.sha256(data).hexdigest()))
+    target = out and out / 'jni' / name
+    if target and not target.exists():
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes(data)
+
 def stage(source, data, jars, digest=None, product=False, member=None):
     if not member and Path(source).suffix not in ('.jar', '.aar'):
         return refuse(source, 'unsupported Android runtime artifact', 'Supply a JAR or AAR')
@@ -1034,12 +1129,22 @@ def extract(z, source, data, jars, digest, product, member):
         xml = z.read('AndroidManifest.xml')
         manifests.append((source + '!/AndroidManifest.xml', list(xml), digest))
         resources(z, source, digest, xml, jars)
+    declared = {}
+    abis = {e.filename.split('/')[1] for e in z.infolist() if e.file_size and e.filename.startswith('jni/') and e.filename.endswith('.so')}
+    if abis and 'arm64-v8a' not in abis:
+        refuse(source, 'no native library for arm64-v8a, only ' + ', '.join(sorted(abis)), 'Use a library that supports 64-bit Arm')
     for entry in z.infolist():
         n = entry.filename
         if entry.is_dir() or n.startswith(('META-INF/', 'res/')) or not entry.file_size:
             continue
+        # Prefab files are for the C++ builds of other libraries.
+        if n.startswith(('prefab/', 'jni/')) and not n.startswith('jni/arm64-v8a/'):
+            continue
         # The JSON file only tells where each license starts in the text.
         if n in ('AndroidManifest.xml', 'R.txt', 'public.txt', 'lint.jar', 'annotations.zip', 'third_party_licenses.json'):
+            continue
+        # Hints for the compiler at installation, and code for the layout inspector.
+        if n in ('baseline-prof.txt', 'inspector.jar'):
             continue
         member = source + '!/' + n
         if n == 'proguard.txt':
@@ -1049,11 +1154,31 @@ def extract(z, source, data, jars, digest, product, member):
                 notice(source, z.read(entry))
         elif n == 'classes.jar' or n.startswith('libs/') and n.endswith('.jar'):
             stage(member, z.read(entry), jars, product=product, member=n)
+        elif n.startswith('aidl/') and (names := parcelables(z.read(entry))):
+            declared[member] = names
+        elif n.startswith('jni/'):
+            native(source, n, z.read(entry))
         else:
             kind = {
-                'jni': 'native shared objects', 'prefab': 'Prefab files', 'assets': 'embedded assets'
+                'assets': 'embedded assets',
+                'aidl': 'AIDL files that define an interface or fields'
             }.get(n.split('/')[0], 'this entry')
             refuse(member, 'unsupported Android library contribution', 'Use a library without ' + kind)
+    compiled = {name for jar in jars.values() for name in classes[jar]}
+    for member, names in declared.items():
+        for name in names:
+            if name not in compiled:
+                refuse(member, f'no class {name} in this archive', 'Use a library that includes the classes of its AIDL files')
+
+def parcelables(data):
+    """The classes that an AIDL file declares as parcelable, if it declares nothing else.
+
+    Such a file only helps to compile other AIDL files, and the build compiles none.
+    """
+    text = re.sub(r'//[^\n]*|/\*.*?\*/', ' ', data.decode('utf-8', 'replace'), flags=re.S)
+    file = re.fullmatch(r'\s*package\s+([\w.]+)\s*;((?:\s*(?:@\w+\s+)*parcelable\s+[\w.]+\s*;)+)\s*', text)
+    return file and [f'{file[1]}.{name.replace(".", "$")}' for name in re.findall(r'parcelable\s+([\w.]+)', file[2])]
+
 def locked(graph):
     root = ET.parse(scratch/'SDK/gradle/verification-metadata.xml')
     if root.findtext('{*}configuration/{*}verify-metadata') != 'true' or root.find('{*}configuration/{*}trusted-artifacts/{*}trust') is not None:
@@ -1126,7 +1251,7 @@ for rule in rules:
     near = key and reach(key, uses) | reach(key, users)
     digests = {d for a in artifacts if not (near and a['module']) or a['module'] in near for d in a['jars'].values()}
     rule['scope'] = sorted(digests if near else digests | ({host} - {''}))
-print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices,
+print(json.dumps(dict(manifests=manifests, refusals=refusals, pins=pins, notices=notices, natives=natives,
                       runtime=dict(artifacts=artifacts, classes=classes, rules=rules, services=services, origins=origins))))
 "#;
 

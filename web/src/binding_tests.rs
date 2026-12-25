@@ -19,15 +19,21 @@ fn covered_view() -> String {
     .unwrap()
 }
 
+/// The cache of a view without scopes, with every store.
+pub(crate) fn plain_runtime() -> String {
+    crate::tests::form(RUNTIME, &["region", "region-cache", "derives"])
+}
+
 fn covered_runtime(seed: &str) -> String {
+    let runtime = plain_runtime();
     if seed == "excess" {
-        assert_eq!(RUNTIME.matches("const value=compute();").count(), 2);
-        RUNTIME.replace(
+        assert_eq!(runtime.matches("const value=compute();").count(), 2);
+        runtime.replace(
             "const value=compute();",
             "const value=(compute(),compute());",
         )
     } else {
-        RUNTIME.into()
+        runtime
     }
 }
 
@@ -617,9 +623,10 @@ component Card(label: string, add: action):
     let mut census = Default::default();
     let view = crate::resource::children(&plan, None, None, &mut census).unwrap();
     let functions = census.view_functions.take();
+    let runtime = plain_runtime();
     crate::tests::run_js(&format!(
         r#"import assert from 'node:assert/strict';
-{EQUALITY}{RUNTIME}{functions}
+{EQUALITY}{runtime}{functions}
 const k='',turn=run=>run();
 let s0=0;
 const rows=()=>{view};
@@ -879,4 +886,64 @@ component Card(shown: bool):
             );
         }
     }
+}
+
+/// Each use of a component starts its own state, so only a literal start value stands for the slot
+/// on the whole page. A state that starts from another keeps its value once it has started, but its
+/// owner can mount after that other one changed.
+#[test]
+fn a_state_is_fixed_by_its_writers_its_start_value_and_its_owner() {
+    let compiled = contract::compile(
+        r#"component App:
+  state hue = "red"
+  state first = hue
+  state kept = "red" persist
+  state shown = false
+  action change:
+    hue = "green"
+    shown = true
+  view:
+    column:
+      button "Change" press=change
+      text hue
+      text first
+      text kept
+      Dot(name="red", tone=hue)
+      if shown:
+        Dot(name="blue", tone=hue)
+
+component Dot(name: string, tone: string):
+  state plain = "red"
+  state named = name
+  state toned = tone
+  view:
+    column:
+      text plain
+      text named
+      text toned
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let found: Vec<_> = plan
+        .nodes
+        .iter()
+        .flat_map(|node| crate::plan::bindings(&plan, &node).map(move |row| (node.arm, row.expr)))
+        .filter_map(|(arm, code)| match stops::direct_read(&plan, code) {
+            Some((Opcode::LoadSlot, slot)) => {
+                let name = plan.str(plan.slots[slot as usize].name);
+                Some((name, fixed_slot(&plan, slot), settled(&plan, code, arm)))
+            }
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        ("hue", false, false),
+        ("first", true, true),
+        ("kept", false, false),
+        ("Dot::plain", true, true),
+        ("Dot::named", false, true),
+        ("Dot::toned", false, false),
+    ];
+    assert_eq!(found, expected);
 }

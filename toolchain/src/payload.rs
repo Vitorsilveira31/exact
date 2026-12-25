@@ -1,7 +1,6 @@
 //! Pure-Rust pack-time native binary ABI verification (LLP 1214.002).
 #![forbid(unsafe_code)]
 
-use crate::android_sdk::NDK_LIBRARIES;
 use crate::invalid_payload as bad;
 use crate::macho::{
     self, has_native_magic, verify_slice, visit_slices, MachoPolicy, CPU_TYPE_ARM64,
@@ -14,6 +13,24 @@ use std::{
 };
 
 const PAGE_16K: u64 = 16_384;
+const ANDROID_NDK_ALLOWED: &[&str] = &[
+    "libc.so",
+    "libm.so",
+    "libdl.so",
+    "liblog.so",
+    "libandroid.so",
+    "libvulkan.so",
+    "libGLESv2.so",
+    "libGLESv3.so",
+    "libEGL.so",
+    "libOpenSLES.so",
+    "libaaudio.so",
+    "libmediandk.so",
+    "libjnigraphics.so",
+    "libz.so",
+    "libcamera2ndk.so",
+    "libnativewindow.so",
+];
 
 const METADATA_EXTENSIONS: &[&str] = &[
     "json",
@@ -688,7 +705,7 @@ pub fn verify_android_so(bytes: &[u8], path: &str) -> Result<()> {
         ));
     }
     for lib in &needed {
-        if !NDK_LIBRARIES.contains(lib) {
+        if !ANDROID_NDK_ALLOWED.contains(lib) {
             return Err(bad(
                 path,
                 format!("Android shared object links disallowed DT_NEEDED '{lib}'"),

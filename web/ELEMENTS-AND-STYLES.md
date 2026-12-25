@@ -41,6 +41,21 @@ The web publisher rejects `rel` on a run without `href` (`<span>`) and on standa
 
 For a static list, use `column role="list"` with `role="listitem"` on each row.
 
+For a virtualized listbox, give the list a fixed role and put `role="option"` on the root of each row. The browser can then read the option’s name and its position among all the options, including those outside the window.
+
+```contract
+component App:
+  state picked = 1
+  action pick(i: number):
+    picked = i
+  view:
+    list virtualized=true role="listbox" aria-label="Options" height=200 estimated-item-height=24:
+      for i in range(200) key=i:
+        text `Option ${i + 1}` role="option" aria-selected=(i == picked) press=pick(i)
+```
+
+On the web, `listbox`, `menu`, `tree`, `tablist`, `radiogroup` and `feed` put `aria-posinset` and `aria-setsize` on each row. A `grid` or `treegrid` puts `aria-rowindex` on the row and `aria-rowcount` on the list. Positions start at 1. You can supply any of these values yourself, for example when the app has loaded just one page of results. An ordinary list keeps the position and size on the `listitem` wrapper. A list of sections with a `listStyle` has no generated positions, so write them on its rows if it needs them.
+
 Use `text markup="markdown"` for constant text or baked static `data` fields. When the publisher renders Markdown at build time, including text settled on a static page or rows baked at publication, headings become `<h1>` through `<h6>`, lists become `<ul>` or `<ol>` with `<li>` items, and quotations become `<blockquote>`. A numbered item keeps its source number. If the publisher cannot match the reader's paragraphs to their runs, it publishes the whole value without this structure.
 
 In a resource row, standalone `text` with a fixed `role="heading"` renders as `<h2>` if you omit `aria-level`. With that role fixed, a constant `aria-level` from 1 to 6 selects `<h1>` through `<h6>` and a constant level above 6 fails the build.
@@ -54,6 +69,8 @@ To show a local date, bind epoch milliseconds with `time datetime=event.at`. Add
 Describe each file image and standalone symbol with `alt="A train approaching the station"` or `alt=caption`. Use `alt=""` for decoration. A named control already hides its unlabelled symbols. Local PNG, JPEG, WebP and GIF assets supply intrinsic dimensions and scale proportionally when you set one axis. Use `loading="eager"` for a hero image above the fold.
 
 For a local image that changes, give the publisher each complete path. For example, `image(name == "red" ? "assets/red.png" : "assets/blue.png", alt="Swatch")` publishes both files. A template such as `` `./assets/${name}.png` `` can also publish the file selected by the initial state. The publisher treats `assets/`, `./assets/` and `/assets/` as the same app directory. It checks images and video posters in the initial HTML. A path first computed after a press can still be missing.
+
+To change the color of a local image, name the file in `app.json` with `"web_image_templates": {"badge": "assets/badge.svg"}`. Use a PNG, or an SVG with a pixel `width` and `height`. Then write `image "badge" alt="Verified" width=24 height=24 object-fit="contain" -exact-tint-color="currentColor"`. Omit the tint, or set it to `"unset"`, to show the original colors. A tinted image can choose among declared names, as in `image (done ? "check" : "badge")`. For a tint that comes from state, write `color=ink -exact-tint-color="currentColor"`. Without a tint the name can also come from data. These images do not take `loading`, `decoding` or `fetchpriority`.
 
 The web publisher writes `content-visibility` (`visible` or `auto`) and `contain-intrinsic-height` (`none` or `auto <n>px`) as authored. Other hosts ignore them. A native list lays out only the rows it shows. While the browser skips a row, it uses the declared height and clips the row to its box. Check rows that paint outside their boxes or differ from the declared height, since they can look different on the web.
 

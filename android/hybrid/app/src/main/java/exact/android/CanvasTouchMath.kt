@@ -406,7 +406,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
         val child = scene.nodeById(cid) ?: continue
         if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
-        if (GESTURE_TRANSFORMS) {
+        if (NODE_TRANSFORMS) {
             val cgt = transformFor(child.id)
             if (cgt != null && (cgt.opacity < 0.999f || cgt.hasNonIdentity() || !cgt.heightOverride.isNaN())) continue
         }
@@ -588,15 +588,20 @@ internal fun VelocityTracker?.scrollVelocity(owner: Int, index: Int, across: Boo
         }
     } ?: 0f
 
+@Suppress("NOTHING_TO_INLINE")
+internal inline fun SceneState.scrollStart(node: SceneNode, across: Boolean): Float =
+    if (LIST_PLACEMENT && !across) placements.gestureMinY(node) else 0f
+
 internal fun SceneState.scrollLimit(node: SceneNode, across: Boolean): Float =
     if (across) node.maxScrollX else if (LIST_PLACEMENT) placements.gestureMaxY(node) else node.maxScrollY
 
 internal fun OverScroller.releaseScroll(
     scene: SceneState, node: SceneNode, across: Boolean, velocity: Float, minVelocity: Int, density: Float,
 ): Boolean {
+    val minimum = scene.scrollStart(node, across)
     val maximum = scene.scrollLimit(node, across)
     val coast = abs(velocity) >= minVelocity
-    if (maximum <= 0f || (!coast && !SCROLL_SNAP)) return false
+    if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
     if (coast) {
@@ -604,7 +609,7 @@ internal fun OverScroller.releaseScroll(
         if (across) {
             fling(x, y, velocity.roundToInt(), 0, 0, limit, y, y)
         } else {
-            fling(x, y, 0, velocity.roundToInt(), x, x, 0, limit)
+            fling(x, y, 0, velocity.roundToInt(), x, x, (minimum * density).roundToInt(), limit)
         }
     }
     if (!SCROLL_SNAP) return coast
@@ -632,13 +637,34 @@ internal fun isUnboundedQuiet(quietLo: Float, quietHi: Float): Boolean =
 internal fun shouldWakeForScroll(y: Float, quietLo: Float, quietHi: Float, force: Boolean): Boolean =
     !isUnboundedQuiet(quietLo, quietHi) && (force || y < quietLo || y > quietHi)
 
-internal class CanvasScrollReports(private val scene: SceneState, private val onScrollReport: (Int, Float) -> Unit) {
+// The canvas's own code, clear of the engine's native event kinds.
+internal const val SCROLL_ENDED = 255
+
+internal class CanvasScrollReports(
+    private val scene: SceneState, private val onEnd: (SceneNode, String) -> Unit = { _, _ -> },
+    private val onScrollReport: (Int, Float) -> Unit,
+) {
+    private val moved = ArrayList<ScrollOwner>(1)
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
     private var lastReportedOffset = -1f
     private var scrollReportInFlight = false
     private var writesQueuedAt = -1L
+
+    /** Whether this movement is the first to owe a `scrollend`. A placed list reports its own. */
+    fun moved(node: SceneNode): Boolean = node.reportsScrollEnd &&
+        !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
+        moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
+
+    /** The movement came to rest: `scrollend` runs once, however many frames it took. */
+    fun end() {
+        val rested = moved.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }
+        moved.clear()
+        for (node in rested) {
+            onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
+        }
+    }
 
     fun discardAuthored(root: Int = 0, captured: Int = 0) {
         fun lost(owner: ScrollOwner) = scene.nodes[owner.id]?.let {

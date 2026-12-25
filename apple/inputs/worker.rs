@@ -54,6 +54,8 @@ struct PublishedMeta {
     idle_relief: boot::IdleRelief,
     #[cfg(exact_wakelock)]
     wakelock: Option<exact_apple_session::WakeRecord>,
+    #[cfg(any(exact_sounds, not(exact_core_product)))]
+    sounds: commands::Sounds,
     #[cfg(any(test, feature = "worker-haptics"))]
     haptics: Vec<u8>,
     #[cfg(exact_delivery_check)]
@@ -1278,7 +1280,9 @@ impl WorkerSession {
                     cfg!(exact_select_control) && request == exact_scene::Kind::Select as u64
                 }
                 exact_scene::NativeEvent::CompositionEnd => cfg!(exact_composition),
-                exact_scene::NativeEvent::RangeReplacement => cfg!(exact_mac_replacements),
+                exact_scene::NativeEvent::RangeReplacement => {
+                    cfg!(exact_mac_replacements) || (cfg!(exact_mac_selection) && request == 0)
+                }
                 _ => false,
             },
             _ => false,

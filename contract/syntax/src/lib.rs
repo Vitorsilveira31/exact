@@ -35,6 +35,7 @@ pub mod idioms;
 pub mod inline;
 pub mod lex_raw;
 pub mod lexer;
+pub mod media;
 pub mod members;
 mod midi;
 pub mod migrate;
@@ -44,6 +45,7 @@ mod notfound;
 pub mod params;
 pub mod parser;
 mod part;
+mod platform_arms;
 pub mod scope;
 pub mod sequence;
 mod share;
@@ -71,17 +73,19 @@ pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
-    normalize_merged, COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE, STYLE_SHORTHANDS,
+    normalize_merged, normalize_selected, COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE,
+    STYLE_SHORTHANDS,
 };
 pub use notfound::implicit_notfound;
 pub use parser::{
     is_launch, is_reserved, parse, parse_source, parse_source_all, parse_source_partial,
     parse_source_partial_raw, same_launch, Partial, SyntaxError,
 };
+pub use platform_arms::select_platform;
 pub use sequence::Sequence;
 pub use share::share_calls;
 pub use spans::VisitSpans;
-pub use test_steps::{CallFailure, FetchFailure, SecretValue, StreamEvent};
+pub use test_steps::{CallFailure, CallFailureKind, FetchFailure, SecretValue, StreamEvent};
 pub use walk::{Binds, ChildLists, ChildListsMut, ScopedChildLists, ScopedChildListsMut, Walk};
 
 /// A token range in one source file. Lines and byte columns are 1-based.

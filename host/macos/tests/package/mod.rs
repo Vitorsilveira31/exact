@@ -208,11 +208,7 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     let run = |args: &[&str]| {
         let mut cmd = Command::new(&host.executable);
         cmd.current_dir(root)
-            .args([
-                "--exact-background",
-                "--exact-exit-after-probe",
-                "--exact-control-socket",
-            ])
+            .args(["--exact-background", "--exact-control-socket"])
             .arg(&socket)
             .args(args)
             .stderr(fs::File::create(&error).unwrap());
@@ -244,7 +240,7 @@ fn seeded_probe_failures_do_not_claim_a_capture() {
     refuse(&[png, "shot.png"], probe);
     let misspelled = [probe, "report", "--exact-snapshot", "shot.png"];
     refuse(&misspelled, "The nearest is --exact-snapshot-png.");
-    let (status, diagnostic) = run(&[probe, "report", png, "shot.png"]);
+    let (status, diagnostic) = run(&[probe, "report", png, "shot.png", "--exact-exit-after-probe"]);
     assert!(status.success(), "{diagnostic}");
     let json: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
     assert!(probe_texts(&json).iter().any(|s| s.contains("Hello world")));
@@ -822,9 +818,12 @@ fn seeded_probe_settings_stay_in_the_selected_directory() {
         fs::write(&report, b"previous").unwrap();
         let mut cmd = Command::new(&product.executable);
         cmd.current_dir(root)
-            .args(["--exact-background", "--exact-exit-after-probe"])
+            .arg("--exact-background")
             .args(args)
             .stderr(fs::File::create(&error).unwrap());
+        if expected.is_ok() {
+            cmd.arg("--exact-exit-after-probe");
+        }
         if press {
             cmd.args(["--exact-script", "press:inc"]);
         }
@@ -1308,6 +1307,58 @@ collection notes: Note key id origin:
             text n.id
 "#,
     )
+}
+
+#[test]
+#[ignore = "builds and launches a collection app"]
+fn a_collection_app_keeps_its_saved_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(
+        workspace_root().join("apps/notes/fixtures/local/app.json"),
+        app.join("app.json"),
+    )
+    .unwrap();
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state n = 0 persist
+  action more:
+    n = n + 1
+  view:
+    column:
+      text `Count ${n}`
+      button "More" press=more testId="more"
+      list virtualized=true height=240 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.id
+"#;
+    fs::write(app.join("app.contract"), source).unwrap();
+    let host =
+        exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    for (settings, script, count) in [
+        ("A", "press:more", "Count 1"),
+        ("A", "", "Count 1"),
+        ("B", "", "Count 0"),
+        ("A", "press:more", "Count 2"),
+    ] {
+        let report = dir.path().join("probe.json");
+        let mut cmd = Command::new(&host.executable);
+        cmd.args(["--exact-background", "--exact-exit-after-probe"])
+            .args(["--exact-script", script, "--exact-probe"])
+            .arg(&report)
+            .arg("--exact-origin-dir")
+            .arg(dir.path().join("data"))
+            .arg("--exact-settings-dir")
+            .arg(dir.path().join(settings));
+        assert!(run_probe_command(&host.executable, &mut cmd).success());
+        let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let texts = probe_texts(&probe);
+        assert_eq!(texts[0], count, "{settings} {script}: {texts:?}");
+    }
 }
 
 fn localized_window(declarations: &str, list: &str) {

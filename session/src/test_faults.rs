@@ -1,10 +1,12 @@
 //! Test-only selectors and the typed replies they deliver to the session.
 use contract_syntax::{
-    CallFailure as CallWord, FetchAssertion, FetchCheck, FetchFailure as FetchWord, Span, Step,
+    CallFailure as CallFault, CallFailureKind as CallWord, FetchAssertion, FetchCheck,
+    FetchFailure as FetchWord, Span, Step,
 };
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
+use exact_js_value::Shape;
 use exact_session_api::FetchSelector;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -49,11 +51,11 @@ impl Failure {
             },
             Self::Call(kind) => Step::FailCall {
                 source: name,
-                kind: match kind {
+                kind: CallFault::Kind(match kind {
                     CallFailureKind::UnknownSource => CallWord::UnknownSource,
                     CallFailureKind::BadArguments => CallWord::BadArguments,
                     CallFailureKind::Unavailable => CallWord::Unavailable,
-                },
+                }),
                 times: 1,
                 span,
             },
@@ -88,6 +90,11 @@ impl Armed {
 
     fn reply(&self, name: &str) -> Reply {
         self.reply.clone().unwrap_or_else(|kind| kind.reply(name))
+    }
+
+    fn take(&mut self, name: &str) -> Reply {
+        self.accept();
+        self.reply(name)
     }
 
     fn accept(&mut self) {
@@ -164,10 +171,15 @@ impl Prefixes {
     }
 }
 
-/// Sign-in cannot leave the test process. An authored answer overrides the offline result.
-pub fn offline_account(plan: &exact_plan::Plan) -> Result<HashMap<String, Reply>, String> {
-    let mut replies = HashMap::new();
-    for row in &plan.sources {
+fn call_reply(shape: &Shape, json: &str) -> Result<Reply, String> {
+    let value = exact_js_value::from_json_text(json, shape)?;
+    Ok(Reply::Called(Ok(value.to_bytes())))
+}
+
+fn account_sources(
+    plan: &exact_plan::Plan,
+) -> impl Iterator<Item = (&str, &exact_plan::SourcesRow, &'static str)> {
+    plan.sources.iter().filter_map(|row| {
         let name = plan.str(row.name);
         let json = match name {
             "exactAccount" => r#"{"state":"signed-out","subject":"","error":""}"#,
@@ -175,11 +187,18 @@ pub fn offline_account(plan: &exact_plan::Plan) -> Result<HashMap<String, Reply>
                 r#"{"ok":false,"code":"cancelled","message":"Offline test","retryable":false}"#
             }
             "exactSignOut" => r#"{"ok":true,"code":"","message":"","retryable":false}"#,
-            _ => continue,
+            _ => return None,
         };
-        let shape = exact_js_value::Shape::from_plan(plan, row.ty)?;
-        let answer = exact_js_value::from_json_text(json, &shape)?;
-        replies.insert(name.to_owned(), Reply::Called(Ok(answer.to_bytes())));
+        Some((name, row, json))
+    })
+}
+
+/// Sign-in cannot leave the test process. An authored answer overrides the offline result.
+pub fn offline_account(plan: &exact_plan::Plan) -> Result<HashMap<String, Reply>, String> {
+    let mut replies = HashMap::new();
+    for (name, row, json) in account_sources(plan) {
+        let shape = Shape::from_plan(plan, row.ty)?;
+        replies.insert(name.to_owned(), call_reply(&shape, json)?);
     }
     Ok(replies)
 }
@@ -223,10 +242,7 @@ pub(super) fn local_stream(plan: &exact_plan::Plan, source: &str) -> bool {
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
     local_modules(plan)
         .map(|m| plan.str(plan.source(m.source).name).to_owned())
-        .chain(plan.sources.iter().filter_map(move |row| {
-            let name = plan.str(row.name);
-            matches!(name, "exactAccount" | "exactSignIn" | "exactSignOut").then(|| name.to_owned())
-        }))
+        .chain(account_sources(plan).map(|(name, ..)| name.to_owned()))
 }
 
 #[derive(Clone, Default)]
@@ -368,7 +384,7 @@ pub(crate) struct Table {
     /// While any response is armed, every live request needs a local reply.
     active_answers: usize,
     permission: Option<contract::test_permission::Permission>,
-    call_shapes: HashMap<String, Option<exact_js_value::Shape>>,
+    call_shapes: HashMap<String, Option<Shape>>,
     granted: Option<bool>,
     accounts: HashMap<String, Reply>,
     signed_in: Option<Reply>,
@@ -429,23 +445,22 @@ impl Table {
         self.errors.push((self.active_step, why));
     }
 
-    fn missing_module(&mut self, source: &str) -> String {
+    fn missing_module(&mut self, source: &str) -> CallFailure {
         let why = format!("No double for {source:?}. Add an answer call or fail call step.");
         self.error(why.clone());
-        why
+        CallFailure::new(CallFailureKind::Unavailable, why)
     }
 
     /// Only the enclosing TypeScript call has an engine ticket to record in `hits`.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, String> {
+    pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, CallFailure> {
         let Some((armed, name)) = self.lookup(Release::Call(source)) else {
             return Err(self.missing_module(source));
         };
-        let Reply::Called(result) = armed.reply(name) else {
+        let Reply::Called(result) = armed.take(name) else {
             unreachable!("a call fixture always returns a call reply")
         };
-        armed.accept();
-        result.map_err(|failure| failure.message)
+        result
     }
 
     /// Reply to a request TypeScript made while it answered a call. The call waits for the
@@ -456,8 +471,7 @@ impl Table {
         let Some((armed, name)) = self.lookup(Release::Fetch(&work)) else {
             return Err(self.missing_reply(&work));
         };
-        let reply = armed.reply(name);
-        armed.accept();
+        let reply = armed.take(name);
         if let Reply::Failed {
             kind: kind @ (FailureKind::Status | FailureKind::Decode),
             ..
@@ -525,7 +539,6 @@ impl Table {
     }
 
     pub fn prepare_calls(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
-        use exact_js_value::Shape;
         self.hold_browser = self.hold_browser
             && plan.sources.iter().any(|s| {
                 let result = plan.type_(s.ty);
@@ -549,8 +562,7 @@ impl Table {
             if self.secrets.signed_in()? {
                 let shape = Shape::from_plan(plan, row.ty)?;
                 let json = r#"{"state":"signed-in","subject":"fixture","error":""}"#;
-                let answer = exact_js_value::from_json_text(json, &shape)?;
-                self.signed_in = Some(Reply::Called(Ok(answer.to_bytes())));
+                self.signed_in = Some(call_reply(&shape, json)?);
             }
         }
         for (name, shape) in &mut self.call_shapes {
@@ -559,7 +571,7 @@ impl Table {
                 .iter()
                 .find(|s| plan.str(s.name) == name)
                 .ok_or_else(|| format!("No source declared for {name}"))?;
-            *shape = Some(exact_js_value::Shape::from_plan(plan, row.ty)?);
+            *shape = Some(Shape::from_plan(plan, row.ty)?);
         }
         Ok(())
     }
@@ -604,18 +616,15 @@ impl Table {
                     self.error(format!("{span}: no ordinary source for {source}"));
                     return true;
                 };
-                let value = match exact_js_value::from_json_text(body, shape) {
-                    Ok(value) => value,
+                let word = format!("answer call {source:?}");
+                let reply = match call_reply(shape, body) {
+                    Ok(reply) => reply,
                     Err(why) => {
-                        self.error(format!("{span}: answer call {source:?}: {why}"));
+                        self.error(format!("{span}: {word}: {why}"));
                         return true;
                     }
                 };
-                let rule = armed(
-                    format!("answer call {source:?}"),
-                    Ok(Reply::Called(Ok(value.to_bytes()))),
-                    None,
-                );
+                let rule = armed(word, Ok(reply), None);
                 self.calls.insert(source.clone(), rule)
             }
             Step::AnswerFetch {
@@ -656,12 +665,21 @@ impl Table {
                 times,
                 ..
             } => {
-                let kind = match kind {
-                    CallWord::UnknownSource => CallFailureKind::UnknownSource,
-                    CallWord::BadArguments => CallFailureKind::BadArguments,
-                    CallWord::Unavailable => CallFailureKind::Unavailable,
+                let reply = match kind {
+                    CallFault::Kind(kind) => Err(Failure::Call(match kind {
+                        CallWord::UnknownSource => CallFailureKind::UnknownSource,
+                        CallWord::BadArguments => CallFailureKind::BadArguments,
+                        CallWord::Unavailable => CallFailureKind::Unavailable,
+                    })),
+                    CallFault::Error(code) => {
+                        let fault = exact_js_api::RuntimeFault::RuntimeError {
+                            detail: format!("Error: {code}"),
+                            source_code: Some(code.clone()),
+                        };
+                        Ok(Reply::Called(Err(fault.to_call_failure(source))))
+                    }
                 };
-                let rule = armed(failure(), Err(Failure::Call(kind)), Some(*times));
+                let rule = armed(failure(), reply, Some(*times));
                 self.calls.insert(source.clone(), rule)
             }
             Step::PassFetch { prefix, .. } => {
@@ -697,6 +715,38 @@ impl Table {
         self.fetch.release(work);
     }
 
+    fn default_call(&mut self, source: &str) -> Result<Option<Reply>, String> {
+        if let Some((permission, granted)) = self
+            .permission
+            .as_ref()
+            .zip(self.granted)
+            .filter(|(p, _)| p.source == source)
+        {
+            let answer = if granted {
+                Ok(exact_plan::Value::Unit.to_bytes())
+            } else {
+                Err(CallFailure::new(
+                    CallFailureKind::Unavailable,
+                    permission.denial,
+                ))
+            };
+            return Ok(Some(Reply::Called(answer)));
+        }
+        let Some(reply) = self.accounts.get(source) else {
+            return Ok(None);
+        };
+        let reply = match source {
+            "exactAccount" => self.signed_in.as_ref().unwrap_or(reply),
+            "exactSignOut" => {
+                self.secrets.sign_out()?;
+                self.signed_in = None;
+                reply
+            }
+            _ => reply,
+        };
+        Ok(Some(reply.clone()))
+    }
+
     /// `before data` records a held response on delivery. A refused fault stays armed.
     pub fn deliver(
         &mut self,
@@ -708,54 +758,29 @@ impl Table {
             let _ = self.lookup(release);
         }
         let Some((armed, name)) = self.lookup(release) else {
-            if let Release::Call(source) = release {
-                if let Some(permission) = self.permission.as_ref().filter(|p| p.source == source) {
-                    if let Some(granted) = self.granted {
-                        let answer = if granted {
-                            Ok(exact_plan::Value::Unit.to_bytes())
-                        } else {
-                            Err(CallFailure::new(
-                                CallFailureKind::Unavailable,
-                                permission.denial,
-                            ))
-                        };
-                        if let Err(why) = door(Reply::Called(answer), false) {
-                            self.error(why);
-                        }
-                        return true;
+            let source = match release {
+                Release::Call(source) => source,
+                Release::Fetch(work) => {
+                    if self.active_answers > 0 {
+                        self.missing_reply(work);
                     }
+                    return false;
                 }
-                if let Some(reply) = self.accounts.get(source) {
-                    let reply = match source {
-                        "exactAccount" => self.signed_in.as_ref().unwrap_or(reply),
-                        "exactSignOut" => {
-                            if let Err(why) = self.secrets.sign_out() {
-                                self.error(why);
-                                return true;
-                            }
-                            self.signed_in = None;
-                            reply
-                        }
-                        _ => reply,
-                    };
-                    if let Err(why) = door(reply.clone(), false) {
+            };
+            match self.default_call(source) {
+                Ok(Some(reply)) => {
+                    if let Err(why) = door(reply, false) {
                         self.error(why);
                     }
-                    return true;
                 }
-                if self.modules.iter().any(|n| n == source) {
-                    let why = self.missing_module(source);
-                    let _ = door(
-                        Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, why))),
-                        false,
-                    );
-                    return true;
+                Ok(None) if self.modules.iter().any(|name| name == source) => {
+                    let failure = self.missing_module(source);
+                    let _ = door(Reply::Called(Err(failure)), false);
                 }
+                Ok(None) => return false,
+                Err(why) => self.error(why),
             }
-            if let (Release::Fetch(work), true) = (release, self.active_answers > 0) {
-                self.missing_reply(work);
-            }
-            return false;
+            return true;
         };
         let reply = armed.reply(name);
         match door(reply.clone(), true) {

@@ -163,6 +163,7 @@ final class SessionView: SessionViewBase {
     guard !retired else { return }
     retired = true
     closeMacWakelock(self)
+    closeSounds(self)
     retirePointerAndSheets()
     retireMacStatusItems(self)
     callsStorage = nil
@@ -178,6 +179,7 @@ final class SessionView: SessionViewBase {
   func teardownForTermination() {
     retired = true
     closeMacWakelock(self)
+    closeSounds(self)
     retirePointerAndSheets()
     openingKeys.stop()
     shortcutInput.cancel()
@@ -450,6 +452,7 @@ final class SessionView: SessionViewBase {
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
       drainClipboardWrites(self)
+      drainSounds(self)
       let err = sessionError()
       completeModuleCommands(self, err.isEmpty)
       if err.isEmpty {
@@ -507,6 +510,7 @@ final class SessionView: SessionViewBase {
         }
       }
       drainClipboardWrites(self)
+      drainSounds(self)
       drainAppWindowIntents(self)
       guard !retired else { return }
       rearmAppClock(self)
@@ -691,10 +695,15 @@ final class SessionView: SessionViewBase {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     let wire: UInt32 = focused ? 4 : 5
+    var related = ""
+    if !focused, let next = activeFocusedMacNodeId(), next != nodeId, let row = snapshot.node(next)
+    {
+      related = "\(next) \(row.generation)"
+    }
     let posted =
       macFocusEvents && macOrderedKeys
-      ? shortcutInput.postFocus(session, target, snapshot, wire)
-      : postAppNativeEvent(session, target, wire, "", snapshot)
+      ? shortcutInput.postFocus(session, target, snapshot, wire, related)
+      : postAppNativeEvent(session, target, wire, related, snapshot)
     if posted {
       take()
     }
@@ -725,9 +734,10 @@ final class SessionView: SessionViewBase {
     shortcutInput.cancel()
     if isPrimaryWindow, firstFrameTime == nil { macDeliveryRefused() }
     fputs("exact-macos refusal: \(message)\n", stderr)
-    if ProcessInfo.processInfo.arguments.contains("--exact-exit-after-probe") {
+    // Without a window or the report it was asked for, the app would run on unseen.
+    let unseen = ExactWindow.headless && isPrimaryWindow && firstFrameTime == nil
+    if unseen || probeArgument("--exact-probe") != nil {
       stopMacControlServer(self)
-      fflush(stderr)
       exit(1)
     }
   }
@@ -738,21 +748,13 @@ final class SessionView: SessionViewBase {
   }
 
   private func emitProbeIfRequested() {
-    guard isPrimaryWindow else { return }
-    let args = ProcessInfo.processInfo.arguments
-    guard
-      args.contains("--exact-probe") || args.contains("--exact-exit-after-probe")
-        || args.contains("--exact-snapshot-png")
-    else { return }
     func destination(_ flag: String) -> URL? {
       guard let path = probeArgument(flag), !path.isEmpty, !path.hasPrefix("--") else { return nil }
       return URL(fileURLWithPath: path)
     }
-    guard let report = destination("--exact-probe") else {
-      return presentRefusal("provide --exact-probe <report.json>")
-    }
+    guard isPrimaryWindow, let report = destination("--exact-probe") else { return }
     let png = destination("--exact-snapshot-png")
-    if args.contains("--exact-snapshot-png") {
+    if ProcessInfo.processInfo.arguments.contains("--exact-snapshot-png") {
       guard let png else { return presentRefusal("provide --exact-snapshot-png <image.png>") }
       let volume = try? report.deletingLastPathComponent().resourceValues(
         forKeys: [.volumeSupportsCaseSensitiveNamesKey])

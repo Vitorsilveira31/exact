@@ -577,6 +577,7 @@ pub(crate) fn runtime_for_plan(
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             early_media: early,
+            page_events: crate::page_scroll::events(plan),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
@@ -887,6 +888,10 @@ fn runtime_for(
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
     );
     out.push_if(kinds.contains(&EventKind::Close), "if(row.event[0]==='close'){n.addEventListener('close',e=>{if(e.target===n&&!n.open)run(e)});return;}");
+    if !hooks.page_events.is_empty() {
+        removal.push_str(&hooks.page_events);
+        out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");
+    }
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
         out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
@@ -899,8 +904,7 @@ fn runtime_for(
         out.push_str("if(row.event[1]==='Frame'){");
         out.push_if(hooks.window_scroll, "const state=windowLists.get(n);if(state?.scrollRecord){state.reportScroll=run;return;}");
         out.push_str("let pending=false;n.addEventListener('scroll',()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;run({target:n,stopPropagation(){}})})");
-        out.push_if(!hooks.after_scroll.is_empty(), ";");
-        out.push_str(hooks.after_scroll);
+        out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
         out.push_str("},{passive:true});return;}");
     }
     out.push_if(

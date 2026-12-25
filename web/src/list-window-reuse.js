@@ -8,7 +8,7 @@ function windowReuse(node,row){
   for(const name in attrs){
     if(!Object.hasOwn(attrs,name))continue;
     const value=attrs[name];
-    /*control.style*/if(value===null){node.removeAttribute(name);continue;}
+    /*work{*//*list.style*//*}else{*//*}work*/if(value===null){node.removeAttribute(name);continue;}
     const s=String(value);
     if(node.getAttribute(name)!==s)node.setAttribute(name,s);
   }
@@ -51,7 +51,7 @@ function windowReuse(node,row){
     while(dom.length>di)dom[dom.length-1].remove();
     node._rows=kids;
   }
-  /*control.reset-node*/node._row=row;
+  /*retained{*/node._slots=null;/*}else{*//*}retained*/node._row=row;
   node._press=row.press;
   if(row.inert!==undefined){const inert=!!row.inert||attrs.inert==='';if(node.inert!==inert)node.inert=inert;}
   if(node.onclick!==(row.press?node._door:null))node.onclick=row.press?node._door:null;
@@ -65,7 +65,7 @@ function windowDomSig(node){
   return node?node.localName+':'+node.children.length+':'+(c0?.localName??'')+':'+(c0?c0.children.length:-1):'';
 }
 function windowTakePool(pool,state,i){
-  const stub=state.next[i],item=windowResolve(null,stub);
+  const stub=/*widgets{*/windowPlaced(state.next,i,state.widget)/*}else{*/state.next[i]/*}widgets*/,item=windowResolve(null,stub);
   let pick=pool.length-1,wantSig;
   if(pick>0){
     wantSig=windowShapeSig(item);
@@ -83,18 +83,21 @@ function windowTakePool(pool,state,i){
   if(reuse)windowResolve(slot,stub);
   else patch(slot,[]);
   slot.dataset.k='w:'+item.key;
-  /*sections{*/if(slot.hasAttribute('data-section-pos')){
+  /*widgets{*/if(state.widget)slot.dataset.windowPos=i+1;
+  else{
+    /*}else{*//*}widgets*//*sections{*/if(slot.hasAttribute('data-section-pos')){
     slot.dataset.sectionPos=i+1;
   }else{
     /*}else{*//*}sections*/slot.setAttribute('aria-posinset',i+1);
   const size=String(state.next.length);
   if(slot.getAttribute('aria-setsize')!==size)slot.setAttribute('aria-setsize',size);
   /*sections{*/}
-  /*}else{*//*}sections*/windowSlotStyle(state.offsetAt(i),slot);
+  /*}else{*//*}sections*//*widgets{*/}
+  /*}else{*//*}widgets*/windowSlotStyle(state.offsetAt(i),slot);
   if(reuse){
     windowReuse(child,item);
     slot._windowItem=item;
-    /*control.reset-slot*/slot._rows=[item];
+    /*retained{*/slot._slots=null;/*}else{*//*}retained*/slot._rows=[item];
   }else windowPatchItem(slot,stub);
   slot._shape=wantSig;
   return slot;

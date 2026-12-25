@@ -4,6 +4,7 @@ use crate::native_views::{
     stage_android_native_views,
 };
 
+mod approvals;
 mod rules;
 
 #[test]
@@ -327,17 +328,10 @@ fn seeded_aar_consumer_rules() {
 
 #[test]
 fn seeded_aar_native_code() {
-    unsupported_entry(
-        "jni/arm64-v8a/librender.so",
-        "without native shared objects",
-    );
-}
-
-#[test]
-fn seeded_aar_prefab() {
-    unsupported_entry(
-        "prefab/modules/render/include/map.hpp",
-        "without Prefab files",
+    expect_issue(
+        "local/one -> map.aar!/jni/arm64-v8a/librender.so:",
+        "missing approval",
+        "app.json android.contributions",
     );
 }
 
@@ -362,7 +356,9 @@ fn seeded_aar_assets() {
 fn seeded_aar_permissions_keep_their_sources_across_archives_and_packages() {
     assert!(!report().contains("INTERNET"));
     assert_eq!(
-        report().matches("missing approval").count(),
+        report()
+            .matches("missing approval for android.permission")
+            .count(),
         6,
         "{}",
         report()
@@ -948,7 +944,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
             ),
             (
                 "META-INF/proguard/legacy.pro",
-                b"-keepattributes Signature
+                b"-keepattributes Signature, EnclosingMethod
 -if class sdk.Sec*d
 -keep class sdk.Sec<1>dPair
 -if class sdk.Fi*
@@ -987,7 +983,7 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     for rule in [
         "-dontwarn javax.annotation.**",
         "-dontnote dalvik.system.VMStack",
-        "-keepattributes Signature",
+        "-keepattributes Signature, EnclosingMethod,InnerClasses",
     ] {
         assert!(rules.lines().any(|line| line == rule), "{rules}");
     }

@@ -4,6 +4,7 @@ use crate::control_emission::optional;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::props::{self, idref};
+use crate::routes::select_template;
 use exact_plan::{ActionsId, Code, EventKind, Opcode};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
@@ -41,8 +42,11 @@ pub(crate) struct Selection {
     seek: bool,
     /// A command can scroll. The browser scrolls to a field that takes the focus.
     scrolls: bool,
+    /// `scrollBy(x, y)`, which moves the window.
+    pub(crate) scrolls_window: bool,
     geometry: bool,
     range: bool,
+    metrics: bool,
     popover: bool,
     pub(crate) context: bool,
     pub(crate) picture: bool,
@@ -320,6 +324,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 match Stdlib::from_wire(instruction.args[0] as u8) {
                     Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
                     Some(Stdlib::RangeFrame) => seen.range = true,
+                    Some(Stdlib::ScrollMetrics) => seen.metrics = true,
                     Some(Stdlib::QuerySelectorAll) => seen.browser = true,
                     _ => {}
                 }
@@ -341,6 +346,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 _ if plan.facts.modules.has_command(name) => {
                     seen.module_command = true;
                     seen.browser = true;
+                }
+                "scrollBy" if instruction.args[1] == 2 => {
+                    seen.browser = true;
+                    seen.scrolls = true;
+                    seen.scrolls_window = true;
                 }
                 _ => {
                     seen.browser = true;
@@ -379,6 +389,7 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
             || plan.facts.mounted_refs
             || seen.geometry
             || seen.range
+            || seen.metrics
             || seen.popover
             || seen.element_command
             || seen.fields;
@@ -690,6 +701,11 @@ pub(crate) fn lower(
             selected(plan).field_command.set(true);
             return Ok(target_command("fieldCommand"));
         }
+        ("scrollBy", [x, y]) => {
+            return Ok(format!(
+                "browserCommands.push([by=>window.scrollBy(...by),[{x},{y}]]);"
+            ));
+        }
         ("showPicker", [_])
         | ("scrollBy", [_, _, _])
         | ("setSelectionRange", [_, _, _] | [_, _, _, _]) => {
@@ -798,6 +814,7 @@ impl Selection {
 
     fn ordered(&self) -> bool {
         self.focus
+            || self.scrolls_window
             || self.blur
             || self.picture
             || self.exit_fullscreen
@@ -920,15 +937,9 @@ pub(crate) fn wire(
     if selection.dialog {
         if command_queue {
             // The choice inside another is selected first.
-            let dialog =
-                crate::routes::select_template(include_str!("focus-dialog.js"), "exits", exits);
-            let dialog =
-                crate::routes::select_template(&dialog, "close-dialog", selection.close_dialog);
-            script.push_str(&crate::routes::select_template(
-                &dialog,
-                "scoped-dialog",
-                scoped,
-            ));
+            let dialog = select_template(include_str!("focus-dialog.js"), "exits", exits);
+            let dialog = select_template(&dialog, "close-dialog", selection.close_dialog);
+            script.push_str(&select_template(&dialog, "scoped-dialog", scoped));
             if scoped
                 && !selection.ordered()
                 && (plan.facts.unscoped_dialog.get()
@@ -961,6 +972,7 @@ pub(crate) fn wire(
             selection.select_text,
             selection.reveal,
             selection.geometry,
+            selection.metrics,
             selection.popover
                 || selection.context
                 || selection.picture
@@ -973,24 +985,24 @@ pub(crate) fn wire(
         )?;
         script.push_str(&idref::field::read_authored(plan, &focus));
         if plan.facts.mounted_refs {
-            let references = crate::routes::select_template(
-                &crate::routes::select_template(
-                    include_str!("mounted-references.js"),
-                    "exits",
-                    exits,
-                ),
+            let references = select_template(
+                &select_template(include_str!("mounted-references.js"), "exits", exits),
                 "interest",
                 crate::tooltip::has_interest(plan),
             );
-            let references = crate::routes::select_template(&references, "covered", covers);
+            let references = select_template(&references, "covered", covers);
             let names = idref::field::names(plan);
-            let references = crate::routes::select_template(&references, "form", names.is_some());
+            let references = select_template(&references, "form", names.is_some());
             script.push_str(&references.replace("FIELD_NAMES", &names.unwrap_or_default()));
         }
         if selection.seek {
             script.push_str("const seekByKey=(()=>{");
             script.push_str(include_str!("list-window-item.js"));
-            script.push_str(include_str!("reveal-row.js"));
+            script.push_str(&crate::routes::select_template(
+                include_str!("reveal-row.js"),
+                "development",
+                development,
+            ));
             script.push_str("return seek;})();\n");
         }
         if selection.popover || selection.context {
@@ -1002,9 +1014,8 @@ pub(crate) fn wire(
                         && first_style(plan, &node, StyleId::UserSelect)
                             .is_some_and(|b| literal_string(plan, b.expr) == Some("text"))
                 });
-            let popover =
-                crate::routes::select_template(include_str!("popover.js"), "selection", selectable);
-            let popover = crate::routes::select_template(&popover, "context", selection.context);
+            let popover = select_template(include_str!("popover.js"), "selection", selectable);
+            let popover = select_template(&popover, "context", selection.context);
             script.push_str(&if selection.context {
                 crate::events::compact_script(&popover)
             } else {
@@ -1012,6 +1023,10 @@ pub(crate) fn wire(
             });
         }
         script.push_if(selection.range, include_str!("range-frame.js"));
+        if selection.metrics {
+            let metrics = include_str!("scroll-metrics.js");
+            script.push_str(&crate::page_scroll::select(plan, "page", metrics));
+        }
         script.push_if(selection.fields, "/*field-command*/");
         script.push_if(
             selection.request_fullscreen,
@@ -1073,15 +1088,14 @@ pub(crate) fn wire(
         if data_module {
             runtime = module_turn(&runtime)?;
         }
-        let mut turn =
-            crate::routes::select_template(include_str!("focus-turn.js"), "module", data_module);
+        let mut turn = select_template(include_str!("focus-turn.js"), "module", data_module);
         if selection.locale {
             crate::texts::publish(plan, &mut turn)?;
         }
         let kept = activated && scrolls_placed(plan);
-        let turn = crate::routes::select_template(&turn, "kept", kept);
-        let turn = crate::routes::select_template(&turn, "covered", covers);
-        script.push_str(&crate::routes::select_template(
+        let turn = select_template(&turn, "kept", kept);
+        let turn = select_template(&turn, "covered", covers);
+        script.push_str(&select_template(
             &turn,
             "commit-blur",
             plan.facts.route_blur.get(),

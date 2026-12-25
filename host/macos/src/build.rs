@@ -209,6 +209,7 @@ fn frameworks(s: &SelectedPlan) -> Vec<String> {
     names.extend(s.archive_plan.images.then_some("ImageIO"));
     names.extend(s.webview.then_some("WebKit"));
     names.extend((s.video || s.worlds).then_some("AVFoundation"));
+    names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
     names.extend(s.video_controls.then_some("AVKit"));
     if s.worlds {
         names.extend(["Metal", "MetalPerformanceShaders", "GameController"]);
@@ -235,6 +236,7 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
     sources.extend(s.workspace.then(|| work.join("Workspace.swift")));
     for (enabled, name) in [
         (s.workspace, "Documents"),
+        (s.document, "PackageDocument"),
         (calls, "Calls"),
         (s.scroll, "Scroll"),
         (s.scroll, "ScrollReports"),
@@ -299,6 +301,9 @@ fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
             sources.push(ws.join(path));
         }
     }
+    if s.archive_plan.sounds {
+        sources.extend(exact_apple_tool::build::sounds::SOURCES.map(|file| ws.join(file)));
+    }
     sources.extend(shadow.then(|| work.join("ShadowWire.swift")));
     sources.extend(s.tier2.then(|| work.join("ExglWire.swift")));
     sources
@@ -360,6 +365,7 @@ fn write_host_headers(
         (plan.mac_type_select, "EXACT_MAC_TYPE_SELECT"),
         (plan.interest, "EXACT_INTEREST"),
         (plan.popover_side, "EXACT_POPOVER_SIDE"),
+        (plan.background_layers, "EXACT_BACKGROUND_LAYERS"),
         (plan.geometry_observers, "EXACT_GEOMETRY_OBSERVERS"),
         (selected.native_hints, "NATIVE_HINTS"),
         (selected.scene_admission, "SCENE_ADMISSION"),
@@ -724,7 +730,8 @@ fn build_compiled(
         crate::reader::documents(plan, app_dir, origin.is_some()).map_err(BuildError::Admission)?;
     let packages = &compiled.packages;
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
-    if let Err(refusal) = config.workspace_columns(plan) {
+    let admitted = config.workspace_columns(plan);
+    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan)) {
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;
@@ -740,7 +747,7 @@ fn build_compiled(
     )?;
     let mut selected = compiled.select(&mut config, options.release);
     selected.archive_plan.app_http = exact_apple_tool::build::app_http(ibc.as_deref());
-    selected.archive_plan.data_actor = manifest.data_actor().map(str::to_owned);
+    selected.archive_plan.data_actor = manifest.data_actor();
     if config.store {
         selected.archive_plan.mac_store = Some(app_dir.join("store.rs"));
         selected.archive_plan.mac_store_package =
@@ -802,7 +809,7 @@ fn build_compiled(
         selected.archive_plan.mac_split_resize = false;
     }
     // Origin, stores, worlds and signed updates can supply app-specific host inputs.
-    let local_dev = !options.release && ordinary_core && manifest.data_actor().is_none();
+    let local_dev = !options.release && ordinary_core && manifest.data_actor().is_empty();
     let reuse_host =
         local_dev && !config.store && launch_sources.is_empty() && packages.can_reuse_host();
     // An edit to the plan leaves the archive and Swift of such a host as they are.

@@ -77,6 +77,10 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
 - `"iso"` is the day key, compared as text. A label is `formatDay(then, shown, offset,
   mode)`, never `day == today ? "Today" : …`: `"day"` is `Today`, `Yesterday`, `Tomorrow` or `Mar 14, 2026`;
   `"day-time"` adds ` at 11:30 PM`; `"list"` is Mail's; `"section"` a chat's separator.
+- Android, Linux and the web refuse `formatDay` and the `"iso"` style of `formatDate`
+  when a strings table formats differently from `en-US`, as `ja` does. For a translated
+  app on those hosts, [build the day key with `calendarAdd`](../../../../docs/site/pages/contract.md#translated-text)
+  and take the words from the tables.
 - Label an `input type="date"` value with `formatDate(due, 0, "medium")`.
   A `YYYY-MM-DD` key keeps its day at any valid offset; invalid dates print `""`.
 - For a month menu, map one day key per month with
@@ -87,14 +91,18 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   in minutes. Keep the spelling and punctuation of these standalone names.
 - For calendar columns, use `formatDate(key, 0, "weekday-short")`.
   December 24, 2026 gives `Thu` in English, `Do` in German and `木` in Japanese.
-- The web, macOS and Windows print standalone month and weekday names in the
-  selected language. If the app has a strings table that formats differently
+- Show a streak with `formatDateRange(first, last, "medium")`. It prints
+  `Sep 3 – 9, 2026`, one date if both keys are the same, and both years for
+  `Dec 29, 2026 – Jan 4, 2027`.
+- The web, iOS, macOS and Windows print standalone month and weekday names in
+  the selected language. If the app has a strings table that formats differently
   from `en-US`, such as `de`, the web refuses every other `formatDate` style
-  (including `"iso"`), as well as `formatDay`, `formatTime` and `formatNumber`.
-- With such a table, iOS, Android and Linux refuse every `formatDate`,
-  `formatDay`, `formatTime` and `formatNumber` call, including `"iso"`. To
-  translate the names there, remove those calls, put the names in the strings
-  tables and read them with `t`, as in
+  (including `"iso"`), as well as `formatDateRange`, `formatDay`, `formatTime`
+  and `formatNumber`.
+- With such a table, Android and Linux refuse every `formatDate`,
+  `formatDateRange`, `formatDay`, `formatTime` and `formatNumber` call,
+  including `"iso"`. To translate the names there, remove those calls, put the
+  names in the strings tables and read them with `t`, as in
   `month == 12 ? t("december") : t("november")`.
 - For a weekly chart, show `formatDate(key, 0, "weekday-narrow")` and set
   `aria-label=formatDate(key, 0, "weekday")` on the same text. For

@@ -5,12 +5,14 @@
 //! `naga::`/`4naga`/`libnaga` symbols on embedded world libraries). Stage 2 validates the staged
 //! signed APK before atomic publication: ZIP32 layout (at most 16 core entries plus verified
 //! SDK resources and allowlisted app assets, `4..=512` total), stored uncompressed
-//! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs, zero WGSL payload
+//! 16 KiB `PT_LOAD`-aligned ELF64 AArch64 libraries, platform-only `NEEDED` libs for the host's own,
+//! approved digests for those of Android archives, zero WGSL payload
 //! `extractNativeLibs=false`, release-not-debuggable, no default cleartext traffic, cryptographic
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod delivery;
 mod jni;
+pub(crate) mod native;
 mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
@@ -30,7 +32,6 @@ use std::path::{Path, PathBuf};
 pub use version::{hybrid_settings, stage_icon};
 
 pub(crate) const HYBRID_LIB: &str = "lib/arm64-v8a/libexact_android.so";
-const LIBRARIES: &str = "lib/arm64-v8a";
 const SURFACE_LIB: &str = "lib/arm64-v8a/libexact_surface.so";
 pub(crate) const HYBRID_PLAN: &str = "assets/app.plan";
 const INVENTORY: &str = "assets/ExactResources.json";
@@ -130,6 +131,8 @@ pub struct HybridSizes {
     pub apk: u64,
     pub android_library: u64,
     pub surface_library: u64,
+    /// Native libraries from Android archives.
+    pub archive_libraries: u64,
     pub dex: u64,
     pub resources: u64,
     pub plan: u64,
@@ -206,12 +209,20 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         game::collect_dex_classes(&bytes, &mut dex)?;
     }
     check_play_providers(stage, &dex)?;
-    check_play_libraries(stage, &plan, &dex, |entry| {
+    library::check_stage(stage, &plan, &dex, |entry| {
         let library = stage.join(entry);
         Ok([
             sdk.dynamic_section(&library, &format!("read {entry} dynamic section"))?,
             sdk.dynamic_exports(&library, &format!("read {entry} dynamic exports"))?,
         ])
+    })?;
+    let receipt = stage.join(KEEP);
+    let receipt = receipt
+        .exists()
+        .then(|| io(fs::read(&receipt), "read ExactKeep.json"))
+        .transpose()?;
+    native::check_stage(stage, receipt.as_deref(), |name, _| {
+        sdk.dynamic_section(&stage.join(name), &format!("read {name} dynamic section"))
     })?;
     jni::product(
         &plan,
@@ -235,27 +246,6 @@ fn descriptor_entry(
         text.split_terminator('\n').map(String::from).collect(),
     );
     Ok(())
-}
-
-fn app_modules(plan: &exact_plan::Plan) -> BTreeSet<&str> {
-    let ids = plan.package_extensions().into_values();
-    ids.filter(|id| local::app_owned(id)).collect()
-}
-
-/// Play builds the APKs itself, so no other check reads these libraries.
-pub(crate) fn check_play_libraries(
-    stage: &Path,
-    plan: &exact_plan::Plan,
-    dex: &HashSet<String>,
-    read: impl Fn(&str) -> Result<[String; 2]>,
-) -> Result<()> {
-    let mut names = Vec::new();
-    for file in fs::read_dir(stage.join(LIBRARIES)).map_err(|e| e.to_string())? {
-        let name = file.map_err(|e| e.to_string())?.file_name();
-        names.push(format!("{LIBRARIES}/{}", name.display()));
-    }
-    let names = names.iter().map(String::as_str);
-    library::check_libraries(&app_modules(plan), names, dex, read)
 }
 
 pub(crate) fn check_play_providers(stage: &Path, dex: &HashSet<String>) -> Result<()> {
@@ -644,12 +634,17 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
             application = tag == Some("application");
         }
         let app_child = application && line.starts_with("          E: ");
-        let rtl = application
+        let attribute = application
             && line
-                .starts_with("        A: http://schemas.android.com/apk/res/android:supportsRtl(");
+                .strip_prefix("        A: http://schemas.android.com/apk/res/android:")
+                .is_some_and(|name| {
+                    name.starts_with("supportsRtl(") || name.starts_with("appComponentFactory(")
+                });
         let queries = line.starts_with("      E: queries ");
-        let root = queries || line.starts_with("      E: uses-permission ");
-        if !(app_child || rtl || root) {
+        let root = queries
+            || line.starts_with("      E: uses-permission ")
+            || line.starts_with("      E: permission ");
+        if !(app_child || attribute || root) {
             host.push_str(line);
             continue;
         }
@@ -681,11 +676,11 @@ pub(crate) fn component_tree(tree: &str) -> (Option<[u8; 32]>, String) {
                             .filter_map(verify::quoted)
                             .any(|name| PLAYBACK_PERMISSIONS.contains(&name))
                     });
-            required |= rtl
+            required |= attribute
                 || permission
                 || matches!(
                     tag,
-                    Some("provider" | "receiver" | "activity-alias" | "service")
+                    Some("provider" | "receiver" | "activity-alias" | "service" | "permission")
                 );
         }
         // Packaging can insert a feature before the application, shifting source lines.
@@ -924,6 +919,7 @@ pub(crate) fn verify_hybrid_with(
     let mut resources = native_views::resources::Receipt::default();
     let mut notices = None;
     let mut services = native_views::Services::new();
+    let mut natives = BTreeMap::new();
     let mut shader_entry = None;
     let mut asset_entry = None;
     let descriptor =
@@ -1049,6 +1045,11 @@ pub(crate) fn verify_hybrid_with(
                     sizes.android_library += len;
                 }
             }
+            name if let Some(library) = name.strip_prefix(native::DIR) => {
+                natives.insert(library, item.stored_asset("zip -0")?);
+                sizes.archive_libraries += len;
+                continue;
+            }
             WORLD_NAME_ASSET => {
                 reject_if!(item.method != 0 => "{WORLD_NAME_ASSET} must be stored uncompressed");
                 sizes.plan += len;
@@ -1134,7 +1135,7 @@ pub(crate) fn verify_hybrid_with(
     let decoded_plan = exact_plan::Plan::decode(raw_plan)
         .map_err(|e| format!("{HYBRID_PLAN} decode failed: {e}"))?;
     crate::plan::check_scene_wire(&decoded_plan, &dex_classes, &android_exports_raw)?;
-    let local_ids = app_modules(&decoded_plan);
+    let local_ids = library::app_modules(&decoded_plan);
     library::check_libraries(&local_ids, entries.keys().copied(), &dex_classes, |entry| {
         let library = entries[entry];
         Ok([
@@ -1246,6 +1247,9 @@ pub(crate) fn verify_hybrid_with(
     // Dynamic NEEDED and packaged `.dynsym` JNI export checks on stored ELF libraries.
     let android_dyn = tools.needed(HYBRID_LIB, android_lib)?;
     check_platform_needed(HYBRID_LIB, &android_dyn)?;
+    native::check(&natives, payload(KEEP), |name, data| {
+        tools.needed(name, data)
+    })?;
     let android_dynsym = tools.dynamic_symbols(HYBRID_LIB, android_lib)?;
     check_dynamic_colour_symbols(options.expect_dynamic_colours, &android_dynsym)?;
     // Strict fail-closed DEX class-definition P9 isolation / presence checks.
@@ -1445,6 +1449,7 @@ pub(crate) fn verify_hybrid_with(
 
     let accounted = sizes.android_library
         + sizes.surface_library
+        + sizes.archive_libraries
         + sizes.dex
         + sizes.resources
         + sizes.plan

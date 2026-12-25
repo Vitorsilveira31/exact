@@ -121,6 +121,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatShortcut => Lowered("$shortcut({0},{1})"),
         F::FormatTime => Lowered("$time({0},{1},{2})"),
         F::FormatDate => Lowered("$date({0},{1},{2})"),
+        F::FormatDateRange => Lowered("$dateRange({0},{1},{2})"),
         F::FormatDay => Lowered("$day({0},{1},{2},{3})"),
         F::FormatNumber => Lowered("$decimal({0})"),
         F::CalendarAdd => Lowered("$calendarAdd({0},{1},{2})"),
@@ -128,7 +129,7 @@ pub(crate) const fn function(f: Stdlib) -> Disposition {
         F::FormatDecimal => Refused(INTL),
         F::T => Lowered("$t({0},{1},{2})"),
         F::PerformanceNow => Elsewhere("the elapsed time sampled once for an admitted timer action"),
-        F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint => Refused(GEOMETRY),
+        F::Frame | F::Measure | F::RangeFrame | F::ElementFromPoint | F::ElementsFromPoint | F::ScrollMetrics => Refused(GEOMETRY),
         F::QuerySelectorAll => Elsewhere("a mounted data selector scoped to the action root"),
         F::SharedFiles => Refused("a received share's files, which the web host does not receive"),
     }
@@ -156,15 +157,17 @@ pub(crate) const fn check(function: Stdlib) -> CallCheck {
     }
     match function {
         SortBy | ToFixed | FormatNumber | FormatDecimal | Map | Filter | Frame | RangeFrame
-        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll => Refuses,
+        | Measure | ElementFromPoint | ElementsFromPoint | QuerySelectorAll | ScrollMetrics => {
+            Refuses
+        }
         // Route verbs return the previous value and report a declined move
         // through the router, separately from the expression evaluator.
         Open | Push | Replace | Back | Select | Go | Reset | SharedFiles | PerformanceNow
         | FormatShortcut | FormatTime | Length | IsEmpty | ToString | Floor | Max | Min | Stack
-        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | StartsWith
-        | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd | UtcOffsetAt
-        | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow | FirstGraphemes
-        | Fragment => Total,
+        | Top | Depth | Params | SearchParam | Trim | First | At | FormatDate | FormatDateRange
+        | StartsWith | EndsWith | ParseNumber | Ceil | Round | CalendarDiff | CalendarAdd
+        | UtcOffsetAt | FormatDay | Sin | Cos | Sqrt | Cbrt | Atan2 | Exp | Log | Pow
+        | FirstGraphemes | Fragment => Total,
         // Handled by `stdlib_checks_string_extent` / `stdlib_list_stepped` above.
         Join | Concat | Flat | Sum | Split | Range | Slice | Includes | IndexOf
         | EncodeRouteSegment | EncodeURIComponent | ReplaceAll | EscapeHtml | ToLowerCase
