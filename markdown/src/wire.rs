@@ -192,17 +192,24 @@ pub fn edit(source: &str, selection: Range, name: &str, argument: &str) -> Strin
 /// lists them as `selections`, in source order. Only inline formats accept more than one.
 pub fn edit_ranges(source: &str, selections: &[Range], name: &str, argument: &str) -> String {
     match edited(source, selections, name, argument) {
-        Ok((mut json, after)) => {
-            json.push_str("\"selections\":[");
-            for (n, &range) in after.iter().enumerate() {
-                push_range_open(&mut json, n, range);
-                json.push(']');
-            }
-            json.push_str("]}");
-            json
-        }
+        Ok((json, after)) => close(json, &after),
         Err(refusal) => refusal.into(),
     }
+}
+
+/// The same for an edit already made.
+pub fn changes(edit: &crate::Edit) -> String {
+    close(open(&edit.replacements), &[edit.selection])
+}
+
+fn close(mut json: String, after: &[Range]) -> String {
+    json.push_str("\"selections\":[");
+    for (n, &range) in after.iter().enumerate() {
+        push_range_open(&mut json, n, range);
+        json.push(']');
+    }
+    json.push_str("]}");
+    json
 }
 
 /// An open JSON object with the replacements, and the selections after them.
@@ -233,6 +240,10 @@ fn edited(
     {
         return Err(r#"{"error":"command unavailable in a code block"}"#);
     }
+    Ok((open(&replacements), after))
+}
+
+fn open(replacements: &[(Range, String)]) -> String {
     let cap = 48
         + replacements
             .iter()
@@ -247,7 +258,7 @@ fn edited(
         json.push(']');
     }
     json.push_str("],");
-    Ok((json, after))
+    json
 }
 
 /// Serialize the toolbar facts carried by the `select` event.

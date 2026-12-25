@@ -667,6 +667,7 @@ has_native_views=0
 has_local_calls=0
 has_color_scheme=0
 has_accent_color=0
+has_head=0
 has_caret_color=0
 has_images=0
 has_image_events=0

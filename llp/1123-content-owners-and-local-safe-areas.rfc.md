@@ -122,7 +122,9 @@ instead. Use the same rule for descendants of the box.
 
 In UIKit, a nontransparent background color on the dialog itself at
 mount gives the author its surface. Present it over the document and
-keep modal focus and dismissal. To center a box, set
+keep modal focus and dismissal. Place it where the document starts:
+inside the safe area, or at the window’s edge under
+`viewport-fit="cover"`. To center a box, set
 `position="absolute" inset=0 margin="auto"` with a width and
 `height="fit-content"`. A manual popover with its own background
 and no light dismissal can draw a banner. Set `top=0 left=0 right=0`
@@ -313,10 +315,12 @@ On iOS a final direct row with `role="toolbar"` and literal
 `toolbarPlacement="bottom"` supplies the page’s toolbar items. A plain
 empty view between or beside actions denotes flexible space. Use
 `view flex=1` to keep that spacing in the authored layout. Preserve
-the row when any visible child cannot project or there is no action.
-A projected action crosses only its own row’s cover. A disabled item
-and a spacer cannot dispatch. The navigation controller shows the
-destination’s toolbar and restores the source’s on cancellation.
+the row when any visible child cannot project or there is neither an
+action nor a search field. A search field in the row takes its place
+among the items (LLP 1263.002 D1). A projected action crosses only its
+own row’s cover. A disabled item and a spacer cannot dispatch. The
+navigation controller shows the destination’s toolbar and restores the
+source’s on cancellation.
 The scroller uses its automatic inset once.
 
 For an authored overlay, reserve the band once with local safe-area

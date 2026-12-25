@@ -183,6 +183,9 @@ fn shared_inputs<'a>(
         .iter()
         .map(|d| (d.name.as_str(), &d.expr))
         .collect();
+    // A colour shows a state's start value, so it reads what that value reads.
+    let mut sources = derives.clone();
+    sources.extend(c.states.iter().map(|s| (s.name.as_str(), &s.expr)));
     let scope = std::cell::OnceCell::new();
 
     for node in Node::walk(&c.view) {
@@ -277,7 +280,9 @@ fn shared_inputs<'a>(
             if (syntax != values::StyleSyntax::Value || !props.is_empty())
                 && operands().any(|e| matches!(e, Expr::Ident(..)))
             {
-                let read = style_prop_reads(&a.value, &derives);
+                let colour =
+                    matches!(&target, AttrTarget::Styles(rows) if values::scheme_colours(rows));
+                let read = style_prop_reads(&a.value, if colour { &sources } else { &derives });
                 if syntax != values::StyleSyntax::Value
                     && !(syntax == values::StyleSyntax::Sides
                         && read.as_ref().is_some_and(|read| {

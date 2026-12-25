@@ -820,6 +820,11 @@ fn lower_ops(
                     "mutations[{id}].failure"
                 ))),
                 Opcode::Send => {
+                    let id = if plan.mutation_status(id as usize).is_some() {
+                        format!("mutationInstance({id},k)")
+                    } else {
+                        id.to_string()
+                    };
                     let n = stack
                         .len()
                         .checked_sub(i.args[2] as usize)
@@ -1191,6 +1196,14 @@ fn lower_ops(
                         return Err("resource action has several writes".into());
                     }
                     let store = match transactional {
+                        _ if plan
+                            .conditional_mutations()
+                            .get(&id)
+                            .is_some_and(|&i| plan.mutation_status(i).is_some()) =>
+                        {
+                            let index = plan.conditional_mutations()[&id];
+                            format!("write(~mutationInstance({index},k),{value});")
+                        }
                         _ if (scope.instances || scope.component_def.is_some())
                             && plan.instance_value(id) =>
                         {

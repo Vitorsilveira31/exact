@@ -758,7 +758,7 @@ impl Links {
                     "command.fastSeek" => apple && AUDIO_REPORTS,
                     "command.share" => matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || (support::SHARE_ROWS && host == AdmissionHost::AndroidCanvas),
                     "command.scrollIntoView" => apple || host == AdmissionHost::AndroidCanvas,
-                    "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
+                    "command.format" | "command.scrollBy" | "command.selectText" | "command.setRangeText" | "command.setSelectionRange" => apple,
                     "command.navigate" | "command.traverseHistory" | "command.stopLoading" => support::FRAME_ROWS && host == AdmissionHost::AndroidCanvas,
                     "command.openURL" => url_opener(host, apple, preview),
                     _ => appkit && key.strip_prefix("command.").is_some_and(appkit_command),

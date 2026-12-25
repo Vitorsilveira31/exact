@@ -55,7 +55,6 @@ pub(super) fn run(
                 // The browser may have selected a secure field.
                 Action::Input(edit, format!("type {target}"))
             }
-            Step::Burst { span, .. } => return Err((*span, crate::api::burst_refusal("web"))),
             Step::Back { .. } => Action::Input(Record::Back, "back".into()),
             Step::Key {
                 target,
@@ -79,7 +78,7 @@ pub(super) fn run(
             } => Action::Screenshot(target, *rect, name, *within),
             _ => {
                 let span = step.span();
-                if let Some(why) = step.secret_refusal("web") {
+                if let Some(why) = step.host_refusal("web") {
                     return Err((span, why));
                 }
                 let line = source

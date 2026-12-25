@@ -977,7 +977,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 }
 
 // The control owns input, focus and accessibility for pressable text.
-final class SceneLinkTextView: SceneControlView {
+final class SceneLinkTextView: MacLinkControl {
   let textView = SceneTextView(frame: .zero)
 
   override init(nodeId: UInt32, frame: NSRect = .zero) {

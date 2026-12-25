@@ -29,16 +29,17 @@ firstGraphemes(text, n) -> string
 xs.flat() -> T[]
 floor(n) -> number
 formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
-formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
+formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
+formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal(units, digits) -> string  (cents to "12.34"; literal digits)
-formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
+formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatShortcut(chord) -> string
 formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 fragment(entry) -> string
 frame(id) -> Geometry  (action)
 go(router, location) -> Router
 s.includes(x) -> bool  (text or list)
-s.indexOf(x) -> number  (-1 for none)
+s.indexOf(x) -> number
 s.isEmpty() -> bool
 xs.join(sep) -> string
 s.length -> number  (text or list)
@@ -71,7 +72,7 @@ sqrt(x) -> number
 stack(router) -> Entry[]
 text.startsWith(prefix) -> bool
 sum(xs) -> number
-t("key", name=value) -> string  (localized)
+t("key", name=value) -> string
 n.toFixed(digits) -> string  (literal digits)
 text.toLowerCase() -> string
 top(router) -> Entry
@@ -180,7 +181,7 @@ colour: Keep default accents and controls. Prefer `label`, `secondary-label`, `s
     text("Total", color="-exact-secondary-label")
     view(padding=12, background-color="-exact-secondary-background"):
       text("Over", color="-exact-system-red")
-reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+reading and writing data: Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
   type Reply = { ok: bool }
   api store:
     url "https://api.example/items"
@@ -193,14 +194,11 @@ reading and writing data: Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`
   action save:
     send added = store.add("Milk")
   column:
-    match items:
-      Ok(xs):
-        text(xs.join(", "))
-      Pending:
-        text("Loading…")
-      Failed(e):
-        text(e.message)
-a dated record: Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+    if current(items):
+      text(items.join(", "))
+    if failed(items):
+      text("Failed")
+a dated record: Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
   state days = []
   resource time = exactTime()
   action log:
@@ -212,7 +210,7 @@ a test, and verify: Tests start empty. `clock data`/`settle` land replies/transi
     clock data
     reload
     expect text "n" == "1"
-composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. In empty lists, indent a `button` under `EmptyState:`.
+composing a screen: One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
   use SummaryCard from "exact:content"
   column(gap=16, padding=16):
     SummaryCard(label="Streak", value="12", detail="days", progress=none, symbol=none)
@@ -240,6 +238,6 @@ component App:
 - `type T = { ... }`, `enum E = A | B`, `x with { f: v }`, `T?`, `x?.f`, `x ?? d`, `.find`/`.some`/`.every`, `&&`/`||`/`!`, `elif`, `tag#id`, view `let`, `style=[...]`, `api`, `data x: T from "./f"`, `pages=…`, `assert`, `preview`.
 - Use `"symbol:<role>"`, or `symbol:sf/<name>` on Apple.
 - Not in Contract: abs sort reduce contains padStart parseInt.
-idioms with code (vocab <name>): scroll loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages aria
+idioms (vocab <name>): scroll snap rich-text loading plural choice select screen notfound modal confirm date persist swipe task mutation resource source match for if let fn shape props inject derive action stepper gradients menu search menubar ::placeholder glass bar-buttons haptics status-bar toast titlebar share use members svg env safe-area var media css cache rtl data pages aria
 symbol roles: back close compose add microphone send search copy select-text more delete forward home person messages notifications settings repeat activity bookmark document select reorder list cart sort filter heart reply share ellipsis photo play pause skip-back-15 skip-forward-15 skip-back-30 skip-forward-30 speaker speaker-mute moon pin link checkmark forward-chevron at hashtag follow sign-out quote feeds calendar book layers lock people stop circle alert minus-circle pencil waveform info camera star minus chart sparkles refresh menu adjust chooser download install open-app download-pending package mail emoji translate bag phone smartphone article radio history; with a <role>-fill: bookmark select heart home notifications person play pause stop star alert info bag
 ````

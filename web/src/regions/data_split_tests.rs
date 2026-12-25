@@ -897,6 +897,19 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
             // The runtime performs these operations once for all routes.
             joined.push("const r=document.currentScript.parentElement".into());
             joined.push("document.currentScript.remove()".into());
+            // Outside admission only a page with a script of its own keeps early presses.
+            let drains = |s: &String| s.starts_with("drain(") || s.starts_with("function drain(");
+            if !joined.iter().any(drains) {
+                monolithic.retain(|s| !drains(s));
+                for statement in &mut monolithic {
+                    let activation = statement
+                        .strip_prefix("{const refused=verdict!=='Accepted';")
+                        .and_then(|rest| rest.strip_suffix(";drain(refused);}"));
+                    if let Some(activation) = activation {
+                        *statement = activation.to_owned();
+                    }
+                }
+            }
             joined.sort();
             monolithic.sort();
             assert_eq!(joined, monolithic, "{app} {file}");

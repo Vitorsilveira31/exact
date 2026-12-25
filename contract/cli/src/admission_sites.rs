@@ -402,11 +402,12 @@ impl SourceMap {
                 errors.push(refusal("share-file-target", span, message.into()));
             }
         }
-        if let Some(span) = sites.block_handles {
+        let handles = sites.block_handles;
+        if let Some(span) = handles.filter(|_| !matches!(target, "ios" | "macos")) {
             errors.push(refusal(
                 "lower-attr-tag",
                 span,
-                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web."),
+                format!("`{target}` cannot draw Markdown block handles. Remove `-exact-block-handles` or target web, iOS or macOS."),
             ));
         }
         if target == "ios" {

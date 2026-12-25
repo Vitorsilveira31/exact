@@ -109,6 +109,7 @@ class SceneIdentifiedView: NSView {
   var acceptsWheel = false
   func padHit(_ point: NSPoint) -> NSView? { nil }
 }
+typealias MacLinkControl = SceneControlView
 class SceneControlView: NSView {
   init(nodeId: UInt32, frame: NSRect = .zero) { super.init(frame: frame) }
   @available(*, unavailable)

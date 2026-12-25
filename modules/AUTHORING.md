@@ -137,8 +137,9 @@ call fails or the user declines.
   saves an alarm on the default list and returns its identifier. Use a
   named time zone. A local time skipped by a clock change fails.
 - `startListening(locale="en-US")` needs on-device recognition for that
-  locale. If it returns true, use `stopListening()` to release the microphone
-  and read the latest transcript. The last phrase can still be partial.
+  locale. If it returns true, `stopListening()` releases the microphone and
+  returns the words spoken until then. It waits up to five seconds for the
+  recognizer to finish, and returns the words heard so far if it does not.
 
 Run `exact check ios` or the corresponding host check, then rebuild the
 app. Exercise the prompt and denial paths on a device with the hardware
@@ -921,10 +922,10 @@ import against its own `packages` list in `app.json` and its own
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
 | Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. The publisher bundles lazy imports into the same content-addressed module. A second output such as an extracted CSS file requires separate packaging. |
-| iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. An iOS module without Swift sources can [answer its operations in Rust](#write-an-ios-provider-in-rust). |
+| iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a Swift package under `SDK/<Product>/Package.swift` in the platform directory. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. An iOS module without Swift sources can [answer its operations in Rust](#write-an-ios-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. Use GTK from `exact_linux::desktop::views::gtk`. Operation arguments and view props must be required `bool`, `number`, `string` or `Id<T>` values, and view events take no payload or one of those types. A result can also be `unit` or a record of such fields. A Linux module can require at most one capability: `clipboard.write` or `media.camera`. With a capability, it needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. Streams and published values are refused. An app that uses Linux modules cannot also use an `app.ts` worker, a Rust query worker or custom protocol handlers. |
-| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`. |
+| Windows | Put the provider in one `windows/lib.rs`, written as for Linux. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. Any other file or directory in `windows/` is refused. | Call Win32 through `super::api::windows_sys`, the [`windows-sys`](https://docs.rs/windows-sys) crate. The provider can use no other crate. Arguments and results are those of a Linux operation. A module can require `clipboard.write` and `device` grants that the app lists. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. For a stream, the function also takes a `Sender`, and a stream can have arguments. `present` operations, published values and views are refused. The app can also have an `app.ts`, though `app.ts` cannot call the module. |
 
 For a Swift package that returns records, see [Reuse a Swift package
 result](#reuse-a-swift-package-result).
@@ -1089,15 +1090,18 @@ private `<activity>` with a fully qualified class name, explicit
 `android:exported="false"` and no children. An activity can also specify
 `android:configChanges`, `android:launchMode` and `android:theme`.
 Only requested declarations enter the app. A module’s own manifest
-cannot approve a library or add components. Its only allowed query is
-the `android.intent.action.TTS_SERVICE` intent.
+cannot approve a library. Besides permissions it can declare
+[services of its own](#run-an-android-service-from-a-module) and the query
+for the `android.intent.action.TTS_SERVICE` intent.
 
 For a provider, copy its authority, export and enablement settings,
 permissions, metadata and intent filters. Keep `${applicationId}` in
 authorities and callback hosts so a package override also changes them.
 It can stand alone or precede a suffix such as `.sync`. Each provider
 needs a distinct authority after substitution.
-Copy `android:supportsRtl="true"` on the application if the library requests it.
+On the application, copy `android:supportsRtl="true"` if the library requests it
+and `android:appComponentFactory` if the library sets it, as AndroidX Core does
+with `androidx.core.app.CoreComponentFactory`.
 
 ```xml
 <application>
@@ -1109,8 +1113,17 @@ Copy `android:supportsRtl="true"` on the application if the library requests it.
 </application>
 ```
 
-An enabled, exported provider needs an explicit permission. Receivers and
-activity aliases also need a permission. Approve the alias target as an
+An exported service, receiver, activity alias or enabled provider needs an
+explicit permission. If you have not approved a component, or your copy
+differs, the error prints the element to add. Several libraries can declare
+parts of one service, such as the entries of a component registry. Approve
+one element that holds every part.
+
+AndroidX declares a permission under `${applicationId}` with the protection
+level `signature`. Only your app can hold it. Copy the `<permission>` element.
+It also approves the request for it, which needs no entry in `app.json`.
+
+Approve the target of an activity alias as an
 activity. An exported activity must have an intent filter. Copy its actions,
 categories and any scheme and host pairs. If the activity declares a theme,
 copy the full reference, such as `@style/Auth` or
@@ -1119,12 +1132,15 @@ out of the app’s `protocol_handlers` so each link has one recipient.
 
 Use literal metadata values under `androidx.startup.InitializationProvider`.
 The value `androidx.startup` identifies an initializer by its class name.
-Providers, receivers and initializers need a public no-argument constructor.
+Providers, receivers, services and initializers need a public no-argument
+constructor.
 To omit Profile Installer, remove its provider contribution and receiver with
 `tools:selector="androidx.profileinstaller"`. Remove the provider from
 `androidx.startup` only if no other selected library still declares it.
 
-A removal must match one declaration. Copies of the same AAR count once.
+A removal must match one declaration. It can also drop a component that Exact
+refuses, such as an exported service without a permission. Copies of the same
+AAR count once.
 Use the library manifest’s package as `tools:selector` to distinguish
 libraries. Omit the selector for a unique match in an AAR without a
 package. Required features cannot be removed.
@@ -1141,7 +1157,10 @@ Run `exact check android` or `exact build android --plan` to check selected
 module manifests and adjacent AARs and JARs. Archive inspection requires
 `python3`. Neither command runs Gradle. A full build also checks the libraries
 Gradle produces and resolves any remaining removals. Choose libraries
-without native shared objects, embedded assets or Prefab files.
+without native shared objects, embedded assets or Prefab files. An AAR can
+hold AIDL files that only declare its own classes as parcelable, not
+interfaces. The builder leaves out a library’s baseline profile, which
+speeds up launches but changes no behavior.
 
 ### Keep Android classes used through reflection
 
@@ -1186,6 +1205,45 @@ a public no-argument constructor on the provider, and make the provider
 implement the service. Exact does not check that. Exact combines providers
 once per name and checks the descriptors and classes in the signed APK.
 
+### Run an Android service from a module
+
+Work that has to go on after the user leaves the app, such as recording a
+track, needs a [foreground service](https://developer.android.com/develop/background-work/services/fgs).
+Write the class in the module’s Kotlin package and declare it in the module’s
+`android/AndroidManifest.xml`, here for `local/recorder`:
+
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+  <application>
+    <service android:name="exact.local.recorder.RecorderService"
+             android:exported="false"
+             android:foregroundServiceType="location"/>
+  </application>
+</manifest>
+```
+
+The app decides. Copy the `<service>` element to the app’s own
+`android/AndroidManifest.xml` and list the permissions in `app.json` under
+`android.permissions`. If the copy is missing or differs, `exact check android`
+prints the element to add.
+
+Start the service from a `present` operation, while the app is visible:
+
+```kotlin
+suspend fun start(context: ExactModuleContext): String {
+    if (!context.requestPermission("android.permission.ACCESS_FINE_LOCATION")) return "denied"
+    val app = context.androidContext ?: return "unavailable"
+    app.startForegroundService(Intent(app, RecorderService::class.java))
+    return "started"
+}
+```
+
+The service has to call `startForeground` with a notification within a few
+seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
+has its own permission. Google Play asks for the reason that an app uses it.
+
 ### Lock a Gradle library
 
 To use a Gradle library, keep the Kotlin adapter alongside a standalone
@@ -1203,9 +1261,24 @@ gradle --write-locks --write-verification-metadata sha256 assemble dependencies 
 For an Android library use `assembleRelease` and `releaseRuntimeClasspath`.
 Review and check in the pins. Exact invokes Gradle offline on a copy of
 the selected inputs. Warm the cache or include a local Maven repository
-in the SDK. Use the host Kotlin standard library. All build profiles use
-the same locked release selections. Align the versions and checksums
-of shared libraries. If two JARs define a class, keep one copy or share
+in the SDK. All build profiles use the same locked release selections.
+
+An app has one Kotlin standard library, the one of the compiler that builds
+it. The Android Gradle plugin asks for its own version, and a library can ask
+for a newer one. In an Android library's `build.gradle`, set the version that
+`kotlinc -version` prints:
+
+```groovy
+kotlin { coreLibrariesVersion = '2.1.20' }
+dependencies {
+    constraints {
+        api('org.jetbrains.kotlin:kotlin-stdlib') { version { strictly '2.1.20' } }
+    }
+}
+```
+
+Align the versions and checksums of shared libraries. If two JARs define a
+class, keep one copy or share
 the same JAR byte for byte, as the Stocktake camera and labels providers do.
 
 ## Pin Swift dependencies
@@ -1804,6 +1877,18 @@ compile its provider. Exercise the widget in the built app to check mounting,
 event payloads, commands and cleanup. If a hostless walk reaches a call it cannot
 answer, `exact verify` reports `verify.incomplete`. Test that call on its target.
 
+On iOS and macOS, a mounted widget can start an animation in `update(_:)`, for
+example with `UIView.animate` or `NSAnimationContext.runAnimationGroup`. A
+`CALayer` that you add yourself animates a change on its own, as it does outside
+Exact. Set it inside a `CATransaction` with `setDisableActions(true)` to change
+it at once.
+
+The first update of a new view runs without animations. So does an update inside
+another animation: on iOS one that moves the page, such as the keyboard, a
+rotation, a window resize or a sheet, and on macOS an animation group with
+`allowsImplicitAnimation`. To animate then, start the animation in
+`DispatchQueue.main.async`.
+
 On iOS and macOS, if a Swift widget fails its first update, the app shows
 “Native view unavailable” in its place. In a development build, look for
 `initial update failed` in the log. The message includes the widget tag and
@@ -1820,6 +1905,13 @@ or [the GTK provider](../apps/shop/modules/item-entry/linux/lib.rs).
 Explicit width and height work across hosts. On Android, a widget can
 call `events.intrinsicSize(width, height)` with positive dimensions in dp
 when its preferred size changes. The host ignores stale mount updates.
+
+On Android, a widget is a view behind the page, seen through an opening cut
+in it. The opening also removes text, images and borders that come before the
+widget and lie inside its box, even where the widget is transparent. Only
+backgrounds and gradients of those earlier elements stay visible. Put the
+widget first, then the text to draw over it with `position="relative"`.
+
 Test navigation away and back, two widgets
 at once, focus, button overlays and denied permission on every target.
 
@@ -2666,6 +2758,14 @@ the builder writes the corresponding purpose to `Info.plist` and requests
 the [HealthKit entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.healthkit).
 Enable HealthKit for the App ID and regenerate the provisioning profile
 before signing. Background delivery requires a separate capability.
+
+A Swift provider that starts its own
+[Live Activity](https://developer.apple.com/documentation/activitykit) on iOS declares
+`requires device.live-activities`, and the app adds `"device.live-activities"` to `grants`.
+The builder then writes
+[`NSSupportsLiveActivities`](https://developer.apple.com/documentation/bundleresources/information-property-list/nssupportsliveactivities)
+to `Info.plist`. This needs no purpose text. The widget extension that draws the activity
+is not part of the build: add it to the finished app and sign the app again.
 
 Changing a selected purpose requires a new native release.
 

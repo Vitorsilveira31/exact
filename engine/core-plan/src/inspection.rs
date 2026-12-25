@@ -52,7 +52,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         }
         if DATA
             && !p.fetches.is_empty()
-            && needs_failure_records(&a.used)
+            && needs_failure_records::<SELECT>(p, &a.used)
             && links.fetches.is_some_and(|fetch| fetch.failure.is_none())
         {
             a.count_str("fetches.failure-unlinked", 1, false);

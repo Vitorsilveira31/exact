@@ -291,6 +291,7 @@ fn exercise_scroll_actions(worker: bool) {
         button "Missing" press=seek("absent", 2) testId="missing"
         button "Reveal" press=reveal testId="reveal"
         button "Nudge" press=nudge testId="nudge"
+        scroll width=10 height=10 overscroll-behavior-y=(stage == 0 ? "contain" : stage == 1 ? "none" : "auto") testId="edge"
       scroll width=240 height=40 flex-shrink=0 display="flex" overflow-x="auto" overflow-y="auto" flex-direction=(stage == 1 ? "column" : "row") scroll=paged testId="inset-strip"
         background-color=(stage == 0 ? "rgba(255, 0, 0, 0.5)" : "transparent") border-radius=(stage == 0 ? 8 : 0)
         -exact-scroll-content-inset="10px 84px 10px 16px"
@@ -669,6 +670,12 @@ fn exercise_keys(worker: bool) {
         include_str!("keys.contract"),
         include_str!("KeysWindow.swift"),
     );
+    exercise_list_fixture(
+        worker,
+        "Tab",
+        include_str!("tab.contract"),
+        include_str!("TabWindow.swift"),
+    );
     // A key handler can remove the focused editor without requesting focus or blur.
     exercise_list_fixture(
         worker,
@@ -894,6 +901,9 @@ pub(super) fn exercise_list_fixture(
         "app":{"name":name,"id":format!("org.example.{}",name.to_lowercase())},
         "host":{"macos":{"workerEngine":worker,"window":{"keepRunning":matches!(case, "Windows" | "RenameRetirement"), "compactToolbar":compact_toolbar}}}
     });
+    if case == "Tab" {
+        manifest["host"]["macos"]["keyboardNavigation"] = true.into();
+    }
     if case == "Protocol" {
         manifest["protocol_handlers"] = serde_json::json!([
             {"protocol":"orders-demo","url":"/open?source=%s"},

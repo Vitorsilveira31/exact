@@ -28,13 +28,14 @@ flat: xs.flat() -> T[]
 first: first(xs) -> T?
 formatShortcut: formatShortcut(chord) -> string
 formatDate: formatDate(msOrDay, offset, "medium"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short") -> string
-formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string  (Today)
+formatDateRange: formatDateRange(from, to, "medium"|"month-year"|"month-day") -> string
+formatDay: formatDay(then, now, offset, "day"|"day-time"|"list"|"section") -> string
 formatDecimal: (cents to "12.34"; literal digits)
-formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string  (99.6%)
+formatNumber: formatNumber(n, "compact"|"decimal"|"percent"|"currency", "USD"|digits?) -> string
 formatTime: formatTime(ms, offset, "short"|"2-digit") -> string  ("2:13 PM"; offset: min east of UTC)
 frame: (action)
 includes: s.includes(x) -> bool  (text or list)
-indexOf: s.indexOf(x) -> number  (-1 for none)
+indexOf: s.indexOf(x) -> number
 isEmpty: s.isEmpty() -> bool
 join: xs.join(sep) -> string
 length: s.length -> number  (text or list)
@@ -50,7 +51,7 @@ slice: s.slice(start, end?) -> text|list
 select: select(router, tab) -> Router
 sortBy: sortBy(xs, x => key, "desc"?) -> T[]  (stable)
 split: text.split(sep) -> string[]
-t: t("key", name=value) -> string  (localized)
+t: t("key", name=value) -> string
 toFixed: (literal digits)
 toString: x.toString() -> string
 utcOffsetAt: utcOffsetAt(ms, timeZone) -> number?
@@ -158,7 +159,7 @@ main:
     text("Over", color="-exact-system-red")
 ```
 ### reading and writing data
-Share HTTP via `api`. Match `Outcome` (`Ok`, `Pending`, `Failed`, `Idle`). `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
+Share HTTP via `api`. Draw rows while `current(x)`; `match` (`Ok`, `Pending`, `Failed`, `Idle`) hides them on failure. `then act` runs on success. `added is Pending` guards retries. `parallel` runs both.
 ```contract
 type Reply = { ok: bool }
 api store:
@@ -172,16 +173,13 @@ mutation added as shape Reply refreshes items
 action save:
   send added = store.add("Milk")
 column:
-  match items:
-    Ok(xs):
-      text(xs.join(", "))
-    Pending:
-      text("Loading…")
-    Failed(e):
-      text(e.message)
+  if current(items):
+    text(items.join(", "))
+  if failed(items):
+    text("Failed")
 ```
 ### a dated record
-Log an `"iso"` day key. Use `formatDay` for Today and Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
+Log an `"iso"` day key. `formatDay` says Today/Yesterday, `utcOffsetAt(ms, time.timeZone)` for imported dates. Pin `epoch` and `time-zone` in tests.
 ```contract
 state days = []
 resource time = exactTime()
@@ -199,7 +197,7 @@ test "a pick stays":
   expect text "n" == "1"
 ```
 ### composing a screen
-One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. In empty lists, indent a `button` under `EmptyState:`.
+One primary action: `buttonStyle="filled"`. Put `input(type="search")` in `header`, forms in `grouped-form`. Indent an empty list's `button` under `EmptyState:`.
 ```contract
 use SummaryCard from "exact:content"
 column(gap=16, padding=16):

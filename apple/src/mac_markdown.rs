@@ -1,5 +1,5 @@
 //! Borrow UTF-8 source for one operation. All editor offsets on the wire are UTF-16.
-use exact_markdown::{wire, Range};
+use exact_markdown::{wire, BlockMove, Range};
 use std::ffi::{c_char, CStr, CString};
 
 /// `ranges` holds a start and an end for each of `count` selections.
@@ -38,8 +38,41 @@ pub unsafe extern "C" fn exact_mac_markdown(
     CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// Move the Markdown block that holds the selection: 0 up, 1 down, n + 2 to gap n. The result
+/// always has an `announcement`. It has no `replacements` if nothing moves.
+///
 /// # Safety
-/// `json` is an outstanding allocation from `exact_mac_markdown`.
+/// The source points to `len` readable bytes. Release a non-null result exactly once with
+/// `exact_mac_markdown_free`.
+#[no_mangle]
+pub unsafe extern "C" fn exact_mac_block_move(
+    source: *const c_char,
+    len: usize,
+    start: u32,
+    end: u32,
+    target: u32,
+) -> *mut c_char {
+    let bytes = unsafe { std::slice::from_raw_parts(source.cast(), len) };
+    let Ok(source) = std::str::from_utf8(bytes) else {
+        return std::ptr::null_mut();
+    };
+    let selection = Range::new(start, end);
+    let to = match target {
+        0 => BlockMove::Up,
+        1 => BlockMove::Down,
+        gap => BlockMove::ToGap(gap as usize - 2),
+    };
+    let mut json = String::from("{\"announcement\":");
+    wire::json_string(&mut json, &to.announcement(source, selection));
+    match to.edit(source, selection) {
+        Some(edit) => json.extend([",", &wire::changes(&edit)[1..]]),
+        None => json.push('}'),
+    }
+    CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// # Safety
+/// `json` is an outstanding allocation from one of the functions above.
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_markdown_free(json: *mut c_char) {
     drop(unsafe { CString::from_raw(json) });

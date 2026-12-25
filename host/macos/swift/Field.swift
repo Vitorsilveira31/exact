@@ -576,9 +576,11 @@ class SceneTextAreaView: NSTextView {
   override func keyDown(with event: NSEvent) {
     let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
     if plainPaste(event, modifiers) { return }
-    if event.keyCode == 48 && (modifiers == .control || modifiers == [.control, .shift]) {
-      modifiers.contains(.shift)
-        ? window?.selectKeyView(preceding: self) : window?.selectKeyView(following: self)
+    let plainTab = macKeyboardNavigation && (modifiers.isEmpty || modifiers == .shift)
+    if event.keyCode == 48,
+      modifiers == .control || modifiers == [.control, .shift] || (plainTab && !hasMarkedText())
+    {
+      window?.moveFocus(from: self, backward: modifiers.contains(.shift), host)
       return
     }
     super.keyDown(with: event)
@@ -592,7 +594,7 @@ class SceneTextAreaView: NSTextView {
     if redo { editorUndo.redo() } else { editorUndo.undo() }
     writingValue = false
     syncPlaceholderVisibility()
-    publishEdit()
+    publishEdit(redo ? "historyRedo" : "historyUndo")
     return true
   }
 
@@ -628,7 +630,7 @@ class SceneTextAreaView: NSTextView {
     publishEdit()
   }
 
-  private func publishEdit() {
+  func publishEdit(_ kind: String? = nil, data: String? = nil) {
     formatting?.refresh()
     publishDraftChange()
   }
@@ -773,7 +775,6 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     writingSettings = nil
     nextKeyView = nil
     appearance = nil
-    setAccessibilityIdentifier("")
     if host.session != nil { host.fieldViews.scroll = self }
   }
 
@@ -948,7 +949,9 @@ extension MacTextDraft {
     let previous = lastAuthoredValue
     guard host.readsField(id), !macSameUTF8(value, previous) else { return true }
     lastAuthoredValue = value
-    if host.deliverFieldText(nodeId: id, value: value) { return true }
+    if macPostEdit(self, host, value) ?? host.deliverFieldText(nodeId: id, value: value) {
+      return true
+    }
     lastAuthoredValue = previous
     return false
   }

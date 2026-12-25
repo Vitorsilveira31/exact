@@ -359,8 +359,16 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   }
   func dialogOrigin(_ id: UInt32, _ frame: CGRect) -> CGPoint {
     guard let panel = controllers[id] as? ContentController else { return .zero }
-    return panel.lastLayout != nil || panel.modalPresentationStyle == .overFullScreen
-      ? frame.origin : .zero
+    let covers = panel.modalPresentationStyle == .overFullScreen
+    guard covers, let host, panel.view is SceneContent else {
+      return covers || panel.lastLayout != nil ? frame.origin : .zero
+    }
+    // The modal fills the window, and the document it is laid out in starts inside the safe area.
+    var safe = host.safeAreaInsets
+    #if VIEWPORT
+      if host.viewportCover { safe = .zero }
+    #endif
+    return host.convert(frame.offsetBy(dx: safe.left, dy: safe.top).origin, to: nil)
   }
 
   class ContentController: UIViewController, UIGestureRecognizerDelegate {

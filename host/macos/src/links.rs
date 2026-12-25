@@ -164,11 +164,16 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
         );
         swift.push_str(include_str!("../swift/MarkdownImages.swift"));
         swift.push_str(include_str!("../swift/MarkdownPaste.swift"));
+        swift_sources!(swift; selected.block_moves => [
+            include_str!("../../../apple/selection/BlockMove.swift"),
+            include_str!("../swift/BlockMoves.swift")
+        ]);
     } else {
         swift.push_str(
             "@inline(__always) func macMarkdownCommand(_ key: String) -> String? { nil }\n\
              @inline(__always) func macEditsMarkdown(_ editor: NSTextView?) -> Bool { false }\n\
-             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n",
+             @inline(__always) func macMarkdownText(_: NSTextView, _: NSPasteboard) -> String? { nil }\n\
+             @inline(__always) func macMarkdownFormat(_: NSView, _: String) -> (() -> Void)? { nil }\n",
         );
     }
     if !selected.field || !selected.archive_plan.composition {
@@ -181,6 +186,14 @@ func deliverySessionRefusal(_ plan: Data) -> String? {
             "MacMarkdownArea"
         } else {
             "SceneTextAreaView"
+        };
+        let area = if selected.textarea_input {
+            writeln!(swift, "typealias MacInputBase = {area}").unwrap();
+            swift.push_str(include_str!("../swift/MultilineInput.swift"));
+            "MacInputArea"
+        } else {
+            swift.push_str("@inline(__always) func macPostEdit(_: any MacTextDraft, _: SessionView, _: String) -> Bool? { nil }\n");
+            area
         };
         let area = if selected.growing_textarea {
             writeln!(swift, "typealias MacGrowingBase = {area}").unwrap();
@@ -405,7 +418,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 "#);
         if captured.shown && selected.native_hints {
             let key = optional(
-                selected.editor_keys && !selected.worker_engine,
+                (selected.editor_keys || selected.keyboard_navigation) && !selected.worker_engine,
                 " || kind == 6",
             );
             let accept = optional(
@@ -987,12 +1000,14 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
 "#,
         if selected.markdown_editor {
             r#"    let row: ExactSceneFieldHints? = snapshot.row(id, .fieldhints)
+    let markdown = row?.markdown ?? 0
     MacMarkdownEditor.configure(
-      area, font, color, enabled: (row?.markdown ?? 0) != 0, paragraphs: row?.markdown == 2)
-"#
+      area, font, color, enabled: markdown != 0, paragraphs: markdown & 3 == 2"#
         } else {
-            "    area.applyPlainStyle(font, color)\n"
+            "    area.applyPlainStyle(font, color"
         },
+        optional(selected.markdown_editor && selected.block_moves, ", moves: markdown & 4 != 0"),
+        ")\n",
         "    let growing = hints?.contentSizing == 1\n",
         optional(selected.growing_textarea, "    area.growingHeight = growing ? CGFloat(node.height) : nil\n"),
         r#"    applyMacFieldBox(areaScroll, node, snapshot, dark, growing: growing)
@@ -1004,8 +1019,9 @@ func matchesMacFieldView(_ view: NSView, multiline: Bool, hints: MacFieldHints?)
         optional(selected.growing_textarea, "    area.applyGrowingEditor(ts, grows: growing)\n"),
         r#"  }
   if disabled && view.alphaValue == 1 { view.alphaValue = 0.45 }
-  (scroll?.textArea ?? view).setAccessibilityLabel(name.isEmpty ? nil : name)
-  view.setAccessibilityIdentifier(testId ?? "")
+  let element = scroll?.textArea ?? view
+  element.setAccessibilityLabel(name.isEmpty ? nil : name)
+  element.setAccessibilityIdentifier(testId ?? "")
   return true
 }
 "#

@@ -87,6 +87,51 @@ fn inline_formats_join_a_format_the_selection_partly_covers() {
     );
 }
 
+/// Three tildes strike nothing, and at the start of a line they open a code block.
+#[test]
+fn a_literal_tilde_beside_a_strike_stays_apart_from_its_marker() {
+    for (before, after) in [
+        ("|~a~ b|", "~~\\|~a~ b|~~"),
+        ("x |~a~ b|", "x ~~\\|~a~ b|~~"),
+        ("|b ~a~| c", "~~|b ~a\\~|~~ c"),
+        ("|~|", "~~\\|~|~~"),
+        ("~|a|", "\\~~~|a|~~"),
+        ("|a|~ b", "~~|a|~~\\~ b"),
+        ("- |~~a|", "- ~~\\|~\\~a|~~"),
+        ("|~b ~~a~~|", "~~\\|~b a|~~"),
+        ("|~a\n~b|", "~~\\|~a~~\n~~\\~b|~~"),
+        ("~|", "\\~~~|~~"),
+        ("|~a", "~~|~~\\~a"),
+    ] {
+        let struck = run(before, Command::Strike);
+        assert_eq!(struck, after, "{before:?}");
+        let source = before.replace('|', "");
+        assert_eq!(
+            run(&struck, Command::Strike).replace('|', ""),
+            source.replace("~~a~~", "a"),
+            "{before:?} back"
+        );
+    }
+    // The strike in a link's label comes first among the formats.
+    let linked = "|~~a~~[~~b~~](u)~~\\~c~~|";
+    assert_eq!(run(linked, Command::Strike), "|a[b](u)~c|");
+    // Two selections part the tilde between them once.
+    let struck = run_ranges("[a]~[b]", &Command::Strike);
+    assert_eq!(struck, "~~[a]~~\\~~~[b]~~");
+    assert_eq!(run_ranges(&struck, &Command::Strike), "[a]~[b]");
+    // An escaped tilde and one in code need no other backslash.
+    for (before, after) in [
+        ("|\\~a|", "~~|\\~a|~~"),
+        ("\\~|a|", "\\~~~|a|~~"),
+        ("|`~a`|", "~~|`~a`|~~"),
+        ("`x |~a| y`", "`x ~~|~a|~~ y`"),
+    ] {
+        assert_eq!(run(before, Command::Strike), after, "{before:?}");
+    }
+    // Without their backslashes these would open a code block.
+    assert_eq!(run("~~|\\~\\~\\~a|~~", Command::Strike), "|\\~\\~\\~a|");
+}
+
 #[test]
 fn joining_keeps_soft_breaks_inside_the_original_format() {
     for (before, command, after, unwrapped) in [
@@ -816,4 +861,79 @@ fn several_selections_stay_apart_and_inside_the_new_text() {
             assert!(at as usize <= edited.encode_utf16().count());
         }
     }
+}
+
+#[test]
+fn a_block_move_says_which_block_it_passed_or_why_nothing_moves() {
+    let review = "# Weekly review\n\n- [ ] Buy **milk**\n- Bread\n\n```rs\nlet a = 1;\n```\n\nEnd";
+    let at = |text: &str| Range::caret(review.find(text).unwrap() as u32);
+    for (source, range, to, said) in [
+        (
+            review,
+            at("Bread"),
+            BlockMove::Up,
+            "Moved above Weekly review",
+        ),
+        (
+            review,
+            at("Bread"),
+            BlockMove::Down,
+            "Moved below let a = 1;",
+        ),
+        (
+            review,
+            at("End"),
+            BlockMove::ToGap(1),
+            "Moved above Buy milk",
+        ),
+        (review, at("Weekly"), BlockMove::ToGap(4), "Moved below End"),
+        (
+            review,
+            at("Weekly"),
+            BlockMove::Up,
+            "Block is already first",
+        ),
+        (review, at("End"), BlockMove::Down, "Block is already last"),
+        (
+            review,
+            at("End"),
+            BlockMove::ToGap(3),
+            "Block stays in place",
+        ),
+        (
+            review,
+            Range::new(0, review.len() as u32),
+            BlockMove::Down,
+            "Select text in one block to move it",
+        ),
+        (
+            "one\n\n---",
+            Range::caret(0),
+            BlockMove::Down,
+            "Block moved down",
+        ),
+        (
+            "same\n\nsame",
+            Range::caret(0),
+            BlockMove::Down,
+            "Block stays in place",
+        ),
+        (
+            "one\n\n```\ncode",
+            Range::caret(1),
+            BlockMove::Down,
+            "Close the code block before moving it",
+        ),
+    ] {
+        assert_eq!(to.announcement(source, range), said, "{source:?}");
+        let moved = to.edit(source, range).is_some();
+        assert_eq!(
+            moved,
+            said.contains("moved") || said.contains("Moved"),
+            "{said}"
+        );
+    }
+    let long = format!("one\n\n{}", "é".repeat(90));
+    let said = BlockMove::Down.announcement(&long, Range::caret(0));
+    assert_eq!(said, format!("Moved below {}", "é".repeat(80)));
 }

@@ -132,6 +132,9 @@ pub struct MacosAppConfig {
     /// Allow the engine worker when the release plan supports it.
     #[serde(default = "default_worker_engine")]
     pub worker_engine: bool,
+    /// Include buttons and form controls in the Tab order and let Tab leave text areas.
+    #[serde(default)]
+    pub keyboard_navigation: bool,
     /// Prepare one unused local document view after first presentation.
     #[serde(default)]
     pub prewarm_reader: bool,
@@ -256,6 +259,7 @@ impl MacosAppConfig {
                 "manifest-accessory-documents: accessory apps cannot use navigate-new");
         }
         for (path, flag) in [
+            ("/keyboardNavigation", &mut config.keyboard_navigation),
             ("/prewarmReader", &mut config.prewarm_reader),
             ("/workerEngine", &mut config.worker_engine),
             ("/store", &mut config.store),
@@ -313,6 +317,7 @@ impl MacosAppConfig {
             tooltip_delays: [None; 2],
             workspace: None,
             worker_engine: default_worker_engine(),
+            keyboard_navigation: false,
             prewarm_reader: false,
             explicit_otp_autofill: true,
             url_schemes: Vec::new(),

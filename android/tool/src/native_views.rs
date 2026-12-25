@@ -610,7 +610,7 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
         if receipt.is_some() {
             write(dir, "consumer-marker", &marker)?;
         }
-        let class = format!("package exact.android.app\n\ninternal class {marker}\n");
+        let class = libraries::release_source(&marker, &contributions);
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
     }
