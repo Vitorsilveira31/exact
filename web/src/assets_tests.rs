@@ -514,10 +514,11 @@ component Label:
   props:
     large: bool
   view:
-    if large:
-      text "Large" font-family="One"
-    else:
-      text "Small" font-family="Two"
+    column:
+      if large:
+        text "Large" font-family="One"
+      else:
+        text "Small" font-family="Two"
 "#;
 
 #[test]
