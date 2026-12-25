@@ -606,12 +606,22 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
             write(dir, "ExactNotices.txt", &libraries.notices)?;
             Some(Sha256::digest(&libraries.notices).into())
         };
+        libraries.runtime.add_resources(dir, &libraries.resources)?;
+        let receipt = libraries.runtime.receipt(dir)?;
         let marker = release_class(
             &release,
             linked.inventory.as_deref(),
             notices,
             linked.components,
+            &libraries.runtime.services,
+            receipt.as_deref(),
         );
+        if let Some(digest) = linked.components {
+            write(dir, "component-digest", digest)?;
+        }
+        if receipt.is_some() {
+            write(dir, "consumer-marker", &marker)?;
+        }
         let class = format!("package exact.android.app\n\ninternal class {marker}\n");
         write(dir, "release.kt", &class)?;
         write(dir, "ExactModules.json", release)?;
@@ -623,12 +633,17 @@ pub fn stage_hybrid(plan: &exact_plan::Plan, app: &Path, out: &Path) -> Result<(
 // The APK must contain the carrier compiled for these native inputs, even when a
 // previous build used the same provider package and the same Kotlin entry names.
 const RELEASE_CLASS: &str = "ExactModuleRelease_";
+const CONSUMER_CLASS: &str = "ExactConsumerRelease_";
+pub(crate) const SERVICES: &str = "META-INF/services/";
+pub(crate) type Services = BTreeMap<String, Vec<String>>;
 
-fn release_class(
+pub(crate) fn release_class(
     release: &[u8],
     resources: Option<&[u8]>,
     notices: Option<[u8; 32]>,
     components: Option<[u8; 32]>,
+    services: &Services,
+    receipt: Option<&[u8]>,
 ) -> String {
     let mut hash = Sha256::new();
     hash.update(release);
@@ -642,6 +657,15 @@ fn release_class(
         hash.update(b"\0components\0");
         hash.update(digest);
     }
+    if !services.is_empty() {
+        hash.update(b"\0services\0");
+        hash.update(serde_json::to_vec(services).expect("string map"));
+    }
+    if let Some(bytes) = receipt {
+        hash.update(b"\0consumer\0");
+        hash.update(bytes);
+        return format!("{CONSUMER_CLASS}{:x}", hash.finalize());
+    }
     format!("{RELEASE_CLASS}{:x}", hash.finalize())
 }
 
@@ -651,18 +675,43 @@ pub(crate) fn check_release_class(
     resources: Option<&[u8]>,
     notices: Option<[u8; 32]>,
     components: Option<[u8; 32]>,
+    services: &Services,
+    receipt: Option<&[u8]>,
 ) -> Result<()> {
     if components.is_some() && release.is_none() {
         bail!("Unexpected Android component, protocol filter or exported activity. Rebuild with approved libraries.");
     }
-    let expected = release.map(|bytes| release_class(bytes, resources, notices, components));
+    if !services.is_empty() && release.is_none() {
+        bail!("Unexpected service descriptor without Android providers. Remove the service.");
+    }
+    for name in services.keys().chain(services.values().flatten()) {
+        if !classes.contains(name) {
+            bail!(
+                "Missing service class {name} in Android DEX. Rebuild the app with its providers."
+            );
+        }
+    }
+    if let Some(bytes) = receipt {
+        let (_, required, _): (String, Vec<String>, Vec<String>) = serde_json::from_slice(bytes)
+            .map_err(|_| "Invalid ExactKeep.json. Rebuild with the approved Android libraries.")?;
+        if let Some(name) = required.iter().find(|name| !classes.contains(*name)) {
+            bail!(
+                "Consumer rule requires {name} in Android DEX. Rebuild with the library's rules."
+            );
+        }
+        if release.is_none() {
+            bail!("Unexpected ExactKeep.json without Android providers. Rebuild the app.");
+        }
+    }
+    let expected = release
+        .map(|bytes| release_class(bytes, resources, notices, components, services, receipt));
     let mut markers = classes
         .iter()
         .filter_map(|name| name.strip_prefix("exact.android.app."))
-        .filter(|name| name.starts_with(RELEASE_CLASS));
+        .filter(|name| name.starts_with(RELEASE_CLASS) || name.starts_with(CONSUMER_CLASS));
     if markers.next() != expected.as_deref() || markers.next().is_some() {
         return Err(
-            "Android provider DEX disagrees with the module release, manifest components, resources or ExactNotices.txt. Rebuild the app.".into(),
+            "Android provider DEX disagrees with the module release, manifest components, services, resources or ExactNotices.txt. Rebuild the app.".into(),
         );
     }
     Ok(())

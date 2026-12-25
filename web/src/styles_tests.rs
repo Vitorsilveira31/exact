@@ -1112,3 +1112,38 @@ theme
         }
     }
 }
+
+/// `:active` takes the authored opacity and scale. A press eases, and the element's own
+/// `transition` outranks that rule.
+#[test]
+fn a_press_changes_opacity_and_scale() {
+    let page = crate::expr_tests::build(
+        r##"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button press=flip padding=8 scale=2:
+        :active:
+          scale=1.5
+          opacity=0.8
+        text "Fixed"
+      button press=flip padding=8 transition="scale 300ms linear":
+        :active:
+          scale=(on ? 0.5 : 0.9)
+        text (on ? "On" : "Off")
+"##,
+    )
+    .unwrap();
+    for css in [
+        ":active{scale:1.5!important}",
+        ":active{opacity:0.8!important}",
+        ":active{scale:0.5!important}",
+        ":active{scale:0.9!important}",
+        "]){transition:scale .12s ease-out,opacity .12s ease-out}}",
+    ] {
+        assert!(page.contains(css), "{css} in {page}");
+    }
+    assert!(page.contains("transition:scale 0.3s linear"), "{page}");
+}

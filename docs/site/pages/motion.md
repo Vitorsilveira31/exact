@@ -266,7 +266,7 @@ component Counter:
 
 | Feedback | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `:active` with `scale` | Refused | Yes | Not yet | Not yet | Refused |
+| `:active` with `scale` | Yes | Yes | Not yet | Not yet | Refused |
 | `-exact-press-haptic` | Yes | Yes | Refused | Refused | Refused |
 | `:hover` or `:focus-visible` with `scale` | Yes | Not yet | Not yet | Not yet | Not yet |
 
@@ -470,7 +470,7 @@ A pattern is `Version` 1.0 with at least one event. Event types are `HapticTrans
 | `lower-attr-value` | All | A `transition` names a layout property, has more than 8 entries or gives a spring a duration, or an `animation` uses a spring. |
 | `lower-gesture-spec` | All | A `gesture` string does not parse. |
 | `lower-gesture-handler` | All | A gesture handler has no matching clause, such as `swiperight` on `swipe(left)`, or `pan=` sits beside `detents(...)`. |
-| `web.static-required` | Web | An `:active` scale or `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
+| `web.static-required` | Web | An `animation-timeline` with a custom clock. A `dblclick`, `longpress`, `swipeleft`, `swiperight` or `detentrelease` handler without `gesture` on the same element. A `transformgeometry` handler without `transformDragFor` or with `gesture` on the handle. |
 | `style.animation_timeline` | macOS, Android, Linux | `animation-timeline` with any value. |
 | `value.style.animation_timeline` | iOS | `animation-timeline` with `scroll()` or `view()`. |
 | `value.style.transition` | iOS, macOS | A transition property or easing the host does not animate. |

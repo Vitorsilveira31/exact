@@ -544,7 +544,7 @@ Per-platform host settings, how people install the app and where its updates com
 
 | Key | Value | What it does |
 |---|---|---|
-| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. The schema accepts `head`, `csp` and `cspReportOnly` in `host.web`. Static builds accept local stylesheet links and deferred scripts in `head`. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion` and `buildNumber`. `host.ios` also takes `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage` (iOS builds do not draw it yet), `appClip`, `associatedDomains`, [`keychainGroups`](#share-keychain-items-on-ios), `backgroundModes`, `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` lifts the iOS block on plain HTTP to local hosts and `allowsArbitraryLoads` to any host; `exact:http` still requires HTTPS outside loopback); raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `resources`, `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `workspace`, `prewarmReader` and `workerEngine`. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. `host.windows` takes `window` ([size](../../docs/site/pages/platforms/windows.md#set-the-window) and [`keepRunning`](../../docs/site/pages/platforms/windows.md#keep-running-without-a-window)) and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. |
+| `host` | object | Each platform's host settings under `web`, `ios`, `macos`, `android`, `linux`, `windows`, `tvos` and `watchos`. Use [`host.web.head`](#add-tags-to-every-page) for site-wide `meta`, `link`, `script` and `style` tags. Add exact origins to the policy with `host.web.csp`. `host.android.applicationId` and `host.ios.bundleId` select [store identifiers](#identity-and-install). `host.android` also takes `minSdkVersion` and `buildNumber`. `host.ios` also takes `buildNumber`, `deviceFamily`, `minimumOS`, `icon` (an Icon Composer project), `launchImage` (iOS builds do not draw it yet), `appClip`, `associatedDomains`, [`keychainGroups`](#share-keychain-items-on-ios), `backgroundModes`, `urlSchemes`, `localNetworking` (the local network usage text; setting it also defaults `appTransportSecurity.allowsLocalNetworking` to `true`) and `appTransportSecurity` (`allowsLocalNetworking` lifts the iOS block on plain HTTP to local hosts and `allowsArbitraryLoads` to any host; `exact:http` still requires HTTPS outside loopback); raw `host.ios.infoPlist` and `host.ios.entitlements` dictionaries are refused (use typed fields and grants). `host.macos` takes `resources`, `minimumOS`, `activationPolicy`, `window`, `urlSchemes`, `store`, `storeSources`, `mcpRelay`, `workspace`, `prewarmReader` and `workerEngine`. Set `mcpRelay` to `true` alongside `store` to bundle `Contents/Helpers/exact-mcp`, which connects a local stdio MCP client to the app while it is open. The setting adds nothing else to the app. For the helper to connect, `store.rs` must open `LocalMcp` and decide whether to accept each client. `store.rs` reaches `LocalMcp` through the library named in `rust.module.package`, which must depend on `exact-agent-mcp` and export `LocalMcp` or a wrapper for it. An app with such a library builds only without a host pack. `host.windows` takes `window` ([size](../../docs/site/pages/platforms/windows.md#set-the-window) and [`keepRunning`](../../docs/site/pages/platforms/windows.md#keep-running-without-a-window)) and `local` ([sample rows](../../docs/site/pages/platforms/windows.md#data)), and `windows`, `linux` and `android` accept `painter`. |
 | `install` | object | How people install the app, under `web`, `ios` and `macos`: `methods` (each a `kind`, such as `browser`, `testflight`, `app-store`, `download` or `terminal`, and a `url`), an optional `recommended` method and further `urls`. |
 | `deploy` | object | Where the app's updates come from and how they apply: `channel`, `channels`, `signing` (`keys`, `key`), `activate` (`next-launch`, `app-decides` or `immediate`) and per-platform `store`. It is policy, never identity. |
 | `toolchain` | content hash | Written by the toolchain: the web toolchain archive the app is pinned to. |
@@ -617,6 +617,40 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_tooltips` | object | How manual tooltips and [`interestfor` hints](../../web/INTERACTIONS.md#show-a-tooltip) show on the web: `placement` (`above` or `below`), delays, `viewport_inset` and dismissal. macOS uses only `hover_delay_ms` and `focus_delay_ms`, and only for `interestfor` hints. |
 | `web_viewport_fit` | `auto`, `contain` or `cover` | Set the standalone document’s fit. Required when the root’s fit reads state or a resource. All fixed fits must agree. |
 | `web_worlds` | object | Built game directories inside the app, by Contract canvas surface name. |
+
+### Add tags to every page
+
+Use `host.web.head` in `app.json` for tags shared by all web pages, including the 404 page. Exact writes its own tags first, then yours in array order. Each entry holds one `meta`, `link`, `script` or `style`. Write a string for an attribute value or `true` for a bare attribute such as `async`.
+
+```json
+{
+  "app": {"id": "com.example.site", "name": "Acme"},
+  "host": {
+    "web": {
+      "head": [
+        {"meta": {"name": "google-site-verification", "content": "abc"}},
+        {"link": {"rel": "alternate", "type": "application/rss+xml", "href": "/feed.xml"}},
+        {"link": {"rel": "preconnect", "href": "https://stats.example.com"}},
+        {"script": {"src": "https://stats.example.com/s.js", "async": true, "data-site": "7"}},
+        {"script": {"type": "application/ld+json", "text": {"@context": "https://schema.org", "@type": "Organization", "name": "Acme"}}},
+        {"script": {"type": "importmap", "text": {"imports": {}}}}
+      ],
+      "csp": {
+        "connect-src": ["https://stats.example.com"],
+        "img-src": ["https://stats.example.com"]
+      }
+    }
+  }
+}
+```
+
+Serve the feed at `/feed.xml` separately. Use an absolute HTTP or HTTPS URL for a remote script or stylesheet. Exact fingerprints local files such as `assets/setup.js` and `assets/site.css`. Put one import map before all module scripts. Use `imports` and `scopes` for site modules. Exact supplies module integrity and reserves names starting with `regions/` for page navigation. On split pages the build combines both sets of imports in the same tag.
+
+Write inline JavaScript or CSS as a `text` string. Avoid `<!--` and `</script` in strings and `</style` in CSS. For JSON-LD or an import map, pass the object directly. Exact writes each `<` as `\u003C` so a value containing `</script>` survives the HTML parser.
+
+The [publication server](../../web/AUTHORING.md#serve-and-deploy) sends the policy the build records. Exact adds script origins and hashes inline scripts and import maps. Linking a stylesheet leaves styles unrestricted. JSON-LD needs no hash. When a script sends requests or loads images, list those origins under `connect-src` or `img-src`. You can also add origins to `script-src`. The web build does not accept `style-src`. Give the scheme, host and optional port. Omit paths and wildcards. Lists extend Exact's sources. A second policy in `meta http-equiv` could only narrow the first, so Exact refuses it.
+
+For server-driven screens, use only metadata and discovery links in `host.web.head`. Remove scripts, inline styles, stylesheet links and `host.web.csp`. These screens use a separate policy.
 
 ### Routes that load separately
 

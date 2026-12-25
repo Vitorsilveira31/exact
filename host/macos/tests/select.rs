@@ -148,7 +148,7 @@ fn macos_field_submit_links_on_every_archive_piece() {
 }
 
 #[test]
-fn seeded_popup_measurement_is_linked_only_for_a_select() {
+fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let (plan, _) = compile_app_plan(&app).unwrap();
     admit_plan(&plan, &app, false).unwrap();
@@ -157,16 +157,19 @@ fn seeded_popup_measurement_is_linked_only_for_a_select() {
         "component App:\n  view:\n    input type=\"range\" aria-label=\"Level\"\n",
     )
     .unwrap();
+    let changing = contract::compile(include_str!("select/types.contract")).unwrap();
     let config = MacosAppConfig::load(&app).unwrap();
     for release in [false, true] {
-        for (plan, controls, popup) in [
-            (&plan, true, true),
-            (&plain, false, false),
-            (&slider, true, false),
+        for (plan, controls, popup, live) in [
+            (&plan, true, true, false),
+            (&changing, true, true, true),
+            (&plain, false, false, false),
+            (&slider, true, false, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             let (_, links) = emit_links(&selected);
-            assert_eq!(links.contains("SceneSelectView("), controls);
+            assert_eq!(links.contains("SceneSelectView("), controls && !live);
+            assert_eq!(links.contains("LiveSelectView("), live);
             for path in [None, Some("links.rs")] {
                 let args = exact_apple_tool::build::core_archive_recipe(
                     "target",
@@ -174,10 +177,9 @@ fn seeded_popup_measurement_is_linked_only_for_a_select() {
                     path,
                 )
                 .unwrap();
-                assert_eq!(
-                    args.iter().any(|a| a.contains("exact_select_control")),
-                    popup
-                );
+                let linked = |cfg: &str| args.iter().any(|a| a.contains(cfg));
+                assert_eq!(linked("exact_select_control"), popup);
+                assert_eq!(linked("exact_live_options"), live);
             }
         }
     }

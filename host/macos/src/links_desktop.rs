@@ -563,13 +563,19 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/MacTimePicker.swift"),
                 "extension MacTimePicker: MacFormControl {}\n"
             ];
+            selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
         }
         let checked = exact_scene::state::CHECKED;
         writeln!(swift, "let macFormCheckedMask: UInt32 = {checked}").unwrap();
         let node = "nodeId: id";
         let frame = "frame: .zero";
+        let select = if selected.archive_plan.live_options {
+            "LiveSelectView"
+        } else {
+            "SceneSelectView"
+        };
         let controls = [
-            (true, "select", "SceneSelectView", node),
+            (true, "select", select, node),
             (true, "checkbox", "SceneCheckboxView", node),
             (true, "switch", "SceneSwitchView", node),
             (true, "range", "SceneRangeView", node),

@@ -35,8 +35,8 @@ pub use artwork::illustration;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
 pub use images::{
-    open_window, origin as http_origin, png, png_pixels, raster, sources as image_sources, Images,
-    Raster,
+    open_window, origin as http_origin, own_raster, png, png_pixels, raster,
+    sources as image_sources, Images, Raster,
 };
 pub use local::{Binding, Row};
 use serde::{Deserialize, Serialize};

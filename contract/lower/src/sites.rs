@@ -467,6 +467,7 @@ impl Sites {
             self.instances.push(Instance {
                 component: body.name.clone(),
                 parent: None,
+                call: body.span,
                 span: None,
             });
             let capture = self.capture_uses;
@@ -478,6 +479,7 @@ impl Sites {
                     Some(Instance {
                         component: name.clone(),
                         parent: Some(base),
+                        call: *span,
                         span: capture.then_some(*span),
                     })
                 }));

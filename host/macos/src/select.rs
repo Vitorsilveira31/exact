@@ -245,7 +245,7 @@ selection_flags! {
         date_picker: true derived(base.day_picker || base.time_picker),
         control_label: true [shown] from selection::control_label(plan),
         select_control: true from exact_core_link::plan_uses_select(plan),
-        live_options: false,
+        live_options: true from exact_core_plan::select_mounts(plan).next().is_some(),
         switch_control: false,
         system_spacing: true from exact_core_plan::needs_system_spacing(plan),
         grouped_rows: false,
