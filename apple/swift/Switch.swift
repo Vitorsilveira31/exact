@@ -90,7 +90,9 @@ extension SessionView {
     guard runs > 0 else { return syncSwitchFace(id) }
     // Each run dispatches one posted event; the face follows the last.
     for run in 1...runs {
-      runPosted(shown: true) { [weak self] _ in if run == runs { self?.syncSwitchFace(id) } }
+      runPosted(shown: true, activation: true) { [weak self] _ in
+        if run == runs { self?.syncSwitchFace(id) }
+      }
     }
   }
 }

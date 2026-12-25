@@ -1,6 +1,6 @@
 import AppKit
 
-@discardableResult func postMacControlValue(
+@MainActor @discardableResult func postMacControlValue(
   host: SessionView?, nodeId: UInt32, value: String, emitChange: Bool = true
 ) -> Bool {
   guard let host, let session = host.session, let snapshot = host.snapshot,
@@ -15,6 +15,8 @@ import AppKit
     || postAppNativeEventWithRequest(
       session, target, SceneNativeEvent.controlchange.rawValue,
       macTracksSelectPicks ? UInt64(node.kind) : 0, value, snapshot)
+  // A slider that is still dragged has not been let go.
+  if emitChange, input || change { activateNativeModules(host) }
   host.take()
   return input && change
 }

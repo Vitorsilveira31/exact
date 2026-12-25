@@ -337,6 +337,7 @@ impl Loader<'_, '_> {
         capture_watch: bool,
         check_watch: bool,
     ) -> Vec<PreflightDiagnostic> {
+        self.cx.page_target = target.map(str::to_owned);
         let (manifest, path, mut diagnostics, bytes) = document;
         let mut issues = Issues::new(&path, &mut diagnostics);
         if let Some(target) = target.filter(|target| !MODULE_TARGETS.contains(target)) {

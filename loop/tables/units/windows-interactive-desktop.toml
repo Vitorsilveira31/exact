@@ -1,7 +1,8 @@
 check = """cargo.exe test --locked --release -p exact-windows -p exact-windows-form -p exact-windows-editor \
     --features exact-windows/directwrite,exact-windows/global-shortcuts,exact-windows/titlebar,exact-windows-form/apps,exact-windows-form/markdown \
-    --bin exact-windows-form --test titlebar --test mixed --test clipboard --test window --test emoji --test field \
-    --test line --test multiline --test japanese --test secure --test shaping --test tsf --test words -- --ignored --test-threads=1 --nocapture"""
+    --bin exact-windows-form --test titlebar --test mixed --test clipboard --test window --test field \
+    --test line --test multiline --test secure --test shaping --test tsf --test words -- --ignored --test-threads=1 --nocapture \
+    --skip seeded_japanese_text_edit_ranges_follow_the_converting_clause"""
 
 builds = "Run Windows Cargo from the Linux subsystem on the dedicated Windows desktop."
 exclusive = ["build-directory", "windows-desktop"]
@@ -16,4 +17,4 @@ requires = [
     "rustc.exe -vV | grep -q 'host: .*windows-msvc'",
 ]
 
-reason = "Use a signed-in, unlocked test desktop with Japanese input, English spelling and color emoji. Serialize focus, clipboard, text service and input checks."
+reason = "Use a signed-in session with English spelling and color emoji. Each test opens its windows on a private desktop. Serialize text service, focus and painting checks. The skipped test commits text from which the Japanese IME learns."

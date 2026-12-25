@@ -408,7 +408,12 @@ pub(crate) fn collect_role_invalidations(
             Some(Table::Paint) => {
                 paint_changed.insert(id);
             }
-            Some(Table::ColourRoles | Table::Material | Table::ButtonFace) => {
+            #[cfg(exact_dynamic_colours)]
+            Some(Table::ColourRoles) => {
+                paint_changed.insert(id);
+                update_surface_chain(snap, id, state);
+            }
+            Some(Table::Material | Table::ButtonFace) => {
                 paint_changed.insert(id);
                 update_surface_chain(snap, id, state);
             }

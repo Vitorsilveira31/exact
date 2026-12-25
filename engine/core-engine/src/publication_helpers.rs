@@ -196,7 +196,7 @@ pub(crate) fn read_only_picker(
     properties: &exact_core::scene_delta::Properties,
 ) -> bool {
     PICKERS
-        && matches!(kind, Kind::Date | Kind::Time)
+        && matches!(kind, Kind::Date | Kind::Time | Kind::DateTimeLocal)
         && properties.flag(PropId::Editable as u16) == Some(false)
 }
 

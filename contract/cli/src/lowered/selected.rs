@@ -14,9 +14,10 @@ pub(crate) struct CheckedSelection {
 
 /// Compile a loaded program. When its target leaves out some arms, the whole program is compiled
 /// first, for no host: that checks every arm as a check without a host does (LLP 1258.003 D4).
-/// `exact check` compiles twice in one session, and the second time takes the program from the
-/// first. A target that refuses only the selected program compiles the whole one: a route can
-/// name a scroller of an arm that is left out.
+/// `exact check` checks and then admits in one session: its check is the compile for no host, and
+/// its admission takes the selected program from it. A target that refuses only the selected
+/// program compiles the whole one: a route can name a scroller of an arm that is left out.
+/// What only the target warns about comes from the admission then.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn compile_loaded_lowered_with_holes(
     cx: &mut CompileCx<'_>,
@@ -30,6 +31,7 @@ pub(super) fn compile_loaded_lowered_with_holes(
     refused: &mut sources::Refused,
 ) -> Result<(LoweredPlan, Option<SourceMap>), Vec<CompileError>> {
     let checked = cx.checked.take();
+    let admitting = checked.is_some();
     cx.selected = sources.selected.take();
     if cx.selected.is_none() {
         return compile_loaded_once(
@@ -63,19 +65,22 @@ pub(super) fn compile_loaded_lowered_with_holes(
         );
         (cx.cache, cx.retention) = kept;
         let selected = cx.selected.take().expect("only this function takes it");
+        if checking {
+            if whole.is_ok() && refused.data_words.is_empty() {
+                cx.checked = Some(CheckedSelection {
+                    target: cx.page_target.clone(),
+                    manifest: sources.manifest_bytes,
+                    whole: file,
+                    file: selected,
+                });
+            }
+            return whole;
+        }
         whole?;
         selected
     };
-    if checking && refused.data_words.is_empty() {
-        cx.checked = Some(CheckedSelection {
-            target: cx.page_target.clone(),
-            manifest: sources.manifest_bytes.clone(),
-            whole: file.clone(),
-            file: selected.clone(),
-        });
-    }
     let mut own = Vec::new();
-    let mut compile = |file, sources| {
+    let mut compile = |file, sources, own: &mut Vec<CompileError>| {
         compile_loaded_once(
             cx,
             path,
@@ -83,16 +88,23 @@ pub(super) fn compile_loaded_lowered_with_holes(
             file,
             sources,
             target,
-            warned.is_some().then_some(&mut own),
-            checking.then_some(&mut TypedHoles::default()),
+            (warned.is_some() || admitting).then_some(own),
+            None,
             &mut sources::Refused::default(),
         )
     };
-    let result = compile(*selected, sources.clone())
-        .or_else(|errors| compile(file, sources).map_err(|_| errors));
+    let result = compile(*selected, sources.clone(), &mut own).or_else(|errors| {
+        own.clear();
+        compile(file, sources, &mut own).map_err(|_| errors)
+    });
+    // Leaving out an arm adds no list steps. The compile of the whole program names their limits,
+    // and a check groups them by input.
+    own.retain(|warning| warning.id != "lower-termination-bound");
     if let Some(warned) = warned {
         own.retain(|warning| !warned.contains(warning));
         warned.append(&mut own);
+    } else {
+        cx.target_warnings = own;
     }
     result
 }

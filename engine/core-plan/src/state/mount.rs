@@ -296,6 +296,10 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
     #[cfg(exact_localized)]
     {
         state.locale = locale::Device::sample(p, host_facts.as_ref(), None);
+        #[cfg(all(exact_locale_choice, not(exact_core_no_std)))]
+        if let Some(device) = &mut state.locale {
+            device.restore(p, state.settings.as_deref());
+        }
     }
     let (locale, _) = state.stage_host_facts::<DATA>(
         p,

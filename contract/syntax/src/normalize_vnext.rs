@@ -32,7 +32,7 @@ mod view;
 use bind::{desugar_binds, ComponentPairs};
 use outcome::rewrite_component_outcomes;
 use view::normalize_view_nodes;
-pub use view::STYLE_SHORTHANDS;
+pub use view::{STYLE_PROPS, STYLE_SHORTHANDS};
 
 /// Synthesized root viewport resource that `@media` rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_RESOURCE: &str = "@exact_rm";

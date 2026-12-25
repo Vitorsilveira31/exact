@@ -472,6 +472,18 @@ fn unitless_zero(id: StyleId, value: &StyleValue) -> Option<StyleValue<'static>>
     (n == 0.0).then_some(StyleValue::Number(0.0))
 }
 
+fn percent(value: &StyleValue) -> Option<f32> {
+    let n = match value {
+        StyleValue::Percent(n) => *n,
+        StyleValue::Text(text) => {
+            let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+            super::parse_css_number(t.strip_suffix('%')?)?
+        }
+        _ => return None,
+    };
+    Some((n / 100.0) as f32).filter(|n| *n >= 0.0 && n.is_finite())
+}
+
 type PreparedLength = (Option<(Unit, f32)>, Option<StyleValue<'static>>);
 
 /// Dispatch a length by its final byte, after CSS whitespace. Viewport units
@@ -501,6 +513,14 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
                 let converted = provisional(id, &retained);
                 return Ok((Some(retained), Some(converted)));
             }
+        }
+    }
+    // A percentage of a line height is one of the font size, as `em` is.
+    if id.codec() == StyleCodec::LineHeight {
+        if let Some(n) = percent(value) {
+            let relative = (Unit::Em, n);
+            let converted = provisional(id, &relative);
+            return Ok((Some(relative), Some(converted)));
         }
     }
     let last = match value {
@@ -736,7 +756,9 @@ mod tests {
                 StyleValue::Number(12.0),
                 StyleValue::Percent(50.0),
             ] {
-                assert_eq!(prepare(id, &value), prior(id, &value), "{id:?} {value:?}");
+                if (id, &value) != (StyleId::LineHeight, &StyleValue::Percent(50.0)) {
+                    assert_eq!(prepare(id, &value), prior(id, &value), "{id:?} {value:?}");
+                }
             }
             for text in &texts {
                 for (left, right) in [("", ""), (" ", " "), ("\t\n", "\u{c}\r ")] {
@@ -747,6 +769,9 @@ mod tests {
                             panic!("{text}");
                         };
                         assert!((n - 1.32).abs() < 1e-6);
+                    } else if id == StyleId::LineHeight && text.trim() == "1%" {
+                        let (relative, _) = prepare(id, &value).unwrap();
+                        assert_eq!(relative, Some((Unit::Em, 0.01)));
                     } else {
                         assert_eq!(prepare(id, &value), prior(id, &value), "{id:?} {text:?}");
                     }

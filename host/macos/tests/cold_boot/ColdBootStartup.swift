@@ -1,6 +1,11 @@
 import AppKit
 import Foundation
 
+func macSystemTextWeight(_ font: CTFont, _ weight: UInt32) -> CTFont {
+  precondition(!ExactWindow.headless, "background launch prepared menu fonts")
+  return font
+}
+
 let macAccessory = false
 let macosHasHiddenTitle = true
 let macosHasWindowBackground = true

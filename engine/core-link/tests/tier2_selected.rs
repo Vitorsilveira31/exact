@@ -839,7 +839,7 @@ component App:
 fn open_line_height_tracks_pixels_factors_and_inherited_values() {
     use exact_core_plan::{
         Declaration::{Clear, Invalid, Set},
-        StyleValue::{Auto, Factor, Length, Rem},
+        StyleValue::{Auto, Em, Factor, Length, Rem},
     };
     use exact_plan::Value;
     let plan = contract::compile(
@@ -888,7 +888,8 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
         (Value::str("40.0000001px"), Set(Length(2560))),
         (Value::Number(0.), Set(Factor(0))),
         (Value::Number(1.5), Set(Factor(1.5_f32.to_bits()))),
-        (Value::str("1.5em"), Set(Factor(1.5_f32.to_bits()))),
+        (Value::str("1.5em"), Set(Em(1.5_f32.to_bits()))),
+        (Value::str(" 150% "), Set(Em(1.5_f32.to_bits()))),
         (Value::str("1.25REM"), Set(Rem(1.25_f32.to_bits()))),
         (
             Value::str("2.1267e37rem"),
@@ -908,7 +909,7 @@ fn open_line_height_tracks_pixels_factors_and_inherited_values() {
     assert_eq!(open(&overflow), None);
     assert_eq!(full(&overflow), None);
     for word in [
-        "-1px", "40.px", "NaNpx", "1e999px", "40pxpx", "4é", "40%", "1.5",
+        "-1px", "40.px", "NaNpx", "1e999px", "40pxpx", "4é", "-40%", "1.5", "3e37em", "3e39%",
     ] {
         let value = Value::str(word);
         assert!(matches!(full(&value), Some(Invalid(_))), "{word}");

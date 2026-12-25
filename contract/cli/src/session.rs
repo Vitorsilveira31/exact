@@ -10,12 +10,12 @@
 use crate::build_advice::Advised;
 use crate::cache::{CacheStats, SessionCache};
 use crate::cx::{contract_key, design_key, CompileCx};
-use crate::edits::CheckReport;
+use crate::edits::{display_for_target, CheckReport};
 use crate::forma_params::AppParams;
 use crate::lowered::CheckedSelection;
 use crate::retained::{Check, Retained, Stop};
 use crate::symbols::PartialSymbols;
-use crate::workspace_policy::ActivePolicy;
+use crate::workspace_policy::{diagnostic_source, ActivePolicy};
 use crate::{
     CompileError, GraphBase, Kept, PortCompiled, PreflightDiagnostic, SourceGraph, SourceMap,
     WorkspacePolicy,
@@ -36,6 +36,7 @@ pub struct CompileSession {
     pub(crate) cache: SessionCache,
     /// What the last call selected, if it was a language check for a target.
     checked: Option<CheckedSelection>,
+    target_warnings: Vec<CompileError>,
 }
 
 impl CompileSession {
@@ -187,12 +188,14 @@ impl CompileSession {
             page_target: None,
             selected: None,
             checked: None,
+            target_warnings: Vec::new(),
             diagnostic_sources: None,
             observed_paths: self.observed_paths.as_mut(),
         };
         let result = f(&mut cx);
         self.design_overlay = cx.design_overlay;
         self.checked = cx.checked;
+        self.target_warnings.append(&mut cx.target_warnings);
         result
     }
 
@@ -424,10 +427,38 @@ impl CompileSession {
         src: &str,
         host: Option<&str>,
     ) -> CheckReport {
+        self.target_warnings.clear();
         self.with_cx(|cx| {
             cx.page_target = host.map(str::to_owned);
             crate::edits::check_path_source_in(cx, path, src)
         })
+    }
+
+    /// Add to `report` what only the target of the admission that followed it warns about. A check
+    /// compiles an app that compares the platform for no host (LLP 1258.003 D4).
+    pub fn add_target_warnings(&mut self, path: &Path, report: &mut CheckReport) {
+        let entry = contract_key(path);
+        for mut error in std::mem::take(&mut self.target_warnings) {
+            // The admission can write the path of a file in another way than the check. The span
+            // identifies the file too.
+            let same = |known: &CompileError| {
+                (known.span, &known.id, &known.message) == (error.span, &error.id, &error.message)
+            };
+            if report.diagnostics.iter().any(|known| same(&known.error)) {
+                continue;
+            }
+            let file = error.file.as_deref().unwrap_or(path);
+            let shown = display_for_target(&report.file, &entry, file);
+            if !report.files.contains_key(&shown) {
+                let text = self.with_cx(|cx| {
+                    let held = cx.contract_text(file);
+                    held.or_else(|| diagnostic_source(cx.policy.as_mut(), file, None))
+                });
+                report.files.insert(shown.clone(), text.unwrap_or_default());
+            }
+            error.file = Some(Path::new(&shown).into());
+            report.diagnostics.push(error.into());
+        }
     }
 
     /// Run `check_path_source` with a temporary per-call overlay map merged on top of the

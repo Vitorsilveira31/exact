@@ -846,6 +846,32 @@ describe('the launcher and the engine command', () => {
     assert.throws(() => check({}, false), Refusal);
   });
 
+  test('a Mac delivery refuses a first picture of one colour', async () => {
+    const { macPicture } = await import('../ship.mjs');
+    const rgba = new Uint8Array(64).map((_, i) => [16, 24, 32, 255][i % 4]);
+    assert.throws(() => macPicture({ rgba }), error => error instanceof Refusal && /#101820ff.*; fix: \S/.test(error.message));
+    rgba[60] += 1;
+    assert.doesNotThrow(() => macPicture({ rgba }));
+  });
+
+  test('a Mac delivery refuses a local package outside the game, before and after the copy', async () => {
+    const { macPackagesInside, shipMac } = await import('../ship.mjs');
+    const { game, engine, at } = fresh();
+    const add = dir => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'Cargo.toml'), ''); return { name: basename(dir), source: null, manifest: join(dir, 'Cargo.toml') }; };
+    const own = add(join(game, 'crates/rules')), pinned = add(join(engine, 'game/core')), outside = add(join(at, 'helper'));
+    const registry = { ...outside, name: 'serde', source: 'registry+https://github.com/rust-lang/crates.io-index' };
+    const linked = { ...pinned, manifest: join(game, 'engine/game/core/Cargo.toml') };
+    assert.doesNotThrow(() => macPackagesInside(readGame(game), [own, pinned, linked, registry]));
+    const refused = error => error instanceof Refusal && error.message.includes(`builds helper from ${dirname(outside.manifest)}`) && /; fix: \S/.test(error.message);
+    await assert.rejects(shipMac(readGame(game), { env: {}, resolved: () => [own, outside] }), refused);
+    // The copy that is tested and packaged can still name the original by an absolute path.
+    const asked = [];
+    const resolved = asking => { asked.push(asking.dir); return [own]; };
+    await assert.rejects(shipMac(readGame(game), { env: { PATH: process.env.PATH, HOME: process.env.HOME }, resolved }), error => error instanceof Refusal && error.message.includes(`builds rules from ${dirname(own.manifest)}`));
+    assert.equal(asked.length, 2);
+    assert(!existsSync(join(cargoEnv(readGame(game)).CARGO_TARGET_DIR, 'mac/building')), 'a refusal releases the build directory');
+  });
+
   test('the launcher runs the engine\'s tool through the link, and a refusal is one line with its fix and exit 2', () => {
     const { engine, game } = fresh();
     const guide = launch(game, 'guide');

@@ -137,7 +137,9 @@ fn module_call_repairs_use_the_local_alias() {
             "resource r = checkBell(…)",
         ),
     ] {
-        let src=format!("use bellStatus as checkBell, ring as chime, BellStatus from \"@fixture/bell\"\ncomponent App\n  {body}\n  view\n    text \"hello\"\n");
+        let src = format!(
+            "use bellStatus as checkBell, ring as chime, BellStatus from \"@fixture/bell\"\ncomponent App\n  {body}\n  view\n    text \"hello\"\n"
+        );
         let path = app.write("app.contract", &src);
         let error = contract::compile_path(&path).unwrap_err();
         assert_eq!(error.id, id, "{error:?}");
@@ -356,7 +358,9 @@ fn an_export_star_refuses_only_the_read_it_reaches() {
     };
     let star = "export * from \"local/cards\";";
     let call = |name: &str| {
-        format!("import {{{name}}} from \"./helper\";\nexport async function run(key:string) {{ return {name}({{key}}); }}")
+        format!(
+            "import {{{name}}} from \"./helper\";\nexport async function run(key:string) {{ return {name}({{key}}); }}"
+        )
     };
     app(star, &call("save")).unwrap();
     assert_eq!(app(star, &call("lookup")).unwrap_err(), READ_IN_TYPESCRIPT);
@@ -432,6 +436,7 @@ fn stream_options_are_named_and_checked_before_target_admission() {
         "modules/meter/web/index.mjs",
         "export function observeDeck() {}",
     );
+    app.write("modules/meter/apple/Meter.swift", "struct MeterModule {}");
     app.write(
         "modules/meter/module.contract",
         "type DeckPage = { title: string }
@@ -457,7 +462,11 @@ component App:
     assert_eq!(wire["schemaWire"]["sort"]["wire"]["kind"], "string");
     assert_eq!(wire["stream"]["kind"], "latest-value");
     let mut session = contract::CompileSession::default();
-    for host in ["ios", "macos", "android", "web", "linux"] {
+    for host in ["ios", "macos"] {
+        let checked = session.check_target(&path, Some(host), &mut Default::default());
+        assert!(checked.is_ok(), "{host}: {:?}", checked.err());
+    }
+    for host in ["android", "web", "linux"] {
         let errors = session
             .check_target(&path, Some(host), &mut Default::default())
             .err()
@@ -649,4 +658,210 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
             "{e:?}"
         );
     }
+}
+
+const SECRET_CONTRACT: &str = r#"source profile() -> string:
+  url "https://api.example.test/me"
+  header "Authorization" "Bearer {secret:session}"
+component App:
+  resource answer = probe() as shape string else empty()
+  view:
+    text answer
+"#;
+
+const SECRET_GRANTS: &str =
+    "export const grants = `secret.keep totp.entries\nsecret.keep session`;\n";
+
+fn secret_error(app: &crate::diagnostics::App, path: &std::path::Path) -> contract::CompileError {
+    let mut session = contract::CompileSession::default();
+    let errors = session
+        .check_target(path, None, &mut Default::default())
+        .err()
+        .unwrap_or_else(|| panic!("{} was admitted", app.0.display()));
+    errors.into_iter().next().unwrap()
+}
+
+#[test]
+fn secrets_read_the_grants_from_an_entry_of_any_extension() {
+    let app = crate::diagnostics::App::new("secret-entry");
+    let path = app.write("app.contract", SECRET_CONTRACT);
+    app.write(
+        "app.mts",
+        &format!("{SECRET_GRANTS}export {{ probe }} from \"./keys\";"),
+    );
+    for (name, refused) in [("totp.entries", false), ("other", true)] {
+        app.write(
+            "keys.ts",
+            &format!(
+                "import {{ read }} from \"exact:secrets\";\nexport async function probe() {{ return await read(\"{name}\") ?? \"\"; }}"
+            ),
+        );
+        match contract::compile_path(&path) {
+            Ok(_) => assert!(!refused, "{name} was admitted"),
+            Err(e) => {
+                assert!(!e.id.starts_with("secret-name") || refused, "{name}: {e:?}");
+                if refused {
+                    assert_eq!(e.id, "secret-name-missing", "{e:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn secrets_check_calls_through_local_re_exports_and_destructuring() {
+    let app = crate::diagnostics::App::new("secret-forward");
+    let path = app.write("app.contract", SECRET_CONTRACT);
+    app.write(
+        "app.json",
+        include_str!("../../../tests/fixtures/account/app.json"),
+    );
+    app.write(
+        "app.ts",
+        &format!("{SECRET_GRANTS}export {{ probe }} from \"./probe\";"),
+    );
+    for (keys, call, id) in [
+        (
+            "export { read as get } from \"exact:secrets\";",
+            "import { get } from \"./keys\";\nexport async function probe() {\n  return await get(\"session\") ?? \"\";\n}",
+            "secret-name-header",
+        ),
+        (
+            "export * as store from \"exact:secrets\";",
+            "import { store } from \"./keys\";\nexport async function probe() {\n  return await store?.read(\"other\") ?? \"\";\n}",
+            "secret-name-missing",
+        ),
+        (
+            "import * as k from \"exact:secrets\";\nexport { k };",
+            "import * as keys from \"./keys\";\nconst { k: { read } } = keys;\nexport async function probe() { return await read(\"other\") ?? \"\"; }",
+            "secret-name-missing",
+        ),
+    ] {
+        app.write("keys.ts", keys);
+        let probe = app.write("probe.ts", call);
+        let e = secret_error(&app, &path);
+        assert_eq!(e.id, id, "{keys}: {e:?}");
+        let file = e.file.as_deref().map(|f| std::fs::canonicalize(f).unwrap());
+        assert_eq!(file, Some(std::fs::canonicalize(&probe).unwrap()), "{e:?}");
+        let line = call.lines().position(|l| l.contains("(\"")).unwrap() as u32 + 1;
+        assert_eq!(e.span.line, line, "{e:?}");
+    }
+    app.write("keys.ts", "export { read as get } from \"exact:secrets\";");
+    app.write(
+        "probe.ts",
+        "import { get } from \"./keys\";\nexport async function probe() { return await get(\"totp.entries\") ?? \"\"; }",
+    );
+    let mut session = contract::CompileSession::default();
+    let checked = session.check_target(&path, None, &mut Default::default());
+    assert!(checked.is_ok(), "{:?}", checked.err());
+}
+
+#[test]
+fn secrets_mark_only_the_first_line_of_a_template_name() {
+    let app = crate::diagnostics::App::new("secret-template");
+    let path = app.write("app.contract", SECRET_CONTRACT);
+    app.write(
+        "app.ts",
+        &format!("{SECRET_GRANTS}export {{ probe }} from \"./keys\";"),
+    );
+    app.write(
+        "keys.ts",
+        "import { read } from \"exact:secrets\";\nexport async function probe() {\n  return await read(`other\nname`) ?? \"\";\n}",
+    );
+    let e = secret_error(&app, &path);
+    assert_eq!(e.id, "secret-name-missing", "{e:?}");
+    assert_eq!(
+        (e.span.line, e.span.col, e.span.end_col),
+        (3, 21, 27),
+        "{e:?}"
+    );
+}
+
+/// The first refusal's id, file and line.
+fn secret_site(path: &std::path::Path, host: Option<&str>) -> Option<(String, String, u32)> {
+    let mut session = contract::CompileSession::default();
+    let checked = session.check_target(path, host, &mut Default::default());
+    let e = checked.err()?.into_iter().next().unwrap();
+    let file = e.file.as_deref().and_then(|f| f.file_name());
+    let file = file.unwrap_or_else(|| panic!("{e:?}")).to_string_lossy();
+    Some((e.id.to_string(), file.into_owned(), e.span.line))
+}
+
+/// Each case names the refusal, the file and the line, or nothing for an admitted app.
+#[test]
+fn secrets_follow_what_each_local_module_exports() {
+    let probe = |import: &str, call: &str| {
+        format!("{import}\nexport async function probe() {{\n  return await {call} ?? \"\";\n}}")
+    };
+    let read = probe("import { read } from \"./keys\";", "read(\"other\")");
+    let cycle = "export * from \"exact:secrets\";\nexport * as b from \"./other\";";
+    let import = "contract-module-target-unsupported";
+    for (keys, probe, host, refused) in [
+        // A wrapper hides the function that `export *` would forward.
+        (
+            "export * from \"exact:secrets\";\nexport async function read(name: string) { return name; }",
+            read.clone(),
+            None,
+            None,
+        ),
+        // Two modules that export each other's objects.
+        (
+            cycle,
+            probe("import { b } from \"./keys\";", "b.a.b.a.read(\"other\")"),
+            None,
+            Some(("secret-name-missing", "probe.ts", 3)),
+        ),
+        (
+            cycle,
+            probe("import { b } from \"./keys\";", "b.a.b.a.read(\"totp.entries\")"),
+            None,
+            None,
+        ),
+        // A name is checked before the host refuses the import, wherever the call is.
+        (
+            "export { read } from \"exact:secrets\";",
+            read.clone(),
+            Some("ios"),
+            Some(("secret-name-missing", "probe.ts", 3)),
+        ),
+        (
+            "export const none = 0;",
+            probe("", "(await import(\"exact:secrets\")).read(\"totp.entries\")"),
+            Some("ios"),
+            Some((import, "probe.ts", 3)),
+        ),
+    ] {
+        let app = crate::diagnostics::App::new("secret-exports");
+        let path = app.write("app.contract", SECRET_CONTRACT);
+        app.write(
+            "app.ts",
+            &format!("{SECRET_GRANTS}export {{ probe }} from \"./probe\";"),
+        );
+        app.write("keys.ts", keys);
+        app.write("other.ts", "export * as a from \"./keys\";");
+        app.write("probe.ts", &probe);
+        let refused = refused.map(|(id, file, line)| (id.to_owned(), file.to_owned(), line));
+        assert_eq!(secret_site(&path, host), refused, "{keys}\n{probe}");
+    }
+}
+
+#[test]
+fn a_missing_secret_grant_is_reported_at_the_import() {
+    let app = crate::diagnostics::App::new("secret-no-grant");
+    let path = app.write("app.contract", SECRET_CONTRACT);
+    app.write(
+        "app.ts",
+        "import { read } from \"./keys\";\nexport async function probe() { return await read(name) ?? \"\"; }",
+    );
+    app.write("keys.ts", "\nexport { read } from \"exact:secrets\";");
+    let refused = ("contract-ts-grants".into(), "keys.ts".into(), 2);
+    assert_eq!(secret_site(&path, None), Some(refused));
+
+    // A wrong name in the file that calls comes first.
+    app.write(
+        "app.ts",
+        "import { read } from \"./keys\";\nexport async function probe() { return await read(\"other\") ?? \"\"; }",
+    );
+    let refused = ("secret-name-missing".into(), "app.ts".into(), 2);
+    assert_eq!(secret_site(&path, None), Some(refused));
 }

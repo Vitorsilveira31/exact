@@ -296,8 +296,13 @@ pub fn expand_checked_selective(
     unexpanded: &BTreeSet<String>,
 ) -> (Expanded, Vec<SyntaxError>) {
     let compiled = (!unexpanded.is_empty()).then_some(unexpanded);
-    let flags = (capture_callers, Expansion::Checked);
-    let (mut expanded, errors) = expand_with_sites(file, flags, compiled);
+    let flags = |mode| (capture_callers, mode);
+    let (mut expanded, mut errors) = expand_with_sites(file, flags(Expansion::Checked), compiled);
+    // The shown bodies can pass a limit that the page itself keeps.
+    let limit = |e: &SyntaxError| e.id.starts_with("syntax-inline-");
+    if compiled.is_some() && errors.iter().any(limit) {
+        (expanded, errors) = expand_with_sites(file, flags(Expansion::Full), compiled);
+    }
     expanded.unexpanded = unexpanded.clone();
     (expanded, errors)
 }

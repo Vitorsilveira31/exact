@@ -132,11 +132,23 @@ extension ExactMacAppDelegate {
       until("focus hides search") { scene.text(find("focusPair")) == "closed,closed" }
       precondition(dialogs.openDialogIds.isEmpty)
     }
+    let menus = host.menuHostStorage as! MacMenuHost
+    func shortcut(_ key: String) -> Bool {
+      menus.dispatchShortcut(MacKeyChord.parse(key)!)
+    }
+    guard !shortcut("D") else { fatalError("closed popover took a letter") }
+    for (index, key) in ["Control+D", "Meta+D", "ArrowDown"].enumerated() {
+      precondition(shortcut(key), key)
+      until(key) { scene.text(find("letters")) == String(index + 1) }
+    }
     press("anchor")
     check("5/4/1", open: true)
+    precondition(shortcut("D"))
+    until("popover letter") { scene.text(find("letters")) == "4" }
     dialogs.popoverClosedByPlatform(popover)
     dialogs.popoverClosedByPlatform(popover)
     check("5/5/1", open: false)
+    precondition(!shortcut("D"))
     press("reopen")
     check("6/5/1", open: true)
     press("remove")

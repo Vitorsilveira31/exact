@@ -329,7 +329,7 @@ let package = Package(
             args.extend(strings(&["--build-system", "swiftbuild"]));
         }
         run("xcrun", &args).map_err(|e| {
-            format!("Swift SDK graph for {} failed. Check modules/Package.resolved and the library products. {e:?}", ctx.triple)
+            format!("Swift SDK graph for {} failed. Check modules/Package.resolved and the library products. {e}", ctx.triple)
         })?;
         args.push("--show-bin-path".into());
         let bin = PathBuf::from(run("xcrun", &args).map_err(|e| format!("{e:?}"))?);

@@ -32,6 +32,8 @@ mod palette;
 pub use inline::{fill_inline, Run};
 pub use palette::{Contrast, Palette, Tone};
 mod offsets;
+#[cfg(feature = "pages")]
+mod pages;
 #[cfg(feature = "slider")]
 mod slider;
 #[cfg(feature = "toggles")]
@@ -45,6 +47,8 @@ pub use native::Glass;
 pub(crate) use native::Scoped;
 pub use native::{Label, Native};
 pub use offsets::Effects;
+#[cfg(feature = "pages")]
+pub use pages::PageBox;
 #[cfg(feature = "slider")]
 pub(crate) use slider::slider_track;
 pub(crate) use words::field_value;
@@ -134,6 +138,8 @@ pub struct Painted {
     /// What the frame draws over the focused field.
     #[cfg(feature = "native-fields")]
     pub covers: Option<fields::Covers>,
+    #[cfg(feature = "pages")]
+    pub pages: Vec<PageBox>,
     /// The surface of the topmost dialog.
     #[cfg(feature = "dialogs")]
     pub card: Option<Rect>,
@@ -210,6 +216,9 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         reuse,
         None,
     );
+    // A frame that paints only the exposed rows would miss the pages in the others.
+    #[cfg(feature = "pages")]
+    let eligible = eligible && painted.pages.is_empty();
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
         let port = painted.scrollers[0].node;
         let bounds = |n: &exact_scene::Node, _| extent::bounds(view, n);
@@ -469,6 +478,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         places: Vec::new(),
         #[cfg(feature = "native-fields")]
         covers: None,
+        #[cfg(feature = "pages")]
+        pages: Vec::new(),
         #[cfg(feature = "dialogs")]
         card: None,
         visited: 0,
@@ -541,6 +552,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             out.places.clear();
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
             out.frame.fill(surface, SQUARE, Clip::to(surface), SCRIM);
+            #[cfg(feature = "pages")]
+            pages::retire(&mut out.pages);
             #[cfg(feature = "dialogs")]
             {
                 let own = palette.at(scene, view.companion, Some(id));
@@ -770,12 +783,27 @@ fn node<'scene, const HARDWARE: bool>(
         );
     }
     #[cfg(feature = "native-fields")]
-    if let Some(covers) = out.covers.as_mut().filter(|_| alpha != 0) {
-        let drawn =
-            source.is_some() || kind.drawn_by_role() || matches!(kind, Kind::Text | Kind::Svg);
-        if drawn || fill.is_some_and(fields::shows) {
-            covers.add(rect.intersect(from.clip.rect));
+    if alpha != 0
+        && (source.is_some()
+            || kind.drawn_by_role()
+            || matches!(kind, Kind::Text | Kind::Svg)
+            || fill.is_some_and(fields::shows))
+    {
+        let drawn = rect.intersect(from.clip.rect);
+        if let Some(covers) = &mut out.covers {
+            covers.add(drawn);
         }
+        #[cfg(feature = "pages")]
+        pages::cover(&mut out.pages, drawn);
+    }
+    #[cfg(feature = "pages")]
+    if kind == Kind::WebView && alpha != 0 {
+        out.pages.push(PageBox {
+            node: id,
+            rect: rect.inset(widths),
+            clip: from.clip.rect,
+            above: Vec::new(),
+        });
     }
     if !HARDWARE && (kind.drawn_by_role() || kind == Kind::Text) {
         finish::<HARDWARE>(&mut out.frame, batch, native);
@@ -1059,6 +1087,8 @@ fn node<'scene, const HARDWARE: bool>(
                 let r = part.w.min(part.h) / 2;
                 let clip = grid.clip(from.clip);
                 out.frame.fill(part, [(r, r); 4], clip, ink);
+                #[cfg(feature = "pages")]
+                pages::cover(&mut out.pages, bar.ink());
             }
         }
     }

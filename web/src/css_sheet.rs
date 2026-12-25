@@ -1075,3 +1075,73 @@ mod tests {
         );
     }
 }
+
+/// The repeated rows that hold an `anchor-name`, when a popover uses `position-anchor`.
+fn anchor_rows<'a>(plan: &'a Plan) -> Option<&'a BTreeSet<exact_plan::ArmsId>> {
+    use exact_kernel_style::PropId;
+    let rows = plan.facts.anchor_rows.get_or_init(|| {
+        crate::plan::has_prop(plan.view_bindings(), PropId::PositionAnchor).then(|| {
+            plan.view_nodes()
+                .filter(|(site, _)| {
+                    crate::projection::props::has_prop(plan, *site, PropId::AnchorName)
+                })
+                .flat_map(|(_, node)| plan.arm_path(node.arm))
+                .filter(|(_, region)| plan.region(*region).kind == exact_plan::RegionKind::Each)
+                .map(|(arm, _)| arm)
+                .collect()
+        })
+    });
+    rows.as_ref()
+}
+
+pub(crate) fn named_positions(plan: &Plan) -> bool {
+    anchor_rows(plan).is_some()
+}
+
+/// Whether the node is the root of a row that holds an anchor. `anchor-scope` hides the names
+/// outside it, so a row without an anchor of its own has no scope.
+pub(crate) fn anchor_scope(plan: &Plan, id: NodesId) -> bool {
+    let node = plan.node(id);
+    let Some(rows) = anchor_rows(plan).filter(|_| node.parent.is_none()) else {
+        return false;
+    };
+    for (arm, region) in plan.arm_path(node.arm) {
+        let region = plan.region(region);
+        if region.kind == exact_plan::RegionKind::Each {
+            return rows.contains(&arm);
+        }
+        if region.parent.is_some() {
+            break;
+        }
+    }
+    false
+}
+
+pub(crate) fn anchors(plan: &Plan, root: &str) -> Option<String> {
+    use exact_kernel_style::PropId;
+    if !named_positions(plan) && !crate::plan::has_prop(plan.view_bindings(), PropId::AnchorName) {
+        return None;
+    }
+    let mut rules = plan.facts.part_rules.borrow_mut();
+    for (site, _) in plan.view_nodes() {
+        for (id, attr, css) in [
+            (PropId::AnchorName, "anchor", "anchor-name"),
+            (PropId::PositionAnchor, "position", "position-anchor"),
+        ] {
+            if let Some(name) = crate::projection::props::direct(plan, site, id) {
+                let mut ident = String::new();
+                cssparser::serialize_identifier(name, &mut ident).unwrap();
+                rules.insert(format!("[data-exact-{attr}={ident}]{{{css}:{ident}}}"));
+            }
+        }
+    }
+    if !named_positions(plan) {
+        return None;
+    }
+    rules.insert("[data-exact-anchor-row]{anchor-scope:all}".into());
+    let source =
+        crate::routes::select_template(include_str!("anchors.js"), "dev", plan.facts.development);
+    Some(crate::events::compact_script(
+        &source.replace("/*root*/null", root),
+    ))
+}

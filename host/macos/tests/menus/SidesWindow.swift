@@ -76,6 +76,15 @@ extension ExactMacAppDelegate {
     open("left")
     vertical("bottom")
     flip("right")
+    let language = host.views[id("language")]!
+    let logical = host.views[id("logical")]!
+    precondition(host.performAccessiblePress(id("language")))
+    until { logical.window != nil && frame(logical).minX >= frame(language).maxX }
+    precondition(host.performAccessiblePress(id("reverse")))
+    until { logical.window != nil && frame(logical).maxX <= frame(language).minX }
+    precondition(dialogs.isOpenDialog(id("logical")))
+    dialogs.dismissDialog(id("logical"), notifyClose: true)
+    flip("right")
     if background {
       button.frame.origin.x += frame(host).maxX - 20 - frame(button).maxX
     } else {

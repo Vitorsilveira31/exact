@@ -1022,7 +1022,7 @@ pub fn derive_plan_grants(plan: &Plan) -> BTreeSet<String> {
             grants.insert(format!("net.fetch {origin}"));
         }
     }
-    if plan.slots.iter().any(|s| s.persist) {
+    if plan.slots.iter().any(|s| s.persist) || plan.chooses_locale() {
         grants.insert("storage.persist".into());
     }
     if exact_core_plan::clipboard_writer_required(plan) {

@@ -234,6 +234,10 @@ impl Session {
                     }
                 }
             }
+            #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+            for row in &rev.scroll_extents {
+                add_mask(row.node, MASK_GEOM);
+            }
             touched_scrolls.extend(rev.scroll_extents.iter().map(|row| row.node));
             let mut feedback = std::mem::take(&mut self.prev_quiet);
             for (&id, previous) in &mut feedback {
@@ -461,7 +465,11 @@ impl Session {
                     Some(Table::TabBarItem) if crate::core_engine::TABS => MASK_PAINT,
                     #[cfg(exact_native)]
                     Some(Table::ScrollPosition) => MASK_GEOM,
-                    Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => MASK_SCROLL,
+                    Some(Table::ScrollExtent) if self.prev_quiet.contains_key(&id) => {
+                        #[cfg(any(exact_keyboard_dismissal, not(target_os = "android")))]
+                        add_mask(id, MASK_GEOM);
+                        MASK_SCROLL
+                    }
                     #[cfg(exact_native)]
                     Some(Table::SnapPort | Table::SnapArea) if crate::core_engine::SNAP => {
                         MASK_GEOM

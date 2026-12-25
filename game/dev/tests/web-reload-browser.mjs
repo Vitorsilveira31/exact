@@ -6,7 +6,7 @@ import { assertBunVersion } from '../../web/bun-pin.mjs';
 assertBunVersion();
 // Everything else is loaded after the guard: an older Bun does no work.
 const { default: assert } = await import('node:assert/strict');
-const { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
 const { tmpdir } = await import('node:os');
 const { join, resolve } = await import('node:path');
 const { chromium: playwrightChromium } = await import('playwright-core');
@@ -166,6 +166,7 @@ try {
     Worker.prototype.postMessage = function (record, ...rest) {
       if (record?.op === 'input') window.inputs.push(record.payload.kind);
       if (record?.op === 'warm') window.startArgs = record.payload.defaultArgs;
+      if (record?.op === 'read') window.visibleWorker = this;
       if (record?.op === 'adopt') window.usesSchemaSeed = record.payload.seed === undefined;
       if (record?.op === 'hold' && window.releaseDuringHold) {
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyD', bubbles: true }));
@@ -669,7 +670,9 @@ try {
       <canvas></canvas><script type="module">
         import { open } from './host.mjs';
         window.moves = [];
+        window.heard = [];
         window.game = open(document.querySelector('canvas'), {
+          onMessage(name, value) { window.heard.push([name, value.amount]); },
           onPublish(name, value) {
             if (window.retire) return window.retire();
             if (name === 'count') window.moves.push(value.moves);
@@ -759,13 +762,61 @@ try {
   assert(swapped.ok);
   await hud.waitForFunction(n => window.moves.length > n, swapped.count);
   assert(await hud.evaluate(() => window.moves.at(-1) > 0));
+  // The counter answers each add with one event, from the worker that replaced the first.
+  await hud.evaluate(() => {
+    window.add = (worker, amount) => worker.postMessage({ id: 'add', op: 'input', payload: {
+      kind: { name: 'Message', 0: { topic: 'add', payload: [amount, 0, 0, 0] } },
+    } });
+    window.add(window.visibleWorker, 5);
+  });
+  await hud.waitForFunction(() => window.heard.length, null, { timeout: 3000 });
+  assert.deepEqual(await hud.evaluate(() => window.heard), [['added', 5]]);
   const failed = await hud.evaluate(info => window.__exactReload.applyGeneration({
     ...info, gen: 9, wasmUrl: '/gen/3/fixture.wasm',
   }), info);
   assert(!failed.ok);
+  // Renaming the export gives the same game without messages.
+  const mute = join(cacheRoot, 'gen', '22');
+  mkdirSync(mute);
+  writeFileSync(join(mute, 'fixture.wasm'),
+    Buffer.from(readFileSync(counter.wasmPath).toString('latin1').replaceAll('messages_attach', 'messages_detach'), 'latin1'));
+  const muted = await hud.evaluate(info => window.__exactReload.applyGeneration({
+    ...info, gen: 22, wasmUrl: '/gen/22/fixture.wasm',
+  }), info);
+  assert.match(muted.error, /exports no messages for onMessage; fix: call .*export_messages!/);
+  // A game that never set up a bridge has no bridgeWire in its schema either.
+  writeFileSync(join(mute, 'bare.mjs'), counter.schemaSource.replace('export const bridgeWire', 'const bridgeWire'));
+  const bare = await hud.evaluate(info => window.__exactReload.applyGeneration({
+    ...info, gen: 22, wasmUrl: '/gen/22/fixture.wasm', schemaUrl: '/gen/22/bare.mjs',
+  }), info);
+  assert.match(bare.error ?? '', /exports no messages for onMessage; fix: call .*export_bridge!/);
   await move();
+  // An event from the first tick must wait for a page that has not asked to read yet.
+  await hud.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    let started;
+    Worker.prototype.postMessage = function (message, ...rest) {
+      if (message.op === 'read' && this === started) {
+        Worker.prototype.postMessage = send;
+        window.firstRead = () => send.call(this, message, ...rest);
+        return;
+      }
+      send.call(this, message, ...rest);
+      if (message.op !== 'start') return;
+      started = this;
+      window.add(this, 7);
+    };
+  });
   const hudRestart = await hud.evaluate(() => window.__exactReload.restart());
   assert(hudRestart.ok);
+  // The counter answers in tick 0 and then rests.
+  await hud.evaluate(async () => {
+    const game = await window.game;
+    while ((await game.state()).tick === 0) await new Promise(requestAnimationFrame);
+    window.firstRead();
+  });
+  await hud.waitForFunction(() => window.heard.length > 1, null, { timeout: 3000 });
+  assert.deepEqual(await hud.evaluate(() => window.heard), [['added', 5], ['added', 7]]);
   await hud.waitForFunction(() => window.moves.at(-1) === 0);
   assert((await hud.evaluate(() => window.__exactReload.back())).ok);
   await hud.waitForFunction(() => window.moves.at(-1) > 0);
@@ -822,7 +873,8 @@ try {
       window.received++;
       handle.close();
     };
-    await handle.press('move');
+    // The new worker's first packet may close the page while this press is pending.
+    await handle.press('move').catch(() => {});
   });
   await hud.waitForFunction(() => window.received);
   assert.equal(await hud.evaluate(() => window.received), 1);

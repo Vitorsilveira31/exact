@@ -18,7 +18,7 @@ enum Asset {
 impl Asset {
     fn dimensions(&self) -> (f32, f32) {
         match self {
-            Self::Pixels(p) => (p.width as f32, p.height as f32),
+            Self::Pixels(p) => (p.natural.0 as f32, p.natural.1 as f32),
             #[cfg(feature = "canvas-trial")]
             Self::Canvas(p) => (p.width as f32, p.height as f32),
             Self::Illustration(size, _) => *size,
@@ -30,6 +30,16 @@ enum State {
     Pending(u64),
     Ready(Asset),
     Failed,
+    /// A HEIC or AVIF that this computer cannot decode. Its place stays empty.
+    Undecoded,
+}
+
+/// What became of a picture that was read or fetched.
+pub(super) enum Loaded {
+    /// The pixels, and the upright size of the file they come from.
+    Ready(api::Raster, (u32, u32)),
+    Failed,
+    Undecoded,
 }
 
 #[derive(Clone)]
@@ -125,7 +135,10 @@ impl Opening {
             let (w, h) = (side(StyleId::Width)?, side(StyleId::Height)?);
             let plain = unique && bindings().filter(|b| b.kind == BindingKind::Style).count() == 2;
             if node.arm.is_some() {
-                if plain && !path.ends_with(".svg") && !path.starts_with("symbol:") {
+                let baked = !path.ends_with(".svg")
+                    && !path.starts_with("symbol:")
+                    && !api::heif(inputs.files.get(path)?);
+                if plain && baked {
                     let bytes = inputs.files.remove(path)?;
                     opening
                         .conditional
@@ -154,6 +167,7 @@ pub(super) struct Cache {
     events: Sender<Action>,
     serial: u64,
     pending: usize,
+    codec: heif::Codec,
 }
 
 pub(super) struct Photo {
@@ -179,6 +193,19 @@ impl Cache {
             events,
             serial: 0,
             pending: 0,
+            codec: Default::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_codec(
+        inputs: impl Into<Opening>,
+        events: Sender<Action>,
+        codec: heif::Codec,
+    ) -> Self {
+        Self {
+            codec,
+            ..Self::new(inputs, events)
         }
     }
 
@@ -220,7 +247,7 @@ impl Cache {
                 let source = raster_key(&self.opening.aliases, &row.source);
                 match self.current.get(source) {
                     Some(State::Ready(_)) => true,
-                    Some(State::Failed) => false,
+                    Some(State::Failed | State::Undecoded) => false,
                     _ => continue,
                 }
             };
@@ -244,10 +271,17 @@ impl Cache {
         changes
     }
 
-    pub fn finish(&mut self, url: String, serial: u64, image: Option<api::Raster>) {
+    pub fn finish(&mut self, url: String, serial: u64, image: Loaded) {
         self.pending -= 1;
         if matches!(self.current.get(&url),Some(State::Pending(s)) if *s==serial) {
-            let state = self.decoded(image.map(Decoded::new));
+            let state = match image {
+                Loaded::Ready(raster, natural) => {
+                    let pixels = (raster.width, raster.height, prepare(raster.rgba));
+                    self.decoded(Some(Decoded::sized(pixels, natural)))
+                }
+                Loaded::Failed => State::Failed,
+                Loaded::Undecoded => State::Undecoded,
+            };
             self.current.insert(url, state);
         }
     }
@@ -282,6 +316,7 @@ impl Cache {
                 .take_initial_pixels(url, None, prepare)
                 .map(Decoded::native)
         });
+        let packaged = self.opening.inputs.files.get(url);
         let state = if let Some(image) = initial {
             let state = self.decoded(Some(image));
             if let (true, State::Ready(Asset::Pixels(p))) = (self.opening.fixed_tree, &state) {
@@ -294,7 +329,7 @@ impl Cache {
         } else if let Some((fit, bytes)) = self.opening.conditional.get(url) {
             let small = Decoded::conditional(bytes, *fit, scratch);
             self.decoded(small.or_else(|| Decoded::installed(bytes)))
-        } else if let Some(data) = self.opening.inputs.files.get(url) {
+        } else if let Some(data) = packaged.filter(|data| !api::heif(data)) {
             if url.ends_with(".svg") {
                 api::illustration(data).map_or(State::Failed, |(size, record)| {
                     let graphic = vector::Graphic::illustration(record);
@@ -303,27 +338,31 @@ impl Cache {
             } else {
                 self.decoded(Decoded::installed(data))
             }
-        } else if self.permits(url) {
+        } else if packaged.is_some() || self.permits(url) {
             if self.pending >= 4 {
                 return;
             }
             self.serial += 1;
             let serial = self.serial;
-            let tx = self.events.clone();
-            let name = url.to_owned();
-            let receive = move |image| {
-                let _ = tx.send(Action::Image(name, serial, image));
+            let load = heif::Load {
+                source: url.to_owned(),
+                serial,
+                codec: self.codec.clone(),
+                events: self.events.clone(),
             };
+            let held = packaged.cloned().map(|bytes| {
+                let read: heif::Read = Box::new(move || Some(bytes));
+                (api::PACKAGED_EDGE, read)
+            });
             #[cfg(feature = "commands")]
-            let started = if let Some(preview) = self.imports.previews.get(url).cloned() {
-                thread::Builder::new()
-                    .spawn(move || receive(preview.decode()))
-                    .is_ok()
-            } else {
-                http.image(url.to_owned(), Box::new(receive))
+            let held = held.or_else(|| {
+                let preview = self.imports.previews.get(url)?.clone();
+                Some((heif::EDGE, Box::new(move || preview.read()) as _))
+            });
+            let started = match held {
+                Some((edge, read)) => load.spawn(edge, read),
+                None => http.image(url.to_owned(), Box::new(move |bytes| load.fetched(bytes))),
             };
-            #[cfg(not(feature = "commands"))]
-            let started = http.image(url.to_owned(), Box::new(receive));
             if started {
                 self.pending += 1;
                 State::Pending(serial)
@@ -439,6 +478,8 @@ type Prepared = (Option<ImageSurfaceDataOwned>, ImageSurfaceDataOwned, bool);
 struct Decoded {
     width: u32,
     height: u32,
+    /// The size of the file, which can be larger than its reduced pixels.
+    natural: (u32, u32),
     bytes: usize,
     pixels: Mutex<Option<Vec<u8>>>,
     encoded: Option<Arc<Vec<u8>>>,
@@ -459,14 +500,21 @@ impl Decoded {
             .map(Self::native)
     }
 
+    #[cfg(test)]
     fn new(p: api::Raster) -> Arc<Self> {
         Self::native((p.width, p.height, prepare(p.rgba)))
     }
 
-    fn native((width, height, data): (u32, u32, Vec<u8>)) -> Arc<Self> {
+    fn native(pixels: (u32, u32, Vec<u8>)) -> Arc<Self> {
+        let natural = (pixels.0, pixels.1);
+        Self::sized(pixels, natural)
+    }
+
+    fn sized((width, height, data): (u32, u32, Vec<u8>), natural: (u32, u32)) -> Arc<Self> {
         Arc::new(Self {
             width,
             height,
+            natural,
             bytes: data.len(),
             pixels: Mutex::new(Some(data)),
             ..Self::default()
@@ -517,6 +565,7 @@ impl Decoded {
         let image = Self {
             width,
             height,
+            natural: (width, height),
             bytes,
             encoded: Some(data.clone()),
             ..Self::default()
@@ -628,6 +677,15 @@ impl Decoded {
         let painted = hit.is_some_and(|s| paint(s).is_ok());
         source.preview.set(second);
         painted
+    }
+
+    /// Paint in the coordinates of the file, whose pixels can be fewer.
+    fn paint_natural(&self, cr: &Context, source: &Pattern) -> Result<(), Error> {
+        cr.scale(
+            f64::from(self.natural.0) / f64::from(self.width),
+            f64::from(self.natural.1) / f64::from(self.height),
+        );
+        self.paint(cr, source).map(|_| ())
     }
 
     fn paint<'a>(&self, cr: &Context, source: &'a Pattern) -> Result<&'a SurfacePattern, Error> {
@@ -777,7 +835,7 @@ impl Photo {
             cr.clip();
             match image {
                 Asset::Pixels(p) => {
-                    let _ = p.paint(cr, source.as_ref().unwrap());
+                    let _ = p.paint_natural(cr, source.as_ref().unwrap());
                 }
                 #[cfg(feature = "canvas-trial")]
                 Asset::Canvas(p) => {
@@ -832,7 +890,7 @@ impl Photo {
             cr.rectangle(0., 0., iw, ih);
             cr.clip();
             match asset {
-                Asset::Pixels(p) => drop(p.paint(&cr, &sources.for_image(p, device)).ok()?),
+                Asset::Pixels(p) => p.paint_natural(&cr, &sources.for_image(p, device)).ok()?,
                 #[cfg(feature = "canvas-trial")]
                 Asset::Canvas(_) => return None,
                 Asset::Illustration(_, graphic) => graphic.draw(&cr, iw, ih, dark, ink).ok()?,

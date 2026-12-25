@@ -114,6 +114,36 @@ fn range_actions_follow_the_authored_step() {
 }
 
 #[test]
+#[ignore = "clicks controls that call a module in an offscreen window"]
+fn a_choice_starts_a_presenting_call_and_a_drag_does_not() {
+    exercise_activation("target/macos-activation-window", false);
+}
+
+#[test]
+#[ignore = "clicks controls that call a module, with Core on a worker"]
+fn a_choice_starts_a_presenting_call_on_a_worker() {
+    exercise_activation("target/macos-worker-activation", true);
+}
+
+fn exercise_activation(out: &str, worker: bool) {
+    let ws = workspace_root();
+    let app = tempfile::tempdir().unwrap();
+    super::document::copy_dir(&ws.join("apple/tool/tests/gestures/activation"), app.path());
+    let path = app.path().join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    manifest["host"]["macos"]["workerEngine"] = worker.into();
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    exercise_window(
+        app.path(),
+        &ws.join(out),
+        "Activation",
+        include_str!("ActivationWindow.swift"),
+        false,
+    );
+}
+
+#[test]
 #[ignore = "checks native pop-up sizing in an offscreen settings window"]
 fn popup_titles_fit_the_available_row() {
     let app = tempfile::tempdir().unwrap();

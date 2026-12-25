@@ -15,9 +15,9 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 | Picker (`select`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Slider (`input type="range"`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Date (`input type="date"`) | Yes | Yes | Yes | Yes | Yes | Refused |
-| Time (`input type="time"`) | Yes | Yes | Yes | Not yet | Yes | Refused |
-| Date and time (`input type="datetime-local"`) | Yes | Refused | Refused | Not yet | Refused | Refused |
-| Colour (`input type="color"`) | Yes | Not yet | Refused | Not yet | Not yet | Refused |
+| Time (`input type="time"`) | Yes | Yes | Yes | Refused | Yes | Refused |
+| Date and time (`input type="datetime-local"`) | Yes | Yes | Yes | Refused | Refused | Refused |
+| Colour (`input type="color"`) | Yes | Not yet | Refused | Refused | Not yet | Refused |
 | File (`input type="file"`) | Refused | Yes | Refused | Refused | Yes | Refused |
 | Progress bar (`progress value=…`) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Spinner (`progress`) | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -26,14 +26,30 @@ Write a control in Contract with its HTML name, such as `button`, `select` or `i
 
 - **Web:** `<button>`, `<input>`, `<textarea>`, `<input role="switch">`, `<select>`, and `<progress>`.
 - **iOS:** `UIButton`, `UITextField`, `UITextView`, `UISwitch`, `UIButton` with `UIMenu` (picker), `UISlider`, `UIDatePicker`, `UIDocumentPickerViewController`, `UIProgressView`, and `UIActivityIndicatorView`.
-- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date or time), a drawn bar (progress), and `NSProgressIndicator` (spinner).
-- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, and a canvas for buttons, switches, checkboxes, progress bars and spinners. On controls marked "Not yet", TalkBack still reads the control's role and state.
+- **macOS:** `NSButtonCell`, `NSTextField`, `NSTextView`, `NSSwitch`, `NSButton` checkbox, `NSPopUpButton`, `NSSlider`, `NSDatePicker` (date, time or both), a drawn bar (progress), and `NSProgressIndicator` (spinner).
+- **Android:** `EditText` for text fields and text areas, a `PopupMenu` for a picker, a `DatePickerDialog` for a date, and a canvas for buttons, switches, checkboxes, sliders, progress bars and spinners. [What Android shows](platforms/android.md#what-android-shows) covers the controls marked "Not yet".
 - **Linux:** `GtkButton`, `GtkEntry`, `GtkTextView`, `GtkSwitch`, `GtkCheckButton`, `GtkDropDown`, `GtkScale`, `GtkProgressBar`, and `GtkSpinner`. A date or time button opens an editable field with a calendar or hour and minute lists. A file button opens a `GtkFileDialog`.
 - **Windows:** drawn by Exact, with a system menu for a `select` and a native text editor over the focused field. A spinner is a still ring.
 
 ## Buttons
 
 A `button` uses the host's default appearance. Styles such as `width`, `margin`, `opacity` or `flex-grow` keep that appearance. A `background-color`, a border or a corner radius turns it into a plain box that draws your styles. `appearance="none"` asks for the plain box even without those styles. `appearance="auto"` asks for the default appearance, and `exact check` refuses it with a background (`lower-button-style-attr`).
+
+A plain box lays out its children as a CSS block does, on every host. Its text is centered on a line of its own, so an `svg` or `image` before it stands above it, at the left edge on the native hosts. To put an icon beside a label, make the button a flex container:
+
+```contract
+component App:
+  state sent = false
+  action send:
+    sent = true
+  view:
+    button appearance="none" display="flex" align-items="center" justify-content="center" gap=8 press=send:
+      svg width=20 height=20 viewBox="0 0 20 20" aria-hidden=true:
+        circle cx=10 cy=10 r=8
+      text (sent ? "Sent" : "Send times")
+```
+
+Add `flex-direction="column"` to center the icon over the label. Without `display="flex"`, `flex-direction`, `gap` and `align-items` do nothing, and `exact check` says so (`lower-flex-on-block`). It also warns about an icon and a label with no layout at all (`lower-button-stacks`).
 
 A plain box fades to 45% while it is `disabled`. To draw your own disabled look, write an `opacity`, or read the same state in the button's `background-color`, `color`, border or `filter`, directly or through a `derive`. `opacity=1` keeps full strength. In a Windows contrast theme, the box keeps full strength and its text takes the theme's disabled color.
 
@@ -200,7 +216,24 @@ component App:
 
 The macOS and Linux pickers accept only times in the range. In a browser, a person can still type a time outside it, so check the value in the action as shown. The `v != ""` test ignores a cleared field.
 
-iOS refuses a `min` later than `max` (`host.ios.time-precision`). For iOS, leave out `min` and `max` and keep the check in the action. Android accepts this app but does not draw a time input yet, and Windows refuses time inputs.
+iOS refuses a `min` later than `max` (`host.ios.time-precision`). For iOS, leave out `min` and `max` and keep the check in the action. Android and Windows refuse time inputs.
+
+### Ask for a date with a time
+
+`input type="datetime-local"` picks a date and a time in one control. Its value is text such as `"2027-01-09T00:30"` with no time zone, so it names the same wall time wherever the app runs. This app offers the 90 minutes around midnight:
+
+```contract
+component App:
+  state reminder = ""
+  view:
+    column gap=8 padding=16:
+      input type="datetime-local" min="2027-01-08T23:30" max="2027-01-09T01:00" bind=reminder aria-label="Reminder"
+      text (reminder == "" ? "No reminder" : reminder)
+```
+
+The iOS and macOS pickers offer 00:30 on the ninth and not on the eighth. They open at the current minute, moved into the limits, and write the state when you press Done. An empty value shows a calendar symbol with no date.
+
+Both hosts step by one minute. `exact check ios` and `exact check macos` refuse a `step`, a literal that is not written `YYYY-MM-DDTHH:mm`, and a `min` later than `max` (`host.ios.time-precision`, `host.macos.time-precision`). Android, Linux and Windows refuse the control. There, use `input type="date"` with a `select` for the time, or a text field on Windows.
 
 ### State-bound attributes on the web
 

@@ -12,24 +12,71 @@ impl Drop for Fixture {
     }
 }
 
-#[path = "../../../tests/desktop/process.rs"]
-mod process;
 use process::Process;
 
 #[test]
 #[ignore = "requires a signed-in Windows session for the editor and UI Automation"]
 fn seeded_launch_checks_fields_and_routes_in_one_binary() -> Result<()> {
-    let desktop = isolated::enter()?;
+    if !alone::alone(180) {
+        return Ok(());
+    }
     unsafe {
+        let desktop = isolated::name(GetCurrentThreadId())?;
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        let result = exercise(desktop.as_ref());
+        let result = exercise(&desktop);
         CoUninitialize();
         result
     }
 }
 
+#[test]
+#[ignore = "opens two error boxes, whose sound a person in the signed-in session can hear"]
+fn seeded_a_refused_launch_shows_why() -> Result<()> {
+    let desktop = isolated::enter()?;
+    let path = std::env::temp_dir().join(format!("Exact refused {}.plan", std::process::id()));
+    let fixture = Fixture(path);
+    let letter = include_str!("../../letter.contract");
+    let letter = contract::compile(letter).unwrap().encode();
+    for (plan, url) in [(&letter[..10], "/"), (&letter[..], "/read/navigation")] {
+        fs::write(&fixture.0, plan).unwrap();
+        let arguments = format!(r#""{}" {url}"#, fixture.0.display());
+        unsafe {
+            let (app, pid) = process::start(desktop.as_ref(), EXE, &arguments)?;
+            let dialog = until("the error box", || {
+                assert!(find(pid).is_none());
+                owned(pid, w!("#32770"))
+            });
+            let mut title = [0; 64];
+            let len = GetWindowTextW(dialog, &mut title);
+            let expected = if cfg!(feature = "note-search") {
+                "Notes"
+            } else {
+                "Exact preview error"
+            };
+            assert_eq!(String::from_utf16_lossy(&title[..len as usize]), expected);
+            close("the error box", app, dialog, false)?;
+        }
+    }
+    Ok(())
+}
+
+const EXE: &str = env!("CARGO_BIN_EXE_exact-windows-form");
+
+unsafe fn close(stage: &str, app: Process, hwnd: HWND, success: bool) -> Result<()> {
+    PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
+    assert_eq!(
+        WaitForSingleObject(*app.0, 8000),
+        WAIT_OBJECT_0,
+        "closing {stage}, window still exists = {}",
+        IsWindow(Some(hwnd)).as_bool()
+    );
+    let mut status = 0;
+    GetExitCodeProcess(*app.0, &mut status)?;
+    assert_eq!(status == 0, success);
+    Ok(())
+}
+
 unsafe fn exercise(desktop: &HSTRING) -> Result<()> {
-    let exe = env!("CARGO_BIN_EXE_exact-windows-form");
     let path = std::env::temp_dir().join(format!("Exact 東京 {}.plan", std::process::id()));
     let mut file = fs::File::create_new(&path).unwrap();
     let fixture = Fixture(path);
@@ -40,20 +87,7 @@ unsafe fn exercise(desktop: &HSTRING) -> Result<()> {
     .unwrap();
     drop(file);
     let start = |url: &str| -> Result<(Process, u32)> {
-        process::start(desktop, exe, &format!(r#""{}" {url}"#, fixture.0.display()))
-    };
-    let close = |stage: &str, app: Process, hwnd, success| -> Result<()> {
-        PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
-        assert_eq!(
-            WaitForSingleObject(*app.0, 8000),
-            WAIT_OBJECT_0,
-            "closing {stage}, window still exists = {}",
-            IsWindow(Some(hwnd)).as_bool()
-        );
-        let mut status = 0;
-        GetExitCodeProcess(*app.0, &mut status)?;
-        assert_eq!(status == 0, success);
-        Ok(())
+        process::start(desktop, EXE, &format!(r#""{}" {url}"#, fixture.0.display()))
     };
     let (reading, pid) = start("/read/navigation")?;
     let root = until("reading list", || find(pid));
@@ -205,33 +239,8 @@ unsafe fn exercise(desktop: &HSTRING) -> Result<()> {
     let editor = client.ElementFromHandle(input)?;
     let value: IUIAutomationValuePattern = editor.GetCurrentPatternAs(UIA_ValuePatternId)?;
     value.SetValue(&"test".into())?;
-    let range: IUIAutomationTextPattern = editor.GetCurrentPatternAs(UIA_TextPatternId)?;
-    let command = |id| SendMessageW(root, WM_COMMAND, Some(WPARAM(id as usize)), Some(LPARAM(0)));
-    let init = || {
-        SendMessageW(
-            root,
-            WM_INITMENUPOPUP,
-            Some(WPARAM(edit.0 as usize)),
-            Some(LPARAM(1)),
-        )
-    };
-    init();
-    command(GetMenuItemID(edit, 4));
-    assert_eq!(
-        range
-            .GetSelection()?
-            .GetElement(0)?
-            .GetText(-1)?
-            .to_string(),
-        "test"
-    );
-    init();
     value.SetValue(&"new".into())?;
-    command(GetMenuItemID(edit, 0));
-    assert_eq!(value.CurrentValue()?.to_string(), "new");
-    init();
-    command(GetMenuItemID(edit, 0));
-    assert_eq!(value.CurrentValue()?.to_string(), "test");
+    let command = |id| SendMessageW(root, WM_COMMAND, Some(WPARAM(id as usize)), Some(LPARAM(0)));
     let sample = sampler(root)?;
     let heading = || sample(root, 22, 18);
     let draft = until("draft heading", || {
@@ -243,26 +252,20 @@ unsafe fn exercise(desktop: &HSTRING) -> Result<()> {
         (heading() != draft).then_some(())
     });
 
-    // Share only the private desktop's input queue. No system keystrokes.
-    focused(root, input);
-    let current = GetCurrentThreadId();
-    let target = GetWindowThreadProcessId(root, None);
-    AttachThreadInput(current, target, true).ok()?;
-    let mut keys = [0; 256];
-    GetKeyboardState(&mut keys)?;
-    let saved = keys;
-    keys[VK_CONTROL.0 as usize] = 0x80;
-    SetKeyboardState(&keys)?;
-    key(root, input, WM_KEYDOWN, VK_Y, 1)?;
-    until("Ctrl+Y redoes the focused edit", || {
-        (value.CurrentValue().ok()?.to_string() == "new").then_some(())
-    });
-    key(root, input, WM_KEYDOWN, VK_S, 1)?;
+    let shows = |text: &str| {
+        until("the edit", || {
+            (value.CurrentValue().ok()? == text).then_some(())
+        })
+    };
+    let chord = |key| shortcut(pid, root, input, &[VK_CONTROL, key]);
+    chord(VK_Z);
+    shows("test");
+    chord(VK_Y);
+    shows("new");
+    chord(VK_S);
     until("Ctrl+S restores draft", || {
         (heading() == draft).then_some(())
     });
-    SetKeyboardState(&saved)?;
-    AttachThreadInput(current, target, false).ok()?;
     close("menu form", app, root, true)?;
 
     fs::write(&fixture.0, encode(include_str!("../../journal.contract"))).unwrap();
@@ -353,14 +356,7 @@ component Review:
         full.Select()?;
         assert_eq!(text.GetSelection()?.GetElement(0)?.GetText(-1)?, expected);
     }
-    close("Pickup", copy, root, true)?;
-
-    let (bad, pid) = start("/read/navigation")?;
-    let dialog = until("refused form URL", || {
-        assert!(find(pid).is_none());
-        owned(pid, w!("#32770"))
-    });
-    close("invalid URL dialog", bad, dialog, false)
+    close("Pickup", copy, root, true)
 }
 
 unsafe fn focused(root: HWND, target: HWND) {

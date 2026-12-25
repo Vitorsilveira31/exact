@@ -367,7 +367,12 @@ fn stamp(
     let extended_origin = provider == api::Provider::Origin
         && (plan.router.is_some() || api::origin::field_actions(plan));
     let keeps = plan.root_settings_required();
-    if signed || keeps || needs_verification(provider, extended_origin) || api::field_groups(plan) {
+    if signed
+        || keeps
+        || app.images.photos()
+        || needs_verification(provider, extended_origin)
+        || api::field_groups(plan)
+    {
         let result = Command::new(dir.path().join("app"))
             .arg("--verify")
             .output()
@@ -443,6 +448,15 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     packages.join(", ")
 }
 
+/// A photo's place stays empty without a decoder, so the app can go without one.
+fn recommends(images: &api::Images) -> &'static str {
+    if images.photos() {
+        "Recommends: heif-gdk-pixbuf, libheif-plugin-libde265\n"
+    } else {
+        ""
+    }
+}
+
 fn debian(
     dir: &Path,
     app: &api::App,
@@ -481,7 +495,8 @@ fn debian(
     } else {
         Default::default()
     };
-    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\nDescription: {name}{details}\n"))?;
+    let recommended = recommends(&app.images);
+    fs::write(control.join("control"),format!("Package: {id}\nVersion: {version}\nArchitecture: amd64\nMaintainer: Exact Linux\nDepends: {dependencies}\n{recommended}Description: {name}{details}\n"))?;
     let handler = if routed {
         let services = root.join("usr/share/dbus-1/services");
         fs::create_dir_all(&services)?;

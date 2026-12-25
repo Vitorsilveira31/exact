@@ -12,6 +12,28 @@ use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
 pub use crate::paint_field::PaintField;
 
+/// Codes 1 through 4 are the physical sides on a Dialog row. Keep the
+/// inline sides distinct until the containing block has a direction.
+pub fn popover_side(word: &str) -> Option<u32> {
+    Some(match word {
+        "top" | "block-start" => 1,
+        "bottom" | "block-end" => 2,
+        "left" => 3,
+        "right" => 4,
+        "inline-start" => 5,
+        "inline-end" => 6,
+        "center" | "none" => 0,
+        _ => return None,
+    })
+}
+
+pub fn physical_side(side: u32, rtl: bool) -> u32 {
+    match side {
+        5 | 6 => 3 + u32::from((side == 6) != rtl),
+        _ => side,
+    }
+}
+
 pub fn field(name: &str) -> Option<PaintField> {
     crate::paint_field::field::<{ cfg!(any(not(exact_core_product), exact_vectors)) }>(name)
 }

@@ -1,7 +1,11 @@
 import Foundation
 
-/// Both pickers show local Gregorian days and anchor wall times in UTC.
+/// Day pickers show local Gregorian days. The others anchor their wall time in UTC, where no
+/// clock change skips or repeats an hour.
 struct PickerValue: Equatable {
+  enum Kind { case day, time, dateTime }
+
+  let kind: Kind
   let calendar: Calendar
   let lower: Date?, upper: Date?
   private let initial: Date?
@@ -22,6 +26,8 @@ struct PickerValue: Equatable {
   private static let clock = formatter("HH:mm")
   private static let day = formatter("yyyy-MM-dd")
   private static let scene = formatter("yyyy-MM-dd", proleptic: true)
+  private static let stamp = formatter("yyyy-MM-dd'T'HH:mm")
+  private static let sceneStamp = formatter("yyyy-MM-dd'T'HH:mm", proleptic: true)
   private static let utc: Calendar = day.calendar
   private static let cutover = Date(timeIntervalSince1970: -141_427 * 86_400)
 
@@ -31,46 +37,57 @@ struct PickerValue: Equatable {
     return upper.map { next <= $0 } == true ? next : time
   }
 
-  init(isTime: Bool, text: String, bounds: ExactSceneFormControl?) {
+  init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?) {
+    self.kind = kind
     let local = Calendar(identifier: .gregorian)
-    calendar = isTime ? Self.utc : local
-    let format = isTime ? Self.clock : Self.scene
+    calendar = kind == .day ? local : Self.utc
+    let format =
+      switch kind {
+      case .day: Self.scene
+      case .time: Self.clock
+      case .dateTime: Self.sceneStamp
+      }
     // Epoch days are proleptic. Native calendars switch from Julian October 4 to Gregorian 15.
     func native(_ date: Date, last: Bool = false) -> Date {
-      guard !isTime else { return date }
-      var day = date
+      guard kind != .time else { return date }
+      var shown = date
       if date.timeIntervalSince(Self.cutover) < -10 * 86_400 {
-        day = Self.day.date(from: format.string(from: date)) ?? date
+        shown = Self.formatter(for: kind).date(from: format.string(from: date)) ?? date
       } else if date < Self.cutover {
-        day = last ? Self.cutover.addingTimeInterval(-86_400) : Self.cutover
+        shown =
+          last ? Self.cutover.addingTimeInterval(kind == .day ? -86_400 : -60) : Self.cutover
       }
-      let parts = Self.utc.dateComponents([.year, .month, .day], from: day)
-      let start = local.date(from: parts) ?? day
+      guard kind == .day else { return shown }
+      let parts = Self.utc.dateComponents([.year, .month, .day], from: shown)
+      let start = local.date(from: parts) ?? shown
       // A time zone can skip a civil day. Round an upper bound back to the last local day.
       if last && local.component(.day, from: start) != parts.day {
         return local.startOfDay(for: start.addingTimeInterval(-1))
       }
       return start
     }
-    func bound(_ bit: UInt32, _ raw: Float?) -> Date? {
-      guard let raw, let bounds, bounds.flags & bit != 0 else { return nil }
-      return native(
-        Date(timeIntervalSince1970: Double(raw) * (isTime ? 60 : 86_400)), last: bit == 16)
+    func bound(_ flag: UInt32, _ raw: Float?, minutes: UInt32) -> Date? {
+      guard let raw, let bounds, bounds.flags & flag != 0 else { return nil }
+      let minute = kind == .dateTime ? Double(bounds.flags >> minutes & 0x7ff) : 0
+      return Date(
+        timeIntervalSince1970: Double(raw) * (kind == .time ? 60 : 86_400) + minute * 60)
     }
-    lower = bound(8, bounds?.min)
-    let end = bound(16, bounds?.max)
+    let first = bound(8, bounds?.min, minutes: 10)
+    let last = bound(16, bounds?.max, minutes: 21)
+    lower = first.map { native($0) }
+    let end = last.map { native($0, last: true) }
     let reversed = if let lower, let end { lower > end } else { false }
-    emptyRange = reversed && bounds.map { $0.min <= $0.max } == true
-    let next = isTime ? end?.addingTimeInterval(86_400) : nil
+    emptyRange = if reversed, let first, let last { first <= last } else { false }
+    let next = kind == .time ? end?.addingTimeInterval(86_400) : nil
     upper = emptyRange ? lower : (reversed ? next : end)
-    let parsed = text.utf8.count == (isTime ? 5 : 10) ? format.date(from: text) : nil
+    let parsed = text.utf8.count == Self.length(kind) ? format.date(from: text) : nil
     if let date = parsed, format.string(from: date) == text {
-      let value = isTime ? Self.placed(date, until: upper) : native(date)
+      let value = kind == .time ? Self.placed(date, until: upper) : native(date)
       initial = value
-      valid = !emptyRange && Self.display(value, isTime: isTime) == text
+      valid = !emptyRange && Self.display(value, kind) == text
     } else {
       valid = false
-      initial = isTime ? nil : local.startOfDay(for: Date())
+      initial = kind == .day ? local.startOfDay(for: Date()) : nil
     }
   }
 
@@ -80,18 +97,26 @@ struct PickerValue: Equatable {
     if let initial {
       value = initial
     } else {
-      let local = Calendar.current
       let now = Date()
-      let minutes = local.component(.hour, from: now) * 60 + local.component(.minute, from: now)
-      value = Self.placed(Date(timeIntervalSince1970: Double(minutes * 60)), until: upper)
+      let wall = now.timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT(for: now))
+      let minute = Date(timeIntervalSince1970: (wall / 60).rounded(.down) * 60)
+      value =
+        kind == .dateTime
+        ? minute
+        : Self.placed(
+          Date(timeIntervalSince1970: minute.timeIntervalSince(Self.utc.startOfDay(for: minute))),
+          until: upper)
     }
     if let lower { value = max(lower, value) }
     return min(upper ?? value, value)
   }
 
-  var timeTitle: String? {
+  var title: String? {
     guard valid else { return nil }
-    return chosen.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: .gmt))
+    return chosen.formatted(
+      Date.FormatStyle(
+        date: kind == .time ? .omitted : .abbreviated, time: kind == .day ? .omitted : .shortened,
+        calendar: calendar, timeZone: calendar.timeZone))
   }
 
   /// Include the entire upper day. Without limits the date syntax allows years 1 through 9999.
@@ -108,14 +133,35 @@ struct PickerValue: Equatable {
     guard let date = calendar.date(from: day), availableDays?.contains(date) == true,
       calendar.component(.day, from: date) == day.day
     else { return nil }
-    return Self.display(date, isTime: false, zone: calendar.timeZone)
+    return Self.display(date, .day, zone: calendar.timeZone)
   }
 
-  static func display(_ value: Date, isTime: Bool, zone: TimeZone = .current) -> String? {
-    let wall = isTime ? value : value.addingTimeInterval(Double(zone.secondsFromGMT(for: value)))
-    let text = (isTime ? clock : day).string(from: wall)
-    guard text.utf8.count == (isTime ? 5 : 10) else { return nil }
-    if text.hasSuffix("00-02-29"), utc.component(.year, from: wall) % 400 != 0 { return nil }
+  private static func formatter(for kind: Kind) -> DateFormatter {
+    switch kind {
+    case .day: day
+    case .time: clock
+    case .dateTime: stamp
+    }
+  }
+
+  private static func length(_ kind: Kind) -> Int {
+    switch kind {
+    case .day: 10
+    case .time: 5
+    case .dateTime: 16
+    }
+  }
+
+  static func display(_ value: Date, _ kind: Kind, zone: TimeZone = .current) -> String? {
+    let offset = kind == .day ? zone.secondsFromGMT(for: value) : 0
+    let wall = value.addingTimeInterval(Double(offset))
+    let text = formatter(for: kind).string(from: wall)
+    guard text.utf8.count == length(kind), utc.component(.era, from: wall) == 1 else {
+      return nil
+    }
+    if text.dropFirst(2).hasPrefix("00-02-29"), utc.component(.year, from: wall) % 400 != 0 {
+      return nil
+    }
     return text
   }
 }

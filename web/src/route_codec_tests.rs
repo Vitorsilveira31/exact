@@ -23,15 +23,9 @@ component App:
     // in the shared list, which would admit the home query on the item route.
     spec.shared_queries.clear();
     // Exercise two destination parameters bound to the same source capture.
-    spec.redirects.push(StaticRedirect {
-        from_pattern: "/legacy/:oldId".into(),
-        to_route: "item".into(),
-        param_map: vec![
-            ("id".into(), "oldId".into()),
-            ("offset".into(), "oldId".into()),
-        ],
-        status: 308,
-    });
+    let captures = [["id", "oldId"], ["offset", "oldId"]];
+    let redirect = json!([["legacy", ":oldId"], "item", captures, 308]);
+    spec.redirects.push(redirect);
     spec
 }
 
@@ -89,7 +83,8 @@ fn resolve_rich_url(
 #[test]
 fn browser_urls_keep_pluses_distinct_from_encoded_spaces() {
     let mut spec = rich_codec_spec();
-    spec.routes[0].types.remove("tab").unwrap();
+    let types = spec.routes[0].row["types"].as_object_mut().unwrap();
+    types.remove("tab").unwrap();
     let raw = "/?tab=a+b%2Bc%20d";
     let result = eval_js_codec(&emit_codec(&spec), &[(raw, true), (raw, false)]);
     assert_eq!(result[0]["url"], "/?tab=a%2Bb%2Bc%20d");
@@ -300,7 +295,8 @@ component NotFound:
     assert!(spec.has_route_scoped_queries());
     assert_eq!(spec.redirects.len(), 1);
     assert_eq!(plan.route_guards.len(), 1);
-    assert_eq!(spec.identity_queries, vec!["rev".to_string()]);
+    let note = spec.routes.iter().find(|r| r.name == "note").unwrap();
+    assert_eq!(note.row["idQ"], json!([["rev", ""]]));
 
     let codec_js = emit_for_plan(&plan);
     let reached = crate::resource::slots(&plan);
@@ -838,7 +834,7 @@ console.log(JSON.stringify({{
 fn numbered_queries_preserve_values_and_keep_other_names_closed() {
     let mut spec = rich_codec_spec();
     spec.shared_queries.push("tag".into());
-    spec.numbered_queries.push("tag".into());
+    spec.options.numbered_queries.push("tag".into());
     let js = emit_codec(&spec);
     let cases = [
         ("/?tag-327=%26&tag-1=one", true),
@@ -904,7 +900,7 @@ component App:
     let plain_params = super::super::location_params(&plain_plan);
     let plain_rows = super::super::location_rows(&plain_plan, &plain_params);
     assert!(exact_location::Routes::new(&plain_rows).is_err());
-    assert!(!CodecSpec::from_plan(&plain_plan).reserve_literals);
+    assert!(!CodecSpec::from_plan(&plain_plan).options.reserve_literals);
     assert!(!emit_for_plan(&plain_plan).contains("reservedPaths"));
 
     // With web_routes.reserved_literals enabled, literal wins its exact URL, shadowed capture
@@ -912,7 +908,7 @@ component App:
     // shadowed ancestor for /items/new/edit while keeping it for /items/newer/edit).
     let mut plan = Plan::new(&compiled);
     read_options(&mut plan, &json!({"web_routes":{"reserved_literals":true}})).unwrap();
-    assert!(CodecSpec::from_plan(&plan).reserve_literals);
+    assert!(CodecSpec::from_plan(&plan).options.reserve_literals);
     let params = super::super::location_params(&plan);
     let rows = super::super::location_rows(&plan, &params);
     let table = exact_location::Routes::with_reserved_literals(&rows, []).unwrap();

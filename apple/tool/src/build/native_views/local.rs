@@ -1,7 +1,7 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
 use super::library::Library;
 use crate::build::swift_link::{self, SimulatorJobs};
-use crate::{root, run_swift, strings};
+use crate::{root, strings};
 pub use exact_apple_stamp::plist::APPLE_SIGN_IN;
 use exact_apple_stamp::{
     plist::{requires_healthkit, Entitlements},
@@ -328,7 +328,7 @@ fn resolve_packages(
             None
         } else {
             let folder = provider.directory.with_file_name("rust");
-            Some(Library::new(&schema, folder, provider.library)?)
+            Some(Library::new(&schema, target, folder, provider.library)?)
         };
         let mut bindings = if let Some(library) = &library {
             library.swift(&module)
@@ -497,6 +497,34 @@ fn captures_source_location(text: &str) -> bool {
     text.contains("#file") || text.contains("#sourceLocation")
 }
 
+/// The compiler's errors with their notes, by path in the app. `text` itself when it has none.
+fn swift_errors(text: String, lock: &Path) -> String {
+    let app = lock.ancestors().nth(2).unwrap_or(lock);
+    // The compiler drops the current directory from a path, and SwiftPM resolves links.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let real = app.canonicalize().unwrap_or(app.into());
+    let roots = [app, app.strip_prefix(cwd).unwrap_or(app), &real];
+    let mut errors = Vec::new();
+    for line in text.lines() {
+        // An indented or numbered line belongs to the excerpt below an error.
+        let excerpt = line.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit());
+        // Swift Build writes `error: path:1:8 message`.
+        let bare = line.strip_prefix("error: ").unwrap_or(line);
+        let place = roots
+            .iter()
+            .find_map(|root| bare.strip_prefix(&format!("{}/", root.display())));
+        let found = line.contains(": error: ") || line.contains(": note: ");
+        let shown = place.unwrap_or(line);
+        if (found || (place.is_some() && bare != line)) && !excerpt && !errors.contains(&shown) {
+            errors.push(shown);
+        }
+    }
+    if errors.is_empty() {
+        return text;
+    }
+    errors.join("\n")
+}
+
 fn swift_archive(out: &Path, name: &str) -> PathBuf {
     out.join(format!("lib{name}.a"))
 }
@@ -553,23 +581,15 @@ impl Build<'_> {
         }
         command.extend_from_slice(search);
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        command.extend(sources.iter().map(|p| {
-            if !archive {
-                if let Ok(relative) = p.strip_prefix(&cwd) {
-                    return Path::new(".").join(relative).display().to_string();
-                }
-            }
-            p.display().to_string()
+        command.extend(sources.iter().map(|p| match p.strip_prefix(&cwd) {
+            Ok(relative) if !archive => Path::new(".").join(relative).display().to_string(),
+            _ => p.display().to_string(),
         }));
         command.extend(["-o".into(), output.display().to_string()]);
-        let result = if archive {
-            run_swift(&command, self.cache)
-        } else {
-            crate::run_swift_in(Path::new("."), &command, self.cache)
-        };
-        result
+        let directory = if archive { root() } else { ".".into() };
+        crate::run_swift_in(&directory, &command, self.cache)
             .map(|_| output)
-            .map_err(|e| format!("compile Swift package {name}: {e:?}"))
+            .map_err(|e| format!("compile Swift package {name}: {e}"))
     }
 }
 
@@ -879,6 +899,7 @@ impl Packages {
         registry: &mut String,
     ) -> Result<(Vec<String>, Vec<String>), String> {
         let mut graph = self.graph.clone();
+        let readable = |error| swift_errors(error, &self.lock);
         let mut args = Vec::new();
         let mut search = Vec::new();
         if let Some(root) = &self.legacy_root {
@@ -886,7 +907,7 @@ impl Packages {
             graph.frameworks(root, ctx.sdk_name)?;
         }
         if self.providers.is_empty() && !matches!(mode, Composition::Installed(_)) {
-            search.extend(graph.build(ctx, &self.lock, &mut args)?);
+            search.extend(graph.build(ctx, &self.lock, &mut args).map_err(readable)?);
             args.extend_from_slice(&search);
             graph.link(ctx.resources, ctx.triple, &mut args)?;
             graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;
@@ -908,7 +929,7 @@ impl Packages {
             graph.frameworks(&provider.directory, ctx.sdk_name)?;
         }
         let mut libs = vec![];
-        search.extend(graph.build(ctx, &self.lock, &mut libs)?);
+        search.extend(graph.build(ctx, &self.lock, &mut libs).map_err(readable)?);
         for provider in &self.providers {
             if let Some(library) = &provider.library {
                 let built = library.build(&provider.module, ctx)?;
@@ -936,21 +957,18 @@ impl Packages {
             let mut files = provider.sources.clone();
             files.push(glue);
             ctx.compile(name, &files, &search, product, flags)
+                .map_err(readable)
         };
         let parallel = matches!(mode, Composition::Development)
             && ctx.sdk_name == "macosx"
             && self.independent_providers();
         for group in self.providers.chunks(if parallel { 6 } else { 1 }) {
-            let outputs = if let [only] = group {
-                vec![compile(only)?]
-            } else {
-                std::thread::scope(|scope| {
-                    let jobs: Vec<_> = group.iter().map(|p| scope.spawn(|| compile(p))).collect();
-                    jobs.into_iter()
-                        .map(|job| job.join().map_err(|_| "Swift provider build panicked")?)
-                        .collect::<Result<Vec<_>, String>>()
-                })?
-            };
+            let outputs = std::thread::scope(|scope| {
+                let jobs: Vec<_> = group.iter().map(|p| scope.spawn(|| compile(p))).collect();
+                jobs.into_iter()
+                    .map(|job| job.join().map_err(|_| "Swift provider build panicked")?)
+                    .collect::<Result<Vec<_>, String>>()
+            })?;
             for (provider, output) in group.iter().zip(outputs) {
                 let name = &provider.module;
                 if separate {

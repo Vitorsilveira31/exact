@@ -11,6 +11,7 @@ let schema = null;
 let wire = null;
 let repliesMod = null;
 let generation = 0;
+let observe; // whether the page takes publications, and whether it takes messages
 let reader;
 let busy = false;
 let submission = 0n;
@@ -119,6 +120,14 @@ async function drawOnce(phase = 1.0) {
   return { drawn: true, frameBytes };
 }
 
+// Attach before the first tick so that its messages wait for the page's first read.
+function attachReader() {
+  if (!observe) return;
+  reader = wasm.bridge_new(ptr, observe[0]);
+  if (observe[1]) callWasm('messages_attach', reader);
+  busy = true;
+}
+
 // One reader per committed generation. Leave newer values in the session
 // until the page has handled this packet, even when the page is busy.
 function publish() {
@@ -209,13 +218,16 @@ const handlers = {
     }
     if (!ptr) throw new Error('session_new returned null');
     const { actions, publications, bridgeWire, messagesOut } = schema;
-    const shapes = config.observe && bridgeWire ? { publications, bridgeWire, messagesOut } : null;
+    if (config.observe?.[1] && !(bridgeWire && wasm.messages_attach)) {
+      throw new Error('the game exports no messages for onMessage; fix: call exact_game_web::export_bridge!() and export_messages!() in the game, and declare each topic in examples/schema.rs with schema::Bridge');
+    }
+    observe = bridgeWire && config.observe?.some(Boolean) ? config.observe : null;
+    const shapes = observe && { publications, bridgeWire, messagesOut };
     return { generation, surface: Boolean(device), actions, shapes };
   },
 
   async read() {
     ensureLive();
-    reader ??= wasm.bridge_new(ptr, true);
     busy = false;
     publish();
   },
@@ -223,6 +235,7 @@ const handlers = {
   async start({ argsBytes, seed } = {}) {
     putWorld(argsBytes, seed);
     callWasm('make');
+    attachReader();
     await attachSurface();
     await handlers.draw();
     return { ...handlers.resume(), surface: Boolean(device) };
@@ -283,6 +296,7 @@ const handlers = {
   async show() {
     callWasm('commit_staged');
     staged = false;
+    attachReader();
     return handlers.resume();
   },
 

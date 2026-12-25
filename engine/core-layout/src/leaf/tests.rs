@@ -686,6 +686,66 @@ fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
     assert_eq!(driver.state_text(), before);
 }
 
+/// The numbers are UIKit's own, on iOS 27, for every kind of button configuration.
+#[test]
+fn button_titles_keep_uikits_distance_at_every_text_size() {
+    use crate::flush::title_insets;
+    let bodies = [14., 15., 16., 17., 19., 21., 23., 28., 33., 40., 47., 53.];
+    let sides = [12, 12, 12, 12, 12, 12, 12, 14, 16, 18, 20, 22];
+    assert_eq!(bodies.map(title_insets), sides.map(|side| 2 * side * 64));
+
+    let mut driver = crate::inspectable_driver();
+    driver.set_native_button_sizing(true);
+    let [root, button, caption] = [0, 1, 2].map(SlotId::initial);
+    let style = ComputedStyle::default();
+    let source = TextSource::default();
+    let space = Some(Constraints::new(6400 * 64, 6400 * 64));
+    let width = |driver: &crate::CoreLayoutDriver| {
+        driver
+            .nodes
+            .find(&crate::slot_key(button))
+            .unwrap()
+            .size
+            .width
+            .raw()
+    };
+    let commit = |driver: &mut crate::CoreLayoutDriver| {
+        driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+        while !driver.commit() {}
+        driver.settle();
+    };
+    driver.begin();
+    for (id, parent, kind, space) in [
+        (root, None, LayoutKind::Container, space),
+        (button, Some(root), LayoutKind::Button, space),
+        (caption, Some(button), LayoutKind::Text, None),
+    ] {
+        driver
+            .mount(id, parent, kind, &style, "A long title", space)
+            .unwrap();
+    }
+    commit(&mut driver);
+    let before = width(&driver);
+
+    // The title keeps its size, and the button still grows with the text size.
+    driver.begin();
+    assert!(driver.set_title_insets(title_insets(53.)));
+    assert!(!driver.set_title_insets(title_insets(53.)));
+    driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    assert_eq!(width(&driver), before + 20 * 64);
+    while driver.rollback().is_none() {}
+    assert_eq!(width(&driver), before);
+    driver.begin();
+    driver.set_text(caption, "A long titl!").unwrap();
+    commit(&mut driver);
+    assert_eq!(width(&driver), before);
+
+    driver.begin();
+    driver.set_title_insets(title_insets(28.));
+    commit(&mut driver);
+    assert_eq!(width(&driver), before + 4 * 64);
+}
+
 #[test]
 fn text_replacements_save_only_the_old_label_until_another_property_changes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);

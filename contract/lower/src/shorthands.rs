@@ -1038,6 +1038,7 @@ pub(crate) fn computed_list<'e>(
         };
         Some(match style_input(e) {
             Expr::Str(s, _) => vec![s.clone()],
+            Expr::Some(value, _) => texts(value, body, env, depth)?,
             Expr::Template(parts, _) => {
                 let mut out = vec![String::new()];
                 for p in parts {

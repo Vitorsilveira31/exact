@@ -52,6 +52,14 @@ fn compile_provider_names() {
     for kind in ["value", "lossless(2)", "latest-value", "views"] {
         let mut contract = String::from("module:\n");
         let mut provider = String::from("@MainActor final class MeterModule: ExactModule {\n");
+        if kind == "latest-value" {
+            let types = ["AsyncStream", "AsyncThrowingStream"].map(|name| {
+                writeln!(contract, "  stream of{name}: {name} latest-value").unwrap();
+                writeln!(provider, "  func of{name}(context: CallContext) -> _Concurrency.AsyncStream<{name}> {{ .init {{ $0.finish() }} }}").unwrap();
+                format!("type {name} = {{ label: string }}\n")
+            });
+            contract.insert_str(0, &types.concat());
+        }
         if kind == "views" {
             // The generated event methods capitalize their first letter.
             for (index, upper) in [false, true].into_iter().enumerate() {
@@ -86,7 +94,7 @@ fn compile_provider_names() {
                     writeln!(provider, "  var `{word}`: String {{ {word:?} }}").unwrap();
                 } else {
                     writeln!(contract, "  stream {word}: string {kind}").unwrap();
-                    writeln!(provider, "  func `{word}`(context: CallContext) -> AsyncStream<String> {{ .init {{ $0.finish() }} }}").unwrap();
+                    writeln!(provider, "  func `{word}`(context: CallContext) -> _Concurrency.AsyncStream<String> {{ .init {{ $0.finish() }} }}").unwrap();
                 }
             }
         }

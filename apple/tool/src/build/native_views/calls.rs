@@ -13,6 +13,7 @@ bool exact_ibex_carrier_call_local(void *, void *, const uint8_t *, size_t, cons
 pub const HEADER: &str = "\
 void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, bool, uint32_t, uint32_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *, uint64_t));\n\
 bool exact_app_modules_live(void *, uint64_t);\n\
+const uint8_t *exact_app_modules_issuer(void *, uint64_t, size_t *);\n\
 bool exact_app_modules_publish(void *, uint64_t, const uint8_t *, size_t, bool *);\n\
 bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n";
 
@@ -130,6 +131,9 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         let arg = codegen::args_name(schema, op);
         writeln!(out, "extension {arg}: Decodable {{}}").unwrap();
     }
+    for (_, args) in codegen::keyed_streams(schema) {
+        writeln!(out, "extension {args}: Decodable {{}}").unwrap();
+    }
     writeln!(out,r#"
 @MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = {{ _ in false }}) async throws -> Data {{
   guard let provider = instance as? {provider_type} else {{ throw ModuleCallError.declaredRefusal(reason: "wrong provider") }}
@@ -141,7 +145,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         let result = codegen::swift_type(&op.result, false);
         let input = input(schema, &op.args);
         let activation = if op.requires_user_activation {
-            r#"    guard context.userActivation && context.foreground else { throw ModuleCallError.declaredRefusal(reason: "Presentation needs a foreground user action") }
+            r#"    guard context.userActivation && context.foreground else { throw ModuleCallError.presentationRefused }
 "#
         } else {
             ""
@@ -172,12 +176,23 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         let name = &stream.name;
         let member = codegen::swift_member(name);
         let output = encode(schema, &stream.item);
+        let mut args = "";
+        writeln!(out, "  case {name:?}:").unwrap();
+        if let Some((_, ty)) = codegen::keyed_streams(schema).find(|(st, _)| st.name == *name) {
+            args = ", args: args";
+            let input = input(schema, &stream.args);
+            writeln!(
+                out,
+                "    let args = try JSONDecoder().decode({ty}.self, from: {input})
+    try args.validate()"
+            )
+            .unwrap();
+        }
         if matches!(stream.contract, StreamContract::LatestValue { .. }) {
             writeln!(
                 out,
-                r#"  case {name:?}:
-    let latest = ExactLatestSamples<{item}>(provider.context)
-    return try await latest.observe(provider.{member}(context: context), publish) {{ result in
+                r#"    let latest = ExactLatestSamples<{item}>(provider.context)
+    return try await latest.observe(provider.{member}(context: context{args}), publish) {{ result in
       try {output}
     }}"#
             )
@@ -186,10 +201,8 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         }
         writeln!(
             out,
-            r#"  case {name:?}:
-    let stream: AsyncStream<{item}> = provider.{member}(context: context)
-    var last: Data?
-    for await result in stream {{
+            r#"    var last: Data?
+    try await exactSamples(provider.{member}(context: context{args})) {{ (result: {item}) in
       try Swift.Task.checkCancellation()
       let sample = try {output}
       guard publish(sample) else {{ throw CancellationError() }}
@@ -214,6 +227,9 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         .unwrap();
     }
     out.push_str("  default: throw ModuleCallError.declaredRefusal(reason: name)\n  }\n}\n");
+    if !schema.streams.is_empty() {
+        out.push_str(include_str!("../../../../native-views/Samples.swift"));
+    }
     if schema
         .streams
         .iter()
@@ -305,6 +321,15 @@ import Foundation
 }
 
 pub const VIEW_ONLY_ACK:&str = "@MainActor func completeModuleCommands(_ view: SessionView, _ accepted: Bool) { AppModuleHost.attached(to: view)?.applied(accepted) }\n";
+
+/// A development build names the action behind a call that was refused for want of a press.
+pub fn notice(development: bool) -> &'static str {
+    if development {
+        include_str!("../../../../native-views/CallNotice.swift")
+    } else {
+        "extension AppModuleHost { @inline(__always) func noteRefusal<C>(_: UnsafeMutableRawPointer, _: C, _: String, _: Error, live: () -> Bool) {} }\n"
+    }
+}
 
 pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mut String) {
     if modules || views {

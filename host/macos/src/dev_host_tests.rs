@@ -102,3 +102,57 @@ fn a_bundled_svg_is_drawn_for_the_image_loader() {
     let drawn = contents.join("Resources/ExactImages/assets/mark.svg.3x.png");
     assert!(drawn.is_file(), "the loader finds no picture for the SVG");
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "compiles the module SDK and an app's Swift provider"]
+fn a_mistake_in_a_provider_is_reported_before_the_archive_builds() {
+    let app = tempfile::tempdir().unwrap();
+    let file = |name: &str, text: &str| {
+        let path = app.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    file(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.gauge","name":"Gauge"},"packages":["local/gauge"]}"#,
+    );
+    file(
+        "app.contract",
+        "use read from \"local/gauge\"\ncomponent App:\n  mutation answer as shape string\n  action start:\n    send answer = read()\n  view:\n    button \"Read\" press=start\n",
+    );
+    file(
+        "modules/gauge/module.contract",
+        "module:\n  async read() -> string\n",
+    );
+    file(
+        "modules/gauge/macos/Gauge.swift",
+        "import ExactAppModules\nlet level: Int = \"high\"\nlet other = missing\n",
+    );
+    let out = app.path().join("out");
+    let options = super::MacosBuildOptions {
+        unsigned: true,
+        out_dir: Some(out.clone()),
+        ..Default::default()
+    };
+    let error = super::build_app(app.path(), &options).unwrap_err();
+    let lines: Vec<_> = error.lines().collect();
+    let place = "modules/gauge/macos/Gauge.swift";
+    assert!(
+        lines[0].starts_with(&format!("{place}:2:18: error: ")),
+        "{error}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with(&format!("{place}:3:13: error: "))),
+        "{error}"
+    );
+    assert!(!error.contains("swiftc"), "{error}");
+    let work = super::publish::locked_work(out).unwrap().1;
+    assert!(work.join("ExactAppModules.swiftmodule").is_file());
+    assert!(
+        !work.join("core-links.rs").exists(),
+        "the archive was built first"
+    );
+}

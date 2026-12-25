@@ -37,7 +37,7 @@ struct MacAlertSuppression {
     return true
   }
 
-  func commit(_ host: SessionView) -> Bool {
+  @MainActor func commit(_ host: SessionView) -> Bool {
     guard let target else { return true }
     guard let button, let scene = host.snapshot, !host.retired,
       scene.node(target.node)?.generation == target.generation

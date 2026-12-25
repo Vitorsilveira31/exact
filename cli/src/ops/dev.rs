@@ -481,12 +481,12 @@ impl IosRunner {
             sim.name,
             sim.os_label()
         );
-        let (publication, pid) = match host {
+        let (identifier, publication, pid) = match host {
             InteractiveHost::Resident => {
                 let publication = Resident::launch_live(DEV_SESSION, &gen_dir, &self.app)?;
                 interactive::boot_and_raise(&sim)?;
                 let pid = interactive::launch_interactive(&sim, &publication, DEFAULT_IOS_URL)?;
-                (Some(publication), pid)
+                (publication.identifier.clone(), Some(publication), pid)
             }
             InteractiveHost::Modules => {
                 let product = self.modules.build(&self.app, &gen_dir)?;
@@ -497,7 +497,7 @@ impl IosRunner {
                     &product.identifier,
                     DEFAULT_IOS_URL,
                 )?;
-                (None, pid)
+                (product.identifier, None, pid)
             }
         };
 
@@ -512,12 +512,7 @@ impl IosRunner {
         if self.logs_enabled {
             self.restart_logs()?;
         }
-        eprintln!(
-            "exact dev (iOS): running on {} ({}){}",
-            sim.name,
-            sim.os_label(),
-            pid.map_or_else(String::new, |p| format!(" [pid {p}]"))
-        );
+        eprintln!("{}", running_ios(&identifier, &sim, pid));
         Ok(())
     }
 
@@ -555,6 +550,13 @@ impl IosRunner {
             let _ = child.wait();
         }
     }
+}
+
+/// The development host's bundle ID is not the one in `app.json`, and `simctl` needs it.
+fn running_ios(identifier: &str, sim: &HumanSimulator, pid: Option<u32>) -> String {
+    let pid = pid.map_or_else(String::new, |p| format!(" [pid {p}]"));
+    let target = simulator_label(sim);
+    format!("exact dev (iOS): running {identifier} on {target}{pid}")
 }
 
 impl Drop for IosRunner {

@@ -7,7 +7,17 @@ use exact_plan::strings::format_tag;
 pub(super) struct Device {
     pub(super) system: StrId,
     regional: String,
-    pub(super) overridden: bool,
+    /// The table of the language that the person chose.
+    #[cfg(exact_locale_choice)]
+    pub(super) chosen: Option<StrId>,
+}
+
+/// The language an action chose. It takes effect with its turn. The tag is kept as written, so
+/// that a table added in a later release applies.
+#[cfg(exact_locale_choice)]
+pub(super) struct Choice {
+    pub(super) table: Option<StrId>,
+    pub(super) tag: Value,
 }
 
 impl Device {
@@ -32,21 +42,47 @@ impl Device {
         Some(Box::new(Self {
             system,
             regional: regional.to_owned(),
-            overridden: old.is_some_and(|d| d.overridden),
+            #[cfg(exact_locale_choice)]
+            chosen: old.and_then(|d| d.chosen),
         }))
+    }
+
+    pub(super) fn table(&self) -> StrId {
+        #[cfg(exact_locale_choice)]
+        if let Some(table) = self.chosen {
+            return table;
+        }
+        self.system
+    }
+
+    /// Take the language that a person chose in an earlier session. An update can drop the picker,
+    /// and then the choice too.
+    #[cfg(all(exact_locale_choice, not(exact_core_no_std)))]
+    pub(super) fn restore(&mut self, plan: &Plan, store: Option<&dyn hooks::RootSettings>) {
+        let Some((store, slot)) = store.zip(plan.locale) else {
+            return;
+        };
+        let kept = store.load(plan, slot);
+        self.chosen = kept
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|tag| !tag.is_empty() && exact_plan::strings::valid_preference(tag))
+            .filter(|_| plan.chooses_locale())
+            .and_then(|tag| plan.resolve_languages(&[tag]));
     }
 
     pub(super) fn format(&self, plan: &Plan, table: &str) -> Option<(SlotsId, Value)> {
         Some((plan.format?, Value::str(&format_tag(table, &self.regional))))
     }
 
+    #[cfg(exact_locale_choice)]
     pub(super) fn command(
         &self,
         plan: &Plan,
         args: &[Value],
         pc: usize,
         writes: &mut Vec<(SlotsId, Value)>,
-    ) -> Result<bool, Trap> {
+    ) -> Result<Choice, Trap> {
         let [arg] = args else {
             return Err(Trap::Malformed { pc });
         };
@@ -58,17 +94,19 @@ impl Device {
                 op: Opcode::Command,
             })?;
         let table = if preference.is_empty() {
-            plan.str(self.system)
+            None
         } else {
-            plan.resolve_locale(preference)
-                .ok_or(Trap::Malformed { pc })?
+            let table = plan.resolve_languages(&[preference]);
+            Some(table.ok_or(Trap::Malformed { pc })?)
         };
+        let shown = plan.str(table.unwrap_or(self.system));
         writes.push((
             plan.locale.ok_or(Trap::Malformed { pc })?,
-            Value::str(table),
+            Value::str(shown),
         ));
-        writes.extend(self.format(plan, table));
-        Ok(!preference.is_empty())
+        writes.extend(self.format(plan, shown));
+        let tag = arg.clone();
+        Ok(Choice { table, tag })
     }
 }
 

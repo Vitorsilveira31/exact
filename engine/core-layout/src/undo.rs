@@ -44,6 +44,8 @@ pub(super) enum DriverUndo {
     Spaced(SlotId, Option<[f32; 2]>),
     Asides(Vec<super::aside::Aside>),
     DirtyButton(SlotId, bool),
+    #[cfg(any(target_os = "ios", test))]
+    TitleInsets(i32),
     ButtonChanged {
         key: NodeKey,
         old: Option<(bool, Solver)>,

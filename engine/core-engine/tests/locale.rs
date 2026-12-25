@@ -323,11 +323,13 @@ fn the_week_starts_on_the_day_of_the_region_or_of_the_person() {
         ("en-US-u-fw-mon", 1.0),
         ("en-GB-u-fw-sun-hc-h12", 7.0),
     ] {
-        session.update_host_facts(HostFacts {
-            locale: "en-US".into(),
-            format_locale: tag.into(),
-            ..Default::default()
-        });
+        session
+            .update_host_facts(HostFacts {
+                locale: "en-US".into(),
+                format_locale: tag.into(),
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(first(&session), Some(day), "{tag}");
     }
 }

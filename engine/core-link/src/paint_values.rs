@@ -538,14 +538,7 @@ fn parse_row(
     match (f, patch.get(k)) {
         #[cfg(any(not(exact_core_product), exact_popover_side, exact_core_dynamic))]
         (F::PositionArea, RowValue::Enum(word)) => {
-            let side = match word.split_ascii_whitespace().next()? {
-                "top" => 1,
-                "bottom" => 2,
-                "left" => 3,
-                "right" => 4,
-                "center" | "none" => 0,
-                _ => return None,
-            };
+            let side = exact_core_plan::paint::popover_side(word.split_ascii_whitespace().next()?)?;
             Some(PaintOp::popover_side(side))
         }
         (F::PressHaptic, RowValue::Enum("none")) => Some(PaintOp::press_haptic(0)),

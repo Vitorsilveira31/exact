@@ -111,7 +111,12 @@ impl PureScenario {
             }
         }
         for (i, slot) in plan.slots.iter().enumerate() {
-            if slot.init.len > 0 && !locale_slots.contains(&Some(SlotsId(i as u32))) {
+            // A state of a region or a shared body starts when that is mounted, which a scenario
+            // does not do.
+            if slot.init.len > 0
+                && slot.owner.is_none()
+                && !locale_slots.contains(&Some(SlotsId(i as u32)))
+            {
                 let steps = lower(plan.code(slot.init))?;
                 let mut scope = PureScope {
                     read_slots: &slots,

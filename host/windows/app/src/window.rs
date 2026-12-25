@@ -97,7 +97,7 @@ fn run(
         (Request::Verify, _) => Ok(()),
         (_, Runner::Plain) => open(plan, app, (), dev),
         #[cfg(feature = "standard")]
-        (_, Runner::Standard | Runner::Script) => {
+        _ => {
             let mut page = _page;
             page.place = Some(if plan.locale.is_some() {
                 exact_windows::system_place::<true>
@@ -110,7 +110,7 @@ fn run(
             open(plan, app, page, dev)
         }
         #[cfg(not(feature = "standard"))]
-        (_, Runner::Standard | Runner::Script) => Err("this is the plain program".into()),
+        _ => Err("this is the plain program".into()),
     }
 }
 

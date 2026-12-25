@@ -107,6 +107,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
   'cfg(exact_android_toggles)',
+  'cfg(exact_keyboard_dismissal)',
   'cfg(exact_android_slider)',
   'cfg(exact_vectors)',
   'cfg(exact_dynamic_colours)',

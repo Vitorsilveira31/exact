@@ -1123,6 +1123,7 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
     guard postAppText(session, target, value, snapshot) else { return false }
+    activateNativeModules(self)
     take()
     return true
   }

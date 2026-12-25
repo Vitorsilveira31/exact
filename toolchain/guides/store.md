@@ -196,6 +196,12 @@ therefore needs no primary icon in `app.json`. With alternates, both
 `exact check ios` and `exact build ios` without `--store-input` still
 require a primary icon there.
 
+The archive supports the devices in `host.ios.deviceFamily`, or iPhone and
+iPad if `app.json` does not set it. The App Store
+[refuses an update](https://developer.apple.com/library/archive/qa/qa1623/_index.html)
+that supports fewer devices than the version it replaces. If the store
+lists your app for iPhone and iPad, keep both in the setting.
+
 Inspect `App.xcarchive` and the matching dSYM before approving the input.
 Use `--rehearsal` for example IDs. Such an archive can be inspected only.
 

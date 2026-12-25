@@ -8,6 +8,16 @@ fn reserve(group: &Arc<Budget>) -> Reservation {
     }
 }
 
+/// The copy of a file that the person picked.
+pub(in crate::desktop) fn picked(name: &str, bytes: &[u8]) -> Preview {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(name);
+    std::fs::write(&path, bytes).unwrap();
+    let cancel = gio::Cancellable::new();
+    let mut batch = copy(vec![path], reserve(&Arc::default()), &cancel).unwrap();
+    batch.entries.remove(0).1
+}
+
 #[test]
 fn seeded_file_import_pins_private_copies_and_releases_the_last_preview() {
     let folder = tempfile::tempdir().unwrap();
@@ -34,11 +44,12 @@ fn seeded_file_import_pins_private_copies_and_releases_the_last_preview() {
     assert_ne!(fields[0], again.entries[0].0);
     assert_ne!(fields[4], again.entries[0].0);
     drop(again);
-    assert!(batch.entries[0].1.clone().decode().is_none());
+    assert!(api::raster(&batch.entries[0].1.read().unwrap()).is_err());
     let preview = batch.entries[1].1.clone();
     drop(batch);
     assert_eq!(group.storage.lock().unwrap().bytes, png.len() + 5);
-    assert!(preview.decode().is_some());
+    assert!(api::raster(&preview.read().unwrap()).is_ok());
+    drop(preview);
     assert_eq!(group.storage.lock().unwrap().files, 0);
     assert_eq!(group.storage.lock().unwrap().bytes, 0);
 }
@@ -152,7 +163,7 @@ fn seeded_file_import_requires_the_original_live_session_even_after_copying() {
     assert_eq!(store.previews.len(), 2);
     for (key, preview) in &store.previews {
         assert!(!store.previews.contains_key(&format!("{key}/..")));
-        assert!(preview.clone().decode().is_some());
+        assert!(api::raster(&preview.read().unwrap()).is_ok());
     }
     let decoding = store.previews.values().next().unwrap().clone();
     store.revoke();

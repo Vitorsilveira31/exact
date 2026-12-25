@@ -166,7 +166,8 @@
 "member-deep-second-test-release" = [249, 13029]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 # The queue adds 174 bytes to the route script.
-"member-deep-stack-release" = [294, 249, 15022]
+# A page whose leaving elements can hold a draft removes them after the last write (+171 bytes).
+"member-deep-stack-release" = [294, 249, 15193]
 "member-deep-tab-release" = [249, 12998] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-deep-tabs-twice-release" = [249, 13032]
@@ -177,7 +178,8 @@
 # +109 / -32 Brotli bytes by script for the selected root observer and the activation code that drains it.
 "member-gates-16-release" = [109, 10103]
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
-"member-ordinary-panels-release" = [12379]
+# Removing leaving elements last takes the page over 12,500 bytes, so it gets the script for early presses.
+"member-ordinary-panels-release" = [249, 12160]
 "member-owned-version-64-release" = [10778]
 "member-owned-version-8-release" = [10753]
 "member-replace-release" = [9945]
@@ -189,7 +191,8 @@
 "member-request-group-release" = [553, 238]
 "member-request-release" = [551, 238]
 "member-retire-resource-release" = [12050] # The script checks arguments in bytecode order and settles cancelled edits.
-"member-retire-window-release" = [294, 13896] # The script checks arguments in bytecode order and settles cancelled edits.
+# A page whose leaving elements can hold a draft removes them after the last write (+37 bytes).
+"member-retire-window-release" = [294, 13933] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "member-routed-count-release" = [249, 13190]
 "member-routed-release" = [249, 13033] # The script checks arguments in bytecode order and settles cancelled edits.
@@ -207,7 +210,8 @@
 # The queue adds 166 bytes to the route script.
 "member-shared-scroller-release" = [249, 14015] # The script checks arguments in bytecode order and settles cancelled edits.
 # The queue adds 167 bytes to the route script.
-"member-shared-window-release" = [294, 249, 14984] # The script checks arguments in bytecode order and settles cancelled edits.
+# A page whose leaving elements can hold a draft removes them after the last write (+187 bytes).
+"member-shared-window-release" = [294, 249, 15171] # The script checks arguments in bytecode order and settles cancelled edits.
 "member-window-release" = [294, 13604] # The script checks arguments in bytecode order and settles cancelled edits.
 # The routed script keeps ordered argument checks and cancelled composition settlement where selected.
 "members-release" = [11781]

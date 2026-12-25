@@ -127,31 +127,31 @@ impl Loader<'_, '_> {
                 ));
             }
         }
+        // A `by platform` line names components only, and stays as it is.
+        let plain = |spec: &str| (unit.file.uses.iter()).find(|u| u.path == spec && !u.by_platform);
         let lines: Vec<UseLine> = groups
             .into_iter()
-            .map(
-                |(spec, names)| match unit.file.uses.iter().find(|u| u.path == spec) {
-                    Some(u) => {
-                        let mut all: Vec<String> = u
-                            .names
-                            .iter()
-                            .map(|n| match &n.alias {
-                                Some(alias) => format!("{} as {alias}", n.name),
-                                None => n.name.clone(),
-                            })
-                            .collect();
-                        all.extend(names);
-                        UseLine {
-                            line: Some(u.span.line),
-                            text: format!("use {} from \"{spec}\"", all.join(", ")),
-                        }
+            .map(|(spec, names)| match plain(&spec) {
+                Some(u) => {
+                    let mut all: Vec<String> = u
+                        .names
+                        .iter()
+                        .map(|n| match &n.alias {
+                            Some(alias) => format!("{} as {alias}", n.name),
+                            None => n.name.clone(),
+                        })
+                        .collect();
+                    all.extend(names);
+                    UseLine {
+                        line: Some(u.span.line),
+                        text: format!("use {} from \"{spec}\"", all.join(", ")),
                     }
-                    None => UseLine {
-                        line: None,
-                        text: format!("use {} from \"{spec}\"", names.join(", ")),
-                    },
+                }
+                None => UseLine {
+                    line: None,
+                    text: format!("use {} from \"{spec}\"", names.join(", ")),
                 },
-            )
+            })
             .collect();
         let (first, elsewhere) = &misses[0];
         let others = seen.len() - 1;

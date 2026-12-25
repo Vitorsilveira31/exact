@@ -251,7 +251,11 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       /*}else{*//*}login*/if (!extension.startsWith("local/") && !instances.has(extension) && !loading.has(extension)) void ensure(extension).catch(() => {});
     }
   }
-  function mounted(root) { mountRoot = root ?? null; prime(); }
+  function mounted(root) {
+    mountRoot = root ?? null; prime();/*local{*/
+    // A page can go offline before it first shows or calls one of the app's own modules.
+    (globalThis.requestIdleCallback ?? setTimeout)(() => Object.keys(bound).forEach(async id => { if (id.startsWith("local/")) try { await bound[id](); } catch {} }));/*}else{*//*}local*/
+  }
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
     /*waits{*/

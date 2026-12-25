@@ -1,6 +1,6 @@
 use super::format::{
-    boundary, checksum, damage, entry_header, file_error, header_bytes, kind, u32_at, u64_at,
-    Checksum, Wide, ENTRY_HEADER, UNIT,
+    boundary, checksum, damage, entry_header, file_error, kind, u32_at, u64_at, Checksum, Fields,
+    Wide, ENTRY_HEADER, UNIT,
 };
 use super::rows::{CARRIED, CHECKSUMMED, COPIED};
 use super::{OpenFailure, Rows};
@@ -74,11 +74,11 @@ pub(crate) fn initialize(
 ) -> Result<Log, Refusal> {
     let next = number.checked_add(1).ok_or(Refusal::Full)?;
     let mut first = [0; PAGE];
-    first[..16].copy_from_slice(&header_bytes(2));
-    first[16..24].copy_from_slice(&epoch.to_le_bytes());
-    first[24..32].copy_from_slice(&next.to_le_bytes());
-    let sum = checksum(&[&first[16..32]]).to_le_bytes();
-    first[32..36].copy_from_slice(&sum);
+    let mut fields = Fields::new(&mut first);
+    fields.header(2);
+    fields.put(&epoch.to_le_bytes());
+    fields.put(&next.to_le_bytes());
+    fields.seal(16);
     crate::write_span!(Write, first.len(), files.write(file, 0, &first)).map_err(file_error)?;
     crate::write_span!(Sync, 0, files.flush(file)).map_err(file_error)?;
     Ok(Log {
@@ -113,11 +113,12 @@ pub(crate) fn encode(batch: &Batch, log: &Log, number: u64, record_bytes: usize)
     };
     let length = length as u32;
     let mut prefix = [0; PREFIX];
-    prefix[0..4].copy_from_slice(&length.to_le_bytes());
-    prefix[4..8].copy_from_slice(&(!length).to_le_bytes());
-    prefix[8..16].copy_from_slice(&number.to_le_bytes());
-    prefix[16..24].copy_from_slice(&log.through.to_le_bytes());
-    prefix[24..28].copy_from_slice(&log.previous.to_le_bytes());
+    let mut fields = Fields::new(&mut prefix);
+    fields.put(&length.to_le_bytes());
+    fields.put(&(!length).to_le_bytes());
+    fields.put(&number.to_le_bytes());
+    fields.put(&log.through.to_le_bytes());
+    fields.put(&log.previous.to_le_bytes());
     record.write(&prefix, true);
     for (key, value) in batch.entries() {
         record.write(&entry_header(key, value), true);
@@ -141,14 +142,14 @@ impl Frame {
     fn write(&mut self, mut bytes: &[u8], checksummed: bool) {
         while !bytes.is_empty() {
             if self.left == 0 {
-                self.bytes.extend([0; CONTINUATION]);
+                self.bytes.extend_from_slice(&[0; CONTINUATION]);
                 self.left = PAGE - CONTINUATION;
             }
             let (part, rest) = bytes.split_at_checked(self.left).unwrap_or((bytes, &[]));
             if checksummed {
                 self.checksum.extend(&mut self.bytes, part);
             } else {
-                self.bytes.extend(part);
+                self.bytes.extend_from_slice(part);
             }
             self.left -= part.len();
             bytes = rest;
@@ -376,7 +377,7 @@ impl<F: FileLayer> Reader<'_, F> {
                     return Ok(false);
                 };
                 copied += part.len();
-                self.rows.buffers[buffer].extend(&self.bytes[part]);
+                self.rows.buffers[buffer].extend_from_slice(&self.bytes[part]);
             }
             self.rows.count(COPIED, size);
             let stored = &self.rows.buffers[buffer];

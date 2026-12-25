@@ -31,6 +31,7 @@ paths = [
   "modules/registry/declarations/notifications.json",
   "modules/registry/declarations/translation.json",
   "modules/registry/declarations/webview.json",
+  "modules/rust-runtime",
   "modules/schema",
 ]
 

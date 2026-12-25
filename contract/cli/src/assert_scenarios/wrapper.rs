@@ -25,6 +25,9 @@ pub(super) fn build_wrapper_file(
         vn.source_shapes.clear();
         vn.holes.clear();
         vn.refinements.clear();
+        // The scenario decides for itself whether its calls need a second compile.
+        vn.keep_keyed_calls = false;
+        vn.share_all_calls = false;
     }
 
     let mut req_counts = BTreeMap::new();

@@ -49,6 +49,10 @@ pub unsafe fn wheel_lines(remainder: &Cell<i32>, w: WPARAM, page: i32) -> Result
 /// The window owns focus traversal, presentation and the ordered edit queue.
 pub trait FieldHost {
     fn closing(&self) -> bool;
+    /// Whether the Paste command has text to insert.
+    fn can_paste(&self) -> bool {
+        clipboard::has_text()
+    }
     /// Maximum document bytes after insertion. Refuse while the host
     /// cannot accept an edit or the field is no longer mounted.
     #[cfg(feature = "field-drop")]

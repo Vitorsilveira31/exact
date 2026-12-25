@@ -7,6 +7,7 @@ import {inputPoint, inputTimings, summarize} from './bar-driver.mjs';
 import {fixtureReady} from './support/browser.mjs';
 import {inputFailures, journeyFailures, operations, pageSize, samples, sizes} from './turn-journey-laws.mjs';
 import {installProbes, readCounts} from './turn-journey-probe.mjs';
+import {inlineDevelopment} from './support/route-scripts.mjs';
 import './turn-journey-laws.test.mjs';
 import './delivery-turn-browser.test.mjs';
 
@@ -27,7 +28,11 @@ beforeAll(async () => {
     const last = parts.at(-1);
     const name = resolve(output, mode, ...parts, ...(!last || !last.includes('.') ? ['index.html'] : []));
     if (!existsSync(name)) return new Response('', {status: 404});
-    return new Response(Bun.file(name), {headers: {'cache-control': 'no-store'}});
+    const headers = {'cache-control': 'no-store'};
+    if (!name.endsWith('.html')) return new Response(Bun.file(name), {headers});
+    // The probes read the document's script. Documents that share a large development script load it from a file.
+    const html = inlineDevelopment(resolve(output, mode), readFileSync(name, 'utf8'));
+    return new Response(html, {headers: {...headers, 'content-type': 'text/html'}});
   }})]));
   browser = await cdpBrowser({needs: ['perf']});
 }, 240000);

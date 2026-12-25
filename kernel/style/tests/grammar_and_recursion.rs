@@ -106,6 +106,31 @@ fn line_height_pixel_strings_use_css_numbers_and_case_insensitive_units() {
     }
 }
 
+/// CSS Inline 3 §4.2: a percentage is one of the element's own font size, as `em` is a multiple.
+#[test]
+fn a_line_height_percentage_is_an_em() {
+    let set = |value| {
+        let mut style = StyleProps::default();
+        style.set_dynamic(StyleId::LineHeight, &value).unwrap();
+        style
+    };
+    let em = set(StyleValue::Text("1.5em".into()));
+    for value in [
+        StyleValue::Text(" 150% ".into()),
+        StyleValue::Percent(150.0),
+    ] {
+        assert_eq!(set(value), em);
+    }
+    for text in ["-1%", "1.%", "%", "1e40%", "150 %"] {
+        let value = StyleValue::Text(text.into());
+        let mut style = StyleProps::default();
+        assert!(
+            style.set_dynamic(StyleId::LineHeight, &value).is_err(),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn safe_area_keeps_the_native_region_and_alignment_bits() {
     let id = StyleId::SafeArea;

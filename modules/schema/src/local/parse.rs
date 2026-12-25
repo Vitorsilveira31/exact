@@ -124,11 +124,11 @@ fn view_member(
     view: &mut ViewDecl,
     text: &str,
     defaults: &mut BTreeMap<String, Value>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let (kind, raw) = text
         .split_once(' ')
         .ok_or("expected prop, event or command")?;
-    let name = match kind {
+    Ok(match kind {
         "prop" => {
             let (field, default) = raw
                 .split_once('=')
@@ -184,20 +184,7 @@ fn view_member(
             name.into()
         }
         _ => return Err(format!("unknown view member {kind}")),
-    };
-    if view
-        .props
-        .iter()
-        .map(|f| &f.name)
-        .chain(view.events.iter().map(|e| &e.name))
-        .chain(view.commands.iter().map(|c| &c.name))
-        .filter(|&n| n == &name)
-        .count()
-        != 1
-    {
-        return Err(format!("duplicate view member {name}"));
-    }
-    Ok(())
+    })
 }
 
 fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, String> {
@@ -339,17 +326,29 @@ pub(super) fn read(
     let mut push_line = None;
     let mut in_view = false;
     let mut names = BTreeSet::new();
-    for (i, raw) in lines.iter().enumerate().skip(start + 1) {
-        let line = raw.trim_end();
+    let mut rest = lines.iter().enumerate().skip(start + 1);
+    while let Some((i, raw)) = rest.next() {
+        let mut line = raw.trim_end().to_owned();
         if line.is_empty() || line.trim_start().starts_with("//") {
             continue;
+        }
+        // A prop has no argument list, and its default can hold a parenthesis.
+        let listed = !line.trim_start().starts_with("prop ");
+        while listed && line.matches('(').count() > line.matches(')').count() {
+            let Some((_, next)) = rest.next() else { break };
+            if !next.trim_start().starts_with("//") {
+                line = format!("{line} {}", next.trim());
+            }
         }
         let error = |e: String| format!("line {}: {e}", i + 1);
         let indent = line.len() - line.trim_start().len();
         if indent == 4 && in_view {
             let v = schema.views.last_mut().unwrap();
             let map = defaults.entry(v.name.clone()).or_default();
-            view_member(v, line.trim_start(), map).map_err(error)?;
+            let name = view_member(v, line.trim_start(), map).map_err(error)?;
+            if !names.insert(format!("{}.{name}", v.name)) {
+                return Err(error(format!("duplicate view member {name}")));
+            }
         } else if indent == 2 {
             let text = line.trim_start();
             in_view = text.starts_with("view ");

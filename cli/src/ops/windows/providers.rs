@@ -94,7 +94,7 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
-    if runner == api::Runner::Script && clang().is_none() {
+    if matches!(runner, api::Runner::Script | api::Runner::Web) && clang().is_none() {
         missing.push("LLVM's clang-cl for app.ts, with CC_x86_64_pc_windows_msvc=clang-cl set");
     }
     let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
@@ -167,6 +167,7 @@ pub(super) fn link(
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
     let (feature, variant) = match runner {
         api::Runner::Script => ("script", "Script"),
+        api::Runner::Web => ("web", "Web"),
         _ => ("standard", "Standard"),
     };
     let manifest = MANIFEST

@@ -2,8 +2,7 @@ import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 
 export function windowModeTests(publish, inBrowsers, fixtures) {
-  // Awaited: a release page of 48 elements or more keeps the styles of its first paint.
-  test.failing('window mode turns change only affected attributes and match the engine', async () => {
+  test('window mode turns change only affected attributes and match the engine', async () => {
     await publish('window_modes_publish_engine_readings');
     const { directory, server } = fixtures();
     await inBrowsers(async (browser, name) => {
@@ -451,9 +450,7 @@ export function windowModeTests(publish, inBrowsers, fixtures) {
 export function windowRepairTests(publish, inBrowsers, fixtures) {
   for (const scenario of ['dialog', 'nested', 'scheme', 'retirement', 'caret']) {
     const awaitingCaret = scenario === 'caret';
-    // Awaited: the refused `showModal` runs before the mode is written, so nothing is written back.
-    const run = scenario === 'dialog' ? test.failing : test;
-    run('window repair: ' + scenario + (awaitingCaret ? ' (awaited by the inherited-colour lane)' : ''), async () => {
+    test('window repair: ' + scenario + (awaitingCaret ? ' (awaited by the inherited-colour lane)' : ''), async () => {
       await publish('window_repair_publications');
       const { directory, server } = fixtures();
       const expected = await Bun.file(join(directory, 'window-repair-' + scenario + '.json')).json();
@@ -539,7 +536,7 @@ export function windowRepairTests(publish, inBrowsers, fixtures) {
             if (scenario === 'dialog') expect(actual).toMatchObject({
               popover: true, nativeRefusal: 'InvalidStateError', pinBefore: 'density=compact tone=strong',
               pinAfter: 'density=compact tone=strong', pinGap: expected, revisionDelta: dev ? 0 : null,
-              writes: 4, tuple: 'density=compact tone=soft', verdict: dev ? 'CommitRefused' : null,
+              writes: 0, tuple: 'density=compact tone=soft', verdict: dev ? 'CommitRefused' : null,
             });
             if (scenario === 'nested') expect(actual).toMatchObject({ focused: true, blurs: 1, path: '/detail', tuple: 'density=roomy', innerVerdict: dev ? 'CommitRefused' : null, verdict: dev ? 'Accepted' : null });
             if (scenario === 'retirement') expect(actual).toMatchObject({ persisted: false, tuple: 'density=compact', verdict: dev ? 'OwnerGone' : null });
@@ -623,10 +620,7 @@ export function windowRepairTests(publish, inBrowsers, fixtures) {
 
 export function windowOrderTests(publish, inBrowsers, fixtures) {
   for (const scenario of ['focus-paint', 'registry', 'focusout', 'nested-axes', 'authored-focus', 'literal-listener']) {
-    // Awaited, as the failing cases below: `showModal` moves the focus before the page has the new
-    // mode, and the action that the focus starts is lost.
-    const run = ['focus-paint', 'nested-axes', 'authored-focus'].includes(scenario) ? test.failing : test;
-    run('window order: ' + scenario, async () => {
+    test('window order: ' + scenario, async () => {
       const literal = scenario === 'literal-listener';
       await publish(literal ? 'window_cold_publications' : 'window_order_publications');
       const { server } = fixtures();
@@ -649,19 +643,20 @@ export function windowOrderTests(publish, inBrowsers, fixtures) {
               });
             }
             await page.goto(new URL(fixture + '-' + dev + '/', server.url).href);
-            const result = await page.evaluate(scenario => {
+            const result = await page.evaluate(async scenario => {
               const root = document.body, node = id => root.querySelector('[data-testid="' + id + '"]');
               const tuple = () => root.dataset.exactMode;
               const gap = () => getComputedStyle(node('reader')).rowGap;
               if (['focus-paint', 'nested-axes', 'authored-focus'].includes(scenario)) {
-                let during, focused = false;
+                let focused = false;
                 node('focus').addEventListener('focus', () => {
                   focused = true;
-                  during = gap();
                   if (scenario === 'nested-axes') node('tone').click();
                 });
                 node('flip').click();
-                return { focused, during, tuple: tuple(), gap: gap(), count: node('count').textContent };
+                const read = () => ({ focused, tuple: tuple(), gap: gap(), count: node('count').textContent });
+                // An action that the focus starts waits until the opening action is accepted.
+                return { opened: read(), frame: await new Promise(done => requestAnimationFrame(() => done(read()))) };
               }
               if (scenario === 'focusout') {
                 let events = 0;
@@ -694,12 +689,11 @@ export function windowOrderTests(publish, inBrowsers, fixtures) {
             }, scenario);
             console.log(name, dev ? 'development' : 'release', scenario, JSON.stringify(result), 'errors', errors);
             expect(errors).toEqual([]);
-            if (scenario === 'focus-paint') expect(result).toEqual({
-              focused: true, during: '8px', tuple: 'density=roomy tone=soft', gap: '8px', count: '0',
-            });
-            if (['nested-axes', 'authored-focus'].includes(scenario)) expect(result).toEqual({
-              focused: true, during: '8px', tuple: 'density=roomy tone=strong', gap: '8px', count: '1',
-            });
+            if (['focus-paint', 'nested-axes', 'authored-focus'].includes(scenario)) {
+              const opened = { focused: true, tuple: 'density=roomy tone=soft', gap: '8px', count: '0' };
+              const started = { ...opened, tuple: 'density=roomy tone=strong', count: '1' };
+              expect(result).toEqual({ opened, frame: scenario === 'focus-paint' ? opened : started });
+            }
             if (scenario === 'focusout') {
               expect(result).toMatchObject({ removed: true, tuple: 'density=roomy', gap: '8px' });
             }
@@ -813,14 +807,15 @@ export function windowWriteBackTests(publish, inBrowsers, fixtures) {
     });
   }, 120000);
 
-  test.failing('a late refusal restores a one-axis pin before the next frame', async () => {
+  test('a press whose dialog is open already writes no mode', async () => {
     await publish('window_order_publications');
     await inBrowsers(async (browser, engine) => {
       const failures = [];
       for (const dev of [false, true]) for (const seed of [false, true]) {
         const page = await browser.newPage();
         try {
-          if (seed) await seededPublication(page, 'if(!nodes)return;', "if(!nodes||word==='density=compact')return;");
+          const open = 'if(dialogCommands.length){';
+          if (seed) await seededPublication(page, open, 'publishMode(mode);' + open);
           await page.goto(new URL('window-order-one-axis-' + dev + '/', fixtures().server.url).href);
           const result = await page.evaluate(async () => {
             const root = document.body, node = id => root.querySelector('[data-testid="' + id + '"]');
@@ -851,22 +846,21 @@ export function windowWriteBackTests(publish, inBrowsers, fixtures) {
           });
           const compact = ['density=compact', 'density=compact', '4px'];
           const roomy = ['density=roomy', 'density=roomy', '8px'];
-          const before = [compact[0], roomy[0]];
-          const writes = word => [['root', word], ['pin', word]];
-          const refused = { state: compact, verdict: dev ? 'CommitRefused' : null, advance: dev ? 0 : null };
-          const assertLate = () => expect(result.late).toEqual({ ...refused, before: before.flatMap(writes) });
+          const refused = { state: compact, before: [], verdict: dev ? 'CommitRefused' : null, advance: dev ? 0 : null };
           console.log(engine, dev, 'one-axis refusal', seed, JSON.stringify(result));
           expect(result.errors).toEqual([]);
           expect(result.initial).toEqual(compact);
-          expect(result.early).toEqual({ ...refused, before: [] });
+          expect(result.early).toEqual(refused);
+          // The dialog opens before the page has the new mode, so there is nothing to take back.
+          const untouched = () => expect(result.late).toEqual(refused);
           if (seed) {
-            expect(result.late.state).toEqual([compact[0], roomy[1], '8px']);
-            expect(assertLate).toThrow();
-          } else {
-            assertLate();
-            expect(result.frameAfterRefusal).toEqual(compact);
-            expect(result.accepted).toEqual({ state: roomy, before: writes(compact[0]), verdict: dev ? 'Accepted' : null, advance: dev ? 1 : null });
+            expect(untouched).toThrow();
+            continue;
           }
+          untouched();
+          expect(result.frameAfterRefusal).toEqual(compact);
+          expect(result.accepted).toEqual({ state: roomy, before: [['root', compact[0]], ['pin', compact[0]]],
+            verdict: dev ? 'Accepted' : null, advance: dev ? 1 : null });
         } catch (error) {
           failures.push([dev, seed, error.stack].join(' '));
         } finally {
@@ -954,60 +948,58 @@ export function windowWriteBackTests(publish, inBrowsers, fixtures) {
     });
   }, 120000);
 
-  test.failing('two levels of focus turns preserve accepted axes and slot writes through an outer refusal', async () => {
+  test('actions that the focus of a dialog starts follow its action, and a refusal drops them', async () => {
     await publish('window_order_publications');
     await inBrowsers(async (browser, engine) => {
       const failures = [];
-      for (const dev of [false, true]) for (const seed of [false, true]) {
+      for (const dev of [false, true]) for (const [refused, seed] of [[false, false], [true, false], [true, true]]) {
         const page = await browser.newPage();
         try {
-          if (seed) await seededPublication(page, "modeTurn=mode.parent;if(mode.undo!==undefined", "modeTurn=undefined;if(mode.undo!==undefined");
+          const drop = 'dialogBusy=[];try{closeDialogs(_d);}catch{}';
+          if (seed) await seededPublication(page, drop, 'for(const body of dialogBusy)queueMicrotask(()=>turn(body));' + drop);
           await page.goto(new URL('window-order-depth-' + dev + '/', fixtures().server.url).href);
-          const result = await page.evaluate(() => {
+          const result = await page.evaluate(async refused => {
             const root = document.body, node = id => root.querySelector('[data-testid="' + id + '"]');
             const frame = () => root.sessionHost?.frame();
             const revision = frame()?.at.applied ?? null;
-            const trace = [];
-            node('focus').addEventListener('focus', () => {
-              trace.push(root.dataset.exactMode);
-              node('middle').click();
-            });
-            node('middle-focus').addEventListener('focus', () => {
-              trace.push(root.dataset.exactMode);
-              node('refuse').click();
-              trace.push(root.dataset.exactMode);
-              node('sibling').click();
-              trace.push(root.dataset.exactMode);
-            });
-            node('fail').showPopover();
-            node('flip').click();
             const read = () => ({
               tuple: root.dataset.exactMode, count: node('count').textContent,
               outside: node('outside').textContent,
               verdict: frame()?.verdict ?? null, advance: frame() ? frame().at.applied - revision : null,
             });
-            const settled = read();
+            const settled = () => new Promise(done => requestAnimationFrame(() => done(read())));
+            node('focus').addEventListener('focus', () => node('middle').click(), { once: true });
+            node('middle-focus').addEventListener('focus', () => {
+              node('refuse').click();
+              node('sibling').click();
+            }, { once: true });
+            // A dialog that shows as a popover refuses `showModal`, the last command of the action.
+            if (refused) node('fail').showPopover();
+            node('flip').click();
+            const opened = read(), first = await settled();
             node('sibling').click();
-            return { trace, settled, retry: read() };
-          });
-          const tuple = 'density=compact tone=strong emphasis=high';
-          const assertSettled = () => expect(result.settled).toEqual({
-            tuple, count: '2', outside: '0', verdict: dev ? 'CommitRefused' : null, advance: dev ? 2 : null,
-          });
-          console.log(engine, dev, 'nested refusal', seed, JSON.stringify(result));
-          if (seed) {
-            expect(result.settled.tuple).toBe('density=compact tone=strong emphasis=low');
-            expect(assertSettled).toThrow();
+            return { opened, first, next: await settled() };
+          }, refused);
+          console.log(engine, dev, 'dialog focus', refused, seed, JSON.stringify(result));
+          const state = (tuple, count, outside, verdict, advance) =>
+            ({ tuple, count, outside, verdict: dev ? verdict : null, advance: dev ? advance : null });
+          if (refused) {
+            const dropped = () => expect(result.first).toEqual(
+              state('density=compact tone=soft emphasis=low', '0', '0', 'CommitRefused', 0));
+            if (seed) {
+              expect(dropped).toThrow();
+              continue;
+            }
+            dropped();
+            expect(result.next).toEqual(state('density=compact tone=soft emphasis=high', '1', '0', 'Accepted', 1));
           } else {
-            expect(result.trace).toEqual([
-              'density=roomy tone=soft emphasis=low', 'density=roomy tone=strong emphasis=low',
-              'density=roomy tone=strong emphasis=low', 'density=roomy tone=strong emphasis=high',
-            ]);
-            assertSettled();
-            expect(result.retry).toEqual({ tuple, count: '3', outside: '0', verdict: dev ? 'Accepted' : null, advance: dev ? 3 : null });
+            const all = 'density=roomy tone=strong emphasis=high';
+            expect(result.opened).toEqual(state('density=roomy tone=soft emphasis=low', '0', '1', 'Accepted', 1));
+            expect(result.first).toEqual(state(all, '2', '1', 'Accepted', 3));
+            expect(result.next).toEqual(state(all, '3', '1', 'Accepted', 4));
           }
         } catch (error) {
-          failures.push([dev, seed, error.stack].join(' '));
+          failures.push([dev, refused, seed, error.stack].join(' '));
         } finally {
           await page.close();
         }

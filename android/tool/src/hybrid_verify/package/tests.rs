@@ -1275,10 +1275,18 @@ fn only_a_select_ships_its_menu() {
 fn only_a_field_selects_keyboard_motion() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let drag = r#"scroll keyboardDismissMode="on-drag" height=200:
+      text "Hello""#;
+    let chat = r#"column:
+      scroll keyboardDismissMode="on-drag" height=200:
+        text "Hello"
+      input value="" aria-label="Name""#;
     for (body, moves, scheme) in [
         (r#"text "Hello""#, false, false),
         (r#"text "Hello" color-scheme="dark""#, false, false),
         (r#"input value="" aria-label="Name""#, true, false),
+        (drag, false, false),
+        (chat, true, false),
         (
             r#"textarea aria-label="Note" color-scheme="dark""#,
             true,
@@ -1291,6 +1299,8 @@ fn only_a_field_selects_keyboard_motion() {
         let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(has("KeyboardMotionStub.kt"), !moves);
         assert_eq!(has("keyboard/KeyboardMotion.kt"), moves);
+        assert_eq!(has("KeyboardDismissalStub.kt"), body != chat);
+        assert_eq!(has("keyboard/KeyboardDismissal.kt"), body == chat);
         assert_eq!(has("FieldSchemeStub.kt"), !scheme);
         assert_eq!(has("fields/FieldScheme.kt"), scheme);
     }

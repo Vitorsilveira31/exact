@@ -1,0 +1,29 @@
+component App:
+  state loads = 0
+  state ready = false
+  state note = "data:text/html,<p>First%20note"
+  action loaded:
+    loads = loads + 1
+  action showReady:
+    ready = true
+  action replace:
+    note = "data:text/html;base64,PHA+U2Vjb25kIG5vdGU="
+  action spoil:
+    note = "https://example.com/"
+  view:
+    column position="relative":
+      scroll id="page" height=300 gap=10 align-items="start":
+        text "Before"
+        iframe src="pages/terms.html" sandbox="" load=showReady width=200 aria-label="Terms" testId="terms" border="1px solid #000"
+        text "After"
+        if ready:
+          text "Terms are ready"
+        iframe src=note sandbox="" load=loaded width=300 height=120 testId="note"
+        text `Notes ${loads}`
+        box height=600
+      column position="absolute" top=60 left=150 gap=4:
+        button "Replace" press=replace testId="replace"
+        button "Spoil" press=spoil testId="spoil"
+        button "Ask" command="show-modal" commandfor="ask" testId="ask-button"
+      dialog id="ask" aria-label="Sure?":
+        button "Yes" command="close" commandfor="ask" testId="yes"

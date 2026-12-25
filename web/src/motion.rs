@@ -219,6 +219,7 @@ impl Motion {
         let mut script = include_str!("closing-exit.js").to_owned();
         for (choice, selected) in [
             ("dialog", self.closes_dialogs()),
+            ("named", self.closing.values().any(|c| c.named)),
             ("popover", self.closing.values().any(|c| c.popover)),
         ] {
             script = crate::routes::select_template(&script, choice, selected);
@@ -398,6 +399,7 @@ struct Closing {
     binding: exact_plan::BindingsId,
     dialog: bool,
     popover: bool,
+    named: bool,
     /// The number of the exit that each authored value selects.
     texts: BTreeMap<String, usize>,
     exits: Vec<ClosingExit>,
@@ -424,6 +426,7 @@ impl Closing {
             binding,
             dialog,
             popover,
+            named: crate::projection::props::has_prop(plan, site, PropId::PositionAnchor),
             texts: BTreeMap::new(),
             exits: Vec::new(),
             names: BTreeSet::new(),

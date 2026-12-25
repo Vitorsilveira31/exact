@@ -202,6 +202,7 @@ mod visual;
 mod vocab;
 mod wakelock;
 mod warnings;
+mod warnings_button_stacks;
 mod warnings_plain_field;
 mod warnings_role_keys;
 mod warnings_screens;

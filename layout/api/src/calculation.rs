@@ -1,7 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::{CalcExpression, CalcId, CalcTable, LayoutUnit};
+use crate::{incremental::bits, CalcExpression, CalcId, CalcTable, LayoutUnit};
 
 /// A length expression is linear or a bounded calculation tree (CSS Values 4 §10.2).
 /// It is built by a style adapter and stored with `CalcTable::insert_value`.
@@ -264,12 +264,16 @@ impl CalcTable {
         }
     }
 
-    /// The entry that holds these expressions bit for bit.
-    pub(crate) fn find(&self, entries: &[CalcExpression]) -> Option<CalcId> {
-        let bits = |e: &CalcExpression| (e.px.to_bits(), e.fraction.to_bits(), e.percent);
-        let same = |w: &[CalcExpression]| w.iter().map(bits).eq(entries.iter().map(bits));
-        let at = self.expressions.windows(entries.len()).position(same)?;
-        Some(CalcId(at as u32))
+    /// The first entry equal bit for bit to `added`, the calculation last stored, which is
+    /// dropped if an earlier one is.
+    pub(crate) fn find(&mut self, added: CalcId) -> CalcId {
+        let (stored, value) = self.expressions.split_at(added.0 as usize);
+        let same = |w: &[CalcExpression]| w.iter().map(bits).eq(value.iter().map(bits));
+        let Some(at) = stored.windows(value.len()).position(same) else {
+            return added;
+        };
+        self.expressions.truncate(added.0 as usize);
+        CalcId(at as u32)
     }
 
     // A released edge refers to the original comparison, even at MAX_NODES.
@@ -294,14 +298,13 @@ impl CalcTable {
                 ..Default::default()
             },
         ];
-        self.find(&sum).unwrap_or_else(|| {
-            let id = self.next_id();
-            self.expressions.extend(sum);
-            id
-        })
+        let id = self.next_id();
+        self.expressions.extend(sum);
+        id
     }
 
-    fn adjustment(&self, id: CalcId) -> (CalcId, f64, f64) {
+    /// The comparison `id` adjusts, or itself, with the pixels added to it and its floor.
+    pub(crate) fn adjustment(&self, id: CalcId) -> (CalcId, f64, f64) {
         let entry = self.get(id);
         if entry.fraction == f64::NEG_INFINITY && is_header(entry) {
             let adjustment = self.expressions[id.0 as usize + 1];

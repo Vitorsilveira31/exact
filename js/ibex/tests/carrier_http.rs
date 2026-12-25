@@ -468,3 +468,105 @@ fn a_stream_owns_the_task_and_reports_a_lost_reply_after_partial_data() {
     drop(response);
     assert!(live.upgrade().is_none());
 }
+
+#[test]
+fn seeded_actor_shares_one_fetch_and_rejects_late_replies() {
+    use exact_js_api::ExecutionMode;
+    use exact_js_ibex::IbexActorRuntime;
+    let mut plan = PlanBuilder::new(0, 0);
+    let text = plan.primitive(TypeKind::String);
+    plan.source("session", &[text], text);
+    let source = r#"import { fetch } from "exact:http";
+let rotation, count = 0;
+try { fetch("https://api.example.test/open", {}); } catch {}
+async function rotate(url) {
+    const headers = {Authorization:"Bearer demo"};
+    const r = await fetch(url, {method:"POST", headers, body:new Uint8Array([0,255])});
+    return [++count, r.status, r.headers["content-type"], new Uint8Array(r.body)[255]].join("/");
+}
+async function session(url) {
+    if (url === "overlap") {
+        try { await rotate("https://api.example.test/blob"); return "sent"; }
+        catch (e) { return e.message; }
+    }
+    if (!rotation) rotation = rotate(url).finally(() => { rotation = undefined; });
+    try { return await rotation; } catch (e) { return e.reason || e.message; }
+}
+export { session };"#;
+    let range = source.rfind("export").unwrap()..source.len();
+    let names = [("session".into(), "session".into())];
+    let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &names)
+        .unwrap()
+        .with_http();
+    let code = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
+    let transport = Arc::new(Recorded::default());
+    let app = IbexAppCarrier::from_plan(plan.finish().unwrap(), code.bytes, Default::default())
+        .unwrap()
+        .with_http_transport(transport.clone())
+        .unwrap();
+    let mut actor =
+        IbexActorRuntime::new(Default::default(), 0, ExecutionMode::StatefulActor, []).unwrap();
+    actor.enable_http();
+    let start = |actor: &mut IbexActorRuntime, url: &str| {
+        let args = Value::list(vec![Value::str(url)]).to_bytes();
+        actor
+            .start_local_call(&actor.instance(), &app, "session", &args)
+            .unwrap()
+    };
+    let allowed = "https://api.example.test/blob";
+    let first = start(&mut actor, allowed);
+    let pending = actor.take_fetch().unwrap();
+    let second = start(&mut actor, allowed);
+    assert!(actor.take_replies().is_empty());
+    let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
+    let overlap = start(&mut actor, "overlap");
+    assert_eq!(
+        actor.take_replies(),
+        [(
+            overlap,
+            answer("Await the pending actor fetch before starting another")
+        )]
+    );
+    assert!(actor.take_fetch().is_none());
+    actor.complete_fetch(pending.send(transport.clone()));
+    let ok = answer("1/201/application/octet-stream/255");
+    assert_eq!(
+        actor.take_replies(),
+        [(first, ok.clone()), (second, ok.clone())]
+    );
+    {
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].body, [0, 255]);
+        assert_eq!(
+            requests[0].headers,
+            [("Authorization".into(), "Bearer demo".into())]
+        );
+    }
+    let denied = start(&mut actor, "https://outside.example.test");
+    actor.complete_fetch(actor.take_fetch().unwrap().send(transport.clone()));
+    assert_eq!(actor.take_replies(), [(denied, answer("outside_grant"))]);
+    assert_eq!(transport.resolutions.lock().unwrap().len(), 1);
+
+    let next = start(&mut actor, allowed);
+    actor.complete_fetch(actor.take_fetch().unwrap().send(transport.clone()));
+    assert_eq!(
+        actor.take_replies(),
+        [(next, answer("2/201/application/octet-stream/255"))]
+    );
+
+    start(&mut actor, allowed);
+    let late = actor.take_fetch().unwrap().send(transport.clone());
+    actor.retire();
+    assert!(matches!(
+        actor.take_replies().as_slice(),
+        [(_, Reply::Called(Err(_)))]
+    ));
+    let fresh = start(&mut actor, allowed);
+    actor.complete_fetch(late);
+    assert!(actor.take_replies().is_empty());
+    actor.complete_fetch(actor.take_fetch().unwrap().send(transport));
+    assert_eq!(actor.take_replies(), [(fresh, ok)]);
+}

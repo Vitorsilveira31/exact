@@ -1,6 +1,6 @@
 //! Compare keys sent during wrapping with the same keys on painted rows.
 #[path = "../../../tests/desktop/isolated.rs"]
-mod isolated;
+pub(super) mod isolated;
 #[path = "../../../tests/field/readback.rs"]
 mod readback;
 use super::*;

@@ -144,6 +144,10 @@ public enum ModuleCallError: Error, Sendable, Equatable {
   case declaredRefusal(reason: String)
   case grantDenied(capability: String)
   case custom(code: String, message: String)
+
+  /// A call that shows its own screen came without a person's press, key or choice.
+  public static let presentationRefused = declaredRefusal(
+    reason: "Presentation needs a foreground user action")
 }
 
 /// Base protocol implemented by every generated capability slice (LLP 1172.008 E1, E3, E9).

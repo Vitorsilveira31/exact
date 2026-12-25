@@ -1,0 +1,6 @@
+type DeckPage = { rows: string[], count: int }
+module:
+  async add(row: string) -> unit
+  async stop() -> unit
+  stream observations: string latest-value
+  stream observeDeck(deck: string, search: string): DeckPage latest-value

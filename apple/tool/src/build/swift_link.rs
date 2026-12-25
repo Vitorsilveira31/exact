@@ -1,8 +1,8 @@
 //! Swift compiler invocation assembly, linker flags, and executable verification
 //! helpers extracted from `build.rs`.
 use super::*;
-use exact_core_plan::{handles, BindingKey};
-use exact_plan::Plan;
+use exact_core_plan::{handles, BindingKey, Mounts};
+use exact_plan::{NodesRow, Plan};
 use exact_schema::StyleId::{FontFamily, FontSize, LineHeight, TextBoxTrim};
 
 mod macos_release;
@@ -152,20 +152,33 @@ pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reload
 }
 
 // The system face fits in 1.2 em. A named face can supply different metrics at
-// runtime. A pixel height inherited by a child can meet a different font size.
-fn needs_ink_edges(plan: &Plan) -> bool {
+// runtime. A length inherited by a child, or by a run of a text with a size of its own, can meet a
+// different font size.
+fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     use exact_core_link::parse_style;
-    use exact_core_plan::StyleValue::{Auto, Factor, Length};
+    use exact_core_plan::StyleValue::{Auto, Em, Factor, Length};
     use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
+    let is_text = |node: &NodesRow| node.node_type == exact_schema::NodeType::Text as u8;
+    let sized_run = plan.nodes.iter().any(|node| {
+        let inside_text = || {
+            mounts
+                .ancestors(&node)
+                .iter()
+                .any(|&id| is_text(&plan.node(id)))
+        };
+        is_text(&node) && node_bindings(plan, &node).any(|b| b.is_style(FontSize)) && inside_text()
+    });
     let custom = plan.bindings.iter().any(|b| b.is_style(FontFamily));
     let fits = |ratio: f32| (!custom && ratio >= 1.2).then_some(());
     plan.nodes.iter().any(|node| {
+        let keeps = is_text(&node) && !sized_run;
         let styles = |id| node_bindings(plan, &node).filter(move |b| b.is_style(id));
         styles(LineHeight).any(|b| {
             binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
                 Set(Auto) => Some(()),
                 Set(Factor(bits)) => fits(f32::from_bits(bits)),
-                Set(Length(height)) if node.node_type == exact_schema::NodeType::Text as u8 => {
+                Set(Em(bits)) if keeps => fits(f32::from_bits(bits)),
+                Set(Length(height)) if keeps => {
                     let mut sizes = styles(FontSize);
                     let size = sizes.next()?;
                     let value = literal_value(plan, &size)?;
@@ -193,6 +206,8 @@ pub(super) fn text_sources(
         let measuring = ["TextStyle", "TextMeasurement", "FittingWidth", sizing];
         sources.group("swift", &measuring);
     }
+    let mut cache = Default::default();
+    let mounts = Mounts::new(plan, &mut cache);
     if typography {
         let markdown = reloadable || selection::markdown_labels(plan);
         let trim = reloadable || plan.bindings.iter().any(|b| b.is_style(TextBoxTrim));
@@ -202,12 +217,13 @@ pub(super) fn text_sources(
         if exact_core_plan::atom_faces(plan) {
             sources.group("fonts", &["AtomPill", "AtomText"]);
         }
-        sources.swift(reloadable || needs_ink_edges(plan), "fonts/LineHeight");
+        sources.swift(
+            reloadable || needs_ink_edges(plan, &mounts),
+            "fonts/LineHeight",
+        );
         sources.swift(trim, "swift/TextBox");
     }
     let inline = reloadable || exact_core_link::plan_uses_inline_controls(plan);
-    let mut cache = Default::default();
-    let mounts = exact_core_plan::Mounts::new(plan, &mut cache);
     let text = exact_schema::NodeType::Text as u8;
     let standalone = reloadable
         || plan.nodes.iter().any(|node| {
@@ -219,8 +235,10 @@ pub(super) fn text_sources(
                     .all(|&id| plan.node(id).node_type != text)
         });
     sources.swift(standalone, "controls/TextControl");
-    if inline {
-        sources.push(root().join("apple/selection/InlineControls.swift"));
+    let pills = reloadable || selection::appkit::inline_pills(plan);
+    sources.swift(pills, "fonts/InlinePill");
+    sources.swift(inline, "selection/InlineControls");
+    if inline || pills {
         link_label_layout(sources);
     }
     (inline, standalone)
@@ -393,7 +411,8 @@ pub(super) fn select_opt_in_hosts(
     sources.swift(hooks.file_picker, "swift/FilePicker");
     sources.swift(hooks.date_picker.any(), "scene/PickerValue");
     sources.swift(hooks.date_picker.day, "swift/DatePicker");
-    sources.swift(hooks.date_picker.time, "swift/TimePicker");
+    sources.swift(hooks.date_picker.wall_time(), "swift/TimePicker");
+    sources.swift(hooks.date_picker.date_time, "swift/DateTimePicker");
     sources.swift(
         button || hooks.material || (hooks.radio_segments && hooks.window_tint),
         "glass/ButtonConfiguration",
@@ -1209,7 +1228,8 @@ fn link_and_finalize(
         hooks.switch_control, "a switch", "Switch.swift and SwitchSurround.swift" => ["SceneSwitch", "SwitchSurround", "SwitchHolder"];
         hooks.file_picker, "file inputs", "FilePicker.swift" => ["SceneFilePicker"];
         hooks.date_picker.day, "date inputs", "DatePicker.swift" => ["SceneDatePicker"];
-        hooks.date_picker.time, "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
+        hooks.date_picker.wall_time(), "time inputs", "TimePicker.swift" => ["SceneTimePicker"];
+        hooks.date_picker.date_time, "date and time inputs", "DateTimePicker.swift" => ["SceneDateTimePicker"];
         hooks.video, "video", "VideoView.swift and AVFoundation" => ["SceneVideoView", "AVQueuePlayer", "AVPlayerLooper"];
         hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.packages.picked_files, "images, video, audio or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.native_views, "native views", "NativeViewHost.swift" => ["NativeViewHost", "SceneNativeViewContainer"];

@@ -482,13 +482,9 @@ fn check_report(
             Err(errors) => {
                 report.diagnostics.retain(|d| d.error.is_warning());
                 report.ok = false;
-                report.diagnostics.extend(errors.into_iter().map(|error| {
-                    contract::CheckDiagnostic {
-                        error,
-                        hole: None,
-                        fixes: Vec::new(),
-                    }
-                }));
+                report
+                    .diagnostics
+                    .extend(errors.into_iter().map(Into::into));
                 None
             }
         }?;
@@ -503,6 +499,7 @@ fn check_report(
         }
         Some((host, plan, map, is_origin))
     });
+    session.add_target_warnings(&path, report);
     let mut holes = Vec::new();
     let mut unmapped = Vec::new();
     let mut activities = None;

@@ -53,6 +53,30 @@ struct Probe {
     }
   }
 
+  /// The table of `title_insets` in engine/core-layout/src/flush.rs.
+  static func checkTitleInsets() {
+    let sizes: [(UIContentSizeCategory, CGFloat, CGFloat)] = [
+      (.extraSmall, 14, 12), (.large, 17, 12), (.extraExtraExtraLarge, 23, 12),
+      (.accessibilityMedium, 28, 14), (.accessibilityLarge, 33, 16),
+      (.accessibilityExtraLarge, 40, 18), (.accessibilityExtraExtraLarge, 47, 20),
+      (.accessibilityExtraExtraExtraLarge, 53, 22),
+    ]
+    for (category, body, side) in sizes {
+      let button = UIButton(type: .system)
+      button.traitOverrides.preferredContentSizeCategory = category
+      button.updateTraitsIfNeeded()
+      let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: button.traitCollection)
+      precondition(font.pointSize == body, "\(category.rawValue): \(font.pointSize)")
+      for style in UInt32(1)...12 {
+        button.configuration = reference(ButtonFace(style: style, size: 3))
+        button.configuration!.title = "Go"
+        button.layoutIfNeeded()
+        let insets = button.configuration!.contentInsets
+        precondition(insets.leading == side && insets.trailing == side, "\(category.rawValue)")
+      }
+    }
+  }
+
   static func main() async {
     let toggle = UIButton(type: .system)
     toggle.setTitle("Indicators automatic", for: .normal)
@@ -71,6 +95,7 @@ struct Probe {
     precondition(toggle.titleLabel?.text == "Indicators fixed", "stale title after a tap")
 
     checkButtonStartup()
+    checkTitleInsets()
     let scale = UIScreen.main.scale
     let faces = Set(
       (UInt32(1)...12).flatMap { style in

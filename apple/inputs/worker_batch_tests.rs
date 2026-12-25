@@ -493,3 +493,38 @@ component App:
         assert!(!exact_worker_app_modules_live(raw, ticket));
     }
 }
+
+#[cfg(exact_mac_modules)]
+#[test]
+fn a_reader_that_joins_a_stream_shows_its_latest_value_without_another_event() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use modules::exact_worker_app_modules_publish;
+
+    let source = r#"
+component App:
+  resource reading = weight() as shape number else empty()
+  resource second = weight() when reading > 6 as shape number else empty()
+  view:
+    text `${reading} and ${second}`
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let stream = r#"{"stream":{"kind":"latest-value"}}"#;
+    let name = ("scale", "local/scale");
+    plan.module(SourcesId(0), name, "weight", false, true, "", "", stream);
+    let bytes = plan.finish().unwrap().encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&bytes, 214, 16.));
+        let raw = guard.0;
+        let wake = attach_wake(raw);
+        wait_revision(raw, &wake);
+        let (body, mut take) = (b"7", false);
+        assert!(exact_worker_app_modules_publish(
+            raw,
+            1,
+            body.as_ptr(),
+            body.len(),
+            &mut take
+        ));
+        assert_eq!(revision_texts(&wait_revision(raw, &wake)), ["7 and 7"]);
+    }
+}

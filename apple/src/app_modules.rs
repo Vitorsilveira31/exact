@@ -208,6 +208,8 @@ impl Pending<Ticket> {
 
     pub fn collect(&mut self, engine: &mut CoreEngine, activated: bool) -> Vec<Notice> {
         let mut changes = Vec::new();
+        // Taking the calls can replace the call of a shared stream.
+        let calls = engine.take_module_calls(activated);
         self.live.retain(|ticket, request| {
             let live = live(engine, &request.capability, request.complete.as_ref());
             if !live {
@@ -216,7 +218,7 @@ impl Pending<Ticket> {
             live
         });
         let mut ready: Vec<(_, _, _, Option<Completion>, _, _)> = Vec::new();
-        for (call, activated, origin) in engine.take_module_calls(activated) {
+        for (call, activated, origin) in calls {
             let plan = engine.plan();
             let Some(row) = plan
                 .module_named(&call.source)
@@ -402,6 +404,26 @@ pub unsafe extern "C" fn exact_app_modules_settled(raw: *mut c_void) -> bool {
         .modules
         .as_ref()
         .is_none_or(|pending| pending.live.values().all(|call| call.stream))
+}
+
+/// The action whose input issued a live call, or null for a timer, a task or a reply. Only a
+/// development archive knows it.
+///
+/// # Safety
+/// The caller exclusively owns this live session. The name stays readable until the next call.
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_modules_issuer(
+    raw: *mut c_void,
+    ticket: u64,
+    length: &mut usize,
+) -> *const u8 {
+    let name = raw.cast::<Session>().as_ref().and_then(|session| {
+        let request = session.modules.as_ref()?.live.get(&ticket)?;
+        let loaded = session.engine.as_ref()?;
+        loaded.engine.issuer(&request.capability)
+    });
+    *length = name.map_or(0, str::len);
+    name.map_or(std::ptr::null(), str::as_ptr)
 }
 
 unsafe fn update_modules(

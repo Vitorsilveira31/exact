@@ -125,7 +125,7 @@ pub fn compile_app_plan(app_dir: &Path) -> Result<(Plan, Vec<u8>), String> {
 // Keep the operation in errors from the shared Apple tool, including its full diagnostic.
 macro_rules! apple_tool {
     ($action:literal => $call:expr) => {
-        $call.map_err(|e| format!("{}: {e:?}", $action))?
+        $call.map_err(|e| format!("{}: {e}", $action))?
     };
 }
 
@@ -828,27 +828,15 @@ fn build_compiled(
         crate::links::emit_with_updates(&selected, delivery_json.is_some(), ibc.is_some(), framed);
     links_h.push_str(&delivery_header);
 
-    // Shared Rust and Swift builds have disjoint outputs and can run together.
-    enum Archive {
-        Built(PathBuf),
-        Shared {
-            core: PathBuf,
-            links: Option<String>,
-        },
-    }
-    let build_archive = |work: &Path, selected: &SelectedPlan, links: Option<String>| {
-        prebuilt::archive(work, stage_root, selected, links.as_deref(), release)
-    };
-    let mut layers = None;
-    let archive = if let Some(envelope) = origin {
+    let (mut layers, mut links_source) = (None, None);
+    let origin_archive = if let Some(envelope) = origin {
         let (archive, header, swift) = apple_tool!("build macOS Origin staticlib" =>
             build_origin(&work_dir, envelope, selected.clock, &selected.archive_plan));
         links_h.push_str(&header);
         links_swift.push_str("\n// Origin link registry\n");
         links_swift.push_str(&swift.replace("import AppKit\n", ""));
-        Archive::Built(archive)
+        Some(archive)
     } else {
-        let mut links_source = None;
         if !dynamic {
             match selected.core_links(plan) {
                 Ok(links) => links_source = Some(links),
@@ -866,17 +854,12 @@ fn build_compiled(
             let key = recipe.join(" ") + &config.minimum_os;
             layers = publish::native_workspace(&root(), output, &key);
         }
-        if let Some((core, _, _)) = &layers {
+        if layers.is_some() {
             if let Some(package) = &mut selected.archive_plan.mac_store_package {
                 package.local_target(&work_dir);
             }
-            Archive::Shared {
-                core: core.clone(),
-                links: links_source,
-            }
-        } else {
-            Archive::Built(build_archive(&work_dir, &selected, links_source)?)
         }
+        None
     };
 
     let local_work = work_dir;
@@ -941,14 +924,30 @@ fn build_compiled(
     let cache_help = reuse_host.then_some(help.as_str());
     let mut attach =
         || packages.attach_swift(&ctx, &mut swift_sources, cache_help, options.release);
-    let (archive, package_links) = match archive {
-        Archive::Built(path) => (path, attach()?),
-        Archive::Shared { core, links } => std::thread::scope(|scope| {
-            let rust = scope.spawn(|| build_archive(&core, &selected, links));
+    let core = layers.as_ref().map_or(&local_work, |(core, _, _)| core);
+    let build = || match origin_archive {
+        Some(archive) => Ok(archive),
+        None => prebuilt::archive(
+            core,
+            stage_root,
+            &selected,
+            links_source.as_deref(),
+            release,
+        ),
+    };
+    // A shared slot that has built an archive holds more than the Swift imports.
+    let warm = layers.is_some() && fs::read_dir(core).is_ok_and(|slot| slot.count() > 1);
+    let (archive, package_links) = if warm {
+        std::thread::scope(|scope| {
+            let rust = scope.spawn(build);
             let swift = attach();
             let archive = rust.join().map_err(|_| "macOS archive build panicked")??;
             Ok::<_, String>((archive, swift?))
-        })?,
+        })?
+    } else {
+        // The first archive takes minutes. An error in the app's Swift takes seconds.
+        let swift = attach()?;
+        (build()?, swift)
     };
     let mut swift_args = driver.clone();
     swift_args.extend_from_slice(&clipboard_args);

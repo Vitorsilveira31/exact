@@ -2,6 +2,9 @@
 //! A separate UIA client queries only this test's password window.
 #[path = "field/desktop.rs"]
 mod desktop;
+#[allow(dead_code)]
+#[path = "desktop/process.rs"]
+mod process;
 
 use desktop::{pixels, send, show, window};
 use display::Host;
@@ -12,8 +15,6 @@ use exact_windows_editor::{
 use exact_windows_password::{Element, Focus, Password};
 use std::{
     cell::Cell,
-    os::windows::io::AsRawHandle,
-    process::Command,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -21,7 +22,7 @@ use windows::{
     core::Result,
     Win32::{
         Foundation::*,
-        System::{Com::*, DataExchange::GetClipboardSequenceNumber, Variant::VT_BSTR},
+        System::{Com::*, Threading::*, Variant::VT_BSTR},
         UI::{
             Accessibility::*,
             Input::{Ime::*, KeyboardAndMouse::*},
@@ -31,7 +32,7 @@ use windows::{
         },
     },
 };
-use windows_core::{implement, w, Interface};
+use windows_core::{implement, w, Interface, HSTRING};
 
 #[implement(ITfEditSession)]
 struct Reader {
@@ -139,7 +140,7 @@ fn read_from_client(target: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_client(hwnd: HWND) {
+fn check_client(hwnd: HWND, desktop: &HSTRING) {
     let native = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),
@@ -163,21 +164,18 @@ fn check_client(hwnd: HWND) {
         hwnd.0 as usize,
         native.0 as usize
     );
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--ignored", "--exact", TEST, "--nocapture"])
-        .env(CLIENT, target)
-        .spawn()
-        .unwrap();
-    let handle = HANDLE(child.as_raw_handle());
+    let program = std::env::current_exe().unwrap();
+    let arguments = format!("--ignored --exact {TEST} --nocapture");
+    let variables = Some(&[(CLIENT, target.as_str())][..]);
+    // Windows delivers messages only between threads of one desktop.
+    let (child, _) = unsafe {
+        process::start_with(desktop, program.to_str().unwrap(), &arguments, variables).unwrap()
+    };
     let deadline = Instant::now() + Duration::from_secs(12);
-    while child.try_wait().unwrap().is_none() {
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("the UIA client timed out");
-        }
+    while unsafe { WaitForSingleObject(*child.0, 0) } == WAIT_TIMEOUT {
+        assert!(Instant::now() < deadline, "the UIA client timed out");
         unsafe {
-            MsgWaitForMultipleObjectsEx(Some(&[handle]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            MsgWaitForMultipleObjectsEx(Some(&[*child.0]), 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             let mut msg = MSG::default();
             if PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 let _ = TranslateMessage(&msg);
@@ -185,10 +183,12 @@ fn check_client(hwnd: HWND) {
             }
         }
     }
+    let mut code = 0;
     unsafe {
         DestroyWindow(native).unwrap();
+        GetExitCodeProcess(*child.0, &mut code).unwrap();
     }
-    assert!(child.wait().unwrap().success());
+    assert_eq!(code, 0);
 }
 
 unsafe extern "system" fn dispatch(
@@ -284,7 +284,7 @@ fn interrupt_services(
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "requires a signed-in Windows session with TSF"]
 fn password_is_private_and_ordinary_input_returns() -> Result<()> {
     if let Ok(target) = std::env::var(CLIENT) {
         return read_from_client(&target);
@@ -387,14 +387,14 @@ fn password_is_private_and_ordinary_input_returns() -> Result<()> {
         host.frame().unwrap();
         assert!(host.field_text(node) == "a\u{301}🦊東");
         assert!(ordinary.take_edits().is_empty());
-        check_client(hwnd);
+        check_client(hwnd, window.1.as_ref().unwrap().as_ref());
         password.select(0..value.len()).unwrap();
         unsafe {
-            let sequence = GetClipboardSequenceNumber();
+            // The field answers these itself, so none reaches a window that has a clipboard.
             for msg in [WM_COPY, WM_CUT, WM_UNDO] {
-                assert_eq!(SendMessageW(hwnd, msg, None, None).0, 0);
+                let answer = mounted.1.message(msg, WPARAM(0), LPARAM(0));
+                assert_eq!(answer, Some(LRESULT(0)));
             }
-            assert_eq!(GetClipboardSequenceNumber(), sequence);
             assert!(ImmGetContext(hwnd).is_invalid());
             verify_disabled(&thread.GetFocus()?, binding.client())?;
         }

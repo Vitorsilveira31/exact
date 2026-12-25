@@ -74,9 +74,10 @@ final class SessionView {
     events.append(value.isEmpty ? "\(kind)" : "\(kind) \(value)")
     return events.count <= acceptedEvents
   }
-  func runPosted(shown: Bool) {
+  func runPosted(shown: Bool, activation: Bool) {
     turns += 1
     precondition(shown && (events == ["filecancel"] || events.count == 2))
+    precondition(activation == (events.count == 2))
   }
 }
 
@@ -219,7 +220,7 @@ final class SessionView {
     await wait { self.owner.presentedViewController == nil }
     empty()
     let (suggestion, _, done) = await openTime()
-    let minute = PickerValue.display(suggestion.date, isTime: true)!
+    let minute = PickerValue.display(suggestion.date, .time)!
     scene.header.revision += 3
     scene.authority = NSObject()
     update("")
@@ -279,6 +280,69 @@ final class SessionView {
     time.removeFromSuperview()
     tap(detached)
     precondition(host.events.isEmpty)
+  }
+  func checkDateTime() async {
+    let field = SceneDateTimePicker()
+    field.frame = picker.frame
+    field.tag = 9
+    host.views[9] = field
+    owner.view.addSubview(field)
+    host.events.removeAll()
+    // 2027-01-08T23:30 to 2027-01-09T01:00.
+    let start = 29_990_850.0 * 60
+    scene.limits = .init(flags: 24 | 1410 << 10 | 60 << 21, min: 20826, max: 20827)
+    func update(_ text: String) {
+      scene.day = text
+      field.apply(host, 9)
+      field.layoutIfNeeded()
+    }
+    func open() async -> (UIDatePicker, UIBarButtonItem) {
+      await wait { self.owner.presentedViewController == nil }
+      host.timeAuthority = scene.authority
+      field.sendActions(for: .primaryActionTriggered)
+      await wait {
+        self.owner.presentedViewController?.view.window != nil
+          && self.owner.presentedViewController?.isBeingPresented == false
+      }
+      let page = (owner.presentedViewController as! UINavigationController).topViewController!
+      let panel = page.navigationController!.view!
+      if panel.bounds.height > owner.view.bounds.height * 0.7 { report("The sheet leaves space") }
+      let picker = page.view.subviews.first { $0 is UIDatePicker } as! UIDatePicker
+      precondition(
+        picker.datePickerMode == .dateAndTime && picker.preferredDatePickerStyle == .inline)
+      precondition(picker.timeZone == .gmt)
+      precondition(picker.minimumDate?.timeIntervalSince1970 == start)
+      precondition(picker.maximumDate?.timeIntervalSince1970 == start + 5400)
+      return (picker, page.navigationItem.rightBarButtonItem!)
+    }
+    func tap(_ item: UIBarButtonItem) {
+      UIApplication.shared.sendAction(item.action!, to: item.target, from: item, for: nil)
+    }
+    update("")
+    precondition(field.configuration?.title == nil && field.configuration?.image != nil)
+    let (_, suggestion) = await open()
+    tap(suggestion)
+    precondition(
+      host.events == ["controlinput 2027-01-08T23:30", "controlchange 2027-01-08T23:30"])
+    host.events.removeAll()
+    update("2027-01-08T23:45")
+    let title = field.configuration?.title
+    precondition(title?.contains("2027") == true && field.accessibilityValue == title)
+    let (_, replaced) = await open()
+    update("2027-01-09T00:15")
+    await wait { self.owner.presentedViewController == nil }
+    tap(replaced)
+    precondition(host.events.isEmpty)
+    let (picker, done) = await open()
+    precondition(picker.date.timeIntervalSince1970 == start + 2700)
+    picker.setDate(Date(timeIntervalSince1970: start + 3600), animated: false)
+    picker.sendActions(for: .valueChanged)
+    tap(done)
+    precondition(
+      host.events == ["controlinput 2027-01-09T00:30", "controlchange 2027-01-09T00:30"])
+    host.events.removeAll()
+    field.removeFromSuperview()
+    scene.limits = nil
   }
   func checkFiles() async throws {
     scene.day = ".zip"
@@ -449,6 +513,7 @@ final class SessionView {
     if !CommandLine.arguments.contains("--files-only") {
       await checkCalendar()
       await checkTime()
+      await checkDateTime()
     }
     try! await checkFiles()
     report("Calendar checks passed")
@@ -457,7 +522,7 @@ final class SessionView {
     let cal = Calendar(identifier: .gregorian)
     let now = Date()
     let today = cal.dateComponents([.year, .month, .day], from: now)
-    let label = PickerValue.display(now, isTime: false)!
+    let label = PickerValue.display(now, .day)!
     update("")
     precondition(picker.configuration?.title == nil && picker.accessibilityValue == nil)
     let first = await open()

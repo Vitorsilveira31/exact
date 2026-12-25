@@ -146,7 +146,8 @@ impl Page {
             tree.insert(Some(plain), sized(3., 4.));
         }
         let rows = leaves.iter().map(|&l| tree.parent(l).unwrap()).collect();
-        let job = LayoutReleases::default().into_job(1, 1, tree, solvers());
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers());
+        job.share_calculations();
         let mut page = Page {
             job,
             roots: vec![

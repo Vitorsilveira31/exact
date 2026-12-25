@@ -131,6 +131,12 @@ const _: () = assert!(FLAG_TAB_SLOT == 1 << 8);
 /// sets this bit elsewhere.
 pub const FLAG_TOGGLE_LABEL: u32 = exact_scene::flag::FIELDMULTILINE;
 
+/// On a scroller, its drag hides the software keyboard. Only a field or an image sets this bit elsewhere.
+pub const FLAG_KEYBOARD_ON_DRAG: u32 = exact_scene::flag::FIELDLITERAL;
+
+/// On a scroller, its drag takes the software keyboard along. Only a field sets this bit elsewhere.
+pub const FLAG_KEYBOARD_FOLLOWS: u32 = exact_scene::flag::FIELDCOMPUTED;
+
 /// Wire flag bit (`1 << 17`, repurposing `AUTHOREDINERT`, which travels in `inert: u8`)
 /// forwarding `exact_scene::flag::FIELDBARE` onto Android `SceneNode.flags`.
 pub const FLAG_FIELD_BARE: u32 = 1 << 17;

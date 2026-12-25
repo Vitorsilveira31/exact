@@ -11,7 +11,7 @@ component App:
         text "Known "
         text "former " display="none"
         text:
-          text (stage == 2 ? "peak" : "tree") testId="word" background-color=(stage == 0 ? "#ffdd00" : "transparent") font-weight=(stage == 0 ? 600 : 400) color=(stage == 0 ? "#aa3322" : "#116633")
+          text (stage == 2 ? "peak" : "tree") testId="word" background-color=(stage == 0 ? "#ffdd00" : "transparent") border-radius=4 font-weight=(stage == 0 ? 600 : 400) color=(stage == 0 ? "#aa3322" : "#116633")
         text (stage < 2 ? "  🌲" : "")
       text aria-label="Catalogue":
         text testId="nestedListOwner" role="listitem":

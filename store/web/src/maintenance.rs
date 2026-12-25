@@ -321,7 +321,7 @@ impl Rewrite {
                     let charge = ENTRY_HEADER + key.len() + value.map_or(0, <[u8]>::len) + dead;
                     input = input.saturating_sub(charge);
                     self.after.clear();
-                    self.after.extend(key);
+                    self.after.extend_from_slice(key);
                     for (at, cursor) in self.cursors.iter_mut().enumerate().take(runs.len()) {
                         if same >> (at + 1) & 1 != 0 {
                             cursor.advance();
@@ -890,11 +890,15 @@ impl<F: FileLayer + FileInventory, L> WebStore<F, L> {
 
     /// Asks the host for each job's output and the two files after them: the next log
     /// and the next output.
-    fn ask(&mut self) {
-        let outputs = [&self.rewrite, &self.merge].map(|job| job.as_ref().map(|job| job.file));
-        self.requests.needed.clear();
-        self.requests.needed.extend(outputs.into_iter().flatten());
-        self.requests.needed.extend(upcoming(self.ahead));
+    pub(crate) fn ask(&mut self) {
+        let needed = &mut self.requests.needed;
+        needed.clear();
+        for job in [&self.rewrite, &self.merge].into_iter().flatten() {
+            needed.push(job.file);
+        }
+        for file in upcoming(self.ahead) {
+            needed.push(file);
+        }
     }
 
     /// Starts `job` on the next file number, with `last` its output's last commit.

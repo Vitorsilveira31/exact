@@ -31,7 +31,7 @@ describe('routed source turn costs',()=>{
  afterAll(async()=>{await browser?.close();server?.stop(true);if(temp)rmSync(temp,{recursive:true,force:true})});
  function instrument(s){
   if(s.includes('function $retain(old,next){'))s=once(s,'function $retain(old,next){','function $retain(old,next){$work.replyVisits++;');
-  s=once(s,'let cursor=parent.firstElementChild,focus;for(const row of rows){','let cursor=parent.firstElementChild,focus;for(const row of rows){$work.patchRows++;');
+  s=once(s,',focus;for(const row of rows){',',focus;for(const row of rows){$work.patchRows++;');
   s=once(s,'function kept(id,key,inputs,compute,site){','function kept(id,key,inputs,compute,site){$work.cacheVisits++;');
   s=once(s,'const scopeNew=()=>({','const scopeNew=()=>($work.scopeOps++,{');
   s=once(s,'function scopeUse(kind,identity){','function scopeUse(kind,identity){$work.scopeOps++;');

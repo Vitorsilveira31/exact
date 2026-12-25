@@ -205,12 +205,10 @@ component App:
         has_exact_modules: false,
     };
     let error = packages.attach_installed(&ctx, work.path()).unwrap_err();
-    let error = source_paths(error, &out, app);
+    let place = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift:1:8";
+    assert!(error.starts_with(place), "{error}");
     assert!(error.contains("staged reading"), "{error}");
-    assert!(
-        error.contains(&format!("{}:1:", source.display())),
-        "{error}"
-    );
+    assert_eq!(error.lines().count(), 1, "{error}");
 
     let changed = again().unwrap();
     let name = "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/Reading.swift";

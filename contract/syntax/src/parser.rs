@@ -822,8 +822,25 @@ impl Parser<'_> {
                 span,
             });
         }
+        let by_platform = self.at_ident("by");
+        if by_platform {
+            self.bump();
+            self.expect_word("platform")?;
+            if !relative {
+                return Err(SyntaxError {
+                    id: "contract-use-path",
+                    message: format!("`by platform` chooses between files beside each other: name a `./` or `../` `.contract` file, not `{path}`"),
+                    span,
+                });
+            }
+        }
         self.newline()?;
-        Ok(UseDecl { names, path, span })
+        Ok(UseDecl {
+            names,
+            path,
+            by_platform,
+            span,
+        })
     }
 
     /// `fn name(param: type, …): type = expr` (LLP 1017 P5).

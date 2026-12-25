@@ -5,7 +5,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 
-open class KeyboardOwner : ScrollSnapHost() {
+open class KeyboardOwner : KeyboardDismissalOwner() {
     internal val keyboardMotion = KeyboardMotion(this as SceneState)
 }
 
@@ -56,8 +56,8 @@ internal class KeyboardMotion(private val scene: SceneState) {
         var to = Box(node)
         var contentHeight = node.contentHeight
         val by = left.box - to
-        val offset = node.scrollY
-        val scrollBy = left.scrollY - offset
+        var offset = node.scrollY
+        var scrollBy = left.scrollY - offset
         var scroll = 0f
         var range = 0f
 
@@ -85,6 +85,12 @@ internal class KeyboardMotion(private val scene: SceneState) {
     // A page inside the safe area rests on the system bar. A covering page rests behind it.
     private var inSafeArea = false
 
+    /** The scroller whose drag moves the keyboard. Its rows follow the finger alone. */
+    var dragged = 0
+
+    // Shows the dragged rows where the finger left them, once the page is laid out for the keyboard again.
+    private var returning: (() -> Unit)? = null
+
     // What remains of the travel, from 1 to 0.
     private var remaining = 0f
     private var held = 0f
@@ -106,7 +112,9 @@ internal class KeyboardMotion(private val scene: SceneState) {
 
                 override fun onEnd(animation: WindowInsetsAnimation) {
                     // Reversing the keyboard ends one animation and prepares the next in the same call.
-                    if (end(animation)) root.post(::settle)
+                    if (!end(animation)) return
+                    // The layout for a keyboard that comes back takes over from this motion.
+                    if (KEYBOARD_DISMISSAL && returning != null) root.postDelayed(::settle, 500) else root.post(::settle)
                 }
             },
         )
@@ -156,6 +164,10 @@ internal class KeyboardMotion(private val scene: SceneState) {
         val left = leaving
         leaving = null
         if (animation == null) keyboard = laidOut!!.keyboard
+        if (KEYBOARD_DISMISSAL && laidOut!!.keyboard != 0f) {
+            returning?.invoke()
+            returning = null
+        }
         if (left == null) {
             shifts.entries.removeAll { (id, shift) ->
                 val node = scene.nodes[id]
@@ -169,6 +181,7 @@ internal class KeyboardMotion(private val scene: SceneState) {
                 // An authored layout transition owns its box, and a sheet places its own card.
                 if (node.generation != was.generation || node.animatingLayout) continue
                 val shift = Shift(was, node, if (held == 0f) 1f else 0f)
+                if (KEYBOARD_DISMISSAL && id == dragged) shift.scroll = shift.scrollBy.coerceAtLeast(0f)
                 if (!(shift.by.bounds.isZero && shift.by.clip.isZero && shift.scrollBy == 0f) && !inDialog(node)) shifts[id] = shift
             }
         }
@@ -195,6 +208,37 @@ internal class KeyboardMotion(private val scene: SceneState) {
     fun shownScrollY(node: SceneNode, y: Float): Float {
         val shift = (if (remaining == 0f) null else shifts[node.id]) ?: return y
         return (y + shift.scroll).coerceIn(0f, shift.range)
+    }
+
+    /** Moves the dragged rows [by] towards the bottom. Returns what is left of that for the final offset. */
+    fun dragRows(node: SceneNode, by: Float): Float {
+        val shift = (if (remaining == 0f || node.id != dragged) null else shifts[node.id]) ?: return by
+        val shown = node.scrollY + shift.scroll
+        val next = (shown - by).coerceIn(0f, shift.range)
+        if (next == shown) return by
+        val offset = minOf(next, node.maxScrollY)
+        shift.scroll = next - offset
+        return node.scrollY - offset
+    }
+
+    /** The finger lifted. The rows reach their final offset with the keyboard. */
+    fun dropRows() {
+        val shift = shifts[dragged]
+        val node = scene.nodes[dragged]
+        dragged = 0
+        if (shift == null || node == null) return
+        shift.offset = node.scrollY
+        shift.scrollBy = shift.scroll
+        shift.start = remaining
+    }
+
+    /** The keyboard comes back over a page that was laid out without it. */
+    fun keyboardReturns(node: SceneNode, show: (Float) -> Unit) {
+        val generation = node.generation
+        val beyond = shownScrollY(node, node.scrollY) - node.scrollY
+        returning = {
+            if (scene.nodes[node.id] === node && node.generation == generation) show(node.scrollY + beyond)
+        }
     }
 
     /** The size to decode a displaced image at. */
@@ -224,6 +268,7 @@ internal class KeyboardMotion(private val scene: SceneState) {
 
     fun settle() {
         if (animation != null) return
+        if (KEYBOARD_DISMISSAL) returning = null
         keyboard = laidOut?.keyboard ?: 0f
         onStill?.invoke()
         onStill = null
@@ -256,8 +301,12 @@ internal class KeyboardMotion(private val scene: SceneState) {
             // A keyboard that turns back starts at the offset shown then, and Android may first return it
             // to the bottom.
             shift.start = maxOf(shift.start, next)
-            val scrollBy = if (next == 0f) 0f else shift.scrollBy * next / shift.start
-            shift.scroll = (shift.offset + scrollBy).coerceIn(0f, shift.range) - shift.offset
+            if (KEYBOARD_DISMISSAL && id == dragged) {
+                if (next != 0f) shift.scroll = shift.scroll.coerceIn(0f, maxOf(0f, shift.range - node.scrollY))
+            } else {
+                val scrollBy = if (next == 0f) 0f else shift.scrollBy * next / shift.start
+                shift.scroll = (shift.offset + scrollBy).coerceIn(0f, shift.range) - shift.offset
+            }
             val moved = by.bounds.sizeIsZero && by.clip.isZero
             scene.markEnclosingRowDirty(if (moved) node.parentId else id)
         }

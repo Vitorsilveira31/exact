@@ -1123,6 +1123,7 @@ fn css_line_height_literals_and_dynamic_lengths_use_the_existing_value_grammar()
         "\"24px\"",
         "\"normal\"",
         "\"1.5em\"",
+        "\"150%\"",
         "\"2rem\"",
     ] {
         contract::compile(&format!(
@@ -1130,14 +1131,7 @@ fn css_line_height_literals_and_dynamic_lengths_use_the_existing_value_grammar()
         ))
         .unwrap();
     }
-    for value in [
-        "-1",
-        "\"-2px\"",
-        "\"-1em\"",
-        "\"150%\"",
-        "\"NaNpx\"",
-        "\"24\"",
-    ] {
+    for value in ["-1", "\"-2px\"", "\"-1em\"", "\"NaNpx\"", "\"24\""] {
         assert!(
             contract::compile(&format!(
                 "component App\n  view\n    text \"hello\" line-height={value}\n"

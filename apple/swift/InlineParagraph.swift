@@ -15,6 +15,11 @@ private func paragraphChildren(_ snapshot: Snapshot, _ id: UInt32) -> [UInt32] {
 }
 
 @inline(__always) private func truncatedControl<T: UIView>(_: T?) -> Bool { false }
+let inlinePillKey = NSAttributedString.Key("ExactInlinePill")
+// A plan with a background on a run links `InlinePill.swift`, whose function takes precedence.
+@MainActor @inline(__always) private func inlinePill<T: SessionView>(
+  _: T, _: Snapshot, _: UInt32, in _: NSObject?
+) -> NSObject? { nil }
 @MainActor
 func spokenByParagraph(_ host: SessionView, _ id: UInt32, _ automation: Bool) -> Bool {
   if truncatedControl(host.views[id]) { return true }
@@ -65,13 +70,14 @@ func inlineParagraph(
   let content = NSMutableAttributedString(string: "")
   var spoken: String?
   let ownerIsLink = isLink(id)
-  var stack = children.reversed().map { ($0, true, ownerIsLink, UInt32?.none) }
-  while let (child, include, parentIsLink, parentControl) = stack.popLast() {
+  var stack = children.reversed().map { ($0, true, ownerIsLink, UInt32?.none, NSObject?.none) }
+  while let (child, include, parentIsLink, parentControl, parentPill) = stack.popLast() {
     guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue,
       !snapshot.displayNone(child)
     else { continue }
     let linked = parentIsLink || isLink(child)
     let control = node.flags & SceneFlag.pressable != 0 ? child : parentControl
+    let pill = label == nil ? nil : inlinePill(host, snapshot, child, in: parentPill)
     var speak = include
     if speak {
       var hidden = node.flags & SceneFlag.authoredInert != 0
@@ -88,7 +94,7 @@ func inlineParagraph(
     }
     let nested = snapshot.children(child)
     if !nested.isEmpty {
-      for run in nested.reversed() { stack.append((run, speak, linked, control)) }
+      for run in nested.reversed() { stack.append((run, speak, linked, control, pill)) }
       continue
     }
     let text = snapshot.text(child)
@@ -105,12 +111,7 @@ func inlineParagraph(
       spacing, direction, hyphenate: hyphenate)
     attributes.merge(textDecoration(run?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = ink(child, linked)
-    #if APPEARANCE
-      if let paint: ExactScenePaint = snapshot.row(child, .paint) {
-        attributes[.backgroundColor] =
-          host.packedColour(paint.background_light, paint.background_dark)
-      }
-    #endif
+    if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
     if let control { attributes[inlineTarget] = NSNumber(value: control) }
     content.append(

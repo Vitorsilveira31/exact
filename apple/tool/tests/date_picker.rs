@@ -20,6 +20,12 @@ fn date_picker_release_links_only_for_date_inputs() {
         "component App:\n  state reminder = \"\"\n  view:\n    input type=\"time\" bind=reminder aria-label=\"Reminder\"\n",
     )
     .unwrap();
+    let moment = dir.path().join("moment.contract");
+    fs::write(
+        &moment,
+        "component App:\n  state reminder = \"\"\n  view:\n    input type=\"datetime-local\" min=\"2027-01-08T23:30\" max=\"2027-01-09T01:00\" bind=reminder aria-label=\"Reminder\"\n",
+    )
+    .unwrap();
     let picker = dir.path().join("pick.contract");
     fs::write(
         &picker,
@@ -39,6 +45,7 @@ fn date_picker_release_links_only_for_date_inputs() {
         ),
         ("date-control", source),
         ("time-control", time),
+        ("moment-control", moment),
         ("file-control", picker),
     ] {
         build::compile_app_from(
@@ -76,13 +83,19 @@ fn date_picker_release_links_only_for_date_inputs() {
             name != "date-plain",
             "{name}"
         );
-        for (kind, controls) in [
-            ("date-control", ["UICalendarView", "SceneDatePicker"]),
-            ("time-control", ["UIDatePicker", "SceneTimePicker"]),
+        let wheel = ["time-control", "moment-control"].as_slice();
+        for (symbol, products) in [
+            ("UICalendarView", ["date-control"].as_slice()),
+            ("SceneDatePicker", &["date-control"]),
+            ("UIDatePicker", wheel),
+            ("SceneTimePicker", wheel),
+            ("SceneDateTimePicker", &["moment-control"]),
         ] {
-            for symbol in controls {
-                assert_eq!(symbols.contains(symbol), name == kind, "{name} {symbol}");
-            }
+            assert_eq!(
+                symbols.contains(symbol),
+                products.contains(&name),
+                "{name} {symbol}"
+            );
         }
     }
 }
@@ -181,12 +194,17 @@ fn empty_day_is_unselected_until_chosen() {
     fs::write(&main, include_str!("CalendarProbe.swift")).unwrap();
     let date = fs::read_to_string(apple.join("swift/DatePicker.swift")).unwrap();
     let file = fs::read_to_string(apple.join("swift/FilePicker.swift")).unwrap();
-    let time = fs::read_to_string(apple.join("swift/TimePicker.swift")).unwrap();
+    // Both pickers of a time share one file here.
+    let time = ["swift/TimePicker.swift", "swift/DateTimePicker.swift"]
+        .map(|path| fs::read_to_string(apple.join(path)).unwrap())
+        .concat();
     let dismissed = time.replace(
         "presentedViewController === sheet",
         "presentedViewController !== sheet",
     );
     assert_ne!(time, dismissed);
+    let tall = time.replace("picker.frame.height + space", "2000");
+    assert_ne!(time, tall);
     let selected = date.replace("value.valid ? components : nil", "components");
     let sheet = date.replace("{ .none }", "{ .automatic }");
     let stale_date = date.replace(
@@ -217,6 +235,7 @@ fn empty_day_is_unselected_until_chosen() {
     let time_path = dir.path().join("TimePicker.swift");
     for (calendar, documents, clock, expected) in [
         (&date, &file, &dismissed, "Dismissed time still owns input"),
+        (&date, &file, &tall, "The sheet leaves space"),
         (&selected, &file, &time, "Unexpected selected day"),
         (&sheet, &file, &time, "The calendar covers the page"),
         (&stale_date, &file, &time, "Stale date revision"),
@@ -278,21 +297,37 @@ mod ui;
 #[test]
 #[ignore = "taps the pickers of a release app on an iOS Simulator"]
 fn read_only_pickers_keep_their_values() {
+    tap_release_app(
+        "readonly-pickers",
+        include_str!("readonly_pickers.contract"),
+        "testReadonly",
+        include_str!("ReadonlyPickers.swift"),
+    );
+}
+
+#[test]
+#[ignore = "taps the picker of a release app on an iOS Simulator"]
+fn a_reminder_past_midnight_stays_in_its_limits() {
+    tap_release_app(
+        "reminder-picker",
+        "component App:\n  state reminder = \"\"\n  view:\n    column padding=80 gap=20:\n      input type=\"datetime-local\" min=\"2027-01-08T23:30\" max=\"2027-01-09T01:00\" bind=reminder aria-label=\"Reminder\"\n      text `Reminder at ${reminder}`\n",
+        "testReminder",
+        include_str!("ReminderPicker.swift"),
+    );
+}
+
+fn tap_release_app(name: &str, contract: &str, test: &str, swift: &str) {
     use exact_apple_tool::simulator::{simctl, Simulator};
     let dir = tempfile::tempdir().unwrap();
-    let id = "org.exact.readonly-pickers";
+    let id = format!("org.exact.{name}");
     let config = serde_json::json!({ "app": { "id": id, "name": "Pickers" } });
     fs::write(dir.path().join("app.json"), config.to_string()).unwrap();
     let source = dir.path().join("app.contract");
-    fs::write(&source, include_str!("readonly_pickers.contract")).unwrap();
-    let product = build::build_simulator_app("readonly-pickers", &source).unwrap();
+    fs::write(&source, contract).unwrap();
+    let product = build::build_simulator_app(name, &source).unwrap();
     let sim = Simulator::create().unwrap();
     simctl(&["install", &sim.id, product.bundle.to_str().unwrap()]).unwrap();
-    let run = ui::run_xctest(
-        &sim,
-        "testReadonly",
-        &include_str!("ReadonlyPickers.swift").replace("BUNDLE", id),
-    );
-    simctl(&["uninstall", &sim.id, id]).unwrap();
+    let run = ui::run_xctest(&sim, test, &swift.replace("BUNDLE", &id));
+    simctl(&["uninstall", &sim.id, &id]).unwrap();
     run.unwrap();
 }

@@ -16,20 +16,16 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
       addTarget(self, action: #selector(openCalendar), for: .primaryActionTriggered)
     }
     let day = PickerValue(
-      isTime: false, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+      .day, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
     if let target, !stillOwns(target, in: view, at: id) || day != value {
       close()
     }
     host = view
     value = day
-    let title =
-      day.valid
-      ? day.chosen.formatted(
-        Date.FormatStyle(date: .abbreviated, time: .omitted, calendar: day.calendar)) : nil
-    configuration?.title = title
+    configuration?.title = day.title
     configuration?.image = day.valid ? nil : UIImage(systemName: "calendar")
     accessibilityLabel = snapshot.name(id)
-    accessibilityValue = title
+    accessibilityValue = configuration?.title
   }
 
   override func didMoveToWindow() {

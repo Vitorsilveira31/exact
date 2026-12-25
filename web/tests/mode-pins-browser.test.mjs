@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { inBrowsers, modePublications } from './mode-pins/publications.mjs';
 import { modeInkTests } from './mode-pins/ink.mjs';
+import { largePageTests } from './mode-pins/large-page.mjs';
 import { windowModeTests, windowOrderTests, windowRepairTests, windowWriteBackTests } from './mode-pins/window-browser.mjs';
 
 let sites, directory, server;
@@ -135,10 +136,7 @@ for (const [group, placements] of [
   ['wide parents', ['nested-wide', 'nested-wide-keyed', 'nested-wide-scroller', 'nested-wide-routed']],
   ['leaf subscriber', ['leaf']],
 ]) {
-  // Awaited: a release page prepares 512 fixed rows again on the first turn, and a development page
-  // with routes reads the old gap after the press.
-  const run = group === 'leaf subscriber' ? test : test.failing;
-  run(`a pin turn writes only its changed boundaries at both retained sizes with ${group}`, async () => {
+  test(`a pin turn writes only its changed boundaries at both retained sizes with ${group}`, async () => {
     await publish('changing_mode_count_fixtures_publish');
     await inBrowsers(async (browser, name) => {
       const failures = [];
@@ -1279,3 +1277,4 @@ windowModeTests(publish, inBrowsers, () => ({ directory, server }));
 windowRepairTests(publish, inBrowsers, () => ({ directory, server }));
 windowOrderTests(publish, inBrowsers, () => ({ directory, server }));
 windowWriteBackTests(publish, inBrowsers, () => ({ directory, server }));
+largePageTests(publish, inBrowsers, () => ({ directory, server }));

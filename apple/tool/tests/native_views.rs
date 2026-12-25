@@ -111,7 +111,7 @@ final class SessionView: UIView {
   var views: [UInt32: UIView] = [:]
   func sessionError() -> String { "" }
   func refuse(_ message: String) {}
-  func runPosted(activation:Bool = false) {}
+  func runPosted(shown: Bool = false, activation: Bool = false) {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
 }
 "#,
@@ -1103,6 +1103,19 @@ fn selected_entities_outlive_their_rows() -> exact_apple_tool::Result<()> {
         "list/entities/app.contract",
         "testSelectedEntities",
         include_str!("list/entities/Observe.swift"),
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "counts the observations of a Swift provider on an owned simulator"]
+fn readers_of_one_stream_share_an_observation() -> exact_apple_tool::Result<()> {
+    let steps = include_str!("native_views/streams/steps.swift");
+    check_native_fixture(
+        "streams",
+        "native_views/streams/app.contract",
+        "testTwoReadersShareAnObservation",
+        &include_str!("native_views/streams/Observe.swift").replace("STEPS", steps),
     )
 }
 

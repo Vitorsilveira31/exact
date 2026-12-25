@@ -72,6 +72,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::AccessibilityValueMin => Attribute("aria-valuemin", Printer::String, Target::Any),
         P::AccessibilityValueMax => Attribute("aria-valuemax", Printer::String, Target::Any),
         P::AccessibilityKeyShortcuts => Attribute("aria-keyshortcuts", Printer::Tokens, Target::Any),
+        P::AnchorName => Attribute("data-exact-anchor", Printer::String, Target::Any),
+        P::PositionAnchor => Attribute("data-exact-position", Printer::String, Target::Any),
         P::Popover => Attribute("popover", Printer::String, Target::Any),
         P::AccessibilityChecked => Attribute("aria-checked", Printer::Boolean, Target::Any),
         P::AccessibilitySelected => Attribute("aria-selected", Printer::Boolean, Target::Any),

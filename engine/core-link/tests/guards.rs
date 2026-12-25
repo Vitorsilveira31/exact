@@ -102,6 +102,8 @@ fn apple_popovers_use_the_first_word_of_each_closed_choice() {
         ("right span-bottom", "left", &[4, 3][..]),
         ("top right", "bottom", &[1, 2]),
         ("center", "none", &[0]),
+        ("block-start span-inline-end", "block-end", &[1, 2]),
+        ("inline-start", "inline-end", &[5, 6]),
     ] {
         let source = format!(
             r#"component App:

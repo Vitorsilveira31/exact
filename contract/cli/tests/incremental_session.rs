@@ -533,6 +533,11 @@ component App:
     };
     declare("");
     refused();
+    let misnamed = r#"{"app":{"id":"org.example.my_api","name":"API"},"env":["TEST_API_BASE"]}"#;
+    fs::write(&manifest, misnamed).unwrap();
+    let error = contract::compile_path(&entry).unwrap_err();
+    assert!(error.message.contains("app.json/app/id"), "{error}");
+    assert!(!error.message.contains("TEST_API_BASE"), "{error}");
     declare(r#"{"name":"TEST_API_BASE","launch":true}"#);
     refused();
     declare(r#""TEST_API_BASE""#);
@@ -665,4 +670,446 @@ fn web_plan_hits_keep_current_sources_and_observe_capture_mode() {
     session.clear_cache();
     assert_eq!(build(&mut session), moved);
     assert_eq!(session.cache_stats().plan_hits, 1);
+}
+
+const SHARED: &str = "component Sections\n  props\n    prompt: string\n    pick: action(string)\n  slot\n  view\n    column\n      button prompt press=pick(prompt)\n      children\n";
+const IOS: &str = "use item-entry from \"local/item-entry\"\ncomponent Sections\n  props\n    prompt: string\n    pick: action(string)\n  slot\n  view\n    column\n      item-entry(prompt=prompt, entered=pick, width=\"100%\", height=44)\n      children\n";
+
+/// A shop screen over `sections.contract`, with an iOS-only `local/item-entry`.
+fn shop(label: &str) -> TempDir {
+    let tmp = TempDir::new(label);
+    let write = |name: &str, text: &str| {
+        let path = tmp.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.shop","name":"Shop"},"packages":["local/item-entry"]}"#,
+    );
+    write("app.contract", "use Sections from \"./sections.contract\" by platform\ncomponent App\n  state code = \"\"\n  action enter(value: string)\n    code = value\n  view\n    column\n      text code\n      Sections(prompt=\"Enter code\", pick=enter)\n        text \"Aisle\"\n");
+    write("sections.contract", SHARED);
+    write("sections.ios.contract", IOS);
+    let module =
+        "module:\n  view item-entry:\n    prop prompt: string\n    event entered(value: string)\n";
+    write("modules/item-entry/module.contract", module);
+    write("modules/item-entry/ios/ItemEntry.swift", "// provider\n");
+    tmp
+}
+
+/// Whether the target's plan links the provider, or its refusals.
+fn links_entry(
+    session: &mut CompileSession,
+    dir: &Path,
+    target: Option<&str>,
+) -> Result<bool, Vec<contract::CompileError>> {
+    let app = dir.join("app.contract");
+    let app = session.check_target(&app, target, &mut Default::default())?;
+    let contract::PortCompiled::Ordinary(plan, _) = app else {
+        panic!("expected an ordinary plan");
+    };
+    Ok(plan
+        .package_extensions()
+        .iter()
+        .any(|(_, package)| package.contains("item-entry")))
+}
+
+#[test]
+fn a_platform_import_links_only_the_selected_file() {
+    let tmp = shop("platform-select");
+    for target in contract::MODULE_TARGETS {
+        let linked = links_entry(&mut CompileSession::new(), tmp.path(), Some(target));
+        assert_eq!(linked.unwrap(), *target == "ios", "{target}");
+    }
+    let neutral = links_entry(&mut CompileSession::new(), tmp.path(), None);
+    assert!(!neutral.unwrap(), "a neutral check reads the named file");
+
+    // The replaced file's own imports are not loaded, even a missing one.
+    let shared = tmp.path().join("sections.contract");
+    fs::write(
+        &shared,
+        format!("use Gone from \"./gone.contract\"\n{SHARED}"),
+    )
+    .unwrap();
+    assert!(links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap());
+    let error = links_entry(&mut CompileSession::new(), tmp.path(), Some("web")).unwrap_err();
+    assert_eq!(error[0].id, "contract-use-unreadable", "{error:?}");
+
+    fs::remove_file(&shared).unwrap();
+    let error = links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap_err();
+    assert_eq!(error[0].id, "contract-use-unreadable", "{error:?}");
+}
+
+#[test]
+fn a_platform_import_answers_to_the_file_it_replaces() {
+    let tmp = shop("platform-interface");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    // What the iOS file drops or adds, the column of the shared caller, and the refusal.
+    for (from, to, col, want) in [
+        ("    pick: action(string)\n", "", 37, "has no prop `pick`"),
+        (
+            "action(string)",
+            "action",
+            37,
+            "declares `pick` as `action`",
+        ),
+        (
+            "prompt: string",
+            "prompt: number",
+            16,
+            "declares `prompt` as `number`",
+        ),
+        ("  slot\n", "", 7, "takes no such slot"),
+        ("  slot\n", "    more: string\n  slot\n", 7, "needs `more`"),
+        (
+            "component Sections",
+            "component Other",
+            7,
+            "no component `Sections`",
+        ),
+    ] {
+        fs::write(&ios, IOS.replace(from, to)).unwrap();
+        let errors = links_entry(&mut CompileSession::new(), &root, Some("ios")).unwrap_err();
+        let error = &errors[0];
+        assert_eq!(error.id, "contract-use-interface", "{want}: {errors:?}");
+        assert!(error.message.contains(want), "{want}: {error}");
+        assert_eq!(error.file.as_deref(), Some(&*root.join("app.contract")));
+        assert_eq!((error.span.line, error.span.col), (9, col), "{want}");
+        assert_eq!(error.related[0].file.as_ref(), Some(&ios), "{want}");
+        // `exact check` shows the declaration from the text the report carries.
+        let entry = root.join("app.contract");
+        let app = fs::read_to_string(&entry).unwrap();
+        let report = CompileSession::new().check_path_source_for_target(&entry, &app, Some("ios"));
+        let shown = report.files.get(ios.to_str().unwrap());
+        assert_eq!(shown, Some(&fs::read_to_string(&ios).unwrap()), "{want}");
+        links_entry(&mut CompileSession::new(), &root, Some("web")).unwrap();
+    }
+    // An extra prop with a default leaves every shared use as it was.
+    fs::write(
+        &ios,
+        IOS.replace("  slot\n", "    more: string = \"\"\n  slot\n"),
+    )
+    .unwrap();
+    assert!(links_entry(&mut CompileSession::new(), &root, Some("ios")).unwrap());
+    // A prop the shared file lets a use omit stays optional.
+    let optional = SHARED.replace("action(string)", "action(string) = noop");
+    fs::write(root.join("sections.contract"), optional).unwrap();
+    let errors = links_entry(&mut CompileSession::new(), &root, Some("ios")).unwrap_err();
+    assert!(errors[0].message.contains("no default"), "{errors:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn only_an_absent_platform_file_falls_back() {
+    use std::os::unix::fs::symlink;
+    let tmp = shop("platform-invalid");
+    let app = tmp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    for name in ["app.contract", "app.json", "sections.contract", "modules"] {
+        fs::rename(tmp.path().join(name), app.join(name)).unwrap();
+    }
+    let ios = app.join("sections.ios.contract");
+    let check = |want: &str| {
+        let errors = links_entry(&mut CompileSession::new(), &app, Some("ios")).unwrap_err();
+        assert_eq!(errors[0].id, want, "{errors:?}");
+        links_entry(&mut CompileSession::new(), &app, Some("web")).unwrap();
+    };
+    assert!(!links_entry(&mut CompileSession::new(), &app, Some("ios")).unwrap());
+    symlink(tmp.path().join("sections.ios.contract"), &ios).unwrap();
+    check("contract-use-path");
+    fs::remove_file(&ios).unwrap();
+    // A buffer that would lie outside the app is refused like a saved file.
+    symlink(tmp.path(), app.join("out")).unwrap();
+    symlink(
+        app.join("sections.contract"),
+        tmp.path().join("lib.contract"),
+    )
+    .unwrap();
+    let entry = fs::read_to_string(app.join("app.contract")).unwrap();
+    let linked = entry.replace("./sections.contract", "./out/lib.contract");
+    let mut session = CompileSession::new();
+    session.set_contract_overlay(&app.join("app.contract"), linked);
+    assert!(!links_entry(&mut session, &app, Some("ios")).unwrap());
+    session.set_contract_overlay(&tmp.path().join("lib.ios.contract"), IOS);
+    let errors = links_entry(&mut session, &app, Some("ios")).unwrap_err();
+    assert_eq!(errors[0].id, "contract-use-path", "{errors:?}");
+    symlink(app.join("gone.contract"), &ios).unwrap();
+    check("contract-use-unreadable");
+    fs::remove_file(&ios).unwrap();
+    fs::create_dir(&ios).unwrap();
+    check("contract-use-unreadable");
+    fs::remove_dir(&ios).unwrap();
+    fs::write(&ios, "component Sections\n  view\n    text (\n").unwrap();
+    let errors = links_entry(&mut CompileSession::new(), &app, Some("ios")).unwrap_err();
+    assert_eq!(
+        errors[0].file.as_deref(),
+        Some(&*ios.canonicalize().unwrap())
+    );
+}
+
+#[test]
+fn a_platform_import_names_components_of_a_relative_file() {
+    let tmp = shop("platform-names");
+    let entry = tmp.path().join("app.contract");
+    let app = "component App\n  view\n    text \"A\"\n";
+    for (line, want) in [
+        (
+            "use Card from \"@acme/ui\" by platform",
+            "contract-use-path",
+        ),
+        (
+            "use Card from \"exact:motion\" by platform",
+            "contract-use-path",
+        ),
+        (
+            "use Card from \"./card.ts\" by platform",
+            "contract-no-imports",
+        ),
+        (
+            "use Card from \"./sections.contract\" by host",
+            "syntax-expected",
+        ),
+        (
+            "use title from \"./sections.contract\" by platform",
+            "contract-use-interface",
+        ),
+    ] {
+        fs::write(&entry, format!("{line}\n{app}")).unwrap();
+        let shared = format!("{SHARED}style title\n  color=\"red\"\n");
+        fs::write(tmp.path().join("sections.contract"), shared).unwrap();
+        assert_eq!(
+            contract::compile_path(&entry).unwrap_err().id,
+            want,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_name_gets_its_own_line_beside_a_platform_import() {
+    let tmp = shop("platform-uses");
+    let entry = tmp.path().join("app.contract");
+    let shared = format!("{SHARED}style title\n  color=\"red\"\n");
+    fs::write(tmp.path().join("sections.contract"), shared).unwrap();
+    let app = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, app.replace("text code", "text code class=title")).unwrap();
+    let (written, left) = contract::fix_uses(&entry).unwrap();
+    assert_eq!((written.len(), left.len()), (1, 0));
+    let fixed = fs::read_to_string(&entry).unwrap();
+    for line in [
+        "Sections from \"./sections.contract\" by platform",
+        "title from \"./sections.contract\"",
+    ] {
+        assert!(fixed.lines().any(|l| l == format!("use {line}")), "{fixed}");
+    }
+    assert!(links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap());
+}
+
+/// Check every target in one session, as an editor and a development host do.
+/// Each answer matches a fresh session's, and the paths read are returned.
+fn check_together(session: &mut CompileSession, dir: &Path, want: [bool; 3]) -> Vec<PathBuf> {
+    let (_, paths) = session.observe_source_paths(|session| {
+        for (target, want) in ["ios", "macos", "web"].into_iter().zip(want) {
+            let linked = links_entry(session, dir, Some(target));
+            assert_eq!(linked.unwrap(), want, "{target}");
+        }
+    });
+    paths
+}
+
+#[test]
+fn a_warm_session_follows_a_platform_file_as_it_comes_and_goes() {
+    let tmp = shop("platform-watch");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    let macos = root.join("sections.macos.contract");
+    let mut session = CompileSession::new();
+    let paths = check_together(&mut session, &root, [true, false, false]);
+    for read in ["sections.contract", "sections.ios.contract"] {
+        assert!(paths.contains(&root.join(read)), "{read}: {paths:?}");
+    }
+    // Absent siblings are watched, so creating one builds again.
+    for absent in ["sections.macos.contract", "sections.web.contract"] {
+        assert!(paths.contains(&root.join(absent)), "{absent}: {paths:?}");
+    }
+
+    fs::remove_file(&ios).unwrap();
+    let paths = check_together(&mut session, &root, [false; 3]);
+    assert!(paths.contains(&ios), "{paths:?}");
+    fs::write(&macos, SHARED.replace("prompt press", "\"Scan\" press")).unwrap();
+    check_together(&mut session, &root, [false; 3]);
+    let label = |session: &mut CompileSession, target: &str| {
+        let app = root.join("app.contract");
+        let app = session.compile_path_ported_for_target(&app, target);
+        let contract::PortCompiled::Ordinary(plan, _) = app.unwrap() else {
+            panic!("expected an ordinary plan");
+        };
+        plan.strings.iter().any(|s| s == "Scan")
+    };
+    assert!(label(&mut session, "macos") && !label(&mut session, "ios"));
+    // The provider has no macOS implementation, which only macOS needs now.
+    fs::write(&macos, IOS).unwrap();
+    let errors = links_entry(&mut session, &root, Some("macos")).unwrap_err();
+    assert_eq!(
+        errors[0].id, "contract-module-target-unsupported",
+        "{errors:?}"
+    );
+    assert!(!links_entry(&mut session, &root, Some("web")).unwrap());
+    fs::remove_file(&macos).unwrap();
+    fs::write(&ios, IOS).unwrap();
+    check_together(&mut session, &root, [true, false, false]);
+
+    // The replaced file is still the interface: changing it refuses the unchanged sibling.
+    let shared = root.join("sections.contract");
+    fs::write(
+        &shared,
+        SHARED.replace("  slot\n", "    more: string = \"\"\n  slot\n"),
+    )
+    .unwrap();
+    let errors = links_entry(&mut session, &root, Some("ios")).unwrap_err();
+    assert!(errors[0].message.contains("no prop `more`"), "{errors:?}");
+    links_entry(&mut session, &root, Some("web")).unwrap();
+}
+
+#[test]
+fn a_platform_file_in_an_editor_buffer_is_selected() {
+    let tmp = shop("platform-buffer");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    fs::remove_file(&ios).unwrap();
+    let mut session = CompileSession::new();
+    check_together(&mut session, &root, [false; 3]);
+    session.set_contract_overlay(&ios, IOS);
+    check_together(&mut session, &root, [true, false, false]);
+    session.set_contract_overlay(&ios, IOS.replace("    pick: action(string)\n", ""));
+    let errors = links_entry(&mut session, &root, Some("ios")).unwrap_err();
+    assert_eq!(errors[0].id, "contract-use-interface", "{errors:?}");
+    session.clear_contract_overlays();
+    // An unsaved interface is the one the saved sibling answers to.
+    fs::write(&ios, IOS).unwrap();
+    let shared = root.join("sections.contract");
+    session.set_contract_overlay(&shared, SHARED.replace("prompt: string", "prompt: number"));
+    let errors = links_entry(&mut session, &root, Some("ios")).unwrap_err();
+    assert!(
+        errors[0].message.contains("declares `prompt` as `string`"),
+        "{errors:?}"
+    );
+    session.clear_contract_overlays();
+    check_together(&mut session, &root, [true, false, false]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_retargeted_platform_link_is_followed_and_watched() {
+    use std::os::unix::fs::symlink;
+    let tmp = shop("platform-link");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    let shared = root.join("sections.contract");
+    fs::create_dir(root.join("kept")).unwrap();
+    for (name, text) in [("native", IOS), ("plain", SHARED), ("base", SHARED)] {
+        fs::write(root.join(format!("kept/{name}.contract")), text).unwrap();
+    }
+    let relink = |to: &str, link: &Path| {
+        let _ = fs::remove_file(link);
+        symlink(root.join(to), link).unwrap();
+    };
+    let mut session = CompileSession::new();
+    relink("kept/base.contract", &shared);
+    for (to, native) in [("native", true), ("plain", false), ("native", true)] {
+        let to = format!("kept/{to}.contract");
+        relink(&to, &ios);
+        // Alone, as another target reads the shared file as its own source.
+        let (linked, paths) =
+            session.observe_source_paths(|session| links_entry(session, &root, Some("ios")));
+        assert_eq!(linked.unwrap(), native);
+        check_together(&mut session, &root, [native, false, false]);
+        for read in [
+            &ios,
+            &shared,
+            &root.join(&to),
+            &root.join("kept/base.contract"),
+        ] {
+            assert!(paths.contains(read), "{}: {paths:?}", read.display());
+        }
+    }
+}
+
+#[test]
+fn a_platform_import_answers_to_the_named_slots() {
+    let tmp = shop("platform-slots");
+    let root = tmp.path().canonicalize().unwrap();
+    let app = "use Sections from \"./sections.contract\" by platform\ncomponent App\n  view\n    Sections()\n";
+    fs::write(root.join("app.contract"), app).unwrap();
+    let sections = |slot: &str| {
+        let drawn = slot.trim_end_matches('?');
+        format!("component Sections(@{slot}: view)\n  view\n    column\n      @{drawn}\n")
+    };
+    // `slot header` and `@header?: view` declare the same slot.
+    let shared = "component Sections\n  slot header\n  view\n    column\n      @header\n";
+    fs::write(root.join("sections.contract"), shared).unwrap();
+    for (slot, want) in [
+        ("header?", None),
+        ("footer?", Some("has no slot `@header`")),
+        ("header", Some("needs `@header`")),
+    ] {
+        fs::write(root.join("sections.ios.contract"), sections(slot)).unwrap();
+        links_entry(&mut CompileSession::new(), &root, Some("web")).unwrap();
+        let checked = links_entry(&mut CompileSession::new(), &root, Some("ios"));
+        let Some(want) = want else {
+            checked.unwrap();
+            continue;
+        };
+        let errors = checked.unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].id, "contract-use-interface", "{errors:?}");
+        assert!(errors[0].message.contains(want), "{errors:?}");
+    }
+}
+
+#[test]
+fn a_related_file_is_shown_within_the_workspace_read_limit() {
+    let tmp = shop("platform-related-limit");
+    let root = tmp.path().canonicalize().unwrap();
+    let ios = root.join("sections.ios.contract");
+    let text = format!(
+        "{}// {}\n",
+        IOS.replace("    pick: action(string)\n", ""),
+        "x".repeat(10_000)
+    );
+    fs::write(&ios, &text).unwrap();
+    let entry = root.join("app.contract");
+    let app = fs::read_to_string(&entry).unwrap();
+    // Loading reads the iOS file once, and showing it reads it again.
+    for (limit, shown) in [(16_384, None), (65_536, Some(text.len()))] {
+        let policy = contract::WorkspacePolicy::new(&root, 16_384, limit).unwrap();
+        let mut session = CompileSession::with_workspace_policy(policy);
+        let report = session.check_path_source_for_target(&entry, &app, Some("ios"));
+        assert_eq!(report.diagnostics[0].error.id, "contract-use-interface");
+        let held = report.files.get(ios.to_str().unwrap());
+        assert_eq!(held.map(String::len), shown, "{limit}");
+    }
+}
+
+#[test]
+fn an_editor_fix_keeps_a_platform_import() {
+    let tmp = shop("platform-fix");
+    let root = tmp.path().canonicalize().unwrap();
+    let shared = format!("{SHARED}fn label() -> string = \"Aisles\"\n");
+    fs::write(root.join("sections.contract"), shared).unwrap();
+    let entry = root.join("app.contract");
+    let app = fs::read_to_string(&entry).unwrap();
+    let app = app.replace("text code", "text label");
+    let report = CompileSession::new().check_path_source_for_target(&entry, &app, Some("ios"));
+    let fixes = report.diagnostics.iter().flat_map(|d| &d.fixes);
+    let edits: Vec<_> = fixes
+        .flat_map(|f| &f.files)
+        .flat_map(|f| &f.replacements)
+        .collect();
+    let [edit] = &edits[..] else {
+        panic!("expected one edit: {report:?}");
+    };
+    assert_eq!(edit.text, "use label from \"./sections.contract\"\n");
+    assert_eq!(edit.start, edit.end);
 }

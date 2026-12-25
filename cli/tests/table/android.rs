@@ -234,6 +234,33 @@ fn android_locates_radio_inputs_and_accepts_the_choices_it_can_show() {
 }
 
 #[test]
+fn android_locates_each_input_type_it_cannot_draw() {
+    let types = ["time", "datetime-local", "color", "month", "week"];
+    let app = |types: &[&str]| {
+        let mut app = String::from(
+            "component App:\n  state v = \"\"\n  action edit(text: string):\n    v = text\n  view:\n    column:\n",
+        );
+        for ty in types {
+            app += &format!("      input type=\"{ty}\" value=v change=edit aria-label=\"Value\"\n");
+        }
+        app
+    };
+    for command in [
+        "exact check android --strict",
+        "exact build android --profile app-drop --plan",
+    ] {
+        let out = run_app(command, &app(&types));
+        assert_eq!(out.exit_code, 1, "{command}: {:?}", out.findings);
+        for (i, ty) in types.iter().enumerate() {
+            let key = format!("host.android.unpresented-control.{ty}");
+            assert_eq!(finding_sites(&out, &key), [("app.contract", 7 + i)]);
+        }
+        let drawn = run_app(command, &app(&["date", "text", "password", "number"]));
+        assert_eq!(drawn.exit_code, 0, "{command}: {:?}", drawn.findings);
+    }
+}
+
+#[test]
 fn android_locates_both_refresh_attributes_and_accepts_the_button_alone() {
     let source = r#"keyframes breathe:
   0%, 100% opacity=1

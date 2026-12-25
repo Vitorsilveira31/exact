@@ -130,6 +130,7 @@ public final class GestureHandoffTest {
         CanvasContactTest.full();
         CanvasHandoffTest.run();
         PressFeedbackTest.run();
+        KeyboardDismissalTest.run();
         System.out.println("GestureHandoffTest passed");
     }
 }

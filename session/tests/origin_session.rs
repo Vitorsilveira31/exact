@@ -711,7 +711,7 @@ fn an_origin_sessions_records_name_the_apps_sources() {
         panic!("the turn record");
     };
     let add = turns.iter().find_map(|turn| match &turn.handler {
-        Handler::Action { name, at } if name == "add" => Some(at.clone()),
+        Handler::Action { name, at, .. } if name == "add" => Some(at.clone()),
         _ => None,
     });
     assert_eq!(add, Some(Some("app.contract:11:3".into())), "{turns:?}");

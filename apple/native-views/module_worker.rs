@@ -1,11 +1,11 @@
 //! The thread that runs an app's Rust provider (LLP 1172.008.003 D3). The build compiles this
 //! file into the provider's own crate, whose lock belongs to the app, so it uses only `std`.
+use super::module::{Context, Fields, Json, Module, Service};
 use std::{
     collections::BTreeMap,
     ffi::c_void,
     fmt::Write,
     iter::Peekable,
-    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     str::Chars,
     sync::{
@@ -16,101 +16,41 @@ use std::{
     thread,
 };
 
-pub struct Context {
-    data_dir: Arc<Path>,
-    cancelled: Arc<AtomicBool>,
-}
-
-impl Context {
-    /// The package owns this directory. Merely resolving the path creates no files.
-    pub fn data_dir(&self) -> Result<&Path, String> {
-        Ok(&self.data_dir)
-    }
-
-    pub fn cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Json {
-    Null,
-    Bool(bool),
-    Number(f64),
-    String(String),
-    List(Vec<Json>),
-    Object(Fields),
-}
-
-pub type Fields = BTreeMap<String, Json>;
-
-/// The generated adapter converts fields to the provider's own argument type.
-pub trait Service: Send {
-    fn invoke(
-        &mut self,
-        context: &Context,
-        operation: &str,
-        fields: &Fields,
-    ) -> Result<Json, String>;
-}
-
-impl Json {
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            Json::Bool(value) => Some(*value),
-            _ => None,
+/// Nothing when a number is infinite or NaN, which JSON cannot carry.
+fn write(value: &Json, out: &mut String) -> Option<()> {
+    match value {
+        Json::Null | Json::Option(None) => out.push_str("null"),
+        Json::Option(Some(value)) => write(value, out)?,
+        Json::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+        Json::Number(value) => {
+            value.is_finite().then_some(())?;
+            let _ = write!(out, "{value}");
         }
-    }
-
-    pub fn as_f64(&self) -> Option<f64> {
-        match self {
-            Json::Number(value) => Some(*value),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Json::String(value) => Some(value),
-            _ => None,
-        }
-    }
-
-    /// Nothing when a number is infinite or NaN, which JSON cannot carry.
-    fn write(&self, out: &mut String) -> Option<()> {
-        match self {
-            Json::Null => out.push_str("null"),
-            Json::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
-            Json::Number(value) => {
-                value.is_finite().then_some(())?;
-                let _ = write!(out, "{value}");
-            }
-            Json::String(value) => quote(value, out),
-            Json::List(items) => {
-                out.push('[');
-                for (index, item) in items.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    item.write(out)?;
+        Json::String(value) => quote(value, out),
+        Json::List(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
                 }
-                out.push(']');
+                write(item, out)?;
             }
-            Json::Object(fields) => {
-                out.push('{');
-                for (index, (name, value)) in fields.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    quote(name, out);
-                    out.push(':');
-                    value.write(out)?;
-                }
-                out.push('}');
-            }
+            out.push(']');
         }
-        Some(())
+        Json::Object(fields) => {
+            out.push('{');
+            for (index, (name, value)) in fields.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                quote(name, out);
+                out.push(':');
+                write(value, out)?;
+            }
+            out.push('}');
+        }
     }
+    Some(())
 }
 
 fn quote(text: &str, out: &mut String) {
@@ -125,42 +65,6 @@ fn quote(text: &str, out: &mut String) {
         }
     }
     out.push('"');
-}
-
-impl From<()> for Json {
-    fn from((): ()) -> Self {
-        Json::Null
-    }
-}
-
-impl From<bool> for Json {
-    fn from(value: bool) -> Self {
-        Json::Bool(value)
-    }
-}
-
-impl From<f64> for Json {
-    fn from(value: f64) -> Self {
-        Json::Number(value)
-    }
-}
-
-impl From<String> for Json {
-    fn from(value: String) -> Self {
-        Json::String(value)
-    }
-}
-
-impl<T: Into<Json>> From<Option<T>> for Json {
-    fn from(value: Option<T>) -> Self {
-        value.map_or(Json::Null, Into::into)
-    }
-}
-
-impl<T: Into<Json>> From<Vec<T>> for Json {
-    fn from(items: Vec<T>) -> Self {
-        Json::List(items.into_iter().map(Into::into).collect())
-    }
 }
 
 /// Reads the record of scalars that the session sends with a call.
@@ -304,7 +208,7 @@ impl Drop for Reply {
 
 struct Job {
     ticket: u64,
-    context: Context,
+    cancelled: Arc<AtomicBool>,
     operation: String,
     fields: String,
     reply: Reply,
@@ -321,7 +225,6 @@ fn lock(calls: &Calls) -> MutexGuard<'_, BTreeMap<u64, Arc<AtomicBool>>> {
 /// calls that it has, drops the provider and ends.
 pub struct Worker {
     jobs: Sender<Job>,
-    data_dir: Arc<Path>,
     calls: Arc<Calls>,
 }
 
@@ -334,12 +237,8 @@ impl Worker {
         // Without a thread the queue has no reader, which refuses each call.
         let _ = thread::Builder::new()
             .name("module".into())
-            .spawn(move || run::<P>(queue, &answered));
-        Self {
-            jobs,
-            data_dir: data_dir.into(),
-            calls,
-        }
+            .spawn(move || run::<P>(queue, &data_dir, &answered));
+        Self { jobs, calls }
     }
 
     /// Run one operation after those before it. `ticket` names the call to `cancel`.
@@ -353,10 +252,7 @@ impl Worker {
         }
         let sent = self.jobs.send(Job {
             ticket,
-            context: Context {
-                data_dir: self.data_dir.clone(),
-                cancelled: cancelled.clone(),
-            },
+            cancelled: cancelled.clone(),
             operation,
             fields,
             reply,
@@ -376,31 +272,16 @@ impl Worker {
     }
 }
 
-fn run<P: Service + Default>(queue: Receiver<Job>, calls: &Calls) {
-    let mut provider = None;
-    let mut retired = false;
+fn run<P: Service + Default>(queue: Receiver<Job>, data_dir: &Path, calls: &Calls) {
+    let mut module = Module::<P>::default();
     for mut job in queue {
-        let result: Result<String, String> = if retired || job.context.cancelled() {
-            Err("provider retired".into())
-        } else {
-            catch_unwind(AssertUnwindSafe(|| {
-                let fields = Reader::fields(&job.fields).ok_or("invalid module arguments")?;
-                let result = provider.get_or_insert_with(P::default).invoke(
-                    &job.context,
-                    &job.operation,
-                    &fields,
-                )?;
-                let mut text = String::new();
-                result
-                    .write(&mut text)
-                    .ok_or("invalid number in the result")?;
-                Ok(text)
-            }))
-            .unwrap_or_else(|_| {
-                retired = true;
-                Err("provider panicked".into())
-            })
-        };
+        let context = Context::new(data_dir, &job.cancelled);
+        let result = module.call(&context, &job.operation, Reader::fields(&job.fields));
+        let result = result.and_then(|value| {
+            let mut text = String::new();
+            write(&value, &mut text).ok_or("invalid number in the result")?;
+            Ok(text)
+        });
         lock(calls).remove(&job.ticket);
         match result {
             Ok(text) => job.reply.send(ANSWERED, &text),

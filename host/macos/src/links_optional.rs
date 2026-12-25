@@ -793,7 +793,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   guard let row: ExactSceneDialog = snapshot.row(id, .dialog), row.commanded != 0 else { return false }
   return (host.dialogHostStorage as? MacDialogHost)?.isOpenDialog(id) != true
 }"#], "false";
-        r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
+        @MainActor r#"handleAppDialogPress(_ host: SessionView, _ id: UInt32, _ snapshot: Snapshot, _ mouseValue: String = "") -> Bool"# =>
             "(host.dialogHostStorage as? MacDialogHost)?.handleInvokerOrPart(id, snapshot, mouseValue) ?? false", "false";
     }
     let custom_sheet = selected.focus_events || orders_items(selected);
@@ -802,6 +802,7 @@ func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
             include_str!("../swift/PopoverSide.swift")
         } else {
             r#"@inline(__always) func macPopoverEdge(_: Snapshot, _: UInt32, _: UInt32?, _: NSView) -> NSRectEdge? { nil }
+@inline(__always) func macPopoverMovement(_: Snapshot, _: UInt32, _: UInt32, _: MacPopoverHost.Anchor, _: NSView?, _: NSPopover?) -> ((Snapshot) -> Void)? { nil }
 @inline(__always) func macPopoverOrigin(_: Snapshot, _: UInt32, _: UInt32?, _: NSView, rect: NSRect, _: CGFloat, _: CGFloat) -> NSPoint {
   NSPoint(x: rect.minX, y: rect.maxY + 6)
 }

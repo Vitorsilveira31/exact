@@ -73,7 +73,7 @@ Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, 
 - The share sheet
 - Haptic feedback for gestures and the `haptic` command, predictive back, dynamic color and scroll physics
 
-The canvas draws switches, checkboxes, sliders, progress bars and spinners in the accent colour. The arrow, Page Up, Page Down, Home and End keys move the slider that was touched last. Inputs for a time or for a date with a time do not appear on Android yet. An app with an input for a colour, a month or a week does not start. `exact check android` does not report any of these. It refuses `input type="radio"`: use a `select` or a `radiogroup` of buttons. Which controls Android draws next is decided by measurement on phones.
+The canvas draws switches, checkboxes, sliders, progress bars and spinners in the accent colour. The arrow, Page Up, Page Down, Home and End keys move the slider that was touched last. `exact check android` refuses the inputs that Android cannot draw. For `input type="radio"`, use a `select` or a `radiogroup` of buttons. For a time, a date with a time, a month, a week or a colour, use a `select` or a text field. Which controls Android draws next is decided by measurement on phones.
 
 ### Popovers and menus
 

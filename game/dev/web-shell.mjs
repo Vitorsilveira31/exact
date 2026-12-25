@@ -284,14 +284,15 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       if (active?.client === client) failure(error);
     };
     active = { gen: genInfo.gen, genInfo, client, canvas, actions: warmed.actions, report };
-    const onPublish = (name, value) => {
-      if (active?.client === client) options.onPublish(name, value);
+    const callback = key => (name, value) => {
+      if (active?.client === client) options[key]?.(name, value);
     };
+    const callbacks = { onPublish: callback('onPublish'), onMessage: callback('onMessage') };
     const read = () => client.call('read').catch(report);
     client.listen(report, data => {
       if (active?.client !== client) return;
       try {
-        publish(warmed.shapes, { onPublish }, data, report);
+        publish(warmed.shapes, callbacks, data, report);
       } catch (error) {
         report(error);
       } finally {
@@ -347,7 +348,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     const client = createWorkerClient('/dev/web-worker.mjs');
     const rect = authorCanvas.getBoundingClientRect();
     const config = {
-      gen, wasmUrl, schemaUrl, canvas: offscreen, observe: !!options.onPublish,
+      gen, wasmUrl, schemaUrl, canvas: offscreen, observe: [!!options.onPublish, !!options.onMessage],
       defaultArgs: Object.hasOwn(genInfo, 'defaultArgs') ? genInfo.defaultArgs : defaultArgs,
       width: rect.width || authorCanvas.width || 640,
       height: rect.height || authorCanvas.height || 360,

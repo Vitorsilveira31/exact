@@ -455,6 +455,7 @@ fn network_changes_tell_a_reconnect_from_no_change_and_end_with_their_reader() {
         &[
             package.join("swift/ExactDevice.swift"),
             package.join("swift/DeviceProvider.swift"),
+            modules_root().join("../apple/native-views/Samples.swift"),
             modules_root().join("../apple/native-views/LatestSamples.swift"),
             package.join("tests/Changes.swift"),
         ],

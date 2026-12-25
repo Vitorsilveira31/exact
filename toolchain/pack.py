@@ -495,6 +495,7 @@ def stage_android(core, directory, commit):
     for name in ("android/hybrid/build.sh", "android/hybrid/delivery.sh", "android/hybrid/kotlin.sh",
                  "android/hybrid/host-products.sh", "android/hybrid/plan-features.sh",
                  "android/hybrid/play-input.sh", "android/hybrid/consumer_rules.py",
+                 "android/hybrid/rust-modules.sh",
                  "android/hybrid/compile/ExactProtocol.kt",
                  "android/hybrid/compile/ImageResultsStub.kt",
                  "modules/packages/clipboard/android/ClipboardText.kt"):

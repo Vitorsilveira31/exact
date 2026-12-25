@@ -256,6 +256,15 @@ fn inline_runs_keep_spacing_weight_and_ink_on_the_owning_label() -> Result<()> {
     // Without the hidden run the product uses the flat accessibility traversal.
     let flat = source.replace("        text \"decoration\" aria-hidden=true\n", "");
     assert_ne!(flat, source);
+    // Here the element around the run has the background, and that of the run is transparent.
+    let fill = r##" background-color=(stage == 0 ? "#ffdd00" : "transparent") border-radius=4"##;
+    let flat = flat.replace(fill, "").replace(
+        "        text:\n          text (stage",
+        &format!("        text{fill}:\n          text (stage"),
+    );
+    assert!(flat.contains("border-radius=4:"));
+    let clear = r##"testId="word" background-color="light-dark(transparent, #112233)""##;
+    let flat = flat.replace(r#"testId="word""#, clear);
     check_paint_colours(&flat, "--paint-runs", check)?;
     // Static products can link dynamic shadows without the colour-scope presenter.
     let inherited = source.replace(r#" color-scheme=(stage == 2 ? "dark" : "light")"#, "");

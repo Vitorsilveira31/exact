@@ -6,6 +6,8 @@ use crate::no_std_prelude::*;
 use crate::*;
 use alloc::collections::BinaryHeap;
 
+mod calculations;
+pub(crate) use calculations::{bits, Lengths, Sharing, Use};
 mod children;
 mod deferred;
 pub(crate) use children::Bookmarks;
@@ -125,6 +127,7 @@ pub(crate) enum TxnUndo {
     /// first, as its entry's chain holds.
     PatchedChain(Box<(NodeKey, Vec<NodeKey>)>),
     AcceptedLegacy(Option<FragmentId>),
+    Calculation(CalcId, Use),
 }
 
 const _: () = assert!(core::mem::size_of::<TxnUndo>() <= 40);
@@ -415,8 +418,8 @@ impl LayoutJob {
     }
     pub fn intern_calc(&mut self, expr: CalcExpression) -> CalcId {
         finished!(self, "intern_calc", "turn", "batch of writes", "layout");
-        let calc = &mut self.tree.calc;
-        calc.find(&[expr]).unwrap_or_else(|| calc.insert(expr))
+        let added = self.tree.calc.insert(expr);
+        self.interned(added)
     }
 
     /// Adds `added` to a length, whose own pixels count as no less than `least`. `auto` counts
@@ -434,7 +437,7 @@ impl LayoutJob {
             LengthValue::Px(_) => resolve_length(value, None, calc).ok().flatten(),
             LengthValue::Calc(id) if calc.get(id).fraction.is_infinite() => {
                 let sum = self.tree.calc.add_to_comparison(id, added, least);
-                return LengthValue::Calc(sum);
+                return LengthValue::Calc(self.interned(sum));
             }
             _ => None,
         };
@@ -454,7 +457,8 @@ impl LayoutJob {
     /// Intern a general CSS calculation or comparison tree (`min()`, `max()`, `clamp()`).
     pub fn intern_calc_value(&mut self, value: crate::CalcValue) -> CalcId {
         finished!(self, "intern_calc", "turn", "batch of writes", "layout");
-        self.tree.calc.insert_value(value)
+        let added = self.tree.calc.insert_value(value);
+        self.interned(added)
     }
 }
 
@@ -710,6 +714,7 @@ impl LayoutJob {
     ) -> NodeKey {
         in_turn!(self, "txn_insert");
         self.begin_edit();
+        self.use_calculations(|_, count| count(Use::Attached, Lengths::Box(&style)));
         let grew_slots = self.tree.will_grow_slots();
         let (undo_parent, undo_parent_epoch) = match parent {
             Some(p) => {
@@ -795,6 +800,10 @@ impl LayoutJob {
         self.state
             .bookmarks
             .restyle(&self.state.arena, &self.tree, key, &style);
+        self.use_calculations(|tree, count| {
+            count(Use::Attached, Lengths::Box(&style));
+            count(Use::Detached, Lengths::Box(tree.style(key)));
+        });
         // An item with new lines or spans can move the others and change the implicit tracks, and
         // one with a new alignment can take or leave the grid's baseline. Its grid counts as
         // restyled, so that no patch keeps the cells and baselines of its earlier layout.
@@ -886,6 +895,10 @@ impl LayoutJob {
         }
         in_turn!(self, "txn_set_text_style");
         self.begin_edit();
+        self.use_calculations(|tree, count| {
+            count(Use::Attached, Lengths::Text(&style));
+            count(Use::Detached, Lengths::Text(tree.text_style(key)));
+        });
         self.state.bookmarks.remove(&self.state.arena, &key);
         self.state.leaf_memos.remove(&key);
         if self.state.txn.active && !self.state.txn.inserted(key) {
@@ -1018,6 +1031,10 @@ impl LayoutJob {
     pub fn txn_remove_begin(&mut self, key: NodeKey) {
         in_turn!(self, "txn_remove_begin");
         self.begin_edit();
+        self.use_calculations(|tree, count| {
+            count(Use::Detached, Lengths::Box(tree.style(key)));
+            count(Use::Detached, Lengths::Text(tree.text_style(key)));
+        });
         let parent = self.tree.parent(key);
         let mut crossed = Vec::new();
         let removed = self

@@ -3,7 +3,7 @@
 mod desktop;
 #[path = "field/geometry.rs"]
 mod geometry;
-use desktop::{show, window};
+use desktop::{isolated, show, window};
 use exact_windows_editor::{
     tsf::{Binding, Decoration, Line, Motion, Store},
     Document, Field,
@@ -524,8 +524,6 @@ fn seeded_line_split_cannot_reuse_shifted_offsets_or_old_dpi() -> Result<()> {
 
 #[path = "multiline/bidi.rs"]
 mod bidi;
-#[path = "desktop/isolated.rs"]
-mod isolated;
 
 #[test]
 #[ignore = "run alone on a signed-in Windows desktop"]

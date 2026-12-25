@@ -331,13 +331,18 @@ fn position_area_places_a_popover_in_the_admitted_subset_only() {
         "top right",
         "bottom left",
         "bottom right",
+        "block-start",
+        "block-end span-inline-end",
+        "block-start span-inline-start",
+        "inline-start",
+        "inline-end",
     ] {
         contract::compile(&popover(value)).unwrap_or_else(|e| panic!("{value}: {e}"));
     }
     for value in [
         "span-bottom right",
         "span-all top",
-        "block-start",
+        "span-inline-start",
         "nonsense",
     ] {
         let error = contract::compile(&popover(value)).unwrap_err().to_string();
@@ -1413,4 +1418,47 @@ fn position_fixed_lowers_and_sets_kernel_style() {
         style_of(&r, "bar").position_type,
         exact_kernel_style::PositionType::Fixed
     );
+}
+
+#[test]
+fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
+    let source = r#"component App:
+  view:
+    column:
+      row anchor-name="--field":
+        button "Open" popovertarget="calendar"
+      column id="calendar" popover="auto" position-anchor="--field":
+        text "Calendar"
+"#;
+    let check = |source: &str, host: &str| {
+        contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            source,
+            Some(host),
+        )
+    };
+    assert!(check(source, "web").ok);
+    for (from, to, remedy) in [
+        ("--field", "field", "dashed name"),
+        ("--field", "--other", "anchor-name"),
+        ("popover=\"auto\"", "", "popover"),
+    ] {
+        let report = check(&source.replacen(from, to, 1), "web");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains(remedy)),
+            "{from}"
+        );
+    }
+    for host in ["ios", "macos", "linux", "windows", "android"] {
+        assert!(
+            check(source, host)
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains("anchor-name")),
+            "{host}"
+        );
+    }
 }

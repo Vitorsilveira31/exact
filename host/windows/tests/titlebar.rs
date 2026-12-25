@@ -5,6 +5,14 @@ use exact_windows::{
     titlebar::{Cutout, TitleBar},
     Answer, Calls, Sources,
 };
+#[path = "desktop/alone.rs"]
+mod alone;
+#[path = "desktop/isolated.rs"]
+mod isolated;
+#[allow(dead_code)]
+#[path = "desktop/process.rs"]
+mod process;
+
 use std::{
     ptr::{null, null_mut},
     time::{Duration, Instant},
@@ -79,11 +87,11 @@ unsafe fn insist(what: &str, request: impl Fn(), done: impl Fn() -> bool) {
 }
 
 /// A one-pixel frame stretched over the client leaves only the system buttons' area clear.
-unsafe fn check_cutout(cutout: &Cutout, client: RECT, (left, height): (i32, i32)) {
-    let screen = GetDC(null_mut());
-    let dc = CreateCompatibleDC(screen);
-    let bitmap = CreateCompatibleBitmap(screen, client.right, client.bottom);
-    ReleaseDC(null_mut(), screen);
+unsafe fn check_cutout(hwnd: HWND, cutout: &Cutout, client: RECT, (left, height): (i32, i32)) {
+    let window = GetDC(hwnd);
+    let dc = CreateCompatibleDC(window);
+    let bitmap = CreateCompatibleBitmap(window, client.right, client.bottom);
+    ReleaseDC(hwnd, window);
     let old = SelectObject(dc, bitmap);
     PatBlt(dc, 0, 0, client.right, client.bottom, WHITENESS);
     cutout.clear(dc);
@@ -155,9 +163,10 @@ unsafe fn check_clipped_button(hwnd: HWND, bar: &TitleBar) {
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "requires a signed-in Windows session"]
 fn system_buttons_and_resize_edges_answer_as_they_did_before() {
     const ALL: u32 = WS_OVERLAPPEDWINDOW;
+    let _desktop = isolated::enter().unwrap();
     unsafe {
         let class = w!("TitleBarProbe");
         let wc = WNDCLASSW {
@@ -239,13 +248,13 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                         assert_eq!(at(x, height - 1), HTCLIENT, "{what}");
                     }
                     assert_eq!(at(100, height), HTCLIENT, "{what}");
-                    check_cutout(&cutout, page, (left, height));
+                    check_cutout(hwnd, &cutout, page, (left, height));
                     // A repaint can arrive before the new frame or the next measurement.
                     let wider = RECT {
                         right: page.right + 80,
                         ..page
                     };
-                    check_cutout(&cutout, wider, (left + 80, height));
+                    check_cutout(hwnd, &cutout, wider, (left + 80, height));
 
                     if style == ALL && !zoomed {
                         assert!(bar.set_margins(hwnd, (120, height + 10)));
@@ -275,7 +284,7 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                         assert_eq!(hit(hwnd, x + width, y), HTCLOSE, "{what}");
                         SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
                         assert_eq!(bar.inset(), (width, height), "{what}");
-                        check_cutout(&cutout, client(hwnd), (left + width, height));
+                        check_cutout(hwnd, &cutout, client(hwnd), (left + width, height));
                         check_clipped_button(hwnd, &bar);
                     }
 
@@ -306,7 +315,7 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
                     assert_eq!(bar.inset(), (0, 0), "{what}");
                     let whole = client(hwnd);
                     assert_eq!((whole.right, whole.bottom), (w, h), "{what}");
-                    check_cutout(&cutout, whole, (w - width, 0));
+                    check_cutout(hwnd, &cutout, whole, (w - width, 0));
                     let top = origin(hwnd);
                     for x in [100, w - 10] {
                         assert_eq!(hit(hwnd, top.x + x, top.y), HTCLIENT, "{what}");
@@ -329,6 +338,30 @@ fn system_buttons_and_resize_edges_answer_as_they_did_before() {
     }
 }
 
+/// A pixel of the window as Windows composes it, with its frame.
+unsafe fn composed(hwnd: HWND, x: i32, y: i32) -> COLORREF {
+    use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
+    let mut r = RECT::default();
+    assert_ne!(GetWindowRect(hwnd, &mut r), 0);
+    let window = GetDC(hwnd);
+    let dc = CreateCompatibleDC(window);
+    let bitmap = CreateCompatibleBitmap(window, r.right - r.left, r.bottom - r.top);
+    ReleaseDC(hwnd, window);
+    let old = SelectObject(dc, bitmap);
+    let whole = PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT);
+    let done = PrintWindow(
+        windows::Win32::Foundation::HWND(hwnd),
+        windows::Win32::Graphics::Gdi::HDC(dc),
+        whole,
+    );
+    assert!(done.as_bool());
+    let pixel = GetPixel(dc, x - r.left, y - r.top);
+    SelectObject(dc, old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+    pixel
+}
+
 struct Page;
 
 impl Calls for Page {
@@ -342,8 +375,11 @@ impl Sources for Page {
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "requires a signed-in Windows session"]
 fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
+    if !alone::alone(90) {
+        return;
+    }
     let source = r##"component App:
   state count = 0
   action add:
@@ -372,9 +408,6 @@ fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
         };
         until("the window", || IsWindowVisible(find()) != 0);
         let hwnd = find();
-        // Keep other windows from covering the pixels read below.
-        let flags = SWP_NOMOVE | SWP_NOSIZE;
-        assert_ne!(SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags), 0);
         let px = |n: i32| (n * GetDpiForWindow(hwnd) as i32 + 48) / 96;
         let (x, y) = (px(48), px(20));
         let at = |x, y| {
@@ -425,13 +458,10 @@ fn a_page_keeps_its_button_and_moves_by_the_space_beside_it() {
                 // Windows 10 knew no dark frame at first.
                 DwmGetWindowAttribute(hwnd, dark_mode, out, 4) < 0 || shown == dark
             });
-            // Windows composes its frame with the page, so read the screen between two buttons.
-            let screen = GetDC(null_mut());
             let (close, _) = system_buttons(hwnd)[2];
             until("the page's colour behind the system buttons", || {
-                !colours || GetPixel(screen, close.left, close.bottom - 2) == page
+                !colours || composed(hwnd, close.left, close.bottom - 2) == page
             });
-            ReleaseDC(null_mut(), screen);
             let before = title();
             let press = || {
                 let point = ((y << 16) | x) as LPARAM;

@@ -890,9 +890,15 @@ fn shallow_eq(a: &Value, b: &Value) -> bool {
 }
 
 impl Plan {
-    /// Only persisted root values need a preference store.
+    /// Persisted root values need a preference store.
     pub fn root_settings_required(&self) -> bool {
         self.slots.iter().any(|s| s.persist && s.owner.is_none())
+    }
+
+    /// On iOS and macOS a chosen language needs the store too. This reads every action, so a
+    /// build asks it.
+    pub fn preferences_required(&self) -> bool {
+        self.root_settings_required() || self.chooses_locale()
     }
 
     /// Find a record field's position by name within a record type.

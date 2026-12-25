@@ -1,0 +1,4 @@
+{
+  "app": { "name": "Activation", "id": "org.example.activation" },
+  "packages": ["local/asker"]
+}

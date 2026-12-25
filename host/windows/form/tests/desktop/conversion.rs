@@ -30,9 +30,21 @@ impl IUIAutomationTextEditTextChangedEventHandler_Impl for Edits_Impl {
     }
 }
 
+unsafe fn menu_open(root: HWND, field: HWND) -> Option<bool> {
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    GetGUIThreadInfo(GetWindowThreadProcessId(root, None), &mut info).ok()?;
+    Some(info.flags.contains(GUI_INMENUMODE) && info.hwndMenuOwner == field)
+}
+
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "commits with the Microsoft Japanese IME, which learns from it: run it only on a test account"]
 fn seeded_japanese_text_edit_ranges_follow_the_converting_clause() -> Result<()> {
+    if !alone::alone(120) {
+        return Ok(());
+    }
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let result = japanese();
@@ -45,11 +57,11 @@ unsafe fn japanese() -> Result<()> {
     let mut app = App(Command::new(env!("CARGO_BIN_EXE_exact-windows-form"))
         .spawn()
         .unwrap());
-    let root = until("owned window", || find(app.0.id()));
+    let pid = app.0.id();
+    let root = opened(&app);
     let child = |label| FindWindowExW(Some(root), None, w!("ExactField"), label).ok();
     let name = until("ordinary field", || child(w!("Display name")));
     let code = until("private field", || child(w!("Private demo code")));
-    let _ = SetForegroundWindow(root);
     until("name focus", || (focus(root) == Some(name)).then_some(()));
     let ui: IUIAutomation3 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
     let field = ui.ElementFromHandle(name)?;
@@ -109,10 +121,18 @@ unsafe fn japanese() -> Result<()> {
         },
     );
     let handlers = [updates?, commits?];
+    let conversion = Listening(|| {
+        for handler in &handlers {
+            let _ = ui.RemoveTextEditTextChangedEventHandler(&field, handler);
+        }
+    });
     let (send, targets) = mpsc::channel();
     let focus: IUIAutomationEventHandler = ranges::Events(send).into();
     let event = UIA_TextEdit_ConversionTargetChangedEventId;
     ui.AddAutomationEventHandler(event, &field, TreeScope_Element, None, &focus)?;
+    let clauses = Listening(|| {
+        let _ = ui.RemoveAutomationEventHandler(event, &field, &focus);
+    });
     let target_changed = || {
         assert_eq!(
             targets
@@ -198,14 +218,18 @@ unsafe fn japanese() -> Result<()> {
             .GetText(-1)?
             .to_string())
     };
-    let reconvert = |syllable: &str, keys: &[VIRTUAL_KEY]| -> Result<()> {
+    let reconvert = |syllable: &str| -> Result<()> {
         plain
             .DocumentRange()?
             .FindText(&syllable.into(), false, false)?
             .Select()?;
         assert_eq!(selection()?, syllable);
-        shortcut(root, name, keys);
-        choose(root, name, VK_N);
+        let field = WPARAM(name.0 as usize);
+        PostMessageW(Some(name), WM_CONTEXTMENU, field, LPARAM(-1))?;
+        until("field shortcut menu", || {
+            menu_open(root, name)?.then_some(())
+        });
+        key(VK_N);
         until("menu reconversion", || edit.GetActiveComposition().ok());
         Ok(())
     };
@@ -218,35 +242,32 @@ unsafe fn japanese() -> Result<()> {
         assert_eq!(change(TextEditChangeType_CompositionFinalized), "か");
         assert!(edit.GetActiveComposition().is_err());
         assert_eq!(value.CurrentValue()?.to_string(), after);
-        shortcut(root, name, &[VK_CONTROL, VK_Z]);
+        shortcut(pid, root, name, &[VK_CONTROL, VK_Z]);
         until("undo reconversion and restore selection", || {
             (value.CurrentValue().ok()? == before && selection().ok()? == "カ").then_some(())
         });
         Ok(())
     };
     value.SetValue(&before.into())?;
-    reconvert("カ", &[VK_APPS])?;
+    reconvert("カ")?;
     key(VK_F6);
     marked("か");
     key(VK_RETURN);
     check_and_undo()?;
-    shortcut(root, name, &[VK_CONTROL, VK_Y]);
+    shortcut(pid, root, name, &[VK_CONTROL, VK_Y]);
     until("redo reconversion", || {
         (value.CurrentValue().ok()? == after).then_some(())
     });
 
     // Returning to the original reading must leave the previous Undo step intact.
-    reconvert("か", &[VK_SHIFT, VK_F10])?;
+    reconvert("か")?;
     key(VK_F7);
     marked("カ");
     key(VK_ESCAPE);
     marked("か");
     key(VK_ESCAPE);
     check_and_undo()?;
-    ui.RemoveAutomationEventHandler(event, &field, &focus)?;
-    for handler in handlers {
-        ui.RemoveTextEditTextChangedEventHandler(&field, &handler)?;
-    }
+    drop((conversion, clauses));
     switch(original)?;
     PostMessageW(Some(root), WM_CLOSE, WPARAM(0), LPARAM(0))?;
     assert!(until("form exit", || app.0.try_wait().unwrap()).success());

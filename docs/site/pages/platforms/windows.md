@@ -20,15 +20,16 @@ The build and the window apply the same check, so an app that passes opens.
 
 ## Install the tools
 
-On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for three programs, one of which it copies into each app. Install them from the clone.
+On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for four programs, one of which it copies into each app. Install them from the clone.
 
 ```sh
 cargo install --locked --path host/windows/app --bin exact-windows-plain
 cargo install --locked --path host/windows/app --bin exact-windows-standard --features standard
 cargo install --locked --path host/windows/app --bin exact-windows-script --features script
+cargo install --locked --path host/windows/app --bin exact-windows-web --features web
 ```
 
-The last one runs `app.ts`. Building it needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip it if your apps have no `app.ts`: `exact setup` then names it as missing, and other apps still build.
+The last one shows an [`iframe`](#show-an-html-document). It and `exact-windows-script` run `app.ts`. Building them needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip both if your apps have no `app.ts` and no `iframe`: `exact setup` then names them as missing, and other apps still build.
 
 Building an app copies one of these programs and compiles nothing in C++ or Rust, unless the app [calls Win32](#call-win32) itself.
 
@@ -328,6 +329,7 @@ $to.Dispose(); $copy.Dispose()
 | Fields | Text, search, email, telephone, URL, number and password fields, any number of them | `textarea`, and date, time, file and color inputs |
 | Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
 | Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons and static SVG | Animated vectors |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app or a `data:text/html` source, and `sandbox=""` | Web pages, `sandbox="allow-scripts"` and `message` |
 | Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers, except the menu of an [icon](#put-an-icon-in-the-notification-area) |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
@@ -343,6 +345,27 @@ An `image` can show a HEIC or AVIF still from the web, or one that the app's [ow
 Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
 A photo from the web can have 8 MiB and 16 megapixels, and Windows reduces its longer side to 1024 pixels. The check refuses a HEIC or AVIF in the app's package, because it cannot know what the person has installed. Package a JPEG, PNG or WebP.
+
+## Show an HTML document
+
+An `iframe` shows an HTML file from the app's folder, such as its terms or a help page.
+
+```contract
+component App:
+  state ready = false
+  action loaded:
+    ready = true
+  view:
+    column gap=12:
+      text (ready ? "Terms of use" : "Opening the terms")
+      iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
+```
+
+`sandbox=""` is required. The document runs no script and loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+
+The check refuses `opacity`, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
+
+The document appears through the Microsoft Edge WebView2 Runtime. Windows 11 has it. If a computer does not, the place of the `iframe` says so and names [the download](https://developer.microsoft.com/microsoft-edge/webview2), and the rest of the app works.
 
 ## Data
 

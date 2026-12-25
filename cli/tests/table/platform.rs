@@ -1,7 +1,7 @@
 //! An `if` on `exactPage().platform` in a build for one host (LLP 1258.003 D4).
 
 use super::android::run_app;
-use super::{finding, finding_sites};
+use super::{finding, finding_sites, run};
 
 const HOSTS: [&str; 4] = ["android", "ios", "macos", "web"];
 
@@ -113,6 +113,128 @@ fn a_fault_in_the_arm_of_another_host_is_refused_as_without_a_host() {
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
+}
+
+#[test]
+fn an_attribute_takes_the_value_for_its_host() {
+    let moving = app(
+        "  state shown = false\n  derive tip = page.platform == \"ios\" ? some(\"Tip\") : none\n  action toggle:\n    shown = !shown\n",
+        r#"button "Show" press=toggle
+column opacity=(shown ? 1 : 0.5) transition=(page.platform == "ios" ? "opacity 400ms ease-out" : "none"):
+  text (match tip { case some(tip) => tip, case none => "Row" })"#,
+    );
+    let motion = "style-binding.computed";
+    for host in HOSTS {
+        let out = run_app(&format!("exact check {host}"), &moving);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    // A transition that Android would have to take is refused, and so is a value no host reads.
+    let both = moving.replace("== \"ios\"", "== \"ios\" || shown");
+    let out = run_app("exact check android", &both);
+    assert!(finding(&out, motion).is_some(), "{:?}", out.findings);
+    let faulty = moving.replace("400ms", "400mm");
+    let places = HOSTS.map(|host| {
+        let out = run_app(&format!("exact check {host}"), &faulty);
+        assert_eq!(out.exit_code, 1, "{host}");
+        let range = out.findings[0].range.as_ref().unwrap();
+        (out.findings[0].message.clone(), range.start)
+    });
+    assert!(places.iter().all(|place| *place == places[0]), "{places:?}");
+}
+
+#[test]
+fn a_value_that_needs_the_other_one_for_its_type_leaves_the_rest_decided() {
+    let source = app(
+        "  state shown = true
+  state busy = false
+  derive tip = shown ? (page.platform == \"ios\" ? some(\"Tip\") : none) : none
+  action load:
+    busy = false
+",
+        "if page.platform == \"ios\":
+  scroll height=120 refresh=load refreshing=busy:
+    text \"Pull\"
+column gap=(page.platform == \"ios\" ? 8 : none) class=(page.platform == \"web\" ? Glass : none):
+  text (tip ?? \"Row\")
+column style=[Big, (page.platform == \"web\" ? Glass : none)]:
+  text \"Bar\"",
+    )
+        + "\nstyle Big:\n  font-size=20\n\nstyle Glass:\n  backdrop-filter=\"blur(8px)\"\n";
+    for host in HOSTS {
+        let out = run_app(&format!("exact check {host}"), &source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    // Android cannot draw the style where it can appear there.
+    for (decided, open) in [
+        ("class=(page.platform == \"web\"", "class=(shown"),
+        ("[Big, (page.platform == \"web\"", "[Big, (shown"),
+    ] {
+        let out = run_app("exact check android", &source.replace(decided, open));
+        assert_eq!(out.exit_code, 1, "{open}");
+    }
+}
+
+#[test]
+fn a_check_gives_the_warnings_that_only_its_host_has() {
+    // UIKit draws a plain text field as nothing until it has focus or text. Every host warns about
+    // the column and the steps of `cells`, once, however the path of the app is written.
+    let entry = app(
+        "  state name = \"\"
+  state n = 2
+  derive cells = range(n).map(i => range(n).map(j => i + j).length)
+",
+        "column width=\"100%\" padding=8:\n  Entry()\n  text `${cells.length}`\nif page.platform != \"ios\":\n  input bind=name aria-label=\"Phone\"",
+    );
+    let entry = format!("use Entry from \"./parts/Entry.contract\"\n{entry}");
+    let field = "component Entry:
+  state code = \"\"
+  view:
+    input bind=code aria-label=\"Code\"
+";
+    let manifest = br#"{"app":{"id":"org.exact.test","name":"Test"}}"#;
+    let files: super::Files = &[
+        ("app.contract", entry.as_bytes()),
+        ("parts/Entry.contract", field.as_bytes()),
+        ("app.json", manifest),
+    ];
+    for host in HOSTS {
+        let (out, _) = run(&format!("exact check {host} parts/../app.contract"), files);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        let lines = out.findings.iter().map(|f| f.range.as_ref().unwrap().line);
+        let expected: &[_] = if host == "ios" { &[11, 8, 4] } else { &[11, 8] };
+        assert!(
+            lines.eq(expected.iter().copied()),
+            "{host}: {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn a_shared_component_takes_the_platform_that_the_root_provides() {
+    let rows = "
+component Rows(press: action):
+  inject:
+    pulls: bool
+  view:
+    if pulls:
+      scroll height=120 refresh=press refreshing=false:
+        text \"Pull\"
+    else:
+      button \"Load\" press=press
+";
+    let provided = |value: &str| {
+        let body = "Rows(press=load)\ntext `${loads}`";
+        let names = format!("{GUARDED_NAMES}  provide:\n    pulls = {value}\n");
+        app(&names, body) + rows
+    };
+    for host in HOSTS {
+        let source = provided("page.platform == \"ios\"");
+        let out = run_app(&format!("exact check {host}"), &source);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    let out = run_app("exact check android", &provided("loads > 0"));
+    assert!(finding(&out, "host.android.pull-to-refresh").is_some());
 }
 
 #[test]
@@ -228,7 +350,7 @@ component Frame:
   slot
   resource page = exactPage() as shape Page
   view:
-    column:
+    column gap=(page.platform == \"web\" ? 12 : 4):
       if page.platform == \"web\":
         column testId=\"wide\":
           children
@@ -242,13 +364,25 @@ component Counter:
     count = count + 1
   view:
     button `Count ${count}` press=add
+
+component Title:
+  inject:
+    web: bool
+  view:
+    if web:
+      h1 \"Tools\"
+    else:
+      text \"Tools for phones\"
 ";
     let live = "
 if page.onLine:
   text \"Online\"
+Title()
 Frame():
   Counter()";
-    let guarded = app(GUARDED_NAMES, &(GUARDED.to_owned() + live)) + HOT + frame;
+    let provides = "  provide:\n    web = page.platform == \"web\"\n";
+    let names = GUARDED_NAMES.to_owned() + provides;
+    let guarded = app(&names, &(GUARDED.to_owned() + live)) + HOT + frame;
     let guarded = guarded.replace("{ platform: string }", "{ platform: string, onLine: bool }");
     let web = guarded
         .replace(
@@ -263,8 +397,18 @@ Frame():
         .replace(
             "      if page.platform == \"web\":\n        column testId=\"wide\":\n          children\n      else:\n        row testId=\"narrow\":\n          children\n",
             "      column testId=\"wide\":\n        children\n",
+        )
+        .replace("(page.platform == \"web\" ? 12 : 4)", "12")
+        .replace(provides, "")
+        .replace("  inject:\n    web: bool\n", "")
+        .replace(
+            "    if web:\n      h1 \"Tools\"\n    else:\n      text \"Tools for phones\"\n",
+            "    h1 \"Tools\"\n",
         );
-    assert!(!web.contains("page.platform"), "{web}");
+    assert!(
+        !web.contains("page.platform") && !web.contains("inject"),
+        "{web}"
+    );
     let (guarded, web) = (publish(&guarded), publish(&web));
     let html = String::from_utf8_lossy(&guarded[std::ffi::OsStr::new("index.html")]);
     assert!(html.contains("wide") && !html.contains("narrow"), "{html}");

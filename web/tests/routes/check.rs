@@ -317,7 +317,7 @@ fn entry_pages(label: &str, subject: &str) -> Vec<Value> {
 fn seed_publications(site: &std::path::Path, subject: &str, files: &Value) -> (Value, Value) {
     let seeds = write_seeds(site, site.parent().unwrap(), files, emitted_seeds(subject));
     let mut seed_cases = if subject == generate::NOTES {
-        json!({"notes-late-save":"notes-save-left","notes-drop-refresh":"notes-slice","notes-back-request":"notes-back-request","notes-wrong-id":"notes-slice","entry-on-load":"newest-save"})
+        json!({"notes-late-save":"notes-save-other","notes-drop-refresh":"notes-slice","notes-back-request":"notes-back-request","notes-wrong-id":"notes-slice","entry-on-load":"newest-save"})
     } else {
         json!({"late-reply-applied":"return-A-old-first","back-does-not-cancel":"back-cancel","raw-url-entry":"plus","refused-address":"refused-live","double-back":"double-back","return-one-page":"back-two","stateless-script":"stateless","entry-on-load":"counter-back"})
     };

@@ -40,7 +40,7 @@ component Signup:
 
 - A text field or a `select` passes a `string`, a range a `number`, and a checkbox or switch a `bool`. An optional last parameter of type `InputEvent` adds the selection and the kind of edit. [Events](contract-grammar.md#events) lists every event and the fields of its record.
 - `textarea` takes the same `value`, `input` and `change` as a text field.
-- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. See [Controls on each host](controls.md).
+- iOS refuses a plain checkbox. Use `input type="checkbox" switch` for a switch. Android refuses inputs for a time. See [Controls on each host](controls.md).
 - Every host refuses `input type="radio"`. Use a `select` for one choice among several.
 - On macOS and iOS, a `readonly` date or time input shows a disabled picker.
 - Linux supports `input type="date"` and `input type="time"`. You can type a value or use the picker.
@@ -349,7 +349,23 @@ An action opens and closes one too. `showPopover("details", source="details-butt
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android. Set your own to replace it. On iOS, a `manual` popover with a background stays where the layout puts it, which suits a banner.
 
-**Position.** Use `position-area="right"` to open a definition beside a word on the web, iPad and Mac. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers the panel on the screen.
+**Anchor a calendar to the whole field on the web.** Give the field an `anchor-name` and use the same `position-anchor` on the popover. The button still opens and closes it.
+
+```contract
+component App:
+  state date = ""
+  view:
+    column:
+      row anchor-name="--field":
+        input bind=date aria-label="Date"
+        button "Choose" popovertarget="calendar"
+      column id="calendar" popover="auto" position-anchor="--field" position-area="block-end span-inline-end" margin=0:
+        text "Calendar"
+```
+
+Use one literal name starting with `--` on each side. The compiler checks that the name exists. Inside a `for`, wrap each field and its popover in one row or column. The popover looks there first, then outside that iteration. If the named box is off screen when the calendar opens, the button takes its place. Development builds log the missing anchor. Omit both names on native hosts.
+
+**Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android centers the panel on the screen.
 
 On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both flips. Native hosts refuse `position-try-fallbacks`. Apple popovers already try the opposite side automatically.
 
@@ -604,9 +620,31 @@ Write a nonnegative number literal. With `cardInset=8`, the card starts 24 point
 
 ## Drag and drop
 
-A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses them, and Android accepts them but does not start a drag yet.
+A `link` with `draggable=true` and a `dataTransfer` is a drag source. An element with `dropAccept` and a `drop` action is a drop target. iOS, macOS and Linux carry drags from source to target. The web refuses drag sources and `dropAccept`. Android accepts both but does not start a drag yet. `exact check windows` refuses both, but an app with its own Windows host can [offer text to other apps](https://github.com/expo/exact/blob/main/host/windows/README.md#drag-text-to-an-editor).
 
 On Linux the drop target needs a source in the same app. Give both the same literal type, such as `dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41")` on the link and `dropAccept="x-exact/card"` on the target.
+
+On macOS, a target with `dropAccept="x-exact/file"` receives regular files from Finder, without a drag source in the app:
+
+```contract
+component App:
+  state over = false
+  state status = "Drop files here"
+  action hover:
+    over = true
+  action leave:
+    over = false
+  action receive(e: DragEvent):
+    over = false
+    status = (e.files.length == 1 ? "Received 1 file" : `Received ${e.files.length} files`)
+  view:
+    column padding=24 dropAccept="x-exact/file" dragover=hover dragleave=leave drop=receive:
+      text (over ? "Release to import" : status)
+```
+
+[Drag, drop and reorder](contract-grammar.md#drag-drop-and-reorder) describes the paths in `e.files` and the selections that macOS refuses. On iOS and Linux, use a [file input](controls.md#which-control-each-host-draws) to receive files.
+
+On the web, bind `drop` without `dropAccept`, `dragover` or `dragleave`, and supply a `pickFiles` function in a [trusted browser module](../../@main/web/DATA.md#trusted-browser-sources).
 
 To reorder rows in a virtualized list, use a stable string key for each row. Give each row a grip with `reorderFor` naming the list, `touch-action="none"` and an accessible name. In the list’s `reorderdrop` action, move the first key before the second key, or to the end if the second key is `none`.
 

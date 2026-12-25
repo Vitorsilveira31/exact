@@ -142,7 +142,7 @@ pub fn rows<'s>(
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
     unwritten: &[(StyleId, Expr)],
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
-    rows_mapped(attrs, style, unwritten, None, None)
+    rows_mapped(attrs, style, unwritten, &[], None, None)
 }
 
 // Keep automatic side clearance when no overflow policy is authored, when only y
@@ -177,16 +177,18 @@ pub(crate) fn rows_mapped<'s>(
     attrs: &[Attr],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
     unwritten: &[(StyleId, Expr)],
+    optional: &[String],
     covering: Option<(&Lowerer<'_>, &str)>,
     mut choices: Option<&mut std::collections::BTreeMap<String, crate::selection::Choice>>,
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
     let Some(c) = attrs.iter().find(|a| a.name == "class") else {
         return Ok(None);
     };
-    // A row the node sets only in a media query still needs the class's value under it.
+    // A media query or an optional declaration can leave the class visible.
     let own = |name: &str| {
         let mut rows = attrs.iter().filter(|a| a.name == name);
-        rows.any(|a| !contract_syntax::media::unset(&a.value))
+        !optional.iter().any(|row| row == name)
+            && rows.any(|a| !contract_syntax::media::unset(&a.value))
     };
     let style = |name: &str, span| -> Result<&'s [Attr], LowerError> {
         if name == NONE {
@@ -416,7 +418,7 @@ fn by_row(style: &[Attr], all: &[&Attr], unwritten: &[(StyleId, Expr)]) -> Vec<A
             });
             let mixed = absent(a, unwritten, a.span).is_none();
             (shared || mixed)
-                .then(|| longhands(a))
+                .then(|| longhands(a, false))
                 .flatten()
                 .unwrap_or_else(|| vec![a.clone()])
         })
@@ -426,9 +428,9 @@ fn by_row(style: &[Attr], all: &[&Attr], unwritten: &[(StyleId, Expr)]) -> Vec<A
 /// `a` as one attribute per row it writes, each named by the row's own
 /// longhand and valued as `a`'s lowering projects it onto that row. `None`
 /// where a row has no longhand, for `font` (whose shorthand also marks the
-/// node), and for a computed value of a box shorthand, which only its own
-/// lowering splits (`shorthands::computed_list`).
-pub(crate) fn longhands(a: &Attr) -> Option<Vec<Attr>> {
+/// node), and for a computed box side unless its caller can keep the
+/// shorthand's checks.
+pub(crate) fn longhands(a: &Attr, computed_side: bool) -> Option<Vec<Attr>> {
     fn literal(e: &Expr) -> bool {
         match e {
             Expr::Str(..) | Expr::Number(..) | Expr::None(_) => true,
@@ -446,7 +448,7 @@ pub(crate) fn longhands(a: &Attr) -> Option<Vec<Attr>> {
         AttrTarget::Styles(rows) if crate::values::four_sided(rows) => {
             match crate::shorthands::sides(name, &a.value).ok()? {
                 Some(sides) => sides,
-                None if literal(&a.value) => vec![a.value.clone(); rows.len()],
+                None if computed_side || literal(&a.value) => vec![a.value.clone(); rows.len()],
                 None => return None,
             }
         }

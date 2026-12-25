@@ -154,6 +154,11 @@ private struct TextInsets: Equatable {
   return (bottom - bottom.rounded() - (0.5 - 1.0 / 128)) / scale
 }
 
+// A plan with a background on a run links `InlinePill.swift`, whose function takes precedence.
+@MainActor @inline(__always) private func drawInlinePills<T: PlainTypographyLabel>(
+  _: T, _: CGFloat
+) {}
+
 class PlainTypographyLabel: UILabel {
   fileprivate var applied: ((ObjectIdentifier, TypographyAttrKey, UInt32), String)?
   var textContentBounds: CGRect { bounds }
@@ -168,6 +173,7 @@ class PlainTypographyLabel: UILabel {
   fileprivate func drawParagraph(_ projected: UILabel?, in rect: CGRect) {
     var content = rect
     let offset = fitParagraph(projected ?? self, &content)
+    drawInlinePills(self, offset ?? 0)
     let context = offset == nil ? nil : UIGraphicsGetCurrentContext()
     if let offset, let context {
       context.saveGState()

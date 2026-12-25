@@ -473,6 +473,39 @@ fn a_page_adopts_the_rows_of_a_fixed_list() {
 }
 
 #[test]
+fn an_anchor_script_leaves_the_boxes_that_a_restored_page_adopts() {
+    let (_dir, mut request) = crate::regressions_tests::fixture(
+        r#"component App:
+  state picked = 0 persist
+  action pick:
+    picked = picked + 1
+  view:
+    column:
+      button "Pick" press=pick
+      text `${picked}`
+      for row in [1, 2] key=row:
+        input aria-label=`Note ${row}`
+      row anchor-name="--field":
+        button "Choose" popovertarget="panel"
+      column id="panel" popover="auto" position-anchor="--field":
+        text "Shown"
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    // A press before activation makes the page adopt its boxes by their places.
+    assert!(html.contains("if(r._log?.length)adopt(r,view());"));
+    let (script, _) = html
+        .split_once("setProperty('position-anchor'")
+        .unwrap()
+        .1
+        .split_once("</script>")
+        .unwrap();
+    assert!(script.ends_with("document.currentScript.remove();"));
+}
+
+#[test]
 fn development_documents_share_the_inspector_and_activation() {
     let mut source = String::from(
         "routes nav:\n  home \"/\" render=build\n  about \"/about\" render=build\n  notfound render=build\n\

@@ -20,7 +20,7 @@ final class MacDatePicker: NSDatePicker {
     applying = true
     defer { applying = false }
     let value = PickerValue(
-      isTime: false, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+      .day, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
     if host == nil || timeZone != value.calendar.timeZone {
       minDate = nil
       maxDate = nil
@@ -51,7 +51,7 @@ final class MacDatePicker: NSDatePicker {
       let snapshot = host.snapshot, !snapshot.inert(nodeId),
       snapshot.acceptsTarget(nodeId, generation: generation),
       let value = PickerValue.display(
-        dateValue, isTime: false, zone: timeZone ?? .current)
+        dateValue, .day, zone: timeZone ?? .current)
     else { return }
     postMacControlValue(host: host, nodeId: nodeId, value: value)
   }

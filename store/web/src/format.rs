@@ -189,11 +189,42 @@ pub(crate) fn checksum(parts: &[&[u8]]) -> u32 {
 
 pub(crate) fn header_bytes(kind: u8) -> [u8; 16] {
     let mut bytes = [0; 16];
-    bytes[..8].copy_from_slice(MAGIC);
-    bytes[8..12].copy_from_slice(&[1, 0, kind, if kind == 2 { 12 } else { 0 }]);
-    let sum = checksum(&[&bytes[..12]]).to_le_bytes();
-    bytes[12..16].copy_from_slice(&sum);
+    let mut fields = Fields::new(&mut bytes);
+    fields.header(kind);
     bytes
+}
+
+/// Fields written one after another into a buffer of fixed size. It is not generic over
+/// the size, so the one bounds check here serves every caller.
+pub(crate) struct Fields<'a> {
+    bytes: &'a mut [u8],
+    at: usize,
+}
+
+impl<'a> Fields<'a> {
+    pub(crate) fn new(bytes: &'a mut [u8]) -> Self {
+        Self { bytes, at: 0 }
+    }
+
+    /// Puts a file's header, at the start of the buffer.
+    pub(crate) fn header(&mut self, kind: u8) {
+        self.put(MAGIC);
+        self.put(&[1, 0, kind, if kind == 2 { 12 } else { 0 }]);
+        self.seal(0);
+    }
+
+    pub(crate) fn put(&mut self, field: &[u8]) {
+        let end = self.at + field.len();
+        self.bytes[self.at..end].copy_from_slice(field);
+        self.at = end;
+    }
+
+    /// Puts the checksum of the fields from `from` on, and returns it.
+    pub(crate) fn seal(&mut self, from: usize) -> u32 {
+        let sum = checksum(&[&self.bytes[from..self.at]]);
+        self.put(&sum.to_le_bytes());
+        sum
+    }
 }
 
 pub(crate) fn header(kind: u8) -> Vec<u8> {
@@ -247,9 +278,9 @@ pub(crate) fn entry_header(key: &[u8], value: Option<&[u8]>) -> [u8; ENTRY_HEADE
 }
 
 pub(crate) fn encode_entry(out: &mut Vec<u8>, key: &[u8], value: Option<&[u8]>) {
-    out.extend(entry_header(key, value));
-    out.extend(key);
-    out.extend(value.unwrap_or_default());
+    out.extend_from_slice(&entry_header(key, value));
+    out.extend_from_slice(key);
+    out.extend_from_slice(value.unwrap_or_default());
 }
 
 macro_rules! write_span {

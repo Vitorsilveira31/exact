@@ -1208,6 +1208,9 @@ pub(crate) fn own_declaration(
         return Ok(format!("display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:{text};"));
     }
     let mut css = format!("{}:{text};", css_name(id));
+    if id == StyleId::PositionArea && crate::css_sheet::named_positions(plan) {
+        css.push_str(&format!("--exact-area:{text};"));
+    }
     if id == StyleId::FontSmoothing {
         // On macOS Firefox calls WebKit's antialiased setting grayscale.
         let moz = if text == "antialiased" {

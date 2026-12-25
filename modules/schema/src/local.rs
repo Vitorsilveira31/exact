@@ -292,19 +292,13 @@ fn source_files(
         if !paths.is_empty() && modules.join("Package.resolved").exists() {
             consulted.insert(child(modules, "Package.resolved")?);
         }
-        if target == Target::Ios {
-            let library = rust::inputs(root)?;
-            if let (Some(swift), false) = (paths.first(), library.is_empty()) {
-                return Err(format!(
-                    "{}: select one iOS provider, {swift} or {}",
-                    root.display(),
-                    rust::ENTRY
-                ));
-            }
-            if !library.is_empty() {
-                consulted.extend(library.into_iter().filter(|path| path.is_file()));
-                paths.push(rust::ENTRY.into());
-            }
+    }
+    // A provider in the host's own folder comes first, so each host can have its own language.
+    if paths.is_empty() && matches!(target, Target::Android | Target::Ios | Target::Macos) {
+        let library = rust::inputs(root)?;
+        if !library.is_empty() {
+            consulted.extend(library.into_iter().filter(|path| path.is_file()));
+            paths.push(rust::ENTRY.into());
         }
     }
     paths.sort();
@@ -395,9 +389,10 @@ fn add_sources(
         let mut refusal = None;
         // A declaration lists every host. Preserve a broken adapter's
         // diagnostic there until the corresponding target is selected.
-        // Windows is the one host whose adapter reads them.
+        // The adapters of iOS, macOS and Windows read them.
         let mut keyed = schema.streams.iter().filter(|st| !st.args.is_empty());
-        let keyed = keyed.find(|_| target != Target::Windows);
+        let keyed =
+            keyed.find(|_| !matches!(target, Target::Ios | Target::Macos | Target::Windows));
         let files = if let Some(st) = keyed {
             refusal = Some(format!(
                 "`{}` cannot take stream arguments on {}. Replace it with a parameterless revision stream and a keyed `read`.",
@@ -430,7 +425,9 @@ fn add_sources(
                     let slug = &schema.package_id[6..];
                     let file = match target {
                         Target::Linux | Target::Windows => "lib.rs".into(),
-                        Target::Ios => format!(" or modules/{slug}/{}", rust::ENTRY),
+                        Target::Android | Target::Ios | Target::Macos => {
+                            format!(" or modules/{slug}/{}", rust::ENTRY)
+                        }
                         _ => String::new(),
                     };
                     format!(

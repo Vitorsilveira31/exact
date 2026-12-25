@@ -249,10 +249,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     let mut args = strings(&[
         "--sdk", sdk_name, "swiftc", "-sdk", &sdk, "-target", &triple,
     ]);
-    let provider_args = packages
-        .attach_installed(&ctx, &dir)
-        .map_err(|error| source_paths(error, &work, app))?;
-    args.extend(provider_args);
+    args.extend(packages.attach_installed(&ctx, &dir)?);
     for name in FILES
         .iter()
         .filter(|file| file.ends_with(".a") || file.ends_with(".o"))
@@ -287,23 +284,6 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
         });
     }
     Ok(())
-}
-
-fn source_paths(mut error: String, work: &Path, app: &Path) -> String {
-    let snapshot = work.join("inputs");
-    let original = app.display().to_string();
-    // SwiftPM resolves symlinks before it passes paths to the compiler.
-    if let Ok(real) = snapshot.canonicalize() {
-        error = error.replace(&real.display().to_string(), &original);
-    }
-    let error = error.replace(&snapshot.display().to_string(), &original);
-    // The compiler command uses ./path and Swift drops ./ from file locations.
-    if let Ok(relative) = snapshot.strip_prefix(std::env::current_dir().unwrap_or_default()) {
-        return error
-            .replace(&format!("./{}", relative.display()), &original)
-            .replace(&relative.display().to_string(), &original);
-    }
-    error
 }
 
 pub fn stamp_icons(

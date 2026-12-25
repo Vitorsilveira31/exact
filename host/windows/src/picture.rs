@@ -1,4 +1,7 @@
 use display::Picture;
+#[cfg(any(feature = "local-photos", feature = "web-pictures"))]
+use exact_linux_api::heif;
+use exact_linux_api::scaled;
 use exact_plan::Value;
 use std::sync::{Arc, Mutex};
 
@@ -10,16 +13,6 @@ struct Pending {
     preview: Option<(String, Picture)>,
     owner: Option<u64>,
     thumbnails: Vec<(String, Picture)>,
-}
-
-/// Bound the longer side, keeping the aspect ratio.
-fn scaled(size: (u32, u32), limit: u16) -> (u32, u32) {
-    let (limit, edge) = (u32::from(limit), size.0.max(size.1));
-    if edge <= limit {
-        return size;
-    }
-    let fit = |n: u32| ((n * limit + edge / 2) / edge).max(1);
-    (fit(size.0), fit(size.1))
 }
 
 pub(crate) fn fit(raster: exact_linux_api::Raster, limit: u16) -> Result<Picture, String> {
@@ -36,17 +29,6 @@ pub(crate) fn fit(raster: exact_linux_api::Raster, limit: u16) -> Result<Picture
         height: image.height(),
         pixels: image.pixels().map(|p| u32::from_be_bytes(p.0)).collect(),
     })
-}
-
-/// The `ftyp` box names the brand at byte eight. A JPEG segment can hold the
-/// same bytes, so refuse its marker.
-#[cfg(any(feature = "local-photos", feature = "web-pictures"))]
-fn heif(bytes: &[u8]) -> bool {
-    !bytes.starts_with(&[0xff, 0xd8])
-        && matches!(
-            bytes.get(4..12),
-            Some(b"ftypheic" | b"ftypheix" | b"ftypmif1" | b"ftypavif")
-        )
 }
 
 /// The pixels of a HEIC or AVIF still, its longer side no longer than asked, and the

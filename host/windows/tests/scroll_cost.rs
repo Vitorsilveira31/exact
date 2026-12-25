@@ -3,6 +3,10 @@
 use exact_windows::{Display, Input};
 use std::time::Instant;
 
+#[cfg(all(windows, feature = "directwrite", feature = "system-theme"))]
+#[path = "desktop/isolated.rs"]
+mod isolated;
+
 // Without a scroll bar, a scroll copies the rows that stay and draws the others.
 fn list(window: bool, rows: usize) -> Display {
     let source = r##"component App:
@@ -87,6 +91,7 @@ fn scroll_cost() {
 #[test]
 #[ignore = "release measurement in a signed-in Windows session"]
 fn frame_cost() {
+    let _desktop = isolated::enter().unwrap();
     use windows::Win32::{Foundation::HWND, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
     let source = r#"component App:
   view:

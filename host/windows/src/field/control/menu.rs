@@ -86,13 +86,17 @@ impl Control {
     }
 
     /// The edit commands of a menu with their keys, and whether the field accepts each one now.
-    pub unsafe fn edit_items(store: Option<&Store>, private: bool) -> [(u32, PCWSTR, u8, bool); 7] {
+    pub unsafe fn edit_items(
+        store: Option<&Store>,
+        private: bool,
+        can_paste: impl FnOnce() -> bool,
+    ) -> [(u32, PCWSTR, u8, bool); 7] {
         let selected = store.is_some_and(|s| !s.selection().is_empty());
         let writable = store.is_some_and(|s| !s.is_read_only());
         let public = store.filter(|_| !private);
         let (undo, redo) = public.map_or((false, false), |s| s.history_steps());
         let copy = public.is_some() && selected;
-        let paste = writable && clipboard::has_text();
+        let paste = writable && can_paste();
         let all = store.is_some_and(|s| s.can_select_all());
         [
             (WM_UNDO, w!("&Undo\tCtrl+Z"), b'Z', undo),
@@ -107,6 +111,7 @@ impl Control {
 }
 
 unsafe fn build(
+    window: &dyn FieldHost,
     store: &Store,
     private: bool,
     reconvert: bool,
@@ -128,7 +133,8 @@ unsafe fn build(
         }
     }
     let first = if private { 4 } else { 0 };
-    for (id, label, _, enabled) in &Control::edit_items(Some(store), private)[first..] {
+    let items = Control::edit_items(Some(store), private, || window.can_paste());
+    for (id, label, _, enabled) in &items[first..] {
         if matches!(*id, WM_CUT | SELECT_ALL) {
             separator()?;
         }
@@ -277,7 +283,7 @@ impl Control {
         } else {
             Vec::new()
         };
-        let menu = build(&store, private, reconvert, &words)?;
+        let menu = build(window, &store, private, reconvert, &words)?;
         if !current() {
             return Ok(());
         }

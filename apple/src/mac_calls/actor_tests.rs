@@ -120,6 +120,23 @@ fn value(n: f64) -> Reply {
     Reply::Called(Ok(Value::Number(n).to_bytes()))
 }
 
+fn signal() -> (Wake, mpsc::Receiver<bool>) {
+    type Signal = mpsc::Sender<bool>;
+    unsafe extern "C" fn notify(ctx: *mut c_void, refused: bool) {
+        let _ = (&*ctx.cast::<Signal>()).send(refused);
+    }
+    unsafe extern "C" fn release(ctx: *mut c_void) {
+        drop(Box::from_raw(ctx.cast::<Signal>()));
+    }
+    let (tx, rx) = mpsc::channel();
+    let wake = Wake {
+        context: Box::into_raw(Box::new(tx)).cast(),
+        notify,
+        release,
+    };
+    (wake, rx)
+}
+
 impl Host {
     fn expect(&mut self, n: f64) {
         let replies = self
@@ -349,13 +366,6 @@ fn seeded_data_actor_unknown_ticket_fails_every_parked_caller() {
 #[test]
 fn seeded_data_actor_pump_settles_both_writes_across_reset() {
     use exact_engine_api::{Acknowledgement, Answered, Event, Question, Verdict};
-    type Signal = mpsc::Sender<bool>;
-    unsafe extern "C" fn notify(ctx: *mut c_void, refused: bool) {
-        let _ = (&*ctx.cast::<Signal>()).send(refused);
-    }
-    unsafe extern "C" fn release(ctx: *mut c_void) {
-        drop(Box::from_raw(ctx.cast::<Signal>()));
-    }
     let source = r#"
 routes nav:
   home "/"
@@ -394,12 +404,7 @@ export function ordinary(step) { return step * 10 + (++count); }
         let mut engine =
             crate::core_engine(bytes, id, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();
         engine.attach_app(app.clone(), id == 1, || {});
-        let (tx, rx) = mpsc::channel::<bool>();
-        let wake = Wake {
-            context: Box::into_raw(Box::new(tx)).cast(),
-            notify,
-            release,
-        };
+        let (wake, rx) = signal();
         let worker = Worker::start(
             BootBytes::from(bytes),
             module.bytes.clone(),
@@ -535,4 +540,221 @@ fn seeded_data_actor_shared_promise_outlives_its_first_caller() {
     assert!(replies
         .iter()
         .any(|(cap, reply)| cap.info() == h.batch[1].capability.info() && *reply == value(11.)));
+}
+
+/// `join` shares the first request to `/wait`, which a test answers through `waiting`.
+fn http_code() -> Vec<u8> {
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    let source = r#"import { fetch } from "exact:http";
+let n = 0, shared;
+async function get(path) { return (await fetch("http://127.0.0.1:8000" + path, {})).status + n++; }
+function count(input) { return input === "join" ? shared ??= get("/wait") : get("/"); }
+function plain() { return 1; }
+export { count, plain };"#;
+    let range = source.rfind("export").unwrap()..source.len();
+    let names = ["count", "plain"].map(|name| (name.into(), name.into()));
+    let input = BundleInput::admit(source, range.clone(), &names)
+        .unwrap()
+        .with_http();
+    compile_bundle("app.bundle.mjs", &input, Some(range))
+        .unwrap()
+        .with_fetch_grants(&["net.fetch http://127.0.0.1:8000".into()])
+        .bytes
+}
+
+#[derive(Clone, Copy)]
+struct Hop {
+    out: *const c_void,
+    event: unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool,
+}
+// The channel behind `out` accepts events from any thread.
+unsafe impl Send for Hop {}
+
+impl Hop {
+    fn answer(self, status: u16) {
+        unsafe {
+            (self.event)(self.out, 0, status, std::ptr::null(), 0);
+            (self.event)(self.out, 2, 0, std::ptr::null(), 0);
+        }
+    }
+}
+
+static WAITING: (std::sync::Mutex<Option<Hop>>, std::sync::Condvar) =
+    (std::sync::Mutex::new(None), std::sync::Condvar::new());
+
+fn waiting() -> Hop {
+    let limit = std::time::Duration::from_secs(10);
+    let hop = WAITING.0.lock().unwrap();
+    let (mut hop, _) = WAITING
+        .1
+        .wait_timeout_while(hop, limit, |hop| hop.is_none())
+        .unwrap();
+    hop.take().expect("the request never started")
+}
+
+unsafe extern "C" fn prepare(
+    head: *const u8,
+    len: usize,
+    _: *const u8,
+    _: usize,
+    out: *const c_void,
+    event: unsafe extern "C" fn(*const c_void, u8, u16, *const u8, usize) -> bool,
+) -> *mut c_void {
+    let head = std::str::from_utf8(slice::from_raw_parts(head, len)).unwrap();
+    let hop = Hop { out, event };
+    let parked = head.contains("/wait").then_some(hop);
+    if parked.is_none() {
+        hop.answer(204);
+    }
+    Box::into_raw(Box::new(parked)).cast()
+}
+
+unsafe extern "C" fn control(hop: *mut c_void, resume: bool) {
+    let hop = hop.cast::<Option<Hop>>();
+    if !resume {
+        drop(Box::from_raw(hop));
+    } else if let Some(hop) = *hop {
+        *WAITING.0.lock().unwrap() = Some(hop);
+        WAITING.1.notify_all();
+    }
+}
+
+fn http_worker() -> (Worker, mpsc::Receiver<bool>) {
+    let (wake, woken) = signal();
+    let mut worker = Worker::start(
+        BootBytes::from(plan().as_slice()),
+        http_code(),
+        String::new(),
+        wake,
+        actor::Sources("count"),
+    )
+    .unwrap();
+    assert!(unsafe {
+        exact_http_sender_install((&mut worker as *mut Worker).cast(), prepare, control)
+    });
+    (worker, woken)
+}
+
+#[test]
+fn seeded_data_actor_http_resumes_on_the_worker() {
+    let (mut worker, _woken) = http_worker();
+    let calls = host(1, SOURCE).batch;
+    worker.exchange(|_, _| Ok(calls.clone())).unwrap();
+    for (name, expected) in [("plain", 1.), ("count", 204.)] {
+        let answers = worker
+            .replies
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        let [(cap, result)] = answers.as_slice() else {
+            panic!("expected a separate answer for {name}: {answers:?}")
+        };
+        assert_eq!(
+            cap.info(),
+            calls
+                .iter()
+                .find(|c| c.source == name)
+                .unwrap()
+                .capability
+                .info()
+        );
+        assert_eq!(*result, value(expected));
+    }
+}
+
+#[test]
+fn seeded_data_actor_http_reset_fails_every_caller_and_ignores_the_late_reply() {
+    let limit = std::time::Duration::from_secs(10);
+    let (mut worker, woken) = http_worker();
+    let batch = host(1, SOURCE).batch;
+    let send = |worker: &Worker, index: usize, input| {
+        let mut call: Call<Ticket> = batch[index].clone();
+        call.source = "count".into();
+        call.args = Value::list(vec![Value::str(input)]).to_bytes();
+        let calls = Request::Calls(vec![call], worker.scope.capture());
+        worker.requests.send(calls).unwrap();
+        assert!(!woken.recv_timeout(limit).unwrap());
+    };
+    send(&worker, 0, "join");
+    send(&worker, 1, "join");
+    let late = waiting();
+    assert!(worker.replies.try_recv().is_err());
+
+    worker.scope.advance(1);
+    let reset = Request::Reset(worker.scope.clone());
+    worker.requests.send(reset).unwrap();
+    let retired = worker.replies.recv_timeout(limit).unwrap();
+    assert_eq!(retired.len(), 2);
+    for ((cap, reply), call) in retired.iter().zip(&batch) {
+        assert_eq!(cap.info(), call.capability.info());
+        assert!(
+            matches!(reply, Reply::Called(Err(e)) if e.message.contains("[js:retired]")),
+            "{reply:?}"
+        );
+    }
+    assert!(!woken.recv_timeout(limit).unwrap());
+
+    // The new client has a request of its own when the cancelled one answers.
+    send(&worker, 0, "join");
+    let fresh = waiting();
+    late.answer(299);
+    assert!(!woken.recv_timeout(limit).unwrap());
+    assert!(worker.replies.try_recv().is_err());
+    fresh.answer(204);
+    let answers = worker.replies.recv_timeout(limit).unwrap();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].1, value(204.));
+}
+
+#[test]
+fn seeded_data_actor_http_settles_callers_when_a_reset_precedes_the_request() {
+    let mut h = host(1, SOURCE);
+    let sender = url_session::Sender {
+        owner: Default::default(),
+        start: prepare,
+        control,
+    };
+    let actor = &mut h.jobs.actor;
+    *actor = actor::Actor::new(actor::Sources("count"), h.scope.clone(), &[]).unwrap();
+    actor.configure_http(&sender, mpsc::channel().0);
+    h.runtime.ibex =
+        exact_js_ibex::IbexAppCarrier::from_bytes(&plan(), http_code(), Default::default())
+            .and_then(|ibex| ibex.with_http_transport(std::sync::Arc::new(sender)));
+    // The call issues its request after the worker has checked the lease.
+    let lease = h.scope.capture();
+    let args = Value::list(vec![Value::str("next")]).to_bytes();
+    let (token, app) = (actor.vm.instance(), h.runtime.ibex.as_ref().unwrap());
+    let ticket = actor
+        .vm
+        .start_local_call(&token, app, "count", &args)
+        .unwrap();
+    let cap = h.batch[0].capability.clone();
+    actor
+        .calls
+        .insert(ticket.id, (ticket, cap.clone(), "count".into()));
+    h.scope.invalidate();
+    let answers = actor.drain(token, cap.clone(), &lease, &h.jobs.dispatch);
+    let [(answered, Reply::Called(Err(error)))] = answers.as_slice() else {
+        panic!("the caller still waits: {answers:?}")
+    };
+    assert_eq!(answered.info(), cap.info());
+    assert!(error.message.contains("[js:retired]"), "{error:?}");
+    assert_eq!(actor.vm.live_vm_count(), 0);
+}
+
+#[test]
+fn seeded_data_actor_http_reset_cancels_the_active_task_and_blocks_redirects() {
+    use exact_js_ibex::capsec_carriers::HttpCalls;
+    use std::sync::Arc;
+    let mut scope = actor::Scope::default();
+    let lease = scope.capture();
+    let owner = lease.http_owner().unwrap();
+    let handle = Arc::downgrade(&owner);
+    let task = Arc::new(());
+    let _active = HttpCalls::start(&handle, || task.clone(), |_| {}).unwrap();
+    assert_eq!(Arc::strong_count(&task), 2);
+    scope.advance(1);
+    assert_eq!(Arc::strong_count(&task), 1);
+    assert!(lease.http_owner().is_none());
+    assert!(HttpCalls::start(&handle, || (), |_| panic!("retired redirect")).is_err());
+    assert!(scope.capture().http_owner().is_some());
 }

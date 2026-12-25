@@ -43,6 +43,18 @@ final class SelectionLayout {
     #endif
     insertions = breaks
     storage = NSTextStorage(attributedString: text)
+    // A label wraps a paragraph and shortens its last line. TextKit would shorten the first.
+    if label.numberOfLines != 1, label.lineBreakMode == .byTruncatingTail {
+      let styles = storage
+      storage.enumerateAttribute(
+        .paragraphStyle, in: NSRange(location: 0, length: storage.length)
+      ) { value, range, _ in
+        guard let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+        else { return }
+        style.lineBreakMode = .byWordWrapping
+        styles.addAttribute(.paragraphStyle, value: style, range: range)
+      }
+    }
     let area = display.textRect(
       forBounds: bounds, limitedToNumberOfLines: label.numberOfLines)
     offset = CGPoint(x: bounds.minX, y: area.minY)
@@ -92,7 +104,17 @@ final class SelectionLayout {
     return level & 1 == 0 ? .leftToRight : .rightToLeft
   }
 
-  func rectangles(_ range: NSRange, firstIn clip: CGRect? = nil) -> [CGRect] {
+  /// Whether the character stands in a visible line and before its ellipsis.
+  func shows(_ position: Int) -> Bool {
+    let glyph = layout.glyphIndexForCharacter(at: displayed(position))
+    guard NSLocationInRange(glyph, layout.glyphRange(for: container)) else { return false }
+    let hidden = layout.truncatedGlyphRange(inLineFragmentForGlyphAt: glyph)
+    return hidden.location == NSNotFound || glyph < hidden.location
+  }
+
+  /// `trimmed` leaves out the white space at the end of a wrapped line.
+  func rectangles(_ range: NSRange, firstIn clip: CGRect? = nil, trimmed: Bool = false) -> [CGRect]
+  {
     let mapped = NSRange(displayed(range.location)..<displayed(NSMaxRange(range)))
     let glyphs = layout.glyphRange(forCharacterRange: mapped, actualCharacterRange: nil)
     var pieces: [CGRect] = []
@@ -106,6 +128,14 @@ final class SelectionLayout {
         if hidden.location != NSNotFound {
           cut = NSIntersectionRange(cut, NSRange(location: 0, length: hidden.location))
         }
+      }
+      if trimmed, NSMaxRange(cut) == NSMaxRange(row), NSMaxRange(row) < self.layout.numberOfGlyphs {
+        while cut.length > 0,
+          let last = Unicode.Scalar(
+            self.storage.mutableString.character(
+              at: self.layout.characterIndexForGlyph(at: NSMaxRange(cut) - 1))),
+          CharacterSet.whitespacesAndNewlines.contains(last)
+        { cut.length -= 1 }
       }
       guard cut.length > 0, used.width > 0 else { return }
       let index = self.layout.characterIndexForGlyph(at: cut.location)

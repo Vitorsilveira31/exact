@@ -137,8 +137,8 @@ impl Rows {
     /// Stores one edit. Bytes it supersedes stay until the memtable is dropped.
     pub(crate) fn apply(&mut self, key: &[u8], value: Option<&[u8]>) {
         let buffer = self.room(key.len() + value.map_or(0, <[u8]>::len));
-        self.buffers[buffer].extend(key);
-        self.buffers[buffer].extend(value.unwrap_or_default());
+        self.buffers[buffer].extend_from_slice(key);
+        self.buffers[buffer].extend_from_slice(value.unwrap_or_default());
         let handle = self.handle(buffer, key.len(), value.map(<[u8]>::len));
         self.link(handle);
     }

@@ -87,7 +87,9 @@ In a hostless test, type `"true"`, `"on"` or `"1"` to turn a checkbox or switch 
 
 A radio takes its own `value`, or `"on"` if it has none. A `select` takes the value of an enabled option. If the option has no `value`, use its text with leading and trailing ASCII whitespace removed and internal runs collapsed to one space. A range clamps a finite number to its bounds and snaps to its step unless `step="any"`.
 
-For these controls, a new value runs `input`, then `change` if the control and chosen option remain available. Repeating the value shown by `checked` or `value` runs neither action. For example, on a range with `min=0` and `step=5`, typing `"42"` when the value is already `40` does nothing. The turn shows `handler absent` in `exact record`. An unbound control reports every edit.
+For these controls, a new value runs `input`, then `change` if the control and chosen option remain available. Repeating the value shown by `checked` or `value` runs neither action. For example, on a range with `min=0` and `step=5`, typing `"42"` when the value is already `40` does nothing. An unbound control reports every edit.
+
+`exact record` names the actions in the order they ran, such as `handler preview at app.contract:4:3 then save at app.contract:6:3`. If neither ran, it shows `handler absent`. If the control has an action but cannot take the value, it also shows the reason, such as `edit refused: a range takes a finite number; no action ran`.
 
 For each photo, `pick` supplies a file handle, name, media type and byte count. Opening or decoding the photo requires a host.
 

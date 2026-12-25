@@ -74,7 +74,7 @@ pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{
     normalize_merged, normalize_selected, COMPUTED_SIZE, EXACT_RM_RESOURCE, EXACT_RM_SHAPE,
-    STYLE_SHORTHANDS,
+    STYLE_PROPS, STYLE_SHORTHANDS,
 };
 pub use notfound::implicit_notfound;
 pub use parser::{

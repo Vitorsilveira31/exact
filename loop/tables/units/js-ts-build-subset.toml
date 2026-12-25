@@ -1,4 +1,4 @@
-check = "cargo test -p exact-js-ts-build --lib --test seeded --test graph --test corpus -- --test-threads=1 tests:: seeded_ only_the_ios_simulator_builder_can_reach_the_build_driver corpus_web_fixture_and_repo_fixture_build_identically corpus_refusal_wrong_param_type data_actor_refuses_the_stateless_http_import"
+check = "cargo test -p exact-js-ts-build --lib --test seeded --test graph --test corpus -- --test-threads=1 tests:: seeded_ only_the_ios_simulator_builder_can_reach_the_build_driver corpus_web_fixture_and_repo_fixture_build_identically corpus_refusal_wrong_param_type data_actor_requires_a_fetch_grant"
 measured_ms = 2819
 budget_ms = 5700
 readings_ms = [2819, 2261, 2040, 2384, 2162]

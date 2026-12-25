@@ -19,6 +19,7 @@ pub(crate) struct Features {
     field_scheme: bool,
     caret: bool,
     keyboard: bool,
+    keyboard_dismissal: bool,
     tap_positions: bool,
     images: bool,
     image_sizes: bool,
@@ -93,11 +94,14 @@ impl Features {
         flags.extend(caret.then_some("--cfg=exact_caret_color"));
         let sizing_titles = exact_core_plan::sizing_titles(plan);
         flags.extend(sizing_titles.then_some("--cfg=exact_sizing_titles"));
+        let keyboard_dismissal = exact_core_plan::keyboard_dismissal(plan);
+        flags.extend(keyboard_dismissal.then_some("--cfg=exact_keyboard_dismissal"));
         Self {
             localized,
             stub_inputs: !crate::uses_single_line_inputs(plan),
             field_length: exact_core_plan::native_tables::uses_field_length(plan),
             keyboard,
+            keyboard_dismissal,
             field_scheme: scheme && keyboard,
             caret,
             tap_positions: plan.uses_tap_positions() || plan.reads_mouse_record(),
@@ -204,6 +208,7 @@ impl Features {
             (hit_test, "geometry", "VirtualHitTest"),
             (self.decoration, "text", "TextDecoration"),
             (self.keyboard, "keyboard", "KeyboardMotion"),
+            (self.keyboard_dismissal, "keyboard", "KeyboardDismissal"),
             (self.tap_positions, "gestures", "TapPositions"),
             (self.field_length, "fields", "FieldLength"),
             (self.field_scheme, "fields", "FieldScheme"),

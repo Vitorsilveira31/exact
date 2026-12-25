@@ -192,6 +192,11 @@ row_hooks! {
     route_blur: bool = false,
     /// A removed row retires the managed controls inside it.
     control_drop: bool = false,
+    /// An element that leaves stays in the document until the patch is written (`leaving.rs`).
+    holds_leaving: bool = false,
+    /// The page has a select. It chooses among all its options as its value is written, so an
+    /// option leaves at once.
+    select: bool = false,
     /// Page contains admitted native views that forward events by name into handlers.
     native_views: bool = false,
     after_patch: &'static str = "",
@@ -215,7 +220,19 @@ impl RowHooks {
         pick(self.control_drop, "controlDrop(child);")
     }
 
+    /// What the walk does with an element that has no row.
     pub(crate) fn remove(&self) -> String {
+        let now = self.remove_now();
+        match (self.holds_leaving, self.select) {
+            (false, _) => now,
+            (true, false) => "gone.set(node,parent);".into(),
+            (true, true) => {
+                format!("if(node.localName==='option'){now}else gone.set(node,parent);")
+            }
+        }
+    }
+
+    pub(crate) fn remove_now(&self) -> String {
         if self.retire.is_empty() {
             "node.remove();".into()
         } else {

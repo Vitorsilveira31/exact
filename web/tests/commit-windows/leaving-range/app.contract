@@ -1,0 +1,24 @@
+routes nav:
+  tab home "/"
+  tab other "/other"
+  notfound
+
+component App:
+  state size = 3
+  state chosen = -1
+  action choose(id: number):
+    chosen = id
+  action load(count: number):
+    size = count
+  view:
+    main:
+      button "Leave" press=load(2) testId="leave"
+      button "Enter" press=load(3) testId="enter"
+      column:
+        for id in range(size) key=id:
+          button press=choose(id) testId=`row-${id}` background-color=(chosen == id ? "red" : "blue"):
+            text `${id}`
+            column popover="manual" testId=`tip${id}`:
+              text "Tip"
+      for total in [size] key=total:
+        text `${total}` testId="count"

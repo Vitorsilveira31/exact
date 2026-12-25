@@ -86,6 +86,8 @@ impl Targets {
             navigation: None,
             #[cfg(feature = "fields")]
             field: None,
+            #[cfg(feature = "web")]
+            measured: None,
             #[cfg(all(windows, feature = "copy-text"))]
             press: None,
             #[cfg(all(windows, feature = "text-export"))]
@@ -97,6 +99,16 @@ impl Targets {
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
         }
+    }
+}
+
+#[cfg(feature = "web")]
+impl Targets {
+    /// The height of the document of an `iframe`, once it has loaded.
+    pub fn measured(&self, measured: crate::frames::Measured) -> Message {
+        let mut message = self.capture(Input::Tick);
+        message.measured = Some(measured);
+        message
     }
 }
 

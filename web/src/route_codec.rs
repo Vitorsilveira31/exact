@@ -1,36 +1,22 @@
 //! Compile the plan's typed URL codec and static redirects. Guards run after
 //! slot initialization so the same URL reader works at cold entry (LLP 1212 D4).
 
-use crate::control_emission::{choose, pick, when};
+use crate::control_emission::{choose, select};
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::{comma, quote};
 use serde_json::{json, Value as Json};
 
-/// Single-hop static redirect from a disjoint source pattern to a declared target route.
-#[derive(Clone)]
-pub(crate) struct StaticRedirect {
-    from_pattern: String,
-    to_route: String,
-    param_map: Vec<(String, String)>,
-    status: u16,
-}
-
-/// One route row in the compiled codec IR.
+/// One route: the row that the page keeps, and what the rows of other routes read of it.
 #[derive(Clone)]
 pub(crate) struct RouteSpec {
+    row: Json,
     pub name: String,
     pattern: String,
     parent: Option<u32>,
-    stack_parent: Option<u32>,
     tab: bool,
     notfound: bool,
-    presentation: exact_plan::RoutePresentation,
     query_names: Vec<String>,
-    required_queries: Vec<String>,
-    identity_defaults: Vec<[String; 2]>,
-    types: serde_json::Map<String, Json>,
-    static_pages: Option<Vec<String>>,
 }
 
 impl RouteSpec {
@@ -44,11 +30,9 @@ impl RouteSpec {
 pub(crate) struct CodecSpec {
     pub routes: Vec<RouteSpec>,
     shared_queries: Vec<String>,
-    numbered_queries: Vec<String>,
-    preserve_query_order: bool,
-    reserve_literals: bool,
-    identity_queries: Vec<String>,
-    pub redirects: Vec<StaticRedirect>,
+    options: Options,
+    /// The source pattern, the target route, its captures and the status of each redirect.
+    pub redirects: Vec<Json>,
     has_splits: bool,
     has_open_window: bool,
 }
@@ -103,82 +87,84 @@ impl CodecSpec {
         let query_name = |q: &exact_plan::QueryParamsRow| plan.str(q.name).to_owned();
         let shared_queries = plan.query_params.iter().map(query_name).collect();
         let stack_parent = super::stack_parent(plan);
-        let mut routes: Vec<_> = plan
-            .routes
-            .iter()
-            .map(|r| RouteSpec {
-                name: plan.str(r.name).to_owned(),
-                pattern: plan.str(r.pattern).to_owned(),
+        let route = |r: &exact_plan::RoutesRow| {
+            use exact_plan::RoutePresentation::*;
+            let (name, pattern) = (plan.str(r.name), plan.str(r.pattern));
+            let parts = split_parts(pattern, r.notfound);
+            let canonical = exact_location::url::canonical(pattern);
+            let spell = split_parts(&canonical, r.notfound);
+            let mut row = json!({"name": name, "parts": parts, "parent": stack_parent(r)});
+            if r.notfound {
+                row["notfound"] = json!(true);
+            }
+            match r.presentation {
+                Push => {}
+                Sheet => row["presentation"] = json!("sheet"),
+                FullScreen => row["presentation"] = json!("fullscreen"),
+                ModalOnCompact => row["presentation"] = json!("modalOnCompact"),
+            }
+            // Test the capture marker before decoding. An escaped colon is literal.
+            if pattern.contains('%') {
+                row["literals"] = json!(pattern_literals(&pattern[1..]));
+            }
+            if spell != parts {
+                row["spell"] = json!(spell);
+            }
+            if let Some(pages) = plan.route_static_pages(r) {
+                row["pages"] = json!(pages);
+            }
+            RouteSpec {
+                row,
+                name: name.to_owned(),
+                pattern: pattern.to_owned(),
                 parent: r.parent.map(|p| p.0),
-                stack_parent: stack_parent(r),
                 tab: r.tab,
                 notfound: r.notfound,
-                presentation: r.presentation,
                 query_names: Vec::new(),
-                required_queries: Vec::new(),
-                identity_defaults: Vec::new(),
-                types: serde_json::Map::new(),
-                static_pages: plan.route_static_pages(r),
-            })
-            .collect();
-        let mut identity_queries = Vec::new();
+            }
+        };
+        let mut routes: Vec<_> = plan.routes.iter().map(route).collect();
         for p in &plan.route_params {
             use exact_plan::RouteParamKind::*;
-            let row = &mut routes[p.route.0 as usize];
+            let route = &mut routes[p.route.0 as usize];
             let name = plan.str(p.name);
-            if p.is_query {
-                row.query_names.push(name.to_owned());
-                if p.required {
-                    row.required_queries.push(name.to_owned());
-                }
-                if p.identity {
-                    if !identity_queries.iter().any(|q| q == name) {
-                        identity_queries.push(name.to_owned());
-                    }
-                    row.identity_defaults
-                        .push([name.to_owned(), plan.str(p.default_value).to_owned()]);
-                }
+            let mut push = |key: &str, value| match &mut route.row[key] {
+                Json::Array(values) => values.push(value),
+                none => *none = json!([value]),
+            };
+            if p.is_query && p.required {
+                push("req", json!(name));
             }
-            let descriptor = match p.kind {
+            if p.is_query && p.identity {
+                push("idQ", json!([name, plan.str(p.default_value)]));
+            }
+            if p.is_query {
+                route.query_names.push(name.to_owned());
+            }
+            route.row["types"][name] = match p.kind {
                 Text => continue,
                 SafeUint => json!("u"),
                 SafeInt => json!("i"),
                 Bool => json!("b"),
-                Enum => json!(plan
-                    .str(p.enum_values)
-                    .split(',')
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()),
+                Enum => {
+                    let values = plan.str(p.enum_values).split(',');
+                    values.filter(|s| !s.is_empty()).collect()
+                }
             };
-            row.types.insert(name.to_owned(), descriptor);
         }
-        let redirects = plan
-            .redirects
-            .iter()
-            .filter_map(|rd| {
-                let target = plan.routes.get(rd.to_route.0 as usize)?;
-                let param_map = plan
-                    .str(rd.param_map)
-                    .split(',')
-                    .filter_map(|pair| pair.split_once('='))
-                    .map(|(d, s)| (d.to_owned(), s.to_owned()))
-                    .collect();
-                Some(StaticRedirect {
-                    from_pattern: plan.str(rd.from_pattern).to_owned(),
-                    to_route: plan.str(target.name).to_owned(),
-                    param_map,
-                    status: rd.status as u16,
-                })
-            })
-            .collect();
+        let redirect = |rd: &exact_plan::RedirectsRow| {
+            let target = plan.routes.get(rd.to_route.0 as usize)?;
+            let parts = split_parts(plan.str(rd.from_pattern), false);
+            let pairs = plan.str(rd.param_map).split(',');
+            let captures: Vec<_> = pairs.filter_map(|pair| pair.split_once('=')).collect();
+            let status = rd.status as u16;
+            Some(json!([parts, plan.str(target.name), captures, status]))
+        };
         Self {
             routes,
             shared_queries,
-            preserve_query_order: plan.facts.route_options.preserve_query_order,
-            reserve_literals: plan.facts.route_options.reserve_literals,
-            numbered_queries: plan.facts.route_options.numbered_queries.clone(),
-            identity_queries,
-            redirects,
+            options: plan.facts.route_options.clone(),
+            redirects: plan.redirects.iter().filter_map(redirect).collect(),
             has_splits: !plan.route_splits.is_empty(),
             has_open_window: crate::route_window::enabled(plan),
         }
@@ -222,8 +208,12 @@ impl CodecSpec {
         self.routes.iter().any(|r| !r.query_names.is_empty())
     }
 
+    fn has(&self, key: &str) -> bool {
+        self.routes.iter().any(|r| r.row.get(key).is_some())
+    }
+
     pub(crate) fn has_typed_params(&self) -> bool {
-        self.routes.iter().any(|r| !r.types.is_empty())
+        self.has("types")
     }
 }
 
@@ -285,166 +275,66 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             .map(|i| plan.str(plan.routes[i].name))
     };
     let mut by_route = std::collections::BTreeMap::<&str, Vec<String>>::new();
-    let has_settled = crate::resource::sources::guards_wait(plan);
     for g in &plan.route_guards {
-        let Some(route) = plan.routes.get(g.route.0 as usize) else {
-            continue;
-        };
-        let Some(target) = plan.routes.get(g.redirect_to.0 as usize) else {
-            continue;
-        };
-        let target_idx = g.redirect_to.0 as usize;
-        let pred_js = crate::expr::expr(plan, g.predicate)?;
-        let res_ids = plan.route_guard_resources(g);
-        let res_js = comma(res_ids.iter());
-        by_route
-            .entry(plan.str(route.name))
-            .or_default()
-            .push(format!(
-                "[()=>({pred_js})===true,{},{},[{res_js}]{}]",
-                quote(plan.str(target.pattern)),
-                if takes_next(plan, g) { "1" } else { "0" },
-                tab_of(target_idx).map_or(String::new(), |name| format!(",{}", quote(name))),
-            ));
-    }
-    let mut js = String::new();
-    if has_settled {
-        let hold_set = plan
-            .route_hold_slot()
-            .and_then(|id| reached.binary_search(&id.0).ok())
-            .map(|idx| format!("s{idx}=v;"))
-            .unwrap_or_default();
-        let part = keeps_part(plan);
-        let (part, decided) = (
-            pick(part, ",routePart=[]"),
-            pick(part, "if(!v)routePart=[];"),
+        let target = g.redirect_to.0 as usize;
+        let predicate = crate::expr::expr(plan, g.predicate)?;
+        let resources = comma(plan.route_guard_resources(g).iter());
+        let rule = format!(
+            "[()=>({predicate})===true,{},{},[{resources}]{}]",
+            quote(plan.str(plan.routes[target].pattern)),
+            u8::from(takes_next(plan, g)),
+            tab_of(target).map_or(String::new(), |name| format!(",{}", quote(name))),
         );
-        js.push_str(&format!(
-            "var routeSettled=new Set(),routeAsk;let routeHolding=false{part};function routeSetHold(v){{routeHolding=!!v;{decided}{hold_set}}}"
-        ));
+        let route = plan.str(plan.routes[g.route.0 as usize].name);
+        by_route.entry(route).or_default().push(rule);
     }
-    js.push_str("const routeGuards=new Map([");
-    for (i, (rname, rules)) in by_route.iter().enumerate() {
-        if i > 0 {
-            js.push(',');
-        }
-        js.push_str(&format!("[{},[{}]]", quote(rname), rules.join(",")));
-    }
-    js.push_str("]);");
+    let rows = by_route
+        .iter()
+        .map(|(name, rules)| format!("[{},[{}]]", quote(name), rules.join(",")));
+    let hold_slot = plan
+        .route_hold_slot()
+        .and_then(|id| reached.binary_search(&id.0).ok())
+        .map(|idx| format!("s{idx}=v;"));
+    let settles = crate::resource::sources::guards_wait(plan);
     let reset = super::operations(plan).reset;
-    let (hold_check, set_hold_true, set_hold_false) = if has_settled {
-        // A reading of the browser has arrived once its row carries a sequence number.
-        let read = pick(
-            crate::resource::sources::guards_read(plan),
-            "||resources[r].platform?.sequence",
-        );
-        let fenced = pick(reset, "!routeFenceNext&&");
-        (
-            format!(
-                "if(!g[3].every(r=>{fenced}routeSettled.has(r){read}))return {{...cur,held:true}};"
-            ),
-            "routeSetHold(true);",
-            "routeSetHold(false);",
-        )
-    } else {
-        (String::new(), "", "")
-    };
-    // A refused first page of another tab resets the router, unless the page that its guard names is
-    // open and every other tab stands on its first page. One such page is enough: guards that name
-    // two pages would otherwise take turns. The refusal signals the other windows. After a signal
-    // sent or heard (`routeRefused`) they know, so a page that is still refused sends no other.
-    let (mut refusals, mut note_refusal, mut reset_tabs) = ("", "", String::new());
-    if super::refusable_tabs(plan) {
-        refusals = "let refused=false;";
-        let (signal, before, after) = if reset {
-            js.push_str("let routeRefused=false;");
-            note_refusal = "routeRefused=refused;";
+    let refusals = super::refusable_tabs(plan);
+    let source = select(
+        include_str!("route-guards.js"),
+        &[
+            // A refused first page of another tab resets the router, unless the page that its guard
+            // names is open and every other tab stands on its first page. One such page is enough:
+            // guards that name two pages would otherwise take turns. The refusal signals the other
+            // windows. After a signal sent or heard (`routeRefused`) they know, so a page that is
+            // still refused sends no other.
+            ("signals", refusals && reset),
+            ("fences", reset),
+            // A reading of the browser has arrived once its row carries a sequence number.
+            ("reads", crate::resource::sources::guards_read(plan)),
+            ("part", keeps_part(plan)),
+            ("settles", settles),
+            ("refusals", refusals),
+            // `next` names the page that the visitor asked for, also where a page below it or
+            // another tab is the refused one. The page that a guard names can have a guard that
+            // reads the router, so `routeGuardEnforce` asks again once that page is open.
             (
-                "routeRefused||routeFenceNext||routeFenceBump();",
-                "const told=routeRefused||routeFenceNext,sent=routeFenceNext;",
-                "if(told)routeFenceNext=sent;",
-            )
-        } else {
-            Default::default()
-        };
-        reset_tabs = format!(
-            "if(refused||=nav.stack.at(-1)[1]===adm.row.name&&tabs.every(t=>t[0]===nav.tab||t[1].length<2)){{{signal}break;}}\
-{before}{set_hold_false}nav=routeMove('reset',nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);{after}return;"
-        );
-    }
-    // `next` names the page that the visitor asked for, also where a page below it or another tab
-    // is the refused one. The page that a guard names can have a guard that reads the router, so
-    // `routeGuardEnforce` asks again once that page is open.
-    let part = pick(
-        keeps_part(plan),
-        "routePart[0]===top&&routePart[1]?'#'+routePart[1]:",
-    );
-    let (from, top, forward) = if plan.route_guards.iter().any(|g| takes_next(plan, g)) {
-        (
-            "(d,top=[0,d.row.name,d.url,0,0,d.fragment])",
-            ",asked",
-            format!("if(routeURL(t,true).row.name!==top[1]&&g[2]&&!t.includes('next='))t+=(t.includes('?')?'&':'?')+'next='+urlEncode(top[2]+(top[5]?'#'+top[5]:{part}''));"),
-        )
-    } else {
-        ("d", "", String::new())
-    };
-    let tabs = plan.routes.iter().any(|row| row.tab);
-    let tab = pick(tabs, "cur.tab=g[4];");
-    // The compact router has one tab and does not name it.
-    let same_tab = pick(super::expanded(plan), "&&(!adm.tab||adm.tab===nav.tab)");
-    // What opens over a refused first page is no sheet, since that page no longer shows. A modal page
-    // that is open already stays what it is.
-    let sheets = super::split::declared_sheets(plan);
-    let page = pick(
-        sheets,
-        "if(!(routeTop()[0]<published?.next))sheetShown.delete(e[0]);",
+                "next",
+                plan.route_guards.iter().any(|g| takes_next(plan, g)),
+            ),
+            ("tabs", plan.routes.iter().any(|row| row.tab)),
+            // The compact router has one tab and does not name it.
+            ("expanded", super::expanded(plan)),
+            // What opens over a refused first page is no sheet, since that page no longer shows.
+            // A modal page that is open already stays what it is.
+            ("sheets", super::split::declared_sheets(plan)),
+        ],
     );
     // A message of another window can arrive before the slots and the guard table exist. Hoist
-    // only the binding, so its `typeof` check waits for this assignment.
-    js.push_str(&format!(
-        "var routeAdmit={from}=>{{\
-let cur=d,hop=0,red=false;\
-while(hop++<routeRows.length){{\
-const gs=routeGuards.get(cur.row.name);if(!gs)break;\
-let moved=false;\
-for(const g of gs){{\
-{hold_check}\
-let ok=false;try{{ok=g[0]()===true;}}catch{{ok=false;}}\
-if(!ok){{\
-let t=g[1];\
-{forward}\
-cur=routeURL(t,true);{tab}red=true;moved=true;break;\
-}}\
-}}\
-if(!moved)break;\
-}}\
-if(red){{cur.redirected=true;cur.status=302;}}\
-return cur;}};"
-    ));
-    js.push_str(&format!(
-        "function routeGuardEnforce(hop=0,asked){{\
-const stack=nav.stack,top=stack.at(-1);if(!top)return;asked??=top;\
-for(const e of stack){{\
-const d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d{top});\
-if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected&&(stack.length!==2||adm.row.name!==top[1])){{{set_hold_false}const back=e===top&&stack.length>1{same_tab};nav=routeMove(back?'go':'open',back?routeMove('back',nav,''):nav,adm.url+(adm.fragment?'#'+adm.fragment:''),adm);{page}if(hop<routeRows.length)return routeGuardEnforce(hop+1,asked);break;}}\
-}}\
-if(nav.tabs){{\
-let tabs=nav.tabs,cloned=false;{refusals}\
-for(let ti=0;ti<tabs.length;ti++){{\
-const t=tabs[ti];\
-if(t[0]===nav.tab)continue;\
-for(let i=0;i<t[1].length;i++){{\
-const e=t[1][i],d=routeURL(e[2]+(e[5]?'#'+e[5]:''),true),adm=routeAdmit(d{top});\
-if(adm.held){{{set_hold_true}return;}}\
-if(adm.redirected){{if(i>0){{if(!cloned){{tabs=tabs.map(x=>[...x]);cloned=true;}}tabs[ti][1]=t[1].slice(0,i);}}else{{{reset_tabs}}}break;}}\
-}}\
-}}\
-if(cloned)nav=routeShape({{tabs,tab:nav.tab,next:nav.next}});{note_refusal}\
-}}\
-{set_hold_false}}}"
-    ));
-    Ok(js)
+    // only the binding of `routeAdmit`, so its `typeof` check waits for this assignment.
+    let mut js = String::new();
+    js.push_script(&source);
+    Ok(js
+        .replace("/*hold.slot*/", &hold_slot.unwrap_or_default())
+        .replace("/*guard.rows*/", &comma(rows)))
 }
 
 /// Emit the complete per-app compiled URL prelude directly from `plan`.
@@ -472,35 +362,24 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
     let has_scoped_queries = spec.has_route_scoped_queries();
     let has_typed = spec.has_typed_params();
     let has_redirects = !spec.redirects.is_empty();
-    let has_identity_queries = !spec.identity_queries.is_empty();
 
     let tab_contexts: Vec<&str> = spec
         .routes
         .iter()
         .filter(|r| r.tab && !r.notfound && r.path_params().next().is_none())
-        .filter(|r| r.required_queries.is_empty())
+        .filter(|r| r.row.get("req").is_none())
         .map(|r| r.name.as_str())
         .collect();
     let destinations = spec.routes.iter().filter(|r| !r.notfound && !r.tab).count();
     let has_tab_contexts = tab_contexts.len() >= 2 && destinations > 0;
     let share_contexts = has_tab_contexts && destinations > 1;
-    let shared = spec.reserve_literals && has_path_params;
     let rows: Vec<Json> = spec
         .routes
         .iter()
         .map(|r| {
-            let parts = split_parts(&r.pattern, r.notfound);
-            let canonical = exact_location::url::canonical(&r.pattern);
-            let spell = split_parts(&canonical, r.notfound);
-            let mut row = json!({
-                "name": r.name,
-                "parts": parts,
-            });
-            if !opening {
-                row["parent"] = json!(r.stack_parent);
-            }
-            if r.notfound {
-                row["notfound"] = json!(r.notfound);
+            let mut row = r.row.clone();
+            if opening {
+                row.as_object_mut().expect("route row").remove("parent");
             }
             if has_tab_contexts && !r.notfound && !r.tab {
                 if !share_contexts {
@@ -519,57 +398,20 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
                     row["defaultContext"] = json!(default);
                 }
             }
-            use exact_plan::RoutePresentation::*;
-            match r.presentation {
-                Push => {}
-                Sheet => row["presentation"] = json!("sheet"),
-                FullScreen => row["presentation"] = json!("fullscreen"),
-                ModalOnCompact => row["presentation"] = json!("modalOnCompact"),
-            }
-            if r.pattern.contains('%') {
-                row["literals"] = json!(pattern_literals(&r.pattern[1..]));
-            }
-            if spell != parts {
-                row["spell"] = json!(spell);
-            }
             if has_scoped_queries {
                 let mut names: Vec<_> = r.query_names.iter().chain(&spec.shared_queries).collect();
                 names.sort_unstable();
                 names.dedup();
                 row["queries"] = json!(names);
-                if !r.required_queries.is_empty() {
-                    row["req"] = json!(r.required_queries);
-                }
             }
-            if !r.types.is_empty() {
-                row["types"] = json!(r.types);
-            }
-            if spec.has_splits {
-                let mut anc = Vec::new();
-                let mut cur = r.parent;
-                for _ in 0..spec.routes.len() {
-                    let Some(pi) = cur else {
-                        break;
-                    };
-                    anc.push(pi);
-                    cur = spec.routes.get(pi as usize).and_then(|pr| pr.parent);
-                }
-                if !anc.is_empty() {
-                    row["anc"] = json!(anc);
-                }
-            }
-            if !r.identity_defaults.is_empty() {
-                row["idQ"] = json!(r.identity_defaults);
-            }
-            if let Some(pages) = &r.static_pages {
-                row["pages"] = json!(pages);
+            if spec.has_splits && r.parent.is_some() {
+                let parent = |&id: &u32| spec.routes.get(id as usize)?.parent;
+                let above = std::iter::successors(r.parent, parent);
+                row["anc"] = above.take(spec.routes.len()).collect();
             }
             row
         })
         .collect();
-    let has_spelling = rows.iter().any(|row| row.get("spell").is_some());
-    let has_static_pages = spec.routes.iter().any(|r| r.static_pages.is_some());
-
     let mut data = json!({"routeRows": rows});
     let mut keys = vec!["routeRows"];
     if !opening || has_path_params {
@@ -581,251 +423,57 @@ fn emit(spec: &CodecSpec, opening: bool) -> String {
         data["queryNames"] = json!(query_names);
     }
     if has_redirects {
-        let redirect_rows: Vec<Json> = spec
-            .redirects
-            .iter()
-            .map(|rd| {
-                let parts = split_parts(&rd.from_pattern, false);
-                json!([parts, rd.to_route, rd.param_map, rd.status])
-            })
-            .collect();
         keys.push("routeRedirects");
-        data["routeRedirects"] = Json::Array(redirect_rows);
-    }
-
-    if has_identity_queries {
-        keys.push("identityQueries");
-        data["identityQueries"] = json!(spec.identity_queries);
+        data["routeRedirects"] = json!(spec.redirects);
     }
 
     let mut js = format!("const {{{}}}=", keys.join(","));
     js.push_str(&crate::sanitize::escape_inline_script(&data.to_string()));
     js.push(';');
-    js.extend(include_str!("route-url-input.js").lines().map(str::trim));
-    if has_path_params
+    js.push_script(include_str!("route-url-input.js"));
+    let encodes = has_path_params
         || has_queries
         || has_fallback
         || has_redirects
-        || has_identity_queries
         || spec.has_open_window
-        || tab_contexts.len() >= 2
-    {
-        js.push_str(super::ROUTE_ENCODER.trim_end());
-    }
-
-    let parts_expr = choose(has_spelling, "(row.spell||row.parts)", "row.parts");
-    if has_path_params {
-        let path = format!(
-            "'/'+{parts_expr}.map(p=>params&&p.startsWith(':')?urlEncode(params[p.slice(1)]):p).join('/')"
-        );
-        if shared {
-            js.push_str(&format!("const formatPath=(row,params)=>{path};"));
-            js.push_str(concat!(
-                "function routePathname(row,params){const path=formatPath(row,params),owner=routeURL(path).row;",
-                "if(owner!==row)urlRefuse('UnknownRoute',row.name,path+' belongs to '+owner.name+'. Choose a different path value.');",
-                "return path;}",
-            ));
-        } else {
-            js.push_str(&format!("const routePathname=(row,params)=>{path};"));
-        }
-        js.push_str("function routeParams(row,parts,values){const params=Object.fromEntries(paramNames.map(n=>[n,'']));row.parts.forEach((p,i)=>{if(p.startsWith(':')){const k=p.slice(1);if(values.has(k))urlRefuse('Duplicate',k,'put a path parameter only in the path');values.set(k,params[k]=parts[i]);}});return params;}");
-    } else {
-        js.push_str(&format!(
-            "const routePathname=row=>'/'+{parts_expr}.join('/');"
-        ));
-    }
-
-    if has_typed {
-        js.push_str(concat!(
-            "function routeCheckType(row,name,v){",
-            "const t=row.types?.[name];if(!t)return;",
-            "if(t==='u'){if(!/^(0|[1-9]\\d*)$/.test(v)||Number(v)>9007199254740991)urlRefuse('Type',name,'use an exact binary64 unsigned integer (0..=9007199254740991)');}",
-            "else if(t==='i'){if(!/^(0|-?[1-9]\\d*)$/.test(v)||Math.abs(Number(v))>9007199254740991)urlRefuse('Type',name,'use an exact binary64 signed integer (-9007199254740991..=9007199254740991)');}",
-            "else if(t==='b'){if(v!=='true'&&v!=='false')urlRefuse('Type',name,'use true or false');}",
-            "else if(Array.isArray(t)&&!t.includes(v))urlRefuse('Type',name,'use a declared enum variant');",
-            "}",
-        ));
-    }
-
-    let (key_check, name_check) = if spec.numbered_queries.is_empty() {
-        ("", "")
-    } else {
-        js.push_str("const numberedQueries=");
-        js.push_str(&crate::sanitize::escape_inline_script(
-            &json!(spec.numbered_queries).to_string(),
-        ));
-        js.push_str(";function numberedQuery(key){const m=/^(.+)-[1-9][0-9]*$/.exec(key);return !!m&&numberedQueries.includes(m[1]);}");
-        ("&&!numberedQuery(key)", "&&!numberedQuery(name)")
-    };
-    js.push_str("function routeURL(raw,external=false){");
-    // Keep separators inside the tail, including newlines in a malformed input.
-    js.push_str(r"const [base,h]=raw.split(/#(.*)/s),[path,q]=base.split(/\?(.*)/s);");
-    js.push_if(
-        !opening,
-        "const fragment=h?new URL('http://x/#'+h).hash.slice(1):'';",
+        || tab_contexts.len() >= 2;
+    js.push_if(encodes, super::ROUTE_ENCODER.trim_end());
+    let numbered = !spec.options.numbered_queries.is_empty();
+    let codec = select(
+        include_str!("route-codec.js"),
+        &[
+            ("reserved", spec.options.reserve_literals && has_path_params),
+            ("spelling", spec.has("spell")),
+            ("static-pages", spec.has("pages")),
+            ("escaped", spec.has("literals")),
+            ("fallback", has_fallback),
+            ("literal-first", has_typed && has_path_params),
+            ("path-params", has_path_params),
+            ("numbered", numbered),
+            ("keep-order", spec.options.preserve_query_order),
+            ("redirects", has_redirects),
+            ("opening", opening),
+            ("shared-contexts", share_contexts),
+            ("contexts", has_tab_contexts),
+            ("suffixed", has_queries || has_tab_contexts),
+            ("queries", has_queries),
+            ("scoped", has_scoped_queries),
+            // Without queries only path parameters can remain, and only names need sorting.
+            ("names-only", !has_queries && !has_typed),
+            ("typed", has_typed),
+        ],
     );
-    js.push_str("const values=new Map();for(const pair of q?q.split('&'):[]){");
-    js.push_str("const [k,v]=pair.split(/=(.*)/s);let key;");
-    js.push_str("try{key=urlDecode(k)}catch(e){if(external)continue;if(v!=null)throw e}");
-    if has_queries {
-        js.push_str(
-            &format!("if(external&&(!key||!key.startsWith('_')&&!queryNames.includes(key){key_check}))continue;"),
-        );
-    } else {
-        js.push_str("if(external&&(!key||!key.startsWith('_')))continue;");
-    }
-    js.push_str("if(v==null)urlRefuse('Syntax',pair,'write each query parameter as name=value');");
-    js.push_str("const value=urlDecode(v);");
-    js.push_str("if(values.has(key))urlRefuse('Duplicate',key,'supply each parameter exactly once');values.set(key,value);}");
-
-    js.push_str("const context=values.get('_context'),outlets=[...values].filter(([k])=>k.startsWith('_outlet.'));");
-    js.push_str("for(const [k]of outlets)if(!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k.slice(8)))urlRefuse('Syntax',k,'use a declared outlet name');");
-    js.push_str(r"if(!/^\/(?!\/)[^?#\\]*$/.test(path))urlRefuse('Syntax','path','use an origin-relative path without a fragment or backslash');");
-    js.push_str("let segments=path==='/'?[]:path.slice(1).split('/').map(urlDecode);");
-
-    if has_redirects {
-        js.push_str(concat!(
-            "let redirected=false,status;",
-            "for(const [rParts,toRoute,pMap,rStatus]of routeRedirects){",
-            "if(rParts.length!==segments.length)continue;",
-            "const bound=Object.create(null);let ok=true;",
-            "for(let i=0;i<rParts.length;i++){const rp=rParts[i],sv=segments[i];",
-            "if(rp.startsWith(':')){if(!sv||sv==='.'||sv==='..'||/[\\/\\\\\\0]/.test(sv)){ok=false;break;}bound[rp.slice(1)]=sv;}",
-            "else if(rp!==sv){ok=false;break;}}",
-            "if(ok){const target=routeRows.find(r=>!r.notfound&&r.name===toRoute);",
-            "segments=target.parts.map(tp=>tp.startsWith(':')?bound[pMap.find(([d])=>d===tp.slice(1))[1]]:tp);",
-            "redirected=true;status=rStatus;break;}}",
-        ));
-    }
-
-    let path = when(has_path_params);
-    let notfound_filter = if has_fallback { "!r.notfound&&" } else { "" };
-    let param_match = if has_static_pages {
-        "!!segments[i]&&(!r.pages||r.pages.includes(segments[i]))"
-    } else {
-        "!!segments[i]"
-    };
-    // Test the capture marker before decoding. An escaped colon is literal.
-    let literal = if spec.routes.iter().any(|r| r.pattern.contains('%')) {
-        "(r.literals||r.parts)[i]===segments[i]"
-    } else {
-        "p===segments[i]"
-    };
-    let find = |condition: &str| {
-        format!("routeRows.find(r=>{notfound_filter}r.parts.length===segments.length&&r.parts.every((p,i)=>{condition}))")
-    };
-    js.push_str("let row=");
-    if has_typed && has_path_params {
-        js.push_str(&find(&format!("!p.startsWith(':')&&{literal}")));
-        js.push_str("||");
-    }
-    if has_path_params {
-        js.push_str(&find(&format!("p.startsWith(':')?{param_match}:{literal}")));
-    } else {
-        js.push_str(&find(literal));
-    }
-    js.push(';');
-    if has_fallback {
-        js.push_str("const unmatched=!row;if(unmatched)row=routeRows.find(r=>r.notfound);else");
-    } else {
-        js.push_str("if(!row)urlRefuse('UnknownRoute',path,'open a URL the app declares');");
-    }
-    js.push_str("{values.delete('_context');for(const [k]of outlets)values.delete(k);}");
-
-    if has_path_params {
-        js.push_str("const params=routeParams(row,segments,values);");
-    } else {
-        js.push_str("const params={};");
-    }
-
-    // Without queries only path parameters can remain, and only names need sorting.
-    if !has_queries && !has_scoped_queries && spec.numbered_queries.is_empty() && !has_typed {
-        let sort = pick(!spec.preserve_query_order, ".sort()");
-        let check = path("if(!row.parts.includes(':'+k))");
-        js.push_str(&format!("const keys=[...values.keys()]{sort};for(const k of keys){check}urlRefuse('UnknownParameter',k,'use a parameter declared on this destination');"));
-        if has_path_params {
-            js.push_str(r"for(const k of keys)if(/^[.]{0,2}$|[\/\\\0]/.test(values.get(k)))urlRefuse('Type',k,'exclude ., .., separators and NUL from path segments');");
-        }
-    } else {
-        js.push_str(if spec.preserve_query_order {
-            "const ordered=[...values];"
-        } else {
-            "const ordered=[...values].sort(([a],[b])=>a<b?-1:a>b?1:0);"
-        });
-        if has_scoped_queries {
-            let is_path = choose(has_path_params, "row.parts.includes(':'+name)", "false");
-            js.push_str(&format!(
-            "const allowed=row.queries||queryNames,kept=[];for(const [name,value]of ordered){{if({is_path}){{kept.push([name,value]);continue;}}if(!allowed.includes(name){name_check}){{if(external)continue;urlRefuse('UnknownParameter',name,'use a parameter declared on this destination');}}kept.push([name,value]);}}"
-        ));
-        } else {
-            let query_ok = choose(has_queries, "!queryNames.includes(name)", "true");
-            let path_ok = path("&&!row.parts.includes(':'+name)");
-            js.push_str(&format!(
-            "for(const [name]of ordered)if({query_ok}{path_ok}{name_check})urlRefuse('UnknownParameter',name,'use a parameter declared on this destination');"
-        ));
-        }
-
-        js.push_if(has_path_params, "for(const [name,value]of ordered)if(row.parts.includes(':'+name)&&(!value||value==='.'||value==='..'||/[\\/\\\\\\0]/.test(value)))urlRefuse('Type',name,'exclude ., .., separators and NUL from path segments');");
-    }
+    let names = |names: Json| crate::sanitize::escape_inline_script(&names.to_string());
     let query_list = choose(has_scoped_queries, "kept", "ordered");
-    if has_typed {
-        js.push_str(&format!(
-            "for(const [name,value]of {query_list})routeCheckType(row,name,value);"
-        ));
-    }
-    js.push_if(has_scoped_queries, "if(row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');");
-
-    if has_tab_contexts {
-        js.push_str(
-            "let ctxUrl,ctxParsed;if(context!==undefined){const child=routeURL(context);if(",
-        );
-        if share_contexts {
-            js.push_str("row.defaultContext===undefined||!");
-            js.push_str(&crate::sanitize::escape_inline_script(
-                &json!(tab_contexts).to_string(),
-            ));
-        } else {
-            js.push_str("!row.contexts||!row.contexts");
-        }
-        js.push_str(".includes(child.row.name))urlRefuse('Placement',child.row.name,'choose a context allowed by the destination');if(!(child.row.name===row.defaultContext&&!child.url.includes('?'))){ctxUrl=child.url;ctxParsed=child;}}");
-    } else {
-        js.push_str("if(context!==undefined)urlRefuse('Placement',routeURL(context).row.name,'choose a context allowed by the destination');");
-    }
-    js.push_str("for(const [name,value]of outlets){routeURL(value);urlRefuse('Placement',name.slice(8),'declare this outlet on its owning destination');}");
-
-    // Opening already selected the owner. Only named construction needs the check.
-    let formatter = choose(shared, "formatPath", "routePathname");
-    let fallback = pick(
-        has_fallback,
-        "unmatched?new URL('http://x/'+segments.map(urlEncode).join('/')).pathname:",
+    js.push_script(
+        &codec
+            .replace("/*query.list*/", query_list)
+            .replace(
+                "/*numbered.names*/",
+                &names(json!(spec.options.numbered_queries)),
+            )
+            .replace("/*context.names*/", &names(json!(tab_contexts))),
     );
-    let path_expr = format!("{fallback}{formatter}(row,params)");
-    let url_expr = if has_tab_contexts && !has_queries && spec.numbered_queries.is_empty() {
-        format!("({path_expr})+(ctxUrl===undefined?'':'?_context='+urlEncode(ctxUrl))")
-    } else if has_queries || has_tab_contexts {
-        let filter = path(".filter(([n])=>!row.parts.includes(':'+n))");
-        if has_tab_contexts {
-            js.push_str(&format!(
-                "const qPairs={query_list}{filter}.slice();if(ctxUrl!==undefined){{qPairs.push(['_context',ctxUrl]);qPairs.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);}}const suffix=qPairs.map(([n,v])=>urlEncode(n)+'='+urlEncode(v)).join('&');"
-            ));
-        } else {
-            js.push_str(&format!(
-                "const suffix={query_list}{filter}.map(([n,v])=>urlEncode(n)+'='+urlEncode(v)).join('&');"
-            ));
-        }
-        format!("({path_expr})+(suffix?'?'+suffix:'')")
-    } else {
-        path_expr
-    };
-    let extra = match (opening, has_redirects) {
-        (true, _) => "",
-        (_, true) => ",fragment,redirected,status",
-        _ => ",fragment",
-    };
-    let ctx_extra = pick(has_tab_contexts, ",ctx:ctxParsed");
-    js.push_str(&format!(
-        "return {{row,params,url:{url_expr}{extra}{ctx_extra}}};}}"
-    ));
     js
 }
 

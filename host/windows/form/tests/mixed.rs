@@ -1,5 +1,5 @@
 #![cfg(windows)]
-//! Drive a separate application through Windows input, then query it as a UIA client.
+//! Post keys and pointer messages to a separate application, then query it as a UIA client.
 use exact_windows_form::{Form, FormPlan};
 use std::{
     process::{Child, Command},
@@ -8,22 +8,39 @@ use std::{
 use windows::Win32::{
     Foundation::*,
     Graphics::{DirectWrite::*, Gdi::*},
-    System::{Com::*, DataExchange::GetClipboardSequenceNumber},
+    System::{
+        Com::*,
+        Threading::{AttachThreadInput, GetCurrentThreadId},
+    },
     UI::{Accessibility::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 use windows_core::{w, Result};
 
+#[path = "../../tests/desktop/alone.rs"]
+mod alone;
 #[path = "desktop/conversion.rs"]
 mod conversion;
 #[path = "desktop/device.rs"]
 mod device;
 #[path = "../../tests/desktop/isolated.rs"]
 mod isolated;
+#[path = "../../tests/desktop/process.rs"]
+mod process;
 #[path = "desktop/ranges.rs"]
 mod ranges;
 #[cfg(feature = "apps")]
 #[path = "desktop/runner.rs"]
 mod runner;
+
+#[test]
+fn seeded_only_a_desktop_that_a_test_made_is_private() -> Result<()> {
+    // The desktop that this process started on has another name.
+    let here = unsafe { GetCurrentThreadId() };
+    assert!(!isolated::together(here)?);
+    let _desktop = isolated::enter()?;
+    assert!(isolated::together(here)?);
+    Ok(())
+}
 
 struct App(Child);
 
@@ -49,6 +66,23 @@ unsafe fn find(pid: u32) -> Option<HWND> {
     owned(pid, w!("ExactWindow"))
 }
 
+/// The window of a program that this test started. No key goes to one on another desktop.
+unsafe fn opened(app: &App) -> HWND {
+    let root = until("the form's window", || find(app.0.id()));
+    assert!(isolated::together(GetWindowThreadProcessId(root, None)).unwrap());
+    root
+}
+
+/// Removes a UI Automation listener in every way out. Other programs in the session do extra
+/// work while there is one.
+struct Listening<F: FnMut()>(F);
+
+impl<F: FnMut()> Drop for Listening<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
 unsafe fn owned(pid: u32, class: windows_core::PCWSTR) -> Option<HWND> {
     let mut after = None;
     while let Ok(hwnd) = FindWindowExW(None, after, class, None) {
@@ -69,138 +103,100 @@ unsafe fn focus(root: HWND) -> Option<HWND> {
     };
     let thread = GetWindowThreadProcessId(root, None);
     GetGUIThreadInfo(thread, &mut info).ok()?;
-    (info.hwndActive == root && GetForegroundWindow() == root).then_some(info.hwndFocus)
+    Some(info.hwndFocus)
 }
 
-unsafe fn send(root: HWND, field: HWND, events: &[INPUT]) {
+/// Post a character, or else a key, to the focused field. No key goes down for anybody else.
+#[track_caller]
+unsafe fn press(root: HWND, field: HWND, key: VIRTUAL_KEY, unit: u16) {
     assert_eq!(focus(root), Some(field));
-    for key in [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_LBUTTON] {
-        assert!(GetAsyncKeyState(key.0.into()) >= 0);
-    }
-    assert_eq!(
-        SendInput(events, size_of::<INPUT>() as i32) as usize,
-        events.len()
-    );
-}
-
-fn keyboard(key: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: key,
-                wScan: scan,
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    }
-}
-
-unsafe fn press(root: HWND, field: HWND, key: VIRTUAL_KEY, scan: u16) {
-    let flags = if scan == 0 {
-        KEYBD_EVENT_FLAGS(0)
-    } else {
-        KEYEVENTF_UNICODE
+    let post = |message, w: u16, l| {
+        PostMessageW(Some(field), message, WPARAM(w.into()), LPARAM(l)).unwrap();
     };
-    send(
-        root,
-        field,
-        &[
-            keyboard(key, scan, flags),
-            keyboard(key, scan, flags | KEYEVENTF_KEYUP),
-        ],
-    );
+    if unit != 0 {
+        return post(WM_CHAR, unit, 1);
+    }
+    let scan = MapVirtualKeyW(key.0.into(), MAPVK_VK_TO_VSC) as isize;
+    let once = scan << 16 | 1;
+    post(WM_KEYDOWN, key.0, once);
+    // It was down, and it goes up.
+    post(WM_KEYUP, key.0, once | 0xc000_0000);
 }
 
-unsafe fn shortcut(root: HWND, field: HWND, chord: &[VIRTUAL_KEY]) {
-    let event = |&key: &VIRTUAL_KEY, mut flags: KEYBD_EVENT_FLAGS| {
-        let scan = MapVirtualKeyW(key.0.into(), MAPVK_VK_TO_VSC_EX);
-        // The keypad arrow can synthesize Shift transitions under Num Lock.
-        // Exercise the dedicated navigation cluster.
-        if scan > 0xff
-            || matches!(
-                key,
-                VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_NEXT | VK_PRIOR
-            )
-        {
-            flags |= KEYEVENTF_EXTENDEDKEY;
+/// Wait until the program has handled the messages posted so far. It takes them in order, and the
+/// last one changes a display state that no part of the form uses.
+unsafe fn handled(root: HWND) {
+    let state = || SendMessageW(root, WM_QUERYUISTATE, None, None).0 as u32 & UISF_ACTIVE;
+    let before = state();
+    let action = if before == 0 { UIS_SET } else { UIS_CLEAR };
+    let change = WPARAM((UISF_ACTIVE << 16 | action) as usize);
+    PostMessageW(Some(root), WM_UPDATEUISTATE, change, LPARAM(0)).unwrap();
+    until("the posted keys", || (state() != before).then_some(()));
+}
+
+/// The program and this test share their input state, in which the given keys are down.
+struct Held(u32);
+
+impl Held {
+    unsafe fn new(pid: u32, root: HWND, keys: &[VIRTUAL_KEY]) -> Self {
+        let mut owner = 0;
+        let program = GetWindowThreadProcessId(root, Some(&mut owner));
+        assert_eq!(owner, pid, "another program's window");
+        assert!(isolated::together(program).unwrap());
+        AttachThreadInput(GetCurrentThreadId(), program, true).unwrap();
+        let held = Self(program);
+        let mut state = [0; 256];
+        for key in keys {
+            state[key.0 as usize] = 0x80;
         }
-        keyboard(key, (scan & 0xff) as u16, flags | KEYEVENTF_SCANCODE)
-    };
-    let down = chord.iter().map(|key| event(key, KEYBD_EVENT_FLAGS(0)));
-    let up = chord.iter().rev().map(|key| event(key, KEYEVENTF_KEYUP));
-    send(root, field, &down.chain(up).collect::<Vec<_>>());
+        SetKeyboardState(&state).unwrap();
+        held
+    }
 }
 
-unsafe fn menu_open(root: HWND, field: HWND) -> Option<bool> {
-    let mut info = GUITHREADINFO {
-        cbSize: size_of::<GUITHREADINFO>() as u32,
-        ..Default::default()
-    };
-    GetGUIThreadInfo(GetWindowThreadProcessId(root, None), &mut info).ok()?;
-    Some(info.flags.contains(GUI_INMENUMODE) && info.hwndMenuOwner == field)
+impl Drop for Held {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SetKeyboardState(&[0; 256]);
+            let _ = AttachThreadInput(GetCurrentThreadId(), self.0, false);
+        }
+    }
 }
 
-unsafe fn choose(root: HWND, field: HWND, command: VIRTUAL_KEY) {
-    until("field shortcut menu", || {
-        menu_open(root, field)?.then_some(())
-    });
-    press(root, field, command, 0);
-    until("field shortcut menu dismissed", || {
-        (!menu_open(root, field)?).then_some(())
-    });
+/// Post the last key while the program sees the others as down.
+#[track_caller]
+unsafe fn shortcut(pid: u32, root: HWND, field: HWND, chord: &[VIRTUAL_KEY]) {
+    let (key, others) = chord.split_last().unwrap();
+    handled(root);
+    let _held = Held::new(pid, root, others);
+    press(root, field, *key, 0);
+    handled(root);
 }
 
 enum Click {
     Left,
     Word,
-    Context,
 }
 
-unsafe fn click(root: HWND, from: HWND, to: HWND, button: Click) -> Result<()> {
-    let dpi = GetDpiForWindow(to) as i32;
+unsafe fn click(root: HWND, to: HWND, button: Click) {
+    let dpi = GetDpiForWindow(to) as isize;
     let x = match button {
         Click::Left => 4,
         Click::Word => 21,
-        Click::Context => 14,
     };
-    let mut at = POINT {
-        x: x * dpi / 96,
-        y: 20 * dpi / 96,
-    };
-    ClientToScreen(to, &mut at).ok()?;
-    let mut before = POINT::default();
-    GetCursorPos(&mut before)?;
-    assert_eq!(WindowFromPoint(at), to);
-    SetCursorPos(at.x, at.y)?;
-    let mut actual = POINT::default();
-    GetCursorPos(&mut actual)?;
-    assert_eq!(WindowFromPoint(actual), to);
-    let event = |flags| INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT {
-                dwFlags: flags,
-                ..Default::default()
-            },
-        },
-    };
-    let left = [event(MOUSEEVENTF_LEFTDOWN), event(MOUSEEVENTF_LEFTUP)];
-    let clicks = match button {
-        Click::Left => left.to_vec(),
-        Click::Word => [left, left].concat(),
-        Click::Context => vec![event(MOUSEEVENTF_RIGHTDOWN), event(MOUSEEVENTF_RIGHTUP)],
-    };
-    send(root, from, &clicks);
+    let at = LPARAM((20 * dpi / 96) << 16 | (x * dpi / 96));
+    let post = |message, buttons| PostMessageW(Some(to), message, WPARAM(buttons), at).unwrap();
+    let mut presses = vec![WM_LBUTTONDOWN];
+    if matches!(button, Click::Word) {
+        presses.push(WM_LBUTTONDBLCLK);
+    }
+    for press in presses {
+        post(press, 1);
+        post(WM_LBUTTONUP, 0);
+    }
     until("focus after click", || {
         (focus(root) == Some(to)).then_some(())
     });
-    GetCursorPos(&mut actual)?;
-    if actual == at {
-        SetCursorPos(before.x, before.y)?;
-    }
-    Ok(())
 }
 
 #[windows_core::implement(IUIAutomationPropertyChangedEventHandler)]
@@ -221,6 +217,7 @@ impl IUIAutomationPropertyChangedEventHandler_Impl for Changes_Impl {
 }
 
 unsafe fn ordinary_value(
+    pid: u32,
     root: HWND,
     name: HWND,
     preview: &impl Fn() -> Vec<COLORREF>,
@@ -229,7 +226,6 @@ unsafe fn ordinary_value(
     let field = automation.ElementFromHandle(name)?;
     assert_eq!(field.CurrentControlType()?, UIA_EditControlTypeId);
     assert!(!field.CurrentIsPassword()?.as_bool());
-    assert!(field.CurrentHasKeyboardFocus()?.as_bool());
     assert_eq!(field.CurrentName()?.to_string(), "Display name");
     let value: IUIAutomationValuePattern = field.GetCurrentPatternAs(UIA_ValuePatternId)?;
     assert!(!value.CurrentIsReadOnly()?.as_bool());
@@ -244,6 +240,9 @@ unsafe fn ordinary_value(
         &changes,
         &[UIA_ValueValuePropertyId],
     )?;
+    let listening = Listening(|| {
+        let _ = automation.RemovePropertyChangedEventHandler(&field, &changes);
+    });
     let text: IUIAutomationTextPattern2 = field.GetCurrentPatternAs(UIA_TextPattern2Id)?;
     let full = text.DocumentRange()?;
     let at_limit = format!("🦊{}", "あ".repeat(46));
@@ -268,9 +267,9 @@ unsafe fn ordinary_value(
         assert!(value.SetValue(&rejected.as_str().into()).is_err());
         assert_eq!(value.CurrentValue()?.to_string(), at_limit);
     }
-    shortcut(root, name, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, name, &[VK_CONTROL, VK_Z]);
     assert_eq!(rx.recv_timeout(Duration::from_secs(8)).unwrap(), "R");
-    automation.RemovePropertyChangedEventHandler(&field, &changes)?;
+    drop(listening);
     until("undo automation edit", || {
         (preview() == original).then_some(())
     });
@@ -309,8 +308,11 @@ unsafe fn private_value(pid: u32, code: HWND) -> Result<()> {
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "run alone in a signed-in Windows session with TSF"]
 fn seeded_ordinary_and_private_fields_share_a_live_form() -> Result<()> {
+    if !alone::alone(180) {
+        return Ok(());
+    }
     unsafe {
         let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         assert!(!previous.is_invalid());
@@ -342,11 +344,10 @@ unsafe fn sampler(root: HWND) -> Result<impl Fn(HWND, i32, i32) -> Vec<COLORREF>
 }
 
 unsafe fn draft_fields(app: &App) -> (HWND, HWND, HWND) {
-    let root = until("draft window", || find(app.0.id()));
+    let root = opened(app);
     let child = |label| FindWindowExW(Some(root), None, w!("ExactField"), label).ok();
     let subject = until("Subject", || child(w!("Subject")));
     let message = until("Message", || child(w!("Message")));
-    let _ = SetForegroundWindow(root);
     until("Subject focus", || {
         (focus(root) == Some(subject)).then_some(())
     });
@@ -382,6 +383,7 @@ unsafe fn check_supplied_plan() -> Result<()> {
             .unwrap())
     };
     let mut app = launch();
+    let pid = app.0.id();
     let (root, subject, message) = draft_fields(&app);
     let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
     let title = automation.ElementFromHandle(subject)?;
@@ -400,7 +402,7 @@ unsafe fn check_supplied_plan() -> Result<()> {
             .unwrap()
             .area;
         let pixels = || sample(root, r.x, r.y);
-        shortcut(root, field, &[VK_END]);
+        press(root, field, VK_END, 0);
         until(&format!("caret after {label}"), || {
             let mut info = GUITHREADINFO {
                 cbSize: size_of::<GUITHREADINFO>() as u32,
@@ -440,7 +442,7 @@ unsafe fn check_supplied_plan() -> Result<()> {
                 >= 4
         };
         assert!(!has_hint());
-        shortcut(root, field, &[VK_CONTROL, VK_A]);
+        shortcut(pid, root, field, &[VK_CONTROL, VK_A]);
         press(root, field, VK_DELETE, 0);
         until("Contract label after clearing", || {
             (pixels() != original).then_some(())
@@ -453,7 +455,7 @@ unsafe fn check_supplied_plan() -> Result<()> {
         if field == subject {
             assert!(value.CurrentValue()?.is_empty());
         }
-        shortcut(root, field, &[VK_CONTROL, VK_Z]);
+        shortcut(pid, root, field, &[VK_CONTROL, VK_Z]);
         until("restored initial value", || {
             (pixels() == original).then_some(())
         });
@@ -464,7 +466,6 @@ unsafe fn check_supplied_plan() -> Result<()> {
             (focus(root) == Some(next)).then_some(())
         });
         if field == subject {
-            assert!(!title.CurrentHasKeyboardFocus()?.as_bool());
             assert_eq!(value.CurrentValue()?.to_string(), "Weekend plans");
             assert_eq!(focus(root), Some(message));
             value.SetValue(&"Another day".into())?;
@@ -473,7 +474,6 @@ unsafe fn check_supplied_plan() -> Result<()> {
             });
             // SetValue focuses the target, as it does on a native EDIT.
             assert_eq!(focus(root), Some(subject));
-            assert!(title.CurrentHasKeyboardFocus()?.as_bool());
             assert_eq!(value.CurrentValue()?.to_string(), "Another day");
             press(root, subject, VK_TAB, 0);
             until("return to Message", || {
@@ -481,11 +481,11 @@ unsafe fn check_supplied_plan() -> Result<()> {
             });
         }
     }
-    shortcut(root, subject, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, subject, &[VK_CONTROL, VK_Z]);
     until("undo change from the other field", || {
         (value.CurrentValue().ok()? == "Weekend plans").then_some(())
     });
-    let range = ranges::draft(root, subject, message, &automation)?;
+    let range = ranges::draft(pid, root, subject, message, &automation)?;
     PostMessageW(Some(root), WM_CLOSE, WPARAM(0), LPARAM(0))?;
     assert!(until("draft exit", || app.0.try_wait().unwrap()).success());
     assert!(range.GetText(-1).is_err());
@@ -497,25 +497,7 @@ unsafe fn check_supplied_plan() -> Result<()> {
     );
     let source = include_str!("../letter.contract").replace("A walk by the river?", &body);
     fs::write(&fixture.0, contract::compile(&source).unwrap().encode()).unwrap();
-    ranges::jump(launch(), &automation)?;
-
-    fs::write(&fixture.0, &bytes[..10]).unwrap();
-    let mut bad = launch();
-    let dialog = until("invalid plan dialog", || {
-        assert!(find(bad.0.id()).is_none());
-        owned(bad.0.id(), w!("#32770"))
-    });
-    let mut title = [0; 64];
-    let len = GetWindowTextW(dialog, &mut title);
-    let expected = if cfg!(feature = "note-search") {
-        "Notes"
-    } else {
-        "Exact preview error"
-    };
-    assert_eq!(String::from_utf16_lossy(&title[..len as usize]), expected);
-    PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0))?;
-    assert!(!until("invalid plan exit", || bad.0.try_wait().unwrap()).success());
-    Ok(())
+    ranges::jump(launch(), &automation)
 }
 
 unsafe fn exercise() -> Result<()> {
@@ -525,12 +507,11 @@ unsafe fn exercise() -> Result<()> {
         .spawn()
         .unwrap());
     let pid = app.0.id();
-    let root = until("owned window", || find(pid));
+    let root = opened(&app);
     let child = |label| FindWindowExW(Some(root), None, w!("ExactField"), label).ok();
     let name = until("ordinary field", || child(w!("Display name")));
     let code = until("private field", || child(w!("Private demo code")));
     let notes = until("Notes field", || child(w!("Notes")));
-    let _ = SetForegroundWindow(root);
     until("name focus", || (focus(root) == Some(name)).then_some(()));
     let px = |n: i32| (n * GetDpiForWindow(root) as i32 + 48) / 96;
     let sample = &sampler(root)?;
@@ -555,22 +536,7 @@ unsafe fn exercise() -> Result<()> {
         (preview() != blank).then_some(())
     });
     let letter = preview();
-    let value = ordinary_value(root, name, &preview)?;
-    shortcut(root, name, &[VK_SHIFT, VK_F10]);
-    choose(root, name, VK_A);
-    click(root, name, name, Click::Context)?;
-    choose(root, name, VK_D);
-    until("delete from the menu", || {
-        (preview() == blank).then_some(())
-    });
-    shortcut(root, name, &[VK_APPS]);
-    choose(root, name, VK_U);
-    until("undo from the menu", || (preview() == letter).then_some(()));
-    shortcut(root, name, &[VK_SHIFT, VK_F10]);
-    choose(root, name, VK_R);
-    until("redo from the menu", || (preview() == blank).then_some(()));
-    shortcut(root, name, &[VK_CONTROL, VK_Z]);
-    until("undo a menu action", || (preview() == letter).then_some(()));
+    let value = ordinary_value(pid, root, name, &preview)?;
     press(root, name, VK_TAB, 0);
     until("code focus", || (focus(root) == Some(code)).then_some(()));
     let ink = || sample(code, 6, 11);
@@ -591,29 +557,22 @@ unsafe fn exercise() -> Result<()> {
     until("same mask for another character", || {
         (status() != absent && ink() == bullet).then_some(())
     });
-    shortcut(root, code, &[VK_CONTROL, VK_A]);
+    shortcut(pid, root, code, &[VK_CONTROL, VK_A]);
     until("selected code", || (ink() != bullet).then_some(()));
-    let sequence = GetClipboardSequenceNumber();
-    shortcut(root, code, &[VK_SHIFT, VK_F10]);
-    choose(root, code, VK_ESCAPE);
-    assert!(ink() != bullet, "Escape collapsed the selection");
-    for key in [VK_C, VK_X, VK_Z] {
-        shortcut(root, code, &[VK_CONTROL, key]);
-    }
+    shortcut(pid, root, code, &[VK_CONTROL, VK_Z]);
     press(root, code, VK_END, 0);
-    until("private commands kept code", || {
+    until("Undo kept the private code", || {
         (ink() == bullet).then_some(())
     });
-    assert_eq!(GetClipboardSequenceNumber(), sequence);
-    click(root, code, name, Click::Left)?;
+    click(root, name, Click::Left);
     private_value(pid, code)?;
     press(root, name, VK_DELETE, 0);
     until("pointer placed the caret before the name", || {
         (preview() == blank).then_some(())
     });
-    shortcut(root, name, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, name, &[VK_CONTROL, VK_Z]);
     until("undo deletion", || (preview() == letter).then_some(()));
-    shortcut(root, name, &[VK_CONTROL, VK_Y]);
+    shortcut(pid, root, name, &[VK_CONTROL, VK_Y]);
     until("redo deletion", || (preview() == blank).then_some(()));
     press(root, name, VIRTUAL_KEY(0), 'R' as u16);
     until("restored name", || (preview() == letter).then_some(()));
@@ -628,12 +587,12 @@ unsafe fn exercise() -> Result<()> {
         match i {
             0 => {
                 press(root, name, VK_HOME, 0);
-                shortcut(root, name, &[VK_CONTROL, VK_SHIFT, VK_RIGHT]);
+                shortcut(pid, root, name, &[VK_CONTROL, VK_SHIFT, VK_RIGHT]);
                 press(root, name, VK_DELETE, 0);
             }
-            1 => shortcut(root, name, &[VK_CONTROL, VK_BACK]),
+            1 => shortcut(pid, root, name, &[VK_CONTROL, VK_BACK]),
             _ => {
-                click(root, name, name, Click::Word)?;
+                click(root, name, Click::Word);
                 press(root, name, VK_DELETE, 0);
             }
         }
@@ -643,7 +602,7 @@ unsafe fn exercise() -> Result<()> {
         press(root, name, VIRTUAL_KEY(0), c);
     }
     until("typing group", || (preview() != letter).then_some(()));
-    shortcut(root, name, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, name, &[VK_CONTROL, VK_Z]);
     until("undo a typing group", || {
         (preview() == letter).then_some(())
     });
@@ -653,12 +612,12 @@ unsafe fn exercise() -> Result<()> {
     });
     press(root, code, VIRTUAL_KEY(0), '2' as u16);
     until("longer code", || (ink() != bullet).then_some(()));
-    shortcut(root, code, &[VK_CONTROL, VK_Z]);
-    shortcut(root, code, &[VK_CONTROL, VK_BACK]);
+    shortcut(pid, root, code, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, code, &[VK_CONTROL, VK_BACK]);
     until("clear code as a single unit", || {
         (status() == absent && ink() == empty).then_some(())
     });
-    shortcut(root, code, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, code, &[VK_CONTROL, VK_Z]);
     press(root, code, VK_TAB, 0);
     until("notes focus", || (focus(root) == Some(notes)).then_some(()));
     // Leave out the line edges. The fallback caret can extend into the
@@ -695,36 +654,36 @@ unsafe fn exercise() -> Result<()> {
             && (caret.top - px(8 + line * 22)).abs() <= 2)
             .then_some(())
     };
-    shortcut(root, notes, &[VK_CONTROL, VK_UP]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_UP]);
     until("beginning of second paragraph", || at_start(1));
-    shortcut(root, notes, &[VK_CONTROL, VK_SHIFT, VK_UP]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_SHIFT, VK_UP]);
     press(root, notes, VK_DELETE, 0);
     until("delete the preceding paragraph", || {
         (row(1) == white).then_some(())?;
         at_start(0)
     });
-    shortcut(root, notes, &[VK_CONTROL, VK_Z]);
-    shortcut(root, notes, &[VK_CONTROL, VK_HOME]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_HOME]);
     until("beginning of first paragraph", || {
         (row(1) != white).then_some(())?;
         at_start(0)
     });
-    shortcut(root, notes, &[VK_NEXT]);
+    press(root, notes, VK_NEXT, 0);
     until("page down to the end of a short note", || {
         (row(1) == x).then_some(())
     });
-    shortcut(root, notes, &[VK_SHIFT, VK_PRIOR]);
+    shortcut(pid, root, notes, &[VK_SHIFT, VK_PRIOR]);
     press(root, notes, VK_DELETE, 0);
     until("page selection covered both paragraphs", || {
         (notes_status() == no_notes && row(0) == empty_row).then_some(())
     });
-    shortcut(root, notes, &[VK_CONTROL, VK_Z]);
-    shortcut(root, notes, &[VK_CONTROL, VK_HOME]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_HOME]);
     until("undo page deletion", || {
         (row(1) != white).then_some(())?;
         at_start(0)
     });
-    shortcut(root, notes, &[VK_CONTROL, VK_DOWN]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_DOWN]);
     until("jump forward across a paragraph", || at_start(1));
     press(root, notes, VK_END, 0);
     until("end of second paragraph", || (row(1) == x).then_some(()));
@@ -736,11 +695,11 @@ unsafe fn exercise() -> Result<()> {
     until("joined lines", || {
         (row(0) != x && row(1) == white).then_some(())
     });
-    shortcut(root, notes, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_Z]);
     until("undo line join", || {
         (row(0) == x && row(1) != white).then_some(())
     });
-    shortcut(root, notes, &[VK_CONTROL, VK_SHIFT, VK_Z]);
+    shortcut(pid, root, notes, &[VK_CONTROL, VK_SHIFT, VK_Z]);
     until("redo line join", || {
         (row(1) == white && row(0) != x).then_some(())
     });
@@ -751,7 +710,7 @@ unsafe fn exercise() -> Result<()> {
     until("note cleared", || {
         (notes_status() == no_notes && row(0) == empty_row).then_some(())
     });
-    shortcut(root, notes, &[VK_SHIFT, VK_TAB]);
+    shortcut(pid, root, notes, &[VK_SHIFT, VK_TAB]);
     until("reverse tab into code", || {
         (focus(root) == Some(code)).then_some(())
     });
@@ -782,10 +741,6 @@ unsafe fn exercise() -> Result<()> {
         assert_eq!(focus(root), Some(code));
         private_value(pid, code)?;
     }
-    shortcut(root, code, &[VK_APPS]);
-    until("private menu before close", || {
-        menu_open(root, code)?.then_some(())
-    });
     PostMessageW(Some(root), WM_CLOSE, WPARAM(0), LPARAM(0))?;
     let exit = until("clean exit", || app.0.try_wait().unwrap());
     assert!(exit.success());

@@ -19,7 +19,7 @@ use exact_store_api::{
 };
 use exact_store_files::{FileInventory, FileLayer, FileNumber, FileRequests};
 use format::{boundary, damage, file_error, write_span};
-use maintenance::{upcoming, Job, Rewrite, Slice};
+use maintenance::{Job, Rewrite, Slice};
 use manifest::{Manifest, FORMAT_RUNS, MAX_RUNS};
 use rows::Rows;
 use std::cell::RefCell;
@@ -804,7 +804,7 @@ impl<H: Host, L: LeasePolicy> WebDirectory<H, L> {
                 store.requests.needed.clear();
             }
         } else if store.stopped.is_none() {
-            store.requests.needed.extend(upcoming(next));
+            store.ask();
         }
         if let Some(batch) = batch {
             #[cfg(test)]

@@ -767,10 +767,12 @@ pub fn with_math(
         (&mut *driver as &mut dyn core::any::Any).downcast_mut::<CoreLayoutDriver>()
     {
         inner.math = Some(linked(inner));
+        inner.job.share_calculations();
     } else if let Some(term) = (&mut *driver as &mut dyn core::any::Any)
         .downcast_mut::<crate::terminal::TerminalLayoutDriver>()
     {
         term.0.math = Some(linked(&term.0));
+        term.0.job.share_calculations();
     }
     Ok(driver)
 }

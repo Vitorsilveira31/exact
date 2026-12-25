@@ -791,12 +791,44 @@ fn seeded_collection_files_ignore_retired_decodes_even_for_reused_handles() {
     assert!(matches!(cache.current[&url], State::Failed));
     cache.current.insert(url.clone(), State::Pending(2));
     cache.pending += 1;
-    cache.finish(url.clone(), 1, None);
+    cache.finish(url.clone(), 1, Loaded::Failed);
     assert_eq!(cache.pending, 1);
     assert!(matches!(cache.current[&url], State::Pending(2)));
-    cache.finish(url.clone(), 2, None);
+    cache.finish(url.clone(), 2, Loaded::Failed);
     assert_eq!(cache.pending, 0);
     assert!(matches!(cache.current[&url], State::Failed));
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_photo_that_the_person_picked_reaches_the_computers_decoder() {
+    let (send, events) = std::sync::mpsc::channel();
+    let codec = heif::Codec::decoding(|bytes, edge| {
+        // A panic on this thread would leave the test waiting, so refuse instead.
+        if bytes != include_bytes!("../photos/quarters.heic") || edge != 1024 {
+            return Err(format!("{} bytes for {edge} pixels", bytes.len()));
+        }
+        let raster = api::Raster {
+            width: 1,
+            height: 2,
+            rgba: vec![255; 8],
+        };
+        Ok((raster, (64, 128)))
+    });
+    let mut cache = Cache::with_codec(api::Images::default(), send, codec);
+    let url = "app:/tmp/picked/test/0".to_string();
+    let photo = include_bytes!("../photos/quarters.heic");
+    let preview = forms::files::tests::picked("IMG_1.HEIC", photo);
+    cache.imports.previews.insert(url.clone(), preview);
+    cache.start(&(), &url, &mut None);
+    let Ok(Action::Image(source, serial, image)) = events.recv() else {
+        panic!("expected a picture")
+    };
+    cache.finish(source, serial, image);
+    let State::Ready(image) = &cache.current[&url] else {
+        panic!("the photo is shown")
+    };
+    assert_eq!(image.dimensions(), (64., 128.));
 }
 
 #[cfg(all(feature = "account", feature = "commands"))]

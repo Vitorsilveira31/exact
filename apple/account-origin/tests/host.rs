@@ -605,7 +605,7 @@ func measureText(
   _ output: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {}
 enum DeliveryHost {
-  static func originPlanPath(attachedTo owner: AnyObject) -> String? { nil }
+  static func originPlanPath(attachedTo owner: AnyObject, withScript: Bool = false) -> String? { nil }
   static func attached(to owner: AnyObject) -> DeliveryHost? { nil }
   static func attach(_ host: DeliveryHost?, to owner: AnyObject) {}
   static func detach(from owner: AnyObject) {}
@@ -623,7 +623,7 @@ fn delivery() -> String {
         .expect("the build's account delivery hooks")
         + start.len();
     let length = source[from..].find("\";\n").unwrap();
-    source[from..from + length].to_owned()
+    source[from..from + length].replace("\\\"", "\"")
 }
 
 /// Typechecks the scene controller, its host and the hooks for the Simulator, with `links`

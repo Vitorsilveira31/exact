@@ -69,7 +69,7 @@ path = "web"
 check = "cargo test -p exact-static-web --lib --test delivery"
 seeded = "cargo test -p exact-static-web seeded_"
 interface = "web/src/lib.rs"
-ceiling = 44938
+ceiling = 44716
 grow = [
   [44, "Bind inline clearance to the local safe edges at sheet and direction boundaries (LLP 1263.000 D2)."],
   [2, "Preserve CSS fallbacks for the two logical bar widths (LLP 1263.000 D2)."],
@@ -640,6 +640,9 @@ grow = [
   [1, "Publish web apps that read the platform only to choose a view. resource page = exactPage() as shape Page … if page.platform == \"web\": text \"Web arm\""],
   [208, "A live page writes numbers, dates and times in the reader's language from the core's own locale records, and only a page that shows a localized value carries the functions and the forms."],
   [5, "Read an inherited design colour again at a mode or scheme boundary. A design's colour can have another value in a dark subtree or below a mode pin."],
+  [130, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [205, "A web app keeps a typed draft, the focus, the selection, the scroll position and an open popover when a turn that removes them is refused."],
+  [4, "Fetch an app's own modules once its page is idle, so their views work if it goes offline later (LLP 1272)."],
 ]
 
 [[piece]]
@@ -853,6 +856,8 @@ grow = [
   [1, "A line of text can shrink to fit its box on iOS, macOS and Android, and the core that finds the size is compiled only into an app that uses it."],
   [20, "An app that declares `watch` gets a native Apple Watch app inside its iPhone app, with its own identity, signing inputs and source checks (LLP 1126.002 D9, D10)."],
   [14, "A refused build names the app that an earlier build left in its output folder, and a changing direction on a native control has a remedy."],
+  [2, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [10, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
   [1, "The check of an Android app names the elements that can have a player event."],
 ]
 
@@ -2049,6 +2054,10 @@ grow = [
   [2, "A recycled view gives up its colour before its layer does, and a comment says why the order matters, because UIView ignores the other order without an error."],
   [10, "An app with a date input shows its calendar beside the field on an iPhone, and closes it when the field is disabled."],
   [52, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
+  [123, "Paints the background of inline text on iOS with round ends, and not over an ellipsis or the space at a wrap."],
+  [51, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
+  [14, "A Mac app's own module answers from the Rust provider that iOS and Android already share."],
+  [4, "A paragraph drawn by glyphs is told apart from other views where a clip is chosen, so that it can use its layer's bounds instead of a mask that draws offscreen on every frame."],
 ]
 
 [[piece]]
@@ -2152,6 +2161,7 @@ grow = [
   [197, "Hostless tests can send a native view's own typed events, now or after its mount has gone, through the check that a device applies."],
   [349, "Browser tests share one app publication per file and restore each case’s viewport, media preferences, local time, language and saved state in a fresh context."],
   [7, "Report test steps that cannot run where the author can act on them. An `emit` at a node that does not listen now fails the test at its line, so `exact verify` reports it as false instead of unknown."],
+  [21, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
 ]
 
 [[piece]]
@@ -3153,6 +3163,17 @@ grow = [
   [16, "Scale each axis in iOS and macOS keyframes. A keyframe such as `to scale=\"0.4 0.55\" opacity=0` played only on the web. iOS and macOS now play it too, in `animation` and in `-exact-exit-animation`."],
   [30, "A resize does not measure again a text that stays on one line."],
   [5, "A resize also skips that measurement for accented Latin, and for text in any script that has a set line height."],
+  [5, "A turn records which boxes use a calculation, so a commit frees the ones that no box uses and a rollback puts them back."],
+  [117, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [2, "Say which element makes a control refuse a computed direction or appearance (LLP 1272)."],
+  [229, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
+  [59, "An app with a language setting keeps the chosen language for its next launch, and only an app that sets one has the code."],
+  [11, "A line height in em or percent is a length of the element's own font size that children inherit, as on the web."],
+  [38, "The engine counts a choice as an act of a person, and a development build remembers which action issued a call."],
+  [11, "A drag can hide or move the software keyboard on Android, which needs the platform's animation control and a rule for the rows under the finger. Only an app that asks for it carries that code."],
+  [55, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
+  [40, "A button title stays on one line at the accessibility text sizes, where UIKit keeps more room beside it."],
+  [29, "Record both actions of an edit, and edits that ran none. An edit of a range, select, checkbox, switch, radio, date or time input can run `input` and then `change`. `exact record` named only the first."],
   [17, "The core admits the player events of a video and an audio on Android, and tells the host which players the app listens to."],
 ]
 
@@ -3287,6 +3308,7 @@ grow = [
   [121, "Stage and watch app-local and shared packages per import while retaining the original diagnostic paths (LLPs 1207 and 1252)."],
   [14, "Report package icon paths to the live preview when a read succeeds or fails (LLP 1199 D4)."],
   [87, "Select the admitted app build on an Ibex dependency and share the native bytecode request (LLP 1208 D4)."],
+  [40, "Admit ordinary TypeScript names, guards and escapes in app.ts. Six forms of app.ts were judged differently from the program that runs."],
 ]
 
 [[piece]]
@@ -3733,6 +3755,7 @@ grow = [
   [26, "The game preview keeps a playable save across page reloads and starts incompatible builds with their own seed and arguments, including 64-bit integers."],
   [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
   [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
+  [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
 ]
 
 [[piece]]
@@ -4181,6 +4204,7 @@ grow = [
   [497, "Boxes as wide as their content, tables in rows, and the equal columns of web frameworks are laid out in one pass and measure fewer texts."],
   [18, "Labels apply word spacing across no-break spaces, and web Markdown keeps headings, lists and quotes accessible around empty lines and blocks without text."],
   [218, "Grids with images, named areas, tiles or `order` are laid out in one pass, an edit after a resize asks fewer questions again, and an edit in a box that just became a dialog reaches it."],
+  [275, "Equal calculations of box sizes share one entry, and an entry goes when no box uses it, so an app that mixes percentages with live values neither lays a box out again without need nor grows as it runs."],
 ]
 
 [[piece]]
@@ -4430,6 +4454,9 @@ grow = [
   [17, "A local module on macOS reads the files of its own session through the picker's grant, fs.read app:/tmp, and the session can give a refused selection back."],
   [213, "A packaged Windows app takes a still of every display with a ready-made module, and modules in Rust answer with lists and nested records."],
   [4, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
+  [605, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
+  [18, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
+  [3, "The runtime names the refusal of a presentation once, so the notice can recognise it."],
 ]
 
 [[piece]]
@@ -4599,6 +4626,8 @@ grow = [
   [8, "Android turns a box over the time that its transition gives, with the easings of the other transitions."],
   [3, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
   [36, "Android draws and moves a range input itself: its touch, keys, screen reader and refused values need code that only an app with a range carries."],
+  [5, "Build Android apps that have glass but no theme colours."],
+  [24, "A drag can hide or move the software keyboard on Android, which needs the platform's animation control and a rule for the rows under the finger. Only an app that asks for it carries that code."],
   [68, "A video or an audio on Android tells the app when it plays, stops, ends or fails, how long it is and where it is."],
 ]
 
@@ -4662,6 +4691,7 @@ grow = [
   [154, "Android apps can use libraries that declare services, a component factory, a permission of their own or parcelable AIDL files, and each part that the app approves is checked in the signed package."],
   [50, "Android modules can run work that the user started, such as a recording, in a foreground service that the app approves."],
   [259, "Android apps can take native code from published libraries. Each file is approved by name and checked again in the signed package."],
+  [263, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
   [3, "The check of an APK pairs the player events of the app with the class and the library that send them."],
 ]
 
@@ -4861,6 +4891,7 @@ grow = [
   [318, "A Windows form lists its fixed commands in a native menu bar, where they share shortcuts with the focused field and with the standard Edit commands."],
   [9, "Set the opt-in features that the shared field editor now requires (LLP 1271.002 D1)."],
   [2, "Desktop apps can highlight a matching word across wrapped lines and writing directions while preserving each text run’s colour, opacity and spacing."],
+  [10, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
 ]
 
 [[piece]]
@@ -4961,7 +4992,7 @@ path = "host/windows/api"
 check = "cargo test -p exact-windows-api"
 seeded = "cargo test -p exact-windows-api seeded_"
 interface = "host/windows/api/src/lib.rs"
-ceiling = 1242
+ceiling = 1289
 
 [[piece]]
 path = "host/windows/app"
@@ -4974,6 +5005,7 @@ grow = [
   [2, "A Windows app with keepRunning goes on while its window is hidden, runs as one process and comes back on focus() or a second start."],
   [5, "A Windows app can open a window without a frame over all displays, clear where its page paints nothing."],
   [3, "A page of a Windows app can show a picture that the app's own native module saved."],
+  [27, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
 ]
 
 [[piece]]
@@ -5161,6 +5193,8 @@ grow = [
   [65, "A packaged Windows app shows HEIC and AVIF photos with the codecs installed in Windows."],
   [3, "Give one quiet part of three host files near the 1,500-line limit a file of its own; the next changes would not fit"],
   [8, "A weekly app learns the first day of the person's week, the instant of a local time and the whole date with its weekday, and only an app that uses one of them has its code."],
+  [689, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [21, "People who are signed in while the Windows tests run keep their clipboard to themselves: the window that holds a field answers whether there is text to paste, and the flags of the reserved key chord can be checked without pressing it."],
 ]
 
 [[piece]]
@@ -5488,6 +5522,8 @@ grow = [
   [48, "Linux apps keep recent reminder destinations across exits and discard expired tickets without displacing actions in portable windows."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
   [6, "A line of text that is too long can be cut in its middle, so names that differ at the end stay apart, and only an app that asks for it links the code."],
+  [131, "A packaged Windows app shows an HTML document of its own in an iframe through WebView2."],
+  [170, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
@@ -5585,6 +5621,7 @@ grow = [
   [34, "Linux apps with translations, a clock or a countdown open windows with selects, checkboxes, menus and page facts, and a refused combination names what to leave out."],
   [1, "An action can read and move what scrolls, so an app can show that there is more below, scroll while something is dragged to an edge, and reveal the active row of a list that its user named."],
   [1, "Linux and Windows apps can shrink a line of text to fit its box."],
+  [67, "Show HEIC and AVIF photos on the Linux desktop with the decoders installed on the computer, and recommend their packages in a Debian package that holds such a photo (LLP 1231.000 D3)."],
 ]
 
 [[piece]]
@@ -6116,6 +6153,12 @@ grow = [
   [16, "A click on the placeholder of a Mac text area reaches the editor, and the first keystroke does not change the view tree."],
   [80, "Each single-line field and the toolbar search field of a Mac app keeps its own undo steps, although AppKit shares one editor among them. A draft that the app replaces, a password field that is left and each visit to a field start fresh, and the app hears of every undo and redo. Shift-Command-V pastes plain text unless the app has its own menu item with that shortcut."],
   [44, "A native module on macOS can put its document into the Tab order, also after it replaced the page."],
+  [35, "Place popovers by writing direction and name a web anchor. A date picker can open under the whole field on the web."],
+  [41, "A typed letter on macOS stays with a focused web page and does not press a button in a closed popover."],
+  [1, "Resources that ask a live stream the same question read one provider call, with typed arguments and errors on Apple hosts, and an app without such a stream leaves the sharing out."],
+  [23, "A Mac app draws its first window sooner: one background task reads the glyph metadata of the three system font weights before the menu bar and the window ask for it on several threads."],
+  [18, "The Mac's controls start a presenting call, and a window test drives them."],
+  [34, "An app can ask for a date with a time in one control on iOS and macOS, and Core holds the choice to one interval across midnight."],
 ]
 
 [[piece]]

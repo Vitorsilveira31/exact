@@ -683,7 +683,7 @@ fn seeded_list_item_joins_with_its_pressable() {
         site: 1,
         target: None,
         hide: false,
-        right: false,
+        area: Default::default(),
     }));
     ordinary(child, &old);
     child.meta.popover = None;

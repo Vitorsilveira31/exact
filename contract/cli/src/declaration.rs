@@ -102,6 +102,7 @@ pub(crate) fn read(
                                 format!("{prefix}{}", crate::module_targets::portable_path(&relative))
                             })
                             .ok_or_else(|| refuse("implementation must be relative to its interface".into()))?,
+                        by_platform: false,
                         span,
                     });
                 }

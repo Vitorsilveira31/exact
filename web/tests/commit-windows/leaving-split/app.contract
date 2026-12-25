@@ -1,0 +1,31 @@
+routes nav:
+  home "/"
+  detail "/detail"
+  notfound render=build
+
+component App:
+  state count = 0
+  state open = true
+  action leave:
+    count = count + 1
+    open = false
+  action enter:
+    open = true
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "home":
+        column:
+          link href="/detail" testId="link":
+            text "Detail"
+          text "The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long. The publisher gives each route a file of its own because this page is long."
+      if top(nav).name == "detail":
+        column:
+          button "Leave" press=leave testId="leave"
+          button "Enter" press=enter testId="enter"
+          if open:
+            column popover="manual" testId="tip2":
+              text "Tip"
+          for total in [count] key=total:
+            text `${total}` testId="count"

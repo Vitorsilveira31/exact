@@ -57,7 +57,7 @@ pub(super) struct Jobs {
     #[cfg(feature = "data-actor")]
     pub(super) actor: Actor,
     live: BTreeMap<u64, (Ticket, LocalCall)>,
-    dispatch: mpsc::Sender<Dispatch>,
+    pub(super) dispatch: mpsc::Sender<Dispatch>,
 }
 
 impl Jobs {

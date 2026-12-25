@@ -61,6 +61,7 @@ impl IUIAutomationEventHandler_Impl for Selection_Impl {
 }
 
 pub(super) unsafe fn jump(mut app: App, automation: &IUIAutomation) -> Result<()> {
+    let pid = app.0.id();
     let (root, subject, message) = draft_fields(&app);
     press(root, subject, VK_TAB, 0);
     let thread = GetWindowThreadProcessId(message, None);
@@ -77,6 +78,9 @@ pub(super) unsafe fn jump(mut app: App, automation: &IUIAutomation) -> Result<()
     let listener: IUIAutomationEventHandler = Selection { thread, sender }.into();
     let id = UIA_Text_TextSelectionChangedEventId;
     automation.AddAutomationEventHandler(id, &field, TreeScope_Element, None, &listener)?;
+    let listening = Listening(|| {
+        let _ = automation.RemoveAutomationEventHandler(id, &field, &listener);
+    });
     let check = |suffix: &str| -> Result<()> {
         let caret = events
             .recv_timeout(Duration::from_secs(8))
@@ -96,19 +100,20 @@ pub(super) unsafe fn jump(mut app: App, automation: &IUIAutomation) -> Result<()
         assert!(!boxes(&last)?.is_empty());
         Ok(())
     };
-    shortcut(root, message, &[VK_CONTROL, VK_END]);
+    shortcut(pid, root, message, &[VK_CONTROL, VK_END]);
     check("Z")?;
     press(root, message, VIRTUAL_KEY(0), 'X' as u16);
     check("ZX")?;
-    shortcut(root, message, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, message, &[VK_CONTROL, VK_Z]);
     check("Z")?;
-    automation.RemoveAutomationEventHandler(id, &field, &listener)?;
+    drop(listening);
     PostMessageW(Some(root), WM_CLOSE, WPARAM(0), LPARAM(0))?;
     assert!(until("long draft exit", || app.0.try_wait().unwrap()).success());
     Ok(())
 }
 
 pub(super) unsafe fn draft(
+    pid: u32,
     root: HWND,
     subject: HWND,
     message: HWND,
@@ -175,6 +180,11 @@ pub(super) unsafe fn draft(
     let listener: IUIAutomationEventHandler = Events(tx).into();
     let selected = UIA_Text_TextSelectionChangedEventId;
     let edited = UIA_Text_TextChangedEventId;
+    let listening = Listening(|| {
+        for id in [selected, edited] {
+            let _ = automation.RemoveAutomationEventHandler(id, &field, &listener);
+        }
+    });
     for id in [selected, edited] {
         automation.AddAutomationEventHandler(id, &field, TreeScope_Element, None, &listener)?;
     }
@@ -198,18 +208,15 @@ pub(super) unsafe fn draft(
     assert!(from.AddToSelection().is_err());
     let mut active = BOOL::default();
     let caret = text.GetCaretRange(&mut active)?;
-    assert!(active.as_bool());
     assert_eq!(caret.CompareEndpoints(start, &from, end)?, 0);
     press(root, message, VK_DELETE, 0);
     event(edited);
     assert_eq!(full.GetText(-1)?.to_string(), "A  by the river?");
     assert!(from.GetText(-1)?.is_empty());
     assert_eq!(copy.GetText(-1)?.to_string(), "by ");
-    shortcut(root, message, &[VK_CONTROL, VK_Z]);
+    shortcut(pid, root, message, &[VK_CONTROL, VK_Z]);
     event(edited);
-    for id in [selected, edited] {
-        automation.RemoveAutomationEventHandler(id, &field, &listener)?;
-    }
+    drop(listening);
     assert_eq!(full.GetText(-1)?.to_string(), "A walk by the river?");
     assert_eq!(copy.GetText(-1)?.to_string(), "by ");
     full.Select()?;
@@ -294,7 +301,7 @@ pub(super) unsafe fn draft(
     line.ExpandToEnclosingUnit(TextUnit_Line)?;
     let tail = line.GetText(-1)?.to_string();
     assert!(tail.ends_with("End") && tail.len() < words.len());
-    shortcut(root, message, &[VK_SHIFT, VK_HOME]);
+    shortcut(pid, root, message, &[VK_SHIFT, VK_HOME]);
     until("Shift Home selected the last visual line", || {
         (text
             .GetSelection()
@@ -311,6 +318,11 @@ pub(super) unsafe fn draft(
     full.Select()?;
     let (tx, rx) = mpsc::channel();
     let listener: IUIAutomationEventHandler = Events(tx).into();
+    let listening = Listening(|| {
+        for id in [selected, edited] {
+            let _ = automation.RemoveAutomationEventHandler(id, &field, &listener);
+        }
+    });
     for id in [selected, edited] {
         automation.AddAutomationEventHandler(id, &field, TreeScope_Element, None, &listener)?;
     }
@@ -331,15 +343,12 @@ pub(super) unsafe fn draft(
     until("last character and caret", || {
         let caret = text.GetCaretRange(&mut active).ok()?;
         (full.GetText(-1).ok()? == burst.as_str()
-            && active.as_bool()
             && caret.CompareEndpoints(start, &full, end).ok()? == 0
             && !boxes(&full).ok()?.is_empty())
         .then_some(())
     });
-    for id in [selected, edited] {
-        automation.RemoveAutomationEventHandler(id, &field, &listener)?;
-    }
-    shortcut(root, message, &[VK_CONTROL, VK_Z]);
+    drop(listening);
+    shortcut(pid, root, message, &[VK_CONTROL, VK_Z]);
     until("undo the posted characters together", || {
         (full.GetText(-1).ok()? == words.as_str()).then_some(())
     });

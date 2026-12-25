@@ -95,7 +95,7 @@ others are called as functions.
 | `searchParam(entry, name)` | String | `searchParam(top(push(nav, "/item/7?tab=notes")), "tab")` is `"notes"` |
 | `fragment(entry)` | String: what the entry's location had after `#`, fragment-encoded as the browser's `hash` is, `""` when none. It is no part of the screen: `/item/7#moves` is the visit to `/item/7`, and a `push`, `replace` or `go` that changes only the fragment changes it on that visit. Written as `path("item", id) + "#moves"`, or `href="#moves"` on a `link` to the screen shown. On the web, a session that reads `fragment(entry)` looks for the matching `id` as content arrives. A missing target leaves the reader in place on the same visit. Native hosts fall back to the top of the route. | `fragment(top(push(nav, "/item/7#moves")))` is `"moves"` |
 | `sharedFiles(entry, name)` | `SharedFiles`: `{files: Picked[], dropped, pending}`, the files a received share carried, by the token in the entry's `name` parameter; `pending` counts those still being copied, and a token the host did not set this launch answers no files | `sharedFiles(top(nav), "files").files.length` is the count of shared files that have landed |
-| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). On macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
+| `t("key", name=value, …)` | Looks up text in the selected table. A web page opens with the base text and changes it once the table has loaded. An entry can give one text for each plural form (`contract vocab plural`). On iOS, macOS and live standalone web pages, an action can select another table with [`setLocale`](#formatting-by-locale). | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `rangeFrame(id, start, end)` | `Geometry` (actions only). The web host reads `start` and `end` as UTF-16 offsets in a text control such as a `textarea` and returns the range's bounding rectangle. Equal offsets give the caret's rectangle. A missing control or a range past the text sets `unavailable`. Browsers without `createValueRange` measure a temporary text node and set `provisional`. | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root). The web measures this natural height. The other hosts and `exact test` give the height the element has now, as `frame` does | `measure("note").height`, in an action, is the note's natural height on the web |
@@ -386,11 +386,13 @@ iOS apps with a collection, macOS and Linux apps with an account collection, and
 Linux apps with `app.ts`, HTTP data, native modules or signed updates. Their
 texts and formats use the base table.
 
-On macOS and live standalone web pages, `setLocale("de-AT")` chooses the first
-available table among `de-AT`, `de` and the base table. On macOS the switch
-takes effect when the action commits and lasts for the session. A web page
-saves the tag when local storage is available and switches when the table is
-ready. Use `setLocale("")` to follow the system or browser language again.
+On iOS, macOS and live standalone web pages, `setLocale("de-AT")` chooses the
+first available table among `de-AT`, `de` and the base table. On iOS and macOS
+the switch takes effect when the action commits, and the app keeps the tag in its
+preferences under `app.id`, so the first frame of the next launch is in that
+language. In an app that keeps a collection for each signed-in account, the choice
+lasts for the session. A web page saves the tag when local storage is available
+and switches when the table is ready. Use `setLocale("")` to follow the system or browser language again.
 Other targets reject `setLocale`.
 
 The compiler prepares locale data for `formatTime`, `formatDate`, `formatDateRange`,

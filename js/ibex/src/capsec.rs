@@ -934,7 +934,7 @@ pub(crate) fn cap_denied_js(vm: &mut Vm, denial: &DenialRecord) -> JsValue {
     vm.make_cap_denied_error(denial.reason.as_str(), &denial.cap, "capability denied")
 }
 
-fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
+pub(crate) fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
     if !val.is_string() {
         return None;
     }
@@ -944,7 +944,7 @@ fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {
 
 type HttpOptions = (String, Vec<(String, String)>, Vec<u8>);
 
-fn http_headroom(vm: &Vm) -> usize {
+pub(crate) fn http_headroom(vm: &Vm) -> usize {
     vm.heap
         .max_heap_bytes
         .saturating_sub(vm.heap.charged_bytes())
@@ -1019,7 +1019,7 @@ fn http_body(vm: &mut Vm, body: JsValue) -> Result<Vec<u8>, JsValue> {
     bytes.ok_or_else(|| vm.make_range_error("request exceeds VM heap headroom"))
 }
 
-fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
+pub(crate) fn http_options(vm: &mut Vm, options: JsValue) -> Result<HttpOptions, JsValue> {
     use ibex_seam::views::ArrayView;
     let mut scope = vm.root_scope();
     let options = scope.root(options);
@@ -1091,7 +1091,7 @@ fn an_oversized_body_is_refused_before_reading_headers() {
     }
 }
 
-fn http_response_js(
+pub(crate) fn http_response_js(
     vm: &mut Vm,
     resp: crate::capsec_carriers::HttpResponse,
 ) -> Result<JsValue, JsValue> {
@@ -1130,7 +1130,10 @@ fn http_response_js(
     )
 }
 
-fn wrap_frozen_binding(vm: &mut Vm, entries: &[(&str, JsValue)]) -> Result<JsValue, JsValue> {
+pub(crate) fn wrap_frozen_binding(
+    vm: &mut Vm,
+    entries: &[(&str, JsValue)],
+) -> Result<JsValue, JsValue> {
     let saved = vm.push_root(JsValue::UNDEFINED);
     for (_, val) in entries {
         vm.push_root(*val);

@@ -27,27 +27,33 @@ unsafe fn captures_screen() -> bool {
     result != ERROR_SUCCESS || enabled != 0
 }
 
+/// A held chord runs its command once.
+fn modifiers(key: &str) -> HOT_KEY_MODIFIERS {
+    MOD_NOREPEAT
+        | match key {
+            "PrintScreen" => 0,
+            _ => MOD_CONTROL | MOD_SHIFT,
+        }
+}
+
 impl Hotkey {
     pub(super) unsafe fn register(
         hwnd: HWND,
         key: &'static str,
         targets: &Targets,
     ) -> Result<Self, String> {
-        let modifiers = match key {
-            "PrintScreen" if captures_screen() => {
-                return Err("Windows may reserve PrintScreen for screen capture. Use Control+Shift+PrintScreen.".into());
-            }
-            "PrintScreen" => 0,
-            _ => MOD_CONTROL | MOD_SHIFT,
-        };
-        if RegisterHotKey(hwnd, ID, MOD_NOREPEAT | modifiers, VK_SNAPSHOT.into()) == 0 {
+        if key == "PrintScreen" && captures_screen() {
+            return Err("Windows may reserve PrintScreen for screen capture. Use Control+Shift+PrintScreen.".into());
+        }
+        let modifiers = modifiers(key);
+        if RegisterHotKey(hwnd, ID, modifiers, VK_SNAPSHOT.into()) == 0 {
             let refused = format!("Cannot register {key}. Release it or choose another shortcut");
             return Err(error(&refused));
         }
         Ok(Self {
             hwnd,
             key,
-            chord: (VK_SNAPSHOT as isize) << 16 | modifiers as isize,
+            chord: (VK_SNAPSHOT as isize) << 16 | (modifiers & !MOD_NOREPEAT) as isize,
             watch: targets.watch_buttons(),
         })
     }
@@ -60,5 +66,13 @@ impl Hotkey {
 impl Drop for Hotkey {
     fn drop(&mut self) {
         unsafe { UnregisterHotKey(self.hwnd, ID) };
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn seeded_a_held_chord_does_not_repeat() {
+    for key in ["PrintScreen", "Control+Shift+PrintScreen"] {
+        assert_ne!(modifiers(key) & MOD_NOREPEAT, 0, "{key}");
     }
 }

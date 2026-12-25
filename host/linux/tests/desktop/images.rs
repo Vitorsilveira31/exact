@@ -431,3 +431,99 @@ fn seeded_png_expansion_keeps_row_and_pass_order() {
         assert!(exact_linux_api::png(&file[..file.len() - 12]).is_err());
     }
 }
+
+#[test]
+fn seeded_packaged_photo_keeps_its_file_and_its_limits() {
+    let photos = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/photos");
+    let root = tempfile::tempdir().unwrap();
+    let assets = root.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let packs = |from: &str, to: &str| {
+        std::fs::copy(photos.join(from), assets.join(to)).unwrap();
+        let view = format!("component App:\n  view:\n    image \"assets/{to}\"\n");
+        let plan = contract::compile(&view).unwrap();
+        let app = describe(root.path(), &plan, false)?;
+        let (loaded, _) = decode(&encode(&app, &plan)?)?;
+        assert!(loaded.images.photos());
+        // The build has no decoder to rely on, so the file travels as it is.
+        let kept = &loaded.images.files[&format!("assets/{to}")];
+        assert!(*kept == std::fs::read(photos.join(from)).unwrap());
+        Ok::<_, String>(())
+    };
+    packs("quarters.heic", "a.heic").unwrap();
+    packs("quarters.heic", "a.heif").unwrap();
+    packs("quarters.avif", "a.avif").unwrap();
+    let large = packs("large.heic", "large.heic").unwrap_err();
+    assert!(
+        large.contains("assets/large.heic") && large.contains("6000 by 4000"),
+        "{large}"
+    );
+    let photo = std::fs::read(photos.join("quarters.heic")).unwrap();
+    let at = photo.windows(4).position(|w| w == b"ispe").unwrap();
+    let mut unsized_photo = photo.clone();
+    unsized_photo[at] = b'x';
+    let png = app("apple-images").0.join("assets/sample.png");
+    for bytes in [unsized_photo, std::fs::read(png).unwrap()] {
+        std::fs::write(assets.join("b.heic"), bytes).unwrap();
+        let plan = contract::compile("component App:\n  view:\n    image \"assets/b.heic\"\n");
+        assert!(describe(root.path(), &plan.unwrap(), false).is_err());
+    }
+}
+
+#[test]
+fn seeded_photo_is_known_by_its_brands_and_sized_by_its_meta_box() {
+    use exact_linux_api::{heif, heif_size};
+    let photo: &[u8] = include_bytes!("../photos/quarters.heic");
+    let size = Ok((128, 64));
+    assert_eq!(heif_size(photo), size);
+    let ispe = |version, side: u32| {
+        let side = side.to_be_bytes();
+        let head = [b"\0\0\0\x14ispe".as_slice(), &[version, 0, 0, 0]].concat();
+        [&head[..], &side, &side].concat()
+    };
+    let wrapped = |kind: &[u8], data: &[u8], wide: bool| {
+        let length = data.len() + if wide { 16 } else { 8 };
+        let mut file = if wide { 1 } else { length as u32 }.to_be_bytes().to_vec();
+        file.extend(kind);
+        if wide {
+            file.extend((length as u64).to_be_bytes());
+        }
+        file.extend(data);
+        file
+    };
+    let brand = u32::from_be_bytes(photo[..4].try_into().unwrap()) as usize;
+    let (head, rest) = photo.split_at(brand);
+    // Compressed data can spell a size box, before or after the real one.
+    for wide in [false, true] {
+        let data = wrapped(b"mdat", &ispe(0, 9000), wide);
+        assert_eq!(heif_size(&[head, &data, rest].concat()), size);
+        assert_eq!(heif_size(&[photo, &data].concat()), size);
+    }
+    let meta = |data: &[u8]| heif_size(&[head, &wrapped(b"meta", data, false)].concat());
+    assert_eq!(meta(&ispe(0, 64)), Ok((64, 64)));
+    assert!(meta(&ispe(0, 9000)).is_err());
+    assert!(
+        meta(&ispe(1, 64)).is_err(),
+        "an unknown version has no size"
+    );
+    for end in 0..photo.len() {
+        let _ = heif_size(&photo[..end]);
+    }
+    for length in [0u32, 1, 2, 7, u32::MAX] {
+        let _ = heif_size(&[head, &length.to_be_bytes(), b"free", &[0; 8]].concat());
+        let _ = heif_size(&[head, &length.to_be_bytes(), b"free", &[255; 8]].concat());
+    }
+
+    let brands = |major: &[u8], other: &[u8]| {
+        heif(&wrapped(
+            b"ftyp",
+            &[major, &[0; 4], b"mif1", other].concat(),
+            false,
+        ))
+    };
+    for codec in [b"heic", b"avif"] {
+        assert!(brands(b"miaf", codec) && brands(b"mif1", codec));
+        assert!(!brands(b"avis", codec) && !brands(b"mp42", codec));
+    }
+    assert!(!brands(b"miaf", b"jpeg"));
+}

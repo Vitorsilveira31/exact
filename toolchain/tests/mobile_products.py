@@ -1133,7 +1133,20 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             with self.assertRaisesRegex(ValueError, reason, msg=path):
                 self.preview(root, meta)
             extra.unlink()
-        info["DTPlatformName"] = "iphonesimulator"
+        # What Xcode writes for each family. Only the dictionary of a family the app has counts.
+        named = info["CFBundleIcons"]
+        unnamed = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60x60"]}}
+        for family, phone, tablet, accepted in (([1], named, named, True), ([2], unnamed, named, True),
+                                                ([1, 2], unnamed, named, False), ([2], named, unnamed, False)):
+            info.update({"UIDeviceFamily": family, "CFBundleIcons": phone, "CFBundleIcons~ipad": tablet})
+            (app / "Info.plist").write_bytes(release.plistlib.dumps(info))
+            with self.subTest(family=family, accepted=accepted):
+                if accepted:
+                    self.preview(root, meta)
+                else:
+                    with self.assertRaisesRegex(ValueError, "AppIcon"):
+                        self.preview(root, meta)
+        info.update({"UIDeviceFamily": [1], "CFBundleIcons": named, "DTPlatformName": "iphonesimulator"})
         (app / "Info.plist").write_bytes(release.plistlib.dumps(info))
         with self.assertRaises(ValueError):
             self.preview(root, meta)

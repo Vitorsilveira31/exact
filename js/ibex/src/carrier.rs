@@ -27,7 +27,11 @@ struct SourceSpec {
 }
 
 // Keep the resolver out of hosts that only run local operations.
-type InstallHttp = Box<dyn Fn(&mut IbexEngine)>;
+pub(crate) struct InstallHttp {
+    pub(crate) session: crate::CapSecSession,
+    stateless: Box<dyn Fn(&mut IbexEngine)>,
+}
+
 /// By import and operation: the package the plan links, the options and the reply.
 type LocalAllowedMap = BTreeMap<String, (String, Option<Shape>, Shape)>;
 
@@ -44,7 +48,7 @@ pub struct IbexAppCarrier {
     local_allowed: OnceCell<Rc<LocalAllowedMap>>,
     local_shell: OnceCell<Rc<RefCell<Option<ibex_vm::Vm>>>>,
     retire_replacements: usize,
-    install_http: Option<InstallHttp>,
+    pub(crate) install_http: Option<Box<InstallHttp>>,
 }
 
 /// A resource can call the same source as a mutation. Match both operands of each
@@ -203,7 +207,7 @@ impl IbexAppCarrier {
             sends: sent_operations(&self.plan),
             armed: Default::default(),
         });
-        let resolver = crate::CapSecResolver::new(session)
+        let resolver = crate::CapSecResolver::new(session.clone())
             .with_gated_http(transport, operations.armed.clone());
         let install = move |engine: &mut IbexEngine| {
             engine.allow_fetch_profile();
@@ -211,7 +215,10 @@ impl IbexAppCarrier {
             engine.set_http_operations(operations.clone());
         };
         install(self.engine_mut());
-        self.install_http = Some(Box::new(install));
+        self.install_http = Some(Box::new(InstallHttp {
+            session,
+            stateless: Box::new(install),
+        }));
         Ok(self)
     }
 
@@ -219,7 +226,7 @@ impl IbexAppCarrier {
     pub(crate) fn engine_for(&self, config: EngineConfig) -> Result<IbexEngine, RuntimeFault> {
         let mut engine = IbexEngine::new(config)?;
         if let Some(install) = &self.install_http {
-            install(&mut engine);
+            (install.stateless)(&mut engine);
         }
         Ok(engine)
     }

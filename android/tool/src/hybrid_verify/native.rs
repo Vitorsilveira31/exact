@@ -1,16 +1,16 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
 use super::{delivery, elf, game, native_views, HYBRID_LIB, SURFACE_LIB};
-use crate::Result;
+use crate::{native_views::library, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub(super) const DIR: &str = "lib/arm64-v8a/";
+pub(crate) const DIR: &str = "lib/arm64-v8a/";
 
 /// The [NDK libraries](https://developer.android.com/ndk/guides/stable_apis) of API 29, the lowest
 /// API that an app can select.
-const PLATFORM: [&str; 23] = [
+pub(crate) const PLATFORM: [&str; 23] = [
     "libEGL.so",
     "libGLESv1_CM.so",
     "libGLESv2.so",
@@ -76,7 +76,9 @@ pub(super) fn check_stage(
     for entry in std::fs::read_dir(stage.join(DIR)).map_err(error)? {
         let entry = entry.map_err(error)?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if ![HYBRID_LIB, SURFACE_LIB, delivery::LIB].contains(&format!("{DIR}{name}").as_str()) {
+        let path = format!("{DIR}{name}");
+        let own = [HYBRID_LIB, SURFACE_LIB, delivery::LIB].contains(&path.as_str());
+        if !own && !library::is_library(&path) {
             files.insert(name, std::fs::read(entry.path()).map_err(error)?);
         }
     }

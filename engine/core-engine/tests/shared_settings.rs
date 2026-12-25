@@ -324,3 +324,140 @@ fn separate_apps_and_closed_windows_receive_no_wakes() {
     assert_eq!(wakes.load(Ordering::SeqCst), 0);
     assert_eq!(first.window_count(), 1);
 }
+
+const LANGUAGES: &str = r#"component App
+  state first = t("title")
+  state divisor = 1
+  derive title = t("title")
+  derive quotient = 1 / divisor
+  action german
+    setLocale("de-AT")
+  action table
+    setLocale("de")
+  action french
+    setLocale("fr-CH")
+  action system
+    setLocale("")
+  action refused
+    setLocale("en")
+    divisor = 0
+  view
+    column
+      text `${first} / ${title}` testId="saved"
+      text quotient.toString()
+      button "German" testId="german" press=german
+      button "Table" testId="table" press=table
+      button "French" testId="french" press=french
+      button "System" testId="system" press=system
+      button "Refused" testId="refused" press=refused
+"#;
+
+fn languages(tables: &[(&str, &str)]) -> Arc<ExactApp> {
+    translated(LANGUAGES, tables)
+}
+
+fn translated(source: &str, tables: &[(&str, &str)]) -> Arc<ExactApp> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("strings")).unwrap();
+    for (tag, title) in tables {
+        let table = format!(r#"{{"title":"{title}"}}"#);
+        std::fs::write(dir.path().join(format!("strings/{tag}.json")), table).unwrap();
+    }
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).expect("compiles");
+    ExactApp::new(Plan::decode(&plan.encode()).expect("decodes"))
+}
+
+#[test]
+fn a_chosen_language_is_kept_and_reaches_the_other_windows() {
+    let app = languages(&[("en", "Hello"), ("de", "Hallo")]);
+    let store = Arc::new(Store::default());
+    let mut one = Window::open(&app, &store, 1);
+    let mut two = Window::open(&app, &store, 2);
+    assert_eq!(one.saved(), "Hello / Hello");
+
+    one.press("german");
+    assert_eq!(one.saved(), "Hello / Hallo");
+    // The tag stays as written, and the other window follows without a save of its own.
+    assert_eq!(store.text("#locale"), "de-AT");
+    two.wake();
+    assert_eq!(two.saved(), "Hello / Hallo");
+    // Choosing it again changes nothing, so nothing is saved.
+    two.press("german");
+    assert_eq!(store.saves.load(Ordering::SeqCst), 1);
+
+    // A refused turn keeps the earlier choice.
+    let node = one.node("refused");
+    one.engine.post(Event::Press { node });
+    assert_ne!(one.engine.run(), Verdict::Accepted);
+    assert_eq!(one.saved(), "Hello / Hallo");
+    assert_eq!(store.text("#locale"), "de-AT");
+
+    // The next launch reads the choice before its first initializer.
+    let mut next = Window::open(&app, &store, 3);
+    assert_eq!(next.saved(), "Hallo / Hallo");
+    // It outranks a change of the system language until the app forgets it.
+    next.engine
+        .update_host_facts(|facts| facts.locale = "en-GB".into());
+    assert_eq!(next.saved(), "Hallo / Hallo");
+    next.press("system");
+    assert_eq!(next.saved(), "Hallo / Hello");
+    two.wake();
+    assert_eq!(two.saved(), "Hello / Hello");
+    let mut last = Window::open(&app, &store, 4);
+    assert_eq!(last.saved(), "Hello / Hello");
+}
+
+#[test]
+fn a_choice_of_the_system_language_holds_in_every_window_when_the_system_changes() {
+    let app = languages(&[("en", "Hello"), ("de", "Hallo")]);
+    let store = Arc::new(Store::default());
+    let mut windows = [1, 2].map(|id| Window::open(&app, &store, id));
+    for (language, press, shown) in [
+        ("de", "table", "Hello / Hallo"),
+        ("en", "system", "Hello / Hallo"),
+        ("en", "system", "Hello / Hello"),
+    ] {
+        for window in &mut windows {
+            window
+                .engine
+                .update_host_facts(|facts| facts.locale = language.into());
+            assert_eq!(window.saved(), shown);
+        }
+        windows[0].press(press);
+        windows[1].wake();
+    }
+    assert_eq!(store.saves.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_release_without_the_picker_follows_the_system_language() {
+    let tables = [("en", "Hello"), ("de", "Hallo")];
+    let store = Arc::new(Store::default());
+    Window::open(&languages(&tables), &store, 1).press("german");
+    let source = "component App\n  view\n    text t(\"title\") testId=\"saved\"\n";
+    let app = translated(source, &tables);
+    assert_eq!(Window::open(&app, &store, 1).saved(), "Hello");
+    assert_eq!(store.text("#locale"), "de-AT");
+}
+
+#[test]
+fn a_kept_language_applies_once_a_release_brings_its_table() {
+    let store = Arc::new(Store::default());
+    let app = languages(&[("en", "Hello"), ("de", "Hallo")]);
+    Window::open(&app, &store, 1).press("french");
+    assert_eq!(store.text("#locale"), "fr-CH");
+    assert_eq!(Window::open(&app, &store, 2).saved(), "Hello / Hello");
+    let app = languages(&[("en", "Hello"), ("de", "Hallo"), ("fr", "Bonjour")]);
+    assert_eq!(Window::open(&app, &store, 1).saved(), "Bonjour / Bonjour");
+    // A value that is no language tag leaves the system language.
+    for kept in [
+        None,
+        Some(Kept::Undecodable),
+        Some(Kept::Text("fr_".into())),
+    ] {
+        store.put("#locale", kept);
+        assert_eq!(Window::open(&app, &store, 1).saved(), "Hello / Hello");
+    }
+}

@@ -368,11 +368,7 @@ impl Drop for Sends {
 
 impl Http for Sends {
     #[cfg(all(target_os = "linux", feature = "sends"))]
-    fn image(
-        &self,
-        url: String,
-        answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
         self.service.reads.image(url, answer)
     }
 

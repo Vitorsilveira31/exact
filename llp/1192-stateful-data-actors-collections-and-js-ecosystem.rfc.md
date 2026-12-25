@@ -56,7 +56,9 @@ completion through `Engine::deliver` with the original capability, replacing
 a retired actor's result with a source-named failure. Ordinary replies pass
 through unchanged. The engine decides whether the caller can still receive
 the answer. A provider operation belongs to the actor instance so that losing
-one caller does not strand others waiting on the same promise.
+one caller does not strand others waiting on the same promise. The same
+ownership covers the actor's outstanding HTTP request. A reset cancels
+the task and retires its promise even if the network reply is in transit.
 
 This slice uses request and reply only. The wider wire protocol below
 remains unmeasured. LLP 1209.001 D1 specifies the supported operations and

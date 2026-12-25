@@ -66,6 +66,8 @@ fn compile_swift_with(flags: &[&str], files: &[&Path], out_bin: &Path) {
 mod line_gap;
 #[path = "middle_ellipsis.rs"]
 mod middle_ellipsis;
+#[path = "pills.rs"]
+mod pills;
 
 const HARNESS: &str = r#"
 import CoreText

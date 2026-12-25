@@ -3,6 +3,7 @@ import ExactAppModules
 import NAMEReader
 
 import struct ExactModules.CallContext
+import enum ExactModules.ModuleCallError
 
 final class NAMEImpl: LocalNAME_TapView {
   let box = NSView()
@@ -35,6 +36,20 @@ public final class NAMEModule: ExactModule {
       let row = Row(id: rowID, exactCheckedIntegers: true)
       continuation.yield(WordPage(rows: [row], payload: [0, 1, 2]))
       continuation.finish()
+    }
+  }
+  func counted(context: CallContext, args: LocalNAME_CountedStreamInput) -> AsyncThrowingStream<
+    String, any Swift.Error
+  > {
+    AsyncThrowingStream { samples in
+      for count in 0..<args.`self` { samples.yield("\(args.label ?? "none")\(count)") }
+      samples.finish(throwing: ModuleCallError.busy(resource: "counter"))
+    }
+  }
+  func shown(context: CallContext, args: LocalNAME_ShownStreamInput) -> AsyncStream<Task> {
+    AsyncStream { samples in
+      samples.yield(Task(title: "\(args.`class`) \(args.payload.count)"))
+      samples.finish()
     }
   }
   func reading(context: CallContext, args: LocalNAME_ReadingArgs) async throws -> `default` {

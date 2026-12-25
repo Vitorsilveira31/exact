@@ -631,10 +631,10 @@ fn corpus_composed_input_map_cannot_supply_an_admission_origin() {
     with_source(
         dir.path(),
         concat!(
-        "import { read } from './helper';\n",
-        "import { offset } from './node_modules/schema/index';\n",
-        "export function countLetters(text: string) { return read() + offset + text.length; }\n",
-    ),
+            "import { read } from './helper';\n",
+            "import { offset } from './node_modules/schema/index';\n",
+            "export function countLetters(text: string) { return read() + offset + text.length; }\n",
+        ),
         |req| {
             let err = build(&tools, &req).unwrap_err();
             assert_eq!(err.code(), "contract-ts-admission");
@@ -882,40 +882,36 @@ export function load(): string { return "exact:http"; }"#,
 }
 
 #[test]
-fn data_actor_refuses_the_stateless_http_import() {
+fn data_actor_requires_a_fetch_grant() {
     if resolve_tools_or_skip("actor_http").is_none() {
         return;
     }
     let app = tempfile::tempdir().unwrap();
-    std::fs::write(
-        app.path().join("app.ts"),
-        r#"export const grants = "net.fetch https://api.example.test";
-import { fetch as post } from "exact:http";
-export function save(): string { return post("https://api.example.test", "POST"); }"#,
-    )
-    .unwrap();
-    let compile = |actor: &[String]| {
+    let source = include_str!("session-client/app.ts");
+    let compile = |source: &str, actor: &[String]| {
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
         exact_js_ts_build::calls::compile_app(
             app.path(),
-            "export interface TypeScriptSources { save(): string }",
-            &["save".into()],
+            "export interface TypeScriptSources { session(): Promise<number> }",
+            &["session".into()],
             false,
             &Default::default(),
             actor,
         )
     };
-    let bytes = compile(&[]).unwrap();
+    let actor = ["session".into()];
+    let bytes = compile(source, &actor).unwrap();
     assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
-    let missing = compile(&["save".into(), "load".into()]).unwrap_err();
+    let missing = compile(source, &["session".into(), "load".into()]).unwrap_err();
     assert!(missing.contains("app.ts to own `load`"), "{missing}");
-    let result = compile(&["save".into()]);
-    let Err(message) = result else {
-        panic!("dataActor accepted the exact:http import");
-    };
-    assert!(
-        message.contains("dataActor") && message.contains("exact:http"),
-        "{message}"
-    );
+    for grant in ["", "net.fetch https://api.example.test/path"] {
+        let source = source.replace("net.fetch https://api.example.test", grant);
+        let message = compile(&source, &actor).unwrap_err();
+        assert!(
+            message.contains("net.fetch") && message.contains("exact:http"),
+            "{message}"
+        );
+    }
 }
 
 #[test]
@@ -1436,6 +1432,14 @@ export async function load(): Promise<number> {
     let (body, digest) = bytes.split_at(bytes.len() - 32);
     assert_eq!(&Sha256::digest(body)[..], digest);
     assert!(body.ends_with(b"XG01\x01XF01\x22\0\0\0net.fetch https://api.example.testXS01\x26\0\0\0secret.keep totp.entries user-presence"));
+    let source = std::fs::read_to_string(&entry).unwrap();
+    let call = r#"fetch("https://api.example.test").length"#;
+    let actor = source.replace(
+        call,
+        r#"(await fetch("https://api.example.test", {})).status"#,
+    );
+    assert_ne!(actor, source);
+    std::fs::write(&entry, actor).unwrap();
     let error = exact_js_ts_build::native_product(&req, &Default::default(), true).unwrap_err();
     assert!(error.message.contains("dataActor") && error.message.contains("exact:secrets"));
     let plain = "export async function load() { return 1 }";
@@ -1449,4 +1453,41 @@ export async function load(): Promise<number> {
             "export const grants = 'secret.keep test';\n{plain}"
         ))
     );
+}
+
+#[test]
+fn a_reserved_secret_name_is_refused_at_its_source_line() {
+    let Some(tools) = resolve_tools_or_skip("secret_location") else {
+        return;
+    };
+    let app = tempfile::tempdir().unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { load(): Promise<number> }",
+        expected_sources: &["load".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    std::fs::write(
+        app.path().join("app.ts"),
+        "export const grants = `secret.keep totp.entries\nsecret.keep session`;\nexport { load } from \"./keys\";\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.path().join("keys.ts"),
+        "import { read } from \"exact:secrets\";\n\nexport async function load(): Promise<number> {\n  const entries = await read(\"totp.entries\");\n  const token = await read(\"session\");\n  return (entries ?? \"\").length + (token ?? \"\").length;\n}\n",
+    )
+    .unwrap();
+    let bundle = build(&tools, &req).unwrap();
+    let reserved = exact_js_admit::secrets::Reservations {
+        auth: None,
+        headers: ["session".into()].into(),
+    };
+    let error = exact_js_ts_build::compile_with_reservations(&bundle, &reserved).unwrap_err();
+    assert_eq!(error.code, "secret-name-header", "{error:?}");
+    let location = error.location.expect("a refusal names its source line");
+    assert!(location.file.ends_with("keys.ts"), "{location:?}");
+    assert_eq!((location.line, location.col), (5, 28), "{location:?}");
 }

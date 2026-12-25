@@ -134,7 +134,7 @@ pub(in crate::desktop) enum Action {
     Reminder(String),
     Presented(u64),
     Appearance(appearance::System),
-    Image(String, u64, Option<api::Raster>),
+    Image(String, u64, raster::Loaded),
     Wake,
     #[cfg(feature = "origin")]
     Retry(u64),

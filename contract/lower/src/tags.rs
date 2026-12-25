@@ -776,6 +776,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // platform's checkmark (D3).
         "id" => Prop(Id),
         "popover" => Prop(Popover),
+        "anchor-name" => Prop(AnchorName),
+        "position-anchor" => Prop(PositionAnchor),
         "interestfor" => Prop(Interestfor),
         "popovertarget" => Prop(Popovertarget),
         "popovertargetaction" => Prop(Popovertargetaction),

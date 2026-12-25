@@ -502,6 +502,17 @@ pub fn exercise(command: &mut Command) {
             "swell =18 queue drain begin lift queue",
             867.,
         ),
+        // A row grows between the reader and the last position that Core
+        // got, which is higher up, then further down.
+        (760., 200, 40, false, "100 swell =18 lift queue", 878.),
+        (
+            1040.,
+            200,
+            40,
+            false,
+            "-60 flush drain -120 swell =18 lift queue",
+            878.,
+        ),
         (
             400.,
             200,

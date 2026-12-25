@@ -1,6 +1,8 @@
 use super::*;
 #[cfg(target_os = "macos")]
 use crate::strings;
+use exact_module_schema::local;
+use module::{Context, Fields, Json, Service};
 use std::{
     ffi::c_void,
     sync::{
@@ -8,9 +10,11 @@ use std::{
         Mutex,
     },
 };
-use worker::{Context, Fields, Json, Reply, Service, Worker};
+use worker::{Reply, Worker};
 
 #[allow(dead_code)]
+#[path = "../../../../../modules/rust-runtime/module.rs"]
+mod module;
 #[path = "../../../../native-views/module_worker.rs"]
 mod worker;
 
@@ -177,24 +181,27 @@ module:
     fs::write(dir.join("rust/lib.rs"), provider).unwrap();
     let schema = local::interface(app, &format!("local/{name}")).unwrap();
     let inputs = local::rust::inputs(&dir).unwrap();
-    Library::new(&schema, dir.join("rust"), inputs).unwrap()
+    Library::new(&schema, Target::Ios, dir.join("rust"), inputs).unwrap()
 }
 
 #[test]
-fn an_unsupported_declaration_points_to_the_ios_provider() {
+fn an_unsupported_declaration_points_to_a_swift_provider_of_the_host() {
     let app = tempfile::tempdir().unwrap();
-    let module = library(app.path(), "meter", "");
+    library(app.path(), "meter", "");
+    let module = app.path().join("modules/meter");
     fs::write(
-        app.path().join("modules/meter/module.contract"),
+        module.join("module.contract"),
         "module:\n  stream readings: string latest-value\n",
     )
     .unwrap();
     let schema = local::interface(app.path(), "local/meter").unwrap();
-    let Err(error) = Library::new(&schema, module.directory, module.inputs) else {
-        panic!("a Rust provider accepted a stream");
-    };
-    for part in ["streams", "local/meter", "rust/lib.rs", "Swift", "ios/"] {
-        assert!(error.contains(part), "{error}");
+    for (host, folder) in [(Target::Ios, "ios/"), (Target::Macos, "macos/")] {
+        let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new()) else {
+            panic!("a Rust provider accepted a stream");
+        };
+        for part in ["streams", "local/meter", "Swift", folder] {
+            assert!(error.contains(part), "{error}");
+        }
     }
 }
 
@@ -501,7 +508,12 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     precondition(String(decoding: page, as: UTF8.self) ==
       #"{"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"news"}"#)
     let folder = try await call(2, "folder")
-    let expected = URL.applicationSupportDirectory.appending(path: "modules/module-class")
+    #if os(macOS)
+      let place = "org.example.meter/modules/module-class"
+    #else
+      let place = "modules/module-class"
+    #endif
+    let expected = URL.applicationSupportDirectory.appending(path: place)
     precondition(folder == expected.path(percentEncoded: false))
     // Keep the worker occupied. Only the refusal can arrive before cancellation.
     try await withThrowingTaskGroup(of: Void.self) { group in
@@ -549,7 +561,28 @@ extension ExactSDKHost: ModuleServiceLifetime {}
 #[ignore = "hourly: links and runs the installed Swift registration on an iOS simulator"]
 fn a_rust_provider_answers_through_the_installed_registration() {
     let app = tempfile::tempdir().unwrap();
-    let app = app.path();
+    let probe = swift_host(app.path(), Target::Ios);
+    let sim = crate::simulator::Simulator::named_for_automation("rust-modules").unwrap();
+    let result = sim.run_probe(&probe).unwrap();
+    assert!(
+        result.status.success() && result.stdout.trim_ascii() == b"retired",
+        "{result:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly: links and runs a module's Swift on the Mac"]
+fn a_rust_provider_answers_on_a_mac() {
+    let app = tempfile::tempdir().unwrap();
+    let probe = swift_host(app.path(), Target::Macos);
+    let result = crate::run(probe.to_str().unwrap(), &[]);
+    assert_eq!(result.unwrap().trim_end(), "retired");
+}
+
+/// A program without windows that calls the module of `app` through its generated Swift.
+#[cfg(target_os = "macos")]
+fn swift_host(app: &Path, host: Target) -> PathBuf {
     library(app, "module-class", PROVIDER);
     let entry = app.join("app.contract");
     fs::write(
@@ -565,35 +598,48 @@ component App:
     )
     .unwrap();
     let plan = contract::compile_path(&entry).unwrap();
-    let packages = super::super::local::ios(&plan, app).unwrap();
-    let sdk_name = "iphonesimulator";
+    let mac = host == Target::Macos;
+    let packages = super::super::local::check(&plan, app, host).ok().unwrap();
+    let (sdk_name, triple) = if mac {
+        ("macosx", "arm64-apple-macos14.0")
+    } else {
+        ("iphonesimulator", "arm64-apple-ios17.0-simulator")
+    };
     let sdk = crate::run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"])).unwrap();
-    let out = tempfile::tempdir().unwrap();
-    let public = out.path();
+    let public = &app.join("out");
+    fs::create_dir(public).unwrap();
     let ctx = Build {
         out: public,
         cache: public,
         resources: public,
         sdk: sdk.trim(),
         sdk_name,
-        triple: "arm64-apple-ios17.0-simulator",
+        triple,
         has_exact_modules: false,
     };
     let mut sources = Vec::new();
-    packages.attach_development(&ctx, &mut sources).unwrap();
-    let installed = public.join("installed");
-    let args = packages
-        .attach_installed(
-            &Build {
-                out: &installed,
-                ..ctx
-            },
-            public,
-        )
-        .unwrap();
+    let mut args = packages.attach_development(&ctx, &mut sources).unwrap();
+    if mac {
+        // A bundle has this file beside its program.
+        let info = public.join("Info.plist");
+        let id = "<key>CFBundleIdentifier</key><string>org.example.meter</string>";
+        fs::write(&info, format!("<plist><dict>{id}</dict></plist>")).unwrap();
+        let section = [
+            "-sectcreate",
+            "__TEXT",
+            "__info_plist",
+            info.to_str().unwrap(),
+        ];
+        args.extend(swift_args("-Xlinker", section));
+    } else {
+        let out = &public.join("installed");
+        args = packages
+            .attach_installed(&Build { out, ..ctx }, public)
+            .unwrap();
+    }
     let probe = public.join("Probe");
-    let host = public.join("Host.swift");
-    fs::write(&host, SWIFT_HOST).unwrap();
+    let main = public.join("Host.swift");
+    fs::write(&main, SWIFT_HOST).unwrap();
     let mut cmd = strings(&[
         "--sdk",
         sdk_name,
@@ -607,7 +653,7 @@ component App:
         "-L",
         public.to_str().unwrap(),
         "-parse-as-library",
-        host.to_str().unwrap(),
+        main.to_str().unwrap(),
         "-o",
         probe.to_str().unwrap(),
     ]);
@@ -619,12 +665,7 @@ component App:
     cmd.extend(args);
     cmd.extend(strings(&["-lExactModules", "-lExactAppModules"]));
     crate::run_swift(&cmd, public).unwrap();
-    let sim = crate::simulator::Simulator::named_for_automation("rust-modules").unwrap();
-    let result = sim.run_probe(&probe).unwrap();
-    assert!(
-        result.status.success() && result.stdout.trim_ascii() == b"retired",
-        "{result:?}"
-    );
+    probe
 }
 
 #[cfg(target_os = "macos")]
@@ -902,123 +943,4 @@ static OPEN: extern \"C\" fn() = open;
     args.extend(libraries.split_whitespace().map(str::to_owned));
     crate::run("xcrun", &args).unwrap();
     assert_eq!(crate::run(&path("host"), &[]).unwrap(), "opened\nopened");
-}
-
-#[test]
-fn the_app_names_no_folder_of_the_developer() {
-    let app = tempfile::tempdir().unwrap();
-    let mut library = library(app.path(), "notes", PROVIDER);
-    let home = app
-        .path()
-        .canonicalize()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
-    library.inputs.insert(home.join("words/Cargo.toml"));
-    let variables = [("HOME".into(), home.clone().into_os_string())].into();
-    let flags = library
-        .shorter_paths("/target".as_ref(), "/rust", &variables)
-        .unwrap();
-    let source = format!("--remap-path-prefix={}=", home.display());
-    let rules: Vec<_> = flags
-        .split('\u{1f}')
-        .filter(|s| s.starts_with(&source))
-        .collect();
-    assert_eq!(rules.last(), Some(&source.as_str()));
-    library.inputs.insert("/crates/words/Cargo.toml".into());
-    let variables = [("HOME", "/developer"), ("CARGO_HOME", "/cache")];
-    let flags = library.shorter_paths(
-        "/developer/target".as_ref(),
-        "/toolchains/stable",
-        &variables
-            .map(|(name, value)| (name.into(), value.into()))
-            .into(),
-    );
-    let expected = [
-        "/=",
-        "/cache=cargo",
-        "/developer=~",
-        "/developer/target=target",
-        "/toolchains/stable=rust",
-    ]
-    .map(|folder| format!("--remap-path-prefix={folder}"));
-    assert_eq!(flags.unwrap(), expected.join("\u{1f}"));
-}
-
-#[test]
-fn the_lock_covers_a_crate_that_cargo_downloads() {
-    let app = tempfile::tempdir().unwrap();
-    let library = library(app.path(), "notes", PROVIDER);
-    let record = app.path().join("notes.d");
-    fs::write(&record, "").unwrap();
-    let variables = [("CARGO_HOME".into(), "/cache".into())].into();
-    let check = |source: &str| {
-        let row = serde_json::json!({
-            "reason": "compiler-artifact",
-            "target": { "src_path": source },
-        });
-        library.check_inputs(&record, &row.to_string(), "/stage".as_ref(), &variables)
-    };
-    check("/cache/registry/src/index/words/lib.rs").unwrap();
-    check("/cache/git/checkouts/words/lib.rs").unwrap();
-    assert!(check("/cache/words/lib.rs").is_err());
-}
-
-#[cfg(unix)]
-#[test]
-fn a_build_reads_nothing_else_through_its_own_folder() {
-    let app = tempfile::tempdir().unwrap();
-    let app = app.path().canonicalize().unwrap();
-    let library = library(&app, "notes", PROVIDER);
-    let out = app.join("target/out");
-    fs::create_dir_all(out.join("links/.exact")).unwrap();
-    write(&out, &[("words.rs", ""), ("folder/words.rs", "")]);
-    for (link, to) in [
-        ("target/out/notes", "../../modules/notes/rust"),
-        ("target/out/later.rs", "../../absent.rs"),
-        // The first of these leads out of the build's folder, and the other one back.
-        ("target/out/links/.exact/choice.rs", "../../../../choice.rs"),
-        ("choice.rs", "target/out/words.rs"),
-    ] {
-        std::os::unix::fs::symlink(to, app.join(link)).unwrap();
-    }
-    let check = |path: &Path| {
-        let record = app.join("notes.d");
-        fs::write(&record, format!("notes.a: {}\n", path.display())).unwrap();
-        library.check_inputs(&record, "", &app.join("stage"), &BTreeMap::new())
-    };
-    for path in ["words.rs", "absent.rs", "folder", "../out/words.rs"] {
-        check(&out.join(path)).unwrap();
-    }
-    let source = "modules/notes/rust/lib.rs";
-    check(&app.join(source)).unwrap();
-    let above = app.parent().unwrap();
-    let back = above.join("..").join(above.file_name().unwrap());
-    for path in [
-        // Cargo leaves nothing of a path to its own base folder.
-        PathBuf::new(),
-        out.join("notes/lib.rs"),
-        out.join("later.rs"),
-        out.join("links/.exact/choice.rs"),
-        out.join("links"),
-        out.join("../..").join(source),
-        out.join("absent/../../..").join(source),
-        out.join("../../modules/../target/out/words.rs"),
-        out.join("notes/../../../target/out/words.rs"),
-        app.join("modules/../target/out/words.rs"),
-        back.join(app.file_name().unwrap()).join(source),
-    ] {
-        assert!(check(&path).is_err(), "{}", path.display());
-    }
-}
-
-#[test]
-fn a_build_record_names_each_file_it_read() {
-    let record = "/out/lib.a: /app/my\\ module/lib.rs /app/data.json\n\n/app/data.json:\n";
-    let files: Vec<_> = recorded(record).collect();
-    assert_eq!(
-        files,
-        ["/app/my module/lib.rs", "/app/data.json"].map(PathBuf::from)
-    );
 }

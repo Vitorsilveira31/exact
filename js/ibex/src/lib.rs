@@ -290,6 +290,13 @@ impl IbexEngine {
     /// Install the session policy before evaluating any more app bytecode. A policy-bearing
     /// module may issue host calls at top level, so it is evaluated once in its live VM.
     pub fn set_capability_resolver(&mut self, resolver: CapSecResolver) {
+        self.install_resolver(resolver)
+    }
+
+    fn install_resolver(
+        &mut self,
+        resolver: impl ibex_vm::modules_rt::CapabilityResolver + Clone + Send + 'static,
+    ) {
         self.cached = None;
         self.release_idle_vm();
         self.install_policy = Some(Box::new(move |vm| {

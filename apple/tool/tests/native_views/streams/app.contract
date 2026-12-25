@@ -1,0 +1,30 @@
+use DeckPage, add, observations, observeDeck, stop from "local/deck"
+
+component App:
+  state search = ""
+  state counted = true
+  resource page = observeDeck(deck="birds", search=search) as shape DeckPage
+  resource all = observeDeck(deck="birds", search="") when counted as shape DeckPage else empty()
+  resource seen = observations() as shape string
+  action find(value: string):
+    search = value
+  action count(on: bool):
+    counted = on
+  action edit:
+    add(row="wren")
+  action fail:
+    stop()
+  action again:
+    refresh page
+  view:
+    column padding=80 gap=8:
+      text `List ${page.rows.join(",")}${failed(page) ? " failed" : ""}` testId="list"
+      text `Count ${all.count}${failed(all) ? " failed" : ""}` testId="count"
+      text seen testId="seen"
+      button "Find jays" press=find("jay") testId="jays"
+      button "Find all" press=find("") testId="all"
+      button "Add" press=edit testId="add"
+      button "Stop" press=fail testId="stop"
+      button "Again" press=again testId="again"
+      button "Close the count" press=count(false) testId="close"
+      button "Open the count" press=count(true) testId="open"

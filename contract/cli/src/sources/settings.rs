@@ -135,11 +135,10 @@ fn read_bases(
     reads: &BTreeMap<String, Span>,
     policy: Option<&mut ActivePolicy>,
 ) -> Result<BTreeMap<String, String>, CompileError> {
-    let Some((first, &span)) = reads.first_key_value() else {
+    let Some(&span) = reads.values().next() else {
         return Ok(BTreeMap::new());
     };
-    let fail = |message| refused(span)(format!("{first}: {message}"));
-    let keys = declared(manifest).map_err(fail)?;
+    let keys = declared(manifest).map_err(refused(span))?;
     for (key, &at) in reads {
         let message = match keys.get(key.as_str()) {
             Some(false) => continue,
@@ -151,7 +150,7 @@ fn read_bases(
         return Err(refused(at)(message));
     }
     resolve(root, reads.keys().map(String::as_str), policy)
-        .map_err(fail)?
+        .map_err(refused(span))?
         .into_iter()
         .map(|(key, value)| match value.filter(|s| valid_base(s)) {
             Some(value) => Ok((key, value)),
@@ -187,11 +186,10 @@ pub(crate) fn resolve_test_addresses(file: &mut File, root: &Path) -> Result<(),
         reads.entry(name.to_owned()).or_insert(span);
         addresses.push(address);
     }
-    let Some((first, &span)) = reads.first_key_value() else {
+    let Some(&span) = reads.values().next() else {
         return Ok(());
     };
-    let manifest = crate::Manifest::read(root)
-        .map_err(|message| refused(span)(format!("{first}: {message}")))?;
+    let manifest = crate::Manifest::read(root).map_err(refused(span))?;
     let bases = read_bases(root, &manifest.json, &reads, None)?;
     for address in addresses {
         if let Some((name, path)) = leading_setting(address) {
@@ -211,7 +209,7 @@ impl Loader<'_, '_> {
                 }
             }
         }
-        let Some((first, &span)) = reads.first_key_value() else {
+        let Some(&span) = reads.values().next() else {
             return Ok(());
         };
         let root = self.manifest_root;
@@ -220,7 +218,7 @@ impl Loader<'_, '_> {
             None => {
                 let (m, bytes) =
                     crate::Manifest::read_with_source_in(root, self.cx.policy.as_mut())
-                        .map_err(|message| vec![refused(span)(format!("{first}: {message}"))])?;
+                        .map_err(|message| vec![refused(span)(message)])?;
                 self.sources.manifest_bytes = bytes;
                 self.sources.manifest.insert(m)
             }

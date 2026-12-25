@@ -1,3 +1,5 @@
+import WebKit
+
 @MainActor
 private final class CommandTarget: NSObject {
   var calls = 0
@@ -418,6 +420,43 @@ extension ExactMacAppDelegate {
     precondition(window.makeFirstResponder(host))
     guard archive.keyEquivalent == "e", message.items.last?.keyEquivalent == "a" else {
       fatalError("shortcuts did not return after leaving the text view")
+    }
+    let page = WKWebView(frame: host.bounds)
+    host.addSubview(page)
+    guard window.makeFirstResponder(page), window.firstResponder === page else {
+      fatalError("web view refused focus")
+    }
+    guard !host.dispatchMacKeyEvent(letter), archive.keyEquivalent.isEmpty,
+      !bar.performKeyEquivalent(with: letter), handler.validateMenuItem(archive),
+      forwardItem.keyEquivalent == "a", next.keyEquivalent == down
+    else { fatalError("a menu command took a character typed in a web view") }
+    precondition(window.makeFirstResponder(host))
+    precondition(archive.keyEquivalent == "e")
+    // The bar still runs its item for a letter typed at a page in a sheet.
+    let sheet = NSWindow(
+      contentRect: NSRect(x: -4000, y: -4000, width: 200, height: 100), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    sheet.isReleasedWhenClosed = false
+    sheet.contentView = WKWebView()
+    sheet.orderBack(nil)
+    precondition(sheet.makeFirstResponder(sheet.contentView))
+    let inSheet = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+      windowNumber: sheet.windowNumber, context: nil, characters: "e",
+      charactersIgnoringModifiers: "e", isARepeat: false, keyCode: 14)!
+    NSApp.postEvent(inSheet, atStart: true)
+    let typed = NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .default, dequeue: true)
+    guard typed?.window === sheet,
+      NSApp.sendAction(archive.action!, to: archive.target, from: archive),
+      handler.validateMenuItem(archive)
+    else { fatalError("the menu bar ran a command for a letter typed in a sheet") }
+    sheet.close()
+    // The host takes the focus back after a revision that removes a focused page.
+    precondition(window.makeFirstResponder(page) && archive.keyEquivalent.isEmpty)
+    page.removeFromSuperview()
+    host.restoreRootResponder()
+    guard archive.keyEquivalent == "e" else {
+      fatalError("the closed page kept the letters: \(String(describing: window.firstResponder))")
     }
     guard let field = view("search") as? NSTextField else { fatalError("missing search field") }
     guard window.makeFirstResponder(field) else { fatalError("field refused focus") }

@@ -37,6 +37,7 @@ fn probe(runner: api::Runner, release: bool) -> Result<PathBuf, String> {
             api::Runner::Plain => "",
             api::Runner::Standard => " --features standard",
             api::Runner::Script => " --features script",
+            api::Runner::Web => " --features web",
         };
         format!("In the Exact source, run `cargo build --release -p exact-windows-app --bin {program}{features}` and copy the program to {}.", path.display())
     };
@@ -83,8 +84,8 @@ pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
     let mut refusals = match api::admit(plan, &app) {
-        Ok(runner) => {
-            let script = runner == api::Runner::Script;
+        Ok(_) => {
+            let script = exact_core_plan::has_app_sources(plan);
             let script = script.then(|| functions(map, plan, false));
             let modules = providers::collect(root, plan, &mut app).err();
             let errors = script.and_then(Result::err).into_iter().chain(modules);
@@ -166,7 +167,7 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         providers::collect(root, &full, &mut app.clone())?;
     }
     let runner = api::admit(&plan, &app).map_err(listed)?;
-    if runner == api::Runner::Script {
+    if exact_core_plan::has_app_sources(&plan) {
         app.module = functions(&map, &plan, !dev)?;
     }
     let modules = providers::collect(root, &plan, &mut app)?;

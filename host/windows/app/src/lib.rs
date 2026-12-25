@@ -70,6 +70,8 @@ pub struct Standard {
     script: Option<exact_windows::Script>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
+    #[cfg(feature = "web")]
+    pub web: Option<std::sync::Arc<exact_windows::frames::Web>>,
 }
 
 #[cfg(feature = "standard")]
@@ -175,6 +177,11 @@ impl Sources for Standard {
         self.artwork.as_ref()
     }
 
+    #[cfg(feature = "web")]
+    fn web(&self) -> Option<&std::sync::Arc<exact_windows::frames::Web>> {
+        self.web.as_ref()
+    }
+
     /// The package's admission checked each request.
     #[cfg(feature = "standard")]
     fn answers_http(&self, _: &Plan) -> bool {
@@ -240,22 +247,41 @@ pub fn check_linked(
         #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
-        script: match runner {
-            Runner::Script => {
+        script: match exact_core_plan::has_app_sources(&plan) {
+            true => {
                 let script = exact_windows::Script::verified(&plan, app.module.clone(), &[])?;
                 Some(script)
             }
-            _ => None,
+            false => None,
         },
         #[cfg(feature = "modules")]
         modules: None,
+        #[cfg(feature = "web")]
+        web: Some(web(&app, _art.documents)?),
     };
     link(&app, &plan, &mut page)?;
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,
-        Runner::Standard | Runner::Script => Program::admit_with(plan.clone(), &app.start, &page)?,
+        _ => Program::admit_with(plan.clone(), &app.start, &page)?,
     };
     Ok((app, plan, page))
+}
+
+/// The app's documents, and where WebView2 keeps its files.
+#[cfg(feature = "web")]
+fn web(
+    app: &App,
+    documents: std::collections::BTreeMap<u32, Vec<u8>>,
+) -> Result<std::sync::Arc<exact_windows::frames::Web>, String> {
+    let html = |(at, bytes)| Some((at, String::from_utf8(bytes).ok()?.into()));
+    Ok(std::sync::Arc::new(exact_windows::frames::Web {
+        documents: documents.into_iter().filter_map(html).collect(),
+        #[cfg(windows)]
+        folder: window::folder(app)?.join("webview"),
+        #[cfg(not(windows))]
+        folder: Default::default(),
+        inspect: app.dev,
+    }))
 }
 
 /// The program's entry. On another system it can only explain itself.

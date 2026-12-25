@@ -86,7 +86,7 @@ pub(super) fn package(ctx: &swift_link::SwiftLinkInputs<'_>, phone: &PlistOption
     let plan = contract::watch::compile_drawn(ctx.app_dir, entry)
         .map_err(|errors| Failure::check(contract::format_compile_errors(&errors)))?;
     let platform = platform(ctx.options.simulator);
-    let archive = session(&platform, plan.root_settings_required())?;
+    let archive = session(&platform, plan.preferences_required())?;
     let bundle = ctx.bundle.join(path(ctx.bundle));
     publication::prepare_extension(&bundle, &info(phone, &platform))?;
     fs::write(bundle.join("watch.plan"), plan.encode())?;

@@ -11,7 +11,7 @@ import { placeStart } from './head.mjs';
 import { publication } from './plain.mjs';
 import { assertNoDevelopment } from './development-scan.mjs';
 import { checkContent, commandsFrom } from '../dev/content.mjs';
-import { localName, pageHeaders, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
+import { assetName, localName, pageHeaders, placeOf, seedHeld, stablePage, withPageContent } from '../dev/place.mjs';
 
 assertBunVersion();
 const { rolldown } = await import('./bundler-pin.mjs');
@@ -736,7 +736,7 @@ async function buildPage(argv, game, place) {
   baseSources['./ring/ring.mjs'] = (development ? ring : stripRingFixture(ring)).replaceAll('EXACT_GPU_TIMESTAMPS', String(timestamps));
   const bare = gateSeams(baseSources, { ...game, frameRate, looks: development && game.looks }, gated, !!game.assets, bridge, exports.includes('pipeline_hints'));
   const files = ['fixture.wasm', 'index.html', ...(development && game.looks ? ['looks'] : [])];
-  for (const name of game.files ?? []) {
+  for (const name of (game.files ?? []).map(assetName)) {
     const file = declaredAsset(dist, name);
     assert(file, `${name} is not a relative asset path; fix: list a file inside the page directory`);
     assert(!files.includes(name) && !written.has(file), `${name} replaces a build output; fix: choose another asset path`);

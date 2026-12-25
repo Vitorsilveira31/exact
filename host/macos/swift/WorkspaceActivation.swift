@@ -37,6 +37,7 @@ extension SessionView {
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: generation)
     if postAppNativeEvent(session, target, SceneNativeEvent.doubletap.rawValue, "", snapshot) {
+      activateNativeModules(self)
       take()
     }
   }

@@ -641,3 +641,50 @@ component App:
         }
     }
 }
+
+/// A release page of this size starts its session late when its first paint can stay.
+#[test]
+#[ignore = "browser publication matrix"]
+fn large_page_publications() {
+    let out = std::path::PathBuf::from(std::env::var_os("EXACT_MODE_PINS_OUT").unwrap());
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let rows: String = (0..300)
+        .map(|i| format!("        text \"{i}\"\n"))
+        .collect();
+    let window = "setMode(\"density\", \"roomy\")";
+    for (name, press, pin) in [("window", window, ""), ("pin", "on = true", PIN)] {
+        let source = format!(
+            r#"component App
+  state on = false
+  state count = 0
+  action flip
+    {press}
+  action add
+    count = count + 1
+  view
+    column
+      button "Flip" press=flip testId="flip"
+      button "Add" press=add testId="add"
+      text `${{count}}` testId="count"
+      column {pin} testId="boundary"
+        column gap="space" color="ink" testId="inner"
+          column padding="space" testId="deep"
+            text "Inside"
+{rows}"#
+        );
+        fixture(&app, &source);
+        let design = DESIGN.replace(
+            "compact | roomy\n",
+            "compact | roomy\n  tone = soft | strong\n",
+        );
+        std::fs::write(
+            app.join("app.forma"),
+            design + "  ink = #112233 scheme=fixed\n    when density=roomy: #aabbcc\n",
+        )
+        .unwrap();
+        for dev in [false, true] {
+            build(&app, &out.join(format!("large-{name}-{dev}")), dev);
+        }
+    }
+}

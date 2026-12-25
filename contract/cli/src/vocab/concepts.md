@@ -1623,7 +1623,7 @@ On iOS and macOS, `exactPage().canShareFiles` is false even with an
 request at run time.
 
 ## use: an app in several `.contract` files
-names: import, imports, export, exports, require, include, multiple files, several files, split
+names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file
 
 A file's names are its own declarations and those its `use` lines list: `use A, B as C from
 "./file.contract"`. Any component, shape, `fn`, style, keyframes or timeline can be named;
@@ -1647,6 +1647,15 @@ component App
   view
     Tag(label="New")
 ```
+
+`use Sections from "./sections.contract" by platform` lets one target load its own file: a
+build for iOS reads `sections.ios.contract` when it exists beside the named file, and
+`sections.contract` when it does not. The suffix is `ios`, `macos`, `tvos`, `android`, `web`,
+`linux` or `windows`; a check without a target reads the named file. Only the chosen file's own
+`use` lines load, so another target needs no stub for a `local/` package it does not use. The
+named file must exist. Its components are the interface: the chosen file declares each one the
+line names with the same props, callbacks and slot, and may add a prop that has a default. Put
+shared types and functions in a file both `use`.
 
 More: docs/contract-grammar.md (`use`, its paths and packages)
 

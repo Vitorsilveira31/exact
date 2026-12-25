@@ -20,17 +20,24 @@ mod process;
 #[cfg(feature = "standard")]
 #[path = "support/taskbar.rs"]
 mod taskbar;
+#[cfg(feature = "web")]
+#[path = "support/web.rs"]
+mod web;
 
 const LIMIT: Duration = Duration::from_secs(10);
 
 #[track_caller]
-fn until<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
+fn until<T>(what: &str, read: impl FnMut() -> Option<T>) -> T {
+    soon(read).unwrap_or_else(|| panic!("waiting for {what}"))
+}
+
+fn soon<T>(mut read: impl FnMut() -> Option<T>) -> Option<T> {
     let start = Instant::now();
     loop {
-        if let Some(value) = read() {
+        let value = read();
+        if value.is_some() || start.elapsed() > LIMIT {
             return value;
         }
-        assert!(start.elapsed() < LIMIT, "waiting for {what}");
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -44,7 +51,17 @@ struct Window {
 
 impl Window {
     unsafe fn open(desktop: &HSTRING, program: &Path) -> Result<Self> {
-        let (process, pid) = process::start(desktop, program.to_str().unwrap(), "")?;
+        Self::open_with(desktop, program, None)
+    }
+
+    unsafe fn open_with(
+        desktop: &HSTRING,
+        program: &Path,
+        variables: Option<&[(&str, &str)]>,
+    ) -> Result<Self> {
+        assert!(isolated::private(desktop)?, "not on the private desktop");
+        let program = program.to_str().unwrap();
+        let (process, pid) = process::start_with(desktop, program, "", variables)?;
         let hwnd = until("the app's window", || {
             let mut hwnd = None;
             loop {
@@ -83,7 +100,16 @@ impl Window {
     }
 
     unsafe fn shows(&self, name: &str) {
-        until(name, || self.find(name));
+        let found = soon(|| self.find(name));
+        assert!(found.is_some(), "no {name:?} in {:?}", self.names());
+    }
+
+    unsafe fn names(&self) -> Result<Vec<BSTR>> {
+        let any = self.client.CreateTrueCondition()?;
+        let all = self.root.FindAll(TreeScope_Descendants, &any)?;
+        (0..all.Length()?.min(80))
+            .map(|i| all.GetElement(i)?.CurrentName())
+            .collect()
     }
 
     /// Close the window as its close button does, and expect a normal exit.
@@ -144,14 +170,23 @@ fn installed(
     window: exact_windows_api::Window,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
+    let root = tempfile::tempdir().unwrap();
+    installed_from(root.path(), program, source, window, check)
+}
+
+fn installed_from(
+    root: &Path,
+    program: &str,
+    source: &str,
+    window: exact_windows_api::Window,
+    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
+) -> Result<()> {
     let folder = tempfile::tempdir().unwrap();
-    let root = folder.path().join("source");
-    std::fs::create_dir(&root).unwrap();
     let plan = contract::compile(source).unwrap();
     let mut app = App {
         id: format!("test.exact.desktop{}", std::process::id()),
         window,
-        ..describe(&root, false).unwrap()
+        ..describe(root, false).unwrap()
     };
     let copies = source.contains("copyText(");
     app.grants = copies
@@ -160,7 +195,7 @@ fn installed(
         .collect();
     let runner = admit(&plan, &app).unwrap();
     assert!(program.contains(&runner.program()), "{runner:?}");
-    let art = Art::collect(&root, &plan).unwrap();
+    let art = Art::collect(root, &plan).unwrap();
     let copy = folder.path().join("App.exe");
     std::fs::copy(program, &copy).unwrap();
     let bytes = encode(&app, &plan, &art).unwrap();
@@ -174,21 +209,36 @@ fn kept(id: &str) -> std::path::PathBuf {
     Path::new(&data).join("Exact").join("apps").join(id)
 }
 
+/// Clears that folder when the test ends, also when it fails.
+struct Kept(std::path::PathBuf);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        // A process that was just ended frees its files a little later.
+        let gone = soon(|| {
+            let _ = std::fs::remove_dir_all(&self.0);
+            (!self.0.exists()).then_some(())
+        });
+        if gone.is_none() {
+            eprintln!("left behind: {}", self.0.display());
+        }
+    }
+}
+
 /// Run `check` against `program` on a desktop of its own, and forget what the app keeps.
 fn operated(
     program: &Path,
     id: &str,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
+    let _kept = Kept(kept(id));
     let desktop = isolated::enter()?;
-    let result = unsafe {
+    unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let result = check(desktop.as_ref(), program);
         CoUninitialize();
         result
-    };
-    let _ = std::fs::remove_dir_all(kept(id));
-    result
+    }
 }
 
 #[test]

@@ -44,6 +44,8 @@ pub use artwork::Artwork;
 pub mod field;
 #[cfg(feature = "forms")]
 pub mod forms;
+#[cfg(feature = "web")]
+pub mod frames;
 #[cfg(feature = "picture-preview")]
 mod picture;
 #[cfg(feature = "picture-preview")]
@@ -537,6 +539,8 @@ impl Program {
                 Some(TextInput) if C::INPUTS != 0 => (),
                 #[cfg(feature = "forms")]
                 Some(TextInput) if C::FORMS => (),
+                #[cfg(feature = "web")]
+                Some(WebView) if _calls.web().is_some() => (),
                 Some(TextInput) => return Err(
                     "This display has no text field. Build exact-windows with --features fields."
                         .into(),
@@ -684,6 +688,8 @@ pub struct Targets {
     field: Arc<std::sync::Mutex<win32::entry::Pending>>,
     #[cfg(all(windows, feature = "forms"))]
     forms: Arc<std::sync::Mutex<win32::forms::Pending>>,
+    #[cfg(all(windows, feature = "web"))]
+    frames: Arc<std::sync::Mutex<Arc<[frames::Shown]>>>,
     version: Arc<AtomicU64>,
     #[cfg(all(windows, feature = "shell"))]
     cursor: Arc<std::sync::atomic::AtomicU8>,
@@ -717,6 +723,8 @@ pub struct Message {
     navigation: Option<std::sync::Weak<()>>,
     #[cfg(feature = "fields")]
     field: Option<field::Event>,
+    #[cfg(feature = "web")]
+    measured: Option<frames::Measured>,
     #[cfg(all(windows, feature = "copy-text"))]
     press: Option<u64>,
     #[cfg(all(windows, feature = "text-export"))]
@@ -738,6 +746,8 @@ struct Viewport {
     entries: [Option<field::Entry>; field::LIMIT],
     #[cfg(feature = "forms")]
     forms: forms::Forms,
+    #[cfg(feature = "web")]
+    frames: frames::Frames,
     targets: Targets,
     text: TextLayer,
     wheel_since: u64,
@@ -831,6 +841,8 @@ impl<C: Sources> Display<C> {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let size = layout(pixels, dpi)?;
+        #[cfg(feature = "web")]
+        let frames = frames::Frames::new(calls.web().cloned());
         let id = program.next.fetch_add(1, Ordering::Relaxed);
         #[cfg(all(windows, feature = "directwrite"))]
         let labels = program
@@ -917,6 +929,8 @@ impl<C: Sources> Display<C> {
                 entries: field::mount(&mut host)?,
                 #[cfg(feature = "forms")]
                 forms: Default::default(),
+                #[cfg(feature = "web")]
+                frames,
                 targets,
                 text: TextLayer::default(),
                 wheel_since: 1,
@@ -944,6 +958,12 @@ impl<C: Sources> Display<C> {
         self.view.forms.publish(&self.host, self.view.shown)
     }
 
+    /// The web views that the shown frame needs.
+    #[cfg(feature = "web")]
+    pub fn frames(&mut self) -> Arc<[frames::Shown]> {
+        self.view.frames.publish(&self.host, self.view.shown)
+    }
+
     pub fn targets(&self) -> Targets {
         self.view.targets.clone()
     }
@@ -957,6 +977,11 @@ impl<C: Sources> Display<C> {
         #[cfg(feature = "semantics")]
         if let (Some(_), Some(request)) = (input, message.element) {
             self.view.act(&mut self.host, request)?;
+        }
+        #[cfg(feature = "web")]
+        if let (Some(_), Some(measured)) = (input, message.measured) {
+            let shown = self.view.shown;
+            self.view.frames.deliver(&mut self.host, measured, shown)?;
         }
         #[cfg(feature = "forms")]
         if C::FORMS {

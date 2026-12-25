@@ -53,27 +53,27 @@ fn mode(manager: &ITfCompartmentMgr, client: u32, key: windows::core::GUID) -> R
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "commits with the Microsoft Japanese IME, which learns from it: run it only on a test account"]
 fn japanese_ime_converts_commits_and_cancels() -> Result<()> {
     exercise(Case::Typing)?;
     exercise(Case::Reconvert).map(|_| ())
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "commits with the Microsoft Japanese IME, which learns from it: run it only on a test account"]
 fn seeded_japanese_reconversion_preserves_horizontal_scroll() -> Result<()> {
     exercise(Case::Scrolled).map(|_| ())
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "commits with the Microsoft Japanese IME, which learns from it: run it only on a test account"]
 fn japanese_conversion_ends_on_transfer_to_private_input() -> Result<()> {
     exercise(Case::Leave { limit: 1 })?;
     exercise(Case::Leave { limit: 0 }).map(|_| ())
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "commits with the Microsoft Japanese IME, which learns from it: run it only on a test account"]
 fn japanese_candidate_window_follows_the_composition() -> Result<()> {
     let (first, popup) = exercise(Case::Candidates(POINT { x: 16, y: 16 }))?.unwrap();
     let (second, moved) = exercise(Case::Candidates(POINT { x: 206, y: 67 }))?.unwrap();
@@ -85,13 +85,13 @@ fn japanese_candidate_window_follows_the_composition() -> Result<()> {
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "commits with the Microsoft Japanese IME, which learns from it: run it only on a test account"]
 fn seeded_japanese_clauses_move_the_target_underline() -> Result<()> {
     exercise(Case::Clauses).map(|_| ())
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[ignore = "commits with the Microsoft Japanese IME, which learns from it: run it only on a test account"]
 fn seeded_japanese_ime_reuses_the_previous_candidate() -> Result<()> {
     exercise(Case::LongCandidates).map(|_| ())
 }
@@ -605,7 +605,7 @@ unsafe fn observe(hwnd: HWND, glyph: RECT, showing: bool) -> Result<RECT> {
             Instant::now() < deadline,
             "candidate visible={showing}, glyph {glyph:?}, last bounds {bounds:?}"
         );
-        assert_eq!(GetForegroundWindow(), hwnd);
+        assert_eq!(GetFocus(), hwnd);
         let frame = GetAncestor(WindowFromPoint(point), GA_ROOT);
         let mut name = [0; 64];
         let len = GetClassNameW(frame, &mut name) as usize;

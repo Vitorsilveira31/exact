@@ -1,4 +1,4 @@
-use crate::lex::{Tok, TokKind};
+use crate::lex::{is_expr_prefix_keyword, Tok, TokKind};
 use std::borrow::Cow;
 
 pub(crate) fn is_foreign_global(name: &str) -> bool {
@@ -593,4 +593,107 @@ pub(crate) fn is_assignment_target(tokens: &[Tok<'_>], start_idx: usize, end_idx
         Some(TokKind::RBrace | TokKind::RBracket | TokKind::Other(',' | '='))
     );
     prev_delim && next_delim && is_inside_destructuring_target(tokens, start_idx)
+}
+
+/// Skip the TypeScript parse when every colon looks like an object property and nothing
+/// else is typed. A preceding `<` can turn an object into a type argument or assertion.
+pub(crate) fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
+    #[derive(Clone, Copy, Default)]
+    struct Context {
+        object: bool,
+        saw_lt: bool,
+    }
+
+    // On one line JavaScript has neither `type name` nor `operand!`, except in `!=`.
+    // `type * n` can be a product, which the JavaScript parse settles.
+    let typed = tokens.windows(2).enumerate().any(|(i, pair)| {
+        let [left, right] = pair else { return false };
+        left.line == right.line
+            && match (&left.kind, &right.kind) {
+                (TokKind::Ident(id), TokKind::Ident(_) | TokKind::LBrace | TokKind::Other('*')) => {
+                    id == "type"
+                }
+                (left, TokKind::Other('!')) => {
+                    let operand = match left {
+                        TokKind::Ident(id) => !is_expr_prefix_keyword(id),
+                        kind => matches!(kind, TokKind::RParen | TokKind::RBracket),
+                    };
+                    let unequal = tokens
+                        .get(i + 2)
+                        .is_some_and(|t| t.kind == TokKind::Other('=') && t.start == right.end);
+                    operand && !unequal
+                }
+                _ => false,
+            }
+    });
+    if typed {
+        return true;
+    }
+    if !tokens.iter().any(|t| t.kind == TokKind::Other(':')) {
+        return false;
+    }
+    let mut stack = [Context::default(); 65];
+    let mut depth = 0usize;
+    for (i, tok) in tokens.iter().enumerate() {
+        match &tok.kind {
+            TokKind::Ident(id)
+                if matches!(
+                    id.as_ref(),
+                    "interface"
+                        | "type"
+                        | "declare"
+                        | "as"
+                        | "satisfies"
+                        | "class"
+                        | "implements"
+                        | "abstract"
+                        | "namespace"
+                ) =>
+            {
+                return true;
+            }
+            TokKind::Other('<') => stack[depth].saw_lt = true,
+            TokKind::Other(';') => stack[depth].saw_lt = false,
+            TokKind::LParen | TokKind::LBracket | TokKind::LBrace => {
+                if depth + 1 == stack.len() {
+                    return true;
+                }
+                let saw_lt = stack[depth].saw_lt;
+                let object = tok.kind == TokKind::LBrace
+                    && !saw_lt
+                    && i > 0
+                    && match &tokens[i - 1].kind {
+                        TokKind::LParen | TokKind::LBracket | TokKind::Other('=' | ':') => true,
+                        TokKind::Other(',') => depth > 0,
+                        TokKind::Ident(id) => matches!(
+                            id.as_ref(),
+                            "return" | "throw" | "yield" | "await" | "default"
+                        ),
+                        _ => false,
+                    };
+                depth += 1;
+                stack[depth] = Context { object, saw_lt };
+            }
+            TokKind::RParen | TokKind::ControlRParen | TokKind::RBracket | TokKind::RBrace => {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            TokKind::Other(':') => {
+                let prop_key = stack[depth].object
+                    && i >= 2
+                    && matches!(
+                        tokens[i - 1].kind,
+                        TokKind::Ident(_) | TokKind::Str(_) | TokKind::Num
+                    )
+                    && matches!(tokens[i - 2].kind, TokKind::LBrace | TokKind::Other(','));
+                if !prop_key {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }

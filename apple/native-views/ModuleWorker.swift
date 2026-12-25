@@ -43,7 +43,12 @@ private final class RustWorker: @unchecked Sendable {
   let pointer: OpaquePointer
 
   init() {
-    let folder = URL.applicationSupportDirectory.appending(path: "modules/module-folder")
+    var folder = URL.applicationSupportDirectory
+    #if os(macOS)
+      // The apps of a Mac share this directory.
+      folder.append(path: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName)
+    #endif
+    folder.append(path: "modules/module-folder")
     let path = Data(folder.path(percentEncoded: false).utf8)
     pointer = path.withUnsafeBytes {
       exact_module_moduleName_open($0.bindMemory(to: UInt8.self).baseAddress, $0.count)

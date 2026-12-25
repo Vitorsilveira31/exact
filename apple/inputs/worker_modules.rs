@@ -8,23 +8,11 @@ use exact_apple_session::app_modules::{provider_reply, Cancel, Notice, Pending, 
 pub(super) struct Publisher {
     activated: bool,
     pending: Pending<<CoreEngine as Engine>::Capability>,
+    notices: Vec<Notice>,
 }
 
-pub(super) fn gesture(event: &Event) -> bool {
-    let_or_return!(Event::Shown { input, .. } = event => false);
-    match **input {
-        Event::Press { .. } => true,
-        #[cfg(exact_native)]
-        Event::Submit { .. } => true,
-        #[cfg(exact_native)]
-        Event::Native {
-            kind: exact_scene::NativeEvent::Activate,
-            ref value,
-            request,
-            ..
-        } if !value.is_empty() || cfg!(exact_mac_text_export) && request != 0 => true,
-        _ => false,
-    }
+pub(super) fn gesture(engine: &CoreEngine, event: &Event) -> bool {
+    matches!(event, Event::Shown { input, .. } if engine.person_behind(input).is_some())
 }
 
 impl Publisher {
@@ -80,15 +68,23 @@ pub(super) enum Answer {
 }
 
 impl WorkerCore {
-    pub(super) fn publish_modules(&mut self) -> bool {
+    /// A resource that joins a running stream takes its latest value here, so a frame needs the
+    /// calls first.
+    pub(super) fn collect_modules(&mut self) {
         let pending = &mut self.modules.pending;
         #[cfg(exact_mac_calls)]
         pending.append(&mut self.meta.0.lock().unwrap().appkit.modules.inbox);
-        let notices = pending.collect(
-            &mut self.loaded.engine,
-            std::mem::take(&mut self.modules.activated),
-        );
-        let calls = pending.take_ordinary();
+        let engine = &mut self.loaded.engine;
+        let turn = engine.next_turn_index();
+        let activated = std::mem::take(&mut self.modules.activated);
+        (self.modules.notices).extend(pending.collect(engine, activated));
+        self.delivery_pending |= turn != engine.next_turn_index();
+    }
+
+    pub(super) fn publish_modules(&mut self) -> bool {
+        self.collect_modules();
+        let notices = std::mem::take(&mut self.modules.notices);
+        let calls = self.modules.pending.take_ordinary();
         return_if!(notices.is_empty() && calls.is_empty() => false);
         let mut meta = self.meta.0.lock().unwrap();
         #[cfg(exact_mac_calls)]

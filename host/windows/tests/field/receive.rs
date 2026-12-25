@@ -1,13 +1,12 @@
 use super::*;
 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_core::{Owned, HRESULT};
-#[path = "../desktop/isolated.rs"]
-mod isolated;
 #[allow(dead_code)]
 #[path = "../../src/win32/ole.rs"]
 mod offer;
 #[path = "window.rs"]
 mod window;
+use window::isolated;
 
 #[derive(Default)]
 struct Host {

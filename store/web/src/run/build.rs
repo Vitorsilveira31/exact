@@ -4,11 +4,11 @@ use super::*;
 /// An entry of a page: a leaf's with its block's filter, or one above with its page's
 /// checksum.
 fn put(out: &mut Vec<u8>, first: &[u8], offset: u64, length: usize, named: &[u8]) {
-    out.extend((first.len() as u16).to_le_bytes());
-    out.extend(offset.to_le_bytes());
-    out.extend((length as u32).to_le_bytes());
-    out.extend(named);
-    out.extend(first);
+    out.extend_from_slice(&(first.len() as u16).to_le_bytes());
+    out.extend_from_slice(&offset.to_le_bytes());
+    out.extend_from_slice(&(length as u32).to_le_bytes());
+    out.extend_from_slice(named);
+    out.extend_from_slice(first);
 }
 
 /// The index of a run being written (LLP 1172.026.004.000 §7). Leaf pages are made as the
@@ -55,8 +55,8 @@ impl Tree {
         let named = sum.to_le_bytes();
         put(&mut self.above, first, self.open as u64, length, &named);
         self.root.clear();
-        self.root.extend(page);
-        self.leaves.extend(sum.to_le_bytes());
+        self.root.extend_from_slice(page);
+        self.leaves.extend_from_slice(&named);
         self.open = self.leaves.len();
         self.made += 1;
     }
@@ -133,17 +133,17 @@ impl Tree {
         let (root, _) = entry(&self.below, 0, 2).filter(|_| real!(self.depth) <= MAX_DEPTH)?;
         let index_len = u32::try_from(end - self.index_at).ok()?;
         let mut bytes = [0; FOOTER];
-        bytes[0..4].copy_from_slice(&index_len.to_le_bytes());
-        bytes[4..6].copy_from_slice(&(root.length as u16).to_le_bytes());
-        bytes[6..8].copy_from_slice(&(real!(self.depth) as u16).to_le_bytes());
-        bytes[8..12].copy_from_slice(&root.sum.to_le_bytes());
+        let mut fields = Fields::new(&mut bytes);
+        fields.put(&index_len.to_le_bytes());
+        fields.put(&(root.length as u16).to_le_bytes());
+        fields.put(&(real!(self.depth) as u16).to_le_bytes());
+        fields.put(&root.sum.to_le_bytes());
         // The index has a 32-bit byte length, so 48 bits suffice for the row count.
         let shape = rows | ((max_key as u64) << ROW_BITS);
-        bytes[12..20].copy_from_slice(&shape.to_le_bytes());
-        bytes[20..28].copy_from_slice(&deletes.to_le_bytes());
-        bytes[28..36].copy_from_slice(&last.to_le_bytes());
-        let crc = checksum_by(None, &bytes[..36]);
-        bytes[36..40].copy_from_slice(&crc.to_le_bytes());
+        fields.put(&shape.to_le_bytes());
+        fields.put(&deletes.to_le_bytes());
+        fields.put(&last.to_le_bytes());
+        let crc = fields.seal(0);
         out.extend_from_slice(&bytes);
         Some(crc)
     }
@@ -259,7 +259,7 @@ pub(crate) fn append_checksum(bytes: &mut Vec<u8>, wide: Option<&Wide>) -> u32 {
     #[cfg(test)]
     let _part = crate::checks::span(crate::checks::Part::Checksum);
     let crc = checksum_by(wide, bytes);
-    bytes.extend(crc.to_le_bytes());
+    bytes.extend_from_slice(&crc.to_le_bytes());
     crc
 }
 

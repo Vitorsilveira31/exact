@@ -9,13 +9,15 @@ import {dialogStaging} from './dialog-staging.mjs';
 import {popoverStack, stack} from './popover-stack.mjs';
 import {interceptPublication} from '../caltrain-home/support.mjs';
 import {handoff} from './handoff.mjs';
+import {leaving} from './leaving.mjs';
 import {inlineDevelopment} from '../support/route-scripts.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
 const modes = ['release', 'development'];
 const failures = ['failure-local', 'failure-late', 'failure-kept', 'failure-keyed', 'failure-refresh', 'failure-viewport'];
 const fixtures = ['interaction', 'popover', 'route', 'admitted', 'delivery', 'scalar-delivery', 'handoff', 'handoff-literal',
-  'dialog-cache', 'dialog-rows', 'dialog-order', 'dialog-clock', ...failures];
+  'dialog-cache', 'dialog-rows', 'dialog-order', 'dialog-clock', 'leaving', 'leaving-large', 'leaving-viewport',
+  'leaving-split', 'leaving-range', ...failures];
 const sites = new Map();
 const caseIds = new Set();
 let browser, temp;
@@ -745,7 +747,7 @@ async function detachedPopoverRollback(page, url, mode) {
     popoverOpen: trace.popoverOpenAfter,
   };
   const expected = {dialogOpen: false, popoverOpen: true};
-  // Two accepted advances must reach 2 from the saved count.
+  // The refused patch leaves its text at 1. Two accepted advances must reach 2 from the saved count.
   const recovery = await recover(page, before);
   const next = await recover(page, {count: recovery.count});
   return {before: expected, after, extra: {recovery: recovery.fromSavedCount, next: next.count === '2'},
@@ -756,9 +758,10 @@ const detachedPopover = 'releaseDialogs detached popover restored after dom roll
 add(detachedPopover, 'popover', detachedPopoverRollback);
 const abortGuard = '_df=null;dialogBusy=0;dialogCommands=_dc;';
 add(detachedPopover + ' rejects a stuck dialog guard', 'popover', detachedPopoverRollback, modes, {
-  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next', 'recovery'],
+  from: abortGuard, to: '_df=null;dialogCommands=_dc;', failures: ['next'],
 });
 
+leaving(add, {draft, recover, settled, developmentVerdict, modes});
 popoverStack(add, {ready, draft, recover, settled, developmentVerdict, modes});
 
 add('releaseDialogs post-commit earlier enabled button moves focus forward', 'interaction', async (page, url, mode) => {

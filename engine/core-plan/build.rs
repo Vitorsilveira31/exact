@@ -260,8 +260,10 @@ fn main() {
     product::marked("exact_format_hours", product::code_links::FORMAT_HOURS);
     product::marked("exact_first_day", product::code_links::FIRST_DAY);
     println!("cargo:rustc-check-cfg=cfg(exact_localized)");
+    println!("cargo:rustc-check-cfg=cfg(exact_locale_choice)");
     if localized() {
         println!("cargo:rustc-cfg=exact_localized");
+        product::marked("exact_locale_choice", product::code_links::LOCALE_CHOICE);
     }
     println!("cargo:rustc-check-cfg=cfg(exact_positions)");
     println!("cargo:rustc-check-cfg=cfg(exact_invokers)");

@@ -8,6 +8,7 @@ use crate::cache::{FileLoad, SessionCache};
 use crate::lowered::CheckedSelection;
 use crate::retained::RetentionState;
 use crate::workspace_policy::ActivePolicy;
+use crate::CompileError;
 use contract_syntax::File;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,8 @@ pub(crate) struct CompileCx<'a> {
     pub(crate) selected: Option<Box<File>>,
     /// The selection of the language check that this admission follows.
     pub(crate) checked: Option<CheckedSelection>,
+    /// The warnings of that admission's program for its target.
+    pub(crate) target_warnings: Vec<CompileError>,
     pub(crate) verification_entry: Option<PathBuf>,
     pub(crate) observed_paths: Option<&'a mut Vec<PathBuf>>,
     pub(crate) diagnostic_sources: Option<BTreeMap<PathBuf, Arc<str>>>,

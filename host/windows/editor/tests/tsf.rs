@@ -18,6 +18,8 @@ use windows_core::{implement, w, ComObject, IUnknown, Interface, Result, BOOL, G
 
 #[path = "../src/tsf/edge.rs"]
 mod edge;
+#[path = "../../tests/desktop/isolated.rs"]
+mod isolated;
 
 #[test]
 fn seeded_wrapped_edge_accepts_visible_ascii_beside_a_latin_letter() {
@@ -1234,8 +1236,9 @@ unsafe fn seeded_caret_waits_for_the_copy(hwnd: HWND) -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires an interactive Windows session with TSF"]
+#[ignore = "requires a signed-in Windows session with TSF"]
 fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
+    let _desktop = isolated::enter()?;
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let hwnd = CreateWindowExW(

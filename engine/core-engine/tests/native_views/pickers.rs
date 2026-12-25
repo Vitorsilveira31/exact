@@ -20,7 +20,7 @@ fn date_picker_publishes_iso_dates_and_delivers_both_events() {
         "2024-02-29",
         "2024-01-01",
         "2024-12-31",
-        (19723., 20088.),
+        (24, 19723., 20088.),
         "2024-03-10",
     );
 }
@@ -33,8 +33,22 @@ fn time_picker_publishes_clock_minutes_and_delivers_both_events() {
         "12:30",
         "00:00",
         "23:59",
-        (0., 1439.),
+        (24, 0., 1439.),
         "00:01",
+    );
+}
+
+#[test]
+fn date_time_picker_publishes_exact_minutes_and_delivers_both_events() {
+    // 23:30 on day 20826 and 01:00 on the next day.
+    check_picker(
+        "datetime-local",
+        Kind::DateTimeLocal,
+        "2027-01-08T23:45",
+        "2027-01-08T23:30",
+        "2027-01-09T01:00",
+        (24 | 1410 << 10 | 60 << 21, 20826., 20827.),
+        "2027-01-09T00:30",
     );
 }
 
@@ -44,7 +58,7 @@ fn check_picker(
     initial: &str,
     min: &str,
     max: &str,
-    limits: (f32, f32),
+    limits: (u32, f32, f32),
     changed: &str,
 ) {
     use exact_engine_api::{ShownInput, ShownInputs};
@@ -96,10 +110,7 @@ fn check_picker(
     );
     assert_eq!((locks(&scene, day), locks(&scene, fixed)), (0, LOCKED));
     let bounds = scene.row::<exact_scene::FormControl>(day).unwrap().0;
-    assert_eq!(
-        (bounds.flags, bounds.min, bounds.max),
-        (24, limits.0, limits.1)
-    );
+    assert_eq!((bounds.flags, bounds.min, bounds.max), limits);
     let target = Target::new(scene.header.revision, day, node.generation);
     assert!(scene.accepts_target(&target));
     assert_eq!(scene.name(day).as_deref(), Some("Sample date"));
@@ -132,6 +143,59 @@ fn check_picker(
 }
 
 #[test]
+fn a_displayed_date_time_is_held_to_the_minutes_of_its_bounds() {
+    let accepts = |min: Option<&str>, max: Option<&str>, text: &str| {
+        let bound = |name: &str, value: Option<&str>| {
+            value.map_or_else(String::new, |v| format!(" {name}=\"{v}\""))
+        };
+        let (min, max) = (bound("min", min), bound("max", max));
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    input type=\"datetime-local\"{min}{max} aria-label=\"At\" testId=\"at\"\n"
+        ))
+        .unwrap();
+        let mut engine = CoreEngine::new(
+            plan,
+            1,
+            HostInputs {
+                viewport: exact_engine_api::DEFAULT_VIEWPORT,
+                platform: Box::new(FixedMeasure),
+                column: StyleColumn::Ios,
+            },
+        )
+        .unwrap();
+        let mut scene = Snapshot::default();
+        engine.open("/").unwrap();
+        apply_next(&mut engine, &mut scene);
+        let Ok(Answered::Node(Some(id))) = engine.sync(Question::Find {
+            test_id: "at".into(),
+        }) else {
+            panic!("missing at")
+        };
+        let bounds = scene.row::<exact_scene::FormControl>(id).unwrap().0;
+        <CoreEngine>::picker_accepts(Kind::DateTimeLocal, text, &bounds)
+    };
+    for (text, inside) in [
+        ("2027-01-08T23:29", false),
+        ("2027-01-08T23:30", true),
+        ("2027-01-08T00:30", false),
+        ("2027-01-09T00:30", true),
+        ("2027-01-09T01:00", true),
+        ("2027-01-09T01:01", false),
+        ("2027-01-09", false),
+        ("", true),
+    ] {
+        let (min, max) = ("2027-01-08T23:30", "2027-01-09T01:00");
+        assert_eq!(accepts(Some(min), Some(max), text), inside, "{text}");
+    }
+    for (text, inside) in [("1969-12-31T23:59", false), ("1970-01-01T00:00", true)] {
+        assert_eq!(accepts(Some("1970-01-01T00:00"), None, text), inside);
+    }
+    for (text, inside) in [("1969-12-31T23:58", true), ("1969-12-31T23:59", false)] {
+        assert_eq!(accepts(None, Some("1969-12-31T23:58"), text), inside);
+    }
+}
+
+#[test]
 fn events_queued_before_a_picker_locks_are_dropped() {
     use exact_engine_api::{ShownInput, ShownInputs};
     let routed = "routes nav:\n  home \"/\"\n";
@@ -139,6 +203,7 @@ fn events_queued_before_a_picker_locks_are_dropped() {
         for (control, held, chosen) in [
             ("date", "2024-02-29", "2024-03-10"),
             ("time", "12:30", "00:01"),
+            ("datetime-local", "2024-02-29T12:30", "2024-03-10T00:01"),
         ] {
             let plan = contract::compile(&format!(
                 r#"{routes}component App:

@@ -18,6 +18,7 @@ name = "headless"
 required-features = ["headless"]
 
 [dependencies]
+base64 = { version = "0.23", optional = true }
 contract = { path = "../../contract/cli", optional = true, default-features = false }
 exact-painted = { path = "../../painted", optional = true }
 exact-origin-state = { path = "../../engine/origin-state", optional = true }
@@ -128,6 +129,8 @@ sized-buttons = []
 dialogs = ["exact-core-engine/dialog-facts"]
 # Fields for a window whose one native editor covers the focused text (LLP 1271.002).
 native-fields = ["dep:exact-text", "dep:exact-core-layout"]
+# The place and document of each `iframe`, for a window that shows them in web views (LLP 1271.009).
+pages = ["native-fields", "exact-core-engine/document-reader", "dep:base64"]
 bitmap-wrap = ["dep:exact-text"]
 glass = ["smooth-pictures"]
 smooth-pictures = []

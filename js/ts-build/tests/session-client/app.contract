@@ -1,0 +1,4 @@
+component App:
+  resource status = session() as shape number
+  view:
+    text `Session ${status}`

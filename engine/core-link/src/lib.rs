@@ -116,6 +116,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         dates: plan.has_date_styles(),
         full_dates: plan.has_full_dates(),
         first_day: exact_origin_state::time::reads_first_day(plan),
+        locale_choice: plan.chooses_locale(),
         shared_derives: exact_core_eval::shares(plan),
     }
 }
@@ -318,6 +319,9 @@ fn link_product<const EMIT: bool>(
     }
     if module_development || exact_origin_state::time::reads_first_day(p) {
         out.push_str(exact_plan::code_links::FIRST_DAY);
+    }
+    if module_development || p.chooses_locale() {
+        out.push_str(exact_plan::code_links::LOCALE_CHOICE);
     }
     if module_development || plan_uses_family_headings(p) {
         out.push_str(exact_plan::code_links::FAMILY_HEADINGS);

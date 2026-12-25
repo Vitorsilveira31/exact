@@ -18,6 +18,12 @@ impl TreeMutations for SimpleTree {
         self.removed.get_or_insert_with(Vec::new)
     }
     fn begin_turn(&mut self) -> Epoch {
+        // An edit made outside a turn can copy or drop any length, so the calculations
+        // stored so far stay as long as the tree.
+        let stored = self.calc.expressions.len();
+        if let Some(owners) = &mut self.calc.owners {
+            owners.restart(stored);
+        }
         self.begin_turn()
     }
     fn turn(&self) -> Epoch {

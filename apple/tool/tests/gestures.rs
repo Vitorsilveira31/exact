@@ -28,6 +28,12 @@ fn a_card_swipe_takes_the_drag_from_full_width_back() -> Result<()> {
 }
 
 #[test]
+#[ignore = "flips, chooses and drags controls that call a module on an owned iOS simulator"]
+fn a_choice_starts_a_presenting_call_and_a_drag_does_not() -> Result<()> {
+    drag_test("gestures/activation", "activation", "testChoiceActivates")
+}
+
+#[test]
 #[ignore = "drags sheets, drawers and photos by their buttons with real touches on an owned iOS simulator"]
 fn a_drag_takes_the_press_under_it() -> Result<()> {
     drag_test("gestures/drag-press", "drag-press", "testDragTakesThePress")

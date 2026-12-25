@@ -799,9 +799,8 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             lists::inspect::<SELECT>(p, node_id, links, target, &fixed_children, &mut record);
         }
         let opt_out = opt_outs.for_node(n);
-        if SELECT & BOUND_STYLE != 0
-            && control_ancestors.get(i) == Some(&true)
-            && n.bindings.iter().any(|id| {
+        if SELECT & BOUND_STYLE != 0 && control_ancestors.get(i) == Some(&true) {
+            let inherited = n.bindings.iter().find(|&id| {
                 let b = binding(id);
                 b.computed
                     && match rules.by_index(b.rule_idx).1.and_then(Lower::style) {
@@ -812,9 +811,12 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                         ),
                         _ => false,
                     }
-            })
-        {
-            a.count_str("style-binding.control-inheritance", 1, true);
+            });
+            if let Some(id) = inherited {
+                let key = "style-binding.control-inheritance";
+                site(AdmissionSite::NodeBinding(node_id, id), key);
+                a.count_str(key, 1, true);
+            }
         }
         #[cfg(exact_native)]
         if has_semantic_tag

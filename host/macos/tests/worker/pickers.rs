@@ -10,11 +10,12 @@ fn appkit_date_picker_links_with_its_bounds_reader() {
     for (kind, expected) in [
         ("date", true),
         ("time", true),
+        ("datetime-local", true),
         ("range", false),
         ("text", false),
     ] {
-        let input = if kind == "time" {
-            r#"input type="time" bind=reminder aria-label="Reminder""#.to_owned()
+        let input = if matches!(kind, "time" | "datetime-local") {
+            format!(r#"input type="{kind}" bind=reminder aria-label="Reminder""#)
         } else {
             format!(r#"input type="{kind}" aria-label="Entry""#)
         };
@@ -38,7 +39,10 @@ fn appkit_date_picker_links_with_its_bounds_reader() {
                 assert_eq!(header.contains(symbol), worker && expected, "{kind}");
                 assert_eq!(swift.contains(symbol), worker && expected, "{kind}");
                 assert_eq!(swift.contains("NSDatePicker"), expected, "{kind}");
-                assert_eq!(swift.contains("MacTimePicker"), kind == "time", "{kind}");
+                let combined = kind == "datetime-local";
+                assert_eq!(swift.contains("MacDateTimePicker"), combined, "{kind}");
+                let wall = combined || kind == "time";
+                assert_eq!(swift.contains("MacTimePicker"), wall, "{kind}");
                 assert_eq!(swift.contains("MacDatePicker"), kind == "date", "{kind}");
                 if expected {
                     assert!(
@@ -64,6 +68,7 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
                 "swiftc",
                 "../../apple/scene/PickerValue.swift",
                 "swift/MacDatePicker.swift",
+                "swift/MacDateTimePicker.swift",
             ])
             .args([picker, main.as_path()])
             .arg("-o")

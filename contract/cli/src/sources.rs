@@ -17,6 +17,7 @@ pub(crate) use preflight::{
     load_admitted, load_snapshot_entries, load_snapshot_entry, preflight_entries, preflight_saved,
 };
 pub(crate) mod packages;
+mod platform;
 mod refused;
 mod settings;
 pub use settings::environment_settings;
@@ -33,7 +34,7 @@ pub(crate) use uses::{apply as apply_use_lines, use_fixes as collect_use_fixes, 
 pub(crate) use refused::Refused;
 
 use crate::cx::CompileCx;
-use crate::resolve::{resolve_reading_in, Origin, ResolveInputs};
+use crate::resolve::Origin;
 use crate::CompileError;
 use contract_syntax::scope::{rescope, Elsewhere, Kind, Scope, STATUS_CALLS};
 use contract_syntax::{File, NameSpans, Span, UseDecl};
@@ -933,25 +934,11 @@ impl Loader<'_, '_> {
         from: &Origin,
         index: usize,
     ) -> Result<(), Vec<CompileError>> {
-        let (root, consulted, mut unreadable) = (self.app_root, &mut self.sources.consulted, None);
-        let bounded = self.declaration_files.boundary.is_some();
-        let resolved = resolve_reading_in(
-            ResolveInputs {
-                policy: self.cx.policy.as_mut(),
-                contract_overlays: Some(&self.cx.contract_overlays),
-            },
-            &u.path,
-            dir,
-            from,
-            root,
-            consulted,
-            bounded,
-            &mut unreadable,
-        )
-        .map_err(|(id, message)| {
-            let error = use_error(id, format!("{}: {message}", described(u)), u);
-            self.reference_error(error, from, unreadable)
-        })?;
+        let platform::Selected {
+            resolved,
+            specifier,
+            interface,
+        } = self.select(u, dir, from)?;
         if let Origin::Package { name, .. } = &resolved.origin {
             if named_home(
                 &resolved.key,
@@ -989,8 +976,9 @@ impl Loader<'_, '_> {
                 return Ok(());
             }
         }
-        let step = crate::module_targets::PackageStep::source(&u.path);
+        let step = crate::module_targets::PackageStep::source(&specifier);
         let used = self.load_resolved(resolved, step, &described(u), u.span)?;
+        self.check_selected(u, index, used, interface)?;
         if !self.declaration_shapes(index, used, u) {
             for m in &mut self.units[used].file.modules {
                 m.view_only = false;

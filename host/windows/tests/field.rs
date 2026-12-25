@@ -5,6 +5,8 @@
 mod desktop;
 #[path = "field/echo.rs"]
 mod echo;
+#[path = "field/picker.rs"]
+mod picker;
 use desktop::*;
 use display::Host;
 use exact_windows_editor::{
@@ -70,7 +72,13 @@ fn engine(ready: SyncSender<Mounted>, release: Receiver<()>, input: Receiver<Edi
 }
 
 #[test]
-#[ignore = "uses the signed-in desktop: nobody runs it until it keeps to its own window on a private desktop"]
+#[should_panic = "not on a private desktop"]
+fn seeded_no_window_opens_on_the_signed_in_desktop() {
+    desktop::refuse_signed_in_desktop().unwrap();
+}
+
+#[test]
+#[ignore = "requires a signed-in Windows session with TSF"]
 fn contract_field_echoes_while_the_engine_is_stalled() -> Result<()> {
     let (mount, ready) = sync_channel(1);
     let (resume, release) = sync_channel(0);
@@ -123,7 +131,7 @@ fn contract_field_echoes_while_the_engine_is_stalled() -> Result<()> {
         post.try_send(edit).unwrap();
     }
     line.paint(&store, rect, 96)?;
-    println!("First use (first WM_CHAR to flush, SendInput to flush) {times:?}");
+    println!("First use (first WM_CHAR to flush, posted key to flush) {times:?}");
     let mut wanted = ["a", "aé", "aé東", "aé東🦊", "aé東"]
         .map(String::from)
         .to_vec();

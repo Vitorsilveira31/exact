@@ -58,9 +58,31 @@ describe('Slice 2 fixed-path frozen snapshots and build cache (LLP 1229 D4)', ()
       expect(next.digest).not.toBe(first.digest);
     }
     const implicit = capture({ htmlFile: undefined });
-    expect(implicit.page.has('web/index.html')).toBe(existsSync(join(dir, 'web/index.html')));
+    // Only a volume that ignores case finds this entry under the default name.
+    const own = existsSync(join(dir, 'web/index.html'));
+    expect(implicit.page.get('web/index.html').equals(readFileSync(own ? join(dir, 'web/Index.html') : join(ENGINE, 'game/web/index.html')))).toBe(true);
     expect(() => capture({ pageFiles: new Set(['web/INDEX.html']) })).toThrow(/Missing page file/);
     expect(capture({}).pageDigest).toBe(first.pageDigest);
+  });
+
+  test('a declared page file in an output directory is served exactly as written and stays out of the build', () => {
+    const at = makeTemp('exact-page-'), dir = join(at, 'game'), snap = makeTemp('exact-copy-');
+    const game = { dir, own: true, engine: ENGINE };
+    for (const folder of [join(dir, 'dist'), join(at, 'dist')]) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, 'app.js'), 'first');
+    }
+    writeFileSync(join(dir, 'dist/private.js'), 'not declared');
+    symlinkSync('private.js', join(dir, 'dist/link.js'));
+    const capture = (...names) => captureSnapshot(game, snap, { pageFiles: new Set(names), htmlFile: 'dist/app.js' });
+    const first = capture('dist/app.js');
+    expect([...first.page].map(([name, bytes]) => [name, String(bytes)])).toEqual([['dist/app.js', 'first']]);
+    expect(existsSync(join(snap, 'dist'))).toBe(false);
+    writeFileSync(join(dir, 'dist/app.js'), 'second');
+    expect(capture('dist/app.js').digest).not.toBe(first.digest);
+    for (const name of ['dist/App.js', 'dist/link.js', 'dist/missing.js', 'dist', '../dist/app.js']) {
+      expect(() => capture(name)).toThrow(name);
+    }
   });
 
   test('a web preview refuses a changed or linked page descriptor before compiling', async () => {

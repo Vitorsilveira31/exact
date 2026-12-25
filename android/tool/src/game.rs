@@ -381,9 +381,14 @@ pub(crate) fn needed(dynamic: &str) -> impl Iterator<Item = &str> {
 }
 
 pub(crate) fn check_platform_needed(entry: &str, dynamic: &str) -> Result<()> {
+    check_needed(entry, dynamic, &PLATFORM)
+}
+
+/// `provided` has the libraries of Android that this one can link.
+pub(crate) fn check_needed(entry: &str, dynamic: &str, provided: &[&str]) -> Result<()> {
     let mut needed = needed(dynamic).peekable();
     reject_if!(needed.peek().is_none() => "{entry} names no needed library");
-    if let Some(name) = needed.find(|name| !PLATFORM.contains(name)) {
+    if let Some(name) = needed.find(|name| !provided.contains(name)) {
         bail!("{entry} needs {name}. Link it statically because Android does not provide it.");
     }
     Ok(())

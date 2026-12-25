@@ -855,7 +855,9 @@ fn hostless_test_runs_type_and_request_assertions_on_notes() {
         "apps/notes tests must pass under exact test: {:?}",
         outcome.findings
     );
-    assert_eq!(outcome.text, "5 tests, 0 failed");
+    let source = std::fs::read_to_string(notes.join("app.test.contract")).unwrap();
+    let tests = source.lines().filter(|l| l.starts_with("test ")).count();
+    assert_eq!(outcome.text, format!("{tests} tests, 0 failed"));
 }
 
 #[test]

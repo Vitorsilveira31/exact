@@ -1,6 +1,28 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testChoiceActivates() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func hears(_ name: String) {
+      XCTAssertTrue(
+        app.staticTexts[name].waitForExistence(timeout: 5),
+        "expected \(name) in \(app.staticTexts.allElementsBoundByIndex.map(\.label))")
+    }
+    hears("none")
+    app.switches["Switch"].tap()
+    hears("switch")
+    app.buttons["Size"].tap()
+    app.buttons["Large"].tap()
+    hears("select")
+    app.sliders["Level"].adjust(toNormalizedSliderPosition: 0.8)
+    hears("level")
+    // Only the input event of a drag runs this action.
+    app.sliders["Drag"].adjust(toNormalizedSliderPosition: 0.8)
+    hears("refused")
+  }
+
   func testSwipeBack() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()

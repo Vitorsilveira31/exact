@@ -121,7 +121,7 @@ fn seeded_document_app_builds_with_and_without_a_field() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(super) fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
         let path = entry.unwrap().path();

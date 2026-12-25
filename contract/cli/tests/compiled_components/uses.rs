@@ -286,3 +286,118 @@ fn a_state_starts_from_a_let_around_its_call() {
         assert_eq!(node.props.str(PropId::Text), Some("1001"), "{uses} calls");
     }
 }
+
+/// The page and the component each stay within the limit of 256 nested elements. The body that
+/// the type pass would show at a call does not.
+#[test]
+fn a_call_too_deep_to_expand_stays_a_call() {
+    let nest = |count: usize, inner: &str| {
+        let views = (0..count).map(|i| " ".repeat(4 + 2 * i) + "view:\n");
+        let pad = " ".repeat(4 + 2 * count);
+        let inner = inner.lines().map(|line| format!("{pad}{line}\n"));
+        views.chain(inner).collect::<String>()
+    };
+    for (slot, call, inner) in [
+        ("", "Card()\n", "text \"a\""),
+        ("  slot\n", "Card():\n  text \"in\"\n", "children"),
+    ] {
+        let page = nest(150, &call.repeat(8));
+        let body = nest(110, inner);
+        let src = format!("component App:\n  view:\n{page}component Card:\n{slot}  view:\n{body}");
+        let plan = contract::compile(&src).unwrap();
+        assert_eq!(plan.component_uses.len(), 8);
+    }
+}
+
+/// A title names its control if the page or the calls of its components put the two in one
+/// list, however often the components are called. The controls of a page get their names in
+/// order, and a component whose own body holds both stays shared.
+#[test]
+fn a_title_names_its_control_through_calls() {
+    let title = "component Title(id: string, label: string):\n  view:\n    text label id=id\n";
+    let row = "component Row(id: string, label: string):\n  view:\n    row:\n      text label id=`t-${id}`\n      input aria-labelledby=`t-${id}` testId=\"control\"\n";
+    let nested = "component Row(id: string, label: string):\n  view:\n    row:\n      Title(id=id, label=label)\n      input aria-labelledby=id testId=\"control\"\n";
+    let card = "component Card:\n  slot\n  view:\n    row padding=4:\n      children\n";
+    let field =
+        "component Field(by: string):\n  view:\n    input aria-labelledby=by testId=\"control\"\n";
+    let input = "input aria-labelledby=\"a\" testId=\"control\"";
+    for (calls, more, body, shared) in [
+        (
+            format!("Title(id=\"a\", label=\"A\")\n{input}"),
+            "Title(id=\"x\", label=\"X\")",
+            title.to_owned(),
+            0,
+        ),
+        (
+            format!("Card():\n  Title(id=\"a\", label=\"A\")\n{input}"),
+            "Card():\n  Title(id=\"x\", label=\"X\")",
+            title.to_owned() + card,
+            0,
+        ),
+        (
+            format!(
+                "Card():\n  Title(id=\"x\", label=\"X\")\nCard():\n  Title(id=\"a\", label=\"A\")\n{input}"
+            ),
+            "Title(id=\"x\", label=\"X\")",
+            title.to_owned() + card,
+            0,
+        ),
+        (
+            format!("text \"A\" id=\"a\"\nCard():\n  {input}"),
+            "Card():\n  text \"X\"",
+            card.to_owned(),
+            0,
+        ),
+        (
+            format!("Card():\n  text \"A\" id=\"a\"\n  {input}"),
+            "Card():\n  text \"X\"",
+            card.to_owned(),
+            1,
+        ),
+        (
+            "text \"A\" id=\"a\"\nField(by=\"a\")".to_owned(),
+            "Field(by=\"a\")",
+            field.to_owned(),
+            0,
+        ),
+        (
+            "Row(id=\"a\", label=\"A\")".to_owned(),
+            "Row(id=\"x\", label=\"X\")",
+            row.to_owned(),
+            1,
+        ),
+        (
+            "Row(id=\"a\", label=\"A\")".to_owned(),
+            "Row(id=\"x\", label=\"X\")",
+            title.to_owned() + nested,
+            1,
+        ),
+    ] {
+        for uses in USES {
+            let mut src = String::from("component App:\n  view:\n    column:\n");
+            for (i, line) in std::iter::once(calls.as_str())
+                .chain(std::iter::repeat_n(more, uses - 1))
+                .flat_map(str::lines)
+                .enumerate()
+            {
+                // An ID names one element of the page.
+                let line = line.replace("\"x\"", &format!("\"x{i}\""));
+                src += &format!("      {line}\n");
+            }
+            src += &body;
+            let label = format!("{uses} calls\n{src}");
+            let (plan, _) = accepted(&src);
+            let sharing = if uses == 1 { 0 } else { shared };
+            assert_eq!(plan.component_defs.len(), sharing, "{label}");
+            compare(&label, compile_both_source(&src).unwrap(), &[]).unwrap();
+            let runner = boot(plan).unwrap();
+            let control = find_by_test_id(&runner, "control").unwrap();
+            let node = runner.kernel().node(control).unwrap();
+            assert_eq!(
+                node.props.str(PropId::AccessibilityLabel),
+                Some("A"),
+                "{label}"
+            );
+        }
+    }
+}

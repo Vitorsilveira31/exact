@@ -258,7 +258,7 @@ impl StylePropId {
     }
     /// Whether a font-relative or point length on this property admits `n`.
     pub fn accepts_font_relative(self, n: f32) -> bool {
-        self.font_relative_length()
+        (self.font_relative_length() || self == Self::LINE_HEIGHT)
             && n.is_finite()
             && (n >= 0. || self.signed_inset() || self == Self::LETTER_SPACING)
     }

@@ -18,7 +18,8 @@
 # One step covers UIKit scroll edges under overlays, list drags during paging, editor focus and insets, Back swipes, initial safe areas and pickers in sheets.
 # One step covers leading titles beside Back, and menu sections with symbols and subtitles (LLP 1172.007 E7).
 # One step covers smooth reveals that follow a growing end of a plain UIKit list (LLP 1172.002 E7).
-applier_lines = 20400
+# One step covers sectioned menus, alerts whose actions follow the state, round inline backgrounds and photo pinches in their own coordinates.
+applier_lines = 20900
 # The full Swift host also covers keyboard layout, gesture delivery and scroll reporting.
 # One step covers the share presenter and bar menus. Device product byte ceilings live in apple/ledger.toml.
 # One step covers native link context menus and their shared action reader.
@@ -42,7 +43,8 @@ applier_lines = 20400
 # One step covers composition end events and marked text on UIKit fields.
 # One step covers leading titles, sectioned menus and their handoff to arranged panes in the full host.
 # One step covers smooth reveals that follow a growing end of a plain UIKit list (LLP 1172.002 E7).
-swift_lines = 26400
+# One step covers those changes, block moves by command and VoiceOver, letter spacing in fields and a date with a time.
+swift_lines = 26900
 
 [device.hello]
 owed = 3781968

@@ -38,6 +38,7 @@ mod reminders;
 pub use facts::run_facts;
 mod gesture;
 mod ground;
+mod heif;
 mod height;
 mod layers;
 #[cfg(feature = "commands")]

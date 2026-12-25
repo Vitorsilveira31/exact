@@ -2,6 +2,8 @@
 use super::*;
 use toml::{Table, Value as Toml};
 
+pub mod build;
+
 const FOLDER: &str = "rust";
 /// The file that a host selects when the package has none in the host's own folder.
 pub const ENTRY: &str = "rust/lib.rs";
@@ -136,10 +138,10 @@ pub fn home(dir: &Path, inputs: &BTreeSet<PathBuf>) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{} and its crates share no folder", dir.display()))
 }
 
-/// The manifest that builds the provider in `dir` from another folder, as the static library
-/// `name` whose root is `entry.rs`. The package and its dependencies keep the names in the lock.
-/// Each local crate gets its real path, so Cargo reports its files without a link above them.
-pub fn staged_manifest(dir: &Path, name: &str) -> Result<String, String> {
+/// The manifest that builds the provider in `dir` from another folder, as the library `name` of
+/// this `kind` whose root is `entry.rs`. The package and its dependencies keep the names in the
+/// lock. Each local crate gets its real path, so Cargo reports its files without a link above them.
+pub fn staged_manifest(dir: &Path, name: &str, kind: &str) -> Result<String, String> {
     let mut manifest = provider_manifest(dir)?.unwrap_or_else(|| {
         toml::toml! {
             [package]
@@ -166,7 +168,7 @@ pub fn staged_manifest(dir: &Path, name: &str) -> Result<String, String> {
         Toml::Table(toml::toml! {
             name = name
             path = "entry.rs"
-            crate-type = ["staticlib"]
+            crate-type = [kind]
         }),
     );
     let workspace = manifest

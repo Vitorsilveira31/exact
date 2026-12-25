@@ -1,8 +1,11 @@
 use super::*;
 use std::fs;
 
+mod arguments;
 mod linux;
 mod rust;
+#[cfg(unix)]
+mod rust_build;
 
 struct App(PathBuf);
 impl App {
@@ -539,7 +542,7 @@ fn seeded_a_refused_operation_says_what_would_work() {
 }
 
 #[test]
-fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
+fn seeded_streams_take_arguments_on_apple_hosts_and_windows() {
     let app = App::new();
     app.file("app.json", r#"{"packages":["local/board"]}"#);
     app.file("modules/board/windows/lib.rs", "");
@@ -559,14 +562,30 @@ fn seeded_windows_opens_a_stream_with_its_arguments_and_a_sender() {
         crate::codegen::generate_windows(&declare("  stream rows: bytes latest-value\n").unwrap());
     assert!(error.unwrap_err().contains("Return a scalar"));
 
-    // The other hosts cannot read the arguments yet, and say so.
-    app.file("modules/board/linux/lib.rs", "");
+    // The adapters of the other hosts read no arguments. The build says so.
     declare("  stream presses(keys: string): number lossless(4)\n").unwrap();
-    let error = load(&app.0, "local/board", Target::Linux).unwrap_err();
-    assert!(
-        error.contains("cannot take stream arguments on linux"),
-        "{error}"
-    );
+    for target in [
+        Target::Android,
+        Target::Linux,
+        Target::Tvos,
+        Target::Web,
+        Target::Ios,
+        Target::Macos,
+    ] {
+        let (path, reads) = match target {
+            Target::Web => ("web/index.js", false),
+            Target::Android => ("android/Board.kt", false),
+            Target::Linux => ("linux/lib.rs", false),
+            Target::Tvos => ("tvos/Board.swift", false),
+            _ => ("apple/Board.swift", true),
+        };
+        app.file(&format!("modules/board/{path}"), "");
+        let refusal = format!("cannot take stream arguments on {}", target.as_str());
+        match load(&app.0, "local/board", target) {
+            Ok(_) => assert!(reads, "{refusal}"),
+            Err(error) => assert!(!reads && error.contains(&refusal), "{error}"),
+        }
+    }
 }
 
 const RECORDING: &str = "geolocation.background-updates";
@@ -1011,6 +1030,29 @@ fn meter_schema(source: &str) -> ModuleSchema {
     let mut schema = parse::read(source, "local/meter").unwrap().0.schema;
     schema.providers[0].targets = crate::tests::all_targets(&Target::ALL);
     schema
+}
+
+#[test]
+fn a_stream_and_an_operation_of_one_name_keep_their_arguments_apart() {
+    let mut schema = meter_schema(
+        "type Reading = { value: number }
+module:
+  async read(label: string) -> Reading
+  stream turns(step: number): Reading latest-value
+  stream beats(last: number): number lossless(2)
+",
+    );
+    // Linux and Windows add the operation that opens each stream.
+    let opening: Vec<_> = schema.streams.iter().map(crate::StreamDecl::call).collect();
+    schema.operations.extend(opening);
+    schema.validate().unwrap();
+    let swift = crate::codegen::generate_swift6(&schema, "core", "ExactModules").unwrap();
+    for name in ["Turns", "Beats"] {
+        for kind in ["Args", "StreamInput"] {
+            let declared = format!("struct LocalMeter_{name}{kind}:");
+            assert_eq!(swift.content.matches(&declared).count(), 1, "{declared}");
+        }
+    }
 }
 
 #[test]

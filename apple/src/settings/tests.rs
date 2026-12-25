@@ -113,3 +113,42 @@ fn settings_read_only_the_current_app_and_keep_the_last_bounded_value() {
     plan.app_id.push_str(".other");
     assert_eq!(store.load(&plan, id), None);
 }
+
+#[test]
+fn a_chosen_language_draws_the_first_frame_of_the_next_launch() {
+    use exact_engine_api::{Engine as _, Event};
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  action french:\n    setLocale(\"fr-CA\")\n  view:\n    button t(\"plain\") press=french\n";
+    let mut plan = contract::compile_path_source(&app, source).unwrap();
+    plan.app_id = format!("test.settings.language.{}", std::process::id());
+    let store = || Preferences {
+        bundle: plan.app_id.clone(),
+    };
+    let _key = Cleanup(store().key(&plan, plan.locale.unwrap()).unwrap());
+    let launch = || {
+        let platform = Box::new(crate::tests::Measured);
+        let bytes = plan.encode();
+        let session = crate::Session::boot::<false>(&bytes, 1, 390., 700., 17., platform);
+        let mut session = session.unwrap();
+        let loaded = session.engine().unwrap();
+        loaded.engine.set_root_settings(Arc::new(store()));
+        loaded.open("/").unwrap();
+        session
+    };
+    let text = |session: &mut crate::Session| {
+        let frame = crate::tests::presented(session);
+        let mut rows = frame.nodes.iter();
+        let pressable = rows.find(|row| row.flags & exact_scene::flag::PRESSABLE != 0);
+        let text = String::from_utf8_lossy(&frame.utf8).into_owned();
+        (text, pressable.map(|row| row.node))
+    };
+    let mut first = launch();
+    let (shown, node) = text(&mut first);
+    assert_eq!(shown, "No placeholders");
+    let node = node.unwrap();
+    assert!(first.post(Event::Press { node }));
+    assert!(first.run(), "{}", first.error);
+    assert_eq!(text(&mut first).0, "Sans paramètres");
+    assert_eq!(text(&mut launch()).0, "Sans paramètres");
+}

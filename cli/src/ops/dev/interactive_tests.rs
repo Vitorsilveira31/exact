@@ -33,6 +33,11 @@ fn ios_once_reports_the_stamped_target_and_discards_the_bundle() {
     assert!(outcome
         .text
         .contains("iOS build passed for iPhone (iOS 18.0, probe)"));
+    let id = "org.exact.skeleton.com.exact.example.development.dev-interactive";
+    assert_eq!(
+        running_ios(id, &sim, Some(7)),
+        format!("exact dev (iOS): running {id} on iPhone (iOS 18.0, probe) [pid 7]")
+    );
 }
 
 #[test]

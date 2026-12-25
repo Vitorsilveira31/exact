@@ -348,6 +348,8 @@ struct Window {
     last: Cell<HWND>,
     shutdown: Cell<Shutdown>,
     redraw: Cell<Redraw>,
+    #[cfg(test)]
+    can_paste: Cell<bool>,
 }
 
 unsafe fn place(hwnd: HWND, r: RECT) -> Result<()> {
@@ -365,6 +367,12 @@ unsafe fn place(hwnd: HWND, r: RECT) -> Result<()> {
 impl FieldHost for Window {
     fn closing(&self) -> bool {
         self.shutdown.get() != Shutdown::Open
+    }
+
+    /// A test decides this. The clipboard belongs to the person who is signed in.
+    #[cfg(test)]
+    fn can_paste(&self) -> bool {
+        self.can_paste.get()
     }
 
     #[cfg(feature = "field-drop")]
@@ -519,6 +527,8 @@ impl Window {
             last: Cell::default(),
             shutdown: Cell::new(Shutdown::Open),
             redraw: Cell::new(Redraw::Idle),
+            #[cfg(test)]
+            can_paste: Cell::default(),
         }
     }
 

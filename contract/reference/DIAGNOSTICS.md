@@ -6114,6 +6114,23 @@ component Item:
 10:5 [lower-button-context] a native button cannot be inside a menu row (put the button directly in the popover or its section) in this version: write a custom `button` (without `appearance="auto"`) there
 ```
 
+### `lower-button-stacks`
+
+```contract
+component App:
+  action send:
+    focus("x")
+  view:
+    button appearance="none" width="10rem" press=send:
+      svg width=20 height=20 viewBox="0 0 20 20":
+        circle cx=10 cy=10 r=8
+      text "Send times"
+```
+
+```text
+5:5 warning [lower-button-stacks] this `button` stacks its children, so the icon is on a line of its own and not beside the text; the native hosts put it at the left edge. Write `display="flex" align-items="center" justify-content="center" gap=8` on the `button` to put them side by side, and `flex-direction="column"` as well to centre the icon over the text
+```
+
 ### `lower-button-style`
 
 ```contract
@@ -6545,8 +6562,8 @@ component App:
 ### `lower-css-position-area`
 
 ```text
-`position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …. Logical areas and other spellings are not implemented by the native top layers
-`position-area` and `position-try-fallbacks` are admitted on a `popover` only: its anchor is the button whose `popovertarget` opens it. `anchor-name` and `position-anchor` are not implemented
+`position-area="…"`: exact3 places an invoker's popover in a subset of CSS `position-area`: …
+`…` belongs on a `popover` only. Add `popover="auto"` or remove `…`.
 ```
 
 ### `lower-css-shorthand`
@@ -9590,6 +9607,15 @@ saved entry `…` is no longer declared; rebuild the bake
 `use …` brings the … `…` declared in …, and another `use` already brought the one declared in …: a declaration is its file's, however alike the two read; declare it once and `use` it from that file, or rename one with `as`
 ```
 
+### `contract-use-interface`
+
+```text
+`by platform` chooses components, and `…` declares no component `…`: declare it there, or name it in a `use` line of its own without `by platform`
+`…` declares no component `…`, which `…` does: declare it with the same props and slot
+`…` in `…` …: match the props, callbacks and slot that `…` declares
+…: the file does not parse…
+```
+
 ### `contract-use-local`
 
 ```text
@@ -9623,6 +9649,7 @@ the package `…` does not export `…` (its `package.json` `exports`)
 ### `contract-use-path`
 
 ```text
+`by platform` chooses between files beside each other: name a `./` or `../` `.contract` file, not `…`
 `…` has an empty or `.` segment
 `…` is a file, not a package: write `./…`
 `…` is not a package name

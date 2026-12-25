@@ -1,0 +1,4 @@
+{
+  "app": { "id": "test.session", "name": "Session" },
+  "dataActor": { "scope": "session-reset", "sources": ["session"] }
+}

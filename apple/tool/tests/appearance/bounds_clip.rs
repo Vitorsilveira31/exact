@@ -19,6 +19,8 @@ fn whole_box_clip_uses_the_layer_bounds() {
         [
             BOX_HOST,
             r#"
+final class GlyphText: UIView {}
+func isGlyphTextHook(_: SessionView, _ view: UIView) -> Bool { view is GlyphText }
 @main @MainActor struct Probe {
   static func paint(_ r: [(Float, Float)]) -> ExactScenePaint {
     var p = ExactScenePaint()
@@ -125,6 +127,22 @@ fn whole_box_clip_uses_the_layer_bounds() {
     scene.clips[1] = clip
     host.style(1)
     bounded(0, all, "quantized clip")
+    // A paragraph of glyphs clips the same way. A list of cut names has one on every row.
+    let text = GlyphText(frame: .zero)
+    (host.views[2], scene.clips[2]) = (text, clip)
+    node.node = 2
+    scene.nodes[2] = node
+    host.style(2)
+    guard text.layer.mask == nil, text.layer.masksToBounds, text.layer.cornerRadius == 0 else {
+      fputs("whole-box clip kept a shape mask: text", stderr)
+      exit(2)
+    }
+    scene.clips[2] = nil
+    host.style(2)
+    guard !text.layer.masksToBounds else {
+      fputs("removed clip still clips: text", stderr)
+      exit(4)
+    }
   }
 }
 "#,

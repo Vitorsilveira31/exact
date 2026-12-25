@@ -264,8 +264,13 @@ pub struct CalcTable {
     /// Set only when a comparison is inserted, so a table without one links
     /// no comparison evaluator.
     pub(crate) compare: Option<Compare>,
+    pub(crate) owners: Option<Box<dyn crate::incremental::Sharing>>,
 }
 impl CalcTable {
+    /// Whether the end of a turn can release a calculation this style names.
+    pub fn can_release(&self, style: &BoxStyle) -> bool {
+        self.owners.as_ref().is_some_and(|o| o.is_named_by(style))
+    }
     /// Store a linear expression. One whose fraction is not finite is stored
     /// as not a number, refused as any is: an infinite fraction marks a
     /// comparison's entry, which only `insert_value` writes.
@@ -697,9 +702,21 @@ impl BoxStyle {
         #[cfg(test)]
         calc.box_scans.set(calc.box_scans.get() + 1);
         let mut deps = self.resolved_deps;
+        self.visit_lengths(|axis, l| read_maybe_dep(&mut deps, calc, axis, l));
+        // An inline percentage or stretch in vertical writing can read the
+        // initial containing block even when no block percentage is present.
+        deps.viewport += u32::from(self.writing.mode.is_vertical() && deps.reads_basis(0, false));
+        deps.available_block += u32::from(deps.reads_basis(1, false));
+        deps.clearance += u32::from(self.clear != ClearSide::None);
+        deps
+    }
+
+    /// Each length a parent's size can resolve, with the axis of that size.
+    #[inline(always)]
+    fn visit_lengths(&self, mut read: impl FnMut(usize, LengthValue)) {
         for axis in 0..2 {
             for pair in [self.size, self.min_size, self.max_size, self.gap] {
-                read_maybe_dep(&mut deps, calc, axis, pair[axis]);
+                read(axis, pair[axis]);
             }
         }
         // Insets are physical top, right, bottom, left. Percentage keys are logical.
@@ -710,14 +727,12 @@ impl BoxStyle {
             } else {
                 !physical_y
             };
-            read_maybe_dep(&mut deps, calc, usize::from(block), inset);
+            read(usize::from(block), inset);
         }
         for side in self.margin.into_iter().chain(self.padding) {
-            read_maybe_dep(&mut deps, calc, 0, side);
+            read(0, side);
         }
-        read_maybe_dep(
-            &mut deps,
-            calc,
+        read(
             usize::from(self.flex_direction.is_column()),
             self.flex_basis,
         );
@@ -725,7 +740,7 @@ impl BoxStyle {
             let row_lanes = self.grid.columns.is_empty()
                 && self.grid_container.auto_repeat[0].is_none()
                 && (!self.grid.rows.is_empty() || self.grid_container.auto_repeat[1].is_some());
-            read_maybe_dep(&mut deps, calc, usize::from(!row_lanes), l);
+            read(usize::from(!row_lanes), l);
         }
         for (axis, tracks) in [&self.grid.columns, &self.grid.rows]
             .into_iter()
@@ -746,15 +761,14 @@ impl BoxStyle {
                         .flat_map(|r| &r.tracks),
                 )
             {
-                read_track_deps(&mut deps, calc, axis, track);
+                visit_track(track, |l| read(axis, l));
             }
         }
-        // An inline percentage or stretch in vertical writing can read the
-        // initial containing block even when no block percentage is present.
-        deps.viewport += u32::from(self.writing.mode.is_vertical() && deps.reads_basis(0, false));
-        deps.available_block += u32::from(deps.reads_basis(1, false));
-        deps.clearance += u32::from(self.clear != ClearSide::None);
-        deps
+    }
+
+    pub(crate) fn visit_all_lengths(&self, read: &mut dyn FnMut(LengthValue)) {
+        self.visit_lengths(|_, l| read(l));
+        read(self.column_style().gap);
     }
 }
 #[inline]
@@ -763,20 +777,15 @@ fn read_maybe_dep(deps: &mut SubtreeDeps, calc: &CalcTable, axis: usize, l: Leng
         read_length_deps(deps, calc, axis, l);
     }
 }
-fn read_track_deps(
-    deps: &mut SubtreeDeps,
-    calc: &CalcTable,
-    axis: usize,
-    mut track: &GridTrackSize,
-) {
+fn visit_track(mut track: &GridTrackSize, mut read: impl FnMut(LengthValue)) {
     let (mut pending, mut overflow) = (None, Vec::new());
     loop {
         match track {
             GridTrackSize::Length(l) | GridTrackSize::FitContent(l) => {
-                read_maybe_dep(deps, calc, axis, *l);
+                read(*l);
             }
             GridTrackSize::MinLength(v) => {
-                v.iter().for_each(|&l| read_maybe_dep(deps, calc, axis, l));
+                v.iter().for_each(|&l| read(l));
             }
             GridTrackSize::MinMax(pair) => {
                 if let Some(prev) = pending.replace(&pair.1) {
@@ -842,6 +851,15 @@ pub struct TextStyle {
     pub widows: LineCount,
 }
 impl TextStyle {
+    pub(crate) fn visit_lengths(&self, read: &mut dyn FnMut(LengthValue)) {
+        if let VerticalAlign::Length(length) = self.vertical_align {
+            read(length);
+        }
+        if let Some(options) = &self.properties {
+            read(options.indent.amount);
+        }
+    }
+
     fn dependencies(&self, calc: &CalcTable) -> SubtreeDeps {
         let mut deps = SubtreeDeps {
             nan_lengths: u32::from(

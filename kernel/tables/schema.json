@@ -2080,7 +2080,9 @@
     {"id": 354, "name": "accessibilityRowIndex", "kind": "int", "widget_aria": ["aria-rowindex", 1]},
     {"id": 355, "name": "accessibilityColIndex", "kind": "int", "widget_aria": ["aria-colindex", 1]},
     {"id": 356, "name": "accessibilityRoleDescription", "kind": "str", "widget_aria": ["aria-roledescription", null]},
-    {"id": 357, "name": "accessibilityDefaultFocus", "kind": "bool"}
+    {"id": 357, "name": "accessibilityDefaultFocus", "kind": "bool"},
+    {"id": 358, "name": "anchorName", "kind": "str"},
+    {"id": 359, "name": "positionAnchor", "kind": "str"}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {
@@ -2118,7 +2120,27 @@
         "top left",
         "top right",
         "bottom left",
-        "bottom right"
+        "bottom right",
+        "block-end span-inline-end",
+        "block-end",
+        "block-end span-all",
+        "block-start span-inline-end",
+        "block-start",
+        "block-start span-all",
+        "inline-end span-block-end",
+        "block-end span-inline-start",
+        "block-start span-inline-start",
+        "inline-start",
+        "inline-end",
+        "inline-start span-block-start",
+        "inline-start span-block-end",
+        "inline-start span-all",
+        "inline-end span-block-start",
+        "inline-end span-all",
+        "block-start inline-start",
+        "block-start inline-end",
+        "block-end inline-start",
+        "block-end inline-end"
       ],
       "default": "none"
     },
@@ -4538,7 +4560,7 @@
       "bit": 176,
       "field": "position_area",
       "codec": "enum:PositionArea",
-      "_comment": "@ref LLP 1021 D2: CSS physical position-area on an invoker-anchored popover. Painted Apple layers align the margin box and apply authored flip fallbacks; centred axes use CSS anchor-center overflow alignment, and a box no option fits is shifted inside the window as CSS shifts it. No anchor-name or position-anchor.",
+      "_comment": "@ref LLP 1245.000 S4. Logical position-area sides follow the containing block’s direction. Apple panels use the first side.",
       "cold": true
     },
     {

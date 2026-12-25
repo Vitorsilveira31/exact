@@ -50,6 +50,8 @@ mod clock;
 pub(crate) mod entry;
 #[cfg(feature = "forms")]
 pub(crate) mod forms;
+#[cfg(feature = "web")]
+mod frames;
 #[cfg(feature = "controls")]
 pub(crate) mod options;
 #[cfg(feature = "place")]
@@ -307,6 +309,8 @@ struct Port {
     find_keys: bool,
     #[cfg(feature = "fields")]
     children: entry::Children,
+    #[cfg(feature = "web")]
+    frames: frames::Frames,
     hwnd: HWND,
     targets: Targets,
     tx: Sender<Message>,
@@ -466,6 +470,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
         find_keys: C::FIND_KEYS,
         #[cfg(feature = "fields")]
         children: entry::Children::new::<C>(),
+        #[cfg(feature = "web")]
+        frames: frames::Frames::new(app.calls.web().cloned(), tx.clone(), targets.clone()),
         hwnd,
         targets: targets.clone(),
         tx,
@@ -677,6 +683,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 }
             }
         }
+        return 0;
+    }
+    #[cfg(feature = "web")]
+    if hwnd == (*sender).hwnd && (*sender).frames.handle(&*sender, message) {
         return 0;
     }
     #[cfg(feature = "fields")]
@@ -1263,6 +1273,10 @@ fn engine<C: crate::Sources>(
             #[cfg(feature = "fields")]
             if !minimized {
                 entry::publish(handle, &mut display)?;
+            }
+            #[cfg(feature = "web")]
+            if !minimized {
+                frames::publish(handle, &mut display)?;
             }
             #[cfg(feature = "controls")]
             if !minimized {

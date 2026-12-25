@@ -900,8 +900,18 @@ test('the unchanged device adapter runs as an app-owned package beside a legacy 
     `http://127.0.0.1:${server.port}/native/`,
     `document.querySelector('[data-testid="map"]')?.textContent === 'sf@10'`,
   );
-  await evaluate(`document.querySelector('[data-testid="inspect"]').click()`);
-  await fixtureReady({ evaluate }, 'device info', `document.querySelector('[data-testid="platform"]').textContent === 'web'`);
+  await fixtureReady({ evaluate }, 'module fetched before its first call',
+    `performance.getEntriesByType('resource').some(r => r.name.includes('/exact-pkg/local/'))`);
+  await send('Network.enable');
+  const offline = (offline) => send('Network.emulateNetworkConditions',
+    { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await offline(true);
+  try {
+    await evaluate(`document.querySelector('[data-testid="inspect"]').click()`);
+    await fixtureReady({ evaluate }, 'device info', `document.querySelector('[data-testid="platform"]').textContent === 'web'`);
+  } finally {
+    await offline(false);
+  }
   expect(await evaluate(`performance.getEntriesByType("resource").map(r => new URL(r.name).pathname)
     .filter(path => path.includes('/exact-pkg/'))`)).toEqual([
     expect.stringMatching(/\/exact-pkg\/local\/hardware\/[0-9a-f]{64}\.mjs$/),

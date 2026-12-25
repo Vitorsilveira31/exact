@@ -441,3 +441,13 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
         }
     }
 }
+
+#[test]
+fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
+    let mut images = exact_linux_api::Images::default();
+    images.files.insert("assets/a.png".into(), vec![]);
+    assert_eq!(super::recommends(&images), "");
+    images.files.insert("assets/a.heic".into(), vec![]);
+    let line = super::recommends(&images);
+    assert!(line.starts_with("Recommends: heif-gdk-pixbuf, ") && line.ends_with('\n'));
+}

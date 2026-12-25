@@ -1,4 +1,4 @@
-check = "cargo.exe test --locked --release -p exact-windows-app --features standard --test desktop -- --ignored --test-threads=1 --nocapture && cargo.exe build --locked --release -p exact-cli && cargo.exe test --locked --release -p exact-windows-app --features modules --test desktop -- --ignored --exact seeded_the_built_program_answers_from_the_apps_own_provider seeded_only_the_process_in_front_is_in_the_foreground --nocapture"
+check = "cargo.exe test --locked --release -p exact-windows-app --features standard --test desktop -- --ignored --test-threads=1 --nocapture && cargo.exe test --locked --release -p exact-windows-app --features web --test desktop web:: -- --ignored --test-threads=1 --nocapture && cargo.exe build --locked --release -p exact-cli && cargo.exe test --locked --release -p exact-windows-app --features modules --test desktop -- --ignored --exact seeded_the_built_program_answers_from_the_apps_own_provider seeded_only_the_process_in_front_is_in_the_foreground --nocapture"
 
 builds = "Run Windows Cargo from the Linux subsystem on the dedicated Windows desktop."
 exclusive = ["build-directory", "windows-desktop"]
@@ -13,4 +13,4 @@ requires = [
     "rustc.exe -vV | grep -q 'host: .*windows-msvc'",
 ]
 
-reason = "Use a signed-in, unlocked test desktop. Open the packaged program, operate it by mouse, keyboard and UI Automation, and read its saved values. Build an app with a native module through the CLI and operate that too."
+reason = "Use a signed-in, unlocked test desktop. Open the packaged program, operate it by mouse, keyboard and UI Automation, and read its saved values. Read and replace the documents of an `iframe`, with and without the WebView2 runtime. Build an app with a native module through the CLI and operate that too."

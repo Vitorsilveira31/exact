@@ -151,9 +151,15 @@ internal object ImageEventsTest {
                 }
                 syncSceneImageDemands(scene, store, 1f, 100f, 100f)
             }
-            fun drain(): List<String> {
+            fun batch(): List<String> {
                 check(ready.poll(5, TimeUnit.SECONDS) != null) { "no terminal image result at revision ${scene.revision}" }
                 return ArrayList<String>().also(store::drainReadyUrls)
+            }
+            // Settling one result can post the next before its own signal, whose batch then posts nothing.
+            fun drain(): List<String> {
+                val urls = ArrayList<String>()
+                do urls += batch() while (delivered.isEmpty())
+                return urls
             }
             fun expect(expected: String, retry: Boolean = false) {
                 check(delivered.singleOrNull() == expected) { "expected $expected, got $delivered" }
@@ -187,7 +193,7 @@ internal object ImageEventsTest {
             expect("7/1/1/$IMAGE_LOAD")
             show(missing)
             show()
-            drain()
+            batch()
             check(delivered.isEmpty())
             show(broken)
             show(broken, generation = 2)
@@ -269,7 +275,7 @@ internal object ImageEventsTest {
 
             show(missing)
             cover(true)
-            drain()
+            batch()
             check(delivered.isEmpty())
             show(good)
             drain()
@@ -484,7 +490,7 @@ internal object ImageEventsTest {
                 scene.nodes.getValue(1).width = width
                 scene.revision++
                 syncSceneImageDemands(scene, store, 1f, 100f, 100f)
-                drain()
+                while (batch().isEmpty()) continue
                 val stale = queued.retryAfterDrain(IMAGE_ERROR, { false }) { error("posted an obsolete bitmap") }
                 expect("$before/1/1/$IMAGE_ERROR", retry = stale)
                 var busy = false
@@ -529,7 +535,7 @@ internal object ImageEventsTest {
                 show(broken, width = 33f)
                 expect("$revision/1/1/$IMAGE_ERROR", retry)
                 if (retry) expect("${scene.revision}/1/1/$IMAGE_LOAD")
-                drain()
+                batch()
                 check(delivered.isEmpty())
             }
 
@@ -566,7 +572,7 @@ internal object ImageEventsTest {
             show(missing)
             scene.resetOnDecodeFailure()
             store.suspendImageEvents()
-            drain()
+            batch()
             check(delivered.isEmpty())
             show(missing)
             drain()
@@ -585,7 +591,7 @@ internal object ImageEventsTest {
 
             show(good)
             store.shutdown()
-            drain()
+            batch()
             check(delivered.isEmpty() && pending.isEmpty())
         } finally {
             store.shutdown()

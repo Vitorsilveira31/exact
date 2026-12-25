@@ -237,5 +237,257 @@ fn every_attribute_that_writes_several_rows_is_a_shorthand() {
             rows.len() < 2 || contract_syntax::STYLE_SHORTHANDS.contains(name),
             "{name}"
         );
+        assert!(!contract_syntax::STYLE_PROPS.contains(name), "{name}");
     }
+}
+
+#[test]
+fn optional_properties_restore_the_class_shorthand_and_default() {
+    use exact_kernel_style::Dimension::{Auto, Points};
+
+    let source = r#"
+style Card:
+  width=120
+
+component App:
+  state open = false
+  state w: number? = none
+  action toggle:
+    w = open ? none : some(64)
+    open = !open
+  view:
+    column width=240:
+      column class=Card testId="card" width=w padding=10 padding-left=w position="relative" top=(open ? some("3px") : none):
+        text "Size"
+      column testId="plain" width=w height=8
+      button "Toggle" press=toggle testId="toggle"
+"#;
+    let (_, mut runner) = boot(source, EmptySource);
+    for (step, width) in [120., 64., 120.].into_iter().enumerate() {
+        if step != 0 {
+            runner
+                .dispatch(view_id(&runner, "toggle"), super::Event::Press)
+                .unwrap();
+        }
+        let style = |id| {
+            runner
+                .kernel()
+                .node(view_id(&runner, id))
+                .unwrap()
+                .style
+                .clone()
+        };
+        let card = style("card");
+        assert_eq!(card.width, Points(width));
+        assert_eq!(card.padding_left, Points(if step == 1 { 64. } else { 10. }));
+        assert_eq!(card.top, if step == 1 { Points(3.) } else { Auto });
+        assert_eq!(
+            style("plain").width,
+            if step == 1 { Points(64.) } else { Auto }
+        );
+    }
+}
+
+#[test]
+fn optional_properties_check_the_payload_even_in_an_inactive_arm() {
+    for (value, id) in [
+        ("width=some(true)", "lower-attr-type"),
+        ("top=(on ? some(\"oops\") : none)", "lower-attr-value"),
+        ("opacity=some(\"0.5\")", "lower-attr-value"),
+        ("box-shadow=(true ? some(4) : none)", "lower-attr-type"),
+        ("box-shadow=n", "lower-attr-type"),
+        ("padding=some(s + \" \" + s)", "lower-css-shorthand"),
+        (
+            "class=Side padding=some(s + \" \" + s)",
+            "lower-css-shorthand",
+        ),
+    ] {
+        let styles = "style Side:\n  padding-left=10\n";
+        let source = page(styles, &format!("column {value}"), false).replace(
+            "  view:",
+            "  state n: number? = none\n  state s: string = \"4px\"\n  view:",
+        );
+        assert_eq!(contract::compile(&source).unwrap_err().id, id, "{value}");
+    }
+}
+
+#[test]
+fn an_absent_property_keeps_the_last_style_and_each_box_side() {
+    let source = r#"
+style Base:
+  width=120 padding-left=10
+style Wide:
+  width=170
+component App:
+  state n: number? = none
+  view:
+    column:
+      column style=[Base, Wide] width=n testId="list"
+      column class=Base padding=n testId="short"
+      column padding=(n ?? 12) padding-left=n testId="long"
+"#;
+    let (_, runner) = boot(source, EmptySource);
+    let node = |id| runner.kernel().node(view_id(&runner, id)).unwrap();
+    let points = exact_kernel_style::Dimension::Points;
+    assert_eq!(node("list").style.width, points(170.));
+    assert_eq!(node("short").style.padding_left, points(10.));
+    assert_eq!(node("long").style.padding_left, points(12.));
+}
+
+#[test]
+fn an_absent_shorthand_keeps_each_side_and_zero_is_a_value() {
+    use exact_kernel_style::Dimension::Points;
+
+    let source = r#"
+style Base:
+  width=120 padding=20 padding-left=10
+component App:
+  state n: number? = none
+  view:
+    column:
+      column class=Base padding=n testId="absent"
+      column class=Base width=some(0) padding=some(0) testId="zero"
+"#;
+    let (_, runner) = boot(source, EmptySource);
+    let read = |id| {
+        let style = &runner.kernel().node(view_id(&runner, id)).unwrap().style;
+        [
+            style.width.clone(),
+            style.padding_top.clone(),
+            style.padding_right.clone(),
+            style.padding_bottom.clone(),
+            style.padding_left.clone(),
+        ]
+    };
+    assert_eq!(read("absent"), [120., 20., 20., 20., 10.].map(Points));
+    assert_eq!(read("zero"), [0.; 5].map(Points));
+}
+
+/// A value that cannot be absent replaces the list's row, which leaves no trace in the plan.
+#[test]
+fn a_present_value_drops_the_row_of_a_conditional_style() {
+    for (name, arm, value) in [
+        (
+            "backgroundMaterial",
+            "\"regular\"",
+            "(on ? \"thick\" : \"thin\")",
+        ),
+        ("glassGroup", "8", "(on ? 4 : 12)"),
+        (
+            "buttonStyle",
+            "\"bordered\"",
+            "(on ? \"plain\" : \"glass\")",
+        ),
+        ("width", "170", "n"),
+        ("width", "170", "size(n)"),
+        ("width", "tint(\"50%\")", "size(n)"),
+        ("background-color", "tint(\"#ff0000\")", "colour"),
+    ] {
+        let tag = if name == "buttonStyle" {
+            "button \"b\""
+        } else {
+            "box"
+        };
+        let (params, arm, used) = match arm.strip_prefix("tint(") {
+            Some(arg) => ("(v: string)", "v", format!("Arm({arg}")),
+            None => ("", arm, "Arm".into()),
+        };
+        let plan = |attrs: &str| {
+            let source = format!(
+                r##"
+fn size(n: number) -> number = n + 1
+style Base:
+  height=40
+style Arm{params}:
+  {name}={arm}
+component App:
+  state on = false
+  state n: number = 90
+  state colour: string = "#0000ff"
+  action flip:
+    on = !on
+    n = 100
+    colour = "#00ff00"
+  view:
+    column:
+      {tag} {attrs} {name}={value}
+      button "Flip" press=flip
+"##
+            );
+            contract::compile(&source)
+                .unwrap_or_else(|e| panic!("{name}={value}: {} {}", e.id, e.message))
+                .encode()
+        };
+        let list = plan(&format!("style=[Base, on ? {used} : none]"));
+        assert!(list == plan("class=Base"), "{name}={value}");
+    }
+}
+
+/// Two reads of a computed prop share one evaluation, which wraps the whole value.
+#[test]
+fn a_shared_prop_overrides_a_conditional_style_only_when_present() {
+    let source = |own: &str, list: &str| {
+        format!(
+            r#"
+style Base:
+  width=120
+style Wide:
+  width=170
+component App:
+  state w: number? = none
+  state x = 0
+  state cond = true
+  action toggle:
+    w = w == none ? some(63) : none
+    x = 63
+  view:
+    column:
+      Panel(w=(w == none ? none : some((w ?? 0) + 1)), x=(x + 1), cond=cond)
+      button "Toggle" press=toggle testId="toggle"
+component Panel:
+  props:
+    w: number?
+    x: number
+    cond: bool
+  view:
+    column {list} width={own} testId="panel"
+"#
+        )
+    };
+    let list = "style=[Base, cond ? Wide : none]";
+    let widths = |own| {
+        let (_, mut runner) = boot(&source(own, list), EmptySource);
+        [0, 1, 2].map(|step| {
+            if step != 0 {
+                let toggle = view_id(&runner, "toggle");
+                runner.dispatch(toggle, super::Event::Press).unwrap();
+            }
+            let panel = view_id(&runner, "panel");
+            runner.kernel().node(panel).unwrap().style.width.clone()
+        })
+    };
+    let points = |all: [f32; 3]| all.map(exact_kernel_style::Dimension::Points);
+    assert_eq!(
+        widths("((w ?? 0) > 0 ? w : none)"),
+        points([170., 64., 170.])
+    );
+    assert_eq!(widths("(x > 1 ? x : 10)"), points([10., 64., 64.]));
+    let plan = |list| {
+        let source = source("(x > 1 ? x : 10)", list);
+        contract::compile(&source).unwrap().encode()
+    };
+    assert!(plan(list) == plan("class=Base"));
+}
+
+/// An optional family compiles as the `match` an author can write.
+#[test]
+fn an_absent_family_takes_the_class_family() {
+    let plan = |attrs: &str| {
+        let source = format!(
+            "style Mono:\n  font-family=\"Menlo\"\ncomponent App:\n  state family: string? = none\n  view:\n    column {attrs}\n"
+        );
+        contract::compile(&source).unwrap().encode()
+    };
+    let written = "font-family=(match family { case some(f) => f, case none => \"Menlo\" })";
+    assert!(plan("class=Mono font-family=family") == plan(&format!("class=Mono {written}")));
 }

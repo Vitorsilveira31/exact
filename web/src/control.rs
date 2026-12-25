@@ -1103,6 +1103,7 @@ impl Hooks {
             retired_events: self.retired_events,
             control_dispatch: self.event_dispatch(),
             ordered: !self.ordinary,
+            select: self.select,
             ..RowHooks::plain()
         };
         let textarea = pick(self.textarea, "if(name==='value'&&row.tag==='textarea'){if(fresh)node.defaultValue=value;continue;}");

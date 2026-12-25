@@ -83,6 +83,16 @@ component App:
       link "Next" href=path("read", next)
       button "Answer" press=answer
 ---
+== lower-button-stacks
+component App:
+  action send:
+    focus("x")
+  view:
+    button appearance="none" width="10rem" press=send:
+      svg width=20 height=20 viewBox="0 0 20 20":
+        circle cx=10 cy=10 r=8
+      text "Send times"
+---
 == lower-flex-on-block
 component App:
   view:

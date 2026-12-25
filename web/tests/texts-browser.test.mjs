@@ -1381,3 +1381,36 @@ test('vertical text matches the core fixture at one em per character', async () 
     await page.context().close();
   }
 });
+
+test('an open popover follows the document direction even with its own direction', async () => {
+  const app = localized('logical-area', {}, `component App:
+  action turn:
+    setLocale("ar")
+  view:
+    column align-items="center" padding=80:
+      button "Open" popovertarget="panel" width=80 height=40
+      column id="panel" popover="auto" direction="ltr" position-area="block-end span-inline-end" margin=0 width=180 height=80:
+        button "Turn" press=turn
+        text t("hi")
+`, greetings);
+  const server = publish(app, 'logical-area-site');
+  const page = await browser.newPage({ locale: 'en' });
+  try {
+    await page.goto(server.url.href);
+    const button = page.locator('[popovertarget]');
+    await button.click();
+    const anchor = await button.boundingBox();
+    const panel = page.locator(':popover-open');
+    const before = await panel.boundingBox();
+    expect(before.y).toBe(anchor.y + anchor.height);
+    expect(before.x).toBe(anchor.x);
+    await page.getByText('Turn').click();
+    await page.getByText('مرحبا').waitFor();
+    const after = await panel.boundingBox();
+    expect(after.y).toBe(before.y);
+    expect(after.x + after.width).toBe(anchor.x + anchor.width);
+  } finally {
+    await page.context().close();
+    server.stop(true);
+  }
+}, 60000);

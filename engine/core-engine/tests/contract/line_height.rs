@@ -1,5 +1,6 @@
-//! `lh` is the used line height of the element that a length is written on.
-use super::super::{find, host, present, Engine, Event, Snapshot, Verdict, VIEWPORT};
+//! `lh` is the used line height of the element that a length is written on. A line height in `em` or
+//! percent is a length of the element that states it, and a bare number is a multiple.
+use super::super::{find, host, present, receipt, Engine, Event, Snapshot, Verdict, VIEWPORT};
 
 const DEFINITIONS: &str = r#"component App
   state size = SIZE
@@ -189,4 +190,92 @@ fn a_host_reads_the_padding_that_a_line_gives() {
         let (face, _) = scene.row::<exact_scene::ButtonFace>(node).unwrap();
         assert_eq!((face.inset_left, face.flags & 15), (48., 8));
     }
+}
+
+/// Children inherit the length that `em` or a percentage makes of the font size, and a number as
+/// it is (CSS Inline 3 §4.2). The line heights are Chromium's.
+#[test]
+fn children_inherit_the_length_of_an_em_and_the_multiple_of_a_number() {
+    // The value and how state writes it. Then the line of the box, and those of a child of 40 px
+    // and of 10 px, with a box of 20 px and after it grows to 30 px.
+    let table = [
+        ("1.5", "n", [[30., 60., 15.], [45., 60., 15.]]),
+        ("\"1.5em\"", "`${n}em`", [[30.; 3], [45.; 3]]),
+        ("\"150%\"", "`${n * 100}%`", [[30.; 3], [45.; 3]]),
+        ("\"24px\"", "`${n * 16}px`", [[24.; 3], [24.; 3]]),
+    ];
+    for (literal, live, expected) in table {
+        for value in [literal, live] {
+            let source = format!(
+                r#"component App
+  state n = 1.5
+  state size = 20
+  action grow
+    size = 30
+  view
+    column font-size=size line-height={value}
+      view height="1lh" testId="own"
+      view height="1lh" font-size=40 testId="larger"
+      view height="1lh" font-size=10 testId="smaller"
+      button "Grow" testId="grow" press=grow
+"#
+            );
+            let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}"));
+            let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            for lines in expected {
+                // Lines in px stay as they are, and then there is no new frame.
+                if let Some(revision) = engine.take_revision().unwrap() {
+                    scene.apply(&revision).unwrap();
+                    engine.acknowledge(receipt(revision.header));
+                }
+                let heights = ["own", "larger", "smaller"].map(|id| {
+                    let node = find(&mut engine, id).unwrap();
+                    scene.item(node).unwrap().node.height
+                });
+                assert_eq!(heights, lines, "{value}");
+                let node = find(&mut engine, "grow").unwrap();
+                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+            }
+        }
+    }
+}
+
+/// The length follows the font size that a text style or the reader's text size gives.
+#[test]
+fn a_line_in_ems_follows_a_text_style_and_the_readers_text_size() {
+    let source = r#"component App
+  view
+    column
+      column line-height="1.5em"
+        view height="1lh" testId="body"
+        view height="1.5em" testId="body-size"
+      column font-size="-exact-title1" line-height="150%"
+        view height="1lh" testId="title"
+        view height="1.5em" testId="title-size"
+"#;
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let mut lines = |engine: &mut exact_core_engine::CoreEngine| {
+        present(engine, &mut scene);
+        let ids = ["body", "body-size", "title", "title-size"];
+        let [body, body_size, title, title_size] = ids.map(|id| {
+            let node = find(engine, id).unwrap();
+            scene.item(node).unwrap().node.height
+        });
+        assert_eq!([body, title], [body_size, title_size]);
+        [body, title]
+    };
+    let before = lines(&mut engine);
+    let larger = exact_engine_api::Viewport {
+        font: VIEWPORT.font * 2.,
+        ..VIEWPORT
+    };
+    assert_eq!(engine.resize(larger), Verdict::Accepted);
+    let after = lines(&mut engine);
+    assert!(before[0] < before[1] && before[0] < after[0] && before[1] < after[1]);
 }

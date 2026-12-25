@@ -1,6 +1,8 @@
 //! One actor per session and login (LLP 1192 D1, LLP 1209.001 D1).
 //! Only StatefulActor retains the live module between turns.
 
+pub mod http;
+
 use crate::{
     carrier::local::Host, turn_host, ArgsInput, CachedBytes, IbexAppCarrier, IbexEngine,
     LocalRequest, ModuleRef,
@@ -65,6 +67,12 @@ pub struct ActorTicket {
 #[derive(Debug)]
 pub struct ActorOperation(ActorInstance, u64);
 
+enum Input<'a> {
+    Start(&'a str, &'a [u8], &'a CallSignature),
+    Module,
+    Fetched(Box<dyn FnOnce(&mut Vm, &mut http::Exchange)>),
+}
+
 struct Pending {
     ticket: ActorTicket,
     source: String,
@@ -88,6 +96,7 @@ struct Realm {
     local: Option<Rc<RefCell<Host>>>,
     _binding: Option<turn_host::BoundCall>,
     pending: Vec<Pending>,
+    http: Option<Arc<std::sync::Mutex<http::Exchange>>>,
 }
 
 pub struct IbexActorRuntime {
@@ -98,6 +107,7 @@ pub struct IbexActorRuntime {
     engine: Option<IbexEngine>,
     realm: Option<Realm>,
     last_ticket: u64,
+    install_http: Option<http::Install>,
     replies: Vec<(ActorTicket, Reply)>,
     diagnostics: Diagnostics,
     allowed_origins: BTreeSet<Origin>,
@@ -135,6 +145,7 @@ impl IbexActorRuntime {
             engine: Some(engine),
             realm: None,
             last_ticket: 0,
+            install_http: None,
             replies: Vec::new(),
             diagnostics: Diagnostics::default(),
             allowed_origins: normalized_origins,
@@ -178,6 +189,7 @@ impl IbexActorRuntime {
             engine.release_idle_vm();
             engine.replace_retired_runtime();
             engine.turn_host = None;
+            engine.install_policy = None;
         }
     }
 
@@ -219,8 +231,17 @@ impl IbexActorRuntime {
         let read = fixed.clone();
         let state = engine.host_state.clone();
         let callbacks = crate::prelude_callbacks(state.clone(), grants, move || read.get());
+        let http = self
+            .install_http
+            .zip(carrier)
+            .and_then(|(install, app)| install(engine, app));
         let initial = engine.evaluate_fresh(verified.ibc, grants, state, callbacks)?;
-        let exports = engine.pooled_vm.as_mut().unwrap().push_root(initial);
+        let vm = engine.pooled_vm.as_mut().unwrap();
+        // Keep the fetch promise below the contiguous roots for pending calls.
+        if let Some(exchange) = &http {
+            exchange.lock().unwrap().open(vm);
+        }
+        let exports = vm.push_root(initial);
         self.realm = Some(Realm {
             module: module.cache_key(),
             exports,
@@ -229,6 +250,7 @@ impl IbexActorRuntime {
             local,
             _binding: binding,
             pending: Vec::new(),
+            http,
         });
         Ok(())
     }
@@ -286,7 +308,7 @@ impl IbexActorRuntime {
             source: source.into(),
             result: signature.result.clone(),
         });
-        self.run_local(source, Some((args, signature)));
+        self.run_local(Input::Start(source, args, signature));
         Ok(ticket)
     }
 
@@ -322,7 +344,7 @@ impl IbexActorRuntime {
         if host.borrow_mut().complete(*id, result).is_err() {
             return;
         }
-        self.run_local("__exactLocalPump", None);
+        self.run_local(Input::Module);
     }
 
     /// Keep the first 64 diagnostics within the console byte limit. Drop the
@@ -364,13 +386,13 @@ impl IbexActorRuntime {
         result
     }
 
-    fn run_local(&mut self, source: &str, call: Option<(&[u8], &CallSignature)>) {
+    fn run_local(&mut self, input: Input<'_>) {
         // Once a ticket is issued, even a trap is delivered through take_replies.
         let _ = self.guarded(|a| {
             let realm = a.realm.as_mut().unwrap();
             let host = realm.local.as_ref().unwrap();
             let engine = a.engine.as_mut().unwrap();
-            if call.is_none() {
+            if !matches!(input, Input::Start(..)) {
                 Self::resume(engine);
             }
             let mut turn = Turn {
@@ -380,7 +402,7 @@ impl IbexActorRuntime {
                 diagnostics: &mut a.diagnostics,
             };
             let base = realm.exports + 1;
-            if let Some((args, sig)) = call {
+            if let Input::Start(source, args, sig) = input {
                 let result = turn.invoke(realm.exports, source, ArgsInput::Bytes(args), Some(sig));
                 if let Err(fault) = result {
                     let i = realm.pending.len() - 1;
@@ -388,7 +410,18 @@ impl IbexActorRuntime {
                         .push(Pending::finish(&mut realm.pending, i, Err(fault))?);
                 }
             } else {
-                let pumped = Host::invoke(turn.vm, turn.config, realm.exports, source, 0..0);
+                let pumped = if let Input::Fetched(settle) = input {
+                    settle(turn.vm, &mut realm.http.as_ref().unwrap().lock().unwrap());
+                    Ok(crate::JsValue::UNDEFINED)
+                } else {
+                    Host::invoke(
+                        turn.vm,
+                        turn.config,
+                        realm.exports,
+                        "__exactLocalPump",
+                        0..0,
+                    )
+                };
                 if let Err(fault) = turn.drain(pumped) {
                     if fault.retires_vm() {
                         return Err(fault);
@@ -408,7 +441,14 @@ impl IbexActorRuntime {
                     .find(|i| !turn_host::promise_pending(turn.vm, turn.vm.root_at(base + i)));
                 let i = match ready {
                     Some(i) => i,
-                    None if !host.borrow().pending.is_empty() => break,
+                    None if !host.borrow().pending.is_empty()
+                        || realm
+                            .http
+                            .as_ref()
+                            .is_some_and(|h| h.lock().unwrap().pending()) =>
+                    {
+                        break
+                    }
                     // No provider can make progress. Reject the unsettled roots.
                     None => 0,
                 };

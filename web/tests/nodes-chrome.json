@@ -1,5 +1,5 @@
 {
- "$runtime": "function patch(parent,rows){const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;} for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);} else patch(node,row.children);node.onclick=row.press||null;if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);}/*head.patch-end*/}\n",
+ "$runtime": "function patch(parent,rows){const old=new Map(rows.map(row=>[row.key,0]));for(const node of [...parent.children])if(old.get(node.dataset.k)===0)old.set(node.dataset.k,node);else node.remove();let cursor=parent.firstElementChild;for(const row of rows){let node=old.get(row.key);old.delete(row.key);if(!node){node=row.ns?document.createElementNS(row.ns,row.tag):document.createElement(row.tag);node.dataset.k=row.key;}for(const [name,value] of Object.entries(row.attrs))if(value===null){node.removeAttribute(name);if(name==='muted')node.muted=false;}else if(node.getAttribute(name)!==String(value)){node.setAttribute(name,value);if(name==='muted')node.muted=true;}if(row.text!==undefined){if(node.textContent!==String(row.text))node.textContent=String(row.text);}else patch(node,row.children);node.onclick=row.press||null;if(node===cursor||node===cursor?.nextElementSibling)cursor=node.nextElementSibling;else parent.insertBefore(node,cursor);}/*head.patch-end*/}\n",
  "$refused": [
   {
    "kind": "NativeView",
@@ -483,7 +483,7 @@
   },
   {
    "property": "listRows",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "a browser has no list cell; the rows are drawn as authored"
   },
   {
    "property": "disabledStyled",
@@ -648,6 +648,10 @@
   {
    "property": "audiovisualBackgroundPlaybackPolicy",
    "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "accessibilityDefaultFocus",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],
  "View": {
@@ -3066,6 +3070,30 @@
   "generated": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-roledescription':\"a & \\u003c b\"},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-roledescription=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "anchorName=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-anchor=\"sample\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-anchor':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-anchor=\"sample\"></div></div>",
+  "same": true
+ },
+ "anchorName=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-anchor=\"a &amp; &lt; b\"></div></div>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-anchor':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-anchor=\"a &amp; &lt; b\"></div></div>",
+  "same": true
+ },
+ "positionAnchor=\"sample\"": {
+  "generated": "<div id=\"target\"><div data-exact-position=\"sample\"></div></div><script>{const root = document.currentScript.parentElement, row = '[data-exact-anchor-row]', restore = new WeakMap();const native = CSS.supports('anchor-name: --field') && CSS.supports('position-area: bottom');root.addEventListener('beforetoggle', event => {const node = event.target, name = node.dataset?.exactPosition;if (!name || event.newState !== 'open') return;restore.get(node)?.();const anchors = [...root.querySelectorAll('[data-exact-anchor]')].filter(a => a.dataset.exactAnchor === name);const own = node.closest(row);let scope = own, anchor;while (true) {anchor = anchors.findLast(a => a.closest(row) === scope);if (anchor || !scope) break;scope = scope.parentElement?.closest(row) ?? null;}const box = anchor?.getBoundingClientRect();if (!box || box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight ||!anchor.getClientRects().length || getComputedStyle(anchor).visibility !== 'visible') {anchor = event.source ?? [...root.querySelectorAll('[popovertarget]')].find(button => button.popoverTargetElement === node);node.style.setProperty('position-anchor', 'auto');} else node.style.removeProperty('position-anchor');if (!anchor || (native && scope === own && (!own || CSS.supports('anchor-scope: all')))) return;requestAnimationFrame(() => {if (!node.matches(':popover-open')) return;const rect = anchor.getBoundingClientRect(), css = getComputedStyle(node);const rtl = getComputedStyle(document.documentElement).direction === 'rtl';const [side, cross = ''] = css.getPropertyValue('--exact-area').trim().replace('block-start', 'top').replace('block-end', 'bottom').replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');if (!side || side === 'none') return;const saved = ['position', 'position-area', 'inset', 'margin'].map(key => [key, node.style.getPropertyValue(key)]);restore.set(node, () => {for (const [key, value] of saved) node.style.setProperty(key, value);restore.delete(node);});Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto', margin:'0'});const axis = (start, end, size, before, after) => {if (side === before || cross === before) return start - size;if (side === after || cross === after) return end;if (cross === 'span-' + before) return end - size;if (cross === 'span-' + after) return start;return (start + end - size) / 2;};node.style.left = axis(rect.left, rect.right, node.offsetWidth, 'left', 'right') + 'px';node.style.top = axis(rect.top, rect.bottom, node.offsetHeight, 'top', 'bottom') + 'px';});}, true);}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-position':\"sample\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-position=\"sample\"></div></div>",
+  "same": true
+ },
+ "positionAnchor=\"a & < b\"": {
+  "generated": "<div id=\"target\"><div data-exact-position=\"a &amp; &lt; b\"></div></div><script>{const root = document.currentScript.parentElement, row = '[data-exact-anchor-row]', restore = new WeakMap();const native = CSS.supports('anchor-name: --field') && CSS.supports('position-area: bottom');root.addEventListener('beforetoggle', event => {const node = event.target, name = node.dataset?.exactPosition;if (!name || event.newState !== 'open') return;restore.get(node)?.();const anchors = [...root.querySelectorAll('[data-exact-anchor]')].filter(a => a.dataset.exactAnchor === name);const own = node.closest(row);let scope = own, anchor;while (true) {anchor = anchors.findLast(a => a.closest(row) === scope);if (anchor || !scope) break;scope = scope.parentElement?.closest(row) ?? null;}const box = anchor?.getBoundingClientRect();if (!box || box.right <= 0 || box.left >= innerWidth || box.bottom <= 0 || box.top >= innerHeight ||!anchor.getClientRects().length || getComputedStyle(anchor).visibility !== 'visible') {anchor = event.source ?? [...root.querySelectorAll('[popovertarget]')].find(button => button.popoverTargetElement === node);node.style.setProperty('position-anchor', 'auto');} else node.style.removeProperty('position-anchor');if (!anchor || (native && scope === own && (!own || CSS.supports('anchor-scope: all')))) return;requestAnimationFrame(() => {if (!node.matches(':popover-open')) return;const rect = anchor.getBoundingClientRect(), css = getComputedStyle(node);const rtl = getComputedStyle(document.documentElement).direction === 'rtl';const [side, cross = ''] = css.getPropertyValue('--exact-area').trim().replace('block-start', 'top').replace('block-end', 'bottom').replace('inline-start', rtl ? 'right' : 'left').replace('inline-end', rtl ? 'left' : 'right').split(' ');if (!side || side === 'none') return;const saved = ['position', 'position-area', 'inset', 'margin'].map(key => [key, node.style.getPropertyValue(key)]);restore.set(node, () => {for (const [key, value] of saved) node.style.setProperty(key, value);restore.delete(node);});Object.assign(node.style, {position:'fixed', positionArea:'none', inset:'auto', margin:'0'});const axis = (start, end, size, before, after) => {if (side === before || cross === before) return start - size;if (side === after || cross === after) return end;if (cross === 'span-' + before) return end - size;if (cross === 'span-' + after) return start;return (start + end - size) / 2;};node.style.left = axis(rect.left, rect.right, node.offsetWidth, 'left', 'right') + 'px';node.style.top = axis(rect.top, rect.bottom, node.offsetHeight, 'top', 'bottom') + 'px';});}, true);}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-position':\"a & \\u003c b\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-position=\"a &amp; &lt; b\"></div></div>",
   "same": true
  }
 }

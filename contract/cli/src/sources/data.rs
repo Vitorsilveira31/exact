@@ -483,6 +483,117 @@ fn refused_on(
     })
 }
 
+/// One TypeScript file the data module reaches, kept for the `exact:secrets` checks.
+#[cfg(feature = "ts-imports")]
+struct Walked {
+    file: PathBuf,
+    text: String,
+    /// The first import of `exact:secrets` itself, also a dynamic one.
+    direct: Option<oxc_span::Span>,
+    /// Each local import specifier and the file it resolves to.
+    local: Vec<(String, PathBuf)>,
+}
+
+#[cfg(feature = "ts-imports")]
+fn with_program<T>(
+    file: &Path,
+    text: &str,
+    inspect: impl for<'a> FnOnce(&'a oxc_ast::ast::Program<'a>) -> T,
+) -> T {
+    let source =
+        oxc_span::SourceType::from_path(file).unwrap_or_else(|_| oxc_span::SourceType::ts());
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&arena, text, source).parse();
+    inspect(arena.alloc(parsed.program))
+}
+
+/// Check every literal name that reaches `exact:secrets`, directly or through a local
+/// module that forwards it, and refuse the import on a host that cannot load it.
+#[cfg(feature = "ts-imports")]
+fn secret_refusal(
+    walked: &[Walked],
+    lines: &[String],
+    reserved: &exact_js_admit::secrets::Reservations,
+    host: Option<&str>,
+) -> Option<crate::CompileError> {
+    use exact_js_admit::secrets::{self, Forwarded, Links};
+    // `exact:secrets` is module 0, and the file at `i` is module `i + 1`.
+    let numbers: BTreeMap<_, _> = (1..)
+        .zip(walked)
+        .map(|(number, w)| (w.file.as_path(), number))
+        .collect();
+    let files: Vec<BTreeMap<String, usize>> = walked
+        .iter()
+        .map(|w| {
+            let rows = w.local.iter();
+            rows.filter_map(|(spec, file)| Some((spec.clone(), *numbers.get(file.as_path())?)))
+                .collect()
+        })
+        .collect();
+    let mut modules = vec![Forwarded::new(); walked.len() + 1];
+    modules[0] = secrets::functions();
+    let reaches = |i: usize, modules: &[Forwarded]| {
+        let mut local = files[i].values();
+        walked[i].direct.is_some() || local.any(|&number| !modules[number].is_empty())
+    };
+    // Each round but the last finds another name that a module forwards.
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, w) in walked.iter().enumerate() {
+            if !reaches(i, &modules) {
+                continue;
+            }
+            let links = Links {
+                files: &files[i],
+                modules: &modules,
+            };
+            let names = with_program(&w.file, &w.text, |p| secrets::forwarded(p, &links));
+            for (name, value) in names {
+                modules[i + 1].entry(name).or_insert_with(|| {
+                    changed = true;
+                    value
+                });
+            }
+        }
+    }
+    let reached = walked.iter().enumerate();
+    let reached = reached.filter(|(i, _)| reaches(*i, &modules));
+    let calls = reached.flat_map(|(i, w)| {
+        let links = Links {
+            files: &files[i],
+            modules: &modules,
+        };
+        let calls = with_program(&w.file, &w.text, |p| secrets::calls(p, &links));
+        calls.into_iter().map(move |(name, at)| (name, (w, at)))
+    });
+    let site = walked.iter().find_map(|w| Some((w, w.direct?)))?;
+    let refuse = |id, message, (w, at): (&Walked, _)| {
+        let mut error = super::name_error(id, message, line_span(&w.text, at));
+        error.file = Some(w.file.clone().into());
+        error
+    };
+    if let Err(refusal) = reserved.admit(lines, site, calls) {
+        return Some(refuse(refusal.id, refusal.message, refusal.at));
+    }
+    let message = format!(
+        "{} cannot load `exact:secrets`. Remove the import from this target's entry.",
+        host?
+    );
+    Some(refuse("contract-module-target-unsupported", message, site))
+}
+
+/// A diagnostic marks one line, so a range that spans lines ends at the first line's end.
+#[cfg(feature = "ts-imports")]
+fn line_span(text: &str, at: oxc_span::Span) -> Span {
+    let before = &text[..at.start as usize];
+    let line = before.matches('\n').count() as u32 + 1;
+    let col = before.rsplit('\n').next().unwrap_or_default().len() as u32 + 1;
+    let marked = &text[at.start as usize..at.end as usize];
+    let width = marked.lines().next().unwrap_or_default().len() as u32;
+    Span::at(line, col, col + width, 0)
+}
+
 /// The package names TypeScript reached from `app.ts` through relative
 /// imports, by importing directory and name. App-owned type imports load
 /// the schema so their declarations can be checked without a provider.
@@ -501,6 +612,7 @@ fn imported(
     let mut asked = Vec::new();
     let mut seen = BTreeSet::new();
     let mut secret_lines = Vec::new();
+    let mut walked = Vec::<Walked>::new();
     let reserved = std::cell::LazyCell::new(|| Reservations {
         auth: manifest
             .and_then(|m| m.json["auth"]["secret"].as_str())
@@ -524,9 +636,9 @@ fn imported(
         };
         let dir = file.parent().unwrap_or(app);
         let mut own = Exports::default();
-        let mut refusal = None;
+        let mut direct = None;
         let imports = imports(&file, &text, &mut own.names, |program, site| {
-            if file == module && file.ends_with("app.ts") {
+            if file == module {
                 if let Ok(Some(mut export)) =
                     exact_js_admit::app_grant_export(program, &mut Default::default())
                 {
@@ -534,22 +646,9 @@ fn imported(
                     *grants = crate::grants::FetchGrants::read(export, &text);
                 }
             }
-            if let Some(site) = site {
-                refusal = reserved.admit(&secret_lines, program, site).err().or_else(|| {
-                    let host = target.or(loader.cx.page_target.as_deref())?;
-                    let why = format!("{host} cannot load `exact:secrets`. Remove the import from this target's entry.");
-                    Some(("contract-module-target-unsupported", why, site))
-                });
-            }
+            direct = site;
         });
-        if let Some((id, message, at)) = refusal {
-            let before = &text[..at.start as usize];
-            let line = before.matches('\n').count() as u32 + 1;
-            let col = before.rsplit('\n').next().unwrap().len() as u32 + 1;
-            let mut error = super::name_error(id, message, Span::at(line, col, col + at.size(), 0));
-            error.file = Some(file.into());
-            return Err(vec![error]);
-        }
+        let mut local = Vec::new();
         for (spec, bindings) in imports {
             if spec == "exact:http" {
                 if target == Some("android") {
@@ -567,6 +666,7 @@ fn imported(
                 let Some(target) = ts_file(&lexical(&dir.join(&spec))) else {
                     continue;
                 };
+                local.push((spec.clone(), target.clone()));
                 let read = bindings.names.into_iter().chain(bindings.members);
                 asked.extend(read.map(|name| (target.clone(), name)));
                 if bindings.star {
@@ -585,7 +685,19 @@ fn imported(
                 package.types.extend(bindings.types);
             }
         }
-        exports.insert(file, own);
+        exports.insert(file.clone(), own);
+        walked.push(Walked {
+            file,
+            text,
+            direct,
+            local,
+        });
+    }
+    if walked.iter().any(|w| w.direct.is_some()) {
+        let host = target.or(loader.cx.page_target.as_deref());
+        if let Some(error) = secret_refusal(&walked, &secret_lines, &reserved, host) {
+            return Err(vec![error]);
+        }
     }
     if exports.values().any(|own| !own.packages.is_empty()) {
         asked.extend(

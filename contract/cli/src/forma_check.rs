@@ -18,9 +18,11 @@
 //! targets. It also covers every entry in the app and each input package, including
 //! strings, assets, `.shells`, declarations, directories and links, except `.exact`,
 //! `target`, nested `node_modules` and `.git`. The worker compares fingerprints before
-//! and after its build, discarding a result whose inputs moved. Only completed verdicts
-//! are cached, so identical inputs are not rebuilt while cached. Closing drops queued
-//! work; a running build ends with the process and its result goes unread.
+//! and after its build, discarding a result whose inputs moved. It builds the Contract
+//! sources and the app's design from the bytes that it digested ([`held`]). Only
+//! completed verdicts are cached, so identical inputs are not rebuilt while cached.
+//! Closing drops queued work; a running build ends with the process and its result goes
+//! unread.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -171,11 +173,35 @@ pub(super) fn fingerprint_read(
     out
 }
 
+/// A session that holds the Contract sources and the app's design as `job`'s fingerprint names
+/// them, or `None` if a file moved. The build must not read these again: a file that changes and
+/// changes back while it runs can keep its length and time, and then the fingerprint after the
+/// build is the one before it.
+fn held(job: &Job) -> Option<contract::CompileSession> {
+    let mut session = contract::CompileSession::new();
+    let design = contract::design_path(&job.root).and_then(|path| path.canonicalize().ok());
+    let mut digests = Vec::new();
+    for path in &job.inputs {
+        let bytes = std::fs::read(path).ok();
+        digests.push(bytes.as_deref().map(super::digest).unwrap_or_default());
+        let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+            continue;
+        };
+        if path.extension().is_some_and(|e| e == "contract") {
+            session.set_contract_overlay(path, text);
+        } else if design.is_some() && path.canonicalize().ok() == design {
+            session.set_design_overlay(Some((path.clone(), text.into())));
+        }
+    }
+    let facts = super::walk::facts(&job.dir, &job.manifests);
+    (fingerprint_read(&job.dir, &job.inputs, &digests, &facts) == job.print).then_some(session)
+}
+
 /// Run `job`'s whole build, reading its fingerprint before and after.
 fn build(job: &Job) -> Outcome {
-    if fingerprint(&job.dir, &job.inputs, &job.manifests) != job.print {
+    let Some(mut session) = held(job) else {
         return Outcome::Lost;
-    }
+    };
     log("began");
     // A test's: each build waits, once its files were read, until the
     // file `EXACT_FORMA_CHECK_GATE` names is there, and takes it.
@@ -187,8 +213,10 @@ fn build(job: &Job) -> Outcome {
     }
     // A build that panics is one that failed: main's server, which built
     // in place, went down with it.
-    let built = std::panic::catch_unwind(|| contract::compile_path_all(&job.root, false).is_ok())
-        .unwrap_or(false);
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        session.compile_path_all(&job.root, false).is_ok()
+    }))
+    .unwrap_or(false);
     match fingerprint(&job.dir, &job.inputs, &job.manifests) == job.print {
         true => Outcome::Built(built),
         false => Outcome::Lost,
@@ -392,7 +420,7 @@ impl Checker {
 
 #[cfg(test)]
 mod tests {
-    use super::{fingerprint, Checker, Job};
+    use super::{fingerprint, held, Checker, Job};
     use std::path::{Path, PathBuf};
 
     /// An app whose whole build fails after its design (`broken`) or not.
@@ -471,6 +499,28 @@ mod tests {
             !settle(&mut c, &dir),
             "broken again: the newest build fails"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Files that change after a job was taken do not reach its build.
+    #[test]
+    fn a_build_reads_the_texts_that_its_job_names() {
+        let dir = app("held", true);
+        let job = job(&dir);
+        let mut session = held(&job).expect("nothing moved");
+        for (file, text) in [
+            ("app.forma", "forma t\n\ntheme\n  scale = 2\n"),
+            ("app.contract", "component App\n  view\n    button \"Go\"\n"),
+        ] {
+            let was = std::fs::read(dir.join(file)).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+            assert!(
+                session.compile_path_all(&job.root, false).is_err(),
+                "{file}"
+            );
+            assert!(held(&job).is_none(), "{file} moved");
+            std::fs::write(dir.join(file), was).unwrap();
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

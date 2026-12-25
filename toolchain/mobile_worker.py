@@ -74,7 +74,9 @@ def write_module(raw, proto, dest, meta):
             add_bytes(base, path.relative_to(raw).as_posix(), path.read_bytes())
         for path in sorted((raw / "META-INF/services").glob("*")):
             add_bytes(base, "root/" + path.relative_to(raw).as_posix(), path.read_bytes())
-        for lib in release.android_libraries(world, (raw / "assets/delivery.json").exists()).values():
+        libraries = [path.relative_to(raw).as_posix() for path in (raw / "lib").rglob("*.so")]
+        updates = (raw / "assets/delivery.json").exists()
+        for lib in release.android_libraries(world, updates, libraries).values():
             add_bytes(base, lib, (raw / lib).read_bytes())
             symbol = dest / release.symbol_path(lib)
             symbol.parent.mkdir(parents=True, exist_ok=True)
@@ -197,7 +199,7 @@ def ios_payload(app, work, dest, meta):
             add_bytes(z, path.relative_to(work).as_posix(), path.read_bytes(), os.access(path, os.X_OK))
 
 
-def archive_project(folder, info, meta):
+def archive_project(folder, info, meta, families):
     # Let Xcode produce its own archive and icon metadata. There is no sources or link phase.
     objects = {}
 
@@ -228,7 +230,8 @@ def archive_project(folder, info, meta):
                        ASSETCATALOG_COMPILER_APPICON_NAME="AppIcon",
                        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES=alternates,
                        IPHONEOS_DEPLOYMENT_TARGET=info["MinimumOSVersion"],
-                       TARGETED_DEVICE_FAMILY="1,2", SDKROOT="iphoneos", ARCHS="arm64",
+                       TARGETED_DEVICE_FAMILY=",".join(map(str, families)),
+                       SDKROOT="iphoneos", ARCHS="arm64",
                        ALWAYS_SEARCH_USER_PATHS="NO", SKIP_INSTALL="NO", STRIP_INSTALLED_PRODUCT="NO",
                        CODE_SIGNING_ALLOWED="NO", ENABLE_USER_SCRIPT_SANDBOXING="NO")
     target = add("PBXNativeTarget", name="App", productName=product, productReference=app,
@@ -261,10 +264,12 @@ def package_device(copied, symbols, work, dest, meta, icon, privacy):
     files = folder / "Files"
     shutil.copytree(copied, files)
     (files / "Info.plist").unlink()
-    info.pop("UIDeviceFamily", None)
-    info.setdefault("UISupportedInterfaceOrientations~ipad",
-                    ["UIInterfaceOrientation" + v for v in
-                     ("Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight")])
+    # Xcode writes this key itself, from the project's TARGETED_DEVICE_FAMILY.
+    families = info.pop("UIDeviceFamily")
+    if 2 in families:
+        info.setdefault("UISupportedInterfaceOrientations~ipad",
+                        ["UIInterfaceOrientation" + v for v in
+                         ("Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight")])
     (folder / "App.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(privacy, files / "PrivacyInfo.xcprivacy")
     catalog = folder / "Assets.xcassets"
@@ -280,13 +285,16 @@ def package_device(copied, symbols, work, dest, meta, icon, privacy):
     (catalog / "Contents.json").write_bytes(release.encode(header))
     (icons / "Contents.json").write_bytes(release.encode(dict(header, images=[
         dict(filename="Icon.png", idiom="universal", platform="ios", size="1024x1024")])))
-    project = archive_project(folder, info, meta)
+    project = archive_project(folder, info, meta, families)
     archive = dest / "App.xcarchive"
     subprocess.run(["xcodebuild", "-project", project, "-scheme", "App", "-configuration",
                     "Release", "-destination", "generic/platform=iOS", "-archivePath", archive,
                     "-derivedDataPath", work / "DerivedData", "-disableAutomaticPackageResolution",
                     "archive"], cwd=folder, stdout=sys.stderr, check=True)
     app = release.only(archive / "Products/Applications", "*.app")
+    archived = plistlib.loads((app / "Info.plist").read_bytes()).get("UIDeviceFamily", [])
+    check(set(archived) == set(families),
+          f"Xcode archived UIDeviceFamily {archived} for an app linked with {families}")
     for name, blob in release.inventory(files).items():
         check(release.sha(app / name) == blob["sha256"], f"Xcode changed {name}")
     shutil.copytree(symbols, archive / "dSYMs" / (app.name + ".dSYM"))

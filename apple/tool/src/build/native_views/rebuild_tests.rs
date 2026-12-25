@@ -96,3 +96,36 @@ module:
     let error = swift(&args).unwrap_err().to_string();
     assert!(error.contains("has no member 'spelling'"), "{error}");
 }
+
+#[test]
+fn a_provider_error_reads_as_places_in_the_app() {
+    let cwd = std::env::current_dir().unwrap();
+    let app = cwd.join("out/inputs");
+    let lock = app.join("modules/Package.resolved");
+    let far = app
+        .join("modules/dial/ios/Dial.swift")
+        .display()
+        .to_string();
+    let output = format!(
+        r#"compile Swift package LocalDial: xcrun swiftc -module-name LocalDial {far} refused (exit status: 1):
+
+{far}:3:9: warning: variable 'x' was never used
+{far}:7:14: error: cannot find 'nope' in scope
+ 5 |
+ 7 | print("a: error: b", nope)
+   |                      `- error: cannot find 'nope' in scope
+out/inputs/modules/dial/ios/Dial.swift:9:1: error: missing return
+/sdk/UIKit.swiftinterface:4:2: note: 'tint' declared here
+{far}:7:14: error: cannot find 'nope' in scope
+error: fatalError
+"#
+    );
+    assert_eq!(
+        swift_errors(output, &lock),
+        "modules/dial/ios/Dial.swift:7:14: error: cannot find 'nope' in scope\n\
+         modules/dial/ios/Dial.swift:9:1: error: missing return\n\
+         /sdk/UIKit.swiftinterface:4:2: note: 'tint' declared here"
+    );
+    let crash = "compile Swift package LocalDial: xcrun swiftc refused (signal: 11):\n";
+    assert_eq!(swift_errors(crash.into(), &lock), crash);
+}

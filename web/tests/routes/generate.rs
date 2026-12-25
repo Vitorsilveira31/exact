@@ -513,10 +513,14 @@ pub fn notes_cases() -> Vec<Case> {
     let pinned = json!({"op":"reply","ticket":2,"body":{"id":2,"title":"Two","pinned":true}});
     let saved = json!([reply(1),second,pinned,{"op":"edit","value":"Saved draft"},
         {"op":"save"},back,reply(3),reply(4),{"op":"press","id":"row-1"}]);
+    // The answer of a save comes while another note is open and loaded.
+    let saved_late = json!([reply(1),second,pinned,{"op":"edit","value":"Saved draft"},
+        {"op":"save"},back,{"op":"press","id":"row-1"},reply(4),reply(3),reply(5)]);
     vec![
         notes("notes-eleven", json!(eleven)),
         notes("notes-slice", json!(drive(rows, 0..18))),
         notes("notes-save-left", saved),
+        notes("notes-save-other", saved_late),
         notes(
             "notes-back-request",
             json!([reply(1), second, back, reply(2)]),

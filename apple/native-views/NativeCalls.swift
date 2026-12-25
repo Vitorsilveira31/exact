@@ -98,6 +98,7 @@ extension SessionView {
         success = true
       } catch {
         success = false
+        host.noteRefusal(session, context, target, error, live: live)
         // Only the adapter can supply a public message. Provider errors carry a category at most.
         switch error {
         case let refusal as _ExactUnsafeInteger:

@@ -799,6 +799,58 @@ component App:
 
 #[cfg(feature = "app-modules")]
 #[test]
+fn a_refresh_ends_the_shared_call_of_a_stream_as_it_starts_the_next() {
+    use exact_apple_session::app_modules::exact_app_modules_publish;
+    use exact_engine_api::{Acknowledgement, Deadlines, Verdict};
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use std::{cell::Cell, rc::Rc};
+
+    let source = r#"
+component App:
+  resource first = weight() as shape number else empty()
+  resource second = weight() as shape number else empty()
+  task later mount:
+    after(1000, again)
+  action again:
+    refresh second
+  view:
+    text `${first} ${second}`
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    let stream = r#"{"stream":{"kind":"latest-value"}}"#;
+    let name = ("scale", "local/scale");
+    plan.module(SourcesId(0), name, "weight", false, true, "", "", stream);
+    let mut session = worker_session(&plan.finish().unwrap().encode());
+    let clock = Rc::new(Cell::new(0.));
+    let read = clock.clone();
+    let engine = &mut session.engine().unwrap().engine;
+    let live = engine.live_clock(Box::new(move || read.get()));
+    assert_eq!(live, Verdict::Accepted);
+    let revision = session.take().unwrap();
+    assert!(session.acknowledge_revision(Acknowledgement {
+        session: revision.header.session,
+        revision: revision.header.revision,
+        generation: revision.header.generation,
+    }));
+    let weight = b"local/scale.weight".to_vec();
+    assert_eq!(native::take(&mut session), [(1, weight.clone())]);
+    let publish = |session: &mut _, ticket| {
+        let (body, mut take) = ("5", false);
+        let raw = native::raw(session);
+        unsafe { exact_app_modules_publish(raw, ticket, body.as_ptr(), body.len(), &mut take) }
+    };
+    // The timer runs before the sample, and the next take hears of its refresh.
+    clock.set(1500.);
+    assert!(publish(&mut session, 1));
+    let expected = [(1, b"cancelled".to_vec()), (2, weight)];
+    assert_eq!(native::take(&mut session), expected);
+    assert!(!publish(&mut session, 1));
+    assert!(publish(&mut session, 2));
+    assert_eq!(native::take(&mut session), []);
+}
+
+#[cfg(feature = "app-modules")]
+#[test]
 fn nested_imports_finish_while_the_scene_and_ordinary_replies_wait() {
     use exact_apple_session::{
         app_modules::{exact_app_modules_live, exact_app_modules_reply, exact_app_modules_settled},

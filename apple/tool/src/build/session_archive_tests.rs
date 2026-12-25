@@ -425,30 +425,48 @@ component App:
 
 #[test]
 fn ink_overflow_is_linked_only_when_lines_can_be_tight() {
-    for (style, expected) in [
-        ("letter-spacing=1", false),
-        (r#"line-height="normal""#, false),
-        ("line-height=1.2", false),
-        ("line-height=1.5", false),
-        (r#"line-height="1.5em""#, false),
-        ("line-height=1", true),
-        (r#"font-size=16 line-height="24px""#, false),
-        (r#"font-size=24 line-height="24px""#, true),
-        (r#"line-height="24px""#, true),
-        (r#"line-height=(tight ? 1.2 : 1.5)"#, false),
-        (r#"line-height=(tight ? 1 : 1.5)"#, true),
+    let text = |style: &str| format!("  view:\n    text \"gypsy\" {style}\n");
+    // A child inherits a length, whatever the child's own font size is.
+    let inside = |tag: &str, style: &str, child: &str| {
+        format!("  view:\n    {tag} {style}:\n      text \"gypsy\" {child}\n")
+    };
+    let view = |style: &str| inside("view", style, "font-size=40");
+    let run = |style: &str| inside("text", style, "font-size=40");
+    for (body, expected) in [
+        (text("letter-spacing=1"), false),
+        (text(r#"line-height="normal""#), false),
+        (text("line-height=1.2"), false),
+        (text("line-height=1.5"), false),
+        (text(r#"line-height="1.5em""#), false),
+        (text(r#"line-height="150%""#), false),
+        (text(r#"line-height="1em""#), true),
+        (text(r#"line-height="100%""#), true),
+        (text("line-height=1"), true),
+        (text(r#"font-size=16 line-height="24px""#), false),
+        (text(r#"font-size=24 line-height="24px""#), true),
+        (text(r#"line-height="24px""#), true),
+        (text("line-height=(tight ? 1.2 : 1.5)"), false),
+        (text("line-height=(tight ? 1 : 1.5)"), true),
+        (view("line-height=1.5"), false),
+        (view(r#"line-height="1.5em""#), true),
+        (run("line-height=1.5"), false),
+        (run(r#"line-height="1.5em""#), true),
+        (run(r#"line-height="150%""#), true),
+        (run(r#"font-size=16 line-height="24px""#), true),
+        (
+            inside("text", r#"line-height="1.5em""#, "font-weight=600"),
+            false,
+        ),
     ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state tight = true\n  view:\n    text \"gypsy\" {style}\n"
-        ))
-        .unwrap();
+        let plan =
+            contract::compile(&format!("component App:\n  state tight = true\n{body}")).unwrap();
         for reloadable in [false, true] {
             let mut sources = Vec::new();
             crate::build::swift_link::text_sources(&mut sources, true, true, &plan, reloadable);
             assert_eq!(
                 sources.iter().any(|p| p.ends_with("LineHeight.swift")),
                 expected || reloadable,
-                "{style}, reloadable={reloadable}"
+                "{body}, reloadable={reloadable}"
             );
         }
     }

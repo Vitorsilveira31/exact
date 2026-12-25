@@ -62,9 +62,12 @@ impl Locals {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Scope {
     Confined,
     Module,
+    /// An entry that no bundler gives its imports.
+    Standalone,
 }
 
 /// Escapes and concatenations can split any of the literal names.
@@ -88,12 +91,12 @@ pub(crate) fn parses_as_js_or_analyze_ts(src: &str) -> Option<Locals> {
     }
     drop(parsed);
     allocator.reset();
-    Some(analyze_typescript(src, &allocator))
+    Some(analyze_typescript(src, Scope::Module, &allocator))
 }
 
-pub(crate) fn analyze_typescript(src: &str, allocator: &Allocator) -> Locals {
+pub(crate) fn analyze_typescript(src: &str, scope: Scope, allocator: &Allocator) -> Locals {
     let parsed = Parser::new(allocator, src, SourceType::ts()).parse();
-    build_locals(src, Scope::Module, &parsed)
+    build_locals(src, scope, &parsed)
 }
 
 // Origin segments can be incomplete JavaScript. Require a complete parse
@@ -104,7 +107,7 @@ pub(crate) fn analyze(src: &str, scope: Scope) -> Locals {
     if !parsed.diagnostics.is_empty() && matches!(scope, Scope::Module) {
         drop(parsed);
         allocator.reset();
-        return analyze_typescript(src, &allocator);
+        return analyze_typescript(src, scope, &allocator);
     }
     build_locals(src, scope, &parsed)
 }
@@ -148,6 +151,12 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 AstKind::TSTypeAliasDeclaration(_) | AstKind::TSInterfaceDeclaration(_) => {
                     (node.span(), true)
                 }
+                AstKind::ImportDeclaration(d) if d.import_kind.is_type() => (d.span, true),
+                AstKind::ExportNamedDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ExportFromDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ExportAllDeclaration(d) if d.export_kind.is_type() => (d.span, true),
+                AstKind::ImportSpecifier(s) if s.import_kind.is_type() => (s.span, false),
+                AstKind::ExportSpecifier(s) if s.export_kind.is_type() => (s.span, false),
                 AstKind::TSTypeAnnotation(_)
                 | AstKind::TSTypeParameterDeclaration(_)
                 | AstKind::TSTypeParameterInstantiation(_) => (node.span(), false),
@@ -155,6 +164,13 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 AstKind::TSSatisfiesExpression(e) => suffix(e.expression.span()),
                 AstKind::TSTypeAssertion(e) => {
                     (Span::new(e.span.start, e.expression.span().start), false)
+                }
+                // The `!` of `let x!: T` stands before the annotation.
+                AstKind::VariableDeclarator(d) if d.definite => {
+                    let Some(annotation) = &d.type_annotation else {
+                        continue;
+                    };
+                    (Span::new(d.id.span().end, annotation.span.end), false)
                 }
                 // In `typeof x!.p`, the member still evaluates x.
                 AstKind::TSNonNullExpression(e) => suffix(e.expression.span()),
@@ -170,7 +186,8 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     let bound = |symbol: Option<SymbolId>, node: NodeId| {
         symbol.is_some_and(|symbol| {
             !typescript
-                || (runtime_binding(&built.semantic, symbol) && !in_merged(&built.semantic, node))
+                || (runtime_binding(&built.semantic, symbol, scope)
+                    && !in_merged(&built.semantic, node))
         })
     };
     for node in nodes.iter() {
@@ -251,6 +268,13 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
                 }
                 locals.methods.insert(id.span.start as usize);
                 id.span
+            }
+            // The module's own name for a value it exports.
+            AstKind::ImportSpecifier(spec)
+                if checked_name(&spec.imported.name())
+                    && spec.imported.span() != spec.local.span =>
+            {
+                spec.imported.span()
             }
             AstKind::ExportSpecifier(spec) if spec.exported.name() == "crypto" => {
                 spec.exported.span()
@@ -397,7 +421,7 @@ fn member_read(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
 
 /// Whether a TypeScript declaration still binds its name once types are erased.
 /// `declare`, types and overload signatures leave a read of the host global.
-fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId, scope: Scope) -> bool {
     let scopes = semantic.scoping();
     let flags = scopes.symbol_flags(symbol);
     let first = semantic.nodes().kind(scopes.symbol_declaration(symbol));
@@ -405,13 +429,24 @@ fn runtime_binding(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
     if flags.is_ambient() || matches!(first, AstKind::FormalParameter(p) if p.has_modifier()) {
         return false;
     }
-    let has_body = |kind| matches!(kind, AstKind::Function(f) if f.body.is_some());
+    // `import x = N.y` can name a type alone.
+    let imported = matches!(
+        first,
+        AstKind::ImportSpecifier(_)
+            | AstKind::ImportDefaultSpecifier(_)
+            | AstKind::ImportNamespaceSpecifier(_)
+    ) && !flags.contains(SymbolFlags::TypeImport);
     flags.intersects(SymbolFlags::Variable | SymbolFlags::Class)
-        || has_body(first)
-        || scopes
-            .symbol_redeclarations(symbol)
-            .iter()
-            .any(|again| has_body(semantic.nodes().kind(again.declaration)))
+        || has_body(semantic, symbol)
+        || imported && !matches!(scope, Scope::Standalone)
+}
+
+fn has_body(semantic: &Semantic<'_>, symbol: SymbolId) -> bool {
+    let scopes = semantic.scoping();
+    let again = scopes.symbol_redeclarations(symbol).iter();
+    std::iter::once(scopes.symbol_declaration(symbol))
+        .chain(again.map(|again| again.declaration))
+        .any(|id| matches!(semantic.nodes().kind(id), AstKind::Function(f) if f.body.is_some()))
 }
 
 /// A name in a namespace or enum body can be a member of another declaration
@@ -611,9 +646,11 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                 };
                 let reference = scopes.get_reference(reference);
                 if !reference.is_value()
-                    || reference
-                        .symbol_id()
-                        .is_some_and(|symbol| !scopes.symbol_flags(symbol).is_ambient())
+                    || reference.symbol_id().is_some_and(|symbol| {
+                        let flags = scopes.symbol_flags(symbol);
+                        // Overload signatures alone define nothing.
+                        !flags.is_ambient() && (!flags.is_function() || has_body(semantic, symbol))
+                    })
                 {
                     continue;
                 }

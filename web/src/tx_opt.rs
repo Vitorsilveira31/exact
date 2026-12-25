@@ -209,13 +209,14 @@ pub(crate) fn has_virtualized_list(plan: &Plan) -> bool {
     })
 }
 
-/// Both cold paths require a complete document with the ordinary row lifecycle.
+/// Both cold paths require a complete document with the ordinary row lifecycle. The document holds
+/// the values of its first mode, so a page whose mode can change compares every row with it.
 pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
     !plan.facts.route_options.client_shell
         && !crate::expr::dataset::has_custom_properties(plan)
         && !census.list_windows.enabled()
         && !has_virtualized_list(plan)
-        && !census.mode_children
+        && !crate::mode::retained(plan)
         && !plan.facts.drawings.enabled()
         && !plan.facts.worlds.enabled()
         && !plan.facts.modules.enabled()
@@ -248,9 +249,6 @@ pub(crate) fn keeps_static(plan: &Plan, census: &crate::census::Census) -> bool 
         && !crate::resource::range_rows::own_patch(plan)
         && cold_rows(plan, census)
         && cold_patch_eligible(plan, census)
-        && plan.view_nodes().all(|(id, _)| {
-            crate::mode::attached_children(plan, exact_plan::NodesId(id as u32)).is_empty()
-        })
 }
 
 /// True when node `id` in a cold `tx_split` document is a maximal static-pure subtree whose
@@ -943,13 +941,6 @@ fn mutation_handler(
     };
     format!("({key}{params})=>{{{body}}}")
 }
-
-pub(crate) const TX_NAV_HANDLER: &str = concat!(
-    "async handler(){const seq=++regionNavSeq;try{",
-    "await regionLoad(routeURL(destination).row.name);",
-    "event.signal.throwIfAborted();if(seq!==regionNavSeq)return;",
-    "traversing='link';try{routeInput(destination,owner);}finally{traversing=false;",
-);
 
 /// Emit `const sources=[...],resources=[...],mutations=[...` tables, applying
 /// sibling-mutation hoisting on eligible cold `tx_split` documents.

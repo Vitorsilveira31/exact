@@ -75,6 +75,31 @@ pub const STYLE_SHORTHANDS: &[&str] = &[
     "view-timeline",
 ];
 
+/// Props of an element that a style can hold. They have no absent value.
+pub const STYLE_PROPS: &[&str] = &[
+    "backgroundMaterial",
+    "buttonStyle",
+    "glassGroup",
+    "listStyle",
+];
+
+/// Whether `value` could be `none`, as far as its form tells.
+fn can_be_absent(value: &Expr) -> bool {
+    match value {
+        Expr::Str(..)
+        | Expr::Number(..)
+        | Expr::Bool(..)
+        | Expr::Template(..)
+        | Expr::Unary(..)
+        | Expr::Binary(..)
+        | Expr::Some(..) => false,
+        Expr::Ternary(_, yes, no, _) => can_be_absent(yes) || can_be_absent(no),
+        Expr::Match { some, none, .. } => can_be_absent(some) || can_be_absent(none),
+        Expr::Let { body, .. } => can_be_absent(body),
+        _ => true,
+    }
+}
+
 /// Whether a class's `row` holds in the arm of a conditional style that omits it: a literal of a
 /// property that no other attribute writes, in a form that every element takes in a condition.
 pub(super) fn outlives_condition(row: &Attr) -> bool {
@@ -267,8 +292,14 @@ fn expand_style_list_attrs(
     if let Some(cls) = static_class {
         out.push(cls);
     }
-    let merged = merge_attrs(&overrides, &explicit);
-    out.extend(merged);
+    // Types are not known yet. Where the element's own value can be absent, keep the list's
+    // row before it; lowering takes the last one present.
+    let kept = |row: &Attr| {
+        let own = explicit.iter().find(|a| a.name == row.name);
+        !STYLE_PROPS.contains(&row.name.as_str()) && own.is_some_and(|a| can_be_absent(&a.value))
+    };
+    out.extend(overrides.iter().filter(|row| kept(row)).cloned());
+    out.extend(merge_attrs(&overrides, &explicit));
     Ok(out)
 }
 

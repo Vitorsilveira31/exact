@@ -22,6 +22,8 @@ exact dev ios
 
 The first run can take several minutes to prepare the Simulator host. `exact dev ios` then boots a Simulator, installs the app and opens it, and relaunches it after each saved change. It also serves the web build at a local address, as `exact dev` does.
 
+The app it installs has its own bundle ID, `org.exact.skeleton.<app.id>.development.dev-interactive`. The line that starts with `exact dev (iOS): running` shows it. Use that ID, not the one in `app.json`, for commands such as `xcrun simctl terminate` and for tools that drive the Simulator.
+
 For a plain Swift provider in an [app-owned module](../../../@main/modules/AUTHORING.md), keep `exact dev ios` running. Changing a Contract label or event handler reuses the linked executable. Changing the Swift source links a new one. If you built the CLI from source, each invocation needs Git and the Exact checkout to prepare the module SDK.
 
 While it runs, press `I` to pick another Simulator, `l` to show the app's logs, `w` to open the web build and `q` to quit. The Simulator you pick is saved in `.exact/simulator` in the app's directory.
@@ -38,7 +40,7 @@ The development host cannot do everything a built app can. `exact dev ios` stops
 - `app.ts` in an app that has its own Swift or Rust module. Build a standalone app to run both. `exact check ios` warns about it.
 - Swift files outside a declared module.
 - `keychainGroups` or `associatedDomains` under `host.ios` in an app without its own Swift or Rust module. The error names the build to run instead.
-- `wakelock`, `scroll-start="end"`, collections or declared game worlds.
+- `wakelock`, `scroll-start="end"`, [declared sounds](../contract-grammar.md#theme-font-sound-and-other-resources), collections or declared game worlds.
 - Text styles that need the standalone text renderer, such as `text-wrap="balance"` and `shape-outside`. `exact check ios` warns about each one and gives its line, and `--strict` leaves the warnings out because a standalone app draws them. `overflow-wrap="anywhere"` works on a `text` that is not inside another `text` or a `button`.
 
 ### Build a standalone Simulator app
@@ -83,7 +85,7 @@ The privacy manifest, `PrivacyInfo.xcprivacy`, lists the data an app collects an
 
 | Build | Privacy manifest |
 | --- | --- |
-| `exact build ios` | Written for you. It declares no tracking and no collected data. An app with `persist` state also declares the file timestamp API, with reason `C617.1`. |
+| `exact build ios` | Written for you. It declares no tracking and no collected data. An app with `persist` state or `setLocale` also declares the file timestamp API, with reason `C617.1`. |
 | `exact-apple-tool` from a clone | None |
 | [An App Store package](../../../@main/toolchain/guides/store.md#prepare-on-a-mac) | With `mobile_worker.py ios`, supply the file with `--privacy`. With `ios-archive`, include it in the signed archive. |
 

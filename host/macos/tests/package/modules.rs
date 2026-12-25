@@ -68,6 +68,21 @@ fn selected_entities_outlive_their_rows() {
     );
 }
 
+#[test]
+#[ignore = "counts the observations of a Swift provider in an AppKit window"]
+fn readers_of_one_stream_share_an_observation() {
+    let ws = workspace_root();
+    let app = ws.join("apple/tool/tests/native_views/streams");
+    let steps = fs::read_to_string(app.join("steps.swift")).unwrap();
+    exercise_window(
+        &app,
+        &ws.join("target/macos-streams"),
+        "Streams",
+        &include_str!("StreamsWindow.swift").replace("STEPS", &steps),
+        true,
+    );
+}
+
 pub(super) fn check_app_modules(cache: &Path) {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

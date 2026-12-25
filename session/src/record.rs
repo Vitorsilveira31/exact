@@ -4,7 +4,7 @@
 use super::{Abandoned, Books, Entry, State};
 use crate::api::{Absent, Answer, Effects, Excluded, Noded, Op, Progress};
 use crate::api::{Cited, Commit, Handler, How, Input, Issued, Range, Recorded};
-use crate::api::{Refused, Requested, Settled, Stated, Why, Written};
+use crate::api::{Refused, Requested, Settled, Stated, Then, Why, Written};
 use crate::state::MountKey;
 use crate::{Provenance, Resolved};
 use exact_core_engine::{Declaration, Detail};
@@ -124,7 +124,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             input,
             arrival: None,
             handler: Handler::Absent,
-            repeated_control: false,
+            skipped_action: false,
             writes: vec![],
             issued: vec![],
             cancelled: vec![],
@@ -176,7 +176,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             input,
             arrival: turn.arrival,
             handler,
-            repeated_control: detail.repeated_control,
+            skipped_action: detail.skipped_action,
             writes: turn.writes.iter().enumerate().map(write).collect(),
             issued: turn.released.iter().filter_map(issued).collect(),
             cancelled: turn.cancelled.clone(),
@@ -331,9 +331,17 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                 return (Input::Deliver { ticket, reply }, handler);
             }
         };
-        let handler = detail.handler.clone().map_or(Handler::Absent, |name| {
-            let at = self.engine.declared(Declaration::Action, &name);
-            Handler::Action { name, at }
+        let placed = |name: &String| {
+            let at = self.engine.declared(Declaration::Action, name);
+            (name.clone(), at)
+        };
+        let handler = detail.handler.as_ref().map_or(Handler::Absent, |name| {
+            let (name, at) = placed(name);
+            let then = detail.change_handler.as_ref().map(|change| {
+                let (name, at) = placed(change);
+                Then { name, at }
+            });
+            Handler::Action { name, at, then }
         });
         (input, handler)
     }
@@ -612,30 +620,25 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
     fn state(&self, turns: &[Turn], path: &str) -> Result<Why, String> {
         let declared = self.engine.declared(Declaration::Slot, path);
         let (mut written, mut launched, mut earlier) = (None, None, Vec::new());
-        'turns: for (i, turn) in turns.iter().enumerate().rev() {
-            let mut detail = None;
-            for (k, w) in turn
-                .writes
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|(_, w)| w.slot == path)
-            {
-                let detail = detail
-                    .get_or_insert_with(|| self.engine.detail(turn.index).unwrap_or_default());
-                let Some(old) = detail.old.get(k).and_then(Option::as_ref) else {
-                    if written.is_none() {
-                        launched = Some(format!("{} at turn {}", w.value, turn.index));
-                        break 'turns;
-                    }
-                    continue;
-                };
-                let by = self.cite(i, turn, detail).0;
+        for (i, turn) in turns.iter().enumerate().rev() {
+            // A turn's last write of the path is the value it left.
+            let Some(k) = turn.writes.iter().rposition(|w| w.slot == path) else {
+                continue;
+            };
+            let w = &turn.writes[k];
+            let detail = self.engine.detail(turn.index).unwrap_or_default();
+            let Some(old) = detail.old.get(k).and_then(Option::as_ref) else {
                 if written.is_none() {
-                    written = Some((by, self.written(w, Some(old.clone()))));
-                } else {
-                    earlier.push(by);
+                    launched = Some(format!("{} at turn {}", w.value, turn.index));
+                    break;
                 }
+                continue;
+            };
+            let by = self.cite(i, turn, &detail).0;
+            if written.is_none() {
+                written = Some((by, self.written(w, Some(old.clone()))));
+            } else {
+                earlier.push(by);
             }
         }
         if written.is_none() && launched.is_none() && declared.is_none() {

@@ -1,7 +1,9 @@
 // Browser-only probes. The served publication is identical in both legs.
 function observe(seed, sites) {
-  const native = {turn, derived, kept, region, each, patch, scopeUse, scopeKeep, scopeCapture,
-    scopeCovered, scopePrune, scopeRetire, shapeSameInputs};
+  // A page that holds the elements that leave has its walk in `patchHeld`.
+  const held = typeof patchHeld !== 'undefined';
+  const native = {turn, derived, kept, region, each, patch: held ? patchHeld : patch, scopeUse, scopeKeep,
+    scopeCapture, scopeCovered, scopePrune, scopeRetire, shapeSameInputs};
   let active, cataloguePatch;
   const visit = name => { if (active) active.sites[name]++; };
   const count = name => (...args) => {
@@ -92,13 +94,15 @@ function observe(seed, sites) {
     let index = 0;
     return native.each(rows, (_, ...args) => key(visitRow(rows, index++), ...args), emit, site);
   };
-  patch = (parent, rows) => {
+  const walkRows = (parent, rows) => {
     visit('patch');
     const before = cataloguePatch;
     cataloguePatch = parent.getAttribute?.('data-testid') === 'catalogue' ? {parent, rows} : null;
     try { return native.patch(parent, rows); }
     finally { cataloguePatch = before; }
   };
+  if (held) patchHeld = walkRows;
+  else patch = walkRows;
 
   function recordBinding(id, key, inputs, compute, cache) {
     if (!active || !String(id).startsWith('binding:')) return compute;
@@ -273,7 +277,7 @@ export async function readCounts(page, {scriptId, scriptSource}, scopeBlocks = t
       sites['walk.' + name] = blockCount(fn, scriptSource, statement);
     }
   }
-  const patch = coverageFunction(functions, 'patch');
+  const patch = coverageFunction(functions, 'patchHeld') ?? coverageFunction(functions, 'patch');
   // Native DOMStringMap named setters have no prototype method to observe.
   const keys = patch ? blockCount(patch, scriptSource, '{node=document.createElement(row.tag);node.dataset.k=row.key;') : 0;
   const evaluations = Object.values(work.deriveSites);

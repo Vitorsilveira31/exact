@@ -374,7 +374,7 @@ fn build_snapshot(
         output,
         roots.as_ref(),
         &snapshot,
-        false,
+        native::Publication::Shared,
     )
 }
 
@@ -385,8 +385,9 @@ fn build_staged(
     output: &ToolOutput<'_>,
     roots: Option<&snapshot::PackageRoots>,
     snapshot: &snapshot::Snapshot,
-    confined: bool,
+    publication: native::Publication,
 ) -> Result<BuiltBundle, BuildError> {
+    let confined = publication == native::Publication::Stateless;
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let original = fs::read_to_string(&entry)?;
@@ -401,12 +402,19 @@ fn build_staged(
             skip_typecheck: true,
         });
     let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
+    let http = if publication == native::Publication::Actor {
+        concat!(
+            include_str!("exact-http-types.d.ts"),
+            include_str!("exact-http-actor.d.ts")
+        )
+    } else {
+        concat!(
+            include_str!("exact-http-types.d.ts"),
+            include_str!("exact-http.d.ts")
+        )
+    };
     for (used, name, declarations) in [
-        (
-            snapshot.work.http,
-            "exact-http.d.ts",
-            include_str!("exact-http.d.ts"),
-        ),
+        (snapshot.work.http, "exact-http.d.ts", http),
         (
             snapshot.work.secrets,
             "exact-secrets.d.ts",
@@ -485,9 +493,23 @@ pub fn compile_with_reservations(
         let arena = oxc_allocator::Allocator::default();
         let parsed =
             oxc_parser::Parser::new(&arena, &built.bundle_mjs, oxc_span::SourceType::mjs()).parse();
+        let links = secrets::Links {
+            files: &Default::default(),
+            modules: &[secrets::functions()],
+        };
         kept = reserved
-            .admit(lines, &parsed.program, Default::default())
-            .map_err(|(id, message, _)| BuildError::new(id, message))?;
+            .admit(
+                lines,
+                Default::default(),
+                secrets::calls(&parsed.program, &links),
+            )
+            .map_err(|refusal| {
+                let mut error = BuildError::new(refusal.id, refusal.message);
+                error.location = refusal
+                    .name
+                    .and_then(|name| built.bundle_mjs.secret_sites.get(&name).cloned());
+                error
+            })?;
     }
     if let Some(err) = &built.bundle_mjs.native_error {
         return Err(err.clone());

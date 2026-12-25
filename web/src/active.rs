@@ -1182,11 +1182,15 @@ pub(crate) fn keep_focused_row(
 
 /// A new key can replace a row even when the list itself is constant.
 pub(crate) fn focus_placement(plan: &Plan, embedded: bool) -> bool {
-    if plan.regions.is_empty() || !can_move_focus(plan, embedded) {
-        return false;
-    }
+    !plan.regions.is_empty()
+        && can_move_focus(plan, embedded)
+        && inputs_change(plan, placement(plan).collect())
+}
+
+/// Whether a turn or a reply can change what the inputs read.
+pub(crate) fn inputs_change(plan: &Plan, inputs: Vec<Code>) -> bool {
     let mut changes = false;
-    view_inputs(plan, placement(plan).collect(), false, |op, id| match op {
+    view_inputs(plan, inputs, false, |op, id| match op {
         Opcode::LoadSlot => changes |= !crate::bindings::fixed_slot(plan, id),
         op => changes |= reads_request_state(op),
     });

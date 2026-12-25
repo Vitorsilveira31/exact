@@ -1060,32 +1060,12 @@ where
             && queued.order == clock_arm::PostedOrder::Arrival
             && !self.plan.modules.is_empty()
         {
-            use exact_engine_api::ContentOwnerId;
-            match *input {
-                Event::Press { node } => self
-                    .node_generation(node)
-                    .map(|generation| ContentOwnerId { node, generation }),
-                #[cfg(exact_native)]
-                Event::Native {
-                    target,
-                    kind,
-                    ref value,
-                    ..
-                } if kind == exact_scene::NativeEvent::Submit
-                    || cfg!(exact_press_detail)
-                        && kind == exact_scene::NativeEvent::Activate
-                        && !value.is_empty() =>
-                {
-                    Some(ContentOwnerId {
-                        node: target.node,
-                        generation: target.generation,
-                    })
-                }
-                _ => None,
-            }
+            self.person_behind(input)
         } else {
             None
         };
+        #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+        let issuer = self.issuing_action(input);
         let mut writes = Vec::new();
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
@@ -1134,6 +1114,12 @@ where
             self.calls
                 .activated
                 .extend(turn.released.iter().map(|&ticket| (ticket, origin)));
+        }
+        #[cfg(all(exact_native, feature = "app-modules", exact_names_issuers))]
+        if let Some(name) = issuer.filter(|_| verdict == Verdict::Accepted) {
+            let released = &self.log.turns.last().expect("recorded input").released;
+            let named = released.iter().map(|&ticket| (ticket, name));
+            self.calls.issuers.extend(named);
         }
         #[cfg(exact_engine_development)]
         if let Some((input, old)) = dev_aimed {

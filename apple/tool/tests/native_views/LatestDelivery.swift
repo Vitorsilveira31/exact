@@ -10,6 +10,7 @@ import Foundation
 @MainActor
 func verifyLatestDelivery() async throws {
   await verifyIdleProvider()
+  await verifyFailingProvider()
   enum Outcome { case delivered, cancelled, invalid }
   for outcome in [Outcome.delivered, .cancelled, .invalid] {
     let context = ExactModuleContext()
@@ -87,6 +88,33 @@ func verifyLatestDelivery() async throws {
       let last = try result.get()
       precondition(rest == [1000] && published == [last] && last == Data("1000".utf8))
     }
+  }
+}
+
+/// The value that a frame still holds arrives before the error that ends the stream.
+@MainActor
+private func verifyFailingProvider() async {
+  struct Closed: Swift.Error {}
+  for values in [[], [1, 2]] {
+    let context = ExactModuleContext()
+    defer { context.close() }
+    let input = AsyncThrowingStream<Int, any Swift.Error> { samples in
+      for value in values { samples.yield(value) }
+      samples.finish(throwing: Closed())
+    }
+    var published: [Data] = []
+    do {
+      _ = try await ExactLatestSamples<Int>(context).observe(
+        input,
+        {
+          published.append($0)
+          return true
+        }
+      ) { try JSONEncoder().encode($0) }
+      fatalError("lost the provider's error")
+    } catch is Closed {
+    } catch { fatalError("\(error)") }
+    precondition(published == values.suffix(1).map { Data(String($0).utf8) })
   }
 }
 

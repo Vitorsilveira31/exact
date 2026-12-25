@@ -1,14 +1,12 @@
-//! Observe just the typed character in the foreground test window.
+//! Observe just the typed character in the focused test window.
 use super::send;
-use std::{
-    thread,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use windows::{
     core::Result,
     Win32::{
         Foundation::*,
         Graphics::{DirectWrite::*, Gdi::*},
+        System::Threading::GetCurrentThreadId,
         UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
@@ -88,35 +86,15 @@ impl Probe {
         Ok(Self { hwnd, origin, copy })
     }
 
-    fn read(&self, desktop: bool) -> Result<Vec<COLORREF>> {
+    /// The window's own surface. The test made the window on a private desktop.
+    fn read(&self) -> Result<Vec<COLORREF>> {
         unsafe {
-            let owner = GetAncestor(self.hwnd, GA_ROOT);
-            assert_eq!(GetForegroundWindow(), owner);
-            let mut at = self.origin;
-            if desktop {
-                ClientToScreen(self.hwnd, &mut at).ok()?;
-                // WindowFromPoint skips the STATIC window used for this field.
-                let root = GetDesktopWindow();
-                for x in [at.x, at.x + WIDTH - 1] {
-                    for y in [at.y, at.y + HEIGHT - 1] {
-                        let mut point = POINT { x, y };
-                        ScreenToClient(root, &mut point).ok()?;
-                        assert_eq!(
-                            ChildWindowFromPointEx(root, point, CWP_SKIPINVISIBLE),
-                            owner
-                        );
-                        if owner != self.hwnd {
-                            assert_eq!(WindowFromPoint(POINT { x, y }), self.hwnd);
-                        }
-                    }
-                }
-            }
-            let target = (!desktop).then_some(self.hwnd);
-            let src = GetDC(target);
+            let src = GetDC(Some(self.hwnd));
             assert!(!src.is_invalid());
             let dc = self.copy.GetMemoryDC();
-            let result = BitBlt(dc, 0, 0, WIDTH, HEIGHT, Some(src), at.x, at.y, SRCCOPY);
-            ReleaseDC(target, src);
+            let (x, y) = (self.origin.x, self.origin.y);
+            let result = BitBlt(dc, 0, 0, WIDTH, HEIGHT, Some(src), x, y, SRCCOPY);
+            ReleaseDC(Some(self.hwnd), src);
             result?;
             Ok((0..WIDTH * HEIGHT)
                 .map(|i| GetPixel(dc, i % WIDTH, i / WIDTH))
@@ -136,13 +114,13 @@ impl Expected {
             cbSize: size_of::<GUITHREADINFO>() as u32,
             ..Default::default()
         };
-        unsafe { GetGUIThreadInfo(0, &mut info)? };
+        unsafe { GetGUIThreadInfo(GetCurrentThreadId(), &mut info)? };
         assert_eq!(info.hwndCaret, probe.hwnd);
         let mut caret = info.rcCaret;
         caret.left -= probe.origin.x;
         caret.right -= probe.origin.x;
         Ok(Self {
-            ink: probe.read(false)?,
+            ink: probe.read()?,
             caret,
         })
     }
@@ -160,7 +138,7 @@ pub(super) struct LastInk(Probe, Expected);
 impl LastInk {
     pub(super) fn check(&self) -> Result<()> {
         assert!(
-            self.1.matches(&self.0.read(false)?),
+            self.1.matches(&self.0.read()?),
             "the reply erased the last character"
         );
         Ok(())
@@ -175,69 +153,31 @@ pub(super) fn exercise(
     mut verify: impl FnMut(char),
 ) -> Result<LastInk> {
     let probe = Probe::new(hwnd, rect)?;
-    let hz = unsafe {
-        let dc = GetDC(Some(hwnd));
-        assert!(!dc.is_invalid());
-        let hz = GetDeviceCaps(Some(dc), VREFRESH);
-        ReleaseDC(Some(hwnd), dc);
-        hz
-    };
-    assert!(hz > 1, "a display refresh rate is needed for paced input");
-    println!("Display refresh {hz} Hz");
     let mut expected = Vec::<Expected>::new();
     let mut samples = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     for round in 0..=50 {
         for (slot, ch) in ['a', 'é', '東', '🦊'].into_iter().enumerate() {
             select()?;
-            if round > 0 {
-                // Vary the injection time across the reported refresh period.
-                // Only the matching pixels below establish when the edit appeared.
-                let phase = (round * 17 + slot * 13) % 50;
-                thread::sleep(Duration::from_micros(
-                    1_000_000 * phase as u64 / (50 * hz as u64),
-                ));
-            }
-            let start = Instant::now();
             let first = write(ch)?;
             unsafe { GdiFlush().ok()? };
-            let local = Instant::now();
+            let local = first.elapsed();
             if round == 0 {
                 let new = Expected::read(&probe)?;
                 for other in &expected {
                     assert!(!new.matches(&other.ink) && !other.matches(&new.ink));
                 }
                 expected.push(new);
+            } else {
+                samples[slot].push(local);
             }
-            let mut reads = 0;
-            loop {
-                reads += 1;
-                if expected[slot].matches(&probe.read(true)?) {
-                    break;
-                }
-                assert!(
-                    start.elapsed() < Duration::from_secs(2),
-                    "desktop still missing {ch}"
-                );
-            }
-            if round > 0 {
-                samples[slot].push((local - first, local - start, start.elapsed(), reads));
-            }
+            assert!(expected[slot].matches(&probe.read()?), "missing {ch}");
             verify(ch);
         }
     }
-    for (name, times) in ["ASCII", "accent", "CJK", "emoji"].into_iter().zip(samples) {
-        let percentile = |read: fn(&(Duration, Duration, Duration, usize)) -> Duration, index| {
-            let mut v: Vec<_> = times.iter().map(read).collect();
-            v.sort_unstable();
-            v[index]
-        };
-        let dispatch = percentile(|s| s.0, 47);
-        let flush = percentile(|s| s.1, 47);
-        let median = percentile(|s| s.2, 24);
-        let tail = percentile(|s| s.2, 47);
-        let max = percentile(|s| s.2, 49);
-        let reads = times.iter().map(|s| s.3).sum::<usize>();
-        println!("{name} n=50 character to flush p95 {dispatch:?}, input to flush p95 {flush:?}, input to desktop p50 {median:?} p95 {tail:?} max {max:?}, reads {reads}");
+    for (name, mut times) in ["ASCII", "accent", "CJK", "emoji"].into_iter().zip(samples) {
+        times.sort_unstable();
+        let (median, tail, max) = (times[24], times[47], times[49]);
+        println!("{name} n=50 character to flush p50 {median:?} p95 {tail:?} max {max:?}");
     }
     Ok(LastInk(probe, expected.pop().unwrap()))
 }

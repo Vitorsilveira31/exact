@@ -171,8 +171,7 @@ public final class ExactSDKHost {
   }
 
   fileprivate func reservePresenter(_ call: CallContext) throws -> (ExactPresenter, () -> Void) {
-    let inactive = ModuleCallError.declaredRefusal(
-      reason: "Presentation needs a live foreground user action")
+    let inactive = ModuleCallError.presentationRefused
     guard call.userActivation, call.foreground, let anchor else { throw inactive }
     #if os(macOS)
       guard let window = anchor.window else { throw inactive }

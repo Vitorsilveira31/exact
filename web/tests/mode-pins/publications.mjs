@@ -12,7 +12,9 @@ export function modePublications(prebuilt) {
     async fetch(request) {
       const { pathname: path, searchParams } = new URL(request.url);
       if (path === '/away') return new Response('<link rel="icon" href="data:,">Left the app', { headers: { 'content-type': 'text/html' } });
-      const fixture = searchParams.get('fixture') ?? request.headers.get('x-mode-fixture') ?? '';
+      // A page asks for its scripts from the root. Its address names the fixture.
+      const from = new URL(request.headers.get('referer') ?? request.url).searchParams;
+      const fixture = searchParams.get('fixture') ?? request.headers.get('x-mode-fixture') ?? from.get('fixture') ?? '';
       const entry = join(directory, fixture, path);
       const asset = Bun.file(entry);
       const file = !path.endsWith('/') && await asset.exists() ? asset : Bun.file(join(entry, 'index.html'));

@@ -168,9 +168,9 @@ html: 'web/index.html',
 files: ['web/theme.css', 'web/app.mjs', 'web/extra.js'],
 ```
 
-Paths start beside `page.mjs`. The build copies each file to the same relative
-path in the output directory and counts its bytes toward the page's size
-limit. Here `index.html` links to `./web/theme.css` and loads `./web/app.mjs`,
+Paths start beside `page.mjs`, and a leading `./` is optional. The build copies
+each file to the same relative path in the output directory and counts its
+bytes toward the page's size limit. Here `index.html` links to `./web/theme.css` and loads `./web/app.mjs`,
 which imports `./extra.js`. To check the list, serve only the output directory
 and open the page.
 

@@ -343,6 +343,8 @@ pub struct UseDecl {
     pub names: Vec<UseName>,
     /// The file, relative to this one.
     pub path: String,
+    /// `by platform`: a target's own sibling of the file replaces it (LLP 1091).
+    pub by_platform: bool,
     /// Where.
     pub span: Span,
 }

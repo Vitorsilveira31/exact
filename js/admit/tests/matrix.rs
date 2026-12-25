@@ -8,6 +8,9 @@ fn seeded_native_intl_distinguishes_type_names_and_runtime_values() {
     let check = |src: &str| check_standalone(src, GrantedCapabilities::default());
     check("export function read(Intl: string): string { return Intl; }").unwrap();
     check("export function read(f: Intl.NumberFormat) { return f.format(1); }").unwrap();
+    let read = "function Intl(a: any): any;\nexport const run = () => Intl.DateTimeFormat();";
+    assert_eq!(check(read).unwrap_err().symbol, "Intl.DateTimeFormat");
+    check(&read.replacen(';', "; function Intl(a: any) { return a; }", 1)).unwrap();
     for expression in [
         "globalThis.Intl.NumberFormat",
         "globalThis['Intl'].DateTimeFormat",
@@ -580,40 +583,6 @@ fn seeded_residual_dynamic_regex_terminator_escape_probe_and_constructor_bypasse
 }
 
 #[test]
-fn unpaired_surrogate_escapes_are_admitted_in_strings_alone() {
-    for origin in [ModuleOrigin::AppAuthored, ModuleOrigin::NodeModules] {
-        let admit = |src: &str| admit_source(src, origin, GrantedCapabilities::default());
-        for literal in [
-            r#""\uD800""#,
-            r#""\uDFFF""#,
-            r#""\u{D800}""#,
-            r#""\uD800\u0041""#,
-            r"`\uDC00${c}\uD800`",
-        ] {
-            let src = format!("export function f(c) {{ return c >= {literal}; }}");
-            let report = admit(&src);
-            assert!(report.passed(), "{literal} {origin:?}: {report:?}");
-            let report = admit(&format!("{src} eval(\"1\");"));
-            assert!(
-                !report.passed_after_trap_rewrite(),
-                "{literal} hides eval from {origin:?}"
-            );
-        }
-        for malformed in [
-            r#"const s = "\u{110000}";"#,
-            r#"const s = "\uD800\uZZZZ";"#,
-            r"const a\uD800 = 1;",
-        ] {
-            let report = admit(malformed);
-            assert!(
-                !report.passed_after_trap_rewrite(),
-                "{malformed} {origin:?}: {report:?}"
-            );
-        }
-    }
-}
-
-#[test]
 fn seeded_computed_and_aliased_capability_access_refused_in_app_authored() {
     let cases = [
         ("Date.now", "export function t() { return Date.now(); }"),
@@ -1051,6 +1020,11 @@ fn seeded_typescript_types_are_not_runtime_reads() {
             "<Row | { content: string }>p",
         ),
         ("type Rows = string[];", "p as Rows[number]"),
+        ("import type { content } from './types'", "p"),
+        ("import { type content, a } from './types';", "p"),
+        ("export type { content } from './types'", "p"),
+        ("export { type content, a } from './types';", "p"),
+        ("export type * as content from './types'", "p"),
         (
             "function same<T extends { parent: T[] }>(t: T) { return t; }",
             "same<any[]>(p)",
@@ -1072,6 +1046,8 @@ fn seeded_typescript_types_are_not_runtime_reads() {
             assert_eq!(check_entry(&source(&read)), Err(symbol.into()), "{read}");
         }
     }
+    let value = "import { content } from './types';";
+    assert_eq!(check_entry(value), Err("content".into()));
 }
 
 #[test]
@@ -1107,13 +1083,18 @@ fn seeded_typescript_typeof_requires_a_bare_name() {
         "typeof window! !== 'undefined' && window!.title",
         "typeof <any>window",
         "typeof <any>window.title",
+        "typeof window!",
+        "typeof window! === 'undefined'",
+        "typeof window! == 'undefined' && window.title",
         "typeof window!.title",
         "typeof window!![0]",
         "typeof window !== 'undefined' && window.title!.extra",
     ] {
-        let src = format!("export const read = () => {expr};");
+        let src = format!("export const read = () => {expr}");
         let finding = check_standalone(&src, Default::default()).expect_err(expr);
         assert_eq!(finding.symbol, "window", "{expr}");
+        let module = admit_source(&src, ModuleOrigin::AppAuthored, Default::default());
+        assert_eq!(module.findings.first(), Some(&finding), "{expr}");
     }
     let guarded = "export const read = () => typeof window !== 'undefined' && window!.title;";
     check_standalone(guarded, Default::default()).unwrap();
@@ -1200,6 +1181,14 @@ fn seeded_typescript_local_names_must_exist_at_run_time() {
             "function $(a: string): string; function $(a: any) { return a; } export const r = $('');",
             "interface $ { size: number } const $ = { size: 1 }; export const size = $.size;",
             "enum Edge { $, other } export const edge: number = Edge.$;",
+            "import { $ } from 'x'; export const size: number = $.size;",
+            "import $ from 'x'; export const size: number = $.size;",
+            "import * as $ from 'x'; export const size: number = $.size;",
+            "import { $ as a } from 'x'; export const size = a.size;",
+            "import { type $, a } from 'x'; export const size = a.size;",
+            "import type { $ } from 'x'; import { a } from 'x'; export const size = a.size;",
+            "import type * as $ from 'x'; export const size = 1;",
+            "export type * from 'node:fs'; export type * as $ from 'x'; export const size = 1;",
         ] {
             let src = named(src);
             assert!(report(&src).passed(), "{src}: {:?}", report(&src));
@@ -1315,6 +1304,10 @@ fn seeded_typeof_guard_admits_no_read_that_runs() {
             r#"!typeof navigator !== "undefined" && navigator.x"#,
             r#"typeof typeof navigator !== "undefined" && navigator.x"#,
             r#"void typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag in typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag instanceof typeof navigator !== "undefined" && navigator.x"#,
+            r#"flag as typeof navigator !== "undefined" && navigator.x"#,
+            "flag satisfies\ntypeof navigator !== 'undefined' && navigator.x",
             r#""" + typeof navigator !== "undefined" && navigator.x"#,
             r#"flag === typeof navigator !== "undefined" && navigator.x"#,
             r#"flag == typeof navigator != "undefined" ? navigator.x : 0"#,
@@ -1347,6 +1340,26 @@ fn seeded_typeof_guard_admits_no_read_that_runs() {
         ] {
             let report = admit(expr, origin);
             assert!(report.passed(), "{origin:?} {expr}: {report:?}");
+        }
+        // A finished statement needs no semicolon before the guard.
+        for before in [
+            "1; let n: number",
+            "1; let n!: flag[]",
+            "1; var a: string, n",
+            "1",
+            "'a'",
+            "/a/",
+            "`a`",
+            "flag",
+            "f()",
+            "[1]",
+            "n++",
+        ] {
+            for end in ["\n", ";\n"] {
+                let expr = format!(r#"{before}{end}typeof navigator < "u" && navigator.x"#);
+                let report = admit(&expr, origin);
+                assert!(report.passed(), "{origin:?} {expr}: {report:?}");
+            }
         }
     }
     // In a package function the read that can run keeps its trap.

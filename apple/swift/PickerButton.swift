@@ -36,7 +36,8 @@ class ScenePickerButton: UIButton {
     else { return false }
     // Queue the entire selection before either action can redraw.
     let runs = events.count { host.postNativeInput(target, $0, value: payload) }
-    for _ in 0..<runs { host.runPosted(shown: true) }
+    let chosen = events.contains(.controlchange)
+    for _ in 0..<runs { host.runPosted(shown: true, activation: chosen) }
     return runs > 0
   }
 }

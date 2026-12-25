@@ -35,12 +35,18 @@ final class Snapshot {
   func place(_ id: UInt32) -> Int { Int(id) }
   var height: CGFloat = 0
   func node(_ id: UInt32) -> Node? {
-    Node(
-      flags: id == 1 ? SceneFlag.scrolls | SceneFlag.scrollCompletion : 0,
-      frame: CGRect(x: 0, y: height, width: 1, height: 0))
+    switch id {
+    case 1:
+      Node(
+        flags: SceneFlag.scrolls | SceneFlag.scrollCompletion,
+        frame: CGRect(x: 0, y: 300, width: 200, height: 300))
+    case 2: Node(flags: 0, frame: CGRect(x: 0, y: height, width: 1, height: 0))
+    default: Node(flags: SceneFlag.scrolls, frame: CGRect(x: 0, y: 0, width: 200, height: 600))
+    }
   }
   func inert(_ id: UInt32) -> Bool { false }
-  func parent(_ id: UInt32) -> Int { id == 2 ? 1 : -1 }
+  var paged = false
+  func parent(_ id: UInt32) -> Int { id == 2 ? 1 : id == 1 && paged ? 3 : -1 }
 }
 
 func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
@@ -75,6 +81,13 @@ private final class Transcript: CompletionScroll {
   override var isTracking: Bool { holding }
   override var isDragging: Bool { panning }
   override var isDecelerating: Bool { coasting }
+}
+
+private final class Page: UIScrollView {
+  var animatedTarget: CGPoint?
+  override func setContentOffset(_ offset: CGPoint, animated: Bool) {
+    animatedTarget = offset
+  }
 }
 
 @main struct GrowingEnd {
@@ -128,8 +141,23 @@ private final class Transcript: CompletionScroll {
     scroll.delegate?.scrollViewWillBeginDragging?(scroll)
     precondition(!endRevealActive(scroll), "drag left the reveal active")
     scroll.contentOffset.y = 1800
+    scroll.animatedTarget = nil
     grow(2320)
+    precondition(scroll.animatedTarget == nil, "a smooth reveal ran against the finger")
     frame()
+    let page = Page(frame: CGRect(x: 0, y: 0, width: 200, height: 600))
+    page.contentInsetAdjustmentBehavior = .never
+    page.contentSize = CGSize(width: 200, height: 2000)
+    window.addSubview(page)
+    host.views[3] = page
+    host.snapshot?.paged = true
+    host.revealElement([(46, 2)])
+    precondition(page.animatedTarget == nil, "the drag of the list moved its page")
+    host.snapshot?.paged = false
+    page.removeFromSuperview()
+    host.revealElement([(45, 2)])
+    precondition(scroll.animatedTarget != nil, "the drag lost a reveal of another place")
+    scroll.setContentOffset(CGPoint(x: 0, y: 1800), animated: false)
     scroll.panning = false
     scroll.coasting = true
     grow(2340)
@@ -139,9 +167,11 @@ private final class Transcript: CompletionScroll {
     precondition(scroll.contentOffset.y == 1800, "growth pulled the reader back")
 
     scroll.coasting = true
+    scroll.panning = true
     scroll.animatedTarget = nil
     host.revealElement([(46, 2)])
     precondition(scroll.animatedTarget?.y == 2050, "lost a jump during deceleration")
+    scroll.panning = false
     scroll.coasting = false
     scroll.setContentOffset(CGPoint(x: 0, y: 2050), animated: false)
     scroll.panning = true

@@ -38,6 +38,8 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
     else { return }
     let target = ExactSceneTarget(
       revision: scene.header.revision, node: nodeId, generation: generation)
-    if postAppText(session, target, value, scene) { host.take() }
+    guard postAppText(session, target, value, scene) else { return }
+    activateNativeModules(host)
+    host.take()
   }
 }

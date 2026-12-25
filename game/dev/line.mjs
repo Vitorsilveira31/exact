@@ -55,7 +55,7 @@ export function engineState(engine) {
 }
 
 const toml = file => Bun.TOML.parse(readFileSync(file, 'utf8'));
-const within = (root, path) => { const to = relative(root, path); return !!to && to !== '..' && !to.startsWith(`..${sep}`) && !isAbsolute(to); };
+export const within = (root, path) => { const to = relative(root, path); return !!to && to !== '..' && !to.startsWith(`..${sep}`) && !isAbsolute(to); };
 
 /** A game's directory as its manifest states it: a workspace of its own with an engine line,
  * or a member of the engine workspace it is in, whose engine is its checkout. */

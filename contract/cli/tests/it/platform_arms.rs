@@ -29,6 +29,32 @@ fn texts(plan: &Plan) -> Vec<&str> {
         .collect()
 }
 
+/// `exact check` for a host compiles twice: here for no host, then its admission for the host.
+#[test]
+fn a_check_leaves_the_compile_for_its_host_to_the_admission() {
+    let source = "type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state all = false
+  action toggle:
+    all = !all
+  view:
+    column:
+      if page.platform == \"android\":
+        input id=\"q\" type=\"search\" aria-label=\"Find\"
+        button \"All\" aria-pressed=all aria-controls=\"q\" toolbarPlacement=\"search\" press=toggle
+";
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source);
+    let report = session.check_path_source_for_target(path, source, Some("android"));
+    assert!(report.ok, "{:?}", report.diagnostics);
+    let admitted = session.check_target(path, Some("android"), &mut Default::default());
+    let errors = admitted.err().expect("Android has no search placement");
+    assert_eq!((errors.len(), errors[0].span.line), (1, 12), "{errors:?}");
+}
+
 #[test]
 fn an_admission_reuses_only_the_program_that_was_just_checked() {
     let dir = std::env::temp_dir().join(format!("exact-platform-arms-{}", std::process::id()));

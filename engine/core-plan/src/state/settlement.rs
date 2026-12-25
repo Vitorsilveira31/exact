@@ -197,10 +197,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         #[cfg(feature = "app-modules")] sample: Option<(usize, data::Sample)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let (state, font) = self.state.parts_mut().ok_or(ActionError::MissingRouter)?;
-        #[cfg(exact_localized)]
+        #[cfg(exact_locale_choice)]
         let mut previous_locale = None;
-        #[cfg(exact_localized)]
-        let mut locale_override = None;
+        #[cfg(exact_locale_choice)]
+        let mut locale_choice = None;
         let mut next_size = None;
         let paint_rows = self.styles.as_ref().and_then(|s| s.paint());
         let refused_style = crate::field::RefusedStyle::default();
@@ -280,8 +280,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 sends,
                 mut commands,
                 head,
-                #[cfg(exact_localized)]
-                    locale_override: choice,
+                #[cfg(exact_locale_choice)]
+                    locale_choice: choice,
                 did_reset: action_did_reset,
             } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(not(exact_core_no_std))]
@@ -370,9 +370,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 (link.operations.windows)(routes, &mut commands)
                     .map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             }
-            #[cfg(exact_localized)]
+            #[cfg(exact_locale_choice)]
             if choice.is_some() {
-                locale_override = choice;
+                locale_choice = choice;
                 if DATA {
                     previous_locale = locale::project(&self.plan, state, &writes, &mut demands);
                 }
@@ -1122,7 +1122,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let (Some(rows), Some(data)) = (mutation_rows, state.data.as_mut()) {
                 data.truncate_mutations(rows);
             }
-            #[cfg(exact_localized)]
+            #[cfg(exact_locale_choice)]
             if let (Some(tag), Some(data)) = (previous_locale, state.data.as_mut()) {
                 data.replace_resolved_locale(tag);
             }
@@ -1147,10 +1147,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 data.note_account_answer(resource, &value);
             }
         }
-        #[cfg(exact_localized)]
-        if let (Some(choice), Some(device)) = (locale_override, state.locale.as_mut()) {
-            device.overridden = choice;
-        }
+        #[cfg(exact_locale_choice)]
+        let kept_language = locale_choice.map(|choice| {
+            if let Some(device) = &mut state.locale {
+                device.chosen = choice.table;
+            }
+            choice.tag
+        });
         state.last_turn_reset = turn_did_reset;
         state.settled_guard_resources = settled_view;
         let commit = || {
@@ -1180,6 +1183,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         #[cfg(not(exact_core_no_std))]
         if let Some(store) = &state.settings {
+            #[cfg(exact_locale_choice)]
+            if let Some((slot, tag)) = self.plan.locale.zip(kept_language) {
+                if store.load(&self.plan, slot).as_ref() != Some(&tag) {
+                    store.save(&self.plan, slot, &tag);
+                }
+            }
             for &id in &written {
                 let row = self.plan.slot(id);
                 if row.persist && row.owner.is_none() {

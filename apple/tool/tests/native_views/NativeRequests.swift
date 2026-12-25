@@ -1,5 +1,8 @@
 import AppKit
 
+import struct ExactModules.CallContext
+import enum ExactModules.ModuleCallError
+
 @MainActor final class SessionView: NSView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var streamChecks = 0
@@ -55,6 +58,32 @@ func exact_app_modules_reply(
 ) -> Bool {
   precondition(id == 43 && !ok, "late reply")
   return false
+}
+
+func exact_app_modules_issuer(
+  _ session: UnsafeMutableRawPointer, _ id: UInt64, _ length: inout Int
+) -> UnsafePointer<UInt8>? {
+  let name: StaticString = "save"
+  length = name.utf8CodeUnitCount
+  return id == 43 ? name.utf8Start : nil
+}
+
+/// The test reads the lines that these refusals log.
+@MainActor func refusePresentations() {
+  let view = SessionView()
+  let host = AppModuleHost.owned(by: view)
+  func refuse(_ id: UInt64, _ target: String, pressed: Bool = false, live: Bool = true) {
+    let context = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: id, origin: .app, userActivation: pressed,
+      foreground: true)
+    host.noteRefusal(view.session!, context, target, ModuleCallError.presentationRefused) { live }
+  }
+  refuse(43, "local/one.pick")
+  refuse(43, "local/one.pick")
+  refuse(42, "local/one.pick")
+  refuse(43, "local/one.pressed", pressed: true)
+  refuse(43, "local/one.retired", live: false)
+  AppModuleHost.detach(from: view)
 }
 
 @MainActor func verifyRequestRetirement() async {

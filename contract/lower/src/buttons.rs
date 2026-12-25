@@ -66,27 +66,32 @@ pub(crate) fn undecided(view: &[Node]) -> impl Iterator<Item = &Node> {
 }
 
 impl Lowerer<'_> {
-    /// The shared components that hold a button whose look one of their calls changes. A text
+    /// The shared components that a page can expand instead.
+    pub(crate) fn expandable<'a>(
+        &self,
+        prepared: &'a crate::components::Prepared,
+        full: &contract_syntax::Expanded,
+    ) -> BTreeSet<&'a str> {
+        // Such a page has nothing smaller to fall back to.
+        let keyed = self.file.vnext().is_some_and(|v| v.keep_keyed_calls);
+        let shared = prepared.defs.keys().map(|(name, _)| name.as_str());
+        shared
+            .filter(|name| !full.too_large && !keyed && !full.task_frames.contains_key(*name))
+            .collect()
+    }
+
+    /// Those that hold a button whose look one of their calls changes. A text
     /// or a label that is blank there, or an arm that it settles, can decide between the
     /// platform's button and a box, and a shared body draws one of them.
     pub(crate) fn drawn_apart(
         &mut self,
         prepared: &crate::components::Prepared,
         full: &contract_syntax::Expanded,
+        kept: &BTreeSet<&str>,
     ) -> BTreeSet<String> {
-        // Such a page has nothing smaller to fall back to.
-        let keyed = |file: &contract_syntax::File| file.vnext().is_some_and(|v| v.keep_keyed_calls);
-        if full.too_large || keyed(self.file) {
-            return BTreeSet::new();
-        }
         let mut shared: BTreeMap<Span, Vec<(&str, Option<bool>)>> = BTreeMap::new();
-        let kept: BTreeSet<&str> = prepared
-            .defs
-            .keys()
-            .map(|(name, _)| name.as_str())
-            .collect();
         for c in &prepared.called {
-            if kept.contains(c.name.as_str()) && !full.task_frames.contains_key(&c.name) {
+            if kept.contains(c.name.as_str()) {
                 for button in undecided(&c.view) {
                     let (span, look, _) = self.look(button);
                     shared.entry(span).or_default().push((&c.name, look));

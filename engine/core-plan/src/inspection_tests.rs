@@ -60,6 +60,10 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
             NodeBinding(NodesId(4), BindingsId(12)),
             "style-binding.computed".to_owned(),
         ),
+        (
+            NodeBinding(NodesId(5), BindingsId(14)),
+            "style-binding.control-inheritance".to_owned(),
+        ),
     ]);
     assert_eq!(sites, expected);
 }

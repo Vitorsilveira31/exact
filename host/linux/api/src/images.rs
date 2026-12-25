@@ -240,6 +240,11 @@ impl Images {
             && (self.urls.contains(url) || origin(url).is_some_and(|o| self.origins.contains(o)))
     }
 
+    /// Whether the package holds a photo that the computer's own decoder has to read.
+    pub fn photos(&self) -> bool {
+        self.files.keys().any(|name| heif::named(name))
+    }
+
     pub fn empty(&self) -> bool {
         self.files.is_empty() && !self.remote()
     }
@@ -291,8 +296,10 @@ impl Images {
         let local = if let Some(name) = value.strip_prefix("symbol:") {
             exact_schema::symbol_path(name).is_some()
         } else {
-            let image =
-                value.ends_with(".png") || value.ends_with(".svg") || photo_format(value).is_some();
+            let image = value.ends_with(".png")
+                || value.ends_with(".svg")
+                || heif::named(value)
+                || photo_format(value).is_some();
             image
                 && value.starts_with("assets/")
                 && value.split('/').all(|s| !matches!(s, "" | ".." | "."))
@@ -370,6 +377,8 @@ impl Images {
                     .ok_or("image sources exceed 16 MiB")?;
                 if source.ends_with(".svg") {
                     *bytes = artwork::compile(bytes).map_err(|e| format!("{source}: {e}"))?;
+                } else if heif::named(source) {
+                    heif::heif_size(bytes).map_err(|e| format!("{source}: {e}"))?;
                 } else if let Some(format) = photo_format(source) {
                     *bytes = bake_photo(bytes, format).map_err(|e| format!("{source}: {e}"))?;
                 }
@@ -410,6 +419,10 @@ impl Images {
             let key = (data.len(), data);
             let count = if let Some(&count) = counts.get(&key) {
                 count
+            } else if heif::named(name) {
+                let size = heif::heif_size(data).map_err(|e| format!("{name}: {e}"))?;
+                let (w, h) = heif::scaled(size, heif::PACKAGED_EDGE);
+                (w * h) as usize
             } else {
                 let reader = png_reader(data).map_err(|e| format!("{name}: {e}"))?;
                 let count = (reader.info().width * reader.info().height) as usize;
@@ -645,7 +658,8 @@ fn valid_dimensions(width: u32, height: u32) -> bool {
     (1..=8192).contains(&width) && (1..=8192).contains(&height) && width * height <= 4 * MIB as u32
 }
 
-fn own_dimensions(w: u32, h: u32) -> Result<(), String> {
+/// The limits of a picture that the app reads for itself.
+pub fn own_dimensions(w: u32, h: u32) -> Result<(), String> {
     let side = 1..=8192;
     if side.contains(&w) && side.contains(&h) && w * h <= 16 * MIB as u32 {
         return Ok(());

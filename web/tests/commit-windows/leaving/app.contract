@@ -1,0 +1,43 @@
+keyframes leave:
+  to opacity=0
+
+component App:
+  state draft = ""
+  state count = 0
+  state open = true
+  state left = false
+  state choice = "b"
+  action edit(value: string):
+    draft = value
+  action choose(value: string):
+    choice = value
+  action blurred:
+    left = true
+  action advance:
+    count = count + 1
+  action leave:
+    count = count + 1
+    open = false
+    choice = "c"
+  action enter:
+    open = true
+  view:
+    column:
+      head title=`Count ${count}`
+      button "Advance" press=advance testId="advance"
+      button "Leave" press=leave testId="leave"
+      button "Enter" press=enter testId="enter"
+      column testId="nest":
+        if open:
+          column height=64 overflow-y="scroll" -exact-exit-animation=(open ? "none" : "leave 20ms") testId="pane":
+            input value=draft input=edit blur=blurred testId="draft" aria-label="Draft"
+            column popover="manual" testId="tip":
+              text "Tip"
+            text "Bottom" height=600 min-height=600
+        for name in (open ? ["one", "two"] : ["two"]) key=name:
+          text name testId="stays"
+      select value=choice change=choose aria-label="Choice" testId="choice":
+        for name in (open ? ["a", "b"] : ["b", "c"]) key=name:
+          option name value=name
+      text (left ? "Left" : "Here")
+      text `${count}` testId="count"

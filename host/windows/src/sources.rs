@@ -84,6 +84,11 @@ pub trait Sources: Calls + Send + std::panic::UnwindSafe + 'static {
     fn artwork(&self) -> Option<&Arc<Artwork>> {
         None
     }
+    /// The documents that this app shows in an `iframe`.
+    #[cfg(feature = "web")]
+    fn web(&self) -> Option<&Arc<crate::frames::Web>> {
+        None
+    }
     /// The embedding presents one permanent native input or textarea.
     #[cfg(feature = "fields")]
     const SINGLE_INPUT: bool = false;

@@ -151,6 +151,7 @@ fn readers(plan: &str) -> Selection {
             dates,
             full_dates: dates,
             first_day: true,
+            locale_choice: true,
             shared_derives: true,
         };
         return Selection {
@@ -168,7 +169,7 @@ fn readers(plan: &str) -> Selection {
 }
 
 /// Set `flag` when the product's links or its archive have `marker`. A build without either
-/// serves every plan.
+/// serves every plan, except the session of one fixed literal, which declares no marked feature.
 #[allow(dead_code)]
 pub fn marked(flag: &str, marker: &str) -> bool {
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
@@ -179,6 +180,8 @@ pub fn marked(flag: &str, marker: &str) -> bool {
         println!("cargo:rerun-if-changed={}", path.display());
         let links = std::fs::read_to_string(path).expect("read the generated core links");
         links.contains(marker)
+    } else if std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_some() {
+        false
     } else {
         std::env::var("EXACT_ORIGIN_CODE")
             .ok()

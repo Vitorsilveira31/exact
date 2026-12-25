@@ -6,18 +6,21 @@ component App:
   action turn:
     turned = true
   view:
-    column width="100%" height="100%" align-items="center" justify-content="center":
-      button "東京" testId="word" popovertarget="definition" width=80 height=40
-      button "Flip" testId="flip" press=flip
+    column direction=(right ? "ltr" : "rtl") width="100%" height="100%" align-items="center" justify-content="center":
+      button "東京" direction="ltr" testId="word" popovertarget="definition" width=80 height=40
+      button "Flip" direction="ltr" testId="flip" press=flip
       text (right ? "right" : "left") testId="side"
       column id="definition" testId="panel" popover="auto" position-area=(right ? "right" : "left") width=220 height=140:
         text "Tokyo"
-      button "Turn" testId="turn" press=turn popovertarget="turned"
+      button "Turn" direction="ltr" testId="turn" press=turn popovertarget="turned"
       column id="turned" testId="pressed" popover="auto" position-area=(turned ? "right" : "left") width=220 height=140:
         text "Kyoto"
-      button "Note" popovertarget="note"
+      button "Note" direction="ltr" popovertarget="note"
       column id="note" testId="vertical" popover="auto" position-area=(right ? "top right" : "bottom span-left") width=220 height=140:
         text "Note"
-      button "More" popovertarget="more"
+      button "Language" direction="ltr" testId="language" popovertarget="logical"
+      column id="logical" testId="logical" popover="auto" position-area="inline-end" width=220 height=140:
+        button "Reverse" direction="ltr" press=flip testId="reverse"
+      button "More" direction="ltr" popovertarget="more"
       column id="more" testId="default" popover="auto" width=220 height=140:
         text "More"

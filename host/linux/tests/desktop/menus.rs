@@ -102,7 +102,10 @@ fn seeded_unsupported_menu_placement_refused_on_reload() {
     let app = describe(root.path(), &plan, false).unwrap();
     decode(&encode(&app, &plan).unwrap()).unwrap();
     for (before, after) in [
-        ("right span-bottom", "top"),
+        (
+            r#""right span-bottom""#,
+            r#"(ticks == 0 ? "top" : "bottom")"#,
+        ),
         ("popover=\"auto\"", "popover=\"manual\""),
         (
             "popovertargetaction=\"hide\"",
@@ -325,5 +328,32 @@ component App:
         );
         host.key(exact_linux::Key::Named("Escape")).unwrap();
         press(&mut host, &format!("next-{page}"));
+    }
+}
+
+#[test]
+fn an_open_menu_tracks_logical_alignment() {
+    let source = r#"component App:
+  state rtl = false
+  action turn:
+    rtl = !rtl
+  view:
+    column width="100%" align-items="center" direction=(rtl ? "rtl" : "ltr"):
+      button "Open" direction="ltr" popovertarget="panel" testId="open" width=80 height=40
+      column id="panel" popover="auto" role="menu" position="absolute" position-area="block-end span-inline-end" width=180 height=80:
+        button "Turn" direction="ltr" role="menuitem" press=turn testId="turn" width=180 height=80
+"#;
+    let mut host = menu_host(source, (640, 480));
+    let open = host.find("open").unwrap();
+    let turn = host.find("turn").unwrap();
+    host.press(open).unwrap();
+    for rtl in [false, true, false] {
+        host.frame().unwrap();
+        let stage = host.stage();
+        let rect = |node| stage.controls.iter().find(|c| c.node == node).unwrap().rect;
+        let (button, menu) = (rect(open), rect(turn));
+        assert_eq!(menu.y, button.y + button.h);
+        assert_eq!(menu.x, button.x + if rtl { button.w - menu.w } else { 0 });
+        host.press(turn).unwrap();
     }
 }

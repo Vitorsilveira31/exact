@@ -126,11 +126,12 @@ than the beta still needs that reason answered.
   Web admission checks `dialog` elements and literal `dialog` and `alertdialog`
   roles (LLP 1172.011 E6). Extend the check to each other host once its
   accessibility tree confirms which attributes and alert titles supply a name.
-- **Compile-time selection of `page.platform` outside a view's `if`** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
-  The owner waiver of 2026-12-23 covers the arms of an `if` in a view: a named target
-  leaves out the arms it never shows. Target admission still covers both alternatives of
-  an attribute, both arms of an `if` in an action, and the images and packages of an arm
-  that is left out. Web admission passes over a `share` that only another host reaches.
+- **Compile-time selection of `page.platform` outside views and derives** ([LLP 1258.003 D4](../llp/1258.003-button-sizing-layered-shadows-and-admission-parity.rfc.md)).
+  The owner waiver of 2026-12-23 covers the arms of an `if` and the alternatives of a
+  value in a view or a derive: a named target leaves out what it never shows. Target
+  admission still covers both arms of an `if` in an action, a comparison passed as a
+  prop, and the images and packages of an arm that is left out. Web admission passes
+  over a `share` that only another host reaches.
 - **Verification-only syntax in ordinary app source** (`Id<T, carrier>`, `parseId`, `formatId`;
   LLP 1196). It stays opt-in until real apps show it earns its place (D6).
 - **A second primary authoring surface.** Contract is the primary surface (LLP 1207 D6).
@@ -216,7 +217,9 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   Release stays closed until the owner decides whether this contract
   protects users and the client passes qualification on a physical iPhone.
-  New globals, durable state, streaming and heap migration remain deferred.
+  The owner waiver of 2026-12-23 covers one asynchronous `exact:http`
+  request at a time under the actor’s `net.fetch` grants. New globals,
+  durable state, streaming and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,
   LLP 1266.003 D2). Granted on 2026-12-19 under the owner's delegation,

@@ -2,7 +2,7 @@
 // deliveries. It is apart from the others so that their checks link no page build.
 import { constants, copyFileSync, cpSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { assertLock, cargoEnv, holds, readGame, Refusal, sourced } from './line.mjs';
+import { assertLock, cargoEnv, holds, readGame, Refusal, resolvedPackages, sourced, within } from './line.mjs';
 import { seedLock } from './new.mjs';
 import { captureSnapshot } from './snapshot.mjs';
 import { deliveries, prove, run, test } from './tool.mjs';
@@ -49,6 +49,24 @@ export function macResult({ exitCode, stderr, stdout }, image) {
     throw new Refusal('the packaged game did not draw a verified Metal frame', 'check the host output and use exact_game_native::run with the same producers as the page');
   }
   return draw[1];
+}
+
+/** One colour shows no game, even where the screen and the hash are right. */
+export function macPicture({ rgba }) {
+  const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
+  if (pixels.some(pixel => pixel !== pixels[0])) return;
+  throw new Refusal(`the first picture of the packaged game is all #${Buffer.from(rgba.subarray(0, 4)).toString('hex')}`, 'draw part of the game by tick 2');
+}
+
+/** The delivery freezes and rechecks the game's directory and its engine, and no other local source. */
+export function macPackagesInside(game, packages) {
+  const roots = [game.dir, game.engine].map(dir => realpathSync(dir));
+  for (const { name, source, manifest } of packages) {
+    if (source !== null) continue;
+    const dir = realpathSync(dirname(manifest));
+    if (roots.some(root => dir === root || within(root, dir))) continue;
+    throw new Refusal(`Cargo builds ${name} from ${dir}, which is outside the game, so an edit there could reach the Mac app untested`, 'keep the package in the game\'s directory and name it by a relative path in Cargo.toml');
+  }
 }
 
 /** Freeze one source for both builds. Only the copy opts out of the host's fallback screen. */
@@ -143,6 +161,7 @@ export function checkMacPin(pin, ...games) {
 export async function shipMac(game, seams = {}) {
   const { cargoArtifact } = await import('../scripts/artifact.mjs');
   const { decodePng } = await import('./inspect.mjs');
+  const { resolved = resolvedPackages } = seams;
   const env = cargoEnv(game, [], seams.env);
   const work = join(env.CARGO_TARGET_DIR, 'mac', 'building');
   if (!/^[a-z][a-z0-9_-]*$/.test(game.name)) throw new Refusal('invalid package name for a Mac app', 'use a lowercase Cargo name');
@@ -154,9 +173,12 @@ export async function shipMac(game, seams = {}) {
     throw new Refusal(`another Mac build holds ${work}`, 'retry after it finishes. After a crash, wait for Cargo and all build scripts to exit before moving the directory aside');
   }
   try {
+    macPackagesInside(game, resolved(game, seams.env));
     const { digest, engineRoot: pin, cache, cwd, previous } = await freezeMac(game, work);
     const checked = readGame(cwd);
     checkMacPin(pin, checked);
+    // An absolute path in the copy still leads to the original.
+    macPackagesInside(checked, resolved(checked, seams.env));
     await test(checked, [], seams);
     await prove(checked, [], seams);
     const out = join(work, 'product');
@@ -204,6 +226,7 @@ export async function shipMac(game, seams = {}) {
     process.stderr.write(stderr);
     const image = existsSync(png) && decodePng(readFileSync(png));
     const hash = macResult({ exitCode, stdout, stderr }, image.width === 640 && image.height === 360);
+    macPicture(image);
     const zip = game.name + '-Mac.zip';
     await run(['/usr/bin/ditto', '-c', '-k', '--keepParent', '--norsrc', '--noextattr', app, join(out, zip)], { cwd, env });
     checkMacPin(pin, checked, source);

@@ -224,6 +224,9 @@ impl Display {
                 items,
             });
         }
+        if exact_core_engine::terminal_menus::turn(&mut previous.stack.bindings, &stack.bindings) {
+            self.root.queue_allocate();
+        }
         let old = &previous.stack.bindings;
         let focus = if old == &stack.bindings {
             None

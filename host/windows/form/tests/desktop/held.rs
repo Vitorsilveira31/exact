@@ -36,7 +36,9 @@ pub(super) unsafe fn frame(
     let (release, resume) = sync_channel(0);
     let (done, received) = sync_channel(1);
     let handle = hwnd.0 as usize;
+    let follow = reflow::isolated::follow()?;
     let presenter = thread::spawn(move || {
+        follow()?;
         let pages = std::iter::once_with(|| {
             held.send(()).unwrap();
             resume.recv_timeout(LIMIT).unwrap();

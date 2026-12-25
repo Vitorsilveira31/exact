@@ -672,7 +672,11 @@ fn set(
                 exact_kernel_style::Dimension::Viewport(axis, amount),
             )),
             Some((Unit::Rem, n)) if n >= 0. && n.is_finite() => StyleValue::Rem(n.to_bits()),
-            Some((Unit::Em, n)) if n >= 0. && n.is_finite() => StyleValue::Factor(n.to_bits()),
+            // A child inherits the length that `em` makes here, and the multiple of a bare number.
+            Some((Unit::Em, n)) if n >= 0. && n.is_finite() => match id {
+                K::LineHeight => StyleValue::Em(n.to_bits()),
+                _ => StyleValue::Factor(n.to_bits()),
+            },
             _ if id == K::LineHeight => match patch.line_height {
                 exact_kernel_style::LineHeight::Normal => StyleValue::Auto,
                 exact_kernel_style::LineHeight::Number(n) if n.is_finite() && n >= 0. => {
@@ -877,7 +881,11 @@ pub(super) fn metric_with_roles(
         d @ Declaration::Paint(_) if is_paint => Some(d),
         d @ Declaration::Set(StyleValue::Em(_)) if row_length => Some(d),
         d @ Declaration::Set(StyleValue::Rem(_)) if id == StyleId::FontSize => Some(d),
-        d @ Declaration::Set(StyleValue::Math(_)) if id == StyleId::LineHeight => Some(d),
+        d @ Declaration::Set(StyleValue::Math(_) | StyleValue::Em(_))
+            if id == StyleId::LineHeight =>
+        {
+            Some(d)
+        }
         d @ Declaration::Set(StyleValue::Math(sum)) if math::in_lines(sum) => Some(d),
         Declaration::Set(
             v @ (StyleValue::Length(_)

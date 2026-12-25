@@ -50,6 +50,8 @@ pub enum Kind {
     Row,
     Dialog,
     Scroller,
+    /// An `iframe`. Its content is that of another window.
+    Page,
     Group,
 }
 
@@ -391,6 +393,10 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     }
     if SceneKind::of(item.kind) == Some(SceneKind::Select) {
         return Some((Kind::Choice, label()));
+    }
+    #[cfg(feature = "web")]
+    if SceneKind::of(item.kind) == Some(SceneKind::WebView) {
+        return Some((Kind::Page, label()));
     }
     let role = scene.role(node)?;
     let kind = match role {

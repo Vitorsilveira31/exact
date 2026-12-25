@@ -79,54 +79,42 @@ fn line_terminator_len(bytes: &[u8], i: usize) -> Option<usize> {
     }
 }
 
-fn decode_unicode_escape(bytes: &[u8], i: &mut usize) -> Option<char> {
-    if *i + 2 > bytes.len() || bytes[*i] != b'\\' || bytes[*i + 1] != b'u' {
+/// Reads `\uXXXX` or `\u{X…}` at `bytes[*i..]`, where leading zeros are unlimited
+/// (ECMA-262 §12.9.4), and moves `*i` past it.
+fn unicode_escape(bytes: &[u8], i: &mut usize) -> Option<u32> {
+    let rest = bytes.get(*i..)?.strip_prefix(b"\\u")?;
+    let (digits, len) = match rest.strip_prefix(b"{") {
+        Some(rest) => {
+            let digits = &rest[..rest.iter().position(|&b| b == b'}')?];
+            (digits, digits.len() + 4)
+        }
+        None => (rest.get(..4)?, 6),
+    };
+    if digits.is_empty() {
         return None;
     }
-    let mut at = *i + 2;
-    let code = if at < bytes.len() && bytes[at] == b'{' {
-        at += 1;
-        let start = at;
-        while at < bytes.len() && bytes[at] != b'}' {
-            at += 1;
-        }
-        if at >= bytes.len() || at == start || at - start > 6 {
-            return None;
-        }
-        let hex = std::str::from_utf8(&bytes[start..at]).ok()?;
-        at += 1;
-        u32::from_str_radix(hex, 16).ok()?
-    } else {
-        if at + 4 > bytes.len() {
-            return None;
-        }
-        let hex = std::str::from_utf8(&bytes[at..at + 4]).ok()?;
-        at += 4;
-        u32::from_str_radix(hex, 16).ok()?
-    };
-    if (0xD800..=0xDBFF).contains(&code)
-        && at + 6 <= bytes.len()
-        && bytes[at] == b'\\'
-        && bytes[at + 1] == b'u'
-        && bytes[at + 2] != b'{'
-    {
-        let low_hex = std::str::from_utf8(&bytes[at + 2..at + 6]).ok()?;
-        let low = u32::from_str_radix(low_hex, 16).ok()?;
-        if (0xDC00..=0xDFFF).contains(&low) {
-            let combined = 0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00));
-            let ch = char::from_u32(combined)?;
-            *i = at + 6;
-            return Some(ch);
+    let code = digits.iter().try_fold(0, |code: u32, &digit| {
+        let code = code * 16 + char::from(digit).to_digit(16)?;
+        (code <= 0x10FFFF).then_some(code)
+    })?;
+    *i += len;
+    Some(code)
+}
+
+/// Two escapes in a string can spell one character. In a name each escape is a whole
+/// character (ECMA-262 §12.7).
+fn decode_string_unicode_escape(bytes: &[u8], i: &mut usize) -> Option<char> {
+    let code = unicode_escape(bytes, i)?;
+    if (0xD800..=0xDBFF).contains(&code) {
+        let mut next = *i;
+        if let Some(low @ 0xDC00..=0xDFFF) = unicode_escape(bytes, &mut next) {
+            *i = next;
+            return char::from_u32(0x10000 + (((code - 0xD800) << 10) | (low - 0xDC00)));
         }
     }
     // A string may hold a surrogate alone (ECMA-262 §6.1.4), which is no `char`. The
     // character standing in for it is part of no identifier and of no refused name.
-    let ch = match code {
-        0xD800..=0xDFFF => char::REPLACEMENT_CHARACTER,
-        _ => char::from_u32(code)?,
-    };
-    *i = at;
-    Some(ch)
+    Some(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER))
 }
 
 fn decode_string_escape(
@@ -177,17 +165,16 @@ fn decode_string_escape(
         }
         b'1'..=b'9' => Err("octal escape sequence is build-refused"),
         b'x' => {
-            if *i + 4 > bytes.len() {
+            let digit = |at| char::from(*bytes.get(at)?).to_digit(16);
+            let (Some(high), Some(low)) = (digit(*i + 2), digit(*i + 3)) else {
                 return Err("malformed hex string escape");
-            }
-            let hex = std::str::from_utf8(&bytes[*i + 2..*i + 4])
-                .map_err(|_| "malformed hex string escape")?;
-            let val = u8::from_str_radix(hex, 16).map_err(|_| "malformed hex string escape")?;
+            };
             *i += 4;
-            Ok(Some(val as char))
+            Ok(char::from_u32(high * 16 + low))
         }
         b'u' => {
-            let ch = decode_unicode_escape(bytes, i).ok_or("malformed unicode string escape")?;
+            let ch =
+                decode_string_unicode_escape(bytes, i).ok_or("malformed unicode string escape")?;
             Ok(Some(ch))
         }
         _ => {
@@ -246,7 +233,7 @@ fn scan_digits_strict(
 /// Strict ECMAScript reserved keywords that can precede an expression and can
 /// NEVER be bare variable identifiers (contextual keywords `of`/`await`/`yield`
 /// are handled separately and refused if immediately followed by `/`).
-fn is_expr_prefix_keyword(id: &str) -> bool {
+pub(crate) fn is_expr_prefix_keyword(id: &str) -> bool {
     matches!(
         id,
         "return"
@@ -853,7 +840,7 @@ pub(crate) fn tokenize<'a>(src: &'a str) -> Result<Vec<Tok<'a>>, Finding> {
                     i += ch.len_utf8();
                 } else if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'u' {
                     let esc_start = i;
-                    let Some(esc) = decode_unicode_escape(bytes, &mut i) else {
+                    let Some(esc) = unicode_escape(bytes, &mut i).and_then(char::from_u32) else {
                         return Err(Finding {
                             symbol: "\\u".into(),
                             line,

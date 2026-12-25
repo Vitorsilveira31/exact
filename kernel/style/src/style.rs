@@ -290,7 +290,7 @@ impl LineHeight {
                 Self::Number(n) | Self::Length(n) => n >= 0.0,
             }
     }
-    /// The CSS spelling. Percentages and font-relative lengths are unsupported.
+    /// The CSS spelling. `relative` writes a percentage and a font-relative length.
     pub fn css(self) -> String {
         match self {
             Self::Normal => "normal".into(),
@@ -412,10 +412,9 @@ impl StyleValue<'_> {
         value
             .filter(|v| v.is_valid())
             .ok_or(StyleValueError::WrongKind {
-            style,
-            expected:
-                "nonnegative finite number, px, rem or em length, or normal (percent unsupported)",
-        })
+                style,
+                expected: "nonnegative finite number, percentage, px, rem or em length, or normal",
+            })
     }
 
     pub(crate) fn f32(&self, style: StyleId) -> Result<f32, StyleValueError> {

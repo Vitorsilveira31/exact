@@ -2,6 +2,22 @@ import AppKit
 import CoreText
 import Foundation
 
+private let menuGlyphs = DispatchSemaphore(value: 0)
+
+func CTFontDrawGlyphs(
+  _ font: CTFont, _ glyph: UnsafePointer<CGGlyph>, _ origin: UnsafePointer<CGPoint>,
+  _ count: Int, _ context: CGContext
+) {
+  precondition(!Thread.isMainThread && count == 1 && glyph.pointee != 0)
+  CoreText.CTFontDrawGlyphs(font, glyph, origin, count, context)
+  let weights = Thread.current.threadDictionary
+  let weight = (CTFontCopyTraits(font) as NSDictionary)[kCTFontWeightTrait] as! NSNumber
+  var drawn = weights["drawn"] as? Set<NSNumber> ?? []
+  drawn.insert(weight)
+  weights["drawn"] = drawn
+  if drawn.count == 3 { menuGlyphs.signal() }
+}
+
 // Exercises the launch order in `App.swift`.
 let macAccessory = false
 let macosHasHiddenTitle = false
@@ -248,6 +264,7 @@ extension ExactMacAppDelegate {
       precondition(parts.quitDelay == 0)
       exit(0)
     }
+    precondition(menuGlyphs.wait(timeout: .now() + 30) == .success, "missing menu glyph")
     let waits = args.contains("--waits")
 
     applicationWillFinishLaunching(

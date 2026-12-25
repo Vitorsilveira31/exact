@@ -1025,6 +1025,14 @@ internal fun testFieldReveal() = with(NestedField()) {
     check(!reveal() && inner.scrollY == 320f)
 }
 
+internal fun layOutForKeyboard(scene: SceneState, keyboard: Int, animation: Any?, layOut: Runnable) {
+    val motion = scene.keyboardMotion
+    animation?.let(motion::begin)
+    motion.hold(WindowSample(400f, 700f, 16f, 0f, 0f, 0f, 0f, keyboard.toFloat()))
+    layOut.run()
+    motion.release()
+}
+
 internal fun testKeyboardMotion() {
     val scene = SceneState()
     val motion = scene.keyboardMotion
@@ -1164,6 +1172,49 @@ internal fun testKeyboardMotion() {
     offset(rows - list.height, "closing: the end of the rows stays at the end")
     stop(hide)
     shows(24f, "closed")
+
+    // One finger moves the rows and the keyboard. The end of the rows stays above the keyboard.
+    fun drag(by: Float, keyboard: Float) {
+        list.scrollY -= motion.dragRows(list, by)
+        motion.move(keyboard)
+    }
+    for (returns in listOf(false, true)) {
+        layOut(300f)
+        list.scrollY = list.maxScrollY
+        motion.dragged = list.id
+        motion.begin(hide)
+        layOut(0f)
+        offset(610f, "the page is laid out without the keyboard")
+        drag(50f, 250f)
+        offset(560f, "the rows follow the finger down")
+        shows(250f, "a finger on the keyboard")
+        layOut(0f)
+        drag(-20f, 270f)
+        offset(580f, "the rows follow the finger up")
+        drag(80f, 190f)
+        motion.dropRows()
+        if (returns) {
+            motion.move(300f)
+            offset(500f, "the rows stay as the keyboard comes back")
+            motion.end(hide)
+            motion.keyboardReturns(list) { list.scrollY = it }
+            // The next drag starts before the page is laid out for the keyboard.
+            list.scrollY -= 20f
+            layOut(300f)
+            offset(480f, "the rows stay in the page above the keyboard")
+            motion.settle()
+            shows(300f, "the keyboard is back")
+        } else {
+            motion.move(100f)
+            offset(rows - list.height, "the rows end above the closing keyboard")
+            stop(hide)
+            offset(334f, "the final offset")
+            shows(24f, "dragged away")
+        }
+    }
+    motion.begin(hide)
+    layOut(0f)
+    stop(hide)
 
     // The rows fit until the keyboard is half open, so nothing scrolls before that.
     rows = 580f

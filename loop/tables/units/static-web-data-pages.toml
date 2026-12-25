@@ -11,6 +11,8 @@ paths = [
   "web/src/static_pages.rs",
   "web/src/routes.rs",
   "web/src/route_codec.rs",
+  "web/src/route-codec.js",
+  "web/src/route-guards.js",
   "web/src/markup.rs",
   "web/src/markup-row.rs",
   "web/src/build_record.rs",

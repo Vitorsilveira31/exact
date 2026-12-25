@@ -36,6 +36,7 @@ exact-scene-images = { path = "../../scene/images", default-features = false, fe
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-carrier = { path = "../../engine/carrier" }
 exact-core-plan = { path = "../../engine/core-plan" }
+exact-stdlib = { path = "../../engine/stdlib" }
 exact-core-route = { path = "../../engine/core-route" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-engine-origin = { path = "../../engine/origin" }

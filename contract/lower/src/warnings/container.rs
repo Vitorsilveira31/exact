@@ -12,6 +12,11 @@
 //! children's default `justify-self`, which Chrome draws), so neither is named; nor are
 //! `justify-content` and the gaps on a multi-column box, which lay out its columns (CSS
 //! Multi-column 2, Box Alignment 3).
+//!
+//! `lower-button-stacks`: an icon and a label directly in such a button, with nothing said
+//! about their layout. An HTML author expects them side by side. Contract's `text` is a block,
+//! so the icon takes a line of its own. The native hosts lay an `svg` out as a block at the
+//! left edge, and the web leaves it inline, where the button's `text-align` centres it.
 
 use super::width::{last, rows};
 use crate::LowerError;
@@ -114,6 +119,9 @@ fn walk(
             } => {
                 if let Some(all) = rows(attrs, styles) {
                     check(tag, &all, *span, seen, out);
+                    if tag == "button" && bare(&all) && stacks(&all, children, styles) {
+                        stacked(*span, seen, out);
+                    }
                 }
                 walk(children, styles, seen, out);
             }
@@ -164,6 +172,58 @@ fn check(
     out.push(LowerError {
         id: "lower-flex-on-block",
         message: message(tag, display, &named),
+        span,
+    });
+}
+
+/// Whether a block button holds just an icon and a label. Only literal children are read, and
+/// an icon the author has placed is left alone.
+fn stacks(button: &[&Attr], children: &[Node], styles: &[StyleDecl]) -> bool {
+    let said = [
+        "display",
+        "text-align",
+        "columns",
+        "column-count",
+        "column-width",
+    ];
+    if said.iter().any(|name| last(button, name).is_some()) {
+        return false;
+    }
+    let (mut icon, mut label) = (false, false);
+    for child in children {
+        let Node::Element { tag, attrs, .. } = child else {
+            return false;
+        };
+        let Some(own) = rows(attrs, styles) else {
+            return false;
+        };
+        let placed = own.iter().any(|a| {
+            matches!(&*a.name, "position" | "display" | "float")
+                || a.name.starts_with("margin")
+                || a.name.starts_with("inset")
+        });
+        // A picture as wide as the button has no edge to stand at.
+        let sized = matches!(
+            last(&own, "width").map(|a| &a.value),
+            Some(Expr::Number(..))
+        );
+        match tag.as_str() {
+            _ if placed => return false,
+            "svg" | "image" if sized => icon = true,
+            "text" => label = true,
+            _ => return false,
+        }
+    }
+    icon && label
+}
+
+fn stacked(span: Span, seen: &mut BTreeSet<(u32, u32, u32, u32)>, out: &mut Vec<LowerError>) {
+    if !seen.insert((span.source_id, span.line, span.col, span.end_col)) {
+        return;
+    }
+    out.push(LowerError {
+        id: "lower-button-stacks",
+        message: "this `button` stacks its children, so the icon is on a line of its own and not beside the text; the native hosts put it at the left edge. Write `display=\"flex\" align-items=\"center\" justify-content=\"center\" gap=8` on the `button` to put them side by side, and `flex-direction=\"column\"` as well to centre the icon over the text".into(),
         span,
     });
 }

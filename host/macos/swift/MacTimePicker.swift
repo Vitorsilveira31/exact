@@ -1,12 +1,17 @@
 import AppKit
 
 @MainActor
-final class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
+class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
   private(set) var nodeId: UInt32 = 0
   private var generation: UInt32 = 0
   private weak var host: SessionView?
   private var value: PickerValue?
   private var edit: (panel: NSPopover, field: NSDatePicker, done: NSButton)?
+
+  var kind: PickerValue.Kind { .time }
+  var symbol: String { "clock" }
+
+  func open(_ field: NSDatePicker) { field.datePickerElements = .hourMinute }
 
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 
@@ -32,7 +37,7 @@ final class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate
   ) {
     guard let node = snapshot.node(id) else { return }
     let time = PickerValue(
-      isTime: true, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+      kind, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
     if host !== view || id != nodeId || generation != node.generation || disabled || value != time {
       close()
     }
@@ -46,9 +51,9 @@ final class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate
     generation = node.generation
     value = time
     isEnabled = !disabled && !time.emptyRange
-    let caption = time.timeTitle
+    let caption = time.title
     title = caption ?? ""
-    image = time.valid ? nil : NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+    image = time.valid ? nil : NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     imagePosition = time.valid ? .noImage : .imageOnly
     setAccessibilityLabel(label)
     setAccessibilityIdentifier(testId ?? "")
@@ -70,10 +75,10 @@ final class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate
     guard edit == nil, activeHost != nil, let value else { return }
     let field = NSDatePicker()
     field.datePickerStyle = .textFieldAndStepper
-    field.datePickerElements = .hourMinute
+    open(field)
     field.calendar = value.calendar
     field.timeZone = value.calendar.timeZone
-    if let upper = value.upper, upper.timeIntervalSince1970 >= 86_400 {
+    if kind == .time, let upper = value.upper, upper.timeIntervalSince1970 >= 86_400 {
       field.delegate = self
     } else {
       field.minDate = value.lower
@@ -131,7 +136,7 @@ final class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate
 
   @objc private func accept(_ sender: NSButton) {
     guard let edit, sender === edit.done, edit.panel.isShown,
-      let host = activeHost, let text = PickerValue.display(edit.field.dateValue, isTime: true)
+      let host = activeHost, let text = PickerValue.display(edit.field.dateValue, kind)
     else { return }
     close()
     postMacControlValue(host: host, nodeId: nodeId, value: text)

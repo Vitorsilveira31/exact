@@ -8,6 +8,7 @@ mod artwork;
 pub mod delivery;
 #[cfg(feature = "script")]
 pub mod documents;
+mod heif;
 mod images;
 mod local;
 mod metadata;
@@ -35,8 +36,9 @@ pub mod origin;
 pub use artwork::illustration;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
+pub use heif::{heif, heif_size, scaled, PACKAGED_EDGE};
 pub use images::{
-    open_window, origin as http_origin, own_raster, png, png_pixels, raster,
+    open_window, origin as http_origin, own_dimensions, own_raster, png, png_pixels, raster,
     sources as image_sources, Images, Raster,
 };
 pub use local::{Binding, Row};
@@ -655,7 +657,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 || area.is_some_and(|b| {
                     !root
                         || exact_core_plan::literal_value(p, &b)
-                            != Some(exact_plan::Value::str("right span-bottom"))
+                            .and_then(|v| exact_schema::PositionArea::from_name(v.as_str()?.trim()))
+                            .is_none()
                 })
                 || (target
                     && (!button

@@ -33,7 +33,7 @@ impl Reads {
         Self::workers(&agent(), 4, 16, response)
     }
 
-    /// Fetch a still for `answer` to decode on the worker. False means the URL is refused
+    /// Fetch a still for `answer`, which runs on the worker. False means the URL is refused
     /// or the queue is full.
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
     pub fn picture(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
@@ -107,13 +107,8 @@ impl Reads {
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 impl Http for Reads {
     #[cfg(all(target_os = "linux", feature = "reads"))]
-    fn image(
-        &self,
-        url: String,
-        answer: Box<dyn FnOnce(Option<exact_linux_api::Raster>) + Send>,
-    ) -> bool {
-        let decode = |bytes: Vec<u8>| exact_linux_api::raster(&bytes).ok();
-        self.picture(url, Box::new(move |bytes| answer(bytes.and_then(decode))))
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
+        self.picture(url, answer)
     }
 
     fn submit(&mut self, work: &Work<Capability>, answer: HttpAnswer) {

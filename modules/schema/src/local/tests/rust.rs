@@ -80,36 +80,47 @@ opt-level = "s"
 }
 
 fn record(repository: &Path) -> Release {
-    release_for(&repository.join("apps/shop"), Target::Ios, "shop", &[ID]).unwrap()
+    let app = repository.join("apps/shop");
+    let record = |target| release_for(&app, target, "shop", &[ID]).unwrap();
+    let [ios, android, macos] = [Target::Ios, Target::Android, Target::Macos].map(record);
+    assert_eq!(ios.implementations, android.implementations);
+    assert_eq!(ios.implementations, macos.implementations);
+    ios
 }
 
 #[test]
-fn ios_builds_rust_when_the_package_has_no_swift() {
+fn a_host_builds_rust_when_its_own_folder_has_no_provider() {
     let repository = repository();
     let app = repository.0.join("apps/shop");
-    let load = |target| load(&app, ID, target);
-    assert!(selected(&load(Target::Ios).unwrap(), Target::Ios));
-    for target in [
-        Target::Macos,
-        Target::Android,
-        Target::Linux,
-        Target::Windows,
-    ] {
-        let error = load(target).unwrap_err();
+    let rust = |target| selected(&load(&app, ID, target).unwrap(), target);
+    let refusal = |target| load(&app, ID, target).unwrap_err();
+    // Only a permission of the module, which does not choose its language.
+    repository.file(
+        "apps/shop/modules/barcode/android/AndroidManifest.xml",
+        "<manifest/>",
+    );
+    assert!(rust(Target::Ios) && rust(Target::Android) && rust(Target::Macos));
+    for target in [Target::Linux, Target::Windows] {
+        let error = refusal(target);
         let expected = format!("needs a {} implementation", target.as_str());
         assert!(error.contains(&expected), "{error}");
     }
     repository.file("apps/shop/modules/barcode/ios/Barcode.swift", "");
-    let error = load(Target::Ios).unwrap_err();
-    let expected = "select one iOS provider, ios/Barcode.swift or rust/lib.rs";
-    assert!(error.contains(expected), "{error}");
+    assert!(!rust(Target::Ios) && rust(Target::Android) && rust(Target::Macos));
+    repository.file("apps/shop/modules/barcode/macos/Barcode.swift", "");
+    assert!(!rust(Target::Macos));
+    repository.file("apps/shop/modules/barcode/android/Barcode.kt", "");
+    assert!(!rust(Target::Android));
     // Without the entry, the folder is the author's own.
     fs::remove_file(app.join("modules/barcode/rust/lib.rs")).unwrap();
-    assert!(!selected(&load(Target::Ios).unwrap(), Target::Ios));
-    fs::remove_dir_all(app.join("modules/barcode/ios")).unwrap();
-    let error = load(Target::Ios).unwrap_err();
-    let expected = "under modules/barcode/ios/ or modules/barcode/rust/lib.rs";
-    assert!(error.contains(expected), "{error}");
+    for target in [Target::Ios, Target::Android, Target::Macos] {
+        assert!(!rust(target));
+        let folder = target.as_str();
+        fs::remove_dir_all(app.join("modules/barcode").join(folder)).unwrap();
+        let error = refusal(target);
+        let expected = format!("under modules/barcode/{folder}/ or modules/barcode/rust/lib.rs");
+        assert!(error.contains(&expected), "{error}");
+    }
 }
 
 #[test]
@@ -307,12 +318,13 @@ fn the_build_moves_a_provider_with_its_dependencies_and_profile() {
     let repository = repository();
     let dir = repository.0.join(PROVIDER);
     let staged = || -> toml::Table {
-        toml::from_str(&staged_manifest(&dir, "exact_barcode").unwrap()).unwrap()
+        toml::from_str(&staged_manifest(&dir, "exact_barcode", "cdylib").unwrap()).unwrap()
     };
     let manifest = staged();
     assert_eq!(manifest["package"]["name"].as_str(), Some("barcode"));
     assert_eq!(manifest["lib"]["name"].as_str(), Some("exact_barcode"));
     assert_eq!(manifest["lib"]["path"].as_str(), Some("entry.rs"));
+    assert_eq!(manifest["lib"]["crate-type"][0].as_str(), Some("cdylib"));
     assert_eq!(
         manifest["profile"]["release"]["opt-level"].as_str(),
         Some("s")
@@ -339,10 +351,13 @@ fn a_rust_provider_answers_async_and_read_operations_only() {
              type Image = {{ data: bytes }}\nmodule:\n{declaration}"
         );
         repository.file("apps/shop/modules/barcode/module.contract", &text);
-        crate::codegen::generate_ios_rust(&interface(&app, ID).unwrap())
+        crate::codegen::generate_rust_provider(&interface(&app, ID).unwrap())
     };
-    let api = generate("  async decode(text: string) -> string\n  read last() -> Codes\n").unwrap();
-    assert!(api.contains("use super::worker::{Fields, Json, Service};"));
+    let api =
+        generate("  async decode(text: string, bold: boolean) -> string\n  read last() -> Codes\n");
+    let api = api.unwrap();
+    assert!(api.contains("use super::module::{Fields, Json, Service};"));
+    assert!(api.contains(r#""decode" => &["bold", "text"],"#));
     assert!(api.contains("pub trait Operations"));
     assert!(api.contains("fn decode(") && api.contains("fn last("));
     for result in ["Line", "Codes"] {

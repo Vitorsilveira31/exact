@@ -25,7 +25,11 @@ class EndRevealScroll: EndRevealScrollBase {
     // After a fling leaves the old edge a new request is a jump, even
     // when an earlier request is still waiting for deceleration to end.
     if link == nil || isDecelerating {
-      guard let pinnedAt, contentOffset.y >= pinnedAt - pixel else { return false }
+      guard let pinnedAt, contentOffset.y >= pinnedAt - pixel else {
+        // A finger that has left the end keeps the view. UIKit's animation would win every frame,
+        // and the app would hear the view move towards the end.
+        return isDragging && !isDecelerating
+      }
     }
     if link == nil {
       let frame = CADisplayLink(target: self, selector: #selector(tick(_:)))

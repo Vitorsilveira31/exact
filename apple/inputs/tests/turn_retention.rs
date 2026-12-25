@@ -48,7 +48,8 @@ fn mounted_press(source: &str) -> (SelectedSession, Target) {
 }
 
 fn mounted_plan(plan: &[u8]) -> (SelectedSession, Target) {
-    let engine = exact_apple_session::core_engine(
+    #[cfg_attr(not(exact_native), allow(unused_mut))]
+    let mut engine = exact_apple_session::core_engine(
         plan,
         3,
         Box::new(Measured),
@@ -59,6 +60,8 @@ fn mounted_plan(plan: &[u8]) -> (SelectedSession, Target) {
         },
     )
     .unwrap();
+    #[cfg(exact_native)]
+    engine.install_field_submit();
     let mut session = Session::prepared::<true>(engine).unwrap();
     let revision = session.take().unwrap();
     let h = revision.header;
@@ -192,6 +195,80 @@ mod activation {
             module_calls(&mut session, false),
             [("submit".into(), true, target.node, target.generation)]
         );
+    }
+
+    #[cfg(exact_native)]
+    #[test]
+    fn a_choice_activates_its_call_and_a_drag_does_not() {
+        use exact_scene::NativeEvent::*;
+        type Post = Box<dyn Fn(Target) -> Event>;
+        let native = |kind, value: &'static str| -> Post {
+            Box::new(move |target| Event::Native {
+                target,
+                kind,
+                request: 0,
+                value: value.into(),
+            })
+        };
+        let typed: Post = Box::new(|target| Event::Text {
+            node: target.node,
+            text: "a".into(),
+        });
+        let field_return: Post = Box::new(|target| Event::Submit { target });
+        let switch = r#"input type="checkbox" switch checked=false change=ask"#;
+        let checkbox = r#"input type="checkbox" checked=false input=ask"#;
+        for (post, activates, takes, view) in [
+            (native(ControlChange, "true"), true, "(on: bool)", switch),
+            (native(ControlInput, "true"), true, "(on: bool)", checkbox),
+            (
+                native(ControlChange, "4"),
+                true,
+                "(to: number)",
+                r#"input type="range" value=1 change=ask"#,
+            ),
+            (
+                native(ControlInput, "4"),
+                false,
+                "(to: number)",
+                r#"input type="range" value=1 input=ask"#,
+            ),
+            (typed, true, "(to: string)", r#"input value="" input=ask"#),
+            (field_return, true, "", r#"input value="" submit=ask"#),
+            (native(Activate, ""), true, "", "button press=ask"),
+            (native(SwipeLeft, ""), true, "", "box swipeleft=ask"),
+            (native(DoubleTap, ""), true, "", "box dblclick=ask"),
+            (native(Blur, ""), false, "", r#"input value="" blur=ask"#),
+        ] {
+            let plan = probe_plan(&format!(
+                r#"component App:
+  mutation answer as shape bool
+  action ask{takes}:
+    send answer = confirm("call")
+  view:
+    {view} width=80 height=40 aria-label="Ask" testId="press"
+"#
+            ));
+            let (mut session, target) = mounted_plan(&plan);
+            let engine = &mut session.engine().unwrap().engine;
+            let shown = engine.shown_identity();
+            let event = post(target);
+            let posted = engine.post_shown(shown, target.revision, target.generation, event);
+            assert_eq!(posted, Verdict::Queued, "{view}");
+            assert_eq!(engine.run(), Verdict::Accepted, "{view}");
+            let calls = engine.take_module_calls(false);
+            let [(call, activated, owner)] = &calls[..] else {
+                panic!("{view}: {calls:?}");
+            };
+            assert_eq!(
+                (*activated, owner.is_some()),
+                (activates, activates),
+                "{view}"
+            );
+            // A development build names the action of a call that it refuses.
+            if !activates {
+                assert_eq!(engine.issuer(&call.capability), Some("ask"), "{view}");
+            }
+        }
     }
 
     #[test]

@@ -229,6 +229,70 @@ fn date_and_time_controls_report_values_and_deliver_hostless_text() {
 }
 
 #[test]
+fn a_date_time_input_takes_local_minutes_within_its_bounds() {
+    use super::super::find;
+    use exact_engine_api::{Answered, Event, Question};
+    use exact_plan::Value;
+
+    let plan = contract::compile(
+        r#"component App:
+  state at = "2027-01-08T23:30"
+  state log = ""
+  action edit(v: string):
+    at = v
+    log = "input " + v
+  action keep(v: string):
+    log = log + " change " + v
+  view:
+    column:
+      input type="datetime-local" value=at min="2027-01-08T23:30" max="2027-01-09T01:00" input=edit change=keep aria-label="Reminder" testId="at"
+      input type="datetime-local" value=at readonly=true input=edit aria-label="Fixed" testId="fixed"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let send = |engine: &mut exact_core_engine::CoreEngine, id: &str, text: &str| {
+        let node = find(engine, id).unwrap();
+        let text = text.into();
+        assert_eq!(engine.post(Event::Text { node, text }), Verdict::Queued);
+        engine.run()
+    };
+    for bad in [
+        "2027-01-08T23:29",
+        "2027-01-09T01:01",
+        "2027-01-08T00:30",
+        "2027-02-29T00:30",
+        "2027-01-09 00:30",
+        "2027-01-09T00:30:00",
+        "2027-01-09",
+        "00:30",
+    ] {
+        assert_eq!(
+            send(&mut engine, "at", bad),
+            Verdict::CommitRefused,
+            "{bad}"
+        );
+    }
+    let chosen = "2027-01-09T00:30";
+    assert_eq!(send(&mut engine, "fixed", chosen), Verdict::Dropped);
+    assert_eq!(engine.slot_by_name("log"), Some(&Value::str("")));
+    assert_eq!(send(&mut engine, "at", chosen), Verdict::Accepted);
+    let node = find(&mut engine, "at").unwrap();
+    assert_eq!(
+        engine.sync(Question::Text { node }),
+        Ok(Answered::Texts(vec![chosen.into()]))
+    );
+    assert_eq!(
+        engine.slot_by_name("log"),
+        Some(&Value::str(&format!("input {chosen} change {chosen}")))
+    );
+    assert_eq!(send(&mut engine, "at", ""), Verdict::Accepted);
+    assert_eq!(engine.type_from_host("at", chosen.into()), Ok(Some(false)));
+    assert_eq!(engine.slot_by_name("at"), Some(&Value::str(chosen)));
+}
+
+#[test]
 fn date_input_keeps_accepted_verdict_when_change_is_refused_or_skipped() {
     use super::super::find;
     use exact_engine_api::Event;

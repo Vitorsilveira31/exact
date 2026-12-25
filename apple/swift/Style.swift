@@ -327,8 +327,8 @@ extension SessionView {
   func paintBounds(_ id: UInt32, _ view: UIView) -> CGRect {
     // Style can precede placement. Take the size from the same publication as the clip and paint.
     var bounds = view.bounds
-    if view is SceneBox || view is SceneControl || isVectorViewHook(self, view)
-      || isNativeViewHook(self, view),
+    if view is SceneBox || view is SceneControl || isGlyphTextHook(self, view)
+      || isVectorViewHook(self, view) || isNativeViewHook(self, view),
       let node = snapshot?.node(id)
     {
       bounds.size = node.frame.size
@@ -447,7 +447,9 @@ extension SessionView {
     let r: ExactSceneClipRect? = snapshot?.row(id, .cliprect)
     let scroll = view as? SceneScroll
     let layer = view.layer
-    let boundsClipping = view is SceneBox || isVectorViewHook(self, view)
+    // Glyphs draw in the paragraph's own backing store, which ends at the same bounds.
+    let boundsClipping =
+      view is SceneBox || isGlyphTextHook(self, view) || isVectorViewHook(self, view)
     let clipToBounds = r != nil && !hasGlassRoom(scroll)
     if let scroll, scroll.clipsToBounds != clipToBounds { scroll.clipsToBounds = clipToBounds }
     func clearMask(_ radius: CGFloat = 0, _ corners: CACornerMask? = nil) {
@@ -1012,6 +1014,7 @@ private func clipVideoCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func clipNativeViewCornersHook(_: some UIView, _: UInt32, _: CALayer?) {}
 private func isVideoViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func isNativeViewHook(_: some UIView, _: UIView) -> Bool { false }
+private func isGlyphTextHook(_: some UIView, _: UIView) -> Bool { false }
 private func isVectorViewHook(_: some UIView, _: UIView) -> Bool { false }
 private func hasReorderGrips(_: some UIView) -> Bool { false }
 private func hasGlassRoom(_: (some UIView)?) -> Bool { false }

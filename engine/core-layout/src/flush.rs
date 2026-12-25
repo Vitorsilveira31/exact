@@ -2,12 +2,22 @@
 //! to stay under the 1,500-line source cap).
 use super::*;
 
+/// The distances on both sides of a button's title, in 1/64 px. AppKit's push cell and UIKit add
+/// 24 points to the title's width. From the first accessibility text size on, UIKit adds more,
+/// also around a title with a size of its own. `body` is the reader's text size.
+pub(super) fn title_insets(body: f32) -> i32 {
+    let accessibility = [28., 33., 40., 47., 53.];
+    let steps = accessibility.iter().filter(|&&size| body >= size).count() as i32;
+    (24 + 4 * steps) * 64
+}
+
 // The box already adds authored padding. A UIKit title needs the fallback
 // allowance only along axes whose insets the button still owns.
 #[derive(Clone, Copy)]
 pub(super) struct ButtonChrome {
     pub(super) standard: bool,
-    horizontal: bool,
+    /// The distances beside the title, or 0 where the box adds them.
+    horizontal: i32,
     vertical: bool,
     pub(super) column: bool,
     pub(super) gap: i32,
@@ -15,7 +25,7 @@ pub(super) struct ButtonChrome {
 }
 
 impl ButtonChrome {
-    fn for_title(style: &ComputedStyle, symbol_extent: i32) -> Self {
+    fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
         use exact_core::style_ir::{FlexDirection, StylePropId as P, StyleValue};
         let owns = |a, b| {
             !cfg!(target_os = "ios")
@@ -40,7 +50,11 @@ impl ButtonChrome {
         };
         Self {
             standard: style.appearance != 2,
-            horizontal: owns(P::PAD_LEFT, P::PAD_RIGHT),
+            horizontal: if owns(P::PAD_LEFT, P::PAD_RIGHT) {
+                insets
+            } else {
+                0
+            },
             vertical: owns(P::PAD_TOP, P::PAD_BOTTOM),
             column,
             gap,
@@ -49,13 +63,8 @@ impl ButtonChrome {
     }
 
     pub(super) fn dimensions(self, height: i32) -> [i32; 3] {
-        // AppKit's push cell adds 24 points to the rounded title width.
         [
-            if self.standard && self.horizontal {
-                24 * 64
-            } else {
-                0
-            },
+            if self.standard { self.horizontal } else { 0 },
             if self.standard && self.vertical {
                 12 * 64
             } else {
@@ -67,6 +76,28 @@ impl ButtonChrome {
 }
 
 impl CoreLayoutDriver {
+    /// Take new distances beside the title of each button. Returns whether a button has them.
+    #[cfg(any(target_os = "ios", test))]
+    pub(super) fn set_title_insets(&mut self, insets: i32) -> bool {
+        if self.title_insets == insets {
+            return false;
+        }
+        if self.txn_active {
+            self.undo.push(DriverUndo::TitleInsets(self.title_insets));
+        }
+        self.title_insets = insets;
+        let buttons: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|(_, meta)| meta.kind == LayoutKind::Button)
+            .filter_map(|(_, meta)| self.key_to_slot.find(&meta.key?).copied())
+            .collect();
+        for id in buttons {
+            self.mark_button_dirty(id);
+        }
+        !self.dirty_buttons.is_empty()
+    }
+
     /// Rebuild dirty native buttons and pop-ups once per flush after installing
     /// the session's `TextSource` (`LLP 1258.003` D1).
     fn flush_dirty_buttons(&mut self) {
@@ -151,7 +182,11 @@ impl CoreLayoutDriver {
                 titles,
                 effective_font,
                 face,
-                Some(ButtonChrome::for_title(style, symbol_extent)),
+                Some(ButtonChrome::for_title(
+                    style,
+                    symbol_extent,
+                    self.title_insets,
+                )),
                 self.measurer.clone(),
                 self.asked.clone(),
             );

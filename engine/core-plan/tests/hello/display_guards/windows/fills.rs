@@ -307,3 +307,35 @@ component Panel:"#);
         assert!(live.target("item-99").is_some());
     }
 }
+
+#[test]
+fn development_windows_a_list_with_vertical_padding_where_the_host_places_it() {
+    use exact_core_plan::{AdmissionHost, StyleColumn};
+    let vertical = "padding-top=12 padding-bottom=24";
+    // AppKit and Android place the padding with either column.
+    let portable = AdmissionHost::CURRENT == AdmissionHost::Portable;
+    for (padding, column, eager) in [
+        (vertical, StyleColumn::Ios, false),
+        (vertical, StyleColumn::Web, portable),
+        ("padding=4", StyleColumn::Ios, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    list virtualized=true listStyle="none" width=160 height=96 estimated-item-height=24 {padding}:
+      for k in range(100) key=k:
+        view width="100%" height=24 testId=`item-${{k}}`
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let host = exact_core_link::development(&plan, column, false);
+        let live =
+            exact_core_plan::boot_selected(&plan, 1, Default::default(), "/", 0., host).unwrap();
+        assert!(live.target("item-0").is_some());
+        assert_eq!(
+            live.target("item-99").is_some(),
+            eager,
+            "{column:?} {padding}"
+        );
+    }
+}

@@ -6,7 +6,7 @@ use core::str::FromStr;
 
 /// An authored CSS percentage, expressed in decimal. The default is zero.
 /// Stored as three 32-bit words (align 4) so `LengthValue` stays 16 bytes instead of 24.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct AuthoredPercentage {
     coeff_lo: u32,
     coeff_hi: u32,

@@ -437,7 +437,11 @@ pub(crate) fn journal(plan: &Plan, runtime: &mut String) -> Checked<()> {
     Ok(())
 }
 
-pub(crate) fn preserve(plan: &Plan, source: String, retire: &str) -> Checked<String> {
+pub(crate) fn preserve(
+    plan: &Plan,
+    source: String,
+    hooks: &crate::control_emission::RowHooks,
+) -> Checked<String> {
     if !enabled(plan) {
         return Ok(source);
     }
@@ -457,12 +461,25 @@ pub(crate) fn preserve(plan: &Plan, source: String, retire: &str) -> Checked<Str
         "$work.patchRows+=rows.length;$work.domScans+=old.size;",
     );
     let reuse = !plan.facts.compared_rows.borrow().is_empty();
+    // A range of options leaves its select at once, as one option does (`RowHooks::remove`).
+    let select = optional(hooks.select, || {
+        format!(
+            "if((parent.physical||parent).localName==='select'){}else ",
+            hooks.remove_now()
+        )
+    });
+    let leave = if hooks.holds_leaving {
+        format!("{select}viewportLeave(parent,node,key);")
+    } else {
+        "node.remove();".into()
+    };
+    let retire = pick(!hooks.holds_leaving, hooks.retire.as_str());
     let open = choose(reuse, "if(!ordered&&old.size){", "if(old.size){");
     let source = crate::active::events::replace_once(
         &source,
         anchor,
         &format!(
-            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}node.remove();old.delete(key);}}}}{anchor}"
+            "{open}{count}{wanted}for(const [key,node]of old)if(!wanted.has(key)){{{retire}{leave}old.delete(key);}}}}{anchor}"
         ),
     )?;
     if reuse {
@@ -836,7 +853,7 @@ component App:
                 check_anchor(&generated, anchor, ordered);
             }
             let cursor = "let cursor=viewportCursor(parent,parent.firstChild)";
-            check_anchor(&generated, cursor, |s| preserve(&plan, s, ""));
+            check_anchor(&generated, cursor, |s| preserve(&plan, s, &hooks));
         }
         for source in [include_str!("mutation.js"), include_str!("region-turn.js")] {
             check_anchor(source, "/*control.adoption*/", |s| {
@@ -901,7 +918,12 @@ if(JSON.stringify(writes)!=='[["data-k","now"],["changed","to"],["fresh","new"]]
     fn viewport_retains_keys_without_staging_row_arrays() {
         let compiled = contained_plan();
         let cursor = "let cursor=viewportCursor(parent,parent.firstChild);";
-        let prune = preserve(&Plan::new(&compiled), cursor.to_owned(), "").unwrap();
+        let prune = preserve(
+            &Plan::new(&compiled),
+            cursor.to_owned(),
+            &crate::control_emission::RowHooks::plain(),
+        )
+        .unwrap();
         let fixture = r#"
 const parent={firstChild:null},removed=[];
 const old=new Map(['kept','existing','nested','gone'].map(key=>[key,{remove(){removed.push(key)}}]));

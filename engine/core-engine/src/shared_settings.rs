@@ -112,8 +112,9 @@ where
             .into_iter()
             .filter_map(|id| {
                 let value = shared.store.load(plan, id)?;
-                (value.conforms(plan, plan.slot(id).ty) && session.slot(id) != Some(&value))
-                    .then_some((id, value))
+                // A chosen language holds when the system's changes, even if both name one table.
+                let differs = session.slot(id) != Some(&value) || plan.locale == Some(id);
+                (value.conforms(plan, plan.slot(id).ty) && differs).then_some((id, value))
             })
             .collect();
         if writes.is_empty() {

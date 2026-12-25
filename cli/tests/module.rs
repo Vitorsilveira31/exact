@@ -1047,7 +1047,7 @@ fn seeded_the_shortcut_module_checks_for_windows_and_names_its_grant() {
     assert!(passed, "{said}");
     let (passed, said) = check("macos");
     assert!(
-        !passed && said.contains("cannot take stream arguments on macos"),
+        !passed && said.contains("macos") && !said.contains("stream arguments"),
         "{said}"
     );
 }

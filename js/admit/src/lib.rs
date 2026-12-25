@@ -13,7 +13,8 @@ use analysis::{
     brace_opens_object_literal, eval_const_string_expr, find_matching_rparen, inspect_bracket_key,
     is_assignment_target, is_computed_member_bracket, is_continuation,
     is_forbidden_builtin_specifier, is_foreign_global, is_nondeterministic_global,
-    is_provably_numeric_bracket, is_safe_math_member, static_member_after, ConstStrEval,
+    is_provably_numeric_bracket, is_safe_math_member, may_have_ts_type_annotation,
+    static_member_after, ConstStrEval,
 };
 use lex::{import_meta_at, is_member_op, tokenize, Tok, TokKind};
 pub use locals::check_actor_globals;
@@ -150,7 +151,11 @@ pub fn check_standalone(src: &str, grants: GrantedCapabilities) -> Result<(), Fi
     // also parse as JavaScript comparisons.
     let bundle = Bundle {
         src,
-        locals: OnceCell::from(locals::analyze_typescript(src, &Default::default())),
+        locals: OnceCell::from(locals::analyze_typescript(
+            src,
+            locals::Scope::Standalone,
+            &Default::default(),
+        )),
     };
     let report = inspect(&bundle, 0..src.len(), ModuleOrigin::AppAuthored, grants);
     match report
@@ -1147,82 +1152,26 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
     Cow::Owned(rewritten)
 }
 
-/// Skip the TypeScript parse only for colons that look like object properties.
-/// A preceding `<` can turn an object into a type argument or assertion.
-fn may_have_ts_type_annotation(tokens: &[Tok<'_>]) -> bool {
-    #[derive(Clone, Copy, Default)]
-    struct Context {
-        object: bool,
-        saw_lt: bool,
+/// Whether a statement can end after this token. The words excluded here take the
+/// `typeof` that follows them as their operand or type.
+fn ends_operand(kind: &TokKind<'_>) -> bool {
+    use TokKind::*;
+    match kind {
+        Num | Str(_) | Regex | RParen | RBracket | TemplateEnd | PostfixUpdate => true,
+        Ident(word) => !matches!(
+            word.as_ref(),
+            "typeof"
+                | "void"
+                | "delete"
+                | "await"
+                | "in"
+                | "instanceof"
+                | "as"
+                | "satisfies"
+                | "keyof"
+        ),
+        _ => false,
     }
-
-    if !tokens.iter().any(|t| t.kind == TokKind::Other(':')) {
-        return false;
-    }
-    let mut stack = [Context::default(); 65];
-    let mut depth = 0usize;
-    for (i, tok) in tokens.iter().enumerate() {
-        match &tok.kind {
-            TokKind::Ident(id)
-                if matches!(
-                    id.as_ref(),
-                    "interface"
-                        | "type"
-                        | "declare"
-                        | "as"
-                        | "satisfies"
-                        | "class"
-                        | "implements"
-                        | "abstract"
-                        | "namespace"
-                ) =>
-            {
-                return true;
-            }
-            TokKind::Other('<') => stack[depth].saw_lt = true,
-            TokKind::Other(';') => stack[depth].saw_lt = false,
-            TokKind::LParen | TokKind::LBracket | TokKind::LBrace => {
-                if depth + 1 == stack.len() {
-                    return true;
-                }
-                let saw_lt = stack[depth].saw_lt;
-                let object = tok.kind == TokKind::LBrace
-                    && !saw_lt
-                    && i > 0
-                    && match &tokens[i - 1].kind {
-                        TokKind::LParen | TokKind::LBracket | TokKind::Other('=' | ':') => true,
-                        TokKind::Other(',') => depth > 0,
-                        TokKind::Ident(id) => matches!(
-                            id.as_ref(),
-                            "return" | "throw" | "yield" | "await" | "default"
-                        ),
-                        _ => false,
-                    };
-                depth += 1;
-                stack[depth] = Context { object, saw_lt };
-            }
-            TokKind::RParen | TokKind::ControlRParen | TokKind::RBracket | TokKind::RBrace => {
-                if depth == 0 {
-                    return true;
-                }
-                depth -= 1;
-            }
-            TokKind::Other(':') => {
-                let prop_key = stack[depth].object
-                    && i >= 2
-                    && matches!(
-                        tokens[i - 1].kind,
-                        TokKind::Ident(_) | TokKind::Str(_) | TokKind::Num
-                    )
-                    && matches!(tokens[i - 2].kind, TokKind::LBrace | TokKind::Other(','));
-                if !prop_key {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 /// `typeof X !== "undefined" && X.p` (or `? X.p`, `&& typeof X.p`, `=== "object"`, or
@@ -1234,7 +1183,7 @@ fn guarded_read<'a>(
     at: usize,
     name: &str,
 ) -> Option<(Cow<'a, str>, usize, usize, usize)> {
-    use TokKind::{ControlRParen, Ident, LBrace, LBracket, LParen, Other, RBrace};
+    use TokKind::*;
     // The comparison must be the whole test. An operator on its left that binds tighter
     // than `&&` takes the `typeof` or the comparison as an operand, and the read can run:
     // `flag || typeof X !== "undefined" ? X.p : 0`, `!typeof X !== "undefined" && X.p`.
@@ -1243,7 +1192,9 @@ fn guarded_read<'a>(
         (_, None) => true,
         (_, Some(LParen | LBracket | LBrace | RBrace | ControlRParen)) => true,
         (_, Some(Other(',' | ';' | ':'))) => true,
-        (_, Some(Ident(word))) => word == "return",
+        (_, Some(Ident(word))) if word == "return" => true,
+        // `typeof` cannot continue an operand, so on a new line it starts a statement.
+        (_, Some(kind)) if tokens[at - 3].line < tokens[at - 2].line && ends_operand(kind) => true,
         (Some(Other('&')), Some(Other('&'))) | (Some(Other('=')), Some(Other('>'))) => true,
         (left, Some(Other('='))) => !matches!(left, Some(Other('=' | '!' | '<' | '>'))),
         (left, Some(Other('?'))) => !matches!(left, Some(Other('?'))),

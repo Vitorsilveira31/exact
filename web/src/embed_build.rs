@@ -327,6 +327,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
     if page.command_key {
         adapter.push_str(&crate::shortcuts::init("r"));
     }
+    adapter.extend(crate::css_sheet::anchors(plan, "r"));
     adapter.extend(plan.facts.motion.closing_script("r"));
     if page.boot.widget_press {
         adapter.push_str(&crate::press_keys::install("r,routeEmbedAc.signal"));

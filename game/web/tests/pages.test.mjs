@@ -5,7 +5,7 @@ import { join, posix, win32 } from 'node:path';
 import { describe, test } from 'bun:test';
 import { assertTierLinks, CEILING, EMBED, games, pageSeams, readPage } from '../pages.mjs';
 import { NIGHTLY, countsTowardRuntimeBudget, declaredAsset, readSource, stripRingFixture, refusalSources, selectGame, selectToolchain } from '../build.mjs';
-import { appended, localName } from '../../dev/place.mjs';
+import { appended, assetName, localName } from '../../dev/place.mjs';
 import { deviceSeams } from '../device-seams.mjs';
 import { BUILDS as IDENTITY_BUILDS, differences, main as identityMain } from './identity.mjs';
 import { pageBuild } from './page.mjs';
@@ -54,6 +54,7 @@ describe('the build reads every game from its description', () => {
       for (const name of [null, '', '.', '..', '../outside', 'web/../page.mjs', '/page.mjs', 'web//page.mjs'])
         assert.equal(declaredAsset(root, name, paths), null, String(name));
     }
+    assert.deepEqual(['./web/page.mjs', '././a.css', 'web/a.css', './../a.css', null].map(assetName), ['web/page.mjs', 'a.css', 'web/a.css', '../a.css', null]);
     assert.equal(localName('C:\\dist', 'D:\\file.mjs', win32), null);
     assert.equal(declaredAsset('C:\\dist', 'web\\page.mjs', win32), null);
   });

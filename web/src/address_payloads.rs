@@ -7,7 +7,7 @@ use crate::{
     projection::props,
 };
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::{Code, EventKind, HandlersRow, NodesId, NodesRow};
+use exact_plan::{EventKind, HandlersRow, NodesId, NodesRow};
 use std::{borrow::Cow, collections::BTreeMap};
 
 type Parameter = (usize, usize);
@@ -129,22 +129,15 @@ fn shown(
                 let start = graph.actions[primary.0].params;
                 graph.edge(start + primary.1, start + detail.1);
                 for property in [PropId::Value, PropId::Checked] {
-                    if let Some(binding) = props::binding(plan, target.0 as usize, property) {
-                        connect(graph, plan, target, binding.expr, detail)?;
-                    }
+                    connect(graph, plan, target, property, detail)?;
                 }
             }
             for &property in shown_properties(row.carried, kind) {
-                if let Some(binding) = props::binding(plan, target.0 as usize, property) {
-                    connect(graph, plan, target, binding.expr, primary)?;
-                }
+                connect(graph, plan, target, property, primary)?;
             }
             for &option in options {
-                let site = option.0 as usize;
-                if let Some(binding) = props::binding(plan, site, PropId::Value)
-                    .or_else(|| props::binding(plan, site, PropId::Text))
-                {
-                    connect(graph, plan, option, binding.expr, primary)?;
+                if !connect(graph, plan, option, PropId::Value, primary)? {
+                    connect(graph, plan, option, PropId::Text, primary)?;
                 }
             }
         }
@@ -152,18 +145,21 @@ fn shown(
     Ok(())
 }
 
+/// Leads what a property shows to a parameter. Tells whether the node has the property.
 fn connect(
     graph: &mut Graph,
     plan: &Plan,
     site: NodesId,
-    code: Code,
-    parameter: Parameter,
-) -> Result<(), String> {
-    let node = plan.node(site);
-    let scope = graph.scope(node.arm);
-    let value = graph.code(plan, code, 0, scope, None)?;
-    graph.edge(value, graph.actions[parameter.0].params + parameter.1);
-    Ok(())
+    property: PropId,
+    (action, parameter): Parameter,
+) -> Result<bool, String> {
+    let Some(binding) = props::binding(plan, site.0 as usize, property) else {
+        return Ok(false);
+    };
+    let scope = graph.scope(plan.node(site).arm);
+    let value = graph.code(plan, binding.expr, 0, scope, None)?;
+    graph.edge(value, graph.actions[action].params + parameter);
+    Ok(true)
 }
 
 pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
@@ -193,9 +189,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                             &[PropId::Text, PropId::Value]
                         };
                         for &property in properties {
-                            if let Some(b) = props::binding(plan, site.0 as usize, property) {
-                                connect(graph, plan, site, b.expr, p)?;
-                            }
+                            connect(graph, plan, site, property, p)?;
                         }
                     }
                 }
@@ -226,19 +220,14 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 options.get(&target).map_or(&[][..], Vec::as_slice),
             )?;
         }
-        if !navigation.is_empty() {
-            if let Some(href) = props::binding(plan, site, PropId::Href) {
-                let mut owners = receivers(plan, target, &[EventKind::Navigate]);
-                if let Some((_, owner)) = owners.next() {
-                    if let Some(parameter) = parameter(plan, &owner, 0) {
-                        connect(graph, plan, target, href.expr, parameter)?;
-                    }
-                } else {
-                    // An unowned link uses the first live navigation handler.
-                    for &parameter in &navigation {
-                        connect(graph, plan, target, href.expr, parameter)?;
-                    }
-                }
+        if !navigation.is_empty() && props::has_prop(plan, site, PropId::Href) {
+            let mut owners = receivers(plan, target, &[EventKind::Navigate]);
+            // An unowned link uses the first live navigation handler.
+            let parameters = owners.next().map_or(navigation.clone(), |(_, owner)| {
+                parameter(plan, &owner, 0).into_iter().collect()
+            });
+            for parameter in parameters {
+                connect(graph, plan, target, PropId::Href, parameter)?;
             }
         }
     }

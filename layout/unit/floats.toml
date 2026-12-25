@@ -56,7 +56,7 @@ reason = "An authored decimal percentage of a typed basis: raw_units is exact to
 
 ["layout/api/src/calculation.rs"]
 class = "conversion"
-reason = "A comparison (min, max, clamp) evaluates each term in single precision as pixels + percent / 100 * basis, as the pinned browser does, and its selected value is truncated to units once (LLP 1186 §1.2). The pixel field stores an operator code or an exact index into the table for a released edge. Apply the edge offset after clamping the size. CalcTable::find compares terms bit for bit with the entries already stored."
+reason = "A comparison (min, max, clamp) evaluates each term in single precision as pixels + percent / 100 * basis, as the pinned browser does, and its selected value is truncated to units once (LLP 1186 §1.2). The pixel field stores an operator code or an exact index into the table for a released edge. Apply the edge offset after clamping the size."
 "CalcValue" = "stored 1"
 "add_to_comparison" = "named 2, local 2, arithmetic 3, call 5, constant 2"
 "adjustment" = "named 4, arithmetic 1, comparison 1, cast 1, constant 4, field 4"
@@ -65,7 +65,6 @@ reason = "A comparison (min, max, clamp) evaluates each term in single precision
 "clone" = "local 1, call 1"
 "eq" = "local 2, call 1"
 "evaluate" = "local 1, call 2"
-"find" = "call 2, field 2"
 "flatten" = "local 1, call 1"
 "fmt" = "local 1"
 "header" = "named 2, cast 1, constant 1"
@@ -292,6 +291,13 @@ class = "style"
 reason = "An amount in layout units is added to an authored pixel length in layout units, and to the pixel term of a calc() in binary64 before its one resolution. A sum that binary32 does not hold exactly is kept in binary64."
 "add_length" = "named 1, arithmetic 1, cast 1, call 4, field 4"
 "txn_set_text_style" = "call 1, field 1"
+
+["layout/api/src/incremental/calculations.rs"]
+class = "style"
+reason = "A stored calculation is found by the bits of its terms. Nothing is computed."
+"bits" = "call 2, field 2"
+"end" = "call 1"
+"intern" = "call 1"
 
 ["layout/block/src/button_scope.rs"]
 class = "style"

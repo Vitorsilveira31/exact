@@ -251,7 +251,8 @@ impl Editor {
         }
         let store = open.as_ref().map(|open| open.control.store());
         let private = open.as_ref().is_some_and(|o| o.control.is_private());
-        let items = Control::edit_items(store.as_ref().map(|s| s.get()), private);
+        let store = store.as_ref().map(|s| s.get());
+        let items = Control::edit_items(store, private, || window.can_paste());
         // Delete has no key of its own here. The field's menu shows it.
         let items = items.into_iter().filter(|item| item.0 != WM_CLEAR);
         items
@@ -448,6 +449,26 @@ impl Editor {
     }
 }
 
+/// Show only `clip` of the window at `area`, without what the page draws over it.
+pub(super) unsafe fn cut(hwnd: HWND, area: Rect, clip: Rect, covers: &[Rect]) -> Result<()> {
+    let part = |r: Rect| {
+        let (x, y) = (r.x - area.x, r.y - area.y);
+        CreateRectRgn(x, y, x + r.w, y + r.h)
+    };
+    let region = part(clip);
+    for &cover in covers {
+        let cover = part(cover);
+        CombineRgn(Some(region), Some(region), Some(cover), RGN_DIFF);
+        let _ = DeleteObject(cover.into());
+    }
+    // The window owns the region from here.
+    if SetWindowRgn(hwnd, Some(region), true) == 0 {
+        let _ = DeleteObject(region.into());
+        return Err(E_FAIL.into());
+    }
+    Ok(())
+}
+
 impl Active {
     /// Whether a press here belongs to this field.
     fn takes(&self, (x, y): (i32, i32)) -> bool {
@@ -482,27 +503,7 @@ impl Open {
             control.store().set_typeface(Some(typeface(next)?))?;
         }
         if !placed || (now.face.area, now.clip, &now.covers) != (area, next.clip, &next.covers) {
-            let shift = |r: Rect| {
-                (
-                    r.x - area.x,
-                    r.y - area.y,
-                    r.x + r.w - area.x,
-                    r.y + r.h - area.y,
-                )
-            };
-            let (l, t, r, b) = shift(next.clip);
-            let region = CreateRectRgn(l, t, r, b);
-            for &cover in &next.covers {
-                let (l, t, r, b) = shift(cover);
-                let cover = CreateRectRgn(l, t, r, b);
-                CombineRgn(Some(region), Some(region), Some(cover), RGN_DIFF);
-                let _ = DeleteObject(cover.into());
-            }
-            // The window owns the region from here.
-            if SetWindowRgn(hwnd, Some(region), true) == 0 {
-                let _ = DeleteObject(region.into());
-                return Err(E_FAIL.into());
-            }
+            cut(hwnd, area, next.clip, &next.covers)?;
         }
         let bounds = RECT {
             left: area.x,

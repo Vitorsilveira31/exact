@@ -66,11 +66,11 @@ fn a_label_defers_only_to_the_controls_a_product_selects() {
     assert!(!shown.contains("snapshot?.shown(target)"));
     assert!(shown.contains("shown.authority.raw, $0.baseAddress, $0.count, &queued"));
     assert!(shown.contains(
-        "if queued { runPosted(shown: true, completion: completion) }\n    return queued"
+        "if queued { runPosted(shown: true, activation: true, completion: completion) }\n    return queued"
     ));
     let direct = host_hooks(select(false));
     assert!(direct.contains("exact_session_text(session, &t, $0.baseAddress, $0.count)"));
-    assert!(direct.contains("runPosted(completion: completion)\n    return true"));
+    assert!(direct.contains("runPosted(activation: true, completion: completion)\n    return true"));
 }
 
 #[test]
@@ -387,11 +387,13 @@ fn view_types_follow_the_linked_hosts() {
         let links = host_hooks(SwiftHooks {
             images,
             vectors,
+            tier2_text: images,
             ..SwiftHooks::default()
         });
         assert_eq!(links.contains("return SceneImageView.self"), images);
         assert_eq!(links.contains("return SceneVectorView.self"), vectors);
         assert_eq!(links.contains("func isVectorViewHook"), vectors);
+        assert_eq!(links.contains("func isGlyphTextHook"), images);
         assert!(!links.contains("func installEditor"));
     }
 }

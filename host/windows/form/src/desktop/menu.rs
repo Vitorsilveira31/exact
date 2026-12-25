@@ -17,10 +17,13 @@ pub(super) struct Bar {
 }
 
 /// The Delete command of a field's own menu has no key, so the bar leaves it out.
-unsafe fn edit_items(field: Option<&Control>) -> impl Iterator<Item = (u32, PCWSTR, u8, bool)> {
+unsafe fn edit_items(
+    field: Option<&Control>,
+    can_paste: impl FnOnce() -> bool,
+) -> impl Iterator<Item = (u32, PCWSTR, u8, bool)> {
     let store = field.map(Control::store);
     let private = field.is_some_and(Control::is_private);
-    Control::edit_items(store.as_ref().map(|s| s.get()), private)
+    Control::edit_items(store.as_ref().map(|s| s.get()), private, can_paste)
         .into_iter()
         .filter(|item| item.0 != WM_CLEAR)
 }
@@ -45,7 +48,7 @@ impl Window {
         ] {
             let popup = Owned::new(CreatePopupMenu()?);
             if placements[0] == "edit" && edits {
-                for (id, label, key, _) in edit_items(None) {
+                for (id, label, key, _) in edit_items(None, || false) {
                     // A command that claims the key replaces the standard item.
                     if !items.iter().any(|item| item.key == Some(key)) {
                         AppendMenuW(*popup, MF_GRAYED, id as usize, label)?;
@@ -95,7 +98,7 @@ impl Window {
         };
         bar.target
             .set(field.and_then(|f| Some((f.hwnd, f.store().edit_target()?))));
-        for (id, _, _, enabled) in edit_items(field) {
+        for (id, _, _, enabled) in edit_items(field, || self.can_paste()) {
             let state = if enabled { MF_ENABLED } else { MF_GRAYED };
             let _ = EnableMenuItem(popup, id, MF_BYCOMMAND | state);
         }

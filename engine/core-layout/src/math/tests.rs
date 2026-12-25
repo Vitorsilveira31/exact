@@ -247,3 +247,85 @@ fn restyling_a_table_keeps_its_tracks_and_placed_parts() {
         );
     }
 }
+
+fn stored_calculations(driver: &CoreLayoutDriver) -> usize {
+    let state = driver.state_text();
+    let table = state.lines().find(|l| l.starts_with("calculations "));
+    table.unwrap().matches("CalcExpression").count()
+}
+
+/// Two boxes hold `max(0px, 10% + input)`. A refused write leaves both as they were, a box
+/// restyled with the value it has is unchanged, and values no box has any more leave no
+/// entries behind.
+#[test]
+fn a_shared_calculation_outlives_a_refused_write_and_releases_old_values() {
+    use MathOp::*;
+    let mut driver = with_math(driver_all_without_inline(), |_, env, signed, intern| {
+        let ops = [InputPx, PercentF64(10.), Sum(0, 2)];
+        eval_ops(&ops, 2, env, signed, intern)
+    })
+    .unwrap();
+    let driver = (&mut *driver as &mut dyn core::any::Any)
+        .downcast_mut::<CoreLayoutDriver>()
+        .unwrap();
+    let boxes = [1, 2].map(SlotId::initial);
+    let padded = |padding: StyleValue| {
+        let mut style = ComputedStyle::default();
+        style.padding[0] = padding;
+        style
+    };
+    let live = |px: f64| padded(StyleValue::MathPx(1, px.to_le_bytes()));
+    let flush = |driver: &mut CoreLayoutDriver| {
+        let source = TextSource::default();
+        driver.flush_sync(&source, &mut |_| Ok(())).unwrap();
+    };
+    let write = |driver: &mut CoreLayoutDriver, style: &ComputedStyle| {
+        driver.begin();
+        driver.set_style(boxes[0], style).unwrap();
+        flush(driver);
+        while !driver.commit() {}
+    };
+    let paddings = |driver: &CoreLayoutDriver| boxes.map(|id| driver.scroll_padding(id).0[0]);
+    let space = Some(Constraints::new(390 * 64, 844 * 64));
+    driver.begin();
+    for id in boxes {
+        driver
+            .mount(id, None, LayoutKind::Scroll, &live(4.), "", space)
+            .unwrap();
+    }
+    flush(driver);
+    while !driver.commit() {}
+    let one = stored_calculations(driver);
+    write(driver, &live(8.));
+    write(driver, &live(4.));
+    let before = driver.state_text();
+    assert_eq!(paddings(driver), [43 * 64; 2]);
+
+    driver.begin();
+    driver.set_style(boxes[0], &live(-500.)).unwrap();
+    flush(driver);
+    assert_eq!(paddings(driver), [0, 43 * 64]);
+    while driver.rollback().is_none() {}
+    assert_eq!(driver.state_text(), before);
+
+    driver.begin();
+    assert!(!driver.restyle_slot(boxes[1]).unwrap());
+    while !driver.commit() {}
+    for px in 5..100 {
+        write(driver, &live(f64::from(px)));
+        assert_eq!(paddings(driver), [(39 + px) * 64, 43 * 64]);
+    }
+    // The one the other box keeps, the value a turn replaces and the value it writes.
+    assert_eq!(stored_calculations(driver), 3 * one);
+
+    // A fixed calculation is converted once for the boxes styled alike. What is kept of
+    // that conversion must not name a calculation released since.
+    for length in [64, 128, 192, 64] {
+        let fixed = exact_core::style_ir::CalcExpr {
+            length,
+            basis_points: 1000,
+        };
+        write(driver, &padded(StyleValue::Calc(fixed)));
+        assert_eq!(paddings(driver), [39 * 64 + length, 43 * 64]);
+    }
+}

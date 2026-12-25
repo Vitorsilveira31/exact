@@ -393,6 +393,7 @@ pub(crate) struct Lowerer<'a> {
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
     route_arm_name: Option<String>,
+    anchors: values::Anchors,
     hint_ids: menu_rows::HintIds,
     host_transforms: std::collections::BTreeSet<(Span, u32)>,
     pub(crate) inherited_styles: Vec<Vec<Attr>>,
@@ -440,6 +441,11 @@ impl From<LowerError> for Vec<LowerError> {
     }
 }
 
+/// Whether the plan is for a scene, which has no document to look an ID up in.
+fn native_scene(profile: Profile, capture: CaptureSites) -> bool {
+    profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. })
+}
+
 #[rustfmt::skip] // Keep cfg-only hooks from moving linked panic locations.
 #[allow(clippy::too_many_arguments)]
 fn lower_with_sites(
@@ -479,7 +485,7 @@ fn lower_with_sites(
         .iter()
         .map(|f| contract_syntax::share_calls(&f.body, &is_fn))
         .collect();
-    cx.native_scene = profile != Profile::Terminal && !matches!(capture, CaptureSites::Publication { .. });
+    cx.native_scene = native_scene(profile, capture);
     let mut l = Lowerer {
         file,
         authored_choices: (capture == CaptureSites::Selection).then(|| selection::Authored::new(file)),
@@ -546,6 +552,7 @@ fn lower_with_sites(
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
         route_entry_var: None,
         route_arm_name: None,
+        anchors: Default::default(),
         hint_ids: Default::default(),
         host_transforms: Default::default(),
         inherited_styles: Vec::new(),
@@ -593,6 +600,7 @@ fn lower_with_sites(
             if let Some(sites) = &mut l.sites {
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
+            l.anchors.check()?;
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),
@@ -925,7 +933,10 @@ fn lower_body<'a>(
     }
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
-        l.cx.apart = l.drawn_apart(prep, full_ex);
+        let kept = l.expandable(prep, full_ex);
+        l.cx.apart = l.drawn_apart(prep, full_ex, &kept);
+        let labelled = l.labelled_apart(&kept, full_ex);
+        l.cx.apart.extend(labelled);
         if !l.cx.apart.is_empty() {
             return Err(Vec::new());
         }

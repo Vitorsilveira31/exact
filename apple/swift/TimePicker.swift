@@ -1,9 +1,24 @@
 import UIKit
 
-final class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegate {
+/// A picker of wall time that delivers when it is confirmed.
+class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegate {
   private weak var sheet: UINavigationController?
+  private weak var picker: UIDatePicker?
   private var target: NativeTarget?
   private var value: PickerValue?
+
+  var kind: PickerValue.Kind { .time }
+  var symbol: String { "clock" }
+  /// The room below the picker.
+  var space: CGFloat { 0 }
+
+  /// Prepares the picker and returns the view that holds it.
+  func content(_ picker: UIDatePicker, in panel: UINavigationController) -> UIView {
+    picker.datePickerMode = .time
+    picker.preferredDatePickerStyle = .wheels
+    panel.popoverPresentationController?.adaptiveSheetPresentationController.detents = [.medium()]
+    return picker
+  }
 
   func apply(_ view: SessionView, _ id: UInt32) {
     guard let snapshot = view.snapshot else { return }
@@ -12,12 +27,12 @@ final class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerD
       addTarget(self, action: #selector(openTime), for: .primaryActionTriggered)
     }
     let time = PickerValue(
-      isTime: true, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+      kind, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
     if let target, !stillOwns(target, in: view, at: id) || time != value { close() }
     host = view
     value = time
-    configuration?.title = time.timeTitle
-    configuration?.image = time.valid ? nil : UIImage(systemName: "clock")
+    configuration?.title = time.title
+    configuration?.image = time.valid ? nil : UIImage(systemName: symbol)
     accessibilityLabel = snapshot.name(id)
     accessibilityValue = configuration?.title
   }
@@ -34,42 +49,41 @@ final class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerD
   @objc private func openTime() {
     guard sheet == nil, let value, !value.emptyRange, let (owner, input) = presentation()
     else { return }
-    let wheel = UIDatePicker()
-    wheel.datePickerMode = .time
-    wheel.preferredDatePickerStyle = .wheels
-    wheel.calendar = value.calendar
-    wheel.timeZone = value.calendar.timeZone
-    wheel.minimumDate = value.lower
-    wheel.maximumDate = value.upper
-    wheel.setDate(value.chosen, animated: false)
-    wheel.backgroundColor = .systemBackground
+    let picker = UIDatePicker()
     let page = UIViewController()
-    page.view = wheel
+    let panel = UINavigationController(rootViewController: page)
+    panel.modalPresentationStyle = .popover
+    picker.calendar = value.calendar
+    picker.timeZone = value.calendar.timeZone
+    picker.minimumDate = value.lower
+    picker.maximumDate = value.upper
+    picker.setDate(value.chosen, animated: false)
+    panel.view.backgroundColor = .systemBackground
+    page.view = content(picker, in: panel)
     page.title = accessibilityLabel
     page.edgesForExtendedLayout = []
     page.navigationItem.leftBarButtonItem = UIBarButtonItem(
       barButtonSystemItem: .cancel, target: self, action: #selector(finish))
     page.navigationItem.rightBarButtonItem = UIBarButtonItem(
       barButtonSystemItem: .done, target: self, action: #selector(finish))
-    let panel = UINavigationController(rootViewController: page)
-    panel.modalPresentationStyle = .popover
-    panel.preferredContentSize = wheel.intrinsicContentSize
-    panel.popoverPresentationController?.adaptiveSheetPresentationController.detents = [.medium()]
+    let size = picker.sizeThatFits(.zero)
+    panel.preferredContentSize = CGSize(width: size.width, height: size.height + space)
     panel.presentationController?.delegate = self
     present(panel, from: owner)
     guard panel.presentingViewController != nil else { return }
     sheet = panel
+    self.picker = picker
     target = input
   }
 
   @objc private func finish(_ sender: UIBarButtonItem) {
     guard let sheet, sheet.presentingViewController != nil, !sheet.isBeingDismissed,
-      let page = sheet.topViewController, let wheel = page.view as? UIDatePicker, var input = target
+      let page = sheet.topViewController, let picker, var input = target
     else { return }
     if sender === page.navigationItem.leftBarButtonItem { return close() }
     guard sender === page.navigationItem.rightBarButtonItem else { return }
     close()
-    guard let snapshot = host?.snapshot, let text = PickerValue.display(wheel.date, isTime: true)
+    guard let snapshot = host?.snapshot, let text = PickerValue.display(picker.date, kind)
     else { return }
     // Keep the opening session and mount across unrelated redraws.
     input.target.revision = snapshot.header.revision

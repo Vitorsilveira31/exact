@@ -112,6 +112,11 @@ impl Lowerer<'_> {
             Some((declared, rest)) => (declared.as_slice(), rest),
             None => (&[][..], attrs),
         };
+        let (prepared, optional) =
+            crate::media_rows::declarations(attrs, scope, &self.types.shapes, &|f| {
+                self.fns.get(f).map(|(_, body)| *body)
+            })?;
+        let attrs = prepared.as_ref().unwrap_or(attrs);
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
         let primary = tag == "scroll" && self.nav_place.primary_scroll(attrs);
         let cover = (tag == "list" || primary) && self.nav_place.may_cover(&self.root.view);
@@ -137,6 +142,7 @@ impl Lowerer<'_> {
                 attrs,
                 &styles,
                 &unwritten,
+                &optional,
                 cover.then_some((&*self, tag.as_str())),
                 self.sites.is_some().then_some(&mut class_choices),
             )?
@@ -144,7 +150,7 @@ impl Lowerer<'_> {
         } else {
             (None, None)
         };
-        let filled = crate::media_rows::fill(&mut expanded, attrs, &unwritten);
+        let filled = crate::media_rows::fill(&mut expanded, attrs, &unwritten, &optional);
         let attrs = filled.as_ref().unwrap_or(attrs);
         if primary && cover {
             sheet.extend(crate::class::scroll_sheet(
@@ -286,7 +292,13 @@ impl Lowerer<'_> {
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
-        values::check_position_area(expanded)?;
+        self.anchors.record(
+            expanded,
+            self.cx
+                .shortcut_platform
+                .map_or(self.cx.web_target, |p| p == "web"),
+            t.node_type != NodeType::Head,
+        )?;
         menus::check_invoker(tag, expanded)?;
         crate::tips::check(&mut self.cx, expanded, *span)?;
         crate::alert_parts::check_authored(expanded)?;

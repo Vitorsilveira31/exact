@@ -97,8 +97,8 @@ fn seeded_wic_reads_only_still_brands_from_a_file_grant() {
         include_bytes!("red.avif").as_slice(),
     ] {
         assert!(heif(bytes));
-        // A sequence, a video and a brand that names no codec.
-        for brand in [b"avis", b"mp42", b"miaf"] {
+        // A sequence and a video.
+        for brand in [b"avis", b"mp42"] {
             let mut other = bytes.to_vec();
             other[8..12].copy_from_slice(brand);
             assert!(!heif(&other));

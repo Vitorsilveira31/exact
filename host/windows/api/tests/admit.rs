@@ -197,6 +197,56 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
 }
 
 #[test]
+fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("terms.html"), "<p>Terms").unwrap();
+    std::fs::write(dir.path().join("long.html"), "a".repeat(1_000_001)).unwrap();
+    let frame = |frame: &str| view(&format!("iframe {frame}"));
+    let app = App::default();
+    let packed = |body: &str| {
+        let plan = frame(body);
+        assert_eq!(admit(&plan, &app).unwrap(), Runner::Web, "{body}");
+        Art::collect(dir.path(), &plan)
+            .map(|art| art.documents.into_values().collect::<Vec<_>>())
+            .map_err(|all| all[0].message.clone())
+    };
+    let documents = packed(r#""terms.html" sandbox="" border-width=1"#).unwrap();
+    assert_eq!(documents, [b"<p>Terms"]);
+    // A `data:` source is in the plan.
+    let data = packed(r#""data:text/html,<p>A" sandbox="" width=90 height=90"#);
+    assert!(data.unwrap().is_empty());
+    for (body, reason) in [
+        (r#""terms.html""#, "explicit empty sandbox"),
+        (
+            r#""terms.html" sandbox="allow-scripts""#,
+            "explicit empty sandbox",
+        ),
+        (r#""https://example.com" sandbox="""#, "a local HTML file"),
+        (r#""../terms.html" sandbox="""#, "a local HTML file"),
+        (r#""missing.html" sandbox="""#, "cannot read"),
+        (r#""long.html" sandbox="""#, "at most 1 MB"),
+    ] {
+        let found = packed(body).unwrap_err();
+        assert!(found.contains(reason), "{body}: {found}");
+    }
+    for (style, reason) in [
+        ("opacity=0.5", "`opacity` on this element"),
+        ("padding=4", "`padding-top` on this element"),
+        ("border-radius=4", "` on this element"),
+    ] {
+        let found = refused(&frame(&format!(r#""terms.html" sandbox="" {style}"#)));
+        assert!(found.contains(reason), "{style}: {found}");
+    }
+    let mut overlay = App::default();
+    overlay.window.kind = WindowKind::Overlay;
+    let found = admit(&frame(r#""terms.html" sandbox="""#), &overlay).unwrap_err();
+    assert!(
+        found[0].message.contains("a window with a frame"),
+        "{found:?}"
+    );
+}
+
+#[test]
 fn seeded_a_theme_names_only_families_that_are_drawn() {
     let page = |token: &str, style: &str| {
         let folder = tempfile::tempdir().unwrap();

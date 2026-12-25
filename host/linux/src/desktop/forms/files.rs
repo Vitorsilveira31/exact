@@ -107,7 +107,7 @@ pub(in crate::desktop) struct Preview {
 }
 
 impl Preview {
-    pub(in crate::desktop) fn decode(self) -> Option<api::Raster> {
+    pub(in crate::desktop) fn read(&self) -> Option<Vec<u8>> {
         if self.size > 8 * MIB {
             return None;
         }
@@ -116,7 +116,7 @@ impl Preview {
             .file
             .read_exact_at(&mut bytes, self.offset)
             .ok()?;
-        api::raster(&bytes).ok()
+        Some(bytes)
     }
 }
 

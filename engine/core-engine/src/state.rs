@@ -671,6 +671,11 @@ impl<const SELECT: u32> PublicationState<SELECT> {
 pub(super) struct CallMetrics {
     #[cfg(feature = "app-modules")]
     pub(super) activated: BTreeMap<Ticket, exact_engine_api::ContentOwnerId>,
+    /// The action whose input released each call.
+    #[cfg(exact_names_issuers)]
+    pub(super) issuers: BTreeMap<Ticket, exact_plan::StrId>,
+    #[cfg(feature = "app-modules")]
+    pub(super) streams: data::subscriptions::Streams,
     pub(super) refusals: BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,
@@ -681,7 +686,12 @@ pub(super) struct CallMetrics {
 impl CallMetrics {
     pub(super) fn reset(&mut self) {
         #[cfg(feature = "app-modules")]
-        self.activated.clear();
+        {
+            self.activated.clear();
+            self.streams = Default::default();
+        }
+        #[cfg(exact_names_issuers)]
+        self.issuers.clear();
         self.refusals.clear();
         self.settled.set(0);
     }

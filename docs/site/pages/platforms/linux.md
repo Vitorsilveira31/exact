@@ -63,6 +63,19 @@ To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.
 
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch.
 
+## Show HEIC and AVIF photos
+
+An `image` can show a HEIC or AVIF still from the web, from the app's package or from a file that the person chose in a file input. GTK decodes it with what is installed on the computer.
+
+| System | HEIC | AVIF |
+| --- | --- | --- |
+| Debian 13, Ubuntu 24.04 or later | `heif-gdk-pixbuf` and `libheif-plugin-libde265` | `heif-gdk-pixbuf` |
+| Fedora 43 or later | `libheif-freeworld` from [RPM Fusion](https://rpmfusion.org/Configuration) | Included |
+
+Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev linux` prints one line with the reason and the packages. A `.deb` with such a photo in the app's package recommends the two Debian packages, and `apt` installs them with the app by default.
+
+A photo can have 8 MiB and 16 megapixels. Its longer side is reduced to 1024 pixels, or to 2048 pixels when it comes from the app's package. The place on the page keeps the proportions and the size of the original. To show a photo on every computer, package a JPEG, PNG or WebP.
+
 ## Signed updates
 
 Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.

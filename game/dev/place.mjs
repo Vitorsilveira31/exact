@@ -11,6 +11,9 @@ export function localName(root, file, paths = path) {
   return paths.isAbsolute(name) || name === '..' || name.startsWith('..' + paths.sep) ? null : name;
 }
 
+// The name of a declared page file in both the preview and the delivery. HTML resolves ./ the same way.
+export const assetName = name => typeof name === 'string' ? name.replace(/^(\.\/)+/, '') : name;
+
 export const pageHeaders = file => ({ 'Content-Type': file.type.split(';', 1)[0] });
 
 // Build scripts such as thiserror's run their own rustc probes. Cargo gives

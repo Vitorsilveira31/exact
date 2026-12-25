@@ -1064,6 +1064,16 @@ pub fn sizing_titles(p: &Plan) -> bool {
         .any(|b| b.is_prop(PropId::TextReservation))
 }
 
+/// Whether the drag of a scroller can put a field's keyboard away (`keyboardDismissMode`).
+pub fn keyboard_dismissal(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|n| n.node_type == NodeType::TextInput as u8)
+        && p.bindings
+            .iter()
+            .any(|b| b.is_prop(PropId::KeyboardDismissMode))
+}
+
 pub fn range_input(p: &Plan, node: &NodesRow) -> bool {
     form_control(p, node) == Some(LayoutKind::Range)
 }

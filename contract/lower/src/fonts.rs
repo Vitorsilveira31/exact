@@ -254,7 +254,14 @@ impl Lowerer<'_> {
             self.replace_arms(&mut value)?;
             return self.expr_code(&value, scope, locals);
         }
-        let (code, ty) = self.typed_code(&value, scope, locals)?;
+        let (code, mut ty) = self.typed_code(&value, scope, locals)?;
+        // The arm of an absent family has no type of its own.
+        if matches!(
+            value,
+            Expr::Match { .. } | Expr::Let { .. } | Expr::Ternary(..)
+        ) {
+            ty = contract_types::style_value(&value, scope, &self.types.shapes).unwrap_or(ty);
+        }
         if !ty.is_string() && !matches!(&ty, Ty::Option(inner) if inner.is_string()) {
             return err("lower-attr-type", "`font-family` needs a string", a.span);
         }

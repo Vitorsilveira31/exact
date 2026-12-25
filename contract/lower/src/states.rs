@@ -290,9 +290,37 @@ fn base_of(base: &[Attr], l: &str) -> Result<Option<(Expr, usize)>, LowerError> 
 /// row in some arm leaves the base's. Where `under` reads the name a
 /// `match`'s `some` arm binds, it is bound once beside the `match` under a
 /// name no source spells, so the arm's own binding hides it not.
-fn over(value: Expr, under: &Expr) -> Expr {
+pub(crate) fn over(value: Expr, under: &Expr) -> Expr {
+    // Where the arm's own name would hide one that `under` reads.
+    let hides = |name: &String| {
+        let mut reads = Vec::new();
+        crate::disabled_look::free_reads(under, &mut Vec::new(), &mut reads);
+        reads.contains(name)
+    };
+    let bound = |value: Expr| {
+        let span = value.span();
+        Expr::Let {
+            name: BASE.into(),
+            value: Box::new(under.clone()),
+            body: Box::new(over(value, &Expr::Ident(BASE.into(), span))),
+            span,
+        }
+    };
     match value {
         Expr::None(_) => under.clone(),
+        Expr::Let { ref name, .. } if hides(name) => bound(value),
+        Expr::Match { ref var, .. } if hides(var) => bound(value),
+        Expr::Let {
+            name,
+            value,
+            body,
+            span,
+        } => Expr::Let {
+            name,
+            value,
+            body: Box::new(over(*body, under)),
+            span,
+        },
         Expr::Ternary(c, a, b, span) => Expr::Ternary(
             c,
             Box::new(over(*a, under)),
@@ -305,32 +333,13 @@ fn over(value: Expr, under: &Expr) -> Expr {
             some,
             none,
             span,
-        } => {
-            let mut reads = Vec::new();
-            crate::disabled_look::free_reads(under, &mut Vec::new(), &mut reads);
-            if reads.contains(&var) {
-                let base = Expr::Ident(BASE.into(), span);
-                return Expr::Let {
-                    name: BASE.into(),
-                    value: Box::new(under.clone()),
-                    body: Box::new(Expr::Match {
-                        subject,
-                        var,
-                        some: Box::new(over(*some, &base)),
-                        none: Box::new(over(*none, &base)),
-                        span,
-                    }),
-                    span,
-                };
-            }
-            Expr::Match {
-                subject,
-                var,
-                some: Box::new(over(*some, under)),
-                none: Box::new(over(*none, under)),
-                span,
-            }
-        }
+        } => Expr::Match {
+            subject,
+            var,
+            some: Box::new(over(*some, under)),
+            none: Box::new(over(*none, under)),
+            span,
+        },
         other => other,
     }
 }

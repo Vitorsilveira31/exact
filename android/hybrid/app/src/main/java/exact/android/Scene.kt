@@ -41,6 +41,9 @@ const val FLAG_LAYOUT_RTL = 1 shl 18
 const val FLAG_FIELD_MULTILINE = 1 shl 19
 /** On a box: a `label`. */
 const val FLAG_TOGGLE_LABEL = FLAG_FIELD_MULTILINE
+/** On a scroller: its drag hides the software keyboard, or takes it along. */
+const val FLAG_KEYBOARD_ON_DRAG = FLAG_FIELD_LITERAL
+const val FLAG_KEYBOARD_FOLLOWS = FLAG_FIELD_COMPUTED
 const val FLAG_AX_SELECTED = 1 shl 20
 const val FLAG_AX_CHECKED = 1 shl 21
 const val FLAG_AX_PRESSED = 1 shl 22

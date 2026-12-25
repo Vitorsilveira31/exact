@@ -385,7 +385,7 @@ fn wire_root_tablists(
                         a.name == "role" && matches!(&a.value, Expr::Str(s, _) if s == "tablist")
                     });
                 if is_root_tablist {
-                    let base_display = match attrs.iter().position(|a| a.name == "display") {
+                    let base_display = match attrs.iter().rposition(|a| a.name == "display") {
                         None => {
                             let default =
                                 if matches!(tag.as_str(), "row" | "column" | "nav" | "view") {

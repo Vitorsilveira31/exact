@@ -320,6 +320,9 @@ impl<'a> NodeContext<'a> {
         {
             attrs.push("'data-route-frame':k".into());
         }
+        if crate::css_sheet::anchor_scope(plan, node_id) {
+            attrs.push("'data-exact-anchor-row':''".into());
+        }
         let mut scroll_frame = String::new();
         let fixed = crate::css_sheet::fixed_context(plan, NodesId(id as u32));
         if !fixed.is_empty() {

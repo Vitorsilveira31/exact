@@ -1,10 +1,10 @@
 //! Compare what a window shows with the CPU reference. The window opens on a private desktop and
 //! the copy comes from its own surface. A DirectComposition build has no surface to read.
-use super::*;
+use super::{isolated::private, *};
 use exact_windows::Frame;
 use std::path::PathBuf;
 use windows::Win32::{
-    Foundation::{HANDLE, WAIT_OBJECT_0},
+    Foundation::WAIT_OBJECT_0,
     System::{StationsAndDesktops::*, Threading::*},
 };
 use windows_core::{Result, HSTRING};
@@ -24,17 +24,6 @@ impl Drop for App {
         }
         let _ = std::fs::remove_file(&self.plan);
     }
-}
-
-/// Whether this thread, and so the window it finds, is on the desktop that the test made.
-fn private(made: &HSTRING) -> Result<bool> {
-    let mut name = [0u16; 128];
-    unsafe {
-        let desktop = HANDLE(GetThreadDesktop(GetCurrentThreadId())?.0);
-        let (into, bytes) = (name.as_mut_ptr().cast(), size_of_val(&name) as u32);
-        GetUserObjectInformationW(desktop, UOI_NAME, Some(into), bytes, None)?;
-    }
-    Ok(name.split(|&unit| unit == 0).next() == Some(&made[..]))
 }
 
 fn expect(desktop: &HSTRING, hwnd: HWND, frame: &Frame, samples: &[usize], what: &str) {

@@ -1,0 +1,5 @@
+{
+  "name": "Streams",
+  "app": { "id": "dev.exact.streams", "name": "Streams" },
+  "packages": ["local/deck"]
+}

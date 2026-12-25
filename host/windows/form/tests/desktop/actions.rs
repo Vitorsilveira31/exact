@@ -1414,9 +1414,20 @@ pub(super) unsafe fn check_menu(
     assert_eq!(note.store().selection(), selected);
     // Undo, Redo, Cut, Copy, Paste, Select All.
     choose(GetMenuItemID(edit, 5) as usize)?;
-    let units = note.store().value()?.encode_utf16().count();
-    assert_eq!(note.store().selection(), 0..units);
+    let long = note.store().value()?;
+    assert_eq!(note.store().selection(), 0..long.encode_utf16().count());
     assert!(input.next().is_none());
+
+    // A menu that opened before the text changed runs nothing.
+    let undo = GetMenuItemID(edit, 0) as usize;
+    window.handle(window.hwnd, WM_INITMENUPOPUP, opened, LPARAM(1))?;
+    note.transfer_with(window, WM_PASTE, |_| Ok(Some("new".into())))?;
+    choose(undo)?;
+    assert_eq!(note.store().value()?, "new");
+    window.handle(window.hwnd, WM_INITMENUPOPUP, opened, LPARAM(1))?;
+    choose(undo)?;
+    assert!(note.store().value()? == long);
+    assert_eq!(input.by_ref().count(), 2);
 
     // Windows owns every chord that holds one of its keys.
     let mut saved = [0; 256];

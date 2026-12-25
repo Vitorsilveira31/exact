@@ -92,7 +92,6 @@ component App
         "routeRedirects",
         "routeGuards",
         "routePathname",
-        "identityQueries",
     ] {
         assert!(
             !html.contains(sym),

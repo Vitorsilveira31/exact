@@ -576,10 +576,11 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
                 include_str!("../swift/MacDatePicker.swift"),
                 "extension MacDatePicker: MacFormControl {}\n"
             ];
-            selected.time_picker => [
+            selected.time_picker || selected.date_time_picker => [
                 include_str!("../swift/MacTimePicker.swift"),
                 "extension MacTimePicker: MacFormControl {}\n"
             ];
+            selected.date_time_picker => [include_str!("../swift/MacDateTimePicker.swift")];
             selected.archive_plan.live_options => [include_str!("../swift/LiveOptions.swift")];
         }
         let checked = exact_scene::state::CHECKED;
@@ -598,6 +599,12 @@ extension SessionView { @inline(__always) func finishSelectPicks() {} }
             (true, "range", "SceneRangeView", node),
             (selected.day_picker, "date", "MacDatePicker", frame),
             (selected.time_picker, "time", "MacTimePicker", frame),
+            (
+                selected.date_time_picker,
+                "datetimelocal",
+                "MacDateTimePicker",
+                frame,
+            ),
         ]
         .into_iter()
         .filter(|row| row.0);

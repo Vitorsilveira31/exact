@@ -1,6 +1,6 @@
 use crate::format::{
     checksum, checksum_by, damage, decode_entry, encode_entry, file_error, kind, u32_at, u64_at,
-    word, Wide, ENTRY_HEADER,
+    word, Fields, Wide, ENTRY_HEADER,
 };
 #[cfg(feature = "observe")]
 use crate::observe::{span, Part};

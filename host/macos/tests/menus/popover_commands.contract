@@ -5,6 +5,9 @@ component App:
   state rows = range(30)
   state mounted = true
   state focusPair = ""
+  state letters = 0
+  action letter:
+    letters = letters + 1
   action show:
     showPopover("options", source="source")
     showPopover("options")
@@ -63,12 +66,15 @@ component App:
       column id="search" popover="auto" toggle=searchChanged autofocus=true width=200 height=100:
         input autofocus=true readonly=false aria-label="Search" focus=hideSearch
       text focusPair testId="focusPair"
+      text `${letters}` testId="letters"
       button id="invoker" testId="anchor" popovertarget="options" width=120:
         text "Toggle"
       text `${opens}/${closes}/${rounds}` testId="counts"
       if mounted:
         column id="options" testId="options" popover="auto" toggle=changed width=200 height=100:
           text "More options"
+          button press=letter aria-keyshortcuts="D Control+D Meta+D ArrowDown":
+            text "Letter"
       list virtualized=true listStyle="none" width=320 height=140 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

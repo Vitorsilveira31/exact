@@ -16,6 +16,8 @@ pub struct Art {
     pub pictures: BTreeMap<String, Vec<u8>>,
     pub symbols: BTreeMap<String, Vec<u8>>,
     pub vectors: BTreeMap<u32, Vec<u8>>,
+    /// The HTML that each `iframe` names, by the number of its declaration.
+    pub documents: BTreeMap<u32, Vec<u8>>,
 }
 
 /// The length of each part, in the order that the bytes follow the plan.
@@ -24,6 +26,8 @@ pub(crate) struct Index {
     pictures: Vec<(String, usize)>,
     symbols: Vec<(String, usize)>,
     vectors: Vec<(u32, usize)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    documents: Vec<(u32, usize)>,
 }
 
 fn lengths<K: Clone>(parts: &BTreeMap<K, Vec<u8>>) -> Vec<(K, usize)> {
@@ -45,12 +49,14 @@ impl Art {
             pictures: lengths(&self.pictures),
             symbols: lengths(&self.symbols),
             vectors: lengths(&self.vectors),
+            documents: lengths(&self.documents),
         }
     }
 
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
         let pictures = self.pictures.values().chain(self.symbols.values());
-        for bytes in pictures.chain(self.vectors.values()) {
+        let drawings = self.vectors.values().chain(self.documents.values());
+        for bytes in pictures.chain(drawings) {
             out.extend_from_slice(bytes);
         }
     }
@@ -60,6 +66,7 @@ impl Art {
             pictures: split(index.pictures, &mut body)?,
             symbols: split(index.symbols, &mut body)?,
             vectors: split(index.vectors, &mut body)?,
+            documents: split(index.documents, &mut body)?,
         };
         body.is_empty().then_some(art)
     }
@@ -119,6 +126,20 @@ impl Art {
                     }),
                 }
             }
+        }
+        // An `iframe` runs no scripts here yet, so its document is passive.
+        match exact_core_link::reader::documents(plan, root, false, "Windows", false) {
+            Ok(documents) => {
+                for (declaration, html) in documents {
+                    // WebView2 takes 2 MiB, and the text it takes has two bytes for each letter.
+                    if html.len() > 1_000_000 {
+                        let message = "Windows shows an HTML file of at most 1 MB in an `iframe`.";
+                        refusals.push(message.to_owned().into());
+                    }
+                    art.documents.insert(declaration as u32, html.into_bytes());
+                }
+            }
+            Err(message) => refusals.push(message.into()),
         }
         match refusals.is_empty() {
             true => Ok(art),

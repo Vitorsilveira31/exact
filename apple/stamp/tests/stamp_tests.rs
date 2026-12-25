@@ -394,6 +394,18 @@ fn plan_grants_include_only_reachable_clipboard_writes() {
     }
 }
 
+#[test]
+fn plan_grants_include_storage_for_a_chosen_language() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized/texts.contract");
+    let source = "component App:\n  state n = 0\n  action go:\n    STEP\n  view:\n    button t(\"plain\") press=go\n";
+    for (step, stored) in [("setLocale(\"fr\")", true), ("n = 1", false)] {
+        let plan = contract::compile_path_source(&app, &source.replace("STEP", step)).unwrap();
+        let grants = exact_apple_stamp::plist::derive_plan_grants(&plan);
+        assert_eq!(grants.contains("storage.persist"), stored);
+    }
+}
+
 fn classify_template(
     app_dir: &Path,
     sdk: SdkTarget,

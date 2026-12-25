@@ -2,9 +2,9 @@
 
 [hello]
 # A fixed text root uses the prebuilt literal session (LLP 1047.001.002 D1).
-# Measured 780,984 bytes for the executable and 782,491 bytes for the bundle.
-executable_bytes = 786432
-bundle_bytes = 786432
+# Measured 764,568 bytes for the executable and 766,075 bytes for the bundle.
+executable_bytes = 770048
+bundle_bytes = 770048
 # Includes the unused end of the last 16 KB page, so it can grow while the totals fall.
 "headers-alignment-and-linkedit" = 77824
 "linker-synthesized" = 12288
@@ -32,10 +32,11 @@ bundle_bytes = 786432
 
 [hello-store]
 # The store recipe links the same literal session (LLP 1047.001.002 D1).
-# Measured 764,600 bytes for the executable and 766,117 bytes for the bundle.
+# Measured 764,568 bytes for the executable and 766,085 bytes for the bundle.
 executable_bytes = 770048
 bundle_bytes = 770048
-"headers-alignment-and-linkedit" = 61440
+# Has the same room for the last page as Hello's row above.
+"headers-alignment-and-linkedit" = 77824
 "linker-synthesized" = 12288
 "resource:Info.plist" = 2048
 "resource:hello.plan" = 1024

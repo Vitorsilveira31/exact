@@ -204,7 +204,7 @@ public func number() -> Int32 { packageVersion() }",
         }
         args.extend(links);
         args.extend(strings(&["-o", exe.to_str().unwrap()]));
-        run_swift(&args, app).unwrap();
+        crate::run_swift(&args, app).unwrap();
         if sdk_name == "macosx" {
             crate::run(exe.to_str().unwrap(), &[]).unwrap();
         }

@@ -124,8 +124,8 @@ pub use queries::{
     dialog_commands_required, direct_dialog_commands_required, frame_command,
     haptic_commands_required, has_app_sources, list_seek_required, modal_back_required,
     needs_dialogs, never_wakes, open_url_required, paste_html_required, root_font_command_required,
-    share_html_required, share_required, sounds_required, surface_resource_reads, uses_range_frame,
-    FRAME_EVENTS,
+    share_html_required, share_required, shares_stream, shares_streams, sounds_required,
+    surface_resource_reads, uses_range_frame, FRAME_EVENTS,
 };
 mod mounts;
 mod regions;
@@ -138,9 +138,10 @@ pub use sites::literal_text;
 pub use sites::needs_slider;
 pub use sites::{
     alert_checkboxes, bound_overflow, bound_overflows, button_box, clock_minutes, cuts_middle,
-    enclosing_row, file_inputs, handles, mount_parents, needs_clips, needs_date_picker,
-    needs_slider_text, needs_switch, needs_toggle, node_bindings, permanent_title, plain_line,
-    range_input, range_inputs, shrinks_one_line, sizing_titles, BindingKey, Site,
+    enclosing_row, file_inputs, handles, keyboard_dismissal, mount_parents, needs_clips,
+    needs_date_picker, needs_slider_text, needs_switch, needs_toggle, node_bindings,
+    permanent_title, plain_line, range_input, range_inputs, shrinks_one_line, sizing_titles,
+    BindingKey, Site,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -735,10 +736,8 @@ impl Links {
             }
             let terminal = self.style_column == Some(StyleColumn::Terminal);
             if cfg!(exact_localized) && support::LOCALIZED.contains(&key) {
-                let reader = appkit || host == AdmissionHost::Portable;
-                return metadata(
-                    SELECT & STATEFUL != 0 && (reader || uikit && key == "header.format"),
-                );
+                let keeps = apple || host == AdmissionHost::Portable;
+                return metadata(SELECT & STATEFUL != 0 && keeps);
             }
             if appkit && !cfg!(exact_core_no_std) && support::APPKIT_SELECTION.contains(&key) {
                 return metadata(!key.starts_with("command.") || selected & HOST_COMMANDS != 0);

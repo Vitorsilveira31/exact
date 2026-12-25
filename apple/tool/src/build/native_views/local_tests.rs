@@ -165,7 +165,7 @@ component App:
     let plan = contract::compile_path(&entry).unwrap();
     let local = ios(&plan, root).unwrap();
     let bindings = &local.providers[0].bindings;
-    assert!(bindings.contains("AsyncStream<String>"));
+    assert!(bindings.contains("provider.samples(context: context)) { (result: String) in"));
     assert!(!bindings.contains("ExactLatestSamples"));
     assert_eq!(
         local.provider_archives(root),
@@ -339,7 +339,7 @@ fn isolated_swift_targets_share_one_runtime_and_retire_each_mount() {
     let mut plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.providers"},"packages":["local/one","local/two"],
+        r#"{"app":{"id":"dev.exact.providers","name":"Providers"},"packages":["local/one","local/two"],
            "grants":["media.camera","auth.redirect"],
            "apple":{"permissions":{"NSCameraUsageDescription":"Scan item codes."}},
            "protocol_handlers":[{"protocol":"appauth","url":"/authorize?url=%s"}]}"#,
@@ -424,6 +424,8 @@ module:
   value self: string
   stream init: Task latest-value
   stream words: WordPage latest-value
+  stream counted(self: int, label: string?): string lossless(4)
+  stream shown(payload: bytes, class: string): Task latest-value
   view tap-view:
     prop class: string
     event import(value: string)
@@ -595,6 +597,19 @@ typealias SceneNativeEvent = ExactNativeAction
     precondition(published == expected && terminal == expected)
     let page = try await LocalOneInvoke(module, "words", context, Data()) { _ in true }
     try checkRecord(page, Data(#"{"rows":[{"id":1,"exactCheckedIntegers":true}],"payload":"AAEC"}"#.utf8))
+    var counted = [String]()
+    do {
+      let args = Data(#"{"self":2,"label":null}"#.utf8)
+      _ = try await LocalOneInvoke(module, "counted", context, args) { sample in
+        counted.append(String(decoding: sample, as: UTF8.self))
+        return true
+      }
+      fatalError("lost the error of a stream")
+    } catch ModuleCallError.busy {}
+    precondition(counted == [#""none0""#, #""none1""#])
+    let bytes3 = Data(#"{"payload":"AAEC","class":"bytes"}"#.utf8)
+    let shown = try await LocalOneInvoke(module, "shown", context, bytes3) { _ in true }
+    precondition(shown == Data(#"{"title":"bytes 3"}"#.utf8))
     (module as! OneModule).rowID = .max
     do {
       _ = try await LocalOneInvoke(module, "words", context, Data()) { _ in
@@ -639,6 +654,7 @@ typealias SceneNativeEvent = ExactNativeAction
     precondition(received.dropFirst() == ["fresh"] && host.subviews.isEmpty)
     precondition(manager.module(LocalTwoProvider()) == nil)
     await verifyRequestRetirement()
+    refusePresentations()
 
     let first = NSView(), second = NSView()
     let a = NativeMount(), b = NativeMount()
@@ -683,18 +699,32 @@ typealias SceneNativeEvent = ExactNativeAction
         "-o",
         &bin.display().to_string(),
     ]);
+    sources.push(root().join("apple/native-views/Samples.swift"));
     sources.push(root().join("apple/native-views/LatestSamples.swift"));
     sources.push(root().join("apple/tool/tests/native_views/LatestDelivery.swift"));
     sources.push(root().join("apple/tool/tests/native_views/NativeRequests.swift"));
+    sources.push(root().join("apple/native-views/CallNotice.swift"));
     sources.push(main);
     command.extend(sources.iter().map(|p| p.display().to_string()));
     command.extend(links);
-    run_swift(&command, app).unwrap();
+    crate::run_swift(&command, app).unwrap();
     let library = swift_archive(app, "LocalOne");
     let args = strings(&["dwarfdump", "--debug-line", library.to_str().unwrap()]);
     let lines = crate::run("xcrun", &args).unwrap();
     assert!(lines.contains("Provider.swift"));
-    crate::run(bin.to_str().unwrap(), &[]).unwrap();
+    let ran = std::process::Command::new(&bin).output().unwrap();
+    let log = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{log}");
+    let notices: Vec<_> = log
+        .lines()
+        .filter_map(|line| line.split_once("Exact refused ")?.1.split_once(':'))
+        .map(|(call, _)| call)
+        .collect();
+    assert_eq!(
+        notices,
+        ["local/one.pick (action save)", "local/one.pick"],
+        "{log}"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -739,7 +769,7 @@ extension ExactModuleContext {
     )
     .unwrap();
     let bin = app.path().join("frames");
-    run_swift(
+    crate::run_swift(
         &strings(&[
             "swiftc",
             "-swift-version",
@@ -1194,7 +1224,7 @@ fn macos_recording_level_rejects_a_late_start() {
         ]
         .map(|p| p.display().to_string()),
     );
-    run_swift(&args, out).unwrap();
+    crate::run_swift(&args, out).unwrap();
     crate::run(bin.to_str().unwrap(), &[]).unwrap();
 }
 

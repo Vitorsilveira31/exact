@@ -45,12 +45,19 @@ pub struct Detail {
     pub handler: Option<String>,
     /// A change action that committed after input in the same turn.
     pub change_handler: Option<String>,
-    /// A wired control accepted its current value without running either action.
-    pub repeated_control: bool,
+    /// A wired control ran no action: it already showed the value, or cannot take it.
+    pub skipped_action: bool,
     /// Each write's value before the turn, in the turn's order; none at launch.
     pub old: Vec<Option<String>>,
     /// The cause of a refused turn or a dropped command in an accepted turn.
     pub refusal: Option<String>,
+}
+
+impl Detail {
+    pub(crate) fn skip_action(&mut self) {
+        self.handler = None;
+        self.skipped_action = true;
+    }
 }
 
 /// A declaration's kind, as the source map lists them.
@@ -928,7 +935,7 @@ where
         detail.target = input.target;
         detail.handler = input.handler.filter(|_| turn.verdict != Verdict::Dropped);
         detail.change_handler = input.change_handler;
-        detail.repeated_control = input.repeated_control;
+        detail.skipped_action = input.skipped_action;
         detail.secure_input = secure;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {

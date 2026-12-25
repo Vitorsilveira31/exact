@@ -13,11 +13,11 @@
 pub(crate) mod delivery;
 mod jni;
 mod manifest;
-mod native;
+pub(crate) mod native;
 mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
-use crate::native_views::{self, protocol};
+use crate::native_views::{self, library, protocol};
 use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
 use crate::world_table::{
@@ -212,6 +212,13 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
         game::collect_dex_classes(&bytes, &mut dex)?;
     }
     check_play_providers(stage, &dex)?;
+    library::check_stage(stage, &plan, &dex, |entry| {
+        let library = stage.join(entry);
+        Ok([
+            sdk.dynamic_section(&library, &format!("read {entry} dynamic section"))?,
+            sdk.dynamic_exports(&library, &format!("read {entry} dynamic exports"))?,
+        ])
+    })?;
     let receipt = stage.join(KEEP);
     let receipt = receipt
         .exists()
@@ -864,7 +871,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
                 continue;
             }
-            delivery::LIB => {
+            name if name == delivery::LIB || library::is_library(name) => {
                 item.require_stored("zip -0")?;
                 elf(item.data)?;
                 sizes.android_library += len;
@@ -974,11 +981,14 @@ pub(crate) fn verify_hybrid_with(
     let decoded_plan = exact_plan::Plan::decode(raw_plan)
         .map_err(|e| format!("{HYBRID_PLAN} decode failed: {e}"))?;
     crate::plan::check_scene_wire(&decoded_plan, &dex_classes, &android_exports_raw)?;
-    let local_ids = decoded_plan
-        .package_extensions()
-        .into_values()
-        .filter(|id| local::app_owned(id))
-        .collect::<BTreeSet<_>>();
+    let local_ids = library::app_modules(&decoded_plan);
+    library::check_libraries(&local_ids, entries.keys().copied(), &dex_classes, |entry| {
+        let library = entries[entry];
+        Ok([
+            tools.needed(entry, library)?,
+            tools.exported(entry, library)?,
+        ])
+    })?;
     let mut routes = BTreeMap::new();
     let mut local_calls = false;
     let mut local_views = false;

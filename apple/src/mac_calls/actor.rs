@@ -65,6 +65,8 @@ impl Issued {
 pub(super) struct Scope {
     pub epoch: u64,
     generation: Arc<AtomicU64>,
+    #[cfg(any(exact_app_http, test))]
+    http: Arc<std::sync::Mutex<std::sync::Weak<HttpCalls<()>>>>,
 }
 
 impl Scope {
@@ -78,6 +80,10 @@ impl Scope {
 
     pub fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
+        #[cfg(any(exact_app_http, test))]
+        if let Some(owner) = self.http.lock().unwrap().upgrade() {
+            owner.retain(|_| false);
+        }
     }
 
     pub fn capture(&self) -> Lease {
@@ -89,6 +95,20 @@ impl Scope {
 pub(crate) struct Lease(Scope, u64);
 
 impl Lease {
+    // A refresh can serve several callers. Give it its own cancellation table so
+    // retiring one caller cannot interrupt another or cancel the next exchange.
+    #[cfg(any(exact_app_http, test))]
+    pub(super) fn http_owner(&self) -> Option<Arc<HttpCalls<()>>> {
+        let mut handle = self.0.http.lock().unwrap();
+        if !self.current() {
+            return None;
+        }
+        let owner = Arc::new(HttpCalls::default());
+        owner.issue(0, ());
+        *handle = Arc::downgrade(&owner);
+        Some(owner)
+    }
+
     pub fn live(&self, epoch: u64) -> bool {
         self.0.epoch == epoch && self.current()
     }
@@ -104,7 +124,9 @@ pub(super) struct Actor {
     scope: Scope,
     pub vm: IbexActorRuntime,
     digest: [u8; 32],
-    calls: BTreeMap<u64, (ActorTicket, Ticket, String)>,
+    #[cfg(any(exact_app_http, test))]
+    http: Option<(super::url_session::Sender<()>, Sender<super::Request>)>,
+    pub(super) calls: BTreeMap<u64, (ActorTicket, Ticket, String)>,
 }
 
 impl Actor {
@@ -122,6 +144,8 @@ impl Actor {
             vm,
             digest: Sha256::digest(bytes).into(),
             calls: BTreeMap::new(),
+            #[cfg(any(exact_app_http, test))]
+            http: None,
         })
     }
 
@@ -146,6 +170,13 @@ impl Actor {
             )];
         }
         let info = cap.info();
+        #[cfg(any(exact_app_http, test))]
+        if self.http.is_some() && info.kind() != exact_engine_api::Kind::OneShot {
+            return vec![(
+                cap,
+                Runtime::unavailable("Use a one-shot call for actor HTTP"),
+            )];
+        }
         self.vm.bind(ActorIdentity {
             session: info.session,
             account_partition_epoch: self.scope.epoch,
@@ -190,7 +221,7 @@ impl Actor {
         self.drain(token, cap, &lease, dispatch)
     }
 
-    fn drain(
+    pub(super) fn drain(
         &mut self,
         token: ActorInstance,
         cap: Ticket,
@@ -208,6 +239,12 @@ impl Actor {
             {
                 self.vm.retire();
                 break;
+            }
+        }
+        #[cfg(any(exact_app_http, test))]
+        if let Some(fetch) = self.vm.take_fetch() {
+            if self.send(fetch, lease.clone(), cap).is_err() {
+                self.vm.retire();
             }
         }
         if self.vm.instance() != token {
@@ -241,5 +278,62 @@ impl Actor {
             break;
         }
         answers
+    }
+}
+
+#[cfg(any(exact_app_http, test))]
+use exact_js_ibex::{
+    actor::http::{Fetch, FetchReply},
+    capsec_carriers::HttpCalls,
+};
+
+#[cfg(any(exact_app_http, test))]
+impl Actor {
+    pub fn configure_http(
+        &mut self,
+        sender: &super::url_session::Sender<Ticket>,
+        resume: Sender<super::Request>,
+    ) {
+        self.vm.enable_http();
+        self.http = Some((
+            super::url_session::Sender {
+                owner: Default::default(),
+                start: sender.start,
+                control: sender.control,
+            },
+            resume,
+        ));
+    }
+
+    fn send(&self, fetch: Fetch, lease: Lease, cap: Ticket) -> std::io::Result<()> {
+        let (sender, resume) = self.http.as_ref().unwrap();
+        let mut sender = sender.clone();
+        let resume = resume.clone();
+        // A reset can end the lease while the turn runs. The error retires the VM.
+        let owner = lease.http_owner().ok_or(std::io::ErrorKind::Interrupted)?;
+        sender.owner = Arc::downgrade(&owner);
+        std::thread::Builder::new()
+            .name("exact.actor.http".into())
+            .spawn(move || {
+                let reply = fetch.send(Arc::new(sender));
+                drop(owner);
+                let _ = resume.send(super::Request::Fetched(reply, lease, cap));
+            })?;
+        Ok(())
+    }
+
+    pub fn fetched(
+        &mut self,
+        reply: FetchReply,
+        lease: Lease,
+        cap: Ticket,
+        dispatch: &Sender<Dispatch>,
+    ) -> Answers {
+        if !lease.current() {
+            return vec![];
+        }
+        let token = self.vm.instance();
+        self.vm.complete_fetch(reply);
+        self.drain(token, cap, &lease, dispatch)
     }
 }

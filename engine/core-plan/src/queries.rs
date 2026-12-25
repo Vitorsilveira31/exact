@@ -153,6 +153,19 @@ pub fn modal_back_required(plan: &Plan) -> bool {
     })
 }
 
+/// Whether resources that ask this app's stream the same question share one provider call.
+pub fn shares_stream(plan: &Plan, module: &exact_plan::ModulesRow) -> bool {
+    module.live
+        && plan.str(module.package).starts_with("local/")
+        && (plan.str(module.substitute)).contains(r#""stream":{"kind":"latest-value""#)
+}
+
+pub fn shares_streams(plan: &Plan) -> bool {
+    plan.modules
+        .iter()
+        .any(|module| shares_stream(plan, module))
+}
+
 /// Whether an app declares or commands short sounds (LLP 1096).
 pub fn sounds_required(plan: &Plan) -> bool {
     !plan.sounds.is_empty()

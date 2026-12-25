@@ -281,14 +281,17 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
     }
 }
 
-/// A client that finds the editor's window gets the field in the tree.
+/// A client that finds the editor's window gets the field in the tree. The window of an `iframe`
+/// needs this too: without it, that window is also the page's sibling, and the tree has no end.
 impl IRawElementProviderHwndOverride_Impl for Root_Impl {
     fn GetOverrideProviderForHwnd(&self, hwnd: HWND) -> Result<IRawElementProviderSimple> {
         let tree = self.tree()?;
         let editor = self.editor.borrow().clone().filter(|e| e.window == hwnd);
         let node = editor.map(|e| e.node);
-        let field = tree.items.iter().find(|e| Some(e.id.node) == node);
-        Ok(self.node(field)?.to_interface())
+        #[cfg(feature = "web")]
+        let node = node.or_else(|| super::frames::node(self.hwnd, hwnd));
+        let element = tree.items.iter().find(|e| Some(e.id.node) == node);
+        Ok(self.node(element)?.to_interface())
     }
 }
 
@@ -341,7 +344,13 @@ impl Node_Impl {
 
 impl IRawElementProviderSimple_Impl for Node_Impl {
     fn ProviderOptions(&self) -> Result<ProviderOptions> {
-        Ok(options())
+        // The place of an `iframe` is that of its element, and not that of its window. Without
+        // this, UI Automation goes from one to the other without end and keeps this thread busy.
+        let page = self.read(|e, _| e.kind == Kind::Page);
+        Ok(match page {
+            Ok(true) => options() | ProviderOptions_OverrideProvider,
+            _ => options(),
+        })
     }
 
     #[allow(non_upper_case_globals)]
@@ -378,6 +387,13 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
     fn GetPropertyValue(&self, id: UIA_PROPERTY_ID) -> Result<VARIANT> {
         self.read(|e, tree| match id {
             UIA_ControlTypePropertyId => control(e.kind).0.into(),
+            #[cfg(feature = "web")]
+            UIA_NamePropertyId if e.kind == Kind::Page => {
+                let says = super::frames::says(self.root.hwnd, self.id.node);
+                let parts = [e.name.as_str(), &says];
+                let parts = parts.into_iter().filter(|part| !part.is_empty());
+                BSTR::from(parts.collect::<Vec<_>>().join(": ")).into()
+            }
             UIA_NamePropertyId => BSTR::from(e.name.as_str()).into(),
             UIA_AcceleratorKeyPropertyId => match &e.keys {
                 Some(keys) => BSTR::from(keys.as_str()).into(),
@@ -415,6 +431,12 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
     }
 
     fn HostRawElementProvider(&self) -> Result<IRawElementProviderSimple> {
+        // The document is what the frame's own window has.
+        #[cfg(feature = "web")]
+        if self.read(|e, _| e.kind == Kind::Page)? {
+            let window = super::frames::window(self.root.hwnd, self.id.node)?;
+            return unsafe { UiaHostProviderFromHwnd(window) };
+        }
         // Naming the editor's window here makes Windows look for the field
         // inside itself. The root maps that window to this element instead.
         Err(Error::empty())
@@ -437,7 +459,7 @@ fn control(kind: Kind) -> UIA_CONTROLTYPE_ID {
         Kind::List => UIA_ListControlTypeId,
         Kind::Row => UIA_ListItemControlTypeId,
         Kind::Dialog => UIA_WindowControlTypeId,
-        Kind::Scroller => UIA_PaneControlTypeId,
+        Kind::Scroller | Kind::Page => UIA_PaneControlTypeId,
         Kind::Group => UIA_GroupControlTypeId,
     }
 }

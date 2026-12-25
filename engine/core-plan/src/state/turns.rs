@@ -27,12 +27,7 @@ impl State {
         #[cfg(exact_localized)]
         let locale = plan.locale.and_then(|slot| {
             let device = pending.or(self.locale.as_deref())?;
-            let table = if device.overridden {
-                plan.resolve_locale(self.graph.slots[slot.0 as usize].value.as_str()?)?
-            } else {
-                plan.str(device.system)
-            };
-            Some((slot, table))
+            Some((slot, plan.str(device.table())))
         });
         #[cfg(not(exact_localized))]
         let locale: Option<(SlotsId, &str)> = {

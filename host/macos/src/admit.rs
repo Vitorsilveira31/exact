@@ -6,7 +6,7 @@
 use crate::{build::select_for_plan, MacosAppConfig};
 pub use exact_apple_tool::admit::format_refusal_guidance;
 use exact_apple_tool::build::{account_origin, clipboard::clipboard_writer, native_views::local};
-use exact_apple_tool::reject_if;
+use exact_apple_tool::{reject_if, selection};
 use exact_core_plan::AdmissionSite;
 use exact_plan::Plan;
 use std::collections::BTreeSet;
@@ -71,7 +71,8 @@ pub(crate) fn collection_product(
         || selected.host_commands
         || selected.custom_fonts
         || selected.archive_plan.ibex_carrier
-        || selected.nav_chrome
+        // `selected.nav_chrome` is also true for header buttons alone, which this app can show.
+        || selection::navigation_chrome(plan)
         || selected.webview
         || selected.video
         || selected.menus
@@ -110,7 +111,9 @@ pub(super) fn plan_refusals(
     app_dir: &Path,
     is_origin: bool,
 ) -> (Vec<MacosAdmissionRefusal>, bool) {
-    use exact_apple_tool::admit::{inactive_site, last_prop};
+    use exact_apple_tool::admit::{
+        date_time_picker_supported, inactive_site, last_prop, DATE_TIME_REPAIR,
+    };
     use exact_core_plan::native_tables::{literal_string, unsupported_field_type};
     use exact_scene::{Host, Role};
     use exact_schema::{NodeType, PropId};
@@ -149,6 +152,15 @@ pub(super) fn plan_refusals(
         let native = (node.node_type == NodeType::Control as u8)
             .then(|| exact_apple_tool::selection::control_kind(plan, &node))
             .and_then(|control| exact_scene::kind_of_schema(NodeType::Control, control));
+        if native == Some(exact_scene::Kind::DateTimeLocal)
+            && !date_time_picker_supported(plan, &node)
+        {
+            refuse(
+                "host.macos.time-precision".into(),
+                "AppKit inputs for a date and time use minute precision".into(),
+                DATE_TIME_REPAIR,
+            );
+        }
         let unsupported = last_prop(plan, &node, PropId::Type).and_then(|b| {
             if native.is_some_and(|kind| !kind.appkit_supported()) {
                 literal_string(plan, b.expr).map(|word| ("control", word))

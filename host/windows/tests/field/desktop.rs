@@ -1,7 +1,8 @@
 mod keys;
 mod window;
 pub(super) use keys::send;
-pub(super) use window::{show, window};
+#[allow(unused_imports)]
+pub(super) use window::{refuse_signed_in_desktop, show, window};
 use windows::Win32::{Foundation::*, Graphics::Gdi::*};
 
 pub(super) fn pixels(hwnd: HWND, r: RECT) -> Vec<COLORREF> {

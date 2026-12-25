@@ -1,0 +1,22 @@
+expect("List robin,jay", "Count 2", "all 1/0 jay 0/0")
+// The list searches. The count keeps the first observation and hears of the edit.
+press("Find jays")
+expect("List jay", "Count 2", "all 1/0 jay 1/0")
+press("Add")
+expect("List jay", "Count 3")
+press("Close the count")
+expect("List jay", "all 1/1 jay 1/0")
+// A reader that joins takes the running observation with its latest value.
+press("Open the count")
+expect("Count 3", "all 2/1 jay 1/0")
+press("Find all")
+expect("List robin,jay,wren", "all 2/1 jay 1/1")
+press("Close the count")
+press("Open the count")
+press("Add")
+expect("List robin,jay,wren,wren", "Count 4", "all 2/1 jay 1/1")
+// An error reaches both. Asking again starts one observation, for the list alone.
+press("Stop")
+expect("List robin,jay,wren,wren failed", "Count 4 failed", "all 2/2 jay 1/1")
+press("Again")
+expect("List robin,jay,wren,wren", "Count 4 failed", "all 3/2 jay 1/1")

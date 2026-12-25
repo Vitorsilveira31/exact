@@ -188,7 +188,7 @@ fn seeded_relink_adds_and_removes_providers_against_the_same_host_object() {
             bin.to_str().unwrap(),
         ]);
         command.extend(links);
-        run_swift(&command, dir).unwrap();
+        crate::run_swift(&command, dir).unwrap();
         let mut args = strings(&[route]);
         args.extend(strings(selected));
         assert_eq!(crate::run(bin.to_str().unwrap(), &args).unwrap(), "linked");
@@ -267,7 +267,7 @@ fn build_host(
             command.push(source.display().to_string());
         }
     }
-    run_swift(&command, dir).unwrap();
+    crate::run_swift(&command, dir).unwrap();
 }
 
 #[test]
@@ -316,11 +316,20 @@ fn seeded_installed_provider_cannot_import_a_removed_sibling() {
         let build = || macos(&plan, dir).unwrap().attach_installed(&ctx, &public);
         let provider = dir.join(format!("modules/{slug}/macos/Provider.swift"));
         let contents = fs::read_to_string(&provider).unwrap();
-        fs::write(&provider, "invalid Swift").unwrap();
+        fs::write(&provider, "let one: Int = \"1\"\nlet two = missing\n").unwrap();
         let before = fs::read(out.join("ExactModules.json")).unwrap();
         let error = build().unwrap_err();
         assert_eq!(before, fs::read(out.join("ExactModules.json")).unwrap());
-        assert!(error.contains("compile Swift package Local"), "{error}");
+        let place = format!("modules/{slug}/macos/Provider.swift");
+        assert!(
+            error.starts_with(&format!("{place}:1:16: error: ")),
+            "{error}"
+        );
+        assert!(
+            error.contains(&format!("\n{place}:2:11: error: ")),
+            "{error}"
+        );
+        assert!(!error.contains("swiftc"), "{error}");
         fs::write(
             &provider,
             format!("{contents}\n#if canImport({missing})\n#error(\"stale sibling\")\n#endif\n"),
@@ -350,7 +359,7 @@ fn seeded_installed_provider_cannot_import_a_removed_sibling() {
         for name in ["ExactModules", "ExactAppModules"] {
             cmd.push(public.join(format!("lib{name}.a")).display().to_string());
         }
-        run_swift(&cmd, dir).unwrap();
+        crate::run_swift(&cmd, dir).unwrap();
         assert_eq!(
             crate::run(bin.to_str().unwrap(), &strings(&[route, slug])).unwrap(),
             "linked"

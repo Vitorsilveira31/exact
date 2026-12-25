@@ -88,7 +88,7 @@
     if (!node.matches?.('[popover][data-exact-exit]:not([data-exact-exit=""])')) return;
     if (event.newState === 'open') {
       restore(node);
-      sources.set(node, event.source);
+      sources.set(node, /*named{*/node.dataset.exactPosition && node.style.getPropertyValue('position-anchor') !== 'auto' ? null : /*}else{*//*}named*/event.source);
     // A browser that does not name the button cannot hold the box in its place.
     } else if (!document.hidden && sources.get(node) !== undefined) hold(node, sources.get(node));
   }, true);

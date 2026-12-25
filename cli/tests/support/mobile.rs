@@ -487,6 +487,18 @@ fn apple_collection_preflight_selects_the_standalone_product() {
     let (_, _, envelope) = exact_macos::build::compile_app_or_origin(&scratch.0).unwrap();
     assert!(envelope.is_some());
 
+    // Selectable text takes the header out of the page, so its button needs the title bar.
+    let header = notes.replace(
+        "    column gap=8:\n",
+        "    column gap=8 navigationKey=`${top(nav).id}`:\n      header:\n        h1 \"Notes\"\n        button \"Sign out\" press=signOut\n      text \"Yours alone\" user-select=\"text\"\n",
+    );
+    assert_ne!(header, notes);
+    let (titled, _) = super::run(
+        "exact check macos",
+        &[("app.contract", header.as_bytes()), account[1]],
+    );
+    assert_eq!(titled.verdict, Verdict::Pass, "{titled:?}");
+
     // The parser rejects a served account before either host selects an archive.
     let served = br#"type Note = { id: string }
 source rows() -> Note[]:

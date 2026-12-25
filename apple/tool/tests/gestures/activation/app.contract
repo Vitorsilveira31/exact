@@ -1,0 +1,47 @@
+use { answer } from "local/asker"
+
+component App:
+  state on = false
+  state size = "Small"
+  state day = "2026-01-02"
+  state level = 1
+  state dragged = 1
+  state heard = "none"
+  mutation reply as shape string then hear on failed(e):
+    heard = "refused"
+  action hear:
+    match reply:
+      some(value):
+        heard = value
+      none:
+        heard = "none"
+  action flip(next: bool):
+    on = next
+    send reply = answer(name="switch")
+  action choose(next: string):
+    size = next
+    send reply = answer(name="select")
+  action move(next: string):
+    day = next
+    send reply = answer(name="date")
+  action settle(next: number):
+    level = next
+    send reply = answer(name="level")
+  action drag(next: number):
+    dragged = next
+    send reply = answer(name="drag")
+  action open:
+    send reply = answer(name="dialog")
+  view:
+    column padding=80:
+      text heard testId="heard"
+      input type="checkbox" switch checked=on change=flip aria-label="Switch" testId="switch"
+      select value=size change=choose aria-label="Size" testId="select":
+        option "Small"
+        option "Large"
+      input type="date" value=day change=move aria-label="Day" testId="date"
+      input type="range" min=0 max=9 step=1 value=level change=settle width=200 aria-label="Level" testId="level"
+      input type="range" min=0 max=9 step=1 value=dragged input=drag width=200 aria-label="Drag" testId="drag"
+      button "Open" press=open commandfor="sheet" command="show-modal"
+      dialog id="sheet" aria-label="Sheet":
+        text "Inside"

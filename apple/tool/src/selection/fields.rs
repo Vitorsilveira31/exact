@@ -16,6 +16,7 @@ pub fn date_picker(plan: &Plan, canvas: bool, all_controls: bool) -> bool {
 pub(crate) struct DatePickers {
     pub day: bool,
     pub time: bool,
+    pub date_time: bool,
 }
 
 impl DatePickers {
@@ -23,10 +24,15 @@ impl DatePickers {
         Self {
             day: !canvas && (all || native(plan, "Date")),
             time: !canvas && (all || native(plan, "Time")),
+            date_time: !canvas && (all || native(plan, "DateTimeLocal")),
         }
     }
+    /// The picker of a date with a time extends the time picker.
+    pub fn wall_time(self) -> bool {
+        self.time || self.date_time
+    }
     pub fn any(self) -> bool {
-        self.day || self.time
+        self.day || self.time || self.date_time
     }
 }
 

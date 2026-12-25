@@ -719,11 +719,15 @@ final class AppearanceChecks {
       let expected = UIFont.systemFont(ofSize: 17, weight: stage == 0 ? .semibold : .regular)
       check(font == expected, "run font \(String(describing: font))")
       for offset in [0, 6] {
-        let fill = runs.attribute(.backgroundColor, at: offset, effectiveRange: nil) as? UIColor
+        let key = NSAttributedString.Key("ExactInlinePill")
+        let pill = runs.attribute(key, at: offset, effectiveRange: nil) as? NSObject
+        let fill = field("color", of: pill, as: UIColor.self)
         let background = colour(fill, host.traitCollection)?.map { Int(($0 * 255).rounded()) }
         let highlighted = offset == 6 && stage == 0
         check(
-          highlighted ? background == [255, 221, 0, 255] : (background?.last ?? 0) == 0,
+          highlighted
+            ? background == [255, 221, 0, 255] && field("radius", of: pill, as: CGFloat.self) == 4
+            : (background?.last ?? 0) == 0,
           "run background at \(offset) in stage \(stage): \(String(describing: background))")
         let ink = runs.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? UIColor
         let rgba = colour(ink, host.traitCollection)?.map { Int(($0 * 255).rounded()) }
@@ -744,6 +748,13 @@ final class AppearanceChecks {
     stage += 1
     button("Advance")?.sendActions(for: .touchUpInside)
     DispatchQueue.main.async { self.next() }
+  }
+  /// Reads a field of a class that not every app links. A release product has no `Mirror` metadata.
+  private func field<T>(_ name: String, of object: NSObject?, as _: T.Type) -> T? {
+    guard let object, let field = class_getInstanceVariable(type(of: object), name)
+    else { return nil }
+    return Unmanaged.passUnretained(object).toOpaque()
+      .load(fromByteOffset: ivar_getOffset(field), as: T.self)
   }
   private func visibleInSnapshot(_ child: CALayer, _ parent: CALayer) -> Bool {
     guard

@@ -337,6 +337,17 @@ assert Panel():
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("app.contract");
     let report = contract::verify_previews_path_json(&path, None, Some(&preview)).unwrap();
     assert_eq!(report["ok"], true, "{report}");
+    // A scenario runs the component's own state. That of a card starts from the card's inputs.
+    let card = page
+        .replace("Card() key=1", "Card(id=n) key=n")
+        .replace(
+            "component Card\n",
+            "component Card(id: number)\n  state first = id\n",
+        )
+        .replace("Rows()", "text `${first}`\n      Rows()");
+    ids(&card).0.unwrap();
+    let plain = card.replace("    scroll\n", "    column\n");
+    ids(&plain).0.unwrap();
     // `Bad` loses its frame both times. The shared `Label` would hide its fixed font.
     let refused = r#"component App
   view
@@ -356,6 +367,27 @@ component Bad
     let (plan, warnings) = ids(refused);
     assert_eq!(plan.unwrap_err(), "lower-component-key");
     assert!(warnings.is_empty(), "{warnings:?}");
+    // The scenario has no key and compiles once, so the refusal is that of the page.
+    let field = r#"component Panel
+  view
+    column
+      FieldRow(kind="email")
+      FieldRow(kind="password")
+component FieldRow(kind: string)
+  view
+    column
+      Field(kind=kind)
+component Field(kind: string)
+  view
+    column
+      input type=kind aria-label="Email"
+assert Panel():
+  expect 1 == 1
+"#;
+    let (plan, _) = ids(&(refused
+        .replace("      Bad() key=1\n", "      Bad() key=1\n      Panel()\n")
+        + field));
+    assert_eq!(plan.unwrap_err(), "lower-component-key");
 }
 
 /// A component used eight times keeps the arms that a call's argument excludes, also when the taken

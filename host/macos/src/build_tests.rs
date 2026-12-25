@@ -326,11 +326,24 @@ fn router_without_native_header_typechecks_with_minimal_scene() {
 #[test]
 fn account_links_typecheck_with_host_sources() {
     let dir = super::root().join("apps/notes/release");
-    let app = super::compile_presented_app(&dir, None, false).unwrap();
-    let mut config = super::MacosAppConfig::load(&dir).unwrap();
-    let selected = app.select(&mut config, true);
-    assert!(selected.account.is_some());
-    typecheck_host(&config, selected);
+    let titled = tempfile::tempdir().unwrap();
+    fs::copy(dir.join("app.json"), titled.path().join("app.json")).unwrap();
+    let source = fs::read_to_string(dir.join("app.contract")).unwrap().replace(
+        "    column gap=8:\n",
+        "    column gap=8 navigationKey=`${top(nav).id}`:\n      header:\n        button \"Sign out\" press=signOut\n        input type=\"search\" value=draft input=typeDraft aria-label=\"Find\"\n      text \"Yours\" user-select=\"text\"\n",
+    );
+    fs::write(titled.path().join("app.contract"), source).unwrap();
+    for (dir, title_bar) in [(dir.as_path(), false), (titled.path(), true)] {
+        let app = super::compile_presented_app(dir, None, false).unwrap();
+        let mut config = super::MacosAppConfig::load(dir).unwrap();
+        let selected = app.select(&mut config, true);
+        assert!(selected.account.is_some());
+        assert_eq!(
+            (selected.nav_chrome, selected.header_search),
+            (title_bar, title_bar)
+        );
+        typecheck_host(&config, selected);
+    }
 }
 
 #[cfg(target_os = "macos")]

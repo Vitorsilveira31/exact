@@ -52,7 +52,7 @@ fn walk(app: &Path) -> Result<Walked, Wrong> {
     let holds = [
         "state draft",
         "not written since launch: [\"Clean\",\"\",\"\"] at turn 0",
-        "declared at app.contract:33:3",
+        r#"declared at app.contract "state draft = Draft.Clean""#,
     ];
     reads(app, name, &["why", "draft"], &at[2], &holds)?;
     step(app, at, "press a row", &["press", "row-2"], |r| {
@@ -104,7 +104,7 @@ fn reads(app: &Path, name: &str, words: &[&str], at: &str, holds: &[&str]) -> Re
     let e = run(app, name, words)?;
     let fine = e["verdict"] == "pass"
         && e["result"]["checkpoint"] == at
-        && holds.iter().all(|h| text(&e).contains(h));
+        && holds.iter().all(|h| named(app, &text(&e)).contains(h));
     fine.then_some(e.clone())
         .ok_or((name.into(), e.to_string()))
 }
@@ -112,6 +112,30 @@ fn reads(app: &Path, name: &str, words: &[&str], at: &str, holds: &[&str]) -> Re
 /// The text form of a passing read: its result's `text`.
 fn text(e: &Value) -> String {
     e["result"]["text"].as_str().unwrap_or_default().to_string()
+}
+
+/// `text` with each position in the app's source replaced by the rest of the line that
+/// stands there, so that a line added to the app moves no expectation. A position whose
+/// text is missing or stands in several places keeps its numbers.
+fn named(app: &Path, text: &str) -> String {
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
+    let mut parts = text.split("app.contract:");
+    let mut out = parts.next().unwrap().to_string();
+    for part in parts {
+        let end = part
+            .find(|c: char| c != ':' && !c.is_ascii_digit())
+            .unwrap_or(part.len());
+        let (position, rest) = part.split_at(end);
+        let there = position.split_once(':').and_then(|(line, column)| {
+            let index = |n: &str| n.parse::<usize>().ok()?.checked_sub(1);
+            source.lines().nth(index(line)?)?.get(index(column)?..)
+        });
+        match there.filter(|there| source.matches(there).count() == 1) {
+            Some(there) => out += &format!("app.contract \"{there}\"{rest}"),
+            None => out += &format!("app.contract:{part}"),
+        }
+    }
+    out
 }
 
 /// The record of the whole walk, as `record <first>` and `record --since <first>` print it.
@@ -126,7 +150,7 @@ fn whole(app: &Path, w: &Walked) -> Result<String, Wrong> {
     )?;
     let rest = ["record", "--since", &w.at[1]];
     let rest = reads(app, "record since the first turn", &rest, last, &[])?;
-    Ok(text(&first) + &text(&rest))
+    Ok(named(app, &(text(&first) + &text(&rest))))
 }
 
 /// The checks on a walked session: the record's reads and `why`.
@@ -184,7 +208,7 @@ fn checks(app: &Path, w: &Walked) -> Result<String, Wrong> {
         "state draft",
         "written by turn 8",
         "[\"Editing\",\"2\",\"Draft\"] -> [\"Editing\",\"2\",\"Ideas, sorted\"]",
-        "at app.contract:61:5",
+        r#"at app.contract "draft = Draft.Editing(openId, v)""#,
     ];
     let why = reads(app, name, &["why", "draft"], &last, &holds)?;
     let earlier = format!("turn 7 at {}", w.at[8]);
@@ -213,16 +237,16 @@ fn checks(app: &Path, w: &Walked) -> Result<String, Wrong> {
     let holds = [
         "node title-2 (node ",
         "site 5 [0, 2])",
-        "declared at app.contract:89:11",
+        r#"declared at app.contract "text n.title color="note.ink" testId=`title-${formatId(n.id)}`""#,
         &mounted,
-        "handler lands list at app.contract:37:3",
+        r#"handler lands list at app.contract "resource list = allNotes() as shape Note[] else empty() keep""#,
     ];
     reads(app, name, &["why", "title-2"], &last, &holds)?;
     let name = "why the save's error is absent names the condition that keeps it out";
     let holds = [
         "absent error",
-        "declared at app.contract:111:9",
-        "excluded by the condition at app.contract:110:7, false now",
+        r#"declared at app.contract "text "The note couldn't be saved." testId="error"""#,
+        r#"excluded by the condition at app.contract "if saveFailed:", false now"#,
         "    state saved",
         "      written by turn 11",
     ];
