@@ -91,14 +91,89 @@ pub(super) const FIXED_REPAIR: &str = r#"`position="fixed"` is drawn on the web 
 
 pub(super) const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source directly, or keep formatting commands in a web entry.";
 
+/// Only expand the link refusal the presenter actually returned. An earlier
+/// packaging error (for example an invalid app id) keeps its own diagnostic.
+pub(super) fn linux_findings(
+    ctx: &AdmissionContext<'_>,
+    message: &str,
+    findings: &mut Vec<Diagnostic>,
+) -> bool {
+    use exact_linux_api as linux;
+    let plan = ctx.plan;
+    let has_video = exact_core_link::plan_uses_video(plan);
+    let mut video = linux::VIDEO_REFUSAL.to_owned();
+    if message != video {
+        let links = [
+            linux::desktop_links(),
+            linux::providers::links(plan),
+            linux::account::links(plan),
+            linux::delivery::live_links(),
+        ];
+        let Some((mut missing, sites)) = links.into_iter().find_map(|links| {
+            let mut sites = Sites::new();
+            let missing = links
+                .admit_with_sites(plan, |id, key| {
+                    sites.entry(key.to_owned()).or_default().insert(id);
+                })
+                .ok()?
+                .missing;
+            (!missing.is_empty() && linux::unsupported(plan, &missing) == message)
+                .then_some((missing, sites))
+        }) else {
+            return false;
+        };
+        if has_video {
+            // The player and its picture-in-picture controls have one repair.
+            let controls = missing
+                .extract_if(.., |key, _| picture_in_picture(key))
+                .map(|(key, _)| key)
+                .collect::<Vec<_>>();
+            if !controls.is_empty() {
+                video.push_str(&format!(" Remove {} with the player.", controls.join(", ")));
+            }
+        }
+        push_admission_missing(
+            ctx,
+            &missing,
+            &sites,
+            |key, _, _| {
+                binding_repair(key)
+                    .is_none()
+                    .then(|| format!("Remove `{key}` from the Linux entry."))
+            },
+            findings,
+        );
+        if !has_video {
+            return true;
+        }
+    }
+    let key = "node.video";
+    findings.push(host_finding(
+        video,
+        Some(key.into()),
+        Some("Omit the player and its controls from the Linux entry.".into()),
+        refusal_ranges(ctx, Some(key), &BTreeSet::new()),
+    ));
+    true
+}
+
+fn picture_in_picture(key: &str) -> bool {
+    matches!(
+        key,
+        "command.requestPictureInPicture"
+            | "command.exitPictureInPicture"
+            | "handlers.event.enterpictureinpicture"
+            | "handlers.event.leavepictureinpicture"
+            | "handlers.event.pictureinpictureerror"
+    )
+}
+
 /// A target may supply a more specific repair for the same binding.
 fn binding_repair(key: &str) -> Option<&'static str> {
     Some(match key {
         "select.options" => "For a changing list, put a button for each choice in a column.",
         "select.child" => "Return only option elements inside a select.",
-        "command.requestPictureInPicture" | "command.exitPictureInPicture"
-        | "handlers.event.enterpictureinpicture" | "handlers.event.leavepictureinpicture"
-        | "handlers.event.pictureinpictureerror" => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
+        _ if picture_in_picture(key) => "Keep the video inline on this host. Remove the picture-in-picture commands and listeners.",
         "command.requestFullscreen" | "handlers.event.fullscreenchange" => "Remove this use from the native entry. Only the web can show an individual element full screen.",
         "command.exitFullscreen" => "Remove this call from this entry. Only the web and macOS support it.",
         "handlers.event.compositionend" => "Use submit on a single-line input.",
@@ -113,7 +188,7 @@ fn binding_repair(key: &str) -> Option<&'static str> {
         "prop.decorations" => "Omit `decorations` to keep the plain editable text on this host.",
         "value.SwipeActions" => "Use explicit action buttons on this host. SwipeActions requires iOS or macOS.",
         "node.Audio" => "Omit audio from this entry. Use audio on the web, on Android or in a standalone iOS app. On Android, omit its event handlers and `currentTime`.",
-        "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires a standalone iOS or Android app.",
+        "prop.audiovisualBackgroundPlaybackPolicy" => "Remove audiovisualBackgroundPlaybackPolicy from this entry. Background video playback requires the web or a standalone iOS or Android app.",
         "prop.wakelock" => "Omit `wakelock`. This target cannot keep the screen awake on request.",
         "prop.orientationlock" => "Omit `orientationlock`. This target cannot change the orientation policy for a mounted view.",
         _ => return exact_core_plan::locale_repair(key).or_else(|| exact_core_plan::lists::repair_for(key)),

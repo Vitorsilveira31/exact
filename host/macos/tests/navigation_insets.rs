@@ -142,6 +142,7 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
         include_str!("../../../apple/selection/GlyphLayout.swift"),
         include_str!("../swift/GlyphText.swift"),
         include_str!("PaintFixture.swift"),
+        include_str!("../../../apple/selection/ParagraphStorage.swift"),
         include_str!("IdleLayerParity.swift"),
     ]);
 }
@@ -718,6 +719,8 @@ fn wire_samples() -> [String; 5] {
     let shadow_layers = vec![
         exact_scene::shadow::ShadowLayer {
             inset: false,
+            drop: false,
+            glyph: false,
             offset_x: 2.5,
             offset_y: -4.0,
             blur: 12.0,
@@ -727,6 +730,8 @@ fn wire_samples() -> [String; 5] {
         },
         exact_scene::shadow::ShadowLayer {
             inset: true,
+            drop: false,
+            glyph: false,
             offset_x: 0.0,
             offset_y: 1.0,
             blur: 3.0,

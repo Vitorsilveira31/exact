@@ -340,6 +340,14 @@ release window and a virtualized list on the worker.
      hover when the window changes. Use the current pane for hit tests,
      cursor updates, client coordinates and the display link. Keep offsets
      relative to the original target.
+   - A native popover has its own window. While it is open, give its content
+     one tracking area that stays active when the app is active. The document
+     or sheet keeps its area. Use the window that received the movement for
+     both hover and cursor hits. A click can give the popover the keyboard, so
+     keep its hover when the document window stops being key. A manual popover
+     stays open when the app stops being active, so end its hover then. When
+     the popover closes, remove its area and
+     clear only hover that still belongs to it.
    - Pointer hover (`SceneNativeEvent.hoverenter`/`hoverleave`) and `NSCursor` (`.arrow`, `.pointingHand`, `.iBeam`) resolve from one hit-test against the published `Snapshot` (accumulating scroll offsets, ancestor clips, and paint order — exposing a clean FFI helper over `Snapshot::hit` / hover-target query in `apple/src/snapshot.rs` so geometry hit-testing stays single-source in Rust, `P11`!).
    - Text, pictures and drawings let clicks through to the control that holds them. One with a hover, pointer or wheel handler holds a clear box of its size, which receives those events under the same node and passes a click on to its button. A plain box with a hover handler gets a view even when it draws nothing.
    - Re-evaluate the resting pointer target after (a) mouse move (throttled to display refresh), (b) revision apply under a stationary pointer, and (c) scroll end / 100 ms scroll rest.
@@ -558,6 +566,10 @@ the elapsed clock and pending deadlines intact (LLP 1172.005 E13). A window
 that only reads the zone needs the notifications without a timer.
 
 #### Selectable paragraphs
+
+For shaped glyphs, a double click selects the word under the pointer and a triple click selects the paragraph. AppKit's `doubleClick(at:)` finds the word, so a shaped label and a read-only paragraph select the same one. Use the hit cluster even when the pointer is on its far half. Drag by the same unit in either direction and scroll at the clip edge. Shift-click extends from the fixed end of the current label's selection. A press in another label in the session takes that anchor.
+
+Keep a selection in a shaped label or a read-only paragraph when the text grows by appending whole characters. Clear it on replacement or reuse. After `removeAllRanges()` clears the document, post `exact.documentSelectionCleared` on its window. Leave editable fields alone.
 
 For a selectable paragraph (LLP 1263.001 D2), one read-only `NSTextView` draws the text and handles pointer selection, accessibility and Copy. Suppress the static glyph image and duplicate accessibility element. Remove the reader on reuse. Make the paragraph read-only from creation and give it no text input context. Turning off editing on a new view can wait for keyboard services on the main thread. Set its enabled text checking types to zero before installing the first string. Checking static text starts spelling services on the main thread and can delay the next document. Install populated TextKit 2 storage for the first string. Editing empty storage and setting a redundant range can start keyboard input discovery on the main thread. Keep subsequent updates in place and leave editable fields under their own checking policy. Test the initial storage, checking mask, range retention on repaint and clearing on replacement on both delivery paths.
 
@@ -979,6 +991,11 @@ document's viewport limits a dialog with no `height`. Report that
 viewport's height to the engine instead of the sheet's, so a percentage
 keeps its size when the sheet changes and follows the document's window.
 Insets that place the dialog in the document do not move it in the sheet.
+Report the viewport's width for every dialog, with or without a detent. The
+sheet takes the dialog's measured width plus its horizontal clearance, with a
+240 point minimum. A width in percent then follows the document's window, and
+the sheet does not extend past a window made narrower. AppKit keeps an attached
+sheet in the middle. A background run centers its card the same way.
 Point heights and shares already specify the outer height.
 
 A change at the bottom can leave every scene box unchanged. Recheck
@@ -1093,7 +1110,7 @@ removes the image on completion. No display callback drives the fade.
 
 Use the same Core Animation timing functions as UIKit (LLP 1172.012 E1).
 Each instance selects one fixed transition list or `none`. Admit positive
-scale, opacity and two-dimensional translation for playback. Reject lists
+scale, opacity, two-dimensional translation and planar rotation for playback. Reject lists
 with unsupported properties or timing functions. Scale changes through
 zero or inversion take effect immediately.
 
@@ -1105,6 +1122,19 @@ together while opacity and translation continue. Start a reversal at the
 presentation layer. Cancel playback on
 `none`, reduced motion or identity change. A recycled view inherits no
 animation. The release host has no per-frame callback for this work.
+
+For a `rotate` transition, turn the box around its centre on the authored
+curve. The model already holds the destination. Each keyframe combines the
+remaining turn with that placement. An unrelated commit leaves the clock
+running. A reversal starts at the angle on the old clock. When the box
+changes size or scale during its turn, make its keyframes again about the
+new centre and keep their clock.
+
+Sample the curve into the keyframes. Core Animation stops keyframes at
+their last value when a curve overshoots, but not a basic animation.
+Reject a spring on `rotate` because it has no curve to sample. Each
+keyframe replaces the whole transform, so also reject a list that names
+`scale` or `translate`.
 
 A mounted view can independently select `-exact-layout-transition`.
 Animate its local position and bounds between completed placements (LLP

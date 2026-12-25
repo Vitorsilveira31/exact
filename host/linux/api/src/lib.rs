@@ -190,7 +190,7 @@ fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-pub use presenter::{field_groups, DataWindow, MotionWindow, VIDEO_REFUSAL};
+pub use presenter::{field_groups, unsupported, DataWindow, MotionWindow, VIDEO_REFUSAL};
 use presenter::{package_protocol, viewport_only};
 mod presenter;
 
@@ -677,7 +677,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     };
     let missing = links.admit(p)?.missing;
     if !missing.is_empty() {
-        return Err(presenter::unsupported(p, missing));
+        return Err(unsupported(p, &missing));
     }
     if !p.modules.is_empty() && !linked {
         return Err("Linux needs native implementations of the app-owned modules. Use an entry without those packages on this host.".into());
@@ -1015,6 +1015,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         | Appearance
                         | AlignItems
                         | AlignSelf
+                        | Order
                         | JustifyContent
                         | FlexGrow
                         | FlexShrink

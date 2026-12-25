@@ -73,6 +73,47 @@ fn seeded_button_owns_its_swatch_and_leaves_the_canvas_clear() {
 }
 
 #[test]
+fn seeded_container_of_a_modal_route_stays_enabled() {
+    let source = r##"routes nav:
+  home "/" Home:
+    edit "/edit" modal Edit
+component App:
+  view:
+    column width="100%" height="100%":
+      scroll flex=1 testId="port":
+        outlet
+      button "Side" testId="side" height=40
+component Home:
+  view:
+    text "Home"
+component Edit:
+  view:
+    button "Close" testId="close" height=40
+"##;
+    let plan = contract::compile(source).unwrap();
+    let mut host: Host = Host::boot(plan, "/edit", (), (), (200, 200)).unwrap();
+    host.frame().unwrap();
+    let (_, controls, _) = project::<false>(
+        &mut Vec::new(),
+        &host.surface(),
+        None,
+        &Visits::default(),
+        false,
+        &HashMap::new(),
+        Pictures::default(),
+        #[cfg(feature = "world-trial")]
+        &mut Receipt::default(),
+    )
+    .unwrap();
+    let enabled = ["port", "close", "side"].map(|id| {
+        let node = host.find(id).unwrap();
+        let control = controls.iter().find(|c| c.target.node == node).unwrap();
+        control.enabled
+    });
+    assert_eq!(enabled, [true, true, false]);
+}
+
+#[test]
 fn seeded_background_reuses_only_identical_presented_pixels() {
     let frame = crate::Frame::new(2, 3, 0x123456ff);
     let fresh = live::background_bytes(&frame, None).unwrap();

@@ -287,13 +287,19 @@ pub fn emit_module_development(p: &Plan, images: bool, tier2: bool) -> Result<St
 
 /// Select the reader for replacement plans before compiling the product.
 pub fn enable_plan_updates(links: &mut String) {
-    use exact_plan::code_links::{header, FAMILY_HEADINGS, GRID_ROWS, INLINE_SIDES, REREADS};
+    use exact_plan::code_links::*;
     if links.starts_with(header(false)) {
         links.replace_range(..header(false).len(), header(true));
     } else {
         assert!(links.starts_with(header(true)), "regenerate the core links");
     }
-    for marker in [FAMILY_HEADINGS, INLINE_SIDES, GRID_ROWS, REREADS] {
+    for marker in [
+        FAMILY_HEADINGS,
+        INLINE_SIDES,
+        GRID_ROWS,
+        ITEM_ORDER,
+        REREADS,
+    ] {
         if !links.contains(marker) {
             links.insert_str(header(true).len(), marker);
         }
@@ -725,7 +731,7 @@ impl ProductGaps {
 }
 
 pub const UIKIT_PAINT_REPAIR: &str = r#"Choose supported literal values in every branch. For example, use color-scheme=(scheme == "dark" ? "dark" : "light")."#;
-pub const UIKIT_FILTER_REPAIR: &str = r#"Choose none or a literal blur between 0px and 64px. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
+pub const UIKIT_FILTER_REPAIR: &str = r#"UIKit supports one drop-shadow() or one blur() between 0px and 64px. To combine them or stack shadows, put the shadow on an element around it. Use a string in scope, as in filter=(query.trim().isEmpty() ? "none" : "blur(4px)")."#;
 
 /// A grouped diagnostic can suggest a blur only if it covers filters alone.
 pub fn uikit_filter_repair<'a>(

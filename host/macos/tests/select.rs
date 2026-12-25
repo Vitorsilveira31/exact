@@ -556,7 +556,21 @@ fn mac_mounts_select_their_own_transition_gate() {
         let (_, links) = emit_links(&selection);
         assert_eq!(links.contains("scale_timing"), enabled);
     }
+    let rotating = source
+        .replace(
+            r#"scale=0.5 transform-origin="0 0""#,
+            r#"rotate=(still ? "none" : "90deg")"#,
+        )
+        .replace("scale 350ms ease", "rotate 240ms linear");
+    let turn = contract::compile(&rotating).unwrap();
+    exact_core_link::emit_appkit(&turn, false, false, true, true).unwrap();
+    let selection = select_for_plan(&turn, &config, true);
+    assert!(!selection.layout_transitions);
+    assert!(emit_links(&selection).1.contains("rotate_timing"));
     for bad in [
+        "rotate -exact-spring(438.6, 41.9, 1)",
+        "rotate 240ms linear, scale 240ms linear",
+        "rotate 240ms linear, translate 240ms linear",
         "height 200ms ease",
         "scale 1s, height 250ms",
         "scale 1s steps(3)",

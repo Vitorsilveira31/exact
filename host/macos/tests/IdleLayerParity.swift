@@ -167,6 +167,8 @@ func macTextDecoration(_ d: UInt32) -> [NSAttributedString.Key: Any] { [:] }
 final class Snapshot { func node(_ id: UInt32) -> ExactSceneNode? { nil } }
 
 final class SessionView: NSView {
+  var editorData: SessionView { self }
+  weak var glyphAnchor: MacGlyphTextView?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: NSView] = [:]
   var font = NSFont.systemFont(ofSize: 13)
@@ -374,6 +376,101 @@ private func roundedBorder(_ width: Float, color: UInt32 = .max, radius: Float =
 }
 
 @MainActor
+private func checkGlyphSelection(_ host: SessionView) {
+  let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 220, height: 40))
+  host.addSubview(scroll)
+  defer { scroll.removeFromSuperview() }
+  let label = MacGlyphTextView(frame: NSRect(x: 0, y: 0, width: 540, height: 160))
+  scroll.documentView = label
+  func show(_ text: String, in view: MacGlyphTextView) {
+    view.apply(
+      wire: makeWire(text, font: host.font), lightInk: 0x1111_11ff, darkInk: 0x1111_11ff,
+      hasInk: true, host: host)
+  }
+  let sample = "Select this word"
+  show(sample, in: label)
+  func point(
+    _ offset: Int, clicks: Int = 1, shift: Bool = false, drag: Bool = false,
+    in view: MacGlyphTextView? = nil, y: CGFloat = 8
+  ) {
+    let target = view ?? label
+    var x: CGFloat?
+    target.decodedLines[0].visitSpans { span in
+      if span.start == offset { x = clicks > 1 ? span.right - 0.1 : span.left + 0.1 }
+    }
+    let event = NSEvent.mouseEvent(
+      with: drag ? .leftMouseDragged : .leftMouseDown,
+      location: target.convert(NSPoint(x: x!, y: y), to: nil),
+      modifierFlags: shift ? [.shift] : [], timestamp: 0,
+      windowNumber: host.window!.windowNumber, context: nil, eventNumber: 1,
+      clickCount: clicks, pressure: 0.5)!
+    if drag { target.mouseDragged(with: event) } else { target.mouseDown(with: event) }
+  }
+  let storage = NSMutableAttributedString(string: sample)
+  let selected = NSRange(location: 7, length: 4)
+  let longer = NSAttributedString(string: sample + " now")
+  precondition(
+    replaceParagraph(longer, in: storage, keeping: selected, keepOnAppend: true) == selected)
+  point(10, clicks: 2)
+  point(4, shift: true)
+  precondition(label.selectedRange == 4..<11, "a Shift-click dropped the selected word")
+  point(10, clicks: 2)
+  precondition(label.selectedRange == 7..<11, "double click selected the whole label")
+  point(14, drag: true)
+  precondition(label.selectedRange == 7..<16)
+  point(2, drag: true)
+  precondition(label.selectedRange == 0..<11)
+  point(4, shift: true)
+  precondition(label.selectedRange == 4..<11)
+  point(14, shift: true)
+  precondition(label.selectedRange == 11..<14)
+  show(sample + " now", in: label)
+  precondition(label.selectedRange == 11..<14)
+  point(15, shift: true)
+  precondition(label.selectedRange == 11..<15)
+  show("Change this word", in: label)
+  precondition(label.selectedRange == nil)
+
+  for parts in [
+    ["don't", "  ", "stop", "!"], ["file_name.txt", " ", "3.14"],
+    ["Cafe\u{301}", " ", "naïve", " ", "한국어"],
+  ] {
+    show(parts.joined(), in: label)
+    var start = 0
+    for part in parts {
+      let end = start + part.utf8.count
+      point(start, clicks: 2)
+      precondition(label.selectedRange == start..<end, part)
+      start = end
+    }
+  }
+
+  show("Cafe", in: label)
+  point(2, clicks: 2)
+  show("Cafe\u{301}", in: label)
+  precondition(label.selectedRange == nil, "selection split a composed character")
+
+  show("one\ntwo words\nthree", in: label)
+  point(9, clicks: 3)
+  precondition(label.selectedRange == 4..<13)
+  point(1, drag: true)
+  precondition(label.selectedRange == 0..<13)
+  point(16, drag: true)
+  precondition(label.selectedRange == 4..<19)
+
+  let other = MacGlyphTextView(frame: label.frame)
+  host.addSubview(other)
+  defer { other.removeFromSuperview() }
+  show(sample, in: other)
+  point(1, in: other)
+  point(5, shift: true)
+  precondition(label.selectedRange == nil, "another label took the anchor")
+  let before = scroll.contentView.bounds.minY
+  point(8, drag: true, y: 70)
+  precondition(scroll.contentView.bounds.minY > before, "drag did not scroll")
+}
+
+@MainActor
 private func checkGlyphHits(_ host: SessionView, _ wire: String) {
   let row = SceneBoxView(nodeId: 2, frame: NSRect(x: 0, y: 0, width: 300, height: 24))
   host.addSubview(row)
@@ -469,6 +566,7 @@ private func checkIdleLayerParity() {
   let glyph = MacGlyphTextView(frame: NSRect(x: 0, y: 56, width: 520, height: 24))
   let wire = makeWire("Cafe\u{301} — shaped label", font: font)
   checkGlyphHits(host, wire)
+  checkGlyphSelection(host)
   glyph.apply(wire: wire, lightInk: 0x1122_33ff, darkInk: 0xeeff_ddff, hasInk: true, host: host)
   panel.addSubview(glyph)
   precondition(glyph.wantsUpdateLayer, "MacGlyphTextView must use wantsUpdateLayer")

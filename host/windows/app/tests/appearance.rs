@@ -82,6 +82,46 @@ fn seeded_high_contrast_replaces_every_colour_and_ends() {
     assert_eq!(colours(&display, everything), before);
 }
 
+/// The picture itself stays as it is, and each tint shows as text of its colour does.
+#[test]
+fn seeded_high_contrast_replaces_the_tint_of_a_picture() {
+    let mut display = open(
+        r##"component App:
+  view:
+    column align-items="start":
+      image "assets/sample.png" width=30 height=30 testId="plain"
+      image "assets/sample.png" width=30 height=30 -exact-tint-color="#ff0000" testId="literal"
+      image "assets/sample.png" width=30 height=30 color="AccentColor" -exact-tint-color="currentColor" testId="accent"
+      image "assets/sample.png" width=30 height=30 color="LinkText" -exact-tint-color="currentColor" testId="link"
+      image "assets/sample.png" width=30 height=30 -exact-tint-color="transparent" testId="clear"
+      column accent-color="#00000000":
+        image "assets/sample.png" width=30 height=30 color="AccentColor" -exact-tint-color="currentColor" testId="scoped"
+"##,
+    );
+    let plain = colours(&display, bounds(&display, "plain"));
+    let filled = count(&display, "literal", 0xff0000);
+    assert!(filled > 100);
+    let empty = [("clear", 1), ("scoped", 1)];
+    for (name, colours_shown) in empty {
+        let shown = colours(&display, bounds(&display, name));
+        assert_eq!(shown.len(), colours_shown, "{name}");
+    }
+    display.host.set_contrast(Some(SYSTEM));
+    show(&mut display);
+    for (name, colours_shown) in empty {
+        let shown = colours(&display, bounds(&display, name));
+        assert_eq!(shown.len(), colours_shown, "{name} in high contrast");
+    }
+    for (name, ink) in [
+        ("literal", SYSTEM.text),
+        ("accent", SYSTEM.text),
+        ("link", SYSTEM.link),
+    ] {
+        assert_eq!(count(&display, name, ink >> 8), filled, "{name}");
+    }
+    assert_eq!(colours(&display, bounds(&display, "plain")), plain);
+}
+
 #[test]
 fn seeded_a_disabled_box_fades_or_takes_the_disabled_colour() {
     let mut display = open(

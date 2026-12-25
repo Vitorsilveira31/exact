@@ -987,21 +987,24 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                 sig.push((page * PAGE + usize::from(row)) as u32);
             }
             let rule = rules.by_index(checked.rule_idx).1;
-            if let Some(check) = filters
-                .filter(|_| matches!(rule, Some(Lower::Paint(id)) if id == StyleId::Filter as u16))
-            {
+            if let Some(Lower::Paint(field)) = rule {
                 let linked = |id, b: &_| {
-                    rules
-                        .by_index(binding(id).rule_idx)
-                        .1
-                        .and_then(|_| opt_out(b))
+                    rules.by_index(binding(id).rule_idx).1?;
+                    opt_out(b)
                 };
-                if !is_leaf(i)
-                    || (n.node_type != NodeType::Image as u8
-                        && !(check.label)(p, index.as_ref(), n, &linked))
-                {
-                    site(NodeBinding(node_id, id), "value.style.filter");
-                    a.count_str("value.style.filter", 1, true);
+                if let Some(key) = sites::shadow_refusal::<SELECT>(
+                    p,
+                    index.as_ref(),
+                    n,
+                    (field, id),
+                    text,
+                    is_leaf(i),
+                    filters,
+                    styles.map(|s| s.parse),
+                    &linked,
+                ) {
+                    site(NodeBinding(node_id, id), key);
+                    a.count_str(key, 1, true);
                 }
             }
             let style = rule.and_then(Lower::style);

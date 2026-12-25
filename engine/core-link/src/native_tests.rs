@@ -958,21 +958,26 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
 }
 
 #[test]
-fn only_a_row_template_or_a_replaceable_plan_selects_the_row_reader() {
-    use exact_plan::code_links::GRID_ROWS;
-    for axis in ["rows", "columns"] {
+fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
+    use exact_plan::code_links::{GRID_ROWS, ITEM_ORDER};
+    for (attrs, declared) in [
+        (r#"grid-template-rows="1fr max-content""#, Some(GRID_ROWS)),
+        (r#"grid-template-columns="1fr max-content""#, None),
+        ("order=-1", Some(ITEM_ORDER)),
+    ] {
         let plan = contract::compile(&format!(
-            r#"component App:
-  view:
-    view display="grid" grid-template-{axis}="minmax(0, 1fr) max-content"
-"#
+            "component App:\n  view:\n    view display=\"grid\" {attrs}\n"
         ))
         .unwrap();
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
-            assert_eq!(links.contains(GRID_ROWS), axis == "rows");
+            for marker in [GRID_ROWS, ITEM_ORDER] {
+                assert_eq!(links.contains(marker), declared == Some(marker), "{attrs}");
+            }
             enable_plan_updates(&mut links);
-            assert_eq!(links.matches(GRID_ROWS).count(), 1);
+            for marker in [GRID_ROWS, ITEM_ORDER] {
+                assert_eq!(links.matches(marker).count(), 1, "{attrs}");
+            }
         }
     }
 }
@@ -998,5 +1003,30 @@ component App:
             enable_plan_updates(&mut links);
             assert!(links.contains(exact_plan::code_links::REREADS));
         }
+    }
+}
+
+/// `RingProgress` is not here: no native host links its computed `stroke-dasharray`.
+#[test]
+fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
+
+    let source = r#"use SummaryCard, DoneMark from "exact:content"
+
+component Week:
+  view:
+    column:
+      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
+      DoneMark(caption="Monday", done=true)
+"#;
+    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
+        let apple = matches!(host, UIKit | AppKit);
+        let target = NativeTarget {
+            host,
+            scene_admission: apple.then_some(true),
+        };
+        let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
+        assert!(linked.is_ok(), "{:?}", linked.err());
     }
 }

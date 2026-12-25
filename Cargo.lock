@@ -1852,6 +1852,7 @@ dependencies = [
  "exact-engine-carrier",
  "exact-engine-origin",
  "exact-engine-slice",
+ "exact-grants",
  "exact-image-api",
  "exact-js-ibex",
  "exact-js-ibex-compile",
@@ -4096,6 +4097,7 @@ name = "exact-stdlib"
 version = "0.1.0"
 dependencies = [
  "exact-num",
+ "exact-text-tables",
  "libm",
 ]
 

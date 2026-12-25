@@ -55,7 +55,7 @@ paint_fields! {
     "symbol_rendering" => SymbolRendering(closed),
     "symbol_palette" => SymbolPalette(closed),
     "tint_color" => Tint(open),
-    "box_shadow" => Shadows(open),
+    "box_shadow" | "text_shadow" => Shadows(open),
     "background_image" => Gradient(closed),
     "z_index" => ZIndex(open),
     "opacity" => Opacity(open),

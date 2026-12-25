@@ -332,7 +332,7 @@ printf '%s' "$out_apk"
 #[cfg(unix)]
 #[test]
 fn kotlin_launchers_preserve_the_classpath_and_development_jvm_flags() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../host-products.sh");
     let function = |name: &str| {
         let body = &script[script.find(name).unwrap()..];
         &body[..body.find("\n}\n").unwrap() + 2]
@@ -550,7 +550,7 @@ test "$kotlin_stdlib" = "$KOTLIN_STDLIB"
 #[cfg(unix)]
 #[test]
 fn packaged_host_classes_reject_stale_or_damaged_products() {
-    let script = include_str!("../build.sh");
+    let script = include_str!("../host-products.sh");
     let start = script
         .find("host_product() {")
         .expect("host archive boundary");
@@ -567,7 +567,7 @@ stage="$root/with space"
 nv_stage="$root/modules"
 mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -601,7 +601,7 @@ printf old > "$nv_stage/exact-native-api.jar"
 host_product classes load
 test "$(cat "$stage/app-classes.jar")" = host
 test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/plan-features.sh; do
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh; do
     printf changed > "$file"
     miss "$file"
     : > "$file"

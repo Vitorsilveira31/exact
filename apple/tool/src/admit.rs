@@ -72,7 +72,10 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.rotate", ROTATION_HINT),
         ("value.style.transform_origin", SCALE_ORIGIN_HINT),
         ("value.style.control_size", CONTROL_SIZE_HINT),
+        ("value.style.shadow_pair", "UIKit draws one alpha shadow per element. To combine filter and text-shadow, put the shadow on an element around it."),
+        ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),
         (FILTER_VALUE, link::UIKIT_FILTER_REPAIR),
+        ("value.style.text_shadow", "Apply `text-shadow` to a single text label. Use `drop-shadow()` on a container."),
         ("value.style.background_image", r#"Use a literal linear gradient on a view, as in background-image="linear-gradient(white, black)"."#),
         ("value.style.field_sizing", "use literal `field-sizing=\"content\"` on a textarea with `value` and an `input` handler that updates it, or use fixed sizing"),
         ("value.style.resize", "use literal `resize=\"none\"` on a textarea or omit `resize` to leave sizing to layout"),
@@ -279,6 +282,8 @@ pub struct Playback {
     pub video_policy: bool,
     pub background: bool,
     pub exclusive: bool,
+    /// A player can name a picture for the system's controls.
+    pub artwork: bool,
 }
 
 pub(crate) fn playback(
@@ -330,6 +335,7 @@ pub(crate) fn playback(
         video_policy: policy.is_some(),
         background,
         exclusive: mode && session == Some("playback"),
+        artwork: link::plan_uses_media_artwork(plan),
     })
 }
 

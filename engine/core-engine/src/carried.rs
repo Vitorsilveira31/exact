@@ -197,7 +197,12 @@ fn append_metadata(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::C
     if src.contains('\0') || column_text(set, PropId::MediaTitle).is_none() {
         return Ok(0);
     }
-    for id in [PropId::MediaTitle, PropId::MediaArtist, PropId::MediaAlbum] {
+    for id in [
+        PropId::MediaTitle,
+        PropId::MediaArtist,
+        PropId::MediaAlbum,
+        PropId::MediaArtwork,
+    ] {
         src.push('\0');
         if let Some(text) = column_text(set, id) {
             src.push_str(&text.try_string()?.replace('\0', "�"));
@@ -463,18 +468,29 @@ pub(super) fn button_face_row(
     Some(face)
 }
 
-/// All visible outer & `inset` `box-shadow` layers (1..=8) encoded via schema-generated `EXSH`
-/// wire payload (`Table::BoxShadow`, `LLP 1258.003` D2, `P11`).
+/// Box layers and the view’s alpha shadow share one record (LLP 1258.003 D2).
 #[cfg(exact_native)]
 pub(super) fn box_shadow_row(
     node: u32,
+    row: &exact_core::scene_delta::TextNode,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Option<(exact_scene::BoxShadow, String)> {
-    let layers = paint?.shadows;
+    let paint = paint?;
     let mut out = Vec::new();
     let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-    for layer in layers.iter().take(exact_scene::shadow::SHADOW_MAX_LAYERS) {
+    for (layer, glyph) in paint
+        .shadows
+        .iter()
+        .map(|l| (l, false))
+        .chain(paint.text_shadow.map(|l| (l, true)))
+        .chain(paint.drop_shadows.iter().map(|l| (l, false)))
+    {
         let [light_rgba, dark_rgba] = match layer.colour {
+            // UIKit resolves text roles to light and dark ink before scene publication.
+            exact_core_plan::paint::ShadowColour::Current => row
+                .layout
+                .filter(|l| l.text.colour() && !l.text.role_ink())
+                .map_or([0x000000ff, 0xffffffff], |l| l.text.ink(l.color, l.dark)),
             exact_core_plan::paint::ShadowColour::Fixed(c) => [c, c],
             exact_core_plan::paint::ShadowColour::Pair(pair) => pair,
         };
@@ -484,6 +500,8 @@ pub(super) fn box_shadow_row(
         let [x, y, blur, spread] = layer.geometry.map(f32::from_bits);
         out.push(exact_scene::shadow::ShadowLayer {
             inset: layer.inset,
+            drop: layer.drop,
+            glyph,
             offset_x: finite(x),
             offset_y: finite(y),
             blur: finite(blur).max(0.0),

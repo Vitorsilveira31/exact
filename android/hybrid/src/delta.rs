@@ -1043,7 +1043,7 @@ impl Session {
                     let layers =
                         exact_scene::shadow::decode_base64_wire(wire).expect("scene shadow");
                     if let [layer] = layers.as_slice() {
-                        if !layer.inset {
+                        if !layer.inset && !layer.drop {
                             let rgba = shade(layer.light_rgba, layer.dark_rgba);
                             buf.push(0x80);
                             push_floats(

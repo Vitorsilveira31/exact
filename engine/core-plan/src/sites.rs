@@ -256,7 +256,7 @@ impl crate::paint::PaintUnit {
 fn foreground_surface<'p, const COMPONENTS: bool>(
     plan: &'p Plan,
     index: Option<&'p crate::ComponentCache<'p>>,
-    mut node: NodesRow,
+    node: NodesRow,
     opt_out: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
 ) -> bool {
     use crate::vocab::StyleId as S;
@@ -318,6 +318,77 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
     {
         return false;
     }
+    owns_ink(plan, index.filter(|_| COMPONENTS), node)
+}
+
+pub(super) fn shadow_refusal<'p, const SELECT: u32>(
+    plan: &'p Plan,
+    index: Option<&'p crate::ComponentCache<'p>>,
+    node: NodesRow,
+    (field, id): (u16, exact_plan::BindingsId),
+    text: bool,
+    leaf: bool,
+    filters: Option<&FilterChecks>,
+    parse: Option<crate::StyleLink>,
+    linked: &dyn Fn(exact_plan::BindingsId, &BindingsRow) -> Option<bool>,
+) -> Option<&'static str> {
+    let glyph = field == StyleId::TextShadow as u16;
+    let (mut drop, mut blur) = (false, false);
+    if field == StyleId::Filter as u16 {
+        filters?;
+        if node_bindings(plan, &node).any(|b| b.is_style(StyleId::TextShadow)) {
+            return Some("value.style.shadow_pair");
+        }
+        if let Some(read) = parse {
+            let binding = plan.binding(id);
+            // A drop shadow can cover children. A blur needs its own drawing surface.
+            let mut invalid = false;
+            let closed = crate::binding_closed_values_with::<SELECT>(plan, &binding, true, |v| {
+                match read(plan, &binding, &v) {
+                    Some(crate::Declaration::Shadows(_)) => drop = true,
+                    Some(crate::Declaration::Paint(op)) => {
+                        blur |= op.value != crate::paint::PaintValue::Points(0)
+                    }
+                    None => invalid = true,
+                    _ => {}
+                }
+                Some(())
+            });
+            // The binding diagnostic already names an unsupported value.
+            if closed.is_some() && invalid {
+                return None;
+            }
+        }
+    } else if !glyph {
+        return None;
+    }
+    if glyph || drop {
+        if clip_axes(plan, &node).contains(&true)
+            || node_bindings(plan, &node).any(|b| {
+                matches!(b.style_id(), Some(StyleId::OverflowX | StyleId::OverflowY))
+                    && b.direct_text(plan).is_none()
+            })
+        {
+            return Some("value.style.shadow_clip");
+        }
+        if glyph && (!text || !leaf) || !owns_ink(plan, index, node) {
+            return Some("value.style.text_shadow");
+        }
+        if !blur {
+            return None;
+        }
+    }
+    let check = filters?;
+    let supported = leaf
+        && (node.node_type == NodeType::Image as u8 || (check.label)(plan, index, node, linked));
+    (!supported).then_some("value.style.filter")
+}
+
+fn owns_ink<'p>(
+    plan: &'p Plan,
+    index: Option<&'p crate::ComponentCache<'p>>,
+    mut node: NodesRow,
+) -> bool {
     let shares_ink = |n: &NodesRow| {
         matches!(
             NodeType::from_wire(n.node_type),
@@ -337,8 +408,7 @@ fn foreground_surface<'p, const COMPONENTS: bool>(
         plan,
         components: index,
     };
-    COMPONENTS
-        && index.is_some()
+    index.is_some()
         && !mounts
             .ancestors(&node)
             .into_iter()

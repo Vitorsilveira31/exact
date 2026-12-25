@@ -909,3 +909,32 @@ component App:
     // The animated text plays on a host with keyframes.
     assert!(warned("exact check macos").is_empty());
 }
+
+#[test]
+fn linux_locates_independent_refusals_beside_a_video() {
+    let source = br#"component App:
+  state draft = ""
+  action done(value: string):
+    draft = value
+  action send:
+    share(text="Hi")
+  action full:
+    requestFullscreen("player")
+  view:
+    column:
+      video "/clip.mp4" id="player"
+      input bind=draft compositionend=done aria-label="Draft"
+      button "Send" press=send
+      button "Full" press=full
+"#;
+    let (out, _) = run("exact check linux", &[("app.contract", source)]);
+    assert_eq!(out.findings.len(), 4, "{:?}", out.findings);
+    for (key, line) in [
+        ("command.share", 6),
+        ("command.requestFullscreen", 8),
+        ("node.video", 11),
+        ("handlers.event.compositionend", 12),
+    ] {
+        assert_eq!(finding_sites(&out, key), [("app.contract", line)]);
+    }
+}

@@ -168,25 +168,31 @@ pub(super) fn start_chosen(
         Ok(move |mut begun: Begun, ready| {
             begun.test_faults = case.as_ref().map(|test| test.faults.clone());
             begun.compile_mode = mode;
-            let clock = case
+            let launch = case
                 .as_ref()
-                .and_then(|test| test.clock.clone())
-                .filter(|_| matches!(plan, AppPlan::Collection(_)));
+                .filter(|_| matches!(plan, AppPlan::Collection(_)))
+                .and_then(|test| {
+                    use exact_origin_state::time::{Launch, Place};
+                    let mut place = Place::default();
+                    if let Some(locale) = &test.locale {
+                        place.locale.clone_from(locale);
+                    }
+                    let time = test.clock.as_ref().map(|(time, zone)| {
+                        place.time_zone.clone_from(zone);
+                        *time
+                    });
+                    (time.is_some() || test.locale.is_some()).then_some(Launch {
+                        time,
+                        place: Some(place),
+                        ..Launch::NONE
+                    })
+                });
             let run = || {
                 let live = process(&begun, case, carriers, plan, build, calls);
                 begun.started(ready, live);
             };
-            if let Some((time, time_zone)) = clock {
-                use exact_origin_state::time::{launching_with, Launch, Place};
-                let launch = Launch {
-                    time: Some(time),
-                    place: Some(Place {
-                        time_zone,
-                        ..Place::default()
-                    }),
-                    ..Launch::NONE
-                };
-                launching_with(launch, run)
+            if let Some(launch) = launch {
+                exact_origin_state::time::launching_with(launch, run)
             } else {
                 run()
             }
@@ -221,6 +227,12 @@ fn process(
     }?;
     if build.offline_images {
         engine.test_offline_images();
+    }
+    if let Some(locale) = case.as_ref().and_then(|test| test.locale.as_ref()) {
+        engine.update_host_facts(|facts| {
+            facts.locale.clone_from(locale);
+            facts.resolved_locale.clone_from(locale);
+        });
     }
     if let Some((time, zone)) = case.as_ref().and_then(|test| test.clock.as_ref()) {
         engine.update_host_facts(|facts| {

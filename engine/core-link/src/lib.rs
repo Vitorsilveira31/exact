@@ -266,6 +266,9 @@ fn link_product<const EMIT: bool>(
     if module_development || has("style.grid_template_rows") {
         out.push_str(exact_plan::code_links::GRID_ROWS);
     }
+    if module_development || has("style.order") {
+        out.push_str(exact_plan::code_links::ITEM_ORDER);
+    }
     if module_development || p.has_http_context() {
         out.push_str(exact_plan::code_links::REREADS);
     }
@@ -844,8 +847,8 @@ fn style_entries<const EMIT: bool>(
                     g.axis, g.corner, g.ramps[0],g.ramps[1]
                 ),
                 Declaration::Shadows(s) => format!(
-                    "Shadows(exact_core_plan::paint::ShadowList::new(Box::new({:?})))",
-                    s.layers()
+                    "Shadows(exact_core_plan::paint::ShadowList::{}(Box::new({:?})))",
+                    if id == StyleId::TextShadow { "text" } else { "new" }, s.layers()
                 ),
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
                 Declaration::Transition(list) => format!(

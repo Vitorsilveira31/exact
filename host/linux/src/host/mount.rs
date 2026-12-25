@@ -98,6 +98,7 @@ where
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,
+            windowed: false,
             #[cfg(feature = "contrast")]
             contrast: None,
             #[cfg(feature = "toggles")]

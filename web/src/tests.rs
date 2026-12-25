@@ -224,6 +224,22 @@ fn icons_and_install_manifest_publish_with_or_without_an_empty_head() {
     assert_eq!(files[href("icon")], icon);
     let install: serde_json::Value = serde_json::from_slice(&files[href("manifest")]).unwrap();
     assert_eq!(install["icons"][0]["src"], format!("/{}", href("icon")));
+
+    // The start of a PNG, as an interrupted copy leaves it.
+    std::fs::write(app.join("assets/icon.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let manifest = json!({
+        "app": {"id": "dev.exact.test", "name": "Test"},
+        "icons": [{"src": "assets/icon.png"}],
+    });
+    std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let Err(refused) = prepare(&request) else {
+        panic!("published a damaged icon");
+    };
+    let message = &refused[0].message;
+    assert!(
+        message.contains("\"assets/icon.png\" cannot be decoded"),
+        "{message}"
+    );
 }
 
 #[test]

@@ -124,7 +124,9 @@ impl SwiftHooks {
         self.field_keys = shared || selection::window_keys(plan);
         self.hover = shared || selection::listens(plan, exact_plan::EventKind::Hover);
         self.context_events = shared || selection::context_events(plan);
-        self.group_opacity = appearance || selection::group_opacity(plan);
+        self.group_opacity = appearance
+            || selection::group_opacity(plan)
+            || (self.alpha_shadow && selection::emits_paint(plan));
         self.spring_links = shared || selection::spring_links(plan);
         self.drag_links = shared || selection::drag_links(plan);
         self.local_drops = shared || selection::local_drops(plan);

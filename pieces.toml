@@ -596,6 +596,18 @@ grow = [
   [27, "Web apps restore focus, field choices and scroll positions on return, reveal fragment targets when no position was saved and keep windows with different queries separate."],
   [1, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
   [98, "Web menus follow keyboard focus across popovers and route changes, hints show shortcuts over blur without shifting the blur layer, and the publisher flags reserved alert IDs and blur radii without a matching material."],
+  [41, "A page that a host renders for each request loads the page that Back or Forward leads to after a reload, where another page of the app can open it in place."],
+  [4, "An answer of app.ts that a route guard waits for comes after the commit, so the guard is asked again."],
+  [40, "Web split panes preserve scroll positions under sheets and across tabs, release resized offsets when columns no longer fit, refresh hidden lists on reveal and keep folded controls out of the tab order."],
+  [2, "The small script of a page draws again when the fragment of the address changes, if the page shows it."],
+  [112, "Allow a fixed web viewport fit for a shared root. A root can change its viewport fit at runtime on native hosts."],
+  [80, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [9, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
+  [13, "Name the file that keeps a build from replacing its output, and accept the output once it is gone"],
+  [4, "Refuse a damaged icon before a site is published"],
+  [5, "Give the build command when the server has no record of the site"],
+  [26, "Bring routed web pages back under their byte limits. Back and Forward put focus on the element that had it, or else on the first heading of the page on top."],
+  [6, "On the web, a hold on a button, or on an element inside one, runs the long press and not the button's press as well."],
 ]
 
 [[piece]]
@@ -795,6 +807,9 @@ grow = [
   [17, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
   [46, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [11, "Refuse an app icon that cannot be decoded before a native build compiles anything"],
+  [357, "The editor completes Contract tags, attributes, values, design tokens and names in unsaved app files, including fields after an unfinished member access."],
+  [14, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
+  [77, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
 ]
 
 [[piece]]
@@ -948,6 +963,7 @@ grow = [
   [45, "An iOS app opens on the background colour and in the appearance that its app.json names."],
   [12, "A shared iOS host names the way to move a video with fastSeek instead of accepting an app whose command does nothing."],
   [13, "The stamp records which apps bind atom faces, so that others keep their product."],
+  [7, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
 ]
 
 [[piece]]
@@ -1930,6 +1946,13 @@ grow = [
   [14, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
   [932, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
   [97, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
+  [43, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [2, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [88, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [315, "The iOS share extension posts a share with a kept secret and shows the answer of the server."],
+  [3, "Say which macOS host a first build compiles"],
+  [9, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [80, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
   [-338, "Keep the part of the Rust build that iOS and Android share in the module schema."],
 ]
 
@@ -2024,6 +2047,7 @@ grow = [
   [212, "Hostless tests can start an app with declared credentials, check signed requests without exposing values and verify that sign-out clears the account secret."],
   [1, "The command keeps hard-linked sources whole, names an unreadable file or unset toolchain origin as the caller's to repair, closes one device of a session, and republishes an Apple catalogue that has a wrong stamp."],
   [17, "A hostless test fails when a TypeScript function recovers from one failed request and then throws for another reason, and a missing request is explained only by an app call that still stands failed."],
+  [140, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
 ]
 
 [[piece]]
@@ -2969,6 +2993,16 @@ grow = [
   [40, "A list checks that mounted rows fill the viewport where an instant reveal will move the clip, because the clip moves before the next scroll report is answered."],
   [129, "Apps can display a shortcut in a menu or tooltip using the reader’s keyboard labels and modifier order."],
   [18, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [3, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [6, "Align style checks and painting with browser values. Reject empty SVG transform arguments and fractional z-index templates."],
+  [1, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
+  [15, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [12, "The system controls show the picture of the last player on iOS, Android and the web, and a web player that may go on in a hidden page does."],
+  [20, "Apps can show the first characters of any text without splitting a kana, a flag or a joined emoji, and apps that never ask for them hold none of the code."],
+  [5, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
+  [43, "Hostless tests read the app’s window, locale and component state, deliver clipboard events in order and locate errors in the test file."],
+  [252, "UIKit icons and text over artwork cast shadows that follow their painted content, appearance and motion while retaining their tap targets."],
+  [37, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
 ]
 
 [[piece]]
@@ -4112,6 +4146,8 @@ grow = [
   [3, "A length in `lh` is the used line height of its own element: layout measures a line of the element's font and solves these lengths again when the text size or the fonts change."],
   [63, "The text measure takes a pill as one run with its own room."],
   [9, "Link shared engine code once instead of once for each caller. The shared iOS engine held several functions many times over:"],
+  [6, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [17, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
 ]
 
 [[piece]]
@@ -4218,6 +4254,7 @@ grow = [
   [1, "Open linked articles in private tabs in Reading Room. On 2026-12-24 the modules team adds a tab strip to the macOS Reading Room app."],
   [412, "An iOS app can answer module calls in Rust with dependencies from Cargo or the app."],
   [2, "A press of the record button without microphone permission leads the person to the app and its Settings page."],
+  [194, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
   [597, "An Android app can answer the calls of its own module from Rust, and both phones build it by the same rules."],
 ]
 
@@ -5247,6 +5284,9 @@ grow = [
   [234, "A button, link or menu opener can read its release point from the viewport and its padding edge through scrolling, transforms and dialog placement, along with modifiers and click count on Android, Linux and Windows."],
   [170, "A button placed as a status item becomes an icon in the Windows notification area, with its menu, its picture and the return of a hidden window."],
   [132, "A packaged Windows app shows its placed buttons in the window's menu bar, with the focused field's edit commands, and sends the page the keys that its shortcuts name."],
+  [242, "An app's own Windows module sends values to the page as a stream, and the ready-made global-shortcuts module hears a chord in any program."],
+  [42, "A packaged picture on Linux and Windows is drawn in the colour its app gives it, also in dark mode and high contrast."],
+  [60, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
 ]
 
 [[piece]]
@@ -5337,6 +5377,8 @@ grow = [
   [1, "Apps can use explicit grid rows to give a growing footer its natural height and the scroll view the remaining space."],
   [21, "Linux apps restore settings before the first frame, share them across windows even when they cannot be saved, warn when saving is unavailable and finish queued edits before a development restart, with package checks that reject incompatible presenters and keep signed updates readable."],
   [1, "Exported icons keep their local outlines, transforms and live paint when drawn on UIKit."],
+  [1, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [1, "Linux apps get source locations for unsupported declarations, omit hidden content from exports and keep pointer, wheel and keyboard input and empty detail panes with the active route."],
 ]
 
 [[piece]]
@@ -5830,6 +5872,12 @@ grow = [
   [1, "The Mac refuses the new property until the next commit."],
   [98, "Lets a tool capture, resize and measure the window of a Mac app in development while it is hidden: element frames, scroll positions, probe numbers and a picture that waits for the current Metal frame."],
   [61, "A standalone Mac app moves a video with fastSeek and starts a finished one over, and a web player keeps a time that durationchange chooses."],
+  [86, "Text fields on iOS and macOS draw their letter spacing, and only an app that uses it links the code."],
+  [67, "Rows and buttons in a native Mac popover react to the pointer."],
+  [80, "A rotate transition turns a Mac view about its centre, also when its curve overshoots, when it is interrupted and when the view changes size on the way."],
+  [40, "Apps can use CSS order to draw a label above a title while screen readers, including VoiceOver on macOS, still read the title first."],
+  [71, "People can select a word or a paragraph of shaped Mac text with a double or triple click."],
+  [8, "A Mac dialog with a width in percent follows the window while it is open, so it no longer sticks out of a window made narrower."],
 ]
 
 [[piece]]

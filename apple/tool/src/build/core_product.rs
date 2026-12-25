@@ -1267,6 +1267,14 @@ pub fn build_target_core_archive(
     run_archive(cargo, &args, library)
 }
 
+/// What to say before the first compile of a macOS host, which is silent for minutes.
+fn first_host(plan: &CoreArchivePlan, directory: &Path) -> Option<&'static str> {
+    (plan.appkit_host && !directory.exists()).then_some(match plan.tier2 {
+        true => "exact: compiling a macOS host that shapes this app's text. This takes a few minutes the first time",
+        false => "exact: compiling a macOS host. This takes a few minutes the first time",
+    })
+}
+
 fn archive_command(
     out: &Path,
     plan: &CoreArchivePlan,
@@ -1276,15 +1284,12 @@ fn archive_command(
         .map(|source| core_links(out, source))
         .transpose()?;
     let directory = match plan.mac_dynamic(links_source) {
-        true => {
-            let directory = out.join(DYNAMIC_DIRECTORY);
-            if !directory.exists() {
-                eprintln!("exact: compiling a macOS development host, which takes a few minutes");
-            }
-            directory
-        }
+        true => out.join(DYNAMIC_DIRECTORY),
         false => core_directory(out, plan.tier2),
     };
+    if let Some(first) = first_host(plan, &directory) {
+        eprintln!("{first}");
+    }
     let mut args = core_archive_recipe(archive_path(&directory)?, plan, generated.as_deref())?;
     let mut cargo = catalogue::device_cargo(&root(), &directory, &mut args)?;
     if let Some(store) = &plan.mac_store {

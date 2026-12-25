@@ -575,6 +575,15 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
     }
     fn admit_wait(&mut self, until: &api::Until) -> Result<(), Refused> {
         match until {
+            api::Until::TestData => {
+                if let Some(command) = self.state.engine.read_engine().unpresented_command() {
+                    return Err(Refused::new(
+                        Code::Engine,
+                        format!("{command} needs a native presenter"),
+                    ));
+                }
+                Ok(())
+            }
             api::Until::TestState { path, .. } => self
                 .state
                 .observe_test_value(path)
@@ -605,13 +614,24 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         }
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
-        carried::ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        // A fixture reply can change state before the presenter stop reaches the driver.
+        if faults.is_none()
+            || self
+                .state
+                .engine
+                .read_engine()
+                .unpresented_command()
+                .is_none()
+        {
+            carried::ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+        }
         if let Some(faults) = faults {
             if let Some(command) = self.state.engine.read_engine().unpresented_command() {
                 faults
                     .lock()
                     .unpresented_command
                     .get_or_insert_with(|| command.to_owned());
+                return true;
             }
         }
         !self.state.waiting_for_calls()

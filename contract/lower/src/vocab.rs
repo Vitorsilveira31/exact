@@ -291,6 +291,115 @@ pub fn tags() -> Vec<(&'static str, Tag)> {
         .collect()
 }
 
+/// Check the content model of the enclosing element before offering a tag.
+pub fn child(parent: &str, tag: &str) -> bool {
+    if parent == "svg" || crate::svg::is_element(parent) && parent != "foreignObject" {
+        return crate::svg::holds(parent, tag);
+    }
+    !crate::svg::is_element(tag)
+        && crate::controls::check_nesting(tag, Some(parent), Span::default()).is_ok()
+        && (tag != "legend" || parent == "fieldset")
+        && crate::tables::check(tag, Some(parent), false, &[], &[], Default::default()).is_ok()
+}
+
+/// String choices for an editor, restricted to implemented values.
+pub fn literal_names(name: &str) -> Vec<&'static str> {
+    match tags::attr(name) {
+        _ if name == "type" => crate::fields::TYPES.to_vec(),
+        Some(AttrTarget::Styles([StyleId::ColorScheme, ..])) => vec!["light", "dark"],
+        Some(AttrTarget::Styles([row, ..])) => authored_names(*row),
+        _ => Vec::new(),
+    }
+}
+
+/// Attributes a bare element can take without a particular parent, package or
+/// companion declaration. Keep the vocabulary's order and check each offer
+/// against a target in the editor suite.
+pub fn attributes<'a>(
+    tag: &'a str,
+    existing: &'a [Attr],
+) -> impl Iterator<Item = &'static str> + 'a {
+    let ordinary = tags::tag(tag).is_some()
+        && child("column", tag)
+        && !matches!(
+            tag,
+            "canvas" | "label" | "remote-surface" | "widget-surface"
+        );
+    let field = matches!(tag, "input" | "textarea")
+        && contract_syntax::input_control(tag, existing).is_none();
+    let flex = tags::flex_container(tag, existing).is_some();
+    attrs_ref().iter().filter_map(move |(name, target)| {
+        if existing.iter().any(|a| a.name == *name) {
+            return None;
+        }
+        let eligible = if tag == "head" {
+            tags::HEAD_FIELDS.contains(name)
+        } else if !ordinary {
+            false
+        } else {
+            match *name {
+                "aria-label" | "aria-description" | "id" | "testId" | "title" | "role" => true,
+                "press" | "longpress" => matches!(tag, "button" | "link"),
+                "disabled" => field || matches!(tag, "button" | "link" | "select"),
+                "href" | "target" | "rel" => tag == "link",
+                "alt" => tag == "image",
+                "rows" => tag == "textarea",
+                "type" => tag == "input",
+                "value" if tag == "progress" => true,
+                "value" | "placeholder" | "maxlength" | "readonly" | "autofocus" | "input"
+                | "change" => field,
+                "datetime" | "format" => tag == "time",
+                "muted" | "loop" | "controls" | "autoplay" => matches!(tag, "audio" | "video"),
+                "text-transform" => !matches!(tag, "input" | "textarea"),
+                "appearance" => tag != "list",
+                "font"
+                | "zoom"
+                | "columns"
+                | "contain-intrinsic-height"
+                | "shape-outside"
+                | "wrap-flow"
+                | "vertical-align" => false,
+                _ if name.starts_with('-')
+                    || name.starts_with("stroke")
+                    || name.starts_with("fill") =>
+                {
+                    false
+                }
+                _ if crate::svg::owners(name).is_some() => false,
+                _ if flex && tags::multicol(name) => false,
+                "text-box"
+                | "text-box-edge"
+                | "text-box-trim"
+                | "writing-mode"
+                | "isolation"
+                | "mix-blend-mode"
+                | "position-area"
+                | "clip-rule"
+                | "color-interpolation-filters"
+                | "flood-opacity" => false,
+                _ => match target {
+                    AttrTarget::Styles([row, ..]) => !matches!(
+                        row.codec(),
+                        StyleCodec::Animations
+                            | StyleCodec::AnimationRange
+                            | StyleCodec::AnimationTimeline
+                            | StyleCodec::TimelineName
+                            | StyleCodec::TimelineScope
+                            | StyleCodec::ViewTimelineInset
+                            | StyleCodec::Paint
+                            | StyleCodec::PaintOrder
+                            | StyleCodec::Marker
+                            | StyleCodec::PositionTryFallbacks
+                    ),
+                    AttrTarget::Flex | AttrTarget::Shorthand => true,
+                    _ => false,
+                },
+            }
+        };
+        eligible.then_some(*name)
+    })
+}
+
 /// Attributes handled by [`tags::attr`]: its scanned arms and the style
 /// names (`style_names::STYLE_NAMES`, LLP 1081 D8). Attributes consumed
 /// earlier are [`COMPILE_ATTRS`].
