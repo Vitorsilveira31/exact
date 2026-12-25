@@ -605,8 +605,8 @@ mod fields;
 pub(crate) use exact_core_plan::native_tables::uses_field_length as field_length;
 pub use exact_origin_state::time::reads_wall_clock;
 pub use fields::{
-    bare_field, date_picker, field_submit, growing_textarea, markdown_editor, password_field,
-    search_field, textarea,
+    alert_default, bare_field, date_picker, field_submit, growing_textarea, header_default,
+    markdown_editor, password_field, prompt_fields, search_field, textarea,
 };
 pub(crate) use fields::{
     field_completion, field_handles, field_insets, field_policy, markdown_menu, secure_field_text,
@@ -659,8 +659,6 @@ pub(crate) fn next_on_pad(plan: &Plan) -> bool {
 pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
-
-pub use exact_core_plan::native_tables::plan_uses_alert_default as alert_default;
 
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {
     plan.bindings
@@ -1049,23 +1047,6 @@ pub fn dialog_sheet(plan: &Plan) -> bool {
     })
 }
 
-pub fn prompt_fields(plan: &Plan) -> bool {
-    let mut cache = ComponentCache::default();
-    let mounts = Mounts::new(plan, &mut cache);
-
-    plan.nodes.iter().enumerate().any(|(index, field)| {
-        field.node_type == NodeType::TextInput as u8
-            && std::iter::once(NodesId(index as u32))
-                .chain(mounts.ancestors(&field))
-                .any(|id| {
-                    node_props(plan, &plan.node(id)).any(|row| {
-                        row.id == PropId::AccessibilityRole as u16
-                            && names_role(plan, row.expr, &["alertdialog"])
-                    })
-                })
-    })
-}
-
 fn native_style_group(plan: &Plan, group: &str) -> bool {
     plan.bindings.iter().any(|b| {
         b.kind == BindingKind::Style
@@ -1317,7 +1298,8 @@ pub fn navigation_chrome(plan: &Plan) -> bool {
         && (native_property(plan, &[NavigationBar, NavigationScroll, ViewportFit])
             || exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
                 .any(|(_, node)| node.node_type != NodeType::WebView as u8)
-            || replacement_back(plan))
+            || replacement_back(plan)
+            || header_default(plan))
 }
 
 fn replacement_back(plan: &Plan) -> bool {

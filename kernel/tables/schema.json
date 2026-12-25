@@ -1968,7 +1968,7 @@
       "id": 299,
       "name": "returnPresses",
       "kind": "str",
-      "_comment": "@ref LLP 1115 D6. On one alert button, `-exact-return-presses=\"default\"` assigns Return on iOS and macOS. On a Mac container, `descendants` makes Return press the focused control like Space and `none` restores platform behavior."
+      "_comment": "@ref LLP 1115 D6. On one header button or alert button, `-exact-return-presses=\"default\"` assigns Return on iOS and macOS. On a Mac container, `descendants` makes Return press the focused control like Space and `none` restores platform behavior."
     },
     {
       "id": 300,

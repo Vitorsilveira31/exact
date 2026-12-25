@@ -17,17 +17,18 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
         format!("{start}{}\nfi\n", rest.split_once("\nfi\n").unwrap().0)
     };
     let script = format!(
-        "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_image_events=0\n\
-         has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
+        "root=$1 has_video=$2 has_audio=$3 has_images=$4 has_image_data=$5\n\
+         has_image_events=0 has_image_sizes=0 has_video_controls=0 host_dir=$1/android/hybrid/app/src/main/java/exact/android\n\
          set --\n{}{}{}{}printf '%s\\n' \"$@\"",
         block(r#""$has_video" = "1""#),
         block(r#""$has_audio" = "1""#),
         block(r#""$has_video$has_audio" != "00""#),
         block(r#""$has_images" = "1""#)
     );
-    for (video, audio, images, expected) in [
+    for (video, audio, images, data, expected) in [
         (
             "1",
+            "0",
             "0",
             "0",
             &["ExactVideoHost.kt", "MediaSource.kt", "AppFiles.kt"][..],
@@ -36,9 +37,11 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             "0",
             "1",
             "0",
+            "0",
             &["ExactAudioHost.kt", "MediaSource.kt", "AppFiles.kt"],
         ),
         (
+            "1",
             "1",
             "1",
             "1",
@@ -48,6 +51,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
                 "MediaSource.kt",
                 "AppFiles.kt",
                 "AppImages.kt",
+                "ImageData.kt",
                 "ImageDiskCache.kt",
                 "ImageResultsStub.kt",
                 "ImageStore.kt",
@@ -57,20 +61,22 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             "0",
             "0",
             "1",
+            "0",
             &[
                 "AppFiles.kt",
                 "AppImages.kt",
+                "ImageDataStub.kt",
                 "ImageDiskCache.kt",
                 "ImageResultsStub.kt",
                 "ImageStore.kt",
             ],
         ),
-        ("0", "0", "0", &[]),
+        ("0", "0", "0", "0", &[]),
     ] {
         let run = std::process::Command::new("sh")
             .args(["-euc", &script, "sh"])
             .arg(format!("{hybrid}/../.."))
-            .args([video, audio, images])
+            .args([video, audio, images, data])
             .output()
             .unwrap();
         assert!(run.status.success(), "{run:?}");
@@ -87,7 +93,7 @@ fn each_kind_of_media_links_only_its_own_player_and_reader() {
             .collect();
         assert_eq!(
             names, expected,
-            "video {video}, audio {audio}, images {images}"
+            "video {video}, audio {audio}, images {images}, inline {data}"
         );
     }
 }
