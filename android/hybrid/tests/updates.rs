@@ -273,6 +273,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.push(Path::new(HOST).join("RustSourcesStub.kt"));
     kt.push(hybrid.join("../../modules/packages/clipboard/android/ClipboardText.kt"));
     kt.push(hybrid.join("tests/jvm/url/Grants.kt"));
+    kt.push(hybrid.join("tests/jvm/SoundSession.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
     assert!(!host.join("exact/android/RustSources.class").exists());
 

@@ -112,6 +112,11 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "Android share requires --cfg exact_android_open_url --cfg exact_android_share"
     } else if !cfg!(exact_android_haptics) && exact_core_plan::haptic_commands_required(plan) {
         "Android haptic requires --cfg exact_android_haptics"
+    } else if cfg!(target_os = "android")
+        && !cfg!(exact_sounds)
+        && exact_core_plan::sounds_required(plan)
+    {
+        "Android playSound requires --cfg exact_sounds"
     } else if !cfg!(exact_canvas_images) && link::plan_uses_images(plan) {
         "node.Image requires --cfg exact_canvas_images on Android"
     } else if cfg!(exact_canvas_images) && !native && link::plan_uses_image_events(plan) {

@@ -11,7 +11,7 @@ internal object HapticNative {
     @JvmStatic external fun take(handle: Long): ByteArray?
 }
 
-open class HapticActivity : MotionActivity() {
+open class HapticActivity : SoundActivity() {
     private lateinit var hapticOwner: Executor
     @Volatile internal var resumeToken: Any? = null
         private set

@@ -98,7 +98,7 @@ pub(crate) const ORIENTATION_ROWS: bool = HOST_TOOL || cfg!(exact_orientationloc
 
 const SOUND_ROWS: bool = HOST_TOOL || cfg!(exact_sounds);
 
-/// The sound table and its commands need a player, which only the Apple hosts link (LLP 1096).
+/// The sound table and its commands need a player, which the Apple hosts and Android link (LLP 1096).
 pub(crate) fn sound(key: &str) -> bool {
     SOUND_ROWS
         && (key == "table.sounds"

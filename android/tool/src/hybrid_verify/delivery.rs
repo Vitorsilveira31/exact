@@ -1,6 +1,6 @@
 //! What signed updates add to a hybrid APK, and that no other APK has any of it (LLP 1030.006).
 
-use super::{check_platform_needed, verify, HashMap, HashSet, HybridTools, Path, Result};
+use super::{check_host_library, verify, HashMap, HashSet, HybridTools, Path, Result};
 use crate::delivery::{apk_id, feature_host, read};
 pub(crate) use crate::delivery::{ASSET as BOOTSTRAP, EMBEDDED};
 use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_HOST};
@@ -54,13 +54,7 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
         let entry = apk.entries.get(name).copied();
         entry.ok_or_else(|| format!("signed updates need {name}; rebuild the APK"))
     };
-    let library = entry(LIB)?;
-    check_platform_needed(LIB, &tools.needed(LIB, library)?)?;
-    let exports = tools.exported(LIB, library)?;
-    let mut exports: Vec<_> = verify::export_names(&exports).collect();
-    exports.sort_unstable();
-    let methods = METHODS.map(|name| format!("Java_exact_android_DeliveryNative_{name}"));
-    reject_if!(exports != methods => "{LIB} exports {exports:?}, expected {methods:?}");
+    check_host_library(LIB, "DeliveryNative", &METHODS, entry(LIB)?, tools)?;
 
     let (bootstrap, _) = DeliveryBootstrap::parse_for_launch(entry(BOOTSTRAP)?)
         .map_err(|error| format!("{BOOTSTRAP}: {error}"))?;

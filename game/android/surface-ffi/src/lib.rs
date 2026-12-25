@@ -5,6 +5,7 @@
 #![cfg(target_os = "android")]
 
 mod aaudio;
+mod stream;
 
 pub use aaudio::{open_aaudio_stream, AAudioOutputStream};
 pub use exact_android_shell::android::RawJavaVm;

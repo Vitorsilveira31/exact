@@ -737,6 +737,8 @@ component App:
         }
         if apple {
             assert!(expected.insert("prop.atomFaces".into()));
+        }
+        if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("table.sounds".into()));
         }
         if host != AdmissionHost::AppKit {

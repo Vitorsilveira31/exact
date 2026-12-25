@@ -5,6 +5,7 @@ mod delivery_tests;
 mod game_tests;
 mod hybrid_verify_delivery_tests;
 mod hybrid_verify_ibc_tests;
+mod hybrid_verify_sounds_tests;
 mod hybrid_verify_tests;
 mod hybrid_verify_vectors_tests;
 #[path = "../tests/fixtures/modules.rs"]

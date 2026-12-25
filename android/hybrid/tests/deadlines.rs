@@ -406,3 +406,43 @@ fn android_deadline_wake_source_contracts_p9_selection_and_line_caps_hold() {
     assert!(jni_rs.contains("Java_exact_android_Native_wakeDeadline"));
     assert!(jni_rs.contains("Java_exact_android_Native_setClockPaused"));
 }
+
+/// Only the canvas host admits a sound.
+#[cfg(exact_android_canvas)]
+#[test]
+fn a_hit_after_a_pause_is_due_when_the_app_asked_for_it() {
+    let dir = std::env::temp_dir().join(format!("exact-sound-pause-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    for word in [48_000u32, 96_000, 0x0010_0002] {
+        wav.extend(word.to_le_bytes());
+    }
+    wav.extend(b"data\x02\0\0\0\0\0");
+    std::fs::write(dir.join("assets/kick.wav"), wav).unwrap();
+    let source = r#"sound "assets/kick.wav"
+component Pad:
+  action hit:
+    playSound("assets/kick.wav", at=performanceNow() + 100)
+  view:
+    button "Hit" press=hit testId="hit"
+"#;
+    std::fs::write(dir.join("app.contract"), source).unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let plan = plan.unwrap().encode();
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&plan, 1, viewport(), insets, FixedMeasure).unwrap();
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let button = mirror.by_test_id("hit").unwrap();
+    let generation = mirror.nodes[&button].generation;
+    // The clock stands still, so each hit is due 100 ms after the time that the host reads.
+    session.set_clock_paused_for_test(true);
+    for monotonic in [50_000., 52_000.] {
+        assert!(session.press(mirror.revision, button, generation, 0));
+        let records = session.take_sounds(Some(monotonic), false).records;
+        assert_eq!(records.len(), 56, "one hit");
+        let at = f64::from_ne_bytes(records[16..24].try_into().unwrap());
+        assert!((at - monotonic - 100.).abs() < 0.001, "due at {at}");
+    }
+}

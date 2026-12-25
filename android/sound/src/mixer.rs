@@ -1,0 +1,271 @@
+//! Mixes voices into interleaved stereo at any sample rate. Times are milliseconds of
+//! `CLOCK_MONOTONIC`, which AAudio stamps its frames with.
+use crate::ring::{ring, Receiver, Sender};
+use crate::wav::Clip;
+use std::f64::consts::FRAC_PI_2;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+/// One operation as `exact_android::sounds` writes it: a kind with the clip's index above bit 8,
+/// the voice, a time, the gain, rate and pan, and a ramp. All but the first two are `f64` bits.
+pub type Record = [u64; WORDS];
+pub const WORDS: usize = 7;
+pub const PLAY: u64 = 1;
+pub const SET: u64 = 2;
+pub const END: u64 = 3;
+
+/// The engine bounds a session to 32 sounding and 256 waiting voices. The rest is for voices
+/// that the engine counts as over and that the speaker has yet to reach.
+const VOICES: usize = 320;
+/// A hit whose time passes while the stream opens starts at once, up to this much late
+/// (LLP 1096 D9).
+const LATE_MS: f64 = 250.;
+
+/// A value that moves linearly for `left` frames.
+#[derive(Clone, Copy)]
+struct Glide {
+    now: f64,
+    to: f64,
+    step: f64,
+    left: u32,
+}
+
+impl Glide {
+    fn at(value: f64) -> Self {
+        Self {
+            now: value,
+            to: value,
+            step: 0.,
+            left: 0,
+        }
+    }
+
+    fn head_for(&mut self, to: f64, frames: f64) {
+        if !to.is_nan() {
+            self.to = to;
+            self.left = frames as u32;
+            self.step = (to - self.now) / frames;
+            if self.left == 0 {
+                self.now = to;
+            }
+        }
+    }
+
+    fn advance(&mut self) {
+        if self.left > 0 {
+            self.left -= 1;
+            self.now = if self.left == 0 {
+                self.to
+            } else {
+                self.now + self.step
+            };
+        }
+    }
+}
+
+struct Voice {
+    id: u64,
+    clip: usize,
+    start: f64,
+    end: f64,
+    started: bool,
+    /// The next frame of the clip.
+    position: f64,
+    gain: Glide,
+    rate: Glide,
+    pan: Glide,
+}
+
+/// The counts that the owner of the stream reads.
+#[derive(Default)]
+struct Counts {
+    voices: AtomicU32,
+    dropped: AtomicU32,
+}
+
+pub struct Mixer {
+    clips: Vec<Clip>,
+    voices: Vec<Voice>,
+    operations: Receiver,
+    counts: Arc<Counts>,
+}
+
+/// Sends operations to a mixer that another thread runs.
+pub struct Remote {
+    operations: Sender,
+    counts: Arc<Counts>,
+}
+
+pub fn mixer(clips: Vec<Clip>) -> (Remote, Mixer) {
+    let (send, receive) = ring();
+    let counts = Arc::new(Counts::default());
+    let remote = Remote {
+        operations: send,
+        counts: counts.clone(),
+    };
+    let mixer = Mixer {
+        clips,
+        voices: Vec::with_capacity(VOICES),
+        operations: receive,
+        counts,
+    };
+    (remote, mixer)
+}
+
+impl Remote {
+    /// Sends whole records of native-endian words. False if some did not fit.
+    pub fn send(&mut self, bytes: &[u8]) -> bool {
+        bytes.chunks_exact(WORDS * 8).all(|record| {
+            let word = |i: usize| record[i * 8..][..8].try_into().unwrap();
+            self.operations
+                .send(std::array::from_fn(|i| u64::from_ne_bytes(word(i))))
+        })
+    }
+
+    /// Whether a voice sounds or waits.
+    pub fn busy(&self) -> bool {
+        !self.operations.is_empty() || self.counts.voices.load(Ordering::Acquire) > 0
+    }
+
+    /// The hits dropped since the last call.
+    pub fn take_dropped(&self) -> u32 {
+        self.counts.dropped.swap(0, Ordering::Relaxed)
+    }
+}
+
+impl Mixer {
+    /// Ends every voice. Not for the audio thread.
+    pub fn clear(&mut self) {
+        while self.operations.receive().is_some() {}
+        self.voices.clear();
+        self.counts.voices.store(0, Ordering::Release);
+    }
+
+    /// Fills `out`. Its first frame reaches the speaker at `heard`, and the clock shows `now`.
+    pub fn render(&mut self, out: &mut [f32], sample_rate: u32, heard: f64, now: f64) {
+        out.fill(0.);
+        let per_ms = f64::from(sample_rate) / 1000.;
+        while !self.operations.is_empty() {
+            // Before the record leaves the ring, or `busy` could find neither it nor its voice.
+            self.counts.voices.store(1, Ordering::Release);
+            let record = self.operations.receive().unwrap();
+            self.apply(record, per_ms);
+        }
+        let Self {
+            clips,
+            voices,
+            counts,
+            ..
+        } = self;
+        let frame = |time: f64| ((time - heard) * per_ms).round().clamp(0., 1e9) as usize;
+        voices.retain_mut(|voice| {
+            // Infinite for a hit without a time, which is never late.
+            if !voice.started && voice.start.is_finite() && voice.start + LATE_MS < now {
+                counts.dropped.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+            let first = if voice.started { 0 } else { frame(voice.start) };
+            let last = frame(voice.end).min(out.len() / 2);
+            // A voice that ends by its start never sounds.
+            if frame(voice.end) <= first {
+                return false;
+            }
+            if first >= last {
+                return true;
+            }
+            voice.started = true;
+            let clip = &clips[voice.clip];
+            voice.mix(clip, &mut out[first * 2..last * 2], f64::from(sample_rate));
+            voice.position < clip.frames() as f64 && last * 2 == out.len()
+        });
+        counts.voices.store(voices.len() as u32, Ordering::Release);
+    }
+
+    fn apply(&mut self, record: Record, per_ms: f64) {
+        let [kind, id, ..] = record;
+        let [at, gain, rate, pan, ramp] = std::array::from_fn(|i| f64::from_bits(record[i + 2]));
+        if kind & 0xFF == PLAY {
+            let clip = (kind >> 8) as usize;
+            // The push stays within the capacity, so it does not allocate.
+            if self.voices.len() == VOICES || self.clips.get(clip).map_or(0, Clip::frames) == 0 {
+                self.counts.dropped.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            self.voices.push(Voice {
+                id,
+                clip,
+                start: at,
+                end: f64::INFINITY,
+                started: false,
+                position: 0.,
+                gain: Glide::at(gain),
+                rate: Glide::at(rate),
+                pan: Glide::at(pan),
+            });
+            return;
+        }
+        let Some(voice) = self.voices.iter_mut().find(|voice| voice.id == id) else {
+            return;
+        };
+        if kind == END {
+            voice.end = voice.end.min(at);
+            return;
+        }
+        let frames = (ramp * per_ms).round();
+        voice.gain.head_for(gain, frames);
+        voice.rate.head_for(rate, frames);
+        voice.pan.head_for(pan, frames);
+    }
+}
+
+impl Voice {
+    fn mix(&mut self, clip: &Clip, out: &mut [f32], sample_rate: f64) {
+        let stereo = clip.channels == 2;
+        let frames = clip.frames();
+        let sample = |frame: usize, channel: usize| {
+            clip.samples
+                .get(frame * clip.channels + channel)
+                .map_or(0., |&x| f64::from(x))
+        };
+        let mut sides = place(self.pan.now, stereo);
+        for out in out.chunks_exact_mut(2) {
+            let (at, part) = (self.position as usize, self.position.fract());
+            if at >= frames {
+                return;
+            }
+            let read = |channel| {
+                let from = sample(at, channel);
+                from + (sample(at + 1, channel) - from) * part
+            };
+            let left = read(0);
+            let right = if stereo { read(1) } else { 0. };
+            let [ll, lr, rl, rr] = sides;
+            out[0] += ((left * ll + right * rl) * self.gain.now) as f32;
+            out[1] += ((left * lr + right * rr) * self.gain.now) as f32;
+            self.position += self.rate.now * clip.rate / sample_rate;
+            self.gain.advance();
+            self.rate.advance();
+            if self.pan.left > 0 {
+                self.pan.advance();
+                sides = place(self.pan.now, stereo);
+            }
+        }
+    }
+}
+
+/// How much of the clip's left and right channel each side gets: left to left, left to right,
+/// right to left and right to right. The equal-power law of Web Audio's
+/// [`StereoPannerNode`](https://webaudio.github.io/web-audio-api/#stereopanner-algorithm).
+fn place(pan: f64, stereo: bool) -> [f64; 4] {
+    let along = match (stereo, pan <= 0.) {
+        (false, _) => (pan + 1.) / 2.,
+        (true, true) => pan + 1.,
+        (true, false) => pan,
+    };
+    let (right, left) = (along * FRAC_PI_2).sin_cos();
+    match (stereo, pan <= 0.) {
+        (false, _) => [left, right, 0., 0.],
+        (true, true) => [1., 0., left, right],
+        (true, false) => [left, right, 0., 1.],
+    }
+}

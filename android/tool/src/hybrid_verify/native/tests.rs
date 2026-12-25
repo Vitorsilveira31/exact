@@ -91,7 +91,7 @@ fn seeded_a_play_stage_holds_the_same_libraries() {
     let dir = tmp.path().join("lib/arm64-v8a");
     std::fs::create_dir_all(&dir).unwrap();
     // A module of the app in Rust has a check of its own.
-    for host in ["android", "surface", "delivery", "module_notes"] {
+    for host in ["android", "surface", "delivery", "sound", "module_notes"] {
         std::fs::write(dir.join(format!("libexact_{host}.so")), "host").unwrap();
     }
     let needed = |_: &str, _: &[u8]| Ok(String::new());

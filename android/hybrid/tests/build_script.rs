@@ -595,7 +595,7 @@ stage="$root/with space"
 nv_stage="$root/modules"
 mkdir -p target/android android/hybrid "$stage" "$nv_stage" jdk/bin jdk/lib
 export JAVA_HOME="$root/jdk" PATH="$root/jdk/bin:$PATH"
-touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh
+touch jdk/bin/java jdk/bin/javac jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh
 chmod +x jdk/bin/java jdk/bin/javac
 world_game=""
 kotlin_compiler_cp="$root/compiler.jar"
@@ -629,7 +629,7 @@ printf old > "$nv_stage/exact-native-api.jar"
 host_product classes load
 test "$(cat "$stage/app-classes.jar")" = host
 test "$(cat "$nv_stage/exact-native-api.jar")" = api
-for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh; do
+for file in Host.kt compiler.jar android.jar kotlin.jar jdk/lib/modules android/hybrid/build.sh android/hybrid/host-products.sh android/hybrid/plan-features.sh android/hybrid/sounds.sh; do
     printf changed > "$file"
     miss "$file"
     : > "$file"

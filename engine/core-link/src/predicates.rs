@@ -634,6 +634,20 @@ pub fn app_background_playback(plan: &Plan, path: &std::path::Path) -> Result<bo
     .map_err(String::from)
 }
 
+/// The `audio_session` of an app whose sounds an Android host must play.
+pub fn app_sound_session(plan: &Plan, path: &std::path::Path) -> Result<Option<String>, String> {
+    if !exact_core_plan::sounds_required(plan) {
+        return Ok(None);
+    }
+    let manifest = crate::native::app_manifest(path)?;
+    match manifest["audio_session"].as_str().unwrap_or("ambient") {
+        session @ ("ambient" | "playback" | "playback-mix") => Ok(Some(session.into())),
+        other => Err(format!(
+            "audio_session in app.json is {other}. Use ambient, playback or playback-mix."
+        )),
+    }
+}
+
 /// Whether a video in `p` can ask a host for native playback controls (`P9`).
 pub fn plan_uses_video_controls(p: &Plan) -> bool {
     video_control_sites(p).next().is_some()

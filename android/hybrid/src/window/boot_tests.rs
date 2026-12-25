@@ -398,6 +398,11 @@ fn action_commands_need_their_bridges_at_boot() {
             cfg!(exact_android_share),
             "exact_android_share",
         ),
+        (
+            "stopSounds()",
+            cfg!(exact_android_canvas),
+            "command.stopSounds",
+        ),
     ] {
         let source = format!(
             "component App\n  action go\n    {command}\n  view\n    button \"Go\" press=go\n"

@@ -57,6 +57,7 @@ internal fun openUrlScheme(text: String): String? {
 }
 internal fun ExactActivity.drainActions(handle: Long, app: Long, active: () -> Boolean) {
     if (HAPTIC_COMMANDS) drainHaptics(handle, active)
+    if (SOUND_COMMANDS) drainSounds(handle)
     val epoch = Native.appAuthEpoch(app)
     val urls = OpenUrlNative.take(handle, epoch) ?: return
     postOwnerResult {

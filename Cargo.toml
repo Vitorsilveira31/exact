@@ -5,6 +5,7 @@ members = [
     "android/hello",
     "android/hybrid",
     "android/session",
+    "android/sound",
     "android/tool",
     "apple",
     "apple/images",

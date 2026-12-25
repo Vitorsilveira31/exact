@@ -42,11 +42,12 @@ pub(super) fn product(
     Ok(())
 }
 
-pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
+pub(crate) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &str) -> Result<()> {
     let placement = lists::places(plan);
     let settings = plan.root_settings_required();
     let wall_clock = exact_origin_state::time::reads_wall_clock(plan)
         || exact_core_plan::host_facts::reads_bundle_version(plan);
+    let sounds = exact_core_plan::sounds_required(plan);
     let page = exact_core_plan::host_facts::reads_window_visibility(plan);
     let players = exact_core_plan::native_tables::uses_player_events(plan);
     let scheme = exact_core_link::plan_uses_set_scheme(plan);
@@ -87,6 +88,9 @@ pub(super) fn verify(plan: &Plan, calls: bool, dex: &HashSet<String>, symbols: &
             &["take"],
         ),
         ("HapticsStubKt", false, &[]),
+        ("SoundNative", sounds, &["take", "files"]),
+        ("SoundOutput", sounds, &[]),
+        ("SoundsStubKt", false, &[]),
         (
             "OpenUrlNative",
             open_url_required(plan) || share_required(plan),

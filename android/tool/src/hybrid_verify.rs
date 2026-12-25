@@ -11,9 +11,10 @@
 //! `apksigner verify`, and `ExactWorldSurface` DEX P9 zero-world isolation.
 
 pub(crate) mod delivery;
-mod jni;
+pub(crate) mod jni;
 mod manifest;
 pub(crate) mod native;
+pub(crate) mod sounds;
 mod version;
 use crate::build::linked_symbols;
 use crate::game::{self, check_platform_needed};
@@ -176,6 +177,26 @@ impl ApkTools<'_, Option<&Path>> {
     fn extract_hybrid(&self, name: &str, bytes: &[u8]) -> Result<PathBuf> {
         self.extract(name, bytes, &format!("extract hybrid APK entry {name}"))
     }
+}
+
+/// A library beside [`HYBRID_LIB`] exports the native methods of one class, in order, and no more.
+fn check_host_library(
+    name: &str,
+    class: &str,
+    methods: &[&str],
+    library: &[u8],
+    tools: &dyn HybridTools,
+) -> Result<()> {
+    check_platform_needed(name, &tools.needed(name, library)?)?;
+    let exports = tools.exported(name, library)?;
+    let mut exports: Vec<_> = verify::export_names(&exports).collect();
+    exports.sort_unstable();
+    let methods = methods
+        .iter()
+        .map(|method| format!("Java_exact_android_{class}_{method}"));
+    let methods: Vec<_> = methods.collect();
+    reject_if!(exports != methods => "{name} exports {exports:?}, expected {methods:?}");
+    Ok(())
 }
 
 fn dynamic_symbols(sdk: &Sdk, library: &Path) -> Result<String> {
@@ -875,7 +896,7 @@ pub(crate) fn verify_hybrid_with(
                 sizes.plan += len;
                 continue;
             }
-            name if name == delivery::LIB || library::is_library(name) => {
+            name if [delivery::LIB, sounds::LIB].contains(&name) || library::is_library(name) => {
                 item.require_stored("zip -0")?;
                 elf(item.data)?;
                 sizes.android_library += len;
@@ -1270,6 +1291,7 @@ pub(crate) fn verify_hybrid_with(
         tree: &tree,
     };
     delivery::check(&apk, tools)?;
+    sounds::check(&decoded_plan, &entries, tools)?;
     crate::activity::verify_orientation(&tree, HYBRID_ACTIVITY, options.app_dir.as_deref())?;
     let service = dex_classes.contains("exact.android.PlaybackService");
     let background = |session| exact_core_link::android_background_playback(&decoded_plan, session);

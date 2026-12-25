@@ -30,6 +30,12 @@
 -keep class exact.android.HapticNative {
     public static native <methods>;
 }
+-keep class exact.android.SoundNative {
+    public static native <methods>;
+}
+-keep class exact.android.SoundOutput {
+    public static native <methods>;
+}
 -keep class exact.android.OpenUrlNative {
     public static native <methods>;
 }

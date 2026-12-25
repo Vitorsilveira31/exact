@@ -1558,6 +1558,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-android-sound"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-android",
+ "exact-core-engine",
+ "exact-core-link",
+ "exact-core-plan",
+ "exact-engine-api",
+ "exact-scene",
+ "jni",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "exact-android-tool"
 version = "0.1.0"
 dependencies = [

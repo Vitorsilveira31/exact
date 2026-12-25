@@ -1,6 +1,6 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
-use super::{delivery, elf, game, native_views, HYBRID_LIB, SURFACE_LIB};
+use super::{delivery, elf, game, native_views, sounds, HYBRID_LIB, SURFACE_LIB};
 use crate::{native_views::library, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -77,7 +77,7 @@ pub(super) fn check_stage(
         let entry = entry.map_err(error)?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = format!("{DIR}{name}");
-        let own = [HYBRID_LIB, SURFACE_LIB, delivery::LIB].contains(&path.as_str());
+        let own = [HYBRID_LIB, SURFACE_LIB, delivery::LIB, sounds::LIB].contains(&path.as_str());
         if !own && !library::is_library(&path) {
             files.insert(name, std::fs::read(entry.path()).map_err(error)?);
         }

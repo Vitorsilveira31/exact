@@ -3263,6 +3263,7 @@ grow = [
   [18, "Let every input reach a dialog that is open over an inert page. A modal dialog stays usable when its page is inert, but some checks asked the published scene, which does not say which dialog is open where dialogs are not native."],
   [6, "An app that shows a text in a popover links the layout that gives this text no room on the page."],
   [101, "A server that tags its answers holds the next ask of a live read until the answer differs, so another person's change shows at once (LLP 1016.004 D8)."],
+  [21, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -3846,6 +3847,7 @@ grow = [
   [41, "In a browser without CSS anchors, a web game preview follows the box and appearance of the input canvas in each frame, and closing it in any browser restores the canvas background and tab order without dropping keyboard focus."],
   [1, "Fade streamed music every frame and pause it with the player. A fade read its gain once per tick, so music stepped instead of ramping."],
   [43, "Preview and package a game with the files it declares. A name in `files` may begin with ./ in the web preview and in a delivery, as `html` may."],
+  [1, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4110,6 +4112,7 @@ grow = [
   [-30, "Decode gamepad indices into typed controls at the Android input boundary (LLP 1226.002 D3)."],
   [3, "Identify the session text provider in the shared game overlay (LLP 1244 D1)."],
     [-172, "Move the stream controller into the shared game host (LLP 1227 D3)."],
+  [37, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4613,6 +4616,7 @@ grow = [
   [13, "Make ExactDelivery.close() atomic via AtomicLong and preserve primary stageBlobStream IOExceptions via try-with-resources."],
   [3, "Discard the retired node’s native gesture feedback and motion values."],
   [193, "An Android app built with delivery.json downloads a signed release after its first frame, runs it from the next launch, refuses one its APK cannot run, and returns to the last good release after a refusal or two early crashes."],
+  [504, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4745,6 +4749,7 @@ grow = [
   [7, "An app on Android can post a reminder and open one of its pages from it. The platform needs a channel, a permission request, a checked post and an intent for each reminder, and only an app that makes the call carries them."],
   [28, "Draw layered and inset box shadows and dashed and dotted borders on the Android canvas. Both are optional sources with stubs, and an app without them links neither."],
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
+  [123, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]
@@ -4814,7 +4819,7 @@ grow = [
   [56, "An app on Android can give its reminders their own channels, importance and sound. The compiler checks each channel that a call names, and every kind of Android build has to pack the same sounds, so the reader, the check and the packing are parts of one behaviour.\nIts code, tests, tables and design text have to change together to stay true."],
   [9, "Refuse in `exact check android` a world that the build refuses (LLP 1225.001 D2)."],
   [5, "Link Android's Hello as one fixed text. Apple's Hello and the Android view host leave out what an app of one literal text cannot use."],
-  [62, "The build of an Android app joins the styleables that its libraries share and keeps the views that only a layout names."],
+  [47, "An Android app can play, schedule and change its own short sounds."],
 ]
 
 [[piece]]

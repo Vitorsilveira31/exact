@@ -61,6 +61,8 @@ pub mod player;
 mod route_sheets;
 #[cfg(all(exact_native, exact_geometry_observers))]
 mod sizes;
+#[cfg(any(exact_sounds, not(target_os = "android")))]
+pub mod sounds;
 #[cfg(exact_rust_sources)]
 mod sources;
 #[cfg(exact_canvas_images)]
@@ -255,6 +257,8 @@ pub struct Session {
     #[cfg(any(exact_wall_clock, not(exact_core_product)))]
     pub(crate) wall_clock: exact_core_plan::host_facts::HostFacts,
     pub(crate) error: String,
+    #[cfg(any(exact_sounds, not(target_os = "android")))]
+    sounds: sounds::Sounds,
     #[cfg(all(feature = "tier2-text", exact_tier2_text))]
     pub(crate) tier2_delta: tier2_text::Tier2DeltaState,
     #[cfg(all(exact_native, exact_video))]
@@ -549,6 +553,8 @@ impl Session {
             test_ids: HashMap::new(),
             delta_buf: Vec::with_capacity(16 * 1024),
             dark,
+            #[cfg(any(exact_sounds, not(target_os = "android")))]
+            sounds: Default::default(),
             #[cfg(any(exact_app_scheme, not(exact_core_product)))]
             app_scheme: app_scheme::AppScheme::new(dark),
             pending_theme_refresh: false,
@@ -1267,7 +1273,7 @@ mod dynamic_colours_tests;
 #[cfg(test)]
 mod tests;
 
-#[cfg(any(test, exact_android_diagnostics, exact_root_settings))]
+#[cfg(any(test, exact_android_diagnostics, exact_root_settings, exact_sounds))]
 fn log_warning(warning: Option<String>) {
     let Some(line) = warning else { return };
     #[cfg(target_os = "android")]
