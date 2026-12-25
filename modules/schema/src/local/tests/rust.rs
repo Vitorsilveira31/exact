@@ -34,6 +34,8 @@ name = "try"
 path = "try.rs"
 [dependencies]
 reader = { path = "../../../../../crates/reader" }
+[dev-dependencies]
+kit = { path = "../../../../../crates/kit" }
 [patch.crates-io]
 lines = { path = "../../../../../crates/lines" }
 [profile.release]
@@ -65,6 +67,7 @@ opt-level = "s"
         ("crates/words/Cargo.toml", "[package]\nname = \"words\"\n"),
         ("crates/words/src/words.txt", ""),
         ("crates/samples/Cargo.toml", "[package]\nname = \"samples\"\n"),
+        ("crates/kit/Cargo.toml", "[package]\nname = \"kit\"\n"),
     ] {
         repository.file(path, text);
     }
@@ -121,6 +124,7 @@ fn a_release_covers_the_rust_provider_and_the_crates_it_reaches() {
         "crates/lines/src/lib.rs",
         "crates/reader/src/lib.rs",
         "crates/words/src/words.txt",
+        "crates/kit/Cargo.toml",
         "Cargo.toml",
     ] {
         let text = fs::read_to_string(repository.0.join(file)).unwrap();

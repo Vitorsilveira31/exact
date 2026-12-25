@@ -35,7 +35,9 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
                 dir.display()
             )
         })?);
-        crates = local_crates(&dir, &mut manifest, &mut files)?;
+        // With Cargo's first resolver, a crate that only the provider's own tests use can turn on
+        // features of the others.
+        crates = local_crates(&dir, &mut manifest, &mut files, true)?;
     }
     let mut seen = BTreeSet::from([dir.clone()]);
     while let Some(next) = crates.pop() {
@@ -51,7 +53,7 @@ pub fn inputs(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
         };
         tree(&dir, &mut files, 0, skip)?;
         manifest.remove("patch");
-        crates.extend(local_crates(&dir, &mut manifest, &mut files)?);
+        crates.extend(local_crates(&dir, &mut manifest, &mut files, false)?);
     }
     // Cargo runs in the provider's folder, where these files of each folder above it apply too.
     let home = home(&dir, &files)?;
@@ -240,11 +242,12 @@ fn dependencies(
     Ok(())
 }
 
-/// The folders of the crates that the crate in `dir` builds with.
+/// The folders of the crates that the crate in `dir` builds with, and of those for its `tests`.
 fn local_crates(
     dir: &Path,
     manifest: &mut Table,
     files: &mut BTreeSet<PathBuf>,
+    tests: bool,
 ) -> Result<Vec<PathBuf>, String> {
     let (root, shared) = if inherits(&Toml::Table(manifest.clone())) {
         let (root, shared) = workspace(dir, manifest)?;
@@ -262,8 +265,8 @@ fn local_crates(
             },
             None => (dir, &*entry),
         };
-        if let (false, Some(path)) = (
-            kind == "dev-dependencies",
+        if let (true, Some(path)) = (
+            tests || kind != "dev-dependencies",
             entry.get("path").and_then(Toml::as_str),
         ) {
             found.push(base.join(path));
