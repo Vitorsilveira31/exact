@@ -574,8 +574,9 @@ fn a_page_that_is_emitted_twice_encodes_each_font_once() {
 
 #[test]
 fn an_image_that_becomes_an_icon_is_checked_as_one() {
-    let picture = r#"    image "assets/picture.png" alt="Picture" width=16 height=16
-    Label(large=true)"#;
+    let picture = r#"    column:
+      image "assets/picture.png" alt="Picture" width=16 height=16
+      Label(large=true)"#;
     let (temp, mut request) = with_fonts(&EXCLUDED.replace("    Label(large=true)", picture));
     // The start of a PNG gives its size, so a page can show it. Its pixels are missing.
     let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x06\0\0\0\x1f\xf3\xffa";
